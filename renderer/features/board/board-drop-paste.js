@@ -79,14 +79,18 @@
       const media = resolveGlobal(ctx.windowRef, 'rendererBoardCardMedia', './board-card-media');
       const fileCards = resolveGlobal(ctx.windowRef, 'rendererBoardCardFile', './board-card-file');
       const taken = files.slice(0, DROP_MAX);
+      const board = ctx.editor.getBoard && ctx.editor.getBoard();
+      const boardId = board ? board.id : undefined; // all of them go on the board they were dropped on (JB-542)
       if (files.length > DROP_MAX) {
         tell(jt('board.drop.tooMany', '{count} more items were not added: a board takes at most 10 at a time.', { count: files.length - DROP_MAX }));
       }
       for (let index = 0; index < taken.length && !disposed; index += 1) {
         const file = taken[index];
         const point = origin ? { x: origin.x + index * DROP_OFFSET, y: origin.y + index * DROP_OFFSET } : null;
-        if (media && media.isPictureFile(file)) await media.addPictureFromFile(ctx, file, point);
-        else if (fileCards) await fileCards.addFileFromPath(ctx, fileCards.pathOfFile(ctx.windowRef, file), point);
+        let result = null;
+        if (media && media.isPictureFile(file)) result = await media.addPictureFromFile(ctx, file, point, boardId);
+        else if (fileCards) result = await fileCards.addFileFromPath(ctx, fileCards.pathOfFile(ctx.windowRef, file), point, { boardId });
+        if (result && result.reason === 'board_changed') return; // told once; the rest would say the same
       }
     }
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import threading
 from typing import Any
 
 import pytest
@@ -126,3 +127,19 @@ def test_a_failing_estimate_sends_the_requested_value(monkeypatch: pytest.Monkey
 
     assert OutputFit().fit(payload, 200_000) == 9_000
     assert payload["max_tokens"] == 9_000
+
+
+def test_concurrent_requests_each_learn_from_their_own_estimate() -> None:
+    # JB-535: one engine object serves several requests at once.
+    fit = OutputFit()
+    small = _payload("max_tokens", 4_000)
+    large = _payload("max_tokens", 400_000)
+    estimate = estimate_payload_tokens({k: v for k, v in small.items() if k != "max_tokens"})
+    fit.fit(small, 200_000)
+    other = threading.Thread(target=fit.fit, args=(large, 200_000))
+    other.start()
+    other.join()
+
+    fit.learn(estimate * 2)
+
+    assert fit.scale == pytest.approx(2.0, rel=0.01)

@@ -260,7 +260,7 @@
   }
   function arrivedBlock(provenance, tag) {
     var sender = clean(provenance && provenance.sender_name || jt('settings.models.share.someone', 'someone'));
-    return block({ line: jt('settings.models.share.arrived', 'Arrived and checked: it is the file {sender} sent. Nothing loads the model until you press Use.', { sender: sender }),
+    return block({ line: jt('settings.models.share.arrived', 'Arrived and checked: it is the file {sender} sent. Nothing loads the model until you press Load.', { sender: sender }),
       acts: act(jt('settings.models.share.ok', 'OK'), 'arrived-ok', { tag: tag }, 'ghost', jt('settings.models.share.okTip', 'Hide this line')) });
   }
 

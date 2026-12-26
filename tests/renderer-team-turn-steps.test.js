@@ -60,6 +60,14 @@ test('read: hostile names, paths and output make no element or attribute, and no
   assert.doesNotMatch(holder.textContent, /secret/, 'a result\'s metadata never reaches a line');
 });
 
+test('read: a write that waited for its approval and ran on a second stream is one step', () => {
+  const doc = page();
+  const input = { path: 'out/a.txt', content: 'x' };
+  const model = read(doc, [use('t1', 'write_file', input, { status: 'pending_approval', approval_state: 'pending' }),
+    { ...use('t1', 'write_file', input, { status: 'completed', approval_state: 'approved' }), id: 't1_resumed' }, result('t1', 'write_file')]);
+  assert.deepEqual([model.count, model.rows.map((row) => row.status)], [1, ['completed']]);
+});
+
 test('read: nothing to draw is the empty model; a line keeps no lazy details in the local chat\'s store', () => {
   const doc = page();
   for (const model of [read(doc, []), read(doc, [{ id: 'a1', role: 'assistant', content: 'Hi', status: 'complete', turn_id: TURN }])]) {
@@ -225,6 +233,20 @@ test('row 221 C4: the heading toggles the steps and carries aria-expanded; folde
   // No steps: the finished words as text, and Details all the same.
   assert.deepEqual([head(m, 'turn_2'), rowOf(m, 'turn_2').querySelector('.team-turn-state').textContent, details(m, 'turn_2').textContent], [null, 'Done', 'Details']);
   assert.equal(rowOf(m, 'turn_2').querySelector('.team-live-line'), null, 'a settled turn has no live line');
+});
+
+test('a call answered while it waited, that never ran, says how it ended on its step and in the panel, not "Awaiting approval"', async (t) => {
+  const waits = (id, turn) => { const m = tool(id, turn, 'write_file', id + '.txt'); return { ...m, tool_call: { ...m.tool_call, status: 'pending_approval' } }; };
+  const m = mount(t, { open: settled({ messages: [ask('u1', 'turn_1'), waits('t1', 'turn_1'), ask('u2', 'turn_2'), waits('t2', 'turn_2'), ask('u3', 'turn_3'), waits('t3', 'turn_3'), said('a3', 'turn_3', 'Later.')],
+    receipts: [receipt({ call_id: 'call_t1', outcome: 'declined' }), receipt({ seq: 2, call_id: 'call_t2', outcome: 'changed' }), receipt({ seq: 3, call_id: 'call_t3' })] }) });
+  await flush();
+  for (const turn of ['turn_1', 'turn_2', 'turn_3']) head(m, turn).click();
+  assert.deepEqual(['turn_1', 'turn_2', 'turn_3'].map((turn) => lines(m, turn)[0].dataset.toolStatus), ['denied', 'cancelled', 'awaiting_approval'], 'an Allow still on its way settles nothing');
+  assert.match(lines(m, 'turn_1')[0].textContent, /Denied by Maya/);
+  assert.doesNotMatch(lines(m, 'turn_1')[0].textContent, /Awaiting/);
+  details(m, 'turn_1').click();
+  assert.doesNotMatch(panel(m).textContent, /Awaiting approval/);
+  assert.match(panel(m).querySelector('[data-tool-call-id="call_t1"]').textContent, /Denied/);
 });
 
 test('row 221 C5 / row 249 D2: "Details" and a click on a step open the panel at that step, beside the chat; Escape and the × return focus to who opened it', async (t) => {
@@ -549,4 +571,12 @@ test('localSteps: the same local objects while a call\'s key holds, a new one wh
   assert.deepEqual(next.messages().map((m, i) => m === first[i]), [true, true, false, false], 'the call that changed is rebuilt, the other stands');
   steps.localSteps(host.slice(0, 2), cache).messages();
   assert.deepEqual([...cache.keys()], ['call_c0']);
+});
+
+test('read: finished plan steps read "Proposed a plan", not the tool\'s name, beside the other steps\' words', () => {
+  const doc = page();
+  const plan = (n) => [use(n, 'exit_plan_mode', { title: 'p' }), result(n, 'exit_plan_mode')];
+  assert.equal(read(doc, plan('p1')).sentence, 'Proposed a plan');
+  assert.equal(read(doc, [...plan('p1'), ...plan('p2')]).sentence, 'Proposed 2 plans');
+  assert.equal(read(doc, [use('r1', 'read_file', { path: 'a' }), result('r1', 'read_file'), ...plan('p1')]).sentence, 'Read a file, proposed a plan');
 });

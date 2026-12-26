@@ -55,3 +55,35 @@ test('budgetAttachmentEntries reports exact source-char ranges excluding the tru
   const userTurn = prepared[prepared.length - 1].content;
   assert.match(userTurn, /\[Delivered chars 0\.\./);
 });
+
+test('a cut or a startChar in the middle of an emoji never delivers half of it', () => {
+  const emoji = '\u{1F600}';
+  // 30 chars of limit leave 15 for text: the cut lands between the two halves.
+  const source = `${'a'.repeat(14)}${emoji}${'b'.repeat(40)}`;
+  const first = budgetAttachmentEntries([{ kind: 'text', text: source }], { totalCharLimit: 30 }).accepted[0];
+  assert.equal(first.text, `${'a'.repeat(14)}\n...[truncated]`);
+  assert.deepEqual(first.deliveredRange, { startChar: 0, endChar: 14 });
+
+  const next = budgetAttachmentEntries([{ kind: 'text', text: source, startChar: 15 }], { totalCharLimit: 200 }).accepted[0];
+  assert.equal(next.text, source.slice(14));
+  assert.deepEqual(next.deliveredRange, { startChar: 14, endChar: source.length });
+  assert.equal(next.omittedChars, 0);
+});
+
+test('the composer passes on as much text as one message may carry, and no message passes the sidecar\'s size check', () => {
+  const { MAX_TOTAL_BYTES, MAX_TOTAL_CHARS, budgetAttachmentEntries: budget } = require('../services/attachment-budget');
+  assert.equal(require('../renderer/chat/renderer-composer-v2-status').MAX_ATTACHED_TEXT_CHARS, MAX_TOTAL_CHARS);
+  const file = (char, id) => ({ id, kind: 'text', text: char.repeat(100_000) });
+  const wide = (id) => ({ id, kind: 'text', text: '\u6f22'.repeat(110_000) });
+  const window = { contextWindowTokens: 1_000_000 };
+  const latin = budget(['a', 'b', 'c', 'd'].map((id) => file('x', id)), window);
+  assert.equal(latin.usedChars, 400_000);
+  assert.equal(latin.accepted.every((entry) => entry.hasRemaining === false), true);
+
+  const cjk = budget(['a', 'b', 'c', 'd'].map(wide), window);
+  const bytes = cjk.accepted.reduce((sum, entry) => sum + Buffer.byteLength(entry.text, 'utf8'), 0);
+  assert.ok(bytes <= MAX_TOTAL_BYTES + 32 && bytes > MAX_TOTAL_BYTES - 32, `${bytes} bytes`);
+  assert.deepEqual(cjk.accepted.map((entry) => entry.deliveredChars), [110_000, 110_000, 79_985]);
+  assert.equal(cjk.accepted[2].hasRemaining, true);
+  assert.equal(cjk.skipped.length, 1);
+});

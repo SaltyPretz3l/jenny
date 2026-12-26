@@ -19,7 +19,9 @@
   const MENU_ID = 'sessionWorktreeMenu';
   const MENU_HEADING_ID = 'sessionWorktreeMenuHeading';
   const ROW_SELECTOR = '[data-worktree-menu-item]';
+  const DELETE_SELECTOR = '[data-worktree-delete]';
   const CHECK_SVG = '<svg viewBox="0 0 14 14" focusable="false"><path d="M2.5 7.5l3 3 6-7"/></svg>';
+  const BIN_SVG = '<svg viewBox="0 0 16 16" focusable="false"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5M7 7v3.5M9 7v3.5"/></svg>';
   const escapeHtml = stringUtils.escapeHtml;
   const resolveButton = () => actionButtonRef || globalThis.inventoryActionButton;
 
@@ -39,8 +41,16 @@
     return text(row?.folder_name) || text(row?.select_id) || jt('sessionRail.worktree.unnamed', 'Worktree');
   }
 
+  // What a helper left in its copy (`files` null: something, but no count).
+  function copyContents({ files, ignored }, jt, jtn) {
+    if (files === 0 && ignored) return jt('sessionRail.worktree.copyIgnored', 'only files Git ignores');
+    if (files === null) return jt('sessionRail.worktree.copyChanged', 'has changes');
+    return files ? jtn('sessionRail.worktree.copyFiles', files, {}, '{count} file changed', '{count} files changed') : jt('sessionRail.worktree.copyEmpty', 'no changes');
+  }
+
   // Owner pick D3 A: short folder name and source, full path only on hover.
-  function rowDetail(row, jt) {
+  function rowDetail(row, jt, jtn) {
+    if (row?.helper_copy) return `${jt('sessionRail.worktree.leftByHelper', 'Left by a helper')} · ${copyContents(row.helper_copy, jt, jtn)}`;
     const folder = text(row?.folder_name) || text(row?.select_id);
     if (row?.selectable !== true) {
       if (text(row?.status) === 'missing') {
@@ -76,7 +86,18 @@
     }
   }
 
+  function deleteRefusal(reason, jt) {
+    switch (text(reason)) {
+      case 'copy_in_use': return jt('sessionRail.worktree.copyInUse', 'A chat still works in that copy, so it was not deleted.');
+      case 'copy_changed': return jt('sessionRail.worktree.copyChangedSince', 'That copy changed just now, so it was not deleted. Open the menu again to see what is in it.');
+      case 'copy_half_deleted': return jt('sessionRail.worktree.copyHalfDeleted', "Couldn't finish deleting that copy: a program may have its folder open. Its changes may be gone already.");
+      default: return jt('sessionRail.worktree.copyNotRead', "Couldn't read that copy, so nothing was deleted.");
+    }
+  }
+
   function createWorktreeMenu({ win, doc, tray, bridge, jt, getSessionId, scheduleFetch, getShowToast }) {
+    const jtn = win.jennyI18n?.tn || globalThis.jennyI18n?.tn || ((_key, count, params, one, other) => (
+      String(count === 1 ? one : other).replace(/\{(\w+)\}/g, (match, name) => String({ count, ...params }[name] ?? match))));
     let open = null; // { el, anchor, rows, sessionId }
     let loadingAnchor = null;
     let requestSeq = 0;
@@ -91,7 +112,7 @@
     }
 
     function menuRows() {
-      return open?.el ? Array.from(open.el.querySelectorAll(ROW_SELECTOR)) : [];
+      return open?.el ? Array.from(open.el.querySelectorAll(`${ROW_SELECTOR}, ${DELETE_SELECTOR}`)) : [];
     }
 
     function isDisabled(el) {
@@ -170,6 +191,13 @@
 
     function onMenuClick(event) {
       const current = open;
+      const bin = event?.target?.closest?.(DELETE_SELECTOR);
+      if (current && bin) {
+        event.preventDefault();
+        close({ restoreFocus: true });
+        void deleteCopy(current.sessionId, current.rows[Number(bin.getAttribute('data-worktree-delete'))], current.anchor);
+        return;
+      }
       const rowEl = event?.target?.closest?.(ROW_SELECTOR);
       if (!current || !rowEl) return;
       if (isDisabled(rowEl)) { event.preventDefault(); return; }
@@ -207,7 +235,7 @@
           });
         }
         const label = rowLabel(item, jt);
-        const detail = rowDetail(item, jt);
+        const detail = rowDetail(item, jt, jtn);
         const selected = item.current === true;
         const danger = item.selectable !== true;
         const title = danger
@@ -215,7 +243,7 @@
             ? jt('sessionRail.worktree.rowMissingTitle', 'This worktree folder is missing on disk.')
             : detail)
           : (text(item.display_path) || label);
-        return makeBtn({
+        const row = makeBtn({
           plain: true,
           className: `project-menu-row${selected ? ' project-menu-row--here' : ''}`,
           title,
@@ -224,6 +252,10 @@
             + `<span class="project-menu-main"><span class="project-menu-name${danger ? ' project-menu-name--danger' : ''}">${escapeHtml(label)}</span>`
             + `<span class="project-menu-detail${danger ? ' project-menu-detail--danger' : ''}">${escapeHtml(detail)}</span></span>`,
         });
+        if (!item.helper_copy || typeof bridge?.deleteHelperWorktree !== 'function') return row;
+        const binLabel = jt('sessionRail.worktree.deleteCopy', 'Delete the copy {branch}', { branch: label });
+        return `<div class="worktree-menu-line" role="none">${row}${makeBtn({ plain: true, className: 'icon-button', title: binLabel, ariaLabel: binLabel,
+          dataset: { 'worktree-delete': String(index) }, trustedHtml: BIN_SVG })}</div>`;
       }).join('');
 
       el.innerHTML = `<div class="project-menu-heading" id="${MENU_HEADING_ID}">${escapeHtml(heading)}</div>`
@@ -245,6 +277,7 @@
         if (item.selectable !== true || selected) rowEl.setAttribute('aria-disabled', 'true');
       });
 
+      el.querySelectorAll(DELETE_SELECTOR).forEach((bin) => bin.setAttribute('role', 'menuitem'));
       el.addEventListener('keydown', onMenuKeydown);
       el.addEventListener('click', onMenuClick);
       doc.body.appendChild(el);
@@ -261,6 +294,33 @@
       const firstEnabled = all.findIndex((node) => !isDisabled(node));
       if (all.length) focusRow(checked >= 0 ? checked : Math.max(0, firstEnabled));
       else el.focus();
+    }
+
+    let dialog = null;
+    async function deleteCopy(sid, item, anchor) {
+      if (!item?.helper_copy) return;
+      const { files, ignored, digest } = item.helper_copy;
+      const factory = win.rendererIdeConfirmDialog?.createIdeConfirmDialog;
+      const overlay = win.inventoryHelpOverlay?.createHelpOverlay;
+      if (!factory || !overlay) return;
+      dialog = dialog || factory({ document: doc, actionButton: resolveButton(), helpOverlayFactory: overlay, hostId: 'deleteHelperCopyOverlay' });
+      const choice = await dialog.choose({
+        title: jt('sessionRail.worktree.deleteCopyTitle', 'Delete this copy?'),
+        message: files === 0 && !ignored
+          ? jt('sessionRail.worktree.deleteCopyEmpty', '{branch} is a copy of the project a helper worked in. It has no changes.', { branch: rowLabel(item, jt) })
+          : jt('sessionRail.worktree.deleteCopyMessage', '{branch} is a copy of the project a helper worked in ({contents}). Its changes are not in your project, and deleting them cannot be undone.',
+            { branch: rowLabel(item, jt), contents: copyContents(item.helper_copy, jt, jtn) })
+            + (files !== 0 && ignored ? ' ' + jt('sessionRail.worktree.deleteCopyIgnored', 'Files in it that Git ignores go too.') : ''),
+        choices: [{ action: 'delete', label: jt('sessionRail.worktree.deleteCopyAction', 'Delete copy'), variant: 'danger' }],
+      });
+      if (choice !== 'delete' || disposed) return;
+      const res = await Promise.resolve()
+        .then(() => bridge.deleteHelperWorktree({ schema_version: SCHEMA_VERSION, session_id: sid, worktree_id: item.select_id, digest }))
+        .catch(() => null);
+      const showToast = typeof getShowToast === 'function' ? getShowToast() : null;
+      showToast?.(res?.ok === true ? jt('sessionRail.worktree.copyDeleted', 'Copy deleted.') : deleteRefusal(res?.reason, jt),
+        { tone: res?.ok === true ? 'info' : 'warning', dedupeKey: `worktree-delete:${item.select_id}` });
+      if (anchor?.isConnected) anchor.focus?.({ preventScroll: true });
     }
 
     async function select(sid, worktreeId, { fromUndo = false } = {}) {

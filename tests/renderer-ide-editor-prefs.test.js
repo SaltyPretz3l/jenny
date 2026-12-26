@@ -199,6 +199,22 @@ test('createWordWrapController.toggle applies only after acknowledged persistenc
   assert.equal(ide.wordWrap, 'off', 'second toggle flips back');
 });
 
+test('row 261: under prose the toggle flips what the current file does and stores plain on or off', async () => {
+  for (const [language, stored] of [['markdown', 'off'], ['javascript', 'on']]) {
+    const ide = { wordWrap: 'prose' };
+    const ctrl = editorPrefs.createWordWrapController({
+      getIde: () => ide,
+      editorHost: { setWordWrap() {}, getWrapLanguageId: () => language },
+      commitPreference: async (key, value) => { ide[key] = value; return { updated: true, value }; },
+    });
+    await ctrl.toggle();
+    assert.equal(ide.wordWrap, stored, language);
+  }
+  const applied = [];
+  for (const wordWrap of ['prose', undefined, 'bogus']) editorPrefs.applyEditorPrefs({ wordWrap }, { setEditorOptions: (next) => applied.push(next.wordWrap) });
+  assert.deepEqual(applied, ['prose', 'off', 'off'], 'a missing or unknown value stays off');
+});
+
 test('createWordWrapController.registerAction registers the Alt+Z acknowledged toggle', async () => {
   const ide = { wordWrap: 'off' };
   const actions = [];

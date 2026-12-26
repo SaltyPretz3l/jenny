@@ -363,6 +363,34 @@ class MutationChangeSetLifecycle:
     def mark_applied(self, prepared: PreparedMutation) -> dict[str, object]:
         return self.mark_applied_sequence(prepared, prepared.sequences[0])
 
+    def record_follow_up(
+        self, change_set_id: str, relative_path: str, current: PathSignature,
+        *, sequences: Sequence[int],
+    ) -> bool:
+        """The owner's hook rewrote a file right after its edit (row 244): record that result.
+
+        Undo then restores the content from before the edit instead of reporting a conflict.
+        """
+        record = self._load_by_id(change_set_id)
+        if record is None or current.kind != "file":
+            return False
+        for operation in cast(list[dict[str, Any]], record["operations"]):
+            endpoint = operation["destination"]
+            if (
+                operation["sequence"] not in sequences or operation["status"] != "applied"
+                or operation["kind"] not in {"create", "modify"}
+                or endpoint is None or endpoint["relative_path"] != relative_path
+            ):
+                continue
+            written = endpoint["post_signature"]
+            for step in operation["inverse_steps"]:
+                if step["expected_current_signature"] == written:
+                    step["expected_current_signature"] = current.as_dict()
+            endpoint["post_signature"] = current.as_dict()
+            _touch(record)
+            return self.store.write_transition(record, workspace_root=self.workspace_root).ok
+        return False
+
     def mark_failed_sequence(self, prepared: PreparedMutation, sequence: int) -> dict[str, object]:
         record = self._required_record(prepared)
         operation = _operation_for_sequence(record, sequence)

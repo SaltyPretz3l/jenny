@@ -460,7 +460,7 @@ test('Chat page shows Long chats and This chat as standard rows (row 133: the Co
   assert.equal(doc.querySelector('section.settings-card[data-settings-section="context"]'), null, 'no Context card');
   const chat = doc.querySelector('section.settings-card[data-settings-section="chat"]');
   assert.deepEqual([...chat.querySelectorAll('.settings-group-heading')].map((heading) => heading.textContent),
-    ['Layout', 'Side panel', 'Long chats', 'This chat', 'Dictation', 'Jenny chat', 'While you are away']);
+    ['Layout', 'Side panel', 'Helpers', 'Long chats', 'This chat', 'Dictation', 'Jenny chat', 'While you are away']);
   // The Context rows mount card-scoped into this wrapper: they must render here, not nowhere.
   const card = chat.querySelector('[data-settings-merged-section="context"]');
   const groups = [...card.querySelectorAll('.settings-group')];

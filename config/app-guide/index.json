@@ -96,6 +96,27 @@
       "summary": "Ask, Auto, Full auto, Plan and Propose modes, approvals, Saved rules, File access rules and the Changes review."
     },
     {
+      "id": "project-hooks",
+      "title": "Project hooks",
+      "keywords": [
+        "project hooks",
+        "hook",
+        "hooks.json",
+        "pre_tool",
+        "post_tool",
+        "turn_end",
+        "session_start",
+        "formatter",
+        "guard",
+        "block a command",
+        "starter hook",
+        "needs review",
+        "jenny_enable_project_hooks"
+      ],
+      "path": "project-hooks.md",
+      "summary": "Running your own scripts before and after tools, when a reply ends or a chat starts: setting one up, the hooks.json file, what a hook may answer, reviewing changes and turning hooks off."
+    },
+    {
       "id": "tools-overview",
       "title": "What Jenny can do with tools",
       "keywords": [
@@ -263,6 +284,24 @@
       "summary": "Bundled skills, using and writing skills, and adding and approving MCP servers."
     },
     {
+      "id": "specialists",
+      "title": "Specialists",
+      "keywords": [
+        "specialist",
+        "agents",
+        "helper",
+        "subagent",
+        "reviewer",
+        "claude agents",
+        "import",
+        "approve",
+        "helper notes",
+        "custom agent"
+      ],
+      "path": "specialists.md",
+      "summary": "Helpers with their own instructions and limits: writing, reviewing, using and importing them, and the notes they keep."
+    },
+    {
       "id": "diagnostics-and-troubleshooting",
       "title": "Diagnostics and troubleshooting",
       "keywords": [
@@ -428,7 +467,7 @@
         "ask jenny"
       ],
       "path": "team-collaboration.md",
-      "summary": "Multiplayer Project Chats, Next up queue, side-threads, sub-channels, Project Brief and Decisions, Second Eyes, protected paths, Deny with guidance, parked approvals and safe revert."
+      "summary": "Multiplayer Project Chats, Next up queue, side-threads, sub-channels, Project Brief and Decisions, tickets, Second Eyes, protected paths, Deny with guidance, parked approvals and safe revert."
     },
     {
       "id": "remote-control",

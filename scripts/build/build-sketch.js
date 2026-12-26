@@ -290,4 +290,5 @@ module.exports = {
   sketchBuildPlan,
   MAX_FRAME_BYTES,
   REPO_ROOT,
+  writeFileAtomic,
 };

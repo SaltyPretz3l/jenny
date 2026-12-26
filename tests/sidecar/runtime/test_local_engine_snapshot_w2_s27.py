@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
+
 from sidecar.runtime.local_engine.snapshot import build_local_runtime_payload
 
 
@@ -67,3 +69,28 @@ def test_snapshot_reports_audio_and_video_unsupported_without_props_keys() -> No
 
     for key in ("audio", "video"):
         assert entries[key] == {"available": False, "source": "unsupported"}
+
+
+@pytest.mark.parametrize(
+    ("served", "native", "configured", "effective"),
+    [(131072, None, None, 131072), (131072, 65536, None, 65536), (None, None, 32768, 32768)],
+)
+def test_snapshot_reports_the_window_the_engine_serves(served, native, configured, effective) -> None:
+    payload = build_local_runtime_payload(
+        runtime_config=SimpleNamespace(
+            engine_type="openai-compatible",
+            model="m",
+            context_length=configured,
+            resolved_app_profile_family=None,
+        ),
+        engine=SimpleNamespace(
+            model_name="m",
+            _ready=True,
+            capabilities={"text": True},
+            supports_tool_calling=False,
+            get_model_context_length=lambda: native,
+            get_configured_context_length=lambda: served,
+        ),
+    )
+
+    assert payload["context"]["effective_context_length"] == effective

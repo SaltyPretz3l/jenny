@@ -77,7 +77,7 @@ test('markup: one picture is a fixed frame, several are a wrapping row, a text f
   assert.equal(many.querySelectorAll('[data-att-frame]').length, 3);
   const line = many.querySelector('.team-file[data-att-file="t1"]');
   assert.equal(line.querySelector('.team-file__name').textContent, 't1.txt');
-  assert.equal(line.querySelector('.team-file__meta').textContent, 'Text · 1 KB');
+  assert.equal(line.querySelector('.team-file__meta').textContent, 'Text · 500 B');
   assert.ok(many.querySelector('.team-peek[data-att-peek="t1"]'));
   assert.ok(many.querySelector('.team-imgs').compareDocumentPosition(line) & 4, 'pictures first, then the file lines');
   const html = m.files.html('msg:m1', [rec('p1')]);

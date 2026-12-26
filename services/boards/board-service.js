@@ -466,6 +466,19 @@ class BoardService extends EventEmitter {
     return true;
   }
 
+  // A note is added empty and written a moment later. Both are one act to the person, so they share one undo step:
+  // the first text of an empty note replaces the step that added it, whose undo takes the note off again.
+  _foldFirstText(id, before, applied) {
+    const [edit, ...rest] = applied.ops;
+    const journal = this._journal(id);
+    const [added, ...more] = journal.length ? journal[journal.length - 1].inverse.ops : [];
+    const card = edit && !rest.length && edit.op === 'card.edit' ? before.cards[edit.id] : null;
+    if (!card || card.kind !== 'note' || card.data.text !== '' || !added || more.length
+      || added.op !== 'card.remove' || added.id !== edit.id || added.content_rev !== edit.content_rev) return null;
+    this._setJournal(id, journal.slice(0, -1));
+    return { ...journal[journal.length - 1].inverse, ops: [{ ...added, content_rev: edit.content_rev + 1 }] };
+  }
+
   _writeDocument(id, board) {
     try {
       this._store.writeDocument(id, board);
@@ -495,7 +508,8 @@ class BoardService extends EventEmitter {
     }
     if (!this._commit(id, result.board)) return fail('io');
     this._redo.delete(id);
-    const undoable = this._record(id, { batch_id: result.applied.batch_id, at: result.applied.now, inverse: result.inverse });
+    const inverse = this._foldFirstText(id, board, result.applied) || result.inverse;
+    const undoable = this._record(id, { batch_id: result.applied.batch_id, at: result.applied.now, inverse });
     return { ok: true, board: result.board, applied: result.applied, undoable, ...this._undoState(id) };
   }
 
@@ -506,19 +520,23 @@ class BoardService extends EventEmitter {
     const redo = this._redo.get(id) || [];
     const source = direction === 'undo' ? journal : redo;
     if (!source.length) return fail(direction === 'undo' ? 'nothing_to_undo' : 'nothing_to_redo');
-    const result = model.applyInverse(board, source[source.length - 1].inverse,
+    const taken = source[source.length - 1].inverse;
+    const result = model.applyInverse(board, taken,
       { now: this._stamp(), authority: true, batch_id: `${direction}-${this._makeId()}` });
     if (!result.ok) return result;
     if (result.duplicate || !result.applied) return fail('io');
     const changed = result.applied.ops.length > 0;
     if (changed && !this._commit(id, result.board)) return fail('io');
+    const rest = source.slice(0, -1);
+    const inverses = model.followInverse(rest.map((entry) => entry.inverse), taken, result);
+    const left = rest.map((entry, i) => ({ ...entry, inverse: inverses[i] }));
     if (direction === 'undo') {
       // Memory follows the person's act even when the journal write fails; a restart reads the disk.
-      this._writeJournal(id, journal.slice(0, -1));
-      this._setJournal(id, journal.slice(0, -1));
+      this._writeJournal(id, left);
+      this._setJournal(id, left);
       if (result.inverse) this._pushRedo(id, result.inverse);
     } else {
-      redo.pop();
+      this._redo.set(id, left);
       if (result.inverse) this._record(id, { batch_id: result.applied.batch_id, at: result.applied.now, inverse: result.inverse });
     }
     if (changed) {

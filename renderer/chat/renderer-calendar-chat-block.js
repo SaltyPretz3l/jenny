@@ -363,6 +363,7 @@
       hasLiveJournalEntry: typeof options.hasLiveJournalEntry === 'function'
         ? options.hasLiveJournalEntry
         : () => undefined,
+      isUndoneJournalEntry: typeof options.isUndoneJournalEntry === 'function' ? options.isUndoneJournalEntry : () => false,
       isExpanded: (key) => {
         try {
           return typeof options.isExpanded === 'function' && Boolean(options.isExpanded(key));
@@ -442,8 +443,9 @@
     }
   }
 
-  function buildUndo(actionButton, entry, hasLiveJournalEntry) {
+  function buildUndo(entry, { actionButton, escapeHtml, hasLiveJournalEntry, isUndoneJournalEntry }) {
     if (!entry.journal_entry_id) return '';
+    if (isUndoneJournalEntry(entry.journal_entry_id)) return `<span class="cal-chat__undone">${escapeHtml(jt('ide.changes.undone', 'Undone'))}</span>`;
     const title = entry.title || jt("dashboard.calendar.agenda.noTitle", "(no title)");
     const dataset = { 'cal-undo-journal': entry.journal_entry_id };
     if (journalWasEvicted(hasLiveJournalEntry, entry.journal_entry_id)) dataset['cal-undo-evicted'] = '1';
@@ -464,7 +466,7 @@
   }
 
   function buildCalendarRow(entry, day, options) {
-    const { actionButton, escapeHtml, hasLiveJournalEntry } = options;
+    const { actionButton, escapeHtml } = options;
     const title = entry.title || jt("dashboard.calendar.agenda.noTitle", "(no title)");
     const time = entry.all_day ? jt("dashboard.calendar.agenda.allDay", "All day") : formatTime(entry.start);
     const overlap = overlapText(entry);
@@ -496,7 +498,7 @@
         + `<span class="cal-chat__title">${escapeHtml(title)}</span>`
         + `<span class="cal-chat__meta">${buildRowMeta(entry, escapeHtml)}</span>`,
     });
-    return `<div class="cal-chat__row-wrap"${moreRowAttrs(entry.hidden, options.expanded)}>${row}${buildUndo(actionButton, entry, hasLiveJournalEntry)}</div>`;
+    return `<div class="cal-chat__row-wrap"${moreRowAttrs(entry.hidden, options.expanded)}>${row}${buildUndo(entry, options)}</div>`;
   }
 
   function buildDayMarkup(day, todayKey, options) {
@@ -654,7 +656,7 @@
         + (when ? `<span class="cal-chat__when">${options.escapeHtml(when)}</span>` : ''),
     });
     const undo = normalized.journaled
-      ? buildUndo(options.actionButton, normalized, options.hasLiveJournalEntry)
+      ? buildUndo(normalized, options)
       : '';
     return `<div class="cal-chat cal-chat--receipt" data-cal-chat="receipt" data-cal-receipt-op="${options.escapeHtml(normalized.op)}">`
       + `<div class="cal-chat__row-wrap">${row}${undo}</div></div>`;

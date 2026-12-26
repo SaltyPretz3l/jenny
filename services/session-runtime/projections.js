@@ -1,6 +1,6 @@
 'use strict';
 
-const { validId, workPromptPreview } = require('./contracts');
+const { validId, isUserMessage, waitingMessageText, workPromptPreview } = require('./contracts');
 const { DEFAULT_SESSION_RUNTIME, LIMIT_RANGES } = require('../shell-config-session-runtime');
 
 const PROJECTION_SCHEMA_VERSION = 1;
@@ -10,7 +10,7 @@ const WORK_STATUSES = new Set([
   'pending', 'paused', 'running', 'completed', 'failed', 'cancelled', 'needs_attention',
 ]);
 const LANE_CLASSES = ['local', 'cloud'];
-const LANE_LIMIT_KEYS = ['descendant_depth', 'descendants', 'inference_requests', 'runnable_turns'];
+const LANE_LIMIT_KEYS = ['descendants', 'inference_requests', 'runnable_turns'];
 const CONFIGURED_RESOURCE_KEYS = ['native_processes', 'tests', 'tool_operations'];
 const EFFECTIVE_RESOURCE_KEYS = ['native_processes', 'sandbox_commands', 'tests', 'tool_operations'];
 const RUN_GROUPS = new Set(['needs_you', 'running', 'waiting', 'finished']);
@@ -85,7 +85,7 @@ function projectConfiguredLanes(configured) {
   if (!isPlainRecord(configured)) throw new RuntimeProjectionError();
   return Object.freeze(Object.fromEntries(LANE_CLASSES.map(lane => [
     lane, projectLimitGroup(configured[lane], LANE_LIMIT_KEYS, {
-      zeroAllowed: ['descendant_depth', 'descendants'],
+      zeroAllowed: ['descendants'],
     }),
   ])));
 }
@@ -98,7 +98,6 @@ function projectEffectiveLanes(configured, downstream) {
       runnable_turns: Math.min(laneLimits.runnable_turns, limits.runnable_turns),
       inference_requests: Math.min(laneLimits.inference_requests, limits.inference_requests),
       descendants: laneLimits.descendants,
-      descendant_depth: laneLimits.descendant_depth,
     })];
   })));
 }
@@ -150,10 +149,15 @@ function projectSummary(summary) {
     throw new RuntimeProjectionError();
   }
   const wait = Object.hasOwn(summary, 'admission_wait') ? summary.admission_wait : null;
+  // Row 257 1D: optional, only for a blocker that is a hidden helper session (its display title).
+  const helperTitle = wait !== null && Object.hasOwn(wait, 'blocking_helper_title') ? wait.blocking_helper_title : undefined;
   if (wait !== null && (summary.status !== 'pending' || !hasOnlyKeys(wait,
-    ['reason', 'since', 'blocking_session_id']) || Object.keys(wait).length !== 3
+    ['reason', 'since', 'blocking_session_id', 'blocking_helper_title'])
+    || Object.keys(wait).length !== (helperTitle === undefined ? 3 : 4)
     || !ADMISSION_WAIT_REASONS.has(wait.reason) || !Number.isFinite(wait.since)
-    || wait.since < 0 || (wait.blocking_session_id !== null && !validId(wait.blocking_session_id)))) {
+    || wait.since < 0 || (wait.blocking_session_id !== null && !validId(wait.blocking_session_id))
+    || (helperTitle !== undefined && (typeof helperTitle !== 'string' || helperTitle.length > 400
+      || wait.blocking_session_id === null)))) {
     throw new RuntimeProjectionError();
   }
   let admissionWait = null;
@@ -290,6 +294,8 @@ function projectWorkRecord(record) {
   // snapshot rows stay index-only.
   return Object.freeze({ ok: true, schema_version: PROJECTION_SCHEMA_VERSION,
     work: Object.freeze({ ...summary, prompt_preview: workPromptPreview(record.input),
+      // Row 277 G8: whether a person wrote it, and whether its last change was a rewrite of its text.
+      user_message: isUserMessage(record.input), waiting_text: waitingMessageText(record), rewritten: record.transition?.reason === 'pending_input_updated',
       attempt: projectAttempt(record.attempt),
       checkpoint: Object.freeze({ recorded: checkpoint !== null,
         bytes: checkpoint?.bytes || 0 }), control, recovery }) });

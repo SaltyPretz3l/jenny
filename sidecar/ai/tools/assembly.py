@@ -405,7 +405,8 @@ def _base_unavailable_reason(
         return SAFETY_MODE_STRICT_REASON
     if descriptor.availability.platforms and sys.platform not in descriptor.availability.platforms:
         return PLATFORM_UNSUPPORTED_REASON
-    if descriptor.tool_family == "computer_use" and not context.engine_supports_vision:
+    needs_eyes = descriptor.tool_family == "computer_use" or descriptor.name == "view_picture"
+    if needs_eyes and not context.engine_supports_vision:
         return VISION_REQUIRED_REASON
     if descriptor.availability.workspace_required:
         if getattr(context.config, "general_scratch_only", False):

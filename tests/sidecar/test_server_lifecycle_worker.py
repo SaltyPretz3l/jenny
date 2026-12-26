@@ -29,6 +29,7 @@ INLINE_METHOD = "session.example_inline"
 class _StubContainer:
     def __init__(self, events: list[tuple[Any, ...]]) -> None:
         self.stack = SimpleNamespace(config=SimpleNamespace(feature_flags={}))
+        self._second_generations = SimpleNamespace(published_stack=self.stack)
         self.events = events
         self.calls: list[dict[str, Any]] = []
         self.gates: dict[str, threading.Event] = {}
@@ -475,3 +476,39 @@ def test_jb078_fatal_read_error_does_not_reply_with_previous_message_id(
     id_101_responses = [msg for msg in written if msg.get("id") == 101]
     assert len(id_101_responses) == 1
     assert "error" not in id_101_responses[0] or id_101_responses[0]["error"]["code"] != -32603
+
+
+def test_a_slow_load_of_the_second_slot_holds_back_only_requests_for_that_slot(
+    harness: _Harness,
+) -> None:
+    second = {"stack_slot": "second"}
+    harness.container.gate("cloud")
+    harness.start()
+    harness.send(2, "initialize", {"label": "cloud", **second})
+    assert harness.container.entered["cloud"].wait(2.0)
+    harness.send(3, CHAT_SEND_METHOD, {"request_id": "beside", **second})
+    harness.send(4, CHAT_SEND_METHOD, {"request_id": "local"})
+    assert harness.wait_for_id(4, timeout=1.5), "a turn on the first stack starts during the load"
+    assert not harness.responses_for(3)
+    harness.container.gates["cloud"].set()
+    assert harness.wait_for_id(3)
+    harness.shutdown()
+
+
+def test_a_request_deferred_by_one_load_does_not_wait_for_the_other_slots_load(
+    harness: _Harness,
+) -> None:
+    harness.container.gate("local")
+    harness.container.gate("cloud")
+    harness.start()
+    harness.send_initialize(2, "local")
+    assert harness.container.entered["local"].wait(2.0)
+    harness.send(3, "initialize", {"label": "cloud", "stack_slot": "second"})
+    harness.send(4, CHAT_SEND_METHOD, {"request_id": "local"})
+    harness.container.gates["local"].set()
+    assert harness.container.entered["cloud"].wait(2.0), "two loads run one after the other"
+    assert harness.wait_for_id(4, timeout=1.5)
+    assert not harness.responses_for(3)
+    harness.container.gates["cloud"].set()
+    assert harness.wait_for_id(3)
+    harness.shutdown()

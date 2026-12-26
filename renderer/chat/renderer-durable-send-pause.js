@@ -87,11 +87,15 @@
       }
       return found;
     }
-    // Resumed or finished work is no longer paused, so nothing may keep saying it is.
+    // Resumed or finished work is no longer paused, so nothing may keep saying it is; nor that a pause is still coming.
     function reconcile(sessionId, rows) {
       for (const [workId, request] of [...requests]) {
-        if (request.sessionId !== sessionId || request.status !== 'paused') continue;
+        if (request.sessionId !== sessionId) continue;
         const row = rows.find(item => item.work_id === workId);
+        if (request.status === 'requested') {
+          if (row?.status === 'paused') settled(request);
+          continue;
+        }
         if (!row || row.status === 'paused') continue;
         forget(workId, sessionId);
       }
@@ -122,14 +126,16 @@
       render(id);
       return true;
     }
+    function settled(request) {
+      request.status = 'paused';
+      notice(true, request.sessionId);
+      render(request.sessionId);
+    }
     async function settle(workId, request) {
       if (!getSessionRows(request.sessionId).some(row => row.work_id === workId && row.status === 'paused')) {
         await refreshSessionQueue(request.sessionId);
       }
-      if (closed() || !requests.has(workId)) return;
-      request.status = 'paused';
-      notice(true, request.sessionId);
-      render(request.sessionId);
+      if (!closed() && requests.has(workId) && request.status === 'requested') settled(request);
     }
     // One work read per outstanding request, on the controller's own tick.
     async function settleAll() {

@@ -15,6 +15,10 @@ result could not be used. Each trigger has its own per-turn
   ``CMP_LOOP_TOOL_INPUT_VALIDATION``. The corrective message carries the
   verbatim validation error plus the rejected tool's JSON ``parameters`` schema.
 
+A third entry, ``malformed_arguments``, only bounds: the failed tool result is
+already the corrective note, so ``tool_call_repair_policy`` counts the round
+and ends the turn when the budget is spent.
+
 The ``tool_loop`` seam calls the pure :func:`evaluate_reflexive_retry` to obtain
 a :class:`RetryDecision`, then (when ``should_retry``) the impure
 :func:`apply_reflexive_retry` which appends the corrective message, increments
@@ -50,11 +54,13 @@ _ERROR_PREVIEW_MAX = 300
 
 TRIGGER_UNPARSEABLE_INTENT = "unparseable_intent"
 TRIGGER_VALIDATION_REJECTION = "validation_rejection"
+TRIGGER_MALFORMED_ARGUMENTS = "malformed_arguments"
 # Per-turn retries per trigger. A large write body is the usual malformed
 # call, so parsing gets two; a validation error carries its own schema hint.
 RETRY_BUDGETS: Mapping[str, int] = {
     TRIGGER_UNPARSEABLE_INTENT: 2,
     TRIGGER_VALIDATION_REJECTION: 1,
+    TRIGGER_MALFORMED_ARGUMENTS: 2,
 }
 _STRUCTURED_TRANSPORT = "structured"
 

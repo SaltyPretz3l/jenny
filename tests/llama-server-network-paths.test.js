@@ -167,6 +167,7 @@ test('engines.updateSettings saves no network path, and a config saved earlier l
   const service = new ShellConfigService({ userDataPath, env: {} });
   const handlers = new Map();
   registerAuxiliaryIpcHandlers({
+    ipcAuthorization: { authorize: () => true },
     ipcMainLike: { handle(channel, handler) { handlers.set(channel, handler); } },
     backendService: { options: { getLlamaServerManager: () => ({ runtimePicks: createRuntimePickRegistry() }) } },
     shellConfigService: service,
@@ -189,7 +190,7 @@ test('engines.updateSettings saves no network path, and a config saved earlier l
   assert.equal(seeded.perModel.bonsai.modelPath, '');
 });
 
-test('an IPC launch spec never hands the manager a network model path', async () => {
+test('an IPC launch spec never hands the manager a model path, network or local', async () => {
   const specs = [];
   const manager = {
     getStatus: () => ({ state: 'ready' }),
@@ -204,7 +205,7 @@ test('an IPC launch spec never hands the manager a network model path', async ()
   }
   assert.deepEqual(specs, modelPaths.flatMap(() => [['start', { modelTag: 'bonsai' }], ['restart', { modelTag: 'bonsai' }]]));
   await invoke('llamaServer.start', { modelTag: 'bonsai', modelPath: 'G:\\gguf\\Bonsai.gguf' });
-  assert.deepEqual(specs.at(-1), ['start', { modelTag: 'bonsai', modelPath: 'G:\\gguf\\Bonsai.gguf' }]);
+  assert.deepEqual(specs.at(-1), ['start', { modelTag: 'bonsai' }]);
 });
 
 test('listLocalGgufs never reads a network library root, persisted model or Ollama blob', async () => {

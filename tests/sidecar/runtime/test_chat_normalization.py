@@ -13,6 +13,7 @@ import pytest
 from sidecar.ai.engines import managed_media_read, vision_input
 from sidecar.ai.engines.media_input import AudioClip
 from sidecar.runtime import vision_attachments
+from sidecar.runtime.chat_models import RuntimeHelper
 from sidecar.runtime.chat_normalization import (
     CONTEXT_BLOCK_KINDS,
     MAX_CONTEXT_BLOCK_BYTES,
@@ -28,6 +29,8 @@ from sidecar.runtime.chat_normalization import (
     normalize_vision_attachments,
     plan_mode_from_params,
     reasoning_effort_from_params,
+    runtime_helpers_fork_from_params,
+    runtime_helpers_from_params,
     session_role_from_params,
     session_start_date_from_params,
 )
@@ -277,10 +280,10 @@ def test_normalize_vision_attachments_rejects_excessive_count(tmp_path: Path) ->
     image_root = tmp_path / "images"
     image_path = _write_image(image_root / "one.png")
     attachments = [
-        {"kind": "image", "assetPath": str(image_path), "mimeType": "image/png"} for _ in range(5)
+        {"kind": "image", "assetPath": str(image_path), "mimeType": "image/png"} for _ in range(21)
     ]
 
-    with pytest.raises(ValueError, match="at most 4"):
+    with pytest.raises(ValueError, match="at most 20"):
         normalize_vision_attachments(attachments, managed_root=image_root)
 
 
@@ -813,9 +816,10 @@ def test_normalize_context_blocks_keeps_every_allowlisted_kind_in_order() -> Non
         {"kind": "team", "content": "## Team Conversation\nThis turn:\nTeam: Crew"},
         {"kind": "chat_tool_notes", "content": "The computer tool is off in this chat."},
         {"kind": "session_evidence", "content": "[Session evidence summary]\n#1 grep_search ok"},
+        {"kind": "project_hooks", "content": "Branch: main"},
     ]
     assert normalize_context_blocks(blocks) == blocks
-    assert len(blocks) == len(CONTEXT_BLOCK_KINDS) == MAX_CONTEXT_BLOCKS == 11
+    assert len(blocks) == len(CONTEXT_BLOCK_KINDS) == MAX_CONTEXT_BLOCKS == 12
 
 
 def test_session_role_is_a_closed_enum_or_absent() -> None:
@@ -1220,3 +1224,124 @@ def test_normalize_media_attachments_refuses_a_video_without_stills(tmp_path: Pa
             [_video_entry([])],
             config=SimpleNamespace(electron_state_root=str(tmp_path)),
         )
+
+
+_HELPER_BLOCK = {
+    "schema_version": 1, "parent_request_id": "req_parent", "parent_session_id": "sess_parent",
+    "tool_call_id": "call_3", "ordinal": 2, "count": 3, "title": "Read the config",
+}
+
+
+def test_runtime_helpers_default_to_off_and_absent() -> None:
+    assert runtime_helpers_from_params({}, None) == (False, None)
+    assert runtime_helpers_from_params({"runtime_helpers_enabled": False}, object()) == (False, None)
+
+
+def test_runtime_helpers_enabled_is_parsed_with_an_execution_context() -> None:
+    assert runtime_helpers_from_params({"runtime_helpers_enabled": True}, object()) == (True, None)
+
+
+def test_runtime_helper_block_is_parsed() -> None:
+    enabled, helper = runtime_helpers_from_params({"runtime_helper": dict(_HELPER_BLOCK)}, object())
+
+    assert enabled is False
+    assert helper == RuntimeHelper(
+        parent_request_id="req_parent", parent_session_id="sess_parent", tool_call_id="call_3",
+        ordinal=2, count=3, title="Read the config",
+    )
+    untitled = runtime_helpers_from_params(
+        {"runtime_helper": {**_HELPER_BLOCK, "title": None}}, object(),
+    )[1]
+    assert untitled is not None and untitled.title is None
+
+
+def test_runtime_policy_flags_carry_both_helper_values() -> None:
+    from sidecar.runtime.chat_normalization import runtime_policy_flags_from_params
+
+    flags = runtime_policy_flags_from_params(
+        {"runtime_helper": dict(_HELPER_BLOCK)}, object(), None, True,
+    )
+
+    assert flags[3] is False
+    assert flags[4] is not None and flags[4].tool_call_id == "call_3"
+
+
+@pytest.mark.parametrize("params", [
+    {"runtime_helpers_enabled": True},
+    {"runtime_helper": dict(_HELPER_BLOCK)},
+])
+def test_runtime_helper_params_need_an_execution_context(params: dict[str, object]) -> None:
+    with pytest.raises(ValueError, match="execution authority"):
+        runtime_helpers_from_params(params, None)
+
+
+def test_runtime_helper_and_runtime_helpers_enabled_never_meet() -> None:
+    with pytest.raises(ValueError, match="cannot both be set"):
+        runtime_helpers_from_params(
+            {"runtime_helpers_enabled": True, "runtime_helper": dict(_HELPER_BLOCK)}, object(),
+        )
+
+
+@pytest.mark.parametrize("mark", ["fork", "peers"])
+def test_a_wave_6_mark_is_said_only_for_a_helper_and_only_as_true(mark: str) -> None:
+    name = f"runtime_helper_{mark}"
+    marked = runtime_helpers_from_params({"runtime_helper": dict(_HELPER_BLOCK), name: True}, object())[1]
+    assert marked is not None
+    assert [marked.fork, marked.peers] == [mark == "fork", mark == "peers"]
+    with pytest.raises(ValueError, match=f"{name} requires"):
+        runtime_helpers_from_params({name: True}, object())
+    for bad in (False, 1, "yes"):
+        with pytest.raises(ValueError, match=f"{name} must be"):
+            runtime_helpers_from_params({"runtime_helper": dict(_HELPER_BLOCK), name: bad}, object())
+
+
+def test_the_copy_offer_needs_the_helper_offer() -> None:
+    assert runtime_helpers_fork_from_params({"runtime_helpers_fork": True}, True) is True
+    with pytest.raises(ValueError, match="requires runtime_helpers_enabled"):
+        runtime_helpers_fork_from_params({"runtime_helpers_fork": True}, False)
+
+
+@pytest.mark.parametrize("block", [
+    "helper",
+    {**_HELPER_BLOCK, "extra": 1},
+    {key: value for key, value in _HELPER_BLOCK.items() if key != "title"},
+    {**_HELPER_BLOCK, "schema_version": 2},
+    {**_HELPER_BLOCK, "schema_version": True},
+    {**_HELPER_BLOCK, "parent_request_id": ""},
+    {**_HELPER_BLOCK, "parent_session_id": 4},
+    {**_HELPER_BLOCK, "tool_call_id": "c" * 257},
+    {**_HELPER_BLOCK, "ordinal": 0},
+    {**_HELPER_BLOCK, "ordinal": 4, "count": 4},
+    {**_HELPER_BLOCK, "ordinal": 3, "count": 2},
+    {**_HELPER_BLOCK, "ordinal": "1"},
+    {**_HELPER_BLOCK, "count": True},
+    {**_HELPER_BLOCK, "title": "t" * 81},
+    {**_HELPER_BLOCK, "title": 5},
+])
+def test_runtime_helper_refuses_a_malformed_block(block: object) -> None:
+    with pytest.raises(ValueError, match="runtime_helper"):
+        runtime_helpers_from_params({"runtime_helper": block}, object())
+
+
+def test_runtime_helpers_enabled_must_be_a_boolean() -> None:
+    with pytest.raises(ValueError, match="runtime_helpers_enabled must be a boolean"):
+        runtime_helpers_from_params({"runtime_helpers_enabled": "yes"}, object())
+
+
+@pytest.mark.parametrize("kind", ["GIF", "WEBP", "BMP"])
+def test_other_picture_kinds_reach_a_model_as_one_still(kind: str) -> None:
+    """JB-361: local decoders read no WebP, and an ordinary GIF has more than 16 frames."""
+    from PIL import Image
+
+    buffer = io.BytesIO()
+    frames = [Image.new("RGB", (8, 6), (step * 12, 40, 200 - step)) for step in range(20)]
+    extra = {} if kind == "BMP" else {"save_all": True, "append_images": frames[1:]}
+    frames[0].save(buffer, kind, **extra)
+    image = vision_input.vision_image_from_bytes(
+        buffer.getvalue(), declared_mime_type=f"image/{kind.lower()}"
+    )
+
+    assert (image.mime_type, image.width, image.height, image.frame_count) == ("image/png", 8, 6, 1)
+    with Image.open(io.BytesIO(image.data)) as sent:
+        red, _green, blue = sent.convert("RGB").getpixel((4, 3))
+    assert red < 20 and blue > 180, "the first frame"

@@ -9,7 +9,7 @@ use iroh::Endpoint;
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 
-use crate::admission::slots_full;
+use crate::admission::{slots_full, Flight, SlotClass};
 use crate::host::{stopping, Shared, SHUTDOWN_GRACE};
 use crate::host_conn;
 
@@ -45,38 +45,44 @@ pub(crate) async fn accept_loop(
                 // Counted only once the source is validated, so a spoofed address cannot
                 // spend a real member's rate.
                 let remote = incoming.remote_addr();
-                let (admitted, relayed_share) = {
+                let admitted = {
                     let mut state = shared.lock();
                     let now = std::time::Instant::now();
                     let max = shared.limits.max_handshakes;
-                    // A relayed dial claiming a known key holds no slot of the relayed share
-                    // (review C3): strangers stalling relayed handshakes cannot lock it out.
-                    let relayed_share = matches!(remote, IncomingAddr::Relay { .. })
-                        && !state.admission.is_known_relayed(&remote);
-                    let full = if relayed_share {
-                        slots_full(&remote, state.handshakes, state.relayed_handshakes, max)
-                    } else {
-                        state.handshakes >= max
-                    };
-                    let go = !state.stopping && state.admission.before_handshake(&remote, full, now);
+                    // Relayed dials, known keys or not, draw on the relayed share, each kind in
+                    // its own part (review C3, JB-255). A source already holding its share of
+                    // handshakes in flight is treated as a full host (JB-237): it spends no
+                    // rate, and one stalling host cannot take every slot.
+                    let class = state.admission.slot_class(&remote);
+                    let slot_full = slots_full(class, state.held, max);
+                    let busy = state.admission.source_busy(&remote, max);
+                    let go = !state.stopping
+                        && state.admission.before_handshake(&remote, slot_full || busy, now);
                     if go {
-                        state.handshakes += 1;
-                        if relayed_share {
-                            state.relayed_handshakes += 1;
+                        state.held.take(class);
+                        Some((class, state.admission.begin_flight(&remote)))
+                    } else {
+                        // A busy source is counted only in the summary: the stats line moves when
+                        // the host itself is full, not on each dial of one flooding source.
+                        if slot_full && !state.stopping {
+                            state.refused_connections += 1;
+                            shared.publish(&state);
                         }
-                    } else if full && !state.stopping {
-                        state.refused_connections += 1;
-                        shared.publish(&state);
+                        None
                     }
-                    (go, relayed_share)
                 };
-                if !admitted {
+                let Some((class, flight)) = admitted else {
                     // Ignored, not refused: a refusal would read as host_refused to a member.
                     // The summary line counts it.
                     incoming.ignore();
                     continue;
-                }
-                let task = handshake(shared.clone(), incoming, relayed_share, stop_for_task);
+                };
+                let claimed = match &remote {
+                    IncomingAddr::Relay { endpoint_id, .. } => Some(*endpoint_id.as_bytes()),
+                    _ => None,
+                };
+                let slot = HandshakeSlot { shared: shared.clone(), class, flight };
+                let task = handshake(shared.clone(), incoming, slot, claimed, stop_for_task);
                 connections.spawn(task);
             }
         }
@@ -91,35 +97,31 @@ pub(crate) async fn accept_loop(
     }
 }
 
-/// Holds one handshake slot (and, for a relayed connection of a key not known, one of the
-/// relayed share) until dropped.
+/// Holds one handshake slot of its class, and its source's count in flight, until dropped.
 struct HandshakeSlot {
     shared: Arc<Shared>,
-    relayed: bool,
+    class: SlotClass,
+    flight: Flight,
 }
 
 impl Drop for HandshakeSlot {
     fn drop(&mut self) {
         let mut state = self.shared.lock();
-        state.handshakes = state.handshakes.saturating_sub(1);
-        if self.relayed {
-            state.relayed_handshakes = state.relayed_handshakes.saturating_sub(1);
-        }
+        state.held.give(self.class);
+        state.admission.end_flight(self.flight);
     }
 }
 
 /// Finishes the handshake (a failed one is a connection that never existed), then runs
-/// the connection. The caller already counted the handshake slot.
-pub(crate) async fn handshake(
+/// the connection. The caller already counted the handshake slot. `claimed` is the key a
+/// relay named for a relayed dial.
+async fn handshake(
     shared: Arc<Shared>,
     incoming: Incoming,
-    relayed: bool,
+    slot: HandshakeSlot,
+    claimed: Option<[u8; 32]>,
     mut stop: watch::Receiver<bool>,
 ) {
-    let slot = HandshakeSlot {
-        shared: shared.clone(),
-        relayed,
-    };
     let conn = tokio::select! {
         biased;
         _ = stopping(&mut stop) => None,
@@ -127,6 +129,6 @@ pub(crate) async fn handshake(
     };
     drop(slot);
     if let Some(conn) = conn {
-        host_conn::run_connection(shared, conn).await;
+        host_conn::run_connection(shared, conn, claimed).await;
     }
 }

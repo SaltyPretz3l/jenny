@@ -6,6 +6,10 @@ JSON-RPC method, persisted schema, ``turn_events[]`` kind, public tool id,
 or packaging-manifest surface changes, the matching documentation or
 domain manifest must update in the same diff.
 
+Any other path under an enforced manifest falls back to that manifest, and
+only when a file is added, moved or removed there (2026-12-22): an edit to an
+existing file moves no ownership by itself.
+
 The ``ui-ux`` domain is intentionally excluded from fallback enforcement.
 Renderer surface paths (``index.html``, ``renderer/``, ``styles/``,
 ``comet/``) do not require a same-task ``docs/manifests/ui-ux.md`` or
@@ -167,10 +171,11 @@ def _parse_status_paths(lines: str) -> list[str]:
 
 
 def _collect_git_changed_files(
-    base_ref: str | None, head_ref: str | None
+    base_ref: str | None, head_ref: str | None, *, structural_only: bool = False
 ) -> tuple[list[str], str | None]:
     return change_discovery._collect_git_changed_files(
         base_ref, head_ref, root=ROOT, run_git=_run_git_command,
+        structural_only=structural_only,
     )
 
 
@@ -320,8 +325,10 @@ def _find_surface_violations(changed_files: Sequence[str]) -> list[SurfaceViolat
     return _classify_surface_pairings(changed_files)[0]
 
 
-def _find_fallback_violations(changed_files: Sequence[str]) -> list[str]:
-    """Report changes under an enforced manifest that nothing in the diff documents.
+def _find_fallback_violations(
+    changed_files: Sequence[str], structural_files: Sequence[str]
+) -> list[str]:
+    """Report files that came or went under an enforced manifest with no doc change.
 
     Judged per OWNING manifest. The previous rule returned [] the moment any
     ``docs/**`` path appeared anywhere in the change set, so a single unrelated doc
@@ -342,7 +349,7 @@ def _find_fallback_violations(changed_files: Sequence[str]) -> list[str]:
         manifest_paths = _load_manifest_paths(manifest_path)
         if not manifest_paths:
             continue
-        for changed in changed_files:
+        for changed in structural_files:
             if changed in seen:
                 continue
             if changed.startswith("docs/"):
@@ -351,7 +358,7 @@ def _find_fallback_violations(changed_files: Sequence[str]) -> list[str]:
                 continue
             if any(_path_matches_pattern(changed, target) for target in manifest_paths):
                 fallback.append(
-                    f"{changed} falls under {manifest_path} 'paths:' "
+                    f"{changed} was added, moved or removed under {manifest_path} 'paths:' "
                     f"but neither {manifest_path} nor a paired doc changed in the diff"
                 )
                 seen.add(changed)
@@ -398,7 +405,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     surface_violations = _find_surface_violations(changed_files)
-    fallback_violations = _find_fallback_violations(changed_files)
+    # Explicit and environment lists carry no change kind, so each path in them counts.
+    structural_files = changed_files
+    if source == "git":
+        structural_files = _collect_git_changed_files(
+            args.base_ref, args.head_ref, structural_only=True
+        )[0]
+    fallback_violations = _find_fallback_violations(changed_files, structural_files)
 
     if surface_violations or fallback_violations:
         print("FAIL: doc-as-code pairing")

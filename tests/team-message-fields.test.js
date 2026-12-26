@@ -40,7 +40,7 @@ test('the kind, statuses and limits equal the Phase 0 contract', () => {
   assert.equal(fields.TEAM_MESSAGE_KIND, 'team_message');
   assert.deepEqual([...fields.TEAM_STATUSES], [...contract.TEAM_STATUSES]);
   assert.equal(Object.isFrozen(fields.TEAM_STATUSES), true);
-  assert.equal(contract.SCHEMA_VERSIONS.session_store, STORE_SCHEMA_VERSION);
+  assert.ok(STORE_SCHEMA_VERSION >= contract.SCHEMA_VERSIONS.session_store, 'the store is at or past the contract version');
   assert.deepEqual(
     [fields.LIMITS.MESSAGE_MAX_CHARS, fields.LIMITS.REFS_MAX, fields.LIMITS.EDITS_MAX],
     [contract.LIMITS.MESSAGE_MAX_CHARS, contract.LIMITS.MESSAGE_REFS_MAX, contract.LIMITS.MESSAGE_EDITS_MAX]
@@ -212,7 +212,7 @@ test('team_status and team_pinned stay absent unless valid, and an invalid one i
 /* ------------------------------------------------------------------ the migration step */
 
 test('schema 30: the step applies the rule to every message and the session rule to the record, adding nothing', () => {
-  assert.equal(STORE_SCHEMA_VERSION, 30);
+  assert.ok(STORE_SCHEMA_VERSION >= 30, 'the v30 step is part of the chain');
   const ordinary = { id: 'u0', role: 'user', content: 'plain' };
   const session = { id: 's', linked_session_ids: [], team_status: 'bogus', team_pinned: 'yes', messages: [ordinary, teamRow({ mentions: ['jenny'], turn_id: 't' }),
     { id: 'a1', role: 'assistant', content: 'x', kind: 'team_message' }, { id: 'u9', role: 'user', content: 'y', reply_count: 3 }] };
@@ -229,7 +229,7 @@ test('schema 30: the step applies the rule to every message and the session rule
   const before = JSON.stringify(payload);
   const migrated = migrateStorePayload(payload);
   assert.equal(JSON.stringify(payload), before, 'the input is not mutated');
-  assert.equal(migrated.schema_version, 30);
+  assert.equal(migrated.schema_version, STORE_SCHEMA_VERSION);
   assert.deepEqual(migrated.sessions.s.messages.map((row) => row.kind), [undefined, 'team_message', 'team_message_rejected', undefined]);
   assert.equal(migrated.sessions.t.team_status, 'active');
   assert.equal(Object.hasOwn(migrated.sessions.s, 'team_status'), false);
@@ -324,8 +324,8 @@ function openFixture(name) {
   return new ElectronSessionStore(path.join(root, 'sessions.json'), { sessionJournal: true });
 }
 
-test('the v30 fixture loads its journaled team_message row and its chat status and pin; no other chat has them', () => {
-  const store = openFixture('userdata-v30-current');
+test('the v31 fixture loads its journaled team_message row and its chat status and pin; no other chat has them', () => {
+  const store = openFixture('userdata-v31-current');
   assert.equal(store.hasPendingMigrations(), false);
   const second = store.getSession('sess_v23_second');
   const row = second.messages[2];

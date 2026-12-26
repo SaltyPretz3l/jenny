@@ -58,25 +58,28 @@ const DEFAULT_LABELS = Object.freeze({
 });
 
 function createUserControls({
-  entries, openForUser, driveByHand, finishByHand, pushCommand, focusApp, canOpen, showMenu, writeClipboard, revealFile, log = () => {},
+  entries, openForUser, driveByHand, finishByHand, pushCommand, focusApp, canOpen, isOffline = () => false, showMenu, writeClipboard, revealFile, log = () => {},
 }) {
   let labels = DEFAULT_LABELS;
   let background = '';
 
   const { withEntry } = createEntryLookup(entries);
+  const unavailable = () => ({ ok: false, reason: 'browser_unavailable' });
 
   function goTo(sessionId, text) {
     const { url, problem } = addressToUrl(text);
     if (problem) return { ok: false, reason: problem };
+    if (isOffline(sessionId)) return unavailable();
     let entry = entries.get(sessionId);
     if (!entry) {
-      if (canOpen?.(sessionId) !== true) return { ok: false, reason: 'browser_unavailable' };
+      if (canOpen?.(sessionId) !== true) return unavailable();
       const opened = openForUser(sessionId, url);
       if (opened.failure) return { ok: false, reason: opened.failure };
       ({ entry } = opened);
     }
     const verdict = entry.urlGuard.classify(url, { kind: 'navigation' });
     if (verdict.allowed !== true) return { ok: false, reason: verdict.reason || 'refused' };
+    entry.consent.noteOpenedByHand(verdict);
     driveByHand(entry);
     entry.host.loadUrl(url);
     finishByHand(entry);
@@ -86,22 +89,21 @@ function createUserControls({
   function runOp(entry, op) {
     if (op === 'stop') {
       entry.host.stopLoading();
-      return;
+      return { ok: true };
     }
+    if (isOffline(entry.sessionId)) return unavailable();
     driveByHand(entry);
     if (op === 'back') entry.host.goBack();
     else if (op === 'forward') entry.host.goForward();
     else entry.host.reload();
     finishByHand(entry);
+    return { ok: true };
   }
 
   function navigate(sessionId, request) {
     if (typeof request?.url === 'string') return goTo(sessionId, request.url);
     if (!NAVIGATION_OPS.has(request?.op)) return { ok: false, reason: 'invalid_payload' };
-    return withEntry(sessionId, (entry) => {
-      runOp(entry, request.op);
-      return { ok: true };
-    });
+    return withEntry(sessionId, (entry) => runOp(entry, request.op));
   }
 
   function zoom(sessionId, change) {

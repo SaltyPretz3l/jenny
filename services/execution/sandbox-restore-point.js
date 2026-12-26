@@ -22,12 +22,14 @@ const {
   inspectEntry,
   planUntrackedCapture,
 } = require('../workspace-git-checkpoint-untracked');
+const { checkpointOmissions, sandboxOmitSensitive } = require('./desktop-workspace-snapshot');
 const { createSandboxCheckpointApi, createSandboxGitExec } = require('../workspace-git-sandbox-checkpoint');
 
 // Untracked entries the checkpoint cannot hold but write-back never writes
 // either (a link pointing outside the folder, a special file); anything else
-// skipped would leave a written-back file without its pre-run bytes.
-const HARMLESS_SKIPS = new Set(['outside_root', 'not_regular_file']);
+// skipped would leave a written-back file without its pre-run bytes. A credential file is left out of
+// the sandbox and of the checkpoint alike ('sensitive').
+const HARMLESS_SKIPS = new Set(['outside_root', 'not_regular_file', 'sensitive']);
 
 function failure(reason) {
   return Object.assign(new Error(`restore_point_unavailable: ${reason}`), { reason: 'restore_point_unavailable', detail: reason });
@@ -46,6 +48,7 @@ function createSandboxRestorePoints({
   now = () => Date.now(),
   retention = {},
   untrackedLimits = {},
+  omitSensitive = sandboxOmitSensitive(),
 } = {}) {
   const gitExec = createSandboxGitExec(exec);
   const caps = { ...DEFAULT_UNTRACKED_LIMITS, ...untrackedLimits };
@@ -61,7 +64,8 @@ function createSandboxRestorePoints({
     if (!listed.success) return false;
     const paths = String(listed.stdout || '').split('\0').filter(Boolean);
     const realRoot = await fs.realpath(root);
-    const plan = await planUntrackedCapture(paths, caps, (relPath) => inspectEntry(fs, root, realRoot, relPath));
+    const leaveOut = await checkpointOmissions(root, paths, omitSensitive);
+    const plan = await planUntrackedCapture(paths, caps, (relPath) => (leaveOut(relPath) ? { skip: 'sensitive' } : inspectEntry(fs, root, realRoot, relPath)));
     return untrackedComplete(plan.summary);
   }
 
@@ -87,7 +91,7 @@ function createSandboxRestorePoints({
 
   async function create({ root, sessionId, signal = null } = {}) {
     if (typeof root !== 'string' || !root || !nodePath.isAbsolute(root)) throw failure('root_invalid');
-    const api = createSandboxCheckpointApi({ root, exec, retention, untrackedLimits, log, ...(fs !== fsPromises ? { fs } : {}) });
+    const api = createSandboxCheckpointApi({ root, exec, retention, untrackedLimits, omitSensitive, log, ...(fs !== fsPromises ? { fs } : {}) });
     const result = await api.createCheckpoint({ session: String(sessionId || ''), signal, allowClean: true });
     if (result?.ok !== true || result.created !== true || !SANDBOX_NAMESPACE.refIsSafe(result.ref)) {
       log('WARN', 'command_sandbox.restore_point_failed', { reason: String(result?.reason || 'checkpoint_failed') });

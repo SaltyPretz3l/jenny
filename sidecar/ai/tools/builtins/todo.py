@@ -244,6 +244,12 @@ def todo_write_tool(
             ),
         )
 
+    if items and _todos_by_session.get(session_key) == items:
+        return ToolHandlerResult(
+            output=json.dumps(
+                {"unchanged": True, "count": len(items), "todos": items}, ensure_ascii=False,
+            ),
+        )
     _remember(session_key, items)
     _persist(workspace, session_key, items)
     return ToolHandlerResult(

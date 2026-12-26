@@ -111,3 +111,28 @@ test('the sidecar notification entry point routes background load failures', () 
     disposeSidecarClient(service);
   }
 });
+
+// Row 262 D: a llama-server launch its build could not read keeps the manager's bounded detail,
+// and only while the manager's error is the one the failure reports.
+test('a llama-server failure carries the manager detail only for the error it reports', () => {
+  const llama = {
+    state: 'stopped', lastError: 'llama_server_model_unsupported:custom:projector', changedAt: 1,
+    failureDetail: { runtimeSource: 'saved', runtimeBuild: 10749, projectorType: 'muse-glimmer-1.5', exitCode: 1 },
+  };
+  const service = Object.assign(serviceForModel(), {
+    currentEngineType: 'openai-compatible',
+    options: { getLlamaServerManager: () => ({ getStatus: () => llama }) },
+  });
+  const failure = (text) => ({ method: 'runtime.load_failure', params: { ...message().params, cause: 'other', message: text, engine: 'openai-compatible' } });
+  applyRuntimeLoadFailure(service, failure('Could not load: llama_server_model_unsupported:custom:projector'));
+  assert.deepEqual(service._modelLifecycle.failure.detail,
+    { runtime_source: 'saved', runtime_build: 10749, projector_type: 'muse-glimmer-1.5', exit_code: 1 });
+  assert.equal(service._modelLifecycle.failure.managed, 'llama-server');
+  service._modelLifecycle = { state: 'ready', requested_model: 'qwen3:8b' };
+  applyRuntimeLoadFailure(service, failure('readiness_timeout'));
+  assert.equal(Object.hasOwn(service._modelLifecycle.failure, 'detail'), false, 'another error never borrows the detail');
+  llama.failureDetail = { runtimeSource: 'C:\\models', projectorType: '../x' };
+  service._modelLifecycle = { state: 'ready', requested_model: 'qwen3:8b' };
+  applyRuntimeLoadFailure(service, failure('llama_server_model_unsupported:custom:projector'));
+  assert.equal(Object.hasOwn(service._modelLifecycle.failure, 'detail'), false, 'unbounded fields are dropped');
+});

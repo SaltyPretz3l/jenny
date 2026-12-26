@@ -10,6 +10,7 @@
   top: 0;
   z-index: 1;
   display: flex;
+  flex-wrap: wrap; /* a narrow column: the buttons take a line under the project name */
   align-items: center;
   justify-content: space-between;
   gap: 6px;
@@ -28,6 +29,9 @@
 
 .ide-tree-header-actions {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin-inline-start: auto;
   align-items: center;
   gap: 2px;
 }
@@ -61,6 +65,8 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  flex: 1 1 6em;
+  max-width: max-content;
   min-width: 0;
   padding: 2px 6px;
   margin-inline-start: -6px;

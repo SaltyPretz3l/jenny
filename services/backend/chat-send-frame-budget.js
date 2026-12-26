@@ -11,8 +11,8 @@
 // MAX_OUTBOUND_FRAME_BODY_BYTES, sidecar-client._writeFrame rejects the request
 // non-retryably (FrameTooLargeError -> CMP-SIDECAR), and because every later send
 // re-ships the same oversized history the session can NEVER send again. The
-// sidecar's 40-message semantic compaction (MAX_SEMANTIC_MESSAGES) runs AFTER
-// receipt and does not bound the transport frame.
+// sidecar's semantic admission (MAX_SEMANTIC_MESSAGES) runs AFTER receipt and does
+// not bound the transport frame.
 //
 // First defence: projection. Electron keeps the full transcript locally for
 // recall, compaction, transcript queries, and telemetry, but Python reads only
@@ -53,6 +53,10 @@ const {
 const FRAME_BUDGET_RESERVE_BYTES = 512 * 1024;
 const CHAT_SEND_FRAME_BUDGET_BYTES =
   MAX_OUTBOUND_FRAME_BODY_BYTES - FRAME_BUDGET_RESERVE_BYTES;
+
+// The sidecar refuses a longer chat.send `messages` list outright
+// (MAX_CHAT_MESSAGES_PER_REQUEST in sidecar/runtime/chat_message_validation.py).
+const MAX_CHAT_SEND_MESSAGES = 16_384;
 
 function byteLength(value) {
   return Buffer.byteLength(JSON.stringify(value), 'utf8');
@@ -223,9 +227,10 @@ function boundCanonicalSessionMessagesForFrame(params, options = {}) {
   };
 }
 
-// Last-resort escalation, ordered narrowest-last. Only reached when emptying
-// canonical_session_messages entirely still leaves the frame over budget, i.e.
-// the compact provider `messages` array is itself the offender.
+// Last-resort escalation, ordered narrowest-last. Only reached when the compact
+// provider `messages` array is itself the offender: emptying
+// canonical_session_messages entirely still leaves the frame over budget, or the
+// array holds more messages than the sidecar accepts.
 //
 // These scopes are safe where a byte-wise trim of `messages` is NOT: 'recent'
 // routes through selectRecentTurnGroups, which slices WHOLE user-anchored turn
@@ -248,14 +253,16 @@ function fitChatSendParamsToFrameBudgetWithOutcome(params, options = {}) {
   const bindOptions = Number.isFinite(options.budgetBytes)
     ? { budgetBytes: options.budgetBytes }
     : {};
+  const overCount = (attempt) => (attempt.params?.messages?.length || 0) > MAX_CHAT_SEND_MESSAGES;
+  const fits = (attempt) => (attempt.trim ? attempt.trim.fitsBudget : true) && !overCount(attempt);
   const first = boundCanonicalSessionMessagesForFrame(params, bindOptions);
-  if (!first.trim) {
+  if (!first.trim && !overCount(first)) {
     return { params: first.params, outcome: { fitsBudget: true, historyScopeFallback: null, trim: null } };
   }
 
   let best = first;
   let historyScopeFallback = null;
-  if (!first.trim.fitsBudget && typeof rebuildMessages === 'function') {
+  if (!fits(first) && typeof rebuildMessages === 'function') {
     for (const historyScope of HISTORY_SCOPE_FALLBACKS) {
       const messages = rebuildMessages(historyScope);
       if (!Array.isArray(messages)) {
@@ -265,7 +272,7 @@ function fitChatSendParamsToFrameBudgetWithOutcome(params, options = {}) {
       // `messages` array frees budget that canonical history can reclaim.
       best = boundCanonicalSessionMessagesForFrame({ ...params, messages }, bindOptions);
       historyScopeFallback = historyScope;
-      if (!best.trim || best.trim.fitsBudget) {
+      if (fits(best)) {
         break;
       }
     }
@@ -273,7 +280,7 @@ function fitChatSendParamsToFrameBudgetWithOutcome(params, options = {}) {
 
   // best.trim === null means the narrowed frame fits with the canonical array
   // fully intact, so there is no trim record to report — it still fits.
-  const fitsBudget = best.trim ? best.trim.fitsBudget : true;
+  const fitsBudget = fits(best);
   if (typeof log === 'function') {
     log(fitsBudget ? 'WARN' : 'ERROR', 'chat.canonical_session_frame_trimmed', {
       ...first.trim,
@@ -282,6 +289,7 @@ function fitChatSendParamsToFrameBudgetWithOutcome(params, options = {}) {
       // describe a superseded attempt.
       finalBytes: byteLength(best.params),
       fitsBudget,
+      ...(overCount(first) ? { messageCount: params.messages.length, messageCap: MAX_CHAT_SEND_MESSAGES } : {}),
       ...(historyScopeFallback ? { historyScopeFallback } : {}),
     });
   }
@@ -295,6 +303,7 @@ module.exports = {
   CHAT_SEND_FRAME_BUDGET_BYTES,
   FRAME_BUDGET_RESERVE_BYTES,
   HISTORY_SCOPE_FALLBACKS,
+  MAX_CHAT_SEND_MESSAGES,
   boundCanonicalSessionMessagesForFrame,
   fitChatSendParamsToFrameBudgetWithOutcome,
   projectCanonicalSessionMessagesForSend,

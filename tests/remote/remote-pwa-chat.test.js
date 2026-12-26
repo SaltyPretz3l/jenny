@@ -114,8 +114,8 @@ test('the snapshot is read with limit 30 and renders the person in a bubble and 
   assert.equal(jenny.querySelector('pre code').textContent.trim(), 'round(a + b)');
   const head = r.headers.at(-1);
   assert.equal(head.title, 'Tax notes');
-  assert.equal(head.sub, 'Mock one · Ask');
-  assert.equal(typeof head.onSub, 'function');
+  assert.equal(head.sub, '', 'the general project is not named');
+  assert.equal(head.onSub, undefined);
 });
 
 test('Earlier messages pages back with before_message_id and keeps what is shown', async () => {
@@ -219,8 +219,8 @@ test('Send sends the text, clears the field and shows the running state', async 
   assert.equal(r.q('[data-role="field"] .inv-text-field-control').placeholder, 'Steer Jenny…');
 });
 
-test('a send the PC refused after taking the attachments clears their chips; a busy refusal (before it took them) and a network failure keep them', async () => {
-  for (const [reason, chipsLeft] of [['session_busy', 1], ['not_reachable', 0], ['network', 1]]) {
+test('a send the PC refused keeps the chips, whether or not the PC had taken the files', async () => {
+  for (const [reason, chipsLeft] of [['session_busy', 1], ['not_reachable', 1], ['network', 1]]) {
     const r = await rig({ handlers: { 'chat.send': () => { const e = new Error(reason); e.reason = reason; throw e; } } }).mount();
     r.q('[data-action="plus"]').click();
     r.q('[data-row="photo"]').click();
@@ -344,30 +344,29 @@ test('the + button opens the sheet', async () => {
   const r = await rig().mount();
   r.q('[data-action="plus"]').click();
   assert.ok(r.q('[data-role="sheet"]'));
-  assert.equal(r.all('[data-row]').length, 5);
+  assert.equal(r.all('[data-row]').length, 3);
 });
 
 // ---- the work line ----
 
-test('the work line shows the count and current step while working, unfolds to steps and folds to "n steps" after', async () => {
+test('the work line says the step it is on while working, opens the steps and counts them after', async () => {
   const diff = { path_label: 'totals.js', unified: '--- a\n+++ b\n@@ -1 +1 @@\n-x\n+y', added: 1, removed: 1, truncated: false };
   const steps = [msg('m1', 'user', 'Fix it'), toolRow('t1', 'c1', 'read_file', 'completed', 'totals.js'), toolRow('t2', 'c2', 'edit_file', 'completed', 'totals.js', diff), toolRow('t3', 'c3', 'run_command', 'running', 'npm test')];
   const r = await rig({ snap: running({ messages: steps }) }).mount();
   const toggle = r.q('[data-action="work-toggle"]');
-  assert.equal(toggle.textContent.trim(), 'Working · 3 steps · npm test');
-  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(toggle.textContent.trim(), 'npm test');
   assert.equal(r.all('[data-role="step"]').length, 0);
   toggle.click();
   assert.equal(r.all('[data-role="step"]').length, 3);
-  assert.ok(r.q('[data-role="steps"] .rp-code'), 'an edit shows its diff in the mono face');
+  assert.ok(r.q('[data-role="steps"] [data-role="diff"]'), 'an edit shows its diff');
   r.event('tool_changed', { stream_id: 'st1', call_id: 'c4', tool_name: 'write_file', status: 'running' });
-  assert.match(r.q('[data-action="work-toggle"]').textContent, /Working · 4 steps/);
+  assert.equal(r.q('[data-action="work-toggle"]').textContent.trim(), 'write file');
+  assert.equal(r.all('[data-role="step"]').length, 4);
   r.world.snap = snapshot({ messages: [...steps, msg('m9', 'assistant', 'Done.')] });
   r.event('turn_finished', { stream_id: 'st1', outcome: 'complete' });
   await settle();
   const folded = r.q('[data-action="work-toggle"]');
   assert.equal(folded.textContent.trim(), '3 steps');
-  assert.equal(r.all('[data-role="step"]').length, 0);
   folded.click();
   assert.equal(r.all('[data-role="step"]').length, 3);
   assert.equal(r.q('[data-action="pause"]'), null, 'no Pause once the turn is over');

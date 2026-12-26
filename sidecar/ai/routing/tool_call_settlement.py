@@ -9,11 +9,16 @@ row and a failed outcome, so budget accounting and the timeline stay whole.
 
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Sequence
 from typing import Any
 
-from sidecar.ai.error_codes import CMP_APPROVAL_REJECTED, CMP_TOOL_APPROVAL_WINDOW_DROPPED
+from sidecar.ai.error_codes import (
+    CMP_APPROVAL_REJECTED,
+    CMP_TOOL_APPROVAL_WINDOW_DROPPED,
+    CMP_TOOL_PRECONDITION_UNMET,
+)
 from sidecar.ai.routing import router as _router
 from sidecar.ai.routing.tool_call_prefilter import _blocked_outcome, _record_filtered_outcome
 from sidecar.runtime.diagnostics import log_event
@@ -43,6 +48,29 @@ APPROVAL_WINDOW_BATCH_SUMMARY_TEMPLATE = (
 )
 # Same count as the loop-stop guard's three identical calls.
 _APP_REFUSAL_REPEAT_LIMIT = 3
+# Electron stores the same class and sentence on its row (APP_REFUSED_METADATA in
+# chat-stream-tool-approval.js), so a later turn reads what this one did.
+_APP_REFUSED_REMEDIATION = (
+    "The app refused this; nobody denied it. Act on the reason below, and call again "
+    "only with a request that reason allows."
+)
+
+
+def _app_refusal_outcome_fields(refusal: str) -> dict[str, Any]:
+    """The error code and metadata for a call that ended before it ran.
+
+    An app check answers with ``{"ok": false, "reason": ...}``. Plain text is a
+    person's decision (their standing rule, or a Deny with guidance), a denial.
+    """
+    try:
+        checked = json.loads(refusal)
+    except ValueError:
+        checked = None
+    metadata: dict[str, object] = {"app_refused": True, "effects": "none"}
+    if not (isinstance(checked, dict) and checked.get("ok") is False):
+        return {"error_code": CMP_APPROVAL_REJECTED, "metadata": metadata}
+    metadata.update(failure_class="precondition_unmet", remediation=_APP_REFUSED_REMEDIATION)
+    return {"error_code": CMP_TOOL_PRECONDITION_UNMET, "metadata": metadata}
 
 
 def apply_pending_worktree_transition(
@@ -233,9 +261,7 @@ def settle_app_refused_call(
     call = approved_call(plan, plan.tool_calls)
     if not refusal or call is None:
         return False
-    tool_result = _blocked_outcome(
-        call, output=refusal, error_code=CMP_APPROVAL_REJECTED, metadata={"app_refused": True}
-    )
+    tool_result = _blocked_outcome(call, output=refusal, **_app_refusal_outcome_fields(refusal))
     outcomes.append(tool_result)
     working_messages.append(kernel._assistant_tool_call_message(plan.generation_result, call))
     working_messages.append(kernel._tool_result_message(call, tool_result))
@@ -247,7 +273,7 @@ def settle_app_refused_call(
         event="ai.router.app_refusal_settled",
         message="The app refused a tool call before any card; the turn continues.",
         status="blocked",
-        data={"tool": str(getattr(call, "tool_id", "") or ""), "code": CMP_APPROVAL_REJECTED},
+        data={"tool": str(getattr(call, "tool_id", "") or ""), "code": tool_result.error_code},
         request_id=plan.request_id,
         session_id=plan.session_id,
     )

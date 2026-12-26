@@ -222,3 +222,16 @@ test('a preemption that arrives after the answer stops the work still to do', as
   assert.equal(preemptibleAuxiliaryCount(service), 0);
   assert.equal(lanes.snapshot().active_leases, 0);
 });
+
+test('a person\'s cancel keeps the lane until the sidecar answers, so a chat turn right after it waits', async () => {
+  const held = fixture();
+  const stop = new AbortController();
+  const { outcome } = held.request('prompt.enhance', { preemptible: true, cancelSignal: stop.signal });
+  stop.abort();
+  assert.equal(held.cancels().length, 1);
+  assert.equal(preemptibleAuxiliaryCount(held.service), 1);
+  assert.deepEqual((({ settled, abandoned }) => ({ settled, abandoned }))(await preemptAuxiliaryInference(held.service)), { settled: 1, abandoned: 0 });
+  assert.equal((await outcome).error.reason, 'auxiliary_preempted');
+  assert.equal(held.cancels().length, 1, 'asked once');
+  assert.equal(held.logs.some(({ level }) => level === 'ERROR'), false);
+});

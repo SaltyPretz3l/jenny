@@ -142,7 +142,7 @@ test('a bad payload for any of the ten methods is refused in main with zero host
   registerTeam({ handle: (channel, fn) => handlers.set(channel, fn) }, {
     featureFlags: { team: true }, userDataPath: host.userData, getSecureStore: () => host.secureStore, readOfflineMode: () => 'disabled',
     sendBridgeEvent: (path, payload) => { if (path === 'team.onState') host.states.push(JSON.parse(JSON.stringify(payload))); },
-    authorization: {}, getMainLifecycle: () => ({ registerShutdownTask: (task) => shutdown.push(task) }),
+    authorization: { authorize: () => true }, getMainLifecycle: () => ({ registerShutdownTask: (task) => shutdown.push(task) }),
     log: host.log, serviceOptions: host.serviceOptions(),
   });
   const kebab = (name) => name.replace(/[A-Z]/gu, (letter) => `-${letter.toLowerCase()}`);

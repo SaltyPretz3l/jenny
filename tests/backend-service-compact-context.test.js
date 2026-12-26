@@ -119,7 +119,7 @@ test('compactContextNow maps plain canonical messages to exact {role, content} r
     calls[0].messages,
     [
       // The attachment itself is dropped; the replay note naming it stays (LFM3 findings F2).
-      { role: 'user', content: 'hello\n\n[Attached to this message earlier, not shown again: Attachment (text file)]' },
+      { role: 'user', content: 'hello\n\n[Attached to this message earlier, not shown again and not a project file: Attachment (text file)]' },
       { role: 'assistant', content: 'hi there' },
     ],
     'messages must be mapped to plain {role, content}, dropping ids/attachments/timestamps'

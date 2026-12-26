@@ -23,6 +23,8 @@ from sidecar.ai.error_codes import (
     CMP_ROUTE_FAIL_CLOSED,
     CMP_ROUTE_TOOL_DISABLED,
     CMP_TOOL_POLICY_DENIED,
+    CMP_TOOL_READ_SNAPSHOT_REQUIRED,
+    CMP_TOOL_STALE_READ_SNAPSHOT,
 )
 from sidecar.ai.execution_policy import (
     BUILTIN_MCP_SERVER_NAME,
@@ -76,7 +78,9 @@ _BLOCK_MESSAGE = (
 # the approval path itself).
 _ALWAYS_ASK_CARD_REASON = "App settings change only with your approval."
 _ALWAYS_ASK_CARD_REASONS = {
-    "chat_configure": "A chat's model, effort or run mode changes only with your approval.",
+    "chat_configure": (
+        "A chat's project, model, effort or run mode changes only with your approval."
+    ),
     "schedule_change": "A scheduled check changes only with your approval.",
     "project_create": "A new project gets a folder only with your approval.",
     "session_export": "A copy of a chat is saved to your Downloads folder only with your approval.",
@@ -624,7 +628,8 @@ def desktop_tool_dispatch_decision(tool: Any, config: Any) -> tuple[bool, str | 
 
 # Row 184 W3: a writing helper keeps one in-process tool (it reads its own earlier output),
 # and never names a path under .git: a rewritten .git pointer would repoint its worktree.
-_HELPER_SYNTHETIC_ALLOWED = frozenset({"recall_tool_output"})
+# Row 257 Wave 6: and it may message the helpers of its run, when Electron lets it.
+_HELPER_SYNTHETIC_ALLOWED = frozenset({"recall_tool_output", "message_helper"})
 _HELPER_PATH_KEYS = frozenset({"path", "file_path", "source", "destination", "moves"})
 _GIT_SEGMENT = re.compile(r"^(?:\.git|git~\d+)$", re.IGNORECASE)
 
@@ -639,10 +644,13 @@ def require_helper_write_dispatch(
         return
     if tool_id in _HELPER_SYNTHETIC_ALLOWED:
         return
+    specialist = getattr(getattr(request_context, "runtime_helper", None), "specialist", None)
+    if tool_id == "memory" and getattr(specialist, "memory", None) is not None:
+        return  # row 257 Wave 5: its own notes, never a file
     if synthetic or getattr(descriptor, "server_name", "") != BUILTIN_MCP_SERVER_NAME:
         raise ToolExecutionFailure(
             code=CMP_TOOL_POLICY_DENIED,
-            message="a writing helper can use only the file and git tools in its own worktree",
+            message="a writing helper can use only file and git tools",
             retryable=False,
         )
     if any(_names_git_metadata(value) for key, value in arguments.items()
@@ -652,6 +660,33 @@ def require_helper_write_dispatch(
             message="a writing helper cannot change files under .git",
             retryable=False,
         )
+    if (
+        tool_id == "edit_file" and writes_shared_folder(request_context)
+        and "expected_read_snapshot" not in arguments
+    ):
+        # Row 257 Wave 4: with other writers in the folder, a matching text is not enough.
+        raise ToolExecutionFailure(
+            code=CMP_TOOL_READ_SNAPSHOT_REQUIRED,
+            message=(
+                "other writers may change this folder, so read the whole file with read_file "
+                "(no offset or limit) before editing it, then retry"
+            ),
+            retryable=False,
+        )
+
+
+def writes_shared_folder(request_context: Any) -> bool:
+    """True for a helper session that edits the project folder itself (row 257 Wave 4, D8)."""
+    write = getattr(getattr(request_context, "runtime_helper", None), "write", None)
+    return getattr(write, "kind", "") == "shared"
+
+
+def note_shared_conflict(
+    request_context: Any, error_code: Any, metadata: dict[str, Any]
+) -> None:
+    """A shared-folder edit refused because the file changed since it was read is a conflict."""
+    if error_code == CMP_TOOL_STALE_READ_SNAPSHOT and writes_shared_folder(request_context):
+        metadata["outcome"] = "conflict"
 
 
 def _names_git_metadata(value: Any) -> bool:

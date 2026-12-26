@@ -430,3 +430,24 @@ test('production retention does not prune a compacted work that still has a reti
   assert.ok(runtime.store.get(h.work.work_id), 'work record with retired checkpoint tombstone is kept');
   assert.equal(runtime.store.get(h.work.work_id).input.kind, 'terminal_tombstone');
 });
+
+// Row 257 2G: child_run schema 2 names an owner root as well as a run or a turn; the retained tombstone keeps it.
+for (const rootKind of ['turn', 'owner']) test(`retention keeps the child_run of a helper under a ${rootKind} root as a valid tombstone`, t => {
+  const h = fixture(t);
+  const sha = character => character.repeat(64);
+  const childRun = { schema_version: 2, root_kind: rootKind, root_run_id: `rootrun_${sha('a')}`,
+    root_work_id: `ownerroot_${sha('a')}`, parent_work_id: `ownerroot_${sha('a')}`, parent_turn_id: `ownerturn_${sha('a')}`,
+    spawn_call_id: 'owner_launch', args_sha256: sha('b'), authority_fingerprint: sha('c') };
+  const input = { schema_version: 1, kind: 'child_chat', route: { provider_id: 'local', configuration_revision: 'config:1' },
+    child_run: childRun, request: { sessionId: 'session_1', prompt: 'private request '.repeat(1000), runtimeChildReadOnly: true } };
+  let work = h.store.submit({ ...h.submission('1'), input }).record;
+  work = h.store.transition(work.work_id, { expectedRevision: work.revision, to: 'running', reason: 'admitted', attempt }).record;
+  h.store.transition(work.work_id, { expectedRevision: work.revision, to: 'completed', expectedAttempt: work.attempt,
+    reason: 'producer_settled' });
+  h.age();
+  h.store.compactTerminalDetail({ canCompact: () => true });
+  const retained = h.store.get('work_1');
+  assert.equal(retained.input.kind, 'terminal_tombstone');
+  assert.deepEqual(retained.input.child_run, childRun);
+  assert.equal(validateWorkRecord(retained).ok, true);
+});

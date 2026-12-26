@@ -10,7 +10,7 @@ const prefs = require('../renderer/team/renderer-team-list-prefs');
 
 const T1 = 'team_one';
 const T2 = 'team_two';
-const DEFAULTS = { width: 288, side: 0, hidden: false, folds: { channels: false, directs: false, projects: false, gpus: false, people: false }, projects: {}, resolved: {} };
+const DEFAULTS = { width: 288, side: 0, hidden: false, folds: { channels: false, directs: false, projects: false, at_work: false, gpus: false, people: false }, projects: {}, resolved: {} };
 
 // A window with a localStorage of its own for one test; `fail` makes every write throw.
 function storage(t, { seed = null, fail = false } = {}) {
@@ -44,8 +44,8 @@ test('values are clamped and typed: the width to 220..420, the side to 320..640 
   assert.deepEqual([prefs.write(T1, { width: 100 }).width, prefs.write(T1, { width: 9000 }).width, prefs.write(T1, { width: 300.6 }).width, prefs.write(T1, { width: 'wide' }).width], [220, 420, 301, 288]);
   assert.deepEqual([prefs.write(T1, { side: 10 }).side, prefs.write(T1, { side: 9000 }).side, prefs.write(T1, { side: 0 }).side, prefs.write(T1, { side: null }).side], [320, 640, 0, 0]);
   assert.deepEqual([prefs.write(T1, { hidden: 'yes' }).hidden, prefs.write(T1, { hidden: true }).hidden], [false, true]);
-  assert.deepEqual(prefs.write(T1, { folds: { projects: 1, people: true, gpus: true, other: true } }).folds, { ...DEFAULTS.folds, people: true, gpus: true }, 'only the five sections, only true folds');
-  assert.deepEqual([prefs.clampWidth(NaN), prefs.clampSide(-5), prefs.WIDTH.base, prefs.SECTIONS.length], [288, 0, 288, 5]);
+  assert.deepEqual(prefs.write(T1, { folds: { projects: 1, people: true, gpus: true, other: true } }).folds, { ...DEFAULTS.folds, people: true, gpus: true }, 'only the six sections, only true folds');
+  assert.deepEqual([prefs.clampWidth(NaN), prefs.clampSide(-5), prefs.WIDTH.base, prefs.SECTIONS.length], [288, 0, 288, 6]);
 });
 
 test('a bad stored record falls back to defaults: not JSON, another version, a wrong shape, values out of range', (t) => {

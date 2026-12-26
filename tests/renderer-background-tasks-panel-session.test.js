@@ -57,6 +57,12 @@ test('finishedCount(): the tasks the page lists that are not live (a finished co
   h.close();
 });
 
+test('a linked chat the owner stopped reads Stopped, one that ended reads Finished', () => {
+  const render = require('../renderer/features/renderer-background-tasks-panel-render');
+  const word = (state) => render.detailOf(render.buildTasks({ items: [{ source_kind: 'linked_chat_turn', session_id: 'c', state, title: 'T' }] })[0]);
+  assert.deepEqual([word('cancelled'), word('completed'), word('failed'), word('running')], ['Stopped', 'Finished', 'Failed', 'Running']);
+});
+
 test('stopRun(id): a linked chat stops through stopSession, a command through the jobs bridge, an unknown id is false', async () => {
   const h = harness();
   await h.panel.open({ sessionId: 's1' });

@@ -251,6 +251,8 @@ async function searchWorkspaceFiles({
   wholeWord = false,
   include = [],
   exclude = [],
+  // `skip(relPath, { directory })`: a path it names is not entered, read or counted as a match.
+  skip = null,
   maxResults,
   maxFileBytes = SEARCH_DEFAULTS.maxFileBytes,
   maxTotalBytes = SEARCH_DEFAULTS.maxTotalBytes,
@@ -287,10 +289,9 @@ async function searchWorkspaceFiles({
     include: searchFilters.sanitizeGlobList(include),
     exclude: searchFilters.sanitizeGlobList(exclude),
   });
-  const skipDirectory = pathFilter.active
-    ? (name, relPath) => activeIgnorePolicy.shouldSkipDirectory(name, relPath)
-      || pathFilter.skipsDirectory(relPath)
-    : activeIgnorePolicy.shouldSkipDirectory;
+  const skipDirectory = (name, relPath) => activeIgnorePolicy.shouldSkipDirectory(name, relPath)
+    || (pathFilter.active && pathFilter.skipsDirectory(relPath))
+    || Boolean(skip?.(relPath, { directory: true }));
   // With a filter, the file budget counts accepted files only (row 82 X1): the walk runs
   // to its own ceiling and the accepted count stops it at the caller's budget.
   const fileCap = normalizePositiveInteger(maxFiles, SEARCH_DEFAULTS.maxFiles, 50000);
@@ -331,6 +332,7 @@ async function searchWorkspaceFiles({
     onCleanupError: () => onWarning?.('directory_close_failed'),
     onFile: async (relPath) => {
       if (ensureCurrent()) return false;
+      if (skip?.(relPath, { directory: false })) return true;
       // Globs test the root-relative path (never scope-relative); a filtered file is
       // neither read nor counted as matched.
       if (pathFilter.active) {

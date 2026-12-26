@@ -146,7 +146,8 @@ function createFakeWindow(id) {
   windowRef.id = id;
   windowRef.showCalls = 0;
   windowRef.showInactiveCalls = 0;
-  windowRef.webContents = new FakeEmitter();
+  const url = require('node:url').pathToFileURL(require('../services/main/ipc-sender-authorization').MAIN_DOCUMENT_PATH).href;
+  windowRef.webContents = Object.assign(new FakeEmitter(), { mainFrame: { url }, getURL: () => url });
   windowRef.isDestroyed = () => destroyed;
   windowRef.isVisible = () => visible;
   windowRef.show = () => {
@@ -220,7 +221,7 @@ test('revealInactive shows the window without activating it (no focus steal)', (
   });
 
   windowRef.emit('ready-to-show');
-  ipcMain.emit(readyChannel, { sender: windowRef.webContents });
+  ipcMain.emit(readyChannel, { sender: windowRef.webContents, senderFrame: windowRef.webContents.mainFrame });
 
   assert.equal(windowRef.showInactiveCalls, 1, 'revealed via showInactive');
   assert.equal(windowRef.showCalls, 0, 'never called the focus-stealing show()');
@@ -245,7 +246,7 @@ test('default (revealInactive false) reveals via show(), not showInactive', () =
   });
 
   windowRef.emit('ready-to-show');
-  ipcMain.emit(readyChannel, { sender: windowRef.webContents });
+  ipcMain.emit(readyChannel, { sender: windowRef.webContents, senderFrame: windowRef.webContents.mainFrame });
 
   assert.equal(windowRef.showCalls, 1, 'revealed via show() by default');
   assert.equal(windowRef.showInactiveCalls, 0, 'showInactive not used by default');
@@ -289,11 +290,14 @@ test('stale startup callbacks do not reveal or log against a replacement window'
   assert.equal(timers.count(), 1);
   assert.equal(ipcMain.listenerCount(readyChannel), 1);
 
-  ipcMain.emit(readyChannel, { sender: oldWindow.webContents });
+  ipcMain.emit(readyChannel, {});
+  ipcMain.emit(readyChannel, { sender: newWindow.webContents, senderFrame: {} });
+  assert.equal(ipcMain.listenerCount(readyChannel), 1);
+  ipcMain.emit(readyChannel, { sender: oldWindow.webContents, senderFrame: oldWindow.webContents.mainFrame });
   assert.deepEqual(readyEvents, []);
 
   newWindow.emit('ready-to-show');
-  ipcMain.emit(readyChannel, { sender: newWindow.webContents });
+  ipcMain.emit(readyChannel, { sender: newWindow.webContents, senderFrame: newWindow.webContents.mainFrame });
 
   assert.deepEqual(readyEvents, [{
     source: 'ready-to-show',
@@ -332,7 +336,7 @@ test('the window reveals at its first paint without waiting for the renderer rea
   assert.equal(timers.count(), 0, 'the reveal backstop is cleared');
   assert.equal(ipcMain.listenerCount(readyChannel), 0, 'the ready listener is detached');
 
-  ipcMain.emit(readyChannel, { sender: windowRef.webContents });
+  ipcMain.emit(readyChannel, { sender: windowRef.webContents, senderFrame: windowRef.webContents.mainFrame });
   windowRef.webContents.emit('did-finish-load');
   assert.equal(windowRef.showCalls, 1, 'later load signals never reveal twice');
   assert.equal(readyEvents.length, 1);
@@ -356,7 +360,7 @@ test('a renderer ready signal before any paint does not reveal an unpainted wind
     onWindowClosed() {},
   });
 
-  ipcMain.emit(readyChannel, { sender: windowRef.webContents });
+  ipcMain.emit(readyChannel, { sender: windowRef.webContents, senderFrame: windowRef.webContents.mainFrame });
   assert.equal(windowRef.showCalls, 0);
   windowRef.webContents.emit('did-finish-load');
   assert.equal(windowRef.showCalls, 1, 'the load completing reveals it');

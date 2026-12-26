@@ -364,13 +364,24 @@
       });
     }
 
-    function appendChunk(payload) {
+    function appendChunk(payload, showToastMessage = () => {}) {
       if (disposed) return false;
       const identity = readIdentity(payload);
       if (!identity.callId) return false;
       const hasLines = Array.isArray(payload && payload.lines) && payload.lines.length > 0;
       const hasPartial = Boolean(payload && payload.partial);
       if (!hasLines && !hasPartial) return false;
+
+      const prefix = 'jenny-notice:';
+      if (payload.sequence === 0 && !payload.lines?.length && payload.partial?.startsWith(prefix)) {
+        let notice;
+        try { notice = JSON.parse(payload.partial.slice(prefix.length)); } catch (_error) { /* ordinary output */ }
+        if (notice?.code === 'workspace_busy_waiting' && notice.params?.tool === payload.toolName) {
+          const partial = jt('chat.streamActivity.waitingForOtherChat', 'Waiting for another chat to finish a command in this folder.');
+          payload = { ...payload, partial };
+          showToastMessage(partial, { sessionId: payload.sessionId, dedupeKey: 'workspace-wait-' + payload.sessionId });
+        }
+      }
 
       // Record FIRST: the tool_use render is async, so early chunks can land
       // before the row exists.

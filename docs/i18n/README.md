@@ -17,7 +17,6 @@ Run these from the repository root:
 node scripts/i18n/ledger.js scan
 node scripts/i18n/ledger.js check
 node scripts/i18n/ledger.js sample --seed 101 --per-stratum 3
-node scripts/i18n/build-catalogs.js
 node scripts/i18n/validate-catalogs.js
 python scripts/checks/check_i18n_ledger.py
 python scripts/checks/check_i18n_catalogs.py
@@ -25,11 +24,13 @@ python scripts/checks/check_i18n_catalogs.py
 
 `scan` regenerates `STRING_LEDGER.json`, `STRING_LEDGER.md`, `locales/en.json`, and `locales/qps-ploc.json`. It does not change the shrink-only baseline. `scan --write-baseline` rewrites `string_ledger_baseline.json` and is reserved for intentional baseline creation or removal after review. `sample` regenerates `SAMPLING_AUDIT.md`; reviewer verdicts are then filled manually and are not checked by the scanner.
 
+The commit hook does the `scan` for you: `scripts/i18n/sync-on-commit.js pre` regenerates the four outputs and adds them to a commit that touches a scanned source, and `post` levels the real index after a `git commit -- <paths>`. It stands down, and says so, while any scanned source in the working tree is not part of the commit, because the scan would pick up that unfinished text; then run `scan` yourself once the tree holds only your change.
+
 `check` compares every generated artifact byte-for-byte, rejects pending occurrence IDs absent from the baseline, rejects stale baseline IDs, and rejects scanner errors. A normal copy migration therefore shrinks the baseline; new untranslated copy cannot silently replace it.
 
 ## Catalog files
 
-The JSON files in `locales/` are the translation source catalogs. Run `build-catalogs.js` after a ledger scan or translation edit to deterministically write the browser-ready `<tag>.catalog.js` files; the generated scripts register through `jennyI18n.load(...)`, and the builder removes scripts that no longer have matching JSON. `validate-catalogs.js` checks non-English catalogs for English-key parity, locale plural categories, placeholders, markup, carriage returns, and excessive expansion. The policy wrapper verifies committed scripts against a temporary regeneration before validating them.
+The JSON files in `locales/` are the only catalogs; there is no generated script copy and nothing to rebuild after an edit (row 263). The main process reads `<tag>.json` for its own strings (`services/i18n-main.js`) and, before a desktop window loads, for that window's first paint: `services/main/boot-locale.js` binds the catalog to the window, the preload asks for it once and only for a non-English window (`services/boot-locale-bridge.js`), and `renderer/shared/i18n-bootstrap.js` passes it to `jennyI18n.load(...)`. The hosted browser build fetches the same file. `validate-catalogs.js` checks non-English catalogs for English-key parity, locale plural categories, placeholders, markup, carriage returns, and excessive expansion; the policy wrapper also fails on any non-JSON file in `locales/`.
 
 ## Migrating a string
 
@@ -42,7 +43,7 @@ After migration:
 1. Run `node scripts/i18n/ledger.js scan`.
 2. Remove the stale migrated occurrence ID reported by `check` from `string_ledger_baseline.json`; do not regenerate the whole baseline merely to hide unexplained growth.
 3. Do not translate. Leave the other `locales/<tag>.json` files alone, also when rewording or removing an existing string: a language without the key shows the English default, a translation whose English has since changed is reported as stale, and the translation pass below repays both before the next public release.
-4. Run `node scripts/i18n/build-catalogs.js`, then `node scripts/i18n/ledger.js check`, `python scripts/checks/check_i18n_catalogs.py`, and the focused tests. The catalog policy wrapper verifies the generated scripts, validates every translation that is present, and counts the keys still waiting for the pass.
+4. Run `node scripts/i18n/ledger.js check`, `python scripts/checks/check_i18n_catalogs.py`, and the focused tests. The catalog policy wrapper validates every translation that is present and counts the keys still waiting for the pass.
 
 The English catalog is derived from defaults at translation calls and current English content at marked HTML sites. Conflicting defaults for the same key are scanner errors. The pseudolocale accents text, adds expansion padding, and leaves `{param}` tokens unchanged.
 
@@ -86,7 +87,7 @@ Named remainders live in `scripts/i18n/remainders.json` and match occurrences by
 
 The shipped languages are the tags listed in `services/shell-config-normalizers.js` (`en` plus 18 others); the first-run default is seeded from `app.getLocale()` by `services/main/runtime-service-composition.js` through `mapAppLocaleToUiLanguage` in `services/i18n-main.js`. Settings > Appearance > Language persists the `chatUi.uiLanguage` choice and its renderer cache (`jenny.ui.language`). `services/main/main-window-composition.js` projects the saved tag as `jennyUiLanguage` into the desktop window URL; `renderer/shared/i18n-bootstrap.js` gives that projection precedence over the cache and loads `<tag>.catalog.js` before static-node localization. It sets `<html lang dir>` at boot (`ar` is right-to-left), so the current renderer needs a restart to switch. Main-process translation is updated when the saved language changes.
 
-The original non-English catalogs in `locales/` were machine-drafted for 1.0.1: each language was authored in one Codex session from `locales/en.json`, sentence by sentence, with a residual-English audit and the mechanical validator as the floor. That provenance does not establish native-speaker review of the current catalogs. Treat wording reports as ordinary bugs: fix the value in `locales/<tag>.json`, run `node scripts/i18n/build-catalogs.js`, and commit both files. A dictionary or word-substitution generator is not an acceptable way to produce or repair a catalog; the first 1.0.1 drafts made that way were discarded.
+The original non-English catalogs in `locales/` were machine-drafted for 1.0.1: each language was authored in one Codex session from `locales/en.json`, sentence by sentence, with a residual-English audit and the mechanical validator as the floor. That provenance does not establish native-speaker review of the current catalogs. Treat wording reports as ordinary bugs: fix the value in `locales/<tag>.json`, run `node scripts/i18n/validate-catalogs.js`, and commit the file. A dictionary or word-substitution generator is not an acceptable way to produce or repair a catalog; the first 1.0.1 drafts made that way were discarded.
 
 `validate-catalogs.js` fails on placeholder or plural mismatches, markup, carriage returns, and excessive expansion. A key a language lacks, or one English no longer has, is a warning by default and a failure under `--strict`; below 90% coverage the default mode fails too. With `--base-english <file>` (the English catalog of the last translation pass) the default mode also downgrades a mismatch in a family whose English has changed since then to a `stale translation` warning, because that translation was written for the earlier text. The per-commit policy wrapper `check_i18n_catalogs.py` runs the default mode and reads that earlier catalog from the marker's commit, so a feature commit changes English only; where git cannot supply the commit, a reworded string whose placeholders or plural shape changed fails as before. `check_i18n_catalogs.py --strict` is the public-release gate and runs as a step of `npm run release:public`: every shipped language covers every English key family, carries no leftover key, and English has not changed since the last translation pass. The ledger rejects CSP values in translation calls; security policies remain code constants.
 

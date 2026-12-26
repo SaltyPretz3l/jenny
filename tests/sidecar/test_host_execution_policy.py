@@ -398,7 +398,10 @@ def test_app_guide_tool_is_allowed_and_offered_in_full_in_hosted_mode() -> None:
 
     catalog = build_tool_catalog(config=config, runtime_descriptors=bridge)
     help_tool = next(item for item in catalog if item.name == "jenny_help")
-    assert help_tool.availability.defer_eligible is True
+    assert help_tool.availability.defer_eligible is False
+    # No tool a host allows is deferrable today; a copy that is shows what a host does with one.
+    help_tool = replace(help_tool, availability=replace(help_tool.availability, defer_eligible=True))
+    catalog = tuple(help_tool if item.name == "jenny_help" else item for item in catalog)
     deferred = frozenset({"jenny_help"})
 
     def assemble(raw_config: object):

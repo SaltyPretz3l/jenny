@@ -1,5 +1,49 @@
 'use strict';
 
+const net = require('node:net');
+
+// JB-246: one spelling per address so the proxy list, the socket peer and X-Forwarded-For entries compare equal:
+// lower-case, no zone id, an IPv4-mapped IPv6 address as its IPv4 form. Null for anything that is not an IP literal.
+function canonicalIp(value) {
+  if (typeof value !== 'string') return null;
+  const text = value.trim().toLowerCase();
+  const family = net.isIP(text);
+  if (!family || text.includes('%')) return null;
+  if (family === 4) return text;
+  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(text);
+  if (mapped && net.isIP(mapped[1]) === 4) return mapped[1];
+  try {
+    const plain = new URL(`http://[${text}]/`).hostname.slice(1, -1);
+    // The same mapped address written in hex: ::ffff:102:304 is 1.2.3.4 (JB-359).
+    const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(plain);
+    return hex ? hex.slice(1).map((part) => parseInt(part, 16)).flatMap((word) => [word >> 8, word & 255]).join('.') : plain;
+  } catch (_error) { return null; }
+}
+
+// JB-306: the login bucket of an address. One IPv6 customer holds a whole /64, so its addresses share one bucket;
+// an IPv4 address (mapped or not) is its own. Text that is not an IP literal is returned as it came.
+function addressRateKey(value) {
+  const text = typeof value === 'string' ? value.replace(/%.*$/, '') : value;
+  const address = canonicalIp(text);
+  if (address === null || net.isIP(address) === 4) return address ?? value;
+  const [head, tail] = address.split('::');
+  const groups = head ? head.split(':') : [];
+  const rest = tail ? tail.split(':') : [];
+  while (groups.length + rest.length < 8) groups.push('0');
+  return `${[...groups, ...rest].slice(0, 4).join(':')}::/64`;
+}
+
+// The optional `trusted_proxy_addresses`: absent is empty (the socket peer keys the login limiter); present, at most
+// 16 IP literals naming the reverse proxies whose X-Forwarded-For header the host may read.
+const MAX_TRUSTED_PROXIES = 16;
+function normalizeTrustedProxyAddresses(value, invalid) {
+  if (value === undefined) return Object.freeze([]);
+  if (!Array.isArray(value) || value.length > MAX_TRUSTED_PROXIES) throw invalid('trusted_proxy_addresses_invalid');
+  const addresses = value.map((entry) => canonicalIp(entry));
+  if (addresses.some((entry) => entry === null)) throw invalid('trusted_proxy_addresses_invalid');
+  return Object.freeze([...new Set(addresses)]);
+}
+
 const PRIVATE_HTTPS = 'private_https';
 const LOCALHOST_HTTP = 'localhost_http';
 const BROWSER_ACCESS_MODES = Object.freeze([PRIVATE_HTTPS, LOCALHOST_HTTP]);
@@ -99,6 +143,9 @@ const DEFAULT_PRIVATE_POLICY = createBrowserAccessPolicy({
 });
 
 module.exports = {
+  addressRateKey,
+  canonicalIp,
+  normalizeTrustedProxyAddresses,
   BROWSER_ACCESS_MODES,
   PRIVATE_HTTPS,
   LOCALHOST_HTTP,

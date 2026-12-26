@@ -22,6 +22,7 @@ const VLLM_HOST = '127.0.0.1';
 const HEALTH_TIMEOUT_MS = 1500;
 const HEALTH_BODY_MAX_BYTES = 1024 * 1024;
 const STARTUP_POLL_MS = 2000;
+const VLLM_STATE_FILENAME = 'vllm-process.json';
 const STARTUP_MAX_WAIT_MS = 180000; // 3 minutes — vLLM loads the model into GPU at startup
 const STOP_GRACE_MS = 5000;
 const MANAGED_NETWORK_FLAGS = new Set(['--host', '--port', '--uds', '--config']);
@@ -127,7 +128,7 @@ class VLLMProcessManager {
     this._pidMatchesVllmImpl = pidMatchesVllmImpl || null;
     this._stateStore = stateStore || (
       userDataPath
-        ? new FileJsonStore(path.join(userDataPath, 'vllm-process.json'))
+        ? new FileJsonStore(path.join(userDataPath, VLLM_STATE_FILENAME))
         : null
     );
   }
@@ -237,7 +238,8 @@ class VLLMProcessManager {
 
     launchedProcess.on('exit', (code, signal) => {
       this._log('INFO', 'vllm.exited', { code, signal });
-      this._resetOwnership();
+      // A late exit of an older one leaves the ownership of the one started since.
+      if (!this._process || this._process === launchedProcess) this._resetOwnership();
       resolveLaunchFailure({
         reason: 'early_exit',
         code: Number.isInteger(code) ? code : null,
@@ -265,6 +267,8 @@ class VLLMProcessManager {
         message: `vLLM did not become ready within ${STARTUP_MAX_WAIT_MS}ms`,
         stderr: stderr ? stderr.slice(-512) : undefined,
       });
+      // Nobody waits for this one any more, and it would keep the GPU (JB-538). Only our own launch, never a later start's.
+      if (this._process === launchedProcess) await this.stop();
       return { started: false, external: false };
     }
 
@@ -567,4 +571,4 @@ class VLLMProcessManager {
   }
 }
 
-module.exports = { VLLMProcessManager, buildVllmLaunchArgs };
+module.exports = { VLLM_STATE_FILENAME, VLLMProcessManager, buildVllmLaunchArgs };

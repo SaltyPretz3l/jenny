@@ -116,8 +116,6 @@ test('row 250: the shared disclosure chevron replaces the native marker only whe
 });
 
 test('row 250: the segmented width reserve and fill stay out of layouts that cannot host them', () => {
-  // Team group tabs are flex options: the bold-width ::after would be laid out as a flex item there.
-  assertDeclares(loadCascade({ sheets: ['styles/team-projects-settings.css'] }), '.team-group-tabs .inv-segmented-option::after', { display: 'none' });
   // The hosted browser page ships its own sheet without the fill's positioning: the fill must not take space.
   assertDeclares(loadCascade({ sheets: ['renderer/browser/styles.css'] }), '.inv-segmented-fill', { display: 'none' });
 });
@@ -141,13 +139,6 @@ test('row 250: the Team project page defines every Settings control token its ro
   }
   assert.ok(used.size >= 5, 'the control family reads its tokens');
   for (const token of used) assert.ok(css.values('.team-page', token).length > 0, `${token} on .team-page`);
-});
-
-test('row 250: the Team settings strip keeps the shared 8/6 px corners in both layouts', () => {
-  const css = loadCascade({ sheets: ['styles/team-projects-settings.css'] });
-  for (const selector of ['.team-group-tabs.inv-segmented', '.team-group-tabs .inv-segmented-option']) {
-    assert.deepEqual(css.values(selector, 'border-radius'), [], selector);
-  }
 });
 
 test('row 250 (owner 2026-12-15): the Runs list selected row is the shared current row', () => {

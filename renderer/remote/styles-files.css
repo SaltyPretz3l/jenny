@@ -1,0 +1,102 @@
+/* Chat search and the read-only project files (row 229): the search field and its results, the message a result opened,
+ * the Changes and All files tabs, folders and one file. Tokens and logical properties only. */
+
+/* ---- Search: a field above the chat list, shown by its button, and the same field over the folders ---- */
+.rp-search { flex: none; display: flex; align-items: center; gap: var(--space-2); padding: var(--space-4) var(--rp-gutter) var(--space-2); }
+.rp-search[hidden] { display: none; }
+.rp-search__field { position: relative; flex: 1; min-inline-size: 0; display: flex; align-items: center; }
+.rp-search__field .rp-ico { position: absolute; inset-inline-start: var(--space-5); color: var(--text-muted); pointer-events: none; }
+.rp-search__field .rp-search__clear .rp-ico { position: static; }
+.rp-search .inv-text-field { flex: 1; min-inline-size: 0; margin: 0; }
+.rp-search .inv-text-field-control {
+  inline-size: 100%; min-block-size: 44px; padding-inline: calc(var(--space-5) * 2 + 16px) 44px;
+  border: 1px solid var(--border-default); border-radius: var(--radius-pill); background: var(--bg-surface-2); font-size: var(--rp-input-size);
+}
+.rp-search__clear {
+  position: absolute; inset-inline-end: 0; inline-size: 44px; block-size: 44px; border: 0; background: none; color: var(--text-muted);
+  display: grid; place-items: center; cursor: pointer;
+}
+.rp-search__clear[hidden] { display: none; }
+.rp-search__cancel { min-block-size: 44px; }
+
+/* The results lie over the list, which keeps its place underneath. */
+.rp-hits { position: relative; flex: 1; min-block-size: 0; display: flex; flex-direction: column; }
+.rp-results { position: absolute; inset: 0; overflow-y: auto; background: var(--bg-base); padding-block-end: var(--space-12); }
+/* The list's floating buttons are out of the way while search covers it. */
+.rp-hits > [inert] .rp-float { display: none; }
+.rp-results .rp-row__fact { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.rp-row__fact mark, .rp-row__title mark, .rp-hitline mark {
+  background: color-mix(in srgb, var(--accent-primary) 26%, transparent); color: var(--text-primary); border-radius: var(--radius-xs);
+}
+
+/* The message a search result opened: it is lit once and fades back. */
+.rp-found { border-radius: var(--radius-md); animation: rp-found var(--motion-duration-highlight) ease-out both; }
+@keyframes rp-found {
+  0%, 45% {
+    box-shadow: 0 0 0 8px color-mix(in srgb, var(--accent-primary) 18%, transparent);
+    background: color-mix(in srgb, var(--accent-primary) 18%, transparent);
+  }
+}
+@media (prefers-reduced-motion: reduce) { .rp-found { animation: none; outline: 1px solid var(--accent-primary); outline-offset: 6px; } }
+
+/* ---- Files: changes and the project's folders ---- */
+.rp-filetabs { flex: none; padding: var(--space-4) var(--rp-gutter) var(--space-2); }
+.rp-filetabs .inv-segmented { display: flex; }
+.rp-filetabs .inv-segmented-option { flex: 1 1 0; min-block-size: 44px; max-inline-size: none; }
+.rp-crumbs { display: flex; align-items: center; overflow-x: auto; padding-inline: calc(var(--rp-gutter) - var(--space-3)); scrollbar-width: none; }
+.rp-crumb {
+  flex: none; min-block-size: 44px; min-inline-size: 44px; padding-inline: var(--space-3); border: 0; background: none;
+  color: var(--text-link); font: inherit; font-size: var(--font-size-caption); white-space: pre; cursor: pointer;
+}
+.rp-crumb[aria-current] { color: var(--text-primary); font-weight: 600; cursor: default; }
+.rp-crumbs__sep { color: var(--text-muted); }
+.rp-row[aria-disabled="true"] { cursor: default; }
+.rp-row[aria-disabled="true"]:active { background: none; }
+.rp-row[aria-disabled="true"] .rp-row__title { color: var(--text-muted); }
+.rp-row > .rp-ico { flex: none; color: var(--text-muted); }
+
+/* A row with its More button beside it; the line between rows runs under both. */
+.rp-itemrow { display: flex; align-items: center; border-block-end: 1px solid var(--border-subtle); }
+.rp-itemrow > .rp-row { flex: 1; min-inline-size: 0; border-block-end: 0; padding-inline-end: var(--space-3); }
+.rp-itemrow > .rp-roundbtn { margin-inline-end: var(--space-3); background: none; color: var(--text-muted); }
+
+/* What changed: a quiet word on a file, a dot on a folder that holds one. */
+.rp-mark { flex: none; color: var(--text-muted); font-size: var(--font-size-caption); }
+.rp-mark-dot { flex: none; inline-size: 8px; block-size: 8px; border-radius: 50%; background: var(--text-secondary); }
+
+/* Search inside files: the file as a subhead, then one line each, cut at its end. */
+.rp-hitdir { margin-inline-start: var(--space-4); font-weight: 400; overflow-wrap: anywhere; }
+.rp-hitline { min-block-size: 44px; font-family: var(--font-family-mono); font-size: var(--font-size-caption); }
+.rp-hitline__n { flex: none; min-inline-size: 4ch; color: var(--text-muted); text-align: end; }
+.rp-hitline__t { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; font: inherit; font-variant-ligatures: none; }
+
+/* One file, numbered by the sheet so copying it takes only the text. */
+.rp-file { counter-reset: line; }
+.rp-file .rp-line { counter-increment: line; position: relative; padding-inline-start: calc(4ch + var(--space-6)); }
+.rp-file .rp-line::before {
+  content: counter(line); position: absolute; inset-inline-start: 0; inline-size: 4ch; text-align: end;
+  color: var(--text-muted); opacity: 0.7; user-select: none;
+}
+
+/* ---- One short line that says what happened (remote-toast.js), in the desktop toast's colours. It sits over the bottom
+ * bar and the button or message field above it, and takes no tap. ---- */
+.rp-toast {
+  position: absolute; z-index: 5; inset-inline: var(--rp-gutter); inset-block-end: calc(max(var(--space-5), env(safe-area-inset-bottom)) + 140px);
+  margin: 0 auto; max-inline-size: 320px; inline-size: fit-content; padding: var(--space-4) var(--space-6); text-align: center; pointer-events: none;
+  border: 1px solid var(--border-default); border-radius: var(--radius-base); background: var(--surface-toast-background); box-shadow: var(--shadow-elevation-3); color: var(--text-primary);
+}
+
+/* ---- Helpers and jobs (views/chat-work.js): a row that opens to its whole text, with Stop beside it ---- */
+.rp-work { display: flex; align-items: center; }
+.rp-work > .rp-row { flex: 1; min-inline-size: 0; border-block-end: 0; }
+.rp-work .rp-row__fact:empty { display: none; }
+.rp-work > .rp-row[aria-expanded="true"] :is(.rp-row__title, .rp-row__fact) { white-space: pre-wrap; overflow-wrap: anywhere; }
+.rp-work > .btn { flex: none; min-block-size: 44px; margin-inline-end: var(--space-4); }
+.rp-work > .btn[aria-busy="true"] { opacity: 0.6; }
+
+/* ---- A project's full path, and the folder chooser (views/folder-picker.js). The sheet itself scrolls, so a drag closes
+ * it only from the top; the chooser's foot stays in view over the folders. ---- */
+.rp-path { margin: 0; color: var(--text-muted); font-size: var(--font-size-caption); line-height: 1.45; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.rp-sheet > .rp-path { margin: 0 var(--rp-gutter) var(--space-5); }
+.rp-sheet.rp-picker { padding-block-end: 0; }
+.rp-picker__foot { position: sticky; inset-block-end: 0; padding: var(--space-4) var(--rp-gutter) max(var(--space-6), env(safe-area-inset-bottom)); background: var(--bg-surface); }

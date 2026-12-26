@@ -75,8 +75,30 @@ fn decision_of(signal: ConnSignal) -> Decision {
     }
 }
 
-pub(crate) async fn run_connection(shared: Arc<Shared>, conn: Connection) {
+/// `claimed` is the key a relay named for a relayed dial; a handshake that proves another key
+/// means the relay lied, and the connection is closed before anything is asked (JB-255).
+pub(crate) async fn run_connection(
+    shared: Arc<Shared>,
+    conn: Connection,
+    claimed: Option<[u8; 32]>,
+) {
     let key = *conn.remote_id().as_bytes();
+    if claimed.is_some_and(|claimed| claimed != key) {
+        close(&conn, CODE_CLOSED);
+        {
+            let mut state = shared.lock();
+            state.refused_connections += 1;
+            shared.publish(&state);
+        }
+        shared
+            .out
+            .log(
+                "team.bridge.connection_refused",
+                json!({ "reason": "relay_mismatch" }),
+            )
+            .await;
+        return;
+    }
     let registration = {
         let mut state = shared.lock();
         // Only waiting and admitted connections hold a slot; one draining or closing is on its
@@ -436,7 +458,11 @@ async fn accept_stream(
         let mut state = shared.lock();
         let on_connection = state.conns.get(&id).map_or(u32::MAX, |entry| entry.streams);
         let reason = if recv.is_0rtt() {
-            // Early data is replayable (I6): never piped, whatever the connection's state.
+            // Early data is replayable (I6). With iroh 1.4 and noq 1.4 this never fires: streams
+            // are accepted only after the full handshake and the admit answer, and noq does not
+            // mark those as 0-RTT (`tests/bridge_admission.rs`, `early_data_reaches_nothing_before_admission`),
+            // so an early stream arrives as an ordinary one only once its key is admitted. Jenny's
+            // member never sends early data. Kept for a later change that accepts streams sooner.
             Some("early_data")
         } else if state.stopping || draining {
             Some("closing")

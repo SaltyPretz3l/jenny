@@ -38,6 +38,22 @@
     return normalizeText(toolName) !== 'exit_plan_mode';
   }
 
+  function resolutionState(resolution) {
+    return normalizeText(resolution && (resolution.approval_state || resolution.status)).toLowerCase();
+  }
+
+  // The answer that settled the call. One Allow is saved twice, by the approval waiter with its
+  // scope and by the sidecar without one, so a bare approval reads the scope of the one before it.
+  function settlingResolution(resolutions) {
+    const last = resolutions[resolutions.length - 1];
+    const previous = resolutions[resolutions.length - 2];
+    // Two asks have two approval ids: the scope of an earlier ask is not this one's (JB-356).
+    const asks = [last, previous].map((entry) => normalizeText(entry && entry.approval_id));
+    if (resolutionState(last) === 'approved' && !normalizeText(last.approval_scope)
+      && resolutionState(previous) === 'approved' && (asks.includes('') || asks[0] === asks[1])) return previous;
+    return last && typeof last === 'object' ? last : {};
+  }
+
   function deriveApprovalReceipt(callPayload) {
     const payload = callPayload && typeof callPayload === 'object' ? callPayload : {};
     if (!approvalKeepsReceipt(payload.tool_name)) return null;
@@ -46,15 +62,14 @@
     // out or was stopped was still allowed. The call's own outcome only
     // speaks when no answer was recorded.
     const resolutions = Array.isArray(payload.approval_resolutions) ? payload.approval_resolutions : [];
-    const last = resolutions.length && resolutions[resolutions.length - 1] && typeof resolutions[resolutions.length - 1] === 'object'
-      ? resolutions[resolutions.length - 1] : {};
-    const resolved = normalizeText(last.approval_state || last.status).toLowerCase();
+    const last = settlingResolution(resolutions);
+    const resolved = resolutionState(last);
     if (resolved === 'approved') {
       const scope = normalizeText(last.approval_scope).toLowerCase();
       // A command's Always allow saved a program + subcommand prefix (row 103).
       const prefix = scope === 'always' ? normalizeText(last.always_allow_prefix) : '';
       if (prefix) return { decision: 'allowed', scope, alwaysAllowPrefix: prefix };
-      return scope === 'always' || scope === 'once' || scope === 'full_auto' || scope === 'round' || scope === 'chat_python'
+      return scope === 'always' || scope === 'once' || scope === 'full_auto' || scope === 'round' || scope === 'chat_python' || scope === 'helper_edits'
         ? { decision: 'allowed', scope } : { decision: 'allowed' };
     }
     // Row 186: a request that waited and ran out, or whose subject changed after it was asked.
@@ -86,6 +101,7 @@
         if (scope === 'full_auto') return jt('approval.receipt.fullAuto', 'Ran in Full auto');
         if (scope === 'round') return jt('approval.receipt.round', 'Allowed together'); // row 166 D10
         if (scope === 'chat_python') return jt('approval.receipt.chatPython', 'Allowed for this chat'); // session review 2026-11-17 D1
+        if (scope === 'helper_edits') return jt('approval.receipt.helperEdits', 'Allowed for this helper'); // row 257 Wave 4
         return scope === 'once' ? jt('approval.receipt.allowedOnce', 'Allowed once') : jt('approval.receipt.allowed', 'Allowed');
       case 'denied': return jt('approval.receipt.denied', 'Denied');
       case 'timed_out':
@@ -104,10 +120,10 @@
   }
 
   // The receipt names what was decided: the command's first line when there
-  // is one, else the tool.
+  // is one, else the tool. A tool whose input shows as JSON has no such line, only its opening brace.
   // `subjectText` (a stop's "Stop <title>") replaces the command line as plain text.
   function receiptCommand(source, subjectText) {
-    const firstLine = String(source.commandText == null ? '' : source.commandText).trim().split('\n')[0];
+    const firstLine = String(source.commandText == null ? '' : source.commandText).trim().split('\n')[0].replace(/^[{[]\s*$/, '');
     // An Always allowed command names what the saved rule covers (row 103).
     const savedPrefix = source.approvalScope === 'always' ? normalizeText(source.alwaysAllowPrefix) : '';
     return subjectText ? '' : (savedPrefix ? `${boundedText(savedPrefix, RECEIPT_SUBJECT_MAX_CHARS)} …`
@@ -197,6 +213,12 @@
       ? [...state.parkedToolApprovals.values()].filter((view) => view && typeof view === 'object') : NO_VIEWS;
   }
 
+  // Row 257 Wave 4: the waiting requests of the helpers that work for this chat.
+  function helperParkedViews(state, parentSessionId) {
+    const id = normalizeText(parentSessionId);
+    return id ? parkedViews(state).filter((view) => normalizeText(view.helper && view.helper.parent_session_id) === id) : NO_VIEWS;
+  }
+
   // Main's list into the held map; null when it already holds that list (an answer updates the map first).
   function acceptParkedList(state, listed) {
     const views = listed.filter((view) => view && typeof view === 'object'
@@ -207,7 +229,7 @@
     // Deny. One the owner allowed leaves when its turn carries on, and the stream settles that card.
     const kept = new Set(views.map((view) => normalizeText(view.parked_id)));
     for (const [parkedId, view] of state.parkedToolApprovals) {
-      if (!kept.has(parkedId) && normalizeText(view.status) !== 'approved') markInactive(state, normalizeText(view.call_id));
+      if (!kept.has(parkedId) && normalizeText(view.status) !== 'approved') markClosed(state, view);
     }
     state.parkedToolApprovals.clear();
     for (const view of views) state.parkedToolApprovals.set(normalizeText(view.parked_id), view);
@@ -223,6 +245,15 @@
     }
     if (held) state.parkedToolApprovals.delete(parkedId);
     markInactive(state, callId);
+    if (held) markClosed(state, held);
+  }
+
+  const closedKey = (turnId, callId) => `${normalizeText(turnId)} ${normalizeText(callId)}`;
+  // A kept request that is over. Its turn may read as paused until the runtime has ended it, and offers no Resume meanwhile.
+  function markClosed(state, view) {
+    markInactive(state, normalizeText(view.call_id));
+    if (!(state.closedParkedCalls instanceof Set)) state.closedParkedCalls = new Set();
+    state.closedParkedCalls.add(closedKey(view.turn_id, view.call_id));
   }
 
   function markInactive(state, callId) {
@@ -262,6 +293,7 @@
       };
     }
     const turnId = normalizeText(ref.turnId);
+    if (state.closedParkedCalls instanceof Set && state.closedParkedCalls.has(closedKey(turnId, callId))) return { state: 'inactive' };
     const rows = sessionId && turnId && typeof state.runtimeSendController?.listPending === 'function'
       ? state.runtimeSendController.listPending(sessionId) : [];
     const held = rows.find((row) => row.turnId === turnId && HELD_STATUSES.has(row.status));
@@ -290,7 +322,7 @@
       : [];
     const inactive = state.inactiveApprovalCallIds instanceof Set ? [...state.inactiveApprovalCallIds].sort() : [];
     // Row 186: the waiting requests of this chat; with none the key is what it always was.
-    const parked = id ? parkedViews(state).filter((view) => normalizeText(view.session_id) === id)
+    const parked = id ? parkedViews(state).filter((view) => normalizeText(view.session_id) === id).concat(helperParkedViews(state, id))
       .map((view) => `${normalizeText(view.parked_id)}${normalizeText(view.status) === 'approved' ? '+' : ''}`
         + `${view.exact_approval && typeof view.exact_approval === 'object' ? '' : '-'}`).sort() : [];
     return live.length || paused.length || inactive.length || parked.length
@@ -306,6 +338,7 @@
     approvalKeepsReceipt,
     deriveApprovalReceipt,
     formatParkedWhen,
+    helperParkedViews,
     parkedNoteText,
     receiptDecision,
     renderApprovalNote,

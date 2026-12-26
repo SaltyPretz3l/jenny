@@ -9,6 +9,7 @@ const { importSession } = require('../backend/session-export-import');
 const { removeFile, removeFileSync, removeTree } = require('../fs-remove-no-follow');
 const { normalizeProjectId } = require('../projects/project-schema');
 const { isBoardAssetFileName, isBoardFileName } = require('../boards/board-ids');
+const { FILE_RE: SPECIALIST_FILE_RE } = require('../specialists/specialist-files');
 const {
   ARCHIVE_EXTENSION,
   COMPLETE_MARKER,
@@ -24,6 +25,7 @@ const coordinationArchive = require('./session-coordination-archive');
 const runtimeBackup = require('./restore-runtime-backup');
 const { isMeaningfullyFresh } = require('./fresh-profile-bootstrap');
 const { removeDerivedIndexFiles } = require('./derived-indexes');
+const { WORKSPACE_PORTABLE_NAMES } = require('./data-inventory');
 const { withDatabaseJournalActions } = require('./sqlite-snapshot');
 const restoreDurability = require('./workspace-restore-durability');
 const { WORKSPACE_RESTORE_JOURNAL, WORKSPACE_RESTORE_ROOT, createWorkspaceRestoreStage } = restoreDurability;
@@ -33,7 +35,7 @@ const RESTORE_SCHEMA_VERSION = 1;
 const RESTORE_SCAN_LIMIT = 50;
 const MAX_WORKSPACE_RESTORE_FILE_BYTES = 8 * 1024 * 1024 * 1024;
 const { activeRestoreMarkerPath, restorePointerPath } = require('./restore-paths');
-const ALLOWED_ROOTS = Object.freeze(['sessions', 'preferences', 'personality', 'calendar', 'memory', 'notes', 'boards', 'board-assets', 'workspace', 'runtime', 'coordination']);
+const ALLOWED_ROOTS = Object.freeze(['sessions', 'preferences', 'personality', 'agents', 'calendar', 'memory', 'notes', 'boards', 'board-assets', 'workspace', 'runtime', 'coordination']);
 function writeJsonAtomic(filePath, value) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const tempPath = `${filePath}.${crypto.randomBytes(6).toString('hex')}.tmp`;
@@ -235,7 +237,7 @@ async function inspectWorkspaceRestore({ archivePath, passphrase = '', workspace
   const identity = workspaceRootIdentity(workspaceRoot);
   const verified = await verifyArchive(archivePath, { passphrase, onProgress });
   validateRestorableManifest(verified.manifest);
-  const entries = verified.manifest.entries.filter((entry) => entry.logical_path.startsWith('workspace/'));
+  const entries = verified.manifest.entries.filter((entry) => isPortableWorkspaceEntry(entry.logical_path));
   if (!entries.length) {
     throw archiveError(DATA_ERROR_CODES.INVALID_REQUEST, 'workspace_data_missing', 'This archive has no workspace data.');
   }
@@ -347,7 +349,7 @@ function parseWorkspaceRestoreJournal(stagePath, identity) {
     const logicalPath = validateLogicalPath(entry?.logical_path);
     const validApprovedSignature = entry?.approved_signature === 'missing'
       || /^\d+:[a-f0-9]{64}$/.test(String(entry?.approved_signature || ''));
-    if (!logicalPath.startsWith('workspace/') || seen.has(logicalPath)
+    if (!isPortableWorkspaceEntry(logicalPath) || seen.has(logicalPath)
       || !/^[a-f0-9]{64}$/.test(String(entry?.sha256 || ''))
       || !Number.isSafeInteger(entry?.size) || entry.size < 0
       || !validApprovedSignature) {
@@ -696,22 +698,30 @@ async function verifyStagedEntry(stagePath, entry) {
   return sourcePath;
 }
 
+// Only the names the inventory writes under workspace/ go back (JB-451): never a file Jenny acts on, nor a
+// restore's own staging.
+function isPortableWorkspaceEntry(logicalPath) {
+  const [root, name] = logicalPath.split('/');
+  return root === 'workspace' && WORKSPACE_PORTABLE_NAMES.includes(name);
+}
+
 function destinationForEntry(entry, { userDataPath, runtimePath, workspaceRoot, includeWorkspace }) {
   const logicalPath = validateLogicalPath(entry.logical_path);
   const [root, ...rest] = logicalPath.split('/');
   if (root === 'sessions' || root === 'coordination') return null; // sessions import; coordination applies after them
   if (root === 'preferences') {
-    if (rest.length === 1 && rest[0] === 'shell-config.json') {
-      return ensureSafeDestination(userDataPath, path.join(userDataPath, 'shell-config.json'));
-    }
-    return ensureSafeDestination(userDataPath, path.join(userDataPath, 'data-lifecycle', ...rest));
+    // Only the two files restore-preferences.js checks and rebuilds; any other name is skipped, never copied as it is (JB-390).
+    if (logicalPath === 'preferences/shell-config.json') return ensureSafeDestination(userDataPath, path.join(userDataPath, 'shell-config.json'));
+    return logicalPath === 'preferences/portable-preferences.json'
+      ? ensureSafeDestination(userDataPath, path.join(userDataPath, 'data-lifecycle', 'portable-preferences.json')) : null;
   }
   if (root === 'personality') {
     return ensureSafeDestination(userDataPath, path.join(userDataPath, 'personality', 'default-workspace', ...rest));
   }
-  if (root === 'calendar') {
-    return ensureSafeDestination(userDataPath, path.join(userDataPath, ...rest));
-  }
+  // Personal specialists: <userData>/agents/*.md. Their approvals are not in an archive, so each is reviewed again.
+  if (root === 'agents') return rest.length === 1 && SPECIALIST_FILE_RE.test(rest[0]) ? ensureSafeDestination(userDataPath, path.join(userDataPath, 'agents', rest[0])) : null;
+  // The one file the inventory writes there. Any other name would land beside Jenny's own settings and rules (JB-471).
+  if (root === 'calendar') return logicalPath === runtimeArchive.CALENDAR_LOGICAL_PATH ? ensureSafeDestination(userDataPath, path.join(userDataPath, 'home-calendar.json')) : null;
   if (root === 'memory') {
     const fileName = rest.at(-1);
     if (fileName === 'sidecar-memory.db') {
@@ -731,7 +741,7 @@ function destinationForEntry(entry, { userDataPath, runtimePath, workspaceRoot, 
   // Board pictures: <userData>/board-assets/<sha256>.<ext> and the unreferenced index. Anything else is skipped.
   if (root === 'board-assets') return rest.length === 1 && isBoardAssetFileName(rest[0]) ? ensureSafeDestination(userDataPath, path.join(userDataPath, 'board-assets', rest[0])) : null;
   if (root === 'runtime') return ensureSafeDestination(userDataPath, runtimeArchive.runtimeDestinationForEntry(entry, userDataPath));
-  if (root === 'workspace' && includeWorkspace && workspaceRoot) {
+  if (includeWorkspace && workspaceRoot && isPortableWorkspaceEntry(logicalPath)) {
     return ensureSafeDestination(workspaceRoot, path.join(workspaceRoot, '.jenny', ...rest));
   }
   return null;
@@ -767,14 +777,14 @@ function buildPromotionActions(manifest, context) {
   return actions;
 }
 
-function createRestoreStores(userDataPath, nativeImage) {
+function createRestoreStores(userDataPath) {
   return {
     sessionStore: new ElectronSessionStore(path.join(userDataPath, 'sessions.json')),
-    attachmentStore: new AttachmentAssetStore({ rootDir: path.join(userDataPath, 'attachments'), nativeImage }),
+    attachmentStore: new AttachmentAssetStore({ rootDir: path.join(userDataPath, 'attachments') }),
   };
 }
 
-async function promotePendingRestore({ userDataPath, runtimePath = '', nativeImage = null } = {}) {
+async function promotePendingRestore({ userDataPath, runtimePath = '' } = {}) {
   const userRoot = path.resolve(String(userDataPath || ''));
   const pointerPath = restorePointerPath(userRoot);
   if (!fs.existsSync(pointerPath)) return { ok: true, status: 'none' };
@@ -840,7 +850,7 @@ async function promotePendingRestore({ userDataPath, runtimePath = '', nativeIma
     ensureSafeDestination(userRoot, path.join(userRoot, 'sessions'));
     ensureSafeDestination(userRoot, path.join(userRoot, 'sessions.json'));
     ensureSafeDestination(userRoot, path.join(userRoot, 'attachments'));
-    stores = createRestoreStores(userRoot, nativeImage);
+    stores = createRestoreStores(userRoot);
     const coordination = await coordinationArchive.loadStagedCoordination(manifest, (entry) => verifyStagedEntry(stagePath, entry));
     for (const entry of manifest.entries) {
       const sourcePath = assertSafeStagedSource(

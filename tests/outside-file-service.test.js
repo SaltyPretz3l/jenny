@@ -9,6 +9,7 @@ const path = require('node:path');
 const { WORKSPACE_FS_ERROR_CODES: CODES } = require('../services/backend/error-codes');
 const { MAX_GRANTS, OutsideFileService, RESTORE_FILE, isVolumeRootOrShare } = require('../services/main/outside-files/outside-file-service');
 const { invokeVersionedWorkspaceFile } = require('../services/main/workspace-file-ipc-result');
+const { pngBytes } = require('./helpers/png-bytes');
 
 function tempDir(t) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-outside-svc-')));
@@ -118,6 +119,71 @@ test('preview images resolve beside the file only; escapes are refused', async (
   assert.equal(escape.ok, false);
   const absolute = await invokeVersionedWorkspaceFile(service, 'readImage', { id, relPath: path.join(dir, 'secret.png') });
   assert.equal(absolute.ok, false);
+});
+
+test('JB-365: a device path is never looked up, and a share does not come back at launch', async (t) => {
+  const touched = [];
+  const spy = (name) => async (target) => { touched.push(String(target)); return fs.promises[name](target); };
+  const userData = tempDir(t);
+  const { service } = makeService(t, {
+    platform: 'win32', userDataPath: userData, fs: { ...fs.promises, realpath: spy('realpath'), stat: spy('stat'), lstat: spy('lstat') },
+  });
+  const devices = ['\\\\.\\pipe\\jenny.txt', '//./pipe/jenny.txt', '\\\\localhost\\PIPE\\jenny.txt', '//127.0.0.1/pipe/jenny.txt', '\\\\?\\C:\\a.txt', '\\??\\C:\\a.txt'];
+  const request = await service.intake(devices, 'open');
+  assert.deepEqual([request.items.length, request.failures.map((item) => item.code)], [0, devices.map(() => CODES.NOT_A_FILE)]);
+  fs.writeFileSync(path.join(userData, RESTORE_FILE), JSON.stringify({ version: 1, paths: ['\\\\host\\share\\a.md', '//host/share/b.md'] }));
+  await service.restore();
+  assert.deepEqual(touched, []);
+});
+
+test('JB-365: a local link to a pipe is refused, and one to a share stays closed at launch, before either is followed', async (t) => {
+  const userData = tempDir(t);
+  const followed = [];
+  const targets = { pipe: '\\\\.\\pipe\\jenny', unc: '\\\\?\\UNC\\host\\share\\a.md', share: '\\\\host\\share' };
+  const nameOf = (target) => path.basename(String(target));
+  const { service } = makeService(t, { platform: 'win32', userDataPath: userData, fs: { ...fs.promises,
+    lstat: async (target) => ({ isSymbolicLink: () => Object.hasOwn(targets, nameOf(target)) }),
+    readlink: async (target) => targets[nameOf(target)],
+    realpath: async (target) => { followed.push(nameOf(target)); throw new Error('followed'); } } });
+  const links = ['pipe', 'unc', path.join('share', 'b.md')].map((name) => path.join(userData, name));
+  assert.deepEqual((await service.intake([links[0]], 'open')).failures.map((item) => item.code), [CODES.NOT_A_FILE]);
+  fs.writeFileSync(path.join(userData, RESTORE_FILE), JSON.stringify({ version: 1, paths: links }));
+  await service.restore();
+  assert.deepEqual(followed, []);
+  await service.intake([links[1]], 'open');
+  assert.deepEqual(followed, ['unc'], 'the owner opening it is a choice');
+});
+
+test('JB-564: a pipe link behind a link to another local volume is refused before it is followed', async (t) => {
+  const userData = tempDir(t);
+  const followed = [];
+  const targets = { volume: '\\\\?\\Volume{12345678-1234-1234-1234-123456789abc}\\', pipe: '\\\\.\\pipe\\jenny' };
+  const nameOf = (target) => path.basename(String(target));
+  const { service } = makeService(t, { platform: 'win32', userDataPath: userData, fs: { ...fs.promises,
+    lstat: async (target) => ({ isSymbolicLink: () => Object.hasOwn(targets, nameOf(target)) }),
+    readlink: async (target) => targets[nameOf(target)],
+    realpath: async (target) => { followed.push(nameOf(target)); throw new Error('followed'); } } });
+  const [behind, plain] = ['pipe', 'a.md'].map((name) => path.join(userData, 'volume', 'b', name));
+  assert.deepEqual((await service.intake([behind], 'open')).failures.map((item) => item.code), [CODES.NOT_A_FILE]);
+  assert.deepEqual(followed, []);
+  await service.intake([plain], 'open');
+  assert.deepEqual(followed, ['a.md'], 'an ordinary file on the other volume still opens');
+});
+
+test('JB-367: a file in the home folder shows only the pictures beside it', async (t) => {
+  const home = tempDir(t);
+  fs.mkdirSync(path.join(home, 'Pictures'));
+  fs.writeFileSync(path.join(home, 'a.png'), pngBytes());
+  fs.writeFileSync(path.join(home, 'Pictures', 'b.png'), pngBytes());
+  fs.writeFileSync(path.join(home, 'notes.md'), 'x');
+  const read = async (homeDir, relPath) => {
+    const { service } = makeService(t, { homeDir });
+    const { items } = await service.intake([path.join(home, 'notes.md')], 'open');
+    return (await invokeVersionedWorkspaceFile(service, 'readImage', { id: items[0].id, relPath })).ok;
+  };
+  assert.deepEqual([await read(home, './a.png'), await read(home, 'Pictures/b.png')], [true, false]);
+  assert.equal(await read(path.join(home, 'someone'), 'Pictures/b.png'), false, 'a folder above the home folder');
+  assert.equal(await read(path.join(home, '..', 'elsewhere'), 'Pictures/b.png'), true, 'an ordinary folder still reaches below');
 });
 
 test('open grants are pinned against eviction, watched, and persisted for restore', async (t) => {

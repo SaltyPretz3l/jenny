@@ -95,7 +95,8 @@ test('a team name and a project name are text, bounded and isolated: the menu gr
     await K.settle(m);
     audit(m, `project ${i}`);
     assert.equal(m.page.getProject().team.id, TEAM);
-    const foot = split(m.q('[data-board-team-foot]').textContent);
+    const foot = split(m.q('[data-board-team-foot]').title);
+    assert.equal(m.q('[data-board-team-foot]').textContent, 'Shared. Host can read.', 'the short line holds no name at all');
     assert.deepEqual([foot.said, foot.name === m.page.getProject().name], ['Shared with the members of {x}. The host can read it.', true], `foot ${i}`);
     assert.ok(m.page.getProject().name.trim().length > 0, 'a name is shown for a project with a blank one');
     assert.ok(m.button().textContent.includes(m.page.getProject().name), 'the heading button names it');

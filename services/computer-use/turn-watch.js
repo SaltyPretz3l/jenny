@@ -11,6 +11,8 @@
 const HELPER_TIMEOUT_MS = 5000;
 // The Stop chord, sent to the helper so the chord it registers is the one the pill and Settings name.
 const STOP_CHORD = 'ctrl+alt+shift+f12';
+// Higher movement threshold avoids tripping takeover on high-DPI desk bumps while still catching deliberate grabs.
+const DEFAULT_MOVE_PX = 48;
 
 function createTurnWatch({ now = Date.now } = {}) {
   // sessionId -> { turnId, paused: null | 'owner' | 'stop' }
@@ -36,7 +38,7 @@ function createTurnWatch({ now = Date.now } = {}) {
     /** Start the watch if it is not running, then clear the owner's-input latch for this turn. */
     async begin(host, sessionId, turnId) {
       if (!running) {
-        const started = await host.request('watch.start', { stop_chord: STOP_CHORD }, { timeoutMs: HELPER_TIMEOUT_MS });
+        const started = await host.request('watch.start', { stop_chord: STOP_CHORD, move_px: DEFAULT_MOVE_PX }, { timeoutMs: HELPER_TIMEOUT_MS });
         running = true;
         startedAt = now();
         if (typeof started?.stop_chord_registered === 'boolean') registered = started.stop_chord_registered;
@@ -71,6 +73,18 @@ function createTurnWatch({ now = Date.now } = {}) {
       return turn.paused === null;
     },
 
+    /** Clear the helper's latch after a Jenny-owned interaction (approval click or pill drag). Never clears an active pause or Stop. */
+    async clearHelperLatch(host, sessionId) {
+      const turn = turns.get(sessionId);
+      if (!running || !host || turn?.paused) return false;
+      try {
+        await host.request('watch.resume', {}, { timeoutMs: HELPER_TIMEOUT_MS });
+      } catch (_error) {
+        return false;
+      }
+      return true;
+    },
+
     /** The helper lost the watch (it restarted, or answered `no_watch`): the next input starts it again. */
     lost(sessionId = null) {
       running = false;
@@ -92,4 +106,4 @@ function createTurnWatch({ now = Date.now } = {}) {
   };
 }
 
-module.exports = { STOP_CHORD, createTurnWatch };
+module.exports = { DEFAULT_MOVE_PX, STOP_CHORD, createTurnWatch };

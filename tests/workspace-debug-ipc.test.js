@@ -17,14 +17,15 @@ function memoryStore() {
   return { readWithStatus: (fallback) => ({ value: value === undefined ? fallback : JSON.parse(JSON.stringify(value)) }), write: (next) => { value = JSON.parse(JSON.stringify(next)); }, peek: () => value };
 }
 
-function setup(t, { root = 'C:\\proj', platform = 'win32', startAnswer = { ok: true, state: 'running' }, targets = [] } = {}) {
+function setup(t, { root = 'C:\\proj', platform = 'win32', startAnswer = { ok: true, state: 'running' }, targets = [], during = () => {} } = {}) {
   const calls = [];
   let state = 'idle';
   let listener = null;
   const dap = {
     status: () => ({ state, kind: state === 'idle' ? null : 'python' }),
-    start: async (options) => { calls.push(['start', options]); if (startAnswer.ok) state = 'running'; return startAnswer; },
-    stop: async () => { calls.push(['stop']); state = 'idle'; return { ok: true }; },
+    start: async (options) => { calls.push(['start', options]); during('start'); if (startAnswer.ok) state = 'running'; return startAnswer; },
+    keepRoot: async (kept) => { calls.push(['keepRoot', kept]); state = 'idle'; },
+    stop: async () => { calls.push(['stop']); during('stop'); state = 'idle'; return { ok: true }; },
     restart: async () => ({ ok: true }),
     continue: async (threadId) => { calls.push(['continue', threadId]); return { ok: true }; },
     next: async (threadId) => { calls.push(['next', threadId]); return { ok: true }; },
@@ -169,6 +170,21 @@ test('restart stops and starts again with the breakpoints kept now', async (t) =
   assert.equal(starts.length, 2);
   assert.deepEqual(starts[1][1].breakpoints, { 'a.py': [{ line: 4 }] });
   assert.ok(calls.some(([name]) => name === 'stop'));
+});
+
+test('a project switch during a start or a restart leaves no program of the old project running (JB-510)', async (t) => {
+  let ctx = null;
+  let switchAt = 'start';
+  ctx = setup(t, { during: (when) => { if (when === switchAt) ctx.setRoot('C:\\other'); } });
+  const request = { path: 'src/app.py', languageId: 'python' };
+  assert.deepEqual(await ctx.handlers.start(request), { ok: false, code: 'no_root' });
+  assert.deepEqual(ctx.calls.map(([name, value]) => (name === 'start' ? name : [name, value])), ['start', ['keepRoot', 'C:\\other']]);
+  switchAt = 'stop';
+  ctx.setRoot('C:\\proj');
+  assert.equal((await ctx.handlers.start(request)).ok, true);
+  ctx.calls.length = 0;
+  assert.deepEqual(await ctx.handlers.restart(), { ok: false, code: 'no_root' });
+  assert.deepEqual(ctx.calls, [['stop']], 'the old file is not started in the new project');
 });
 
 test('describe answers labels and codes for the active root, and refuses a bad language id', async (t) => {

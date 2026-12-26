@@ -381,10 +381,12 @@ test('the restart holds the turn clocks through the real executor; it asks nobod
   assert.deepEqual(clocks, ['held', 'resumed']);
 });
 
-test('history keeps one line of a look, and every other run-view result as it was', () => {
+test('history keeps one line of a look and of a restart, never the build tail (JB-458)', () => {
   assert.equal(savedToolOutput('run_view_look', 'Live picture: generation 2.', { step_summary: 'Live picture: generation 2.' }),
     'Live picture: generation 2.');
   assert.equal(savedToolOutput('run_view_look', 'x', {}), 'Live picture.');
   assert.equal(savedToolOutput('run_view_restart', 'The build failed.\nerror E0308', { step_summary: 'The build failed.' }),
-    'The build failed.\nerror E0308');
+    'The build failed.');
+  assert.equal(savedToolOutput('run_view_restart', 'The build failed.\nerror E0308', { failure_class: 'x' }), 'Live restart failed.');
+  assert.equal(savedToolOutput('run_view_restart', 'x', null), 'Live restart finished.');
 });

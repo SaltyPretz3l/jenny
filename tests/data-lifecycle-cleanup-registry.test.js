@@ -29,7 +29,7 @@ describe('cleanup registry covers the stores later features write', () => {
       const files = [
         'workspace-active-use.json', 'model-fit-observations.json', 'model-load-durations.json',
         'chatgpt-plan-usage.json', 'profile-owner.json', 'ninfer-serve.pid', 'strata-serve.pid', 'outside-files.json',
-        'sidecar-memory.db', 'sidecar-memory.db-wal', 'sidecar-memory.db-shm', 'run-commands.json', 'run-gpu-memory.json',
+        'sidecar-memory.db', 'sidecar-memory.db-wal', 'sidecar-memory.db-shm', 'run-commands.json', 'run-gpu-memory.json', 'background-jobs.json',
       ];
       for (const name of files) fs.writeFileSync(path.join(userDataPath, name), 'data');
       for (const name of [...dirs, ...files]) assert.equal(KNOWN_USER_DATA_CHILDREN.includes(name), true, name);

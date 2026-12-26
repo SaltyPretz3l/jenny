@@ -319,7 +319,7 @@ class HarnessSnapshotBuilder:
             schema = _as_dict(schema_map.get(tool_name))
             stats = _as_dict(history.get(tool_name))
             read_only = schema.get("side_effecting") is False
-            item = {
+            item: dict[str, Any] = {
                 "name": tool_name,
                 "display_name": str(status.get("display_name") or tool_name).strip() or tool_name,
                 "description": str(schema.get("description") or "").strip(),

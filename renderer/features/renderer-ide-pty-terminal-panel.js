@@ -299,6 +299,7 @@
       setStatusMessage(status);
       appendClientLog('WARN', logCode, extra || {});
       showError(message, { title: jt('ide.terminal.title', 'Terminal'), dedupeKey: 'ide:pty:start' });
+      xterm.writeBanner('\r\n' + message); // the reason outlives the toast
       return false;
     }
 

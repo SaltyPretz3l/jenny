@@ -182,8 +182,10 @@
    * every live approval row, oldest first, answered by its own id. A view whose call is live again in its chat, or whose
    * chat is not listed, is dropped. Every string in a view is untrusted: it is shown as text only. */
   function buildParkedRows(options, liveCalls) {
+    // Row 257 Wave 4: a helper's request belongs to the chat it works for (its own session is in no list).
+    var chatOf = function chatOf(view) { return text(view.helper && view.helper.parent_session_id) || text(view.session_id); };
     var views = toEntries(options.parkedToolApprovals).filter(function isView(view) {
-      return view && typeof view === 'object' && text(view.parked_id) && text(view.call_id) && options.sessionIndex.has(text(view.session_id))
+      return view && typeof view === 'object' && text(view.parked_id) && text(view.call_id) && options.sessionIndex.has(chatOf(view))
         && !liveCalls.has(text(view.session_id) + '\n' + text(view.call_id))
         && text(view.status) !== 'approved'; // answered: its turn is carrying on
     });
@@ -193,7 +195,8 @@
       .map(function toRow(entry) {
         var view = entry.view;
         var origin = view.origin && typeof view.origin === 'object' ? view.origin : {};
-        var sessionId = text(view.session_id);
+        var sessionId = chatOf(view);
+        var helper = view.helper && typeof view.helper === 'object' ? view.helper : null;
         var toolName = text(view.tool_name);
         // A tool with no input to show stores its own name as the preview: the row names it once.
         var preview = clip(view.preview, PREVIEW_MAX_CHARS);
@@ -206,6 +209,7 @@
           // A command or write whose exact text could not be rebuilt (`exact_approval: null`) is refused only.
           canAllow: !Object.prototype.hasOwnProperty.call(view, 'exact_approval') || (!!view.exact_approval && typeof view.exact_approval === 'object'),
           canAlwaysAllow: false, facts: [], policyScope: '', consequence: '',
+          helper: helper ? { title: clip(helper.title, PREVIEW_MAX_CHARS), write: text(helper.write) } : null,
         };
       });
   }
@@ -250,7 +254,11 @@
     var when = approvalBlockSubject('formatParkedWhen', row.askedAt, now);
     var kind = row.origin && row.origin.applicationTurn;
     var parts = [jt('chat.attentionInbox.askedAt', 'Asked {when}', { when: when })];
-    if (kind === 'scheduled_check') parts.push(jt('chat.attentionInbox.origin.scheduledCheck', 'scheduled check'));
+    if (row.helper) {
+      parts.push(jt('chat.attentionInbox.helper', 'helper “{title}”', { title: row.helper.title || jt('chat.subagentMonitor.background.untitled', 'Untitled helper') }));
+      if (row.helper.write === 'shared') parts.push(jt('chat.attentionInbox.helperShared', 'edits the project folder'));
+      else if (row.helper.write === 'worktree') parts.push(jt('chat.attentionInbox.helperWorktree', 'works on its own copy'));
+    } else if (kind === 'scheduled_check') parts.push(jt('chat.attentionInbox.origin.scheduledCheck', 'scheduled check'));
     else if (kind === 'wake') parts.push(jt('chat.attentionInbox.origin.wake', 'wake'));
     return parts.join(LINE_SEPARATOR);
   }
@@ -390,7 +398,7 @@
   function rowSignature(row) {
     return [row.key, row.sessionTitle, row.toolName, row.preview, row.canAllow, row.canAlwaysAllow, row.questionCount,
       row.introText, row.consequence, row.policyScope, row.failedCount, row.onScreen, row.teamLine,
-      row.parked, row.askedAt, row.origin && row.origin.applicationTurn, row.origin && row.origin.label,
+      row.parked, row.askedAt, row.origin && row.origin.applicationTurn, row.origin && row.origin.label, row.helper && row.helper.title, row.helper && row.helper.write,
       (row.facts || []).map(function labelOf(fact) { return fact.label; })];
   }
 
@@ -491,7 +499,8 @@
       if (!view || typeof view !== 'object') return '';
       var origin = view.origin && typeof view.origin === 'object' ? view.origin : {};
       return [view.parked_id, view.session_id, view.call_id, view.tool_name, view.preview, view.parked_at, view.expires_at,
-        origin.application_turn, origin.label, view.status, view.exact_approval === null ? '0' : '1'].join(PART);
+        origin.application_turn, origin.label, view.status, view.exact_approval === null ? '0' : '1',
+        view.helper && view.helper.title, view.helper && view.helper.write, view.helper && view.helper.parent_session_id].join(PART);
     }).join(FIELD);
     var sessionKeys = sessionKeysOf(state);
     var cardKeys = (Array.isArray(extras.questionCards) ? extras.questionCards : []).map(function keyOf(card) {

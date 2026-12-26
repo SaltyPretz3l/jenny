@@ -45,6 +45,7 @@ class SessionTurnActorRegistry {
     this._createId = typeof createId === 'function' ? createId : () => randomUUID();
     this._terminalRepairStore = terminalRepairStore;
     this._actors = new Map();
+    this._callers = new Map(); // session -> { userMessageId, memberId }: who started its turn (JB-498)
   }
   get size() { return this._actors.size; }
   pendingUnattachedLeaseSettlementBarriers() {
@@ -65,6 +66,7 @@ class SessionTurnActorRegistry {
     traceId = '',
     logicalTurnId, // Internal scheduler seam; public/model payloads never forward this.
     checkpointResume = null, // Branded app-only identity from a validated checkpoint.
+    callerMemberId = null, // A team host's authenticated member who starts this turn; never from a payload.
   } = {}) {
     const id = normalizeId(sessionId);
     if (!id) throw new TypeError('SessionTurnActor.reserveStart requires sessionId.');
@@ -186,6 +188,7 @@ class SessionTurnActorRegistry {
       // The safe intermediate state is an orphaned lease with a retryable
       // token, never a consumed token with no durable generation evidence.
       if (continuation) this._consumeContinuation(lease, continuation);
+      this._noteCaller(id, identity.userMessageId, callerMemberId, Boolean(resume));
       return lease;
     } catch (error) {
       const continuationRollbackBlocked = lease.consumedContinuation
@@ -218,6 +221,25 @@ class SessionTurnActorRegistry {
       lease.settleLease();
       throw error;
     }
+  }
+  // The member who started the turn on `userMessageId`, or null (the message's author then stands). A resumed turn
+  // keeps the caller it had. Kept after release: a parked turn resumes under it.
+  callerOf(sessionId, userMessageId) {
+    const held = this._callers.get(normalizeId(sessionId));
+    return held && (held.userMessageId === null || held.userMessageId === userMessageId) ? held.memberId : null;
+  }
+  // A host that recorded the caller of a turn it parked names it before the turn resumes, also after a restart.
+  seedResumeCaller(sessionId, memberId) { this._noteCaller(normalizeId(sessionId), null, memberId, false); }
+  _noteCaller(sessionId, userMessageId, memberId, resumed) {
+    const held = this._callers.get(sessionId);
+    if (!memberId && resumed) {
+      if (held && held.userMessageId === null) held.userMessageId = userMessageId;
+      return;
+    }
+    this._callers.delete(sessionId);
+    if (!sessionId || !memberId) return;
+    this._callers.set(sessionId, { userMessageId, memberId });
+    if (this._callers.size > this.maxActors) this._callers.delete(this._callers.keys().next().value);
   }
   guard(lease, site, mutation) {
     if (typeof mutation !== 'function') {

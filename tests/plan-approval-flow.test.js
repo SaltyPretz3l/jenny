@@ -415,3 +415,14 @@ test('an accepted plan-document projection is a continuation event like the othe
   assert.equal(isContinuationTextProjection(event('accepted')), true);
   assert.equal(isContinuationTextProjection(event('yolo')), false);
 });
+
+test('a settled plan keeps the approval id its live card had', () => {
+  const service = fakeService();
+  const turnEventCollector = new CanonicalTurnEventCollector({ turnId: 'turn', sessionId: 's' });
+  const common = { service, sessionId: 's', streamId: 'stream', callId: 'call_1', turnEventCollector };
+  const live = preparePlanApproval({ ...common, toolName: 'exit_plan_mode', approvalId: 'approval_1', input: { title: 'Plan', steps: ['One'] } });
+  recordPlanDocumentOutcome({ ...common, result: { isError: false, metadata: { result_kind: 'plan_mode_transition', plan_decision: 'approved' } } });
+  assert.equal(live.messageFields.planDocument.approval_id, 'approval_1');
+  assert.deepEqual(turnEventCollector.capturedEvents.map((event) => event.payload.approval_id), ['approval_1', 'approval_1']);
+  assert.equal(service.messages[0].plan_document.approval_id, 'approval_1');
+});

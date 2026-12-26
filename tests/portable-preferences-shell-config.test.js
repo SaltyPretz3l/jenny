@@ -41,8 +41,8 @@ function populatedLiveState() {
     version: normalizeState({}).version,
     commandSandbox: { enabled: true },
     session_runtime: {
-      local: { runnable_turns: 2, inference_requests: 3, descendants: 4, descendant_depth: 1 },
-      cloud: { runnable_turns: 5, inference_requests: 6, descendants: 7, descendant_depth: 2 },
+      local: { runnable_turns: 2, inference_requests: 3, descendants: 4 },
+      cloud: { runnable_turns: 5, inference_requests: 6, descendants: 7 },
       resources: { tool_operations: 8, native_processes: 9, tests: 3 },
     },
     subagentRouting: {
@@ -76,6 +76,11 @@ function populatedLiveState() {
     uiLanguage: 'ja',
     use24HourTime: true,
     browserUseActionCues: false,
+    helpersWakeJenny: false,
+    helpersModelResume: false,
+    helpersWrite: false,
+    helpersMessage: false,
+    specialistMemoryReview: true,
     drawingInstructions: 'full',
     safetyMode: 'strict',
     autoApproveStreakCap: 12,
@@ -208,7 +213,7 @@ describe('portable shell-config classification', () => {
     const defaults = normalizeState({});
     assert.equal(loaded.chatUi.zoomPercent, 110);
     for (const key of ['tools', 'memory', 'subagentRouting', 'webSearch', 'featureOverrides',
-      'safetyMode', 'defaultRunMode', 'uiLanguage', 'use24HourTime', 'browserUseActionCues', 'drawingInstructions', 'unattendedGuardMinutes', 'digestQuietStart', 'digestQuietEnd']) {
+      'safetyMode', 'defaultRunMode', 'uiLanguage', 'use24HourTime', 'browserUseActionCues', 'helpersWakeJenny', 'helpersModelResume', 'helpersWrite', 'helpersMessage', 'specialistMemoryReview', 'drawingInstructions', 'unattendedGuardMinutes', 'digestQuietStart', 'digestQuietEnd']) {
       assert.deepEqual(loaded[key], defaults[key], key);
     }
     assert.deepEqual(loaded.windowUi.notifications, defaults.windowUi.notifications);

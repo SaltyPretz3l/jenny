@@ -9,13 +9,15 @@ const { createRemoteTurnAdapter } = require('../../services/remote/remote-turn-a
 const { createSessionAccess } = require('../../services/remote/remote-session-access');
 const { createDeviceActor } = require('../../services/remote/remote-policy');
 const { RemoteError, remoteError } = require('../../services/remote/remote-errors');
+const { replayOfLatest } = require('../../services/remote/remote-replay');
+const { getLatestReplyAssistantMessageId, resolveRegenerateRequest } = require('../../renderer/chat/chat-bubble-action-utils');
 
 const PHONE = createDeviceActor({ deviceId: 'rdev_AAAAAAAAAAAAAAAA', transport: 'loopback_https', sessionEpoch: 'e1' });
 
 function fakeBackend() {
   const sessions = new Map();
   const activeTurns = new Map();
-  const calls = { start: [], startOptions: [], logs: [], cancel: [], pause: [], resume: [], snapshot: [], work: [] };
+  const calls = { start: [], startOptions: [], logs: [], cancel: [], pause: [], resume: [], snapshot: [], work: [], edit: [] };
   const state = {
     startError: null,
     cancelResult: true,
@@ -31,6 +33,7 @@ function fakeBackend() {
       getSessionSummary: (id) => (sessions.has(id) ? { ...sessions.get(id) } : null),
       listSessions: () => [...sessions.values()],
       getActiveTurn: (id) => activeTurns.get(id) || null,
+      peekSessionMessages: () => state.rows || [],
     },
     _emitServiceLog(level, event, details) {
       calls.logs.push({ level, event, details });
@@ -42,6 +45,10 @@ function fakeBackend() {
       return { streamId: 'stream_1', sessionId: payload.sessionId,
         identity: { sessionId: payload.sessionId, streamId: 'stream_1', turnId: 'turn_1', userMessageId: 'u1' } };
     },
+    async editAndRegenerate(payload) {
+      calls.edit.push(payload);
+      return { streamId: 'stream_2', sessionId: payload.sessionId };
+    },
     cancelChatStream(streamId, reason) {
       calls.cancel.push([streamId, reason]);
       return state.cancelResult;
@@ -49,6 +56,8 @@ function fakeBackend() {
     async getActiveTurnState(sessionId) {
       return state.liveTurn && state.liveTurn.session_id === sessionId ? { ...state.liveTurn } : null;
     },
+    // What each run was saved with: the browser and the computer off, unless a test says otherwise.
+    sessionRuntime: { store: { get: () => ({ input: state.saved || { kind: 'immediate_chat', request: { toolPreferences: { disabled_tools: ['browser', 'computer'] } } } }) } },
     runtimeApplicationService: {
       getSnapshot(payload) {
         calls.snapshot.push(payload);
@@ -342,6 +351,19 @@ test('R5.2: a send carries the chat\'s stored per-tool switches as the desktop c
   assert.deepEqual(fx.calls.start[1].toolPreferences, { families: { computer_use: false, browser_use: false }, connections: {} });
 });
 
+test('a run saved with the computer on is not resumed by a phone, also once the chat has it off (row 277)', async () => {
+  const fx = setup();
+  fx.state.work = [{ work_id: 'w1', session_id: 's1', revision: 3, status: 'paused' }];
+  const resume = () => fx.h['chat.resume'](PHONE, { session_id: 's1', work_id: 'w1', expected_revision: 3 });
+  for (const request of [{ toolPreferences: { disabled_tools: ['browser'] } }, {}]) {
+    fx.state.saved = { kind: 'immediate_chat', request };
+    assert.equal((await refusal(resume())).detail, 'computer_use');
+  }
+  assert.equal(fx.calls.resume.length, 0);
+  fx.state.saved = { kind: 'command_proposal' };
+  assert.deepEqual(await resume(), { status: 'resumed' });
+});
+
 test('R5.2 review: in a chat with Computer Use or the browser on, a phone cannot steer or resume; it can stop, pause and send', async () => {
   for (const family of ['computer_use', 'browser_use']) {
     const fx = setup();
@@ -391,4 +413,110 @@ test('a locked-down or unknown chat answers not_found for all five and touches n
   }
   assert.equal(fx.calls.start.length + fx.calls.cancel.length + fx.calls.pause.length + fx.calls.resume.length
     + fx.calls.snapshot.length + fx.calls.work.length + fx.steerCalls.length + fx.assets.calls.length, 0);
+});
+
+test('row 257: a helper session answers not_found for all five like an unknown id and touches nothing', async () => {
+  const fx = setup();
+  fx.sessions.set('helper1', { id: 'helper1', title: 'H', run_mode: 'ask', session_type: 'helper',
+    helper_meta: { schema_version: 1, helper_id: 'h1', parent_session_id: 's1', root_run_id: 'r1', depth: 1 } });
+  fx.state.liveTurn = { session_id: 'helper1', stream_id: 'stream_h' };
+  fx.state.work = [{ work_id: 'wh', session_id: 'helper1', revision: 1 }];
+  const ops = (sessionId) => [
+    ['chat.send', { session_id: sessionId, text: 'x' }],
+    ['chat.steer', { session_id: sessionId, text: 'x' }],
+    ['chat.stop', { session_id: sessionId }],
+    ['chat.pause', { session_id: sessionId, work_id: 'wh', expected_revision: 1 }],
+    ['chat.resume', { session_id: sessionId, work_id: 'wh', expected_revision: 1 }],
+  ];
+  for (const [op, params] of ops('helper1')) {
+    const helperErr = await refusal(fx.h[op](PHONE, params));
+    const unknownErr = await refusal(fx.h[op](PHONE, ops('nope').find(([name]) => name === op)[1]));
+    assert.equal(helperErr.reason, 'not_found', op);
+    assert.equal(`${helperErr.reason}/${helperErr.detail}`, `${unknownErr.reason}/${unknownErr.detail}`, `${op} reads like an unknown id`);
+  }
+  assert.equal(fx.calls.start.length + fx.calls.cancel.length + fx.calls.pause.length + fx.calls.resume.length
+    + fx.calls.snapshot.length + fx.calls.work.length + fx.steerCalls.length + fx.assets.calls.length, 0);
+  const ok = await fx.h['chat.send'](PHONE, { session_id: 's1', text: 'hello' });
+  assert.ok(ok, 'the ordinary chat still accepts a send');
+  assert.equal(fx.calls.start.length, 1);
+});
+
+// ---- edit and new reply (row 277, G7) ----
+
+const FULL = { isFull: () => true, isChecked: () => true, demand: () => {} };
+const IMAGE = { id: 'i1', kind: 'image', displayName: 'a.png', mimeType: 'image/png', sizeBytes: 9, width: 3, height: 2, assetPath: 'C:/a.png', sourceKind: 'capture' };
+const you = (id, content, extra = {}) => ({ id, role: 'user', content, ...extra });
+const jenny = (id, status = 'complete', extra = {}) => ({ id, role: 'assistant', content: 'reply', status, ...extra });
+const plan = (state) => ({ id: `plan_${state}`, role: 'assistant', kind: 'plan_document', plan_document: { state } });
+
+test('what is sent again is what Desktop would send, for every shape of chat', () => {
+  const build = you('b', 'Build the accepted plan.');
+  const chats = {
+    plain: [you('u1', 'one'), jenny('a1')],
+    twoTurns: [you('u1', 'one'), jenny('a1'), you('u2', 'two', { attachments: [IMAGE] }), jenny('a2')],
+    steered: [you('u1', 'one'), you('s1', 'faster', { kind: 'steer' }), jenny('a1')],
+    failed: [you('u1', 'one'), jenny('a1'), you('u2', 'two'), jenny('a2', 'error')],
+    stopped: [you('u1', 'one'), jenny('a1', 'cancelled')],
+    textFile: [you('u1', 'one', { attachments: [{ id: 't', kind: 'text' }] }), jenny('a1')],
+    onlyPicture: [you('u1', '', { attachments: [IMAGE] }), jenny('a1')],
+    nothing: [you('u1', ''), jenny('a1')],
+    application: [you('u1', 'one', { application_turn: 'wake' }), jenny('a1')],
+    noSource: [jenny('a1')],
+    toolLast: [you('u1', 'one'), jenny('a1'), jenny('x', 'complete', { kind: 'tool_use' })],
+    planFailed: [you('u1', 'plan it'), plan('approved_auto'), jenny('a1', 'error')],
+    planAskFailed: [you('u1', 'plan it'), plan('approved'), jenny('a1', 'error')],
+    buildRetried: [you('u1', 'plan it'), plan('approved_auto'), jenny('a1', 'error'), build, jenny('a2', 'error')],
+    empty: [],
+  };
+  for (const [name, rows] of Object.entries(chats)) {
+    const last = [...rows].reverse().find((row) => row.role === 'assistant');
+    const failed = last && !['complete', undefined].includes(last.status);
+    const target = failed ? last.id : getLatestReplyAssistantMessageId(rows);
+    const desktop = resolveRegenerateRequest(target, rows, { allowErrorTarget: true });
+    const mine = replayOfLatest(rows);
+    assert.equal(Boolean(mine), desktop.allowed, name);
+    if (!mine) continue;
+    assert.deepEqual([mine.prompt, mine.messageId, mine.runMode, mine.images], [
+      desktop.prompt, desktop.sourceMessageId, desktop.runModeOverride || '', desktop.replayImageAttachments,
+    ], name);
+    assert.equal(mine.failed, Boolean(failed), name);
+  }
+});
+
+test('an earlier message the backend would not take is refused in a word, like a new one', async () => {
+  const fx = setup();
+  fx.state.rows = [you('u1', 'one', { attachments: [{ ...IMAGE, sizeBytes: 'nine' }] }), jenny('a1')];
+  for (const [operation, params] of [['chat.edit', { message_id: 'u1', text: 'better' }], ['chat.regenerate', {}]]) {
+    const error = await refusal(fx.h[operation](PHONE, { session_id: 's1', ...params }, { authority: FULL }));
+    assert.deepEqual([error.reason, error.detail], ['not_reachable', 'backend'], operation);
+  }
+  assert.equal(fx.calls.edit.length, 0);
+});
+
+test('edit replaces a message of the person and sends it with its pictures; nothing else can be edited', async () => {
+  const fx = setup();
+  fx.state.rows = [you('u1', 'one', { attachments: [IMAGE] }), jenny('a1'), you('s1', 'x', { kind: 'steer' })];
+  const reply = await fx.h['chat.edit'](PHONE, { session_id: 's1', message_id: 'u1', text: 'better' }, { authority: FULL });
+  assert.equal(reply.stream_id, 'stream_2');
+  assert.equal(fx.calls.edit.length, 1);
+  assert.deepEqual([fx.calls.edit[0].prompt, fx.calls.edit[0].editedMessageId, fx.calls.edit[0].attachments.length], ['better', 'u1', 1]);
+  for (const id of ['a1', 's1', 'nope']) {
+    const error = await refusal(fx.h['chat.edit'](PHONE, { session_id: 's1', message_id: id, text: 'x' }, { authority: FULL }));
+    assert.deepEqual([error.reason, error.detail], ['invalid_request', 'cannot_edit'], id);
+  }
+  assert.equal((await refusal(fx.h['chat.edit'](PHONE, { session_id: 'locked', message_id: 'u1', text: 'x' }, { authority: FULL }))).reason, 'not_found');
+});
+
+test('a new reply asks the same again; building an accepted plan in Auto needs the check that Auto needs', async () => {
+  const fx = setup();
+  fx.state.rows = [you('u1', 'one'), jenny('a1')];
+  await fx.h['chat.regenerate'](PHONE, { session_id: 's1' }, { authority: FULL });
+  assert.deepEqual([fx.calls.edit[0].prompt, fx.calls.edit[0].editedMessageId, fx.calls.edit[0].failureRetry], ['one', 'u1', false]);
+  fx.state.rows = [you('u1', 'plan it'), plan('approved_auto'), jenny('a1', 'error')];
+  const asked = [];
+  await fx.h['chat.regenerate'](PHONE, { session_id: 's1' }, { authority: { ...FULL, demand: (what) => asked.push(what) } });
+  assert.equal(asked.length, 1);
+  assert.deepEqual([fx.calls.start[0].approvalMode, fx.calls.start[0].planMode], ['auto_run', false]);
+  fx.state.rows = [];
+  assert.equal((await refusal(fx.h['chat.regenerate'](PHONE, { session_id: 's1' }, { authority: FULL }))).detail, 'cannot_regenerate');
 });

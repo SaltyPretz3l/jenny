@@ -103,12 +103,14 @@ test('across a scripted session the page writes only the four preference keys an
     input.value = 'abcd2345';
     w.doc.querySelector('[data-action="connect"]').click();
     await settle();
-    assert.ok(w.doc.querySelector('.rp-tabs'), 'paired');
-    w.doc.querySelector('.rp-tabs [data-stop="settings"]').click();
+    assert.ok(w.doc.querySelector('.rp-shell'), 'paired');
+    w.doc.querySelector('[data-action="open-settings"]').click();
     await settle();
-    w.doc.querySelector('[data-inv-segmented="rp-theme"] [data-value="light"]').click();
-    w.doc.querySelector('[data-inv-segmented="rp-text-size"] [data-value="large"]').click();
-    w.doc.querySelector('.rp-tabs [data-stop="chats"]').click();
+    w.doc.querySelector('[data-pref="theme"]').click();
+    w.doc.querySelector('[data-choice="light"]').click();
+    w.doc.querySelector('[data-pref="text-size"]').click();
+    w.doc.querySelector('[data-choice="large"]').click();
+    w.doc.querySelector('.rp-col--list [data-action="back"]').click();
     await settle();
     w.doc.querySelector('[data-item-key] .rp-row').click();
     await settle();
@@ -132,10 +134,12 @@ test('hostile titles, commands, file names and diff lines are text, never markup
   assert.ok(everything().textContent.includes(HOSTILE), 'the list shows it as text');
   w.doc.querySelector('[data-item-key] .rp-row').click();
   await settle();
-  assert.ok(w.doc.querySelector('.rp-code'), 'the approval screen is open with its diff');
+  assert.ok(w.doc.querySelector('.file-diff-body .diff-line-add'), 'the approval screen is open with its diff');
+  assert.equal(w.doc.querySelector('.file-diff-body .diff-line-add .diff-content').textContent, HOSTILE);
   w.doc.querySelector('[data-action="deny-guided"]').click();
-  w.doc.querySelector('.rp-tabs [data-stop="settings"]')?.click();
-  for (const selector of ['img', '[onerror]', 'script', 'svg:not([data-rp-icon])', 'iframe']) {
+  w.doc.querySelector('[data-action="open-settings"]').click();
+  // The one picture the page draws is Jenny's own.
+  for (const selector of ['img:not([src="/icon-192.png"])', '[onerror]', 'script', 'svg:not([data-rp-icon])', 'iframe']) {
     assert.equal(w.doc.querySelectorAll(selector).length, 0, selector);
   }
   for (const svg of w.doc.querySelectorAll('svg[data-rp-icon]')) {
@@ -167,7 +171,10 @@ function loadServiceWorker() {
   return { listeners, shown };
 }
 
-test('the service worker has no fetch listener and no cache, and an alert carries a count and nothing else', async () => {
+// What the person reads on a lock screen. The kind, kept for a tap, is not part of it.
+const wordsOf = ({ title, options: { data: _kept, ...words } }) => JSON.stringify([title, words]);
+
+test('the service worker has no fetch listener and no cache, and an alert says a count and nothing else', async () => {
   const { listeners, shown } = loadServiceWorker();
   assert.equal(listeners.has('fetch'), false);
   assert.deepEqual([...listeners.keys()].sort(), ['activate', 'install', 'notificationclick', 'push']);
@@ -178,7 +185,8 @@ test('the service worker has no fetch listener and no cache, and an alert carrie
   assert.equal(shown.length, 1);
   assert.match(shown[0].options.body, /2/);
   assert.equal(shown[0].options.tag, 'jenny-waiting');
-  assert.doesNotMatch(JSON.stringify(shown[0]), /approval_waiting|personal/);
+  assert.doesNotMatch(wordsOf(shown[0]), /approval_waiting|personal/);
+  assert.deepEqual({ ...shown[0].options.data }, { event: 'approval_waiting', session_id: '' }, 'kept for a tap: the kind, and no chat');
 });
 
 test('a push event without readable data still shows a plain alert and breaks nothing', async () => {
@@ -203,5 +211,5 @@ test('each alert kind has its own tag and its own plain words, and a Team mentio
   const mention = shown[2];
   assert.equal(mention.options.body, 'Someone mentioned you in a team.');
   assert.notEqual(mention.options.body, 'Jenny has something for you.', 'not the generic words');
-  assert.doesNotMatch(JSON.stringify(mention), /team_mention|surface/);
+  assert.doesNotMatch(wordsOf(mention), /team_mention|surface/);
 });

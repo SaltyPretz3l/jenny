@@ -41,6 +41,27 @@ test('chat admission rejects plugin sessions and admits chat or absent sessions'
   assert.doesNotThrow(() => assertChatTurnAdmissible(service(), 'missing-session'));
 });
 
+test('row 257: a helper session is refused with its own message and the plugin message is unchanged', () => {
+  const refusal = (session) => {
+    try { assertChatTurnAdmissible(service({ session }), session.id); } catch (error) { return error; }
+    return null;
+  };
+  const helper = refusal({ id: 'helper-session', session_type: 'helper' });
+  assert.equal(helper.code, 'session_type_mismatch');
+  assert.equal(helper.message, 'This helper session does not accept chat turns.');
+  const plugin = refusal({ id: 'plugin-session', session_type: 'plugin' });
+  assert.equal(plugin.code, 'session_type_mismatch');
+  assert.equal(plugin.message, 'This plugin session does not accept chat turns.');
+  assert.equal(refusal({ id: 'chat-session', session_type: 'chat' }), null, 'an ordinary chat is still admitted');
+});
+
+test('a render nothing proved ended is refused by its own name, not as one still being drawn', () => {
+  const stuck = { ...service({ gpuState: 'privileged_resident' }), chatGpuHandoff: { getState: () => ({ retained: true }) } };
+  assert.throws(() => assertChatTurnAdmissible(stuck, 'chat-session'), (error) => error.code === 'gpu_render_unproven');
+  stuck.chatGpuHandoff = { getState: () => ({ retained: false }) };
+  assert.throws(() => assertChatTurnAdmissible(stuck, 'chat-session'), (error) => error.code === 'gpu_busy_plugin');
+});
+
 test('routed GPU admission distinguishes local GPU, local non-GPU, and cloud work', () => {
   const busy = service({ gpuState: 'privileged_resident' });
   busy.codexCliRuntimeService = {
@@ -149,4 +170,27 @@ test('a linked child waiting for its first turn refuses other turns; the first t
   assert.doesNotThrow(() => assertLinkedFirstTurnAdmissible(svc, 'sess_other'));
   assert.deepEqual(calls[0], ['sess_child', null], 'the id is trimmed and a missing key is null');
   assert.doesNotThrow(() => assertLinkedFirstTurnAdmissible({}, 'sess_child'), 'no proposal service, no fence');
+});
+
+test('Force local refuses a queued or paused turn whose captured route is not on this PC (JB-401)', () => {
+  const target = service();
+  target.offlineIntelligenceService = { getMode: () => 'local_only' };
+  target.codexCliRuntimeService = { getState: () => ({ status: 'ready', authType: 'chatgpt' }) };
+  target.codexCliAuthService = { getCredentialEpoch: () => 1 };
+  const admit = (...args) => assertChatTurnAdmissible(target, 'chat-session', route(...args));
+  assert.throws(() => admit('codex-cli', 'cloud', false), { code: 'force_local_inference', retryable: false });
+  assert.doesNotThrow(() => admit('ollama', 'local', true));
+  assert.doesNotThrow(() => admit('command', 'local', false));
+  target.offlineIntelligenceService = { getMode: () => 'disabled' };
+  assert.doesNotThrow(() => admit('codex-cli', 'cloud', false));
+});
+
+test('Force local judges a waiting turn by its model too: an Ollama cloud model is refused (JB-537)', () => {
+  const target = service();
+  target.offlineIntelligenceService = { getMode: () => 'local_only' };
+  const admit = (model) => assertChatTurnAdmissible(target, 'chat-session', route('ollama', 'local', true), { model });
+  assert.throws(() => admit('gpt-oss:120b-cloud'), { code: 'force_local_inference', retryable: false });
+  assert.doesNotThrow(() => admit('qwen3.5:9b'));
+  target.offlineIntelligenceService = { getMode: () => 'disabled' };
+  assert.doesNotThrow(() => admit('gpt-oss:120b-cloud'));
 });

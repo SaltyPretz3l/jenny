@@ -452,6 +452,24 @@ test('runtime operation honors scoped approval and observes live policy revocati
   assert.equal(revoked.error.reason, 'policy_rejected');
 });
 
+test('an "Ask before" rule needs a recorded answer in Auto and over a saved Always allow (row 252)', () => {
+  const harness = createHarness({ approvalMode: 'auto_run' });
+  const run = (command, id = 'tool-call-1') => harness.authorityService.checkRuntimeOperation(harness.binding,
+    operation({ tool_name: 'run_command', operation_id: id, arguments: { command } })).status;
+  assert.equal(run('git push'), 'granted');
+  const saved = { id: 'grant', decision: 'auto', match: { tool_id: 'run_command', command_prefix: 'git push' } };
+  harness.setRules([saved, { id: 'ptr_1', decision: 'ask', fresh_approval: true, match: { command_start: 'git push' } }]);
+  assert.equal(run('git status'), 'granted');
+  for (const command of ['git push', 'git push origin main', 'npm test && git push', 'echo $(date)']) assert.equal(run(command), 'rejected', command);
+  assert.equal(harness.authorityService.needsFreshApproval(harness.binding, 'run_command', { command: 'git push' }), true);
+  assert.equal(harness.authorityService.needsFreshApproval(harness.binding, 'run_command', { command: 'git status' }), false);
+  harness.authorityService.noteApproved(harness.binding, { operationId: 'tool-call-1', toolName: 'run_command', arguments: { command: 'git push' } });
+  assert.equal(run('git push'), 'granted');
+  assert.equal(run('git push', 'tool-call-2'), 'rejected', 'the answer was for one call');
+  harness.setRules([{ id: 'ptr_1', decision: 'deny', match: { command_start: 'git push' } }]);
+  assert.equal(run('git push'), 'rejected', 'a Never saved later stops an approved call');
+});
+
 test('Plan exit changes the live binding only after exact consent and successful persistence', async () => {
   const harness = createHarness({ mode: 'plan' });
   const plan = { title: 'Fixture plan', steps: ['Write the fixture'] };
@@ -593,6 +611,10 @@ test('runtime operation admits an approved standalone MCP tool with the sidecar 
   const readOnly = createHarness({ decision: 'ask', resolveExternalToolDescriptor:
     externalResolver({ toolsStatus: reaStatus({ sideEffecting: false }) }) });
   assert.equal(call(readOnly).status, 'granted');
+  // Tool names carry the cleaned server name, so a hyphen or a capital in the saved name still matches.
+  const named = 'mcp__my_docs__look_up';
+  const { [REA_TOOL]: named_status } = reaStatus({ sideEffecting: false, serverName: 'My-Docs' });
+  assert.equal(externalMcpExecutionDescriptor(named, { statusEntry: named_status, approvedServerNames: new Set(['My-Docs']) }).name, named);
   // Captured read-only mode still blocks a side-effecting MCP tool.
   const readOnlyMode = createHarness({ readOnly: true,
     resolveExternalToolDescriptor: externalResolver({ toolsStatus: reaStatus() }) });

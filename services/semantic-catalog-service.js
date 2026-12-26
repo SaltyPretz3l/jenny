@@ -49,7 +49,8 @@ function isMainModelBusy(backend, { pendingInference = pendingRuntimeInferenceCo
   if (!backend) return true;
   if (backend.activeStreams?.size > 0) return true;
   try {
-    if (backend.sessionRuntime?.hasPendingOrAdmittedWork?.() === true) return true;
+    // Work that produces now. A paused or interrupted reply waits for the user, for days perhaps, and uses nothing.
+    if (backend.sessionRuntime?.hasProducingWork?.() === true) return true;
     if (pendingInference(backend) > 0) return true;
   } catch (_error) {
     return true;

@@ -50,7 +50,7 @@ function setup({ state = { offer: true }, getState, storage = makeStorage(), set
   return { offer, calls, storage, push: (value) => push && push(value), hasPush: () => push !== null };
 }
 
-test('offer true from getState shows one non-sticky notice with Turn on and Settings actions, storage written first', async () => {
+test('offer true from getState shows one notice that stays with Turn on and Settings actions, storage written first', async () => {
   const { offer, calls, storage } = setup();
   await offer.start();
   await flush();
@@ -59,7 +59,8 @@ test('offer true from getState shows one non-sticky notice with Turn on and Sett
   assert.equal(message, 'Commands can run offline inside Docker instead of directly on this PC.');
   assert.equal(options.title, 'Docker sandbox available');
   assert.equal(options.tone, 'info');
-  assert.equal(options.sticky, false);
+  assert.equal(options.sticky, true, 'it waits for an answer');
+  assert.notEqual(options.dismissible, false, 'and can be closed, which runs onExpire');
   assert.equal(options.dedupeKey, 'command-sandbox-offer');
   assert.equal(typeof options.onExpire, 'function');
   assert.deepEqual(options.actions.map((a) => a.id), ['command_sandbox_offer_turn_on', 'command_sandbox_offer_settings']);
@@ -238,11 +239,9 @@ test('J5: the wait is bounded: after maxRechecks the timer stops, a later push s
   let checks = 0;
   const t = setup({ deferWhile: () => { checks += 1; return true; }, recheckMs: 2, maxRechecks: 3 });
   await t.offer.start();
-  await sleep(40);
-  const seen = checks;
+  for (let i = 0; i < 200 && checks < 4; i += 1) await sleep(5); // a busy PC fires the timers late
   await sleep(30);
-  assert.equal(checks, seen, 'no more timer checks');
-  assert.ok(seen <= 5, 'a handful only');
+  assert.equal(checks, 4, 'the first check and three timer checks, then no more');
   assert.equal(t.calls.toasts.length, 0);
   t.offer.stop();
 });

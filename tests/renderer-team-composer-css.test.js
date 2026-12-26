@@ -51,7 +51,8 @@ test('D2 A: the groups, the divider, and the idle chips; the eager 720px wrap is
   assertDeclares(css, '.team-conv-ctl--plan .composer-plan-chip[data-chip-idle="true"] .inv-chip-label', { display: 'none' }, container(660));
   assertDeclares(css, '.team-conv-ctl--board .team-board-chip[data-chip-idle="true"] .inv-chip-label', { display: 'none' }, container(660));
   assertDeclares(css, '.team-conv-ctl--model .composer-model-pill .inv-chip-label', { 'max-inline-size': '12ch' }, container(660));
-  assertDeclares(css, '.team-composer .team-composer__bar', { 'flex-wrap': 'wrap' }, container(540));
+  assertDeclares(css, '.team-composer__right-group', { flex: '1 1 0' }, container(540));
+  assert.equal(css.rulesFor('.team-composer .team-composer__bar', { at: /max-width: 540px/ }).length, 0, 'the bar never wraps Send onto its own row');
   assertDeclares(css, '.team-conv-ctl--model .composer-model-pill .inv-chip-label', { 'max-inline-size': '16ch' }, container(540));
   assertDeclares(css, '.team-board-chip .inv-chip-label', { 'max-inline-size': '22ch', 'text-overflow': 'ellipsis' }, sheetOf);
 });

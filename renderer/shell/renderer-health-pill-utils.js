@@ -875,6 +875,8 @@
             || (type === 'tool_result' && eventPayload.errorCode === 'CMP-TOOL-0046')) {
             setRunModePauseState('paused');
           } else if (type === 'complete' || type === 'error'
+            // The card now waits by itself: this stream ends here, and the answer resumes the turn on a new one.
+            || (type === 'tool_approval_withdrawn' && eventPayload.reason === 'runtime_pause')
             || (type === 'stream_reset' && eventPayload.reason !== 'tool_continuation')) {
             setRunModePauseState('none');
             state.unattendedPause = null;
@@ -921,7 +923,7 @@
         pillButton.removeEventListener('click', handlePillClick);
         pillButton = null;
       }
-      if (slot) slot.innerHTML = '';
+      if (slot) slot.replaceChildren();
       if (globalThis.rendererHealthPillController === controller) {
         delete globalThis.rendererHealthPillController;
       }

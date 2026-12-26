@@ -9,7 +9,7 @@ const path = require('node:path');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { GeneralScratchService } = require('../services/projects/general-scratch-service');
+const { PROMOTION_JOURNAL_DIR, GeneralScratchService } = require('../services/projects/general-scratch-service');
 const { GENERAL_PROJECT_ID } = require('../services/projects/project-schema');
 
 function makeFixture(t) {
@@ -61,11 +61,18 @@ function makeFixture(t) {
   return { root, userDataPath, sessions, projects, projectService, service, setIdle: (v) => { idle = v; } };
 }
 
-test('lazy per-chat isolation: text-only chat leaves no directory; two chats stay isolated; cross-chat and rootless refused', (t) => {
+// What an app exit mid-promotion leaves: the journal beside the chat folders.
+function seedJournal(service, id, value) {
+  const dir = path.join(service.getScratchRootPath(), PROMOTION_JOURNAL_DIR);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify(value), 'utf8');
+}
+
+test('lazy per-chat isolation: text-only chat leaves no directory; two chats stay isolated; cross-chat and rootless refused', async (t) => {
   const { service } = makeFixture(t);
 
   // Text-only chat never calls ensureScratchAuthority -> zero directory on disk
-  assert.equal(service.listScratchFiles('sess_text_only').exists, false);
+  assert.equal((await service.listScratchFiles('sess_text_only')).exists, false);
 
   // Rootless refusal (null/empty authority never grants permission)
   assert.throws(() => service.resolveScratchFilePath(null, 'a.txt'), /rootless_refused|authority is required/i);
@@ -88,11 +95,11 @@ test('lazy per-chat isolation: text-only chat leaves no directory; two chats sta
   assert.throws(() => service.resolveScratchFilePath(authA, '../../shell-config.json'), /escapes/i);
   assert.throws(() => service.resolveScratchFilePath(authB, fileA), /inside this chat/i);
 
-  assert.equal(service.listScratchFiles('sess_chat_a').files.length, 1);
-  assert.equal(service.listScratchFiles('sess_chat_b').files.length, 0);
+  assert.equal((await service.listScratchFiles('sess_chat_a')).files.length, 1);
+  assert.equal((await service.listScratchFiles('sess_chat_b')).files.length, 0);
 });
 
-test('junction/symlink inside scratch or destination is refused', (t) => {
+test('junction/symlink inside scratch or destination is refused', async (t) => {
   const { root, service } = makeFixture(t);
   const authA = service.ensureScratchAuthority('sess_chat_a');
   const outside = path.join(root, 'outside');
@@ -106,7 +113,7 @@ test('junction/symlink inside scratch or destination is refused', (t) => {
     return; // skip if OS forbids symlink/junction
   }
   assert.throws(() => service.resolveScratchFilePath(authA, 'linked/secret.txt'), /symlink|junction/i);
-  const listed = service.listScratchFiles('sess_chat_a');
+  const listed = await service.listScratchFiles('sess_chat_a');
   assert.ok(listed.skipped.some((s) => s.reason === 'symlink_refused'));
 });
 
@@ -175,11 +182,7 @@ test('Make project refuses conflicts, busy session, unsafe nesting, and interrup
   const preProj = projects.length;
   const created = service._projectService.create({ name: 'RestartableProj' });
   service._projectService.bindRoot(created.project.id, dest);
-  fs.writeFileSync(path.join(authA.rootPath, '.jenny-promotion.json'), JSON.stringify({
-    projectId: created.project.id,
-    destinationPath: dest,
-    state: 'bound',
-  }), 'utf8');
+  seedJournal(service, 'sess_chat_a', { destinationPath: dest });
 
   const resumed = await service.promoteScratchToProject({ sessionId: 'sess_chat_a', destinationPath: dest });
   assert.equal(resumed.ok, true);
@@ -195,16 +198,16 @@ test('scratch survives archive, supports Save files export before deletion, and 
 
   // Archive chat: scratch remains intact
   sessions.get('sess_chat_b').archived = true;
-  assert.equal(service.listScratchFiles('sess_chat_b').files.length, 1);
+  assert.equal((await service.listScratchFiles('sess_chat_b')).files.length, 1);
 
   // Failed export (unsafe nesting) preserves scratch work
-  const failedExport = service.exportScratchFiles('sess_chat_b', service.getScratchRootPath());
+  const failedExport = await service.exportScratchFiles('sess_chat_b', service.getScratchRootPath());
   assert.equal(failedExport.ok, false);
-  assert.equal(service.listScratchFiles('sess_chat_b').files.length, 1);
+  assert.equal((await service.listScratchFiles('sess_chat_b')).files.length, 1);
 
   // Valid export copies files out safely
   const exportDir = path.join(root, 'SavedFiles');
-  const exported = service.exportScratchFiles('sess_chat_b', exportDir);
+  const exported = await service.exportScratchFiles('sess_chat_b', exportDir);
   assert.equal(exported.ok, true);
   assert.equal(exported.exportedCount, 1);
   assert.equal(fs.readFileSync(path.join(exportDir, 'draft.md'), 'utf8'), '# Draft');
@@ -214,11 +217,11 @@ test('scratch survives archive, supports Save files export before deletion, and 
   fs.writeFileSync(ordinaryProjFile, 'safe', 'utf8');
   const del = await service.deleteScratchForSession('sess_chat_b');
   assert.equal(del.deleted, true);
-  assert.equal(service.listScratchFiles('sess_chat_b').exists, false);
+  assert.equal((await service.listScratchFiles('sess_chat_b')).exists, false);
   assert.equal(fs.existsSync(ordinaryProjFile), true);
 });
 
-test('SessionExecutionAuthority lazily creates isolated General scratch on first file tool call and refuses primary/non-file tools', (t) => {
+test('SessionExecutionAuthority lazily creates isolated General scratch on first file tool call and refuses primary/non-file tools', async (t) => {
   const { service } = makeFixture(t);
   const { SessionExecutionAuthority } = require('../services/backend/session-execution-authority');
   const projectAuthority = {
@@ -243,7 +246,7 @@ test('SessionExecutionAuthority lazily creates isolated General scratch on first
 
   // Eligible ordinary General chat: capture does NOT create any directory yet (text-only leaves zero dirs)
   const binding = sea.captureSession('sess_chat_a', { requestId: 'req_1', approvalMode: 'auto_run' });
-  assert.equal(service.listScratchFiles('sess_chat_a').exists, false);
+  assert.equal((await service.listScratchFiles('sess_chat_a')).exists, false);
 
   const ctx = sea.toExecutionContext(binding);
   // First typed file tool call lazily creates and grants the isolated per-chat scratch root
@@ -259,8 +262,8 @@ test('SessionExecutionAuthority lazily creates isolated General scratch on first
     arguments: { path: 'notes.md' },
   });
   assert.equal(granted.status, 'granted');
-  assert.equal(service.listScratchFiles('sess_chat_a').exists, true);
-  assert.equal(sea.currentRootPath(binding), service.listScratchFiles('sess_chat_a').scratchDir);
+  assert.equal((await service.listScratchFiles('sess_chat_a')).exists, true);
+  assert.equal(sea.currentRootPath(binding), (await service.listScratchFiles('sess_chat_a')).scratchDir);
 
   // Non-file workspace tools (e.g. run_command) remain refused in General scratch
   const refusedCmd = sea.checkRuntimeOperation(binding, {
@@ -291,7 +294,7 @@ test('SessionExecutionAuthority lazily creates isolated General scratch on first
     arguments: { path: 'notes.md' },
   });
   assert.equal(refusedPrimary.status, 'rejected');
-  assert.equal(service.listScratchFiles('sess_primary').exists, false);
+  assert.equal((await service.listScratchFiles('sess_primary')).exists, false);
 });
 
 test('mid-copy interrupted promotion (copying journal written before file copy) resumes cleanly without destination_not_empty', async (t) => {
@@ -304,11 +307,7 @@ test('mid-copy interrupted promotion (copying journal written before file copy) 
   const dest = path.join(root, 'MidCopyResume');
   fs.mkdirSync(dest, { recursive: true });
   fs.writeFileSync(path.join(dest, 'f1.txt'), 'one', 'utf8');
-  fs.writeFileSync(path.join(authA.rootPath, '.jenny-promotion.json'), JSON.stringify({
-    projectId: null,
-    destinationPath: dest,
-    state: 'copying',
-  }), 'utf8');
+  seedJournal(service, 'sess_chat_a', { destinationPath: dest });
 
   const res = await service.promoteScratchToProject({ sessionId: 'sess_chat_a', destinationPath: dest });
   assert.equal(res.ok, true);
@@ -316,7 +315,7 @@ test('mid-copy interrupted promotion (copying journal written before file copy) 
   assert.equal(fs.readFileSync(path.join(dest, 'f2.txt'), 'utf8'), 'two');
 });
 
-test('legacy chats stay rootless and Save files never replaces existing files', (t) => {
+test('legacy chats stay rootless and Save files never replaces existing files', async (t) => {
   const { root, sessions, service } = makeFixture(t);
   sessions.set('old_chat', { project_id: GENERAL_PROJECT_ID });
   assert.equal(service.isEligibleGeneralSession('old_chat'), false);
@@ -326,11 +325,11 @@ test('legacy chats stay rootless and Save files never replaces existing files', 
   const dest = path.join(root, 'export');
   fs.mkdirSync(dest);
   fs.writeFileSync(path.join(dest, 'notes'), 'old');
-  assert.equal(service.exportScratchFiles('sess_chat_a', dest).ok, false);
+  assert.equal((await service.exportScratchFiles('sess_chat_a', dest)).ok, false);
   assert.equal(fs.readFileSync(path.join(dest, 'notes'), 'utf8'), 'old');
 });
 
-test('new General chat retains scratch eligibility across a store reload', (t) => {
+test('new General chat retains scratch eligibility across a store reload', async (t) => {
   const { ElectronSessionStore } = require('../services/backend/electron-session-store');
   const { userDataPath } = makeFixture(t);
   const file = path.join(userDataPath, 'sessions.json');
@@ -340,7 +339,7 @@ test('new General chat retains scratch eligibility across a store reload', (t) =
   const reloaded = new ElectronSessionStore(file, { writeDebounceMs: 0 });
   const scratch = new GeneralScratchService({ userDataPath, getSession: (key) => reloaded.getSessionSummary(key) });
   assert.equal(scratch.isEligibleGeneralSession(id), true);
-  assert.equal(scratch.listScratchFiles(id).exists, false);
+  assert.equal((await scratch.listScratchFiles(id)).exists, false);
 });
 
 test('committed deletion removes empty scratch while the deletion actor is still busy', async (t) => {
@@ -354,7 +353,21 @@ test('committed deletion removes empty scratch while the deletion actor is still
   assert.equal(fs.existsSync(rootPath), false);
 });
 
-test('JB-194: exportScratchFiles enforces COPYFILE_EXCL, per-file link checks, and unsafe_source refusal', (t) => {
+test('JB-359: only the journal at the top of the scratch folder is left out of an export', async (t) => {
+  const { root, service } = makeFixture(t);
+  const src = service.ensureScratchAuthority('sess_chat_a').rootPath;
+  fs.mkdirSync(path.join(src, 'sub'));
+  fs.writeFileSync(path.join(src, 'sub', '.jenny-promotion.json'), 'mine');
+  const dest = path.join(root, 'export');
+  fs.mkdirSync(dest);
+  fs.mkdirSync(path.join(src, '.jenny', 'backups'), { recursive: true });
+  fs.writeFileSync(path.join(src, '.jenny', 'backups', 'x.bak'), 'old');
+  assert.deepEqual((await service.listScratchFiles('sess_chat_a')).files.map((file) => path.basename(file.relPath)), ['.jenny-promotion.json'], 'the list names only the chat\'s files');
+  assert.equal((await service.exportScratchFiles('sess_chat_a', dest)).ok, true);
+  assert.equal(fs.readFileSync(path.join(dest, 'sub', '.jenny-promotion.json'), 'utf8'), 'mine');
+});
+
+test('JB-194: exportScratchFiles enforces COPYFILE_EXCL, per-file link checks, and unsafe_source refusal', async (t) => {
   const { root, userDataPath, sessions } = makeFixture(t);
   const id = 'sess_chat_a';
   const copyCalls = [];
@@ -381,9 +394,12 @@ test('JB-194: exportScratchFiles enforces COPYFILE_EXCL, per-file link checks, a
         baseFs.writeFileSync(path.join(p, 'file.txt'), 'raced');
       }
     },
-    copyFileSync(src, dst, mode) {
-      copyCalls.push({ src, dst, mode });
-      return baseFs.copyFileSync(src, dst, mode);
+    promises: {
+      ...baseFs.promises,
+      copyFile(src, dst, mode) {
+        copyCalls.push({ src, dst, mode });
+        return baseFs.promises.copyFile(src, dst, mode);
+      },
     },
   };
 
@@ -397,10 +413,10 @@ test('JB-194: exportScratchFiles enforces COPYFILE_EXCL, per-file link checks, a
   fs.mkdirSync(path.join(src, 'sub'), { recursive: true });
   fs.writeFileSync(path.join(src, 'sub', 'file.txt'), 'hello');
 
-  // 1. Clean empty export passes COPYFILE_EXCL to copyFileSync.
+  // 1. Clean empty export passes COPYFILE_EXCL to copyFile.
   const dest1 = path.join(root, 'empty-export-1');
   fs.mkdirSync(dest1);
-  const okRes = service.exportScratchFiles(id, dest1);
+  const okRes = await service.exportScratchFiles(id, dest1);
   assert.equal(okRes.ok, true);
   assert.equal(copyCalls.length, 1);
   assert.equal(copyCalls[0].mode, fs.constants.COPYFILE_EXCL);
@@ -409,7 +425,7 @@ test('JB-194: exportScratchFiles enforces COPYFILE_EXCL, per-file link checks, a
   const dest2 = path.join(root, 'empty-export-2');
   fs.mkdirSync(dest2);
   injectRaceTarget = true;
-  const raceRes = service.exportScratchFiles(id, dest2);
+  const raceRes = await service.exportScratchFiles(id, dest2);
   injectRaceTarget = false;
   assert.equal(raceRes.ok, false);
   assert.equal(raceRes.reason, 'EEXIST');
@@ -419,7 +435,7 @@ test('JB-194: exportScratchFiles enforces COPYFILE_EXCL, per-file link checks, a
   const dest3 = path.join(root, 'empty-export-3');
   fs.mkdirSync(dest3);
   linkTargetPrefix = path.normalize(dest3);
-  const linkRes = service.exportScratchFiles(id, dest3);
+  const linkRes = await service.exportScratchFiles(id, dest3);
   linkTargetPrefix = '';
   assert.equal(linkRes.ok, false);
   assert.equal(linkRes.reason, 'unsafe_target');
@@ -429,8 +445,96 @@ test('JB-194: exportScratchFiles enforces COPYFILE_EXCL, per-file link checks, a
   const dest4 = path.join(root, 'empty-export-4');
   fs.mkdirSync(dest4);
   injectSkippedSource = true;
-  const srcRes = service.exportScratchFiles(id, dest4);
+  const srcRes = await service.exportScratchFiles(id, dest4);
   injectSkippedSource = false;
   assert.equal(srcRes.ok, false);
   assert.equal(srcRes.reason, 'unsafe_source');
+});
+
+test('JB-321: a journal the chat wrote itself never picks the project or opens a non-empty folder', async (t) => {
+  const { root, sessions, service } = makeFixture(t);
+  const other = service._projectService.create({ name: 'Trusted' }).project;
+  const auth = service.ensureScratchAuthority('sess_chat_a');
+  fs.writeFileSync(path.join(auth.rootPath, 'a.txt'), 'hello', 'utf8');
+  const dest = path.join(root, 'Chosen');
+  fs.mkdirSync(dest);
+  fs.writeFileSync(path.join(dest, 'mine.txt'), 'mine', 'utf8');
+  fs.writeFileSync(path.join(auth.rootPath, '.jenny-promotion.json'), JSON.stringify({ projectId: other.id, destinationPath: dest, state: 'bound' }), 'utf8');
+  assert.equal((await service.promoteScratchToProject({ sessionId: 'sess_chat_a', destinationPath: dest })).reason, 'destination_not_empty');
+  fs.unlinkSync(path.join(dest, 'mine.txt'));
+  const made = await service.promoteScratchToProject({ sessionId: 'sess_chat_a', destinationPath: dest });
+  assert.equal(made.ok, true, JSON.stringify(made));
+  assert.notEqual(made.project.id, other.id);
+  assert.equal(sessions.get('sess_chat_a').project_id, made.project.id);
+  // Even a real journal names only the folder: the project comes from the folder's own binding.
+  fs.writeFileSync(path.join(service.ensureScratchAuthority('sess_chat_b').rootPath, 'b.txt'), 'b', 'utf8');
+  const destB = path.join(root, 'ChosenB');
+  seedJournal(service, 'sess_chat_b', { projectId: other.id, destinationPath: destB, state: 'bound' });
+  const madeB = await service.promoteScratchToProject({ sessionId: 'sess_chat_b', destinationPath: destB });
+  assert.notEqual(madeB.project.id, other.id);
+  assert.deepEqual(fs.readdirSync(path.join(service.getScratchRootPath(), PROMOTION_JOURNAL_DIR)), [], 'a finished promotion leaves no journal');
+});
+
+test('JB-324: an export yields while it copies; a delete is refused meanwhile, and the cleanup of a deleted chat waits', async (t) => {
+  const { root, sessions, service } = makeFixture(t);
+  const auth = service.ensureScratchAuthority('sess_chat_a');
+  fs.writeFileSync(path.join(auth.rootPath, 'a.txt'), 'hello', 'utf8');
+  let turned = false;
+  setImmediate(() => { turned = true; });
+  const pending = service.exportScratchFiles('sess_chat_a', path.join(root, 'out'));
+  assert.equal((await service.deleteScratchForSession('sess_chat_a')).reason, 'scratch_busy');
+  sessions.delete('sess_chat_a');
+  const cleanup = service.deleteScratchForSession('sess_chat_a', { afterCommit: true });
+  assert.equal((await pending).exportedCount, 1);
+  assert.equal((await cleanup).deleted, true);
+  assert.equal(fs.existsSync(auth.rootPath), false);
+  assert.equal(turned, true, 'the event loop ran during the copy');
+});
+
+test('JB-324: a turn during the Make project copy stops it before a project exists, and the next try takes the new files', async (t) => {
+  const { root, projects, service, setIdle } = makeFixture(t);
+  const auth = service.ensureScratchAuthority('sess_chat_a');
+  const file = path.join(auth.rootPath, 'a.txt');
+  fs.writeFileSync(file, 'old', 'utf8');
+  const before = projects.length;
+  const dest = path.join(root, 'Raced');
+  const during = async (act) => {
+    service._fs = { ...fs, promises: { ...fs.promises, copyFile: async (...args) => { await fs.promises.copyFile(...args); act(); } } };
+    const result = await service.promoteScratchToProject({ sessionId: 'sess_chat_a', destinationPath: dest });
+    service._fs = fs;
+    assert.equal(result.reason, 'session_busy');
+    assert.equal(projects.length, before, 'no project is left behind');
+  };
+  await during(() => setIdle(false)); // the turn still runs
+  setIdle(true);
+  await during(() => fs.writeFileSync(file, 'newer', 'utf8')); // the turn came and went
+  const made = await service.promoteScratchToProject({ sessionId: 'sess_chat_a', destinationPath: dest });
+  assert.equal(made.ok, true, JSON.stringify(made));
+  assert.equal(fs.readFileSync(path.join(dest, 'a.txt'), 'utf8'), 'newer');
+});
+
+test('a folder that cannot be bound leaves no empty project, and a locked or full disk keeps the chat files', async (t) => {
+  const { root, projects, projectService, service, sessions } = makeFixture(t);
+  const auth = service.ensureScratchAuthority('sess_chat_a');
+  const source = service.resolveScratchFilePath(auth, 'notes.md');
+  fs.writeFileSync(source, 'mine', 'utf8');
+  const before = projects.length;
+  projectService.remove = (id) => { projects.splice(projects.findIndex((entry) => entry.id === id), 1); return { ok: true }; };
+  const bind = projectService.bindRoot;
+  projectService.bindRoot = () => ({ ok: false, reason: 'root_busy' });
+  const promote = () => service.promoteScratchToProject({ sessionId: 'sess_chat_a', destinationPath: path.join(root, 'out') });
+  assert.equal((await promote()).reason, 'root_busy');
+  assert.equal(projects.length, before);
+
+  projectService.bindRoot = bind;
+  const realFs = service._fs;
+  for (const code of ['ENOSPC', 'EBUSY']) {
+    service._fs = { ...realFs, realpathSync: realFs.realpathSync, promises: { ...realFs.promises, copyFile: async () => { throw Object.assign(new Error(code), { code }); } } };
+    fs.rmSync(path.join(root, 'out'), { recursive: true, force: true });
+    assert.equal((await promote()).reason, code);
+    assert.equal(fs.readFileSync(source, 'utf8'), 'mine');
+    assert.equal(sessions.get('sess_chat_a').project_id, GENERAL_PROJECT_ID);
+  }
+  service._fs = realFs;
+  assert.equal((await promote()).ok, true, 'the same folder works once the disk does');
 });

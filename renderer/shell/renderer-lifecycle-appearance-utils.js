@@ -280,7 +280,8 @@
       const allowed = keys.length > 0 && keys.every((key) => Array.isArray(options[key])
         && typeof source[key] === 'string' && options[key].some((option) => option.value === source[key]));
       if (!allowed) return false;
-      applyAppearancePreferences({ ...state.ui.appearance, ...source });
+      // Picking a palette ends "follow system theme", as it does in Settings.
+      applyAppearancePreferences({ ...state.ui.appearance, ...source, ...('paletteId' in source && { followSystemTheme: false }) });
       if (state.ui?.activeView === 'settings') fwd.renderSettings?.();
       return true;
     }

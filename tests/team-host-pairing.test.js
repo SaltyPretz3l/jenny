@@ -316,8 +316,10 @@ test('sendPair posts only the three pairing commands, with a valid role or id', 
 const PORT_COMMANDS = {
   windows: `New-NetFirewallRule -DisplayName "Jenny team" -Direction Inbound -Protocol UDP -LocalPort ${DIRECT_PORT} -Action Allow; `
     + 'New-NetFirewallRule -DisplayName "Jenny team pairing" -Direction Inbound -Protocol UDP -LocalPort 41701 -RemoteAddress LocalSubnet -Action Allow',
-  ufw: `sudo ufw allow ${DIRECT_PORT}/udp && sudo ufw allow 41701/udp`,
-  firewalld: `sudo firewall-cmd --permanent --add-port=${DIRECT_PORT}/udp --add-port=41701/udp && sudo firewall-cmd --reload`,
+  // JB-585: the pairing port opens to local networks only, as on Windows.
+  ufw: `sudo ufw allow ${DIRECT_PORT}/udp; for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do sudo ufw allow from $net to any port 41701 proto udp; done`,
+  firewalld: `sudo firewall-cmd --permanent --add-port=${DIRECT_PORT}/udp; for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do sudo firewall-cmd --permanent `
+    + '--add-rich-rule="rule family=ipv4 source address=$net port port=41701 protocol=udp accept"; done; sudo firewall-cmd --reload',
 };
 const command = (tool) => ({ tool, text: PORT_COMMANDS[tool] });
 const enoent = () => Object.assign(new Error('missing'), { code: 'ENOENT' });

@@ -4,6 +4,7 @@ const {
   buildManagedStatusSnapshot,
 } = require('./managed-sidecar-lifecycle');
 const { AI_ERROR_CODES, SIDECAR_ERROR_CODES } = require('./error-codes');
+const { forcedLocalInference } = require('./api-provider-sidecar-config');
 const { buildLoadFailure, classifyLoadFailure } = require('./load-failure-classifier');
 const { managedServerKindForFailure } = require('./ninfer-load-path');
 
@@ -12,7 +13,14 @@ const { managedServerKindForFailure } = require('./ninfer-load-path');
 function stampManagedServer(service, failure) {
   if (!failure || failure.managed) return failure;
   const managed = managedServerKindForFailure(service, failure.engine);
-  return managed ? { ...failure, managed } : failure;
+  if (!managed) return failure;
+  // Row 262 D: a launch the managed llama-server's build could not read keeps its bounded
+  // detail (Copy details), only while the manager's error is the one this failure reports.
+  const status = managed === 'llama-server' && !failure.detail ? service?.options?.getLlamaServerManager?.()?.getStatus?.() : null;
+  const lastError = String(status?.lastError || '');
+  return status?.failureDetail && lastError && failure.message.includes(lastError)
+    ? buildLoadFailure({ ...failure, managed, detail: status.failureDetail }) || { ...failure, managed }
+    : { ...failure, managed };
 }
 const { resolveManagedConfiguredModel, resolveOpenAICompatibleApiUrl } = require('./managed-sidecar-config');
 const { sameLocalOrigin } = require('../local-origin');
@@ -382,7 +390,7 @@ async function initializeManagedSidecarWithTimeout(service, options = {}) {
     abortPromise.catch(() => {});
     try {
       if (
-        requestedEngineType === 'chatgpt'
+        requestedEngineType === 'chatgpt' && !forcedLocalInference(service)
         && typeof service.chatgptAuthService?.getAccessToken === 'function'
       ) {
         try {
@@ -551,8 +559,10 @@ async function initializeManagedSidecarWithTimeout(service, options = {}) {
         // corrective status, so the lifecycle pill settles instead of latching a
         // mid-load phase; presentModelLifecycle heals the state at read time.
         // Suppressed during shutdown so a healed "ready" cannot overwrite stopping.
-        if (!emittedTerminalStatus && !service._disposed && !service._stopping && typeof service.emit === 'function') {
-          service.emit('backend-status', buildObservedBackendStatus(service));
+        // An init with no model wrote 'unloaded' while its own flight still read as starting: say it is ready now.
+        if (!service._disposed && !service._stopping && typeof service.emit === 'function') {
+          const settled = buildObservedBackendStatus(service);
+          if (!emittedTerminalStatus || (settled.phase === 'ready' && settled.model_state === 'unloaded')) service.emit('backend-status', settled);
         }
         spendTransitionKind(service);
         if (service._deferredConfigRefreshWhileLoading) {
@@ -581,6 +591,7 @@ module.exports = {
   buildLocalEngineStatusSnapshot,
   initializeLoadFailure,
   buildObservedBackendStatus,
+  createModelUnavailableError,
   initializeManagedSidecarWithTimeout,
   isBackendRuntimeReady,
   isModelLoadingOrPending,

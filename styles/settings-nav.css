@@ -204,9 +204,7 @@
 .settings-nav-item-label {
   flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .settings-nav-item-badge {
@@ -239,5 +237,6 @@
     border-color: Highlight;
     background: Highlight;
     color: HighlightText;
+    forced-color-adjust: none; /* else the text gets its own Canvas box, unreadable on Highlight */
   }
 }

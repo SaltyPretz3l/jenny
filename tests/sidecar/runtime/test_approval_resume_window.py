@@ -18,6 +18,7 @@ from sidecar.ai.tools.policy import (
     ToolPolicyFilterResult,
 )
 from sidecar.runtime.approval_resume_window import _approval_resume_call_window, approved_call
+from sidecar.runtime.tool_hook_admission import ToolHookAnswer
 
 _SIDE_EFFECTING = {
     "read_file": False,
@@ -165,6 +166,25 @@ def test_a_kernel_that_cannot_evaluate_the_policy_fails_closed() -> None:
     kernel = SimpleNamespace(_mcp_client=None)
 
     assert _window(plan, kernel) == (["c1"], ["c2"])
+
+
+@pytest.mark.parametrize("decision", ["ask", "deny"])
+def test_a_project_hook_stops_the_window(decision: str) -> None:
+    # Row 244: a call behind the card meets the owner's guard before it may run with it.
+    asked: list[str] = []
+
+    def hook(call: ToolCallRequest) -> ToolHookAnswer:
+        asked.append(call.call_id)
+        return ToolHookAnswer(decision if call.call_id == "c3" else "allow", "Check it.")
+
+    plan = _plan("edit_file", "read_file", "workspace_present", "read_file")
+    selected, dropped = _approval_resume_call_window(
+        plan, kernel=_kernel(RuntimeConfig()), tool_contract=_Contract(), recheck_trailing=True,
+        hook=hook,
+    )
+    assert [call.call_id for call in selected] == ["c1", "c2"]
+    assert [call.call_id for call in dropped] == ["c3", "c4"]
+    assert asked == ["c2", "c3"]
 
 
 def test_without_the_recheck_every_trailing_call_is_dropped() -> None:

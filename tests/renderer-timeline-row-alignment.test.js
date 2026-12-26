@@ -67,3 +67,13 @@ test('a file row whose summary is only the tool name plus its path drops the dup
   // a second, muted "Edit" beside the name.
   assert.doesNotMatch(html, /tool-call-row-summary">Edit</);
 });
+
+test('a path shorter than the chip\'s minimum width is stamped short, so its chevron stays close', () => {
+  const renderer = createTurnRowToolRenderUtils({ toolCallUtils });
+  const render = (path) => renderer.buildToolCallRowMarkup({
+    turn_id: 'turn-a', row_id: `row-${path}`,
+    payload: { tool_call_id: `call-${path}`, tool_name: 'list_dir', state: 'completed', input: { path } },
+  }, [], { sessionId: 'session-a' });
+  assert.match(render('src'), /class="tool-path-chip"[^>]*data-path-short/);
+  assert.doesNotMatch(render('src/utils'), /data-path-short/);
+});

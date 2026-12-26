@@ -74,6 +74,7 @@
       render();
       try {
         var result = await api()?.update?.(Object.assign({ modelId: operationModelId }, patch));
+        if (result?.status === 'applied' && Object.hasOwn(patch, 'contextLength')) d.onContextApplied?.(); // the library's rows show it, even if this drawer closed
         if (s.disposed || !s.visible || s.generation !== operationGeneration || s.activeModelId !== operationModelId) return false;
         s.activeState = result?.state || s.activeState;
         s.statusMessage = apiTuning.status(resolveEngineType(), result) || engineUtils.applyStatusMessage(result);
@@ -155,7 +156,13 @@
         return applied;
       }
       // Row 205 S5b: changed extra arguments are shown in main's dialog first; Cancel leaves the draft as typed.
-      if (dirty.includes('extraArgs') && (!(await engineUtils.extraArgs()?.confirm(windowRef, s.activeModelId, host, s.engineView, s.engineDraft)) || stale())) return;
+      // Pending while it is open: a second Apply would stack a second dialog.
+      if (dirty.includes('extraArgs')) {
+        s.pending = true;
+        var accepted;
+        try { accepted = await engineUtils.extraArgs()?.confirm(windowRef, s.activeModelId, host, s.engineView, s.engineDraft); } finally { s.pending = false; }
+        if (!accepted || stale()) return;
+      }
       var request = engineUtils.buildManagedPatch(s.activeModelId, s.engineView, s.engineDraft);
       var requestKey = s.engineView.key;
       // Engine write first; the tuning patch follows ONLY when the runtime reflected
@@ -247,7 +254,18 @@
     }
 
     function appliedPressUseText() {
-      return jt('models.tuning.appliedPressUse', 'Applied. Press Use on this model to run it with these settings.');
+      return rowShowsRetry()
+        ? jt('models.tuning.appliedPressRetry', 'Applied. Press Retry on this model to run it with these settings.')
+        : jt('models.tuning.appliedPressUse', 'Applied. Press Load on this model to run it with these settings.');
+    }
+
+    // After a failed load the model's row offers Retry where Load was.
+    function rowShowsRetry() {
+      var reader = globalThis.jennyModelLoadFailure || require('../shared/model-load-failure');
+      var format = globalThis.rendererModelLibraryFormatUtils || require('./renderer-model-library-format-utils');
+      var failure = reader.readModelLoadFailure(ctx.shellState?.backend);
+      return Boolean(failure) && format.canonicalOllamaTag(failure.model) === format.canonicalOllamaTag(s.activeModelId)
+        && reader.recoveryActions(failure).indexOf('retry') >= 0;
     }
 
     // Not served now, so nothing restarts. Where the drawer showed the model
@@ -334,7 +352,7 @@
               message: reason === 'engine'
                 ? jtn('models.tuning.restartStreamingWarningEngine', streaming, { count: streaming }, 'A chat is still streaming. Restarting llama-server will end that response. The new engine settings only take effect after a restart.', '{count} chats are still streaming. Restarting llama-server will end those responses. The new engine settings only take effect after a restart.')
                 : jtn('models.tuning.restartStreamingWarning', streaming, { count: streaming }, 'A chat is still streaming. Restarting llama-server will end that response. The new context window only takes effect after a restart.', '{count} chats are still streaming. Restarting llama-server will end those responses. The new context window only takes effect after a restart.'),
-              confirmLabel: jt('models.tuning.restartAnyway', 'Restart anyway'), cancelLabel: jt('models.tuning.notNow', 'Not now'), variant: 'danger',
+              confirmLabel: jt('models.tuning.restartAnyway', 'Restart anyway'), cancelLabel: jt('models.tuning.cancelRestart', 'Cancel'), variant: 'danger',
             });
           } catch (_error) { /* unavailable confirmations cancel safely */ }
         }

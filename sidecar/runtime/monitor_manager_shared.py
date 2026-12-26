@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import signal
 import threading
 import time
 from dataclasses import dataclass, field
@@ -88,6 +89,24 @@ class _ActiveMonitor:
     lock: Any = field(default_factory=threading.RLock)
 
 
+def _drain_monitor_readers(
+    threads: list[threading.Thread], job: ManagedBackgroundProcess, stop: threading.Event,
+) -> None:
+    """Drain buffered output, then interrupt reads if another writer holds a pipe."""
+    for thread in threads:
+        thread.join(timeout=1.0)
+    if any(getattr(thread, "is_alive", lambda: False)() for thread in threads):
+        stop.set()
+        for pipe in (job.process.stdout, job.process.stderr):
+            if pipe is not None:
+                try:
+                    pipe.close()
+                except OSError:
+                    pass
+        for thread in threads:
+            thread.join(timeout=0.5)
+
+
 def _clip_text(value: Any, *, limit: int = MAX_MONITOR_EVENT_CHARS) -> str:
     text = str(value or "")
     text = text.rstrip("\r\n")
@@ -167,3 +186,48 @@ def _redacted_shell_argv(argv: list[str]) -> list[str]:
     if os.name == "nt":
         return argv[:4] + ["<command>"]
     return argv[:2] + ["<command>"]
+
+
+_GROUP_SWEEP_GRACE_SECONDS = 0.5
+
+
+def _posix_group_populated(group_id: int) -> bool:
+    if not hasattr(os, "killpg"):
+        return False
+    try:
+        os.killpg(group_id, 0)
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+def _sweep_exited_process_group(job: Any) -> None:
+    """Kill background children a cleanly exited monitor root left behind.
+
+    The owned-process service starts every POSIX monitor in its own session, so
+    the root's PID is its process-group id. Signal the group only while a live
+    member still holds it: an empty group means the id may be reused, and EPERM
+    means it belongs to someone else. Windows has no ``killpg`` and keeps the
+    job-object path in the owned-process service.
+    """
+    group_id = getattr(getattr(job, "owned_process", None), "process_group_id", None)
+    if not isinstance(group_id, int) or group_id <= 1 or not hasattr(os, "killpg"):
+        return
+    if not _posix_group_populated(group_id):
+        return
+    try:
+        os.killpg(group_id, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    except (OSError, ValueError):
+        return
+    deadline = time.monotonic() + _GROUP_SWEEP_GRACE_SECONDS
+    while _posix_group_populated(group_id) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    sigkill = getattr(signal, "SIGKILL", None)
+    if sigkill is None or not _posix_group_populated(group_id):
+        return
+    try:
+        os.killpg(group_id, sigkill)
+    except (OSError, ValueError):
+        return

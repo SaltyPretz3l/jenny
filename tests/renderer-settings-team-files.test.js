@@ -202,11 +202,12 @@ async function rulesSection(t, answer, admin = true) {
     call: async (method, payload) => { calls.push({ method, payload }); return method === 'projectRules' ? answer : { ok: true }; },
     isAdmin: () => admin, nameOf: (id) => id, conversationTitle: () => '', timeText: () => 'now', errorText: () => 'error', onChange() {} });
   await rules.refresh();
-  return { rules, calls, html: rules.html() };
+  const markup = () => rules.waitingHtml() + rules.rows().rules.body;
+  return { rules, calls, markup, html: markup() };
 }
 
 test('rules: paused adds the sentence, dims the list and disables every button with the title', async (t) => {
-  const { html, rules, calls } = await rulesSection(t, { ...RULES, paused: 'file_tools' });
+  const { html, rules, calls, markup } = await rulesSection(t, { ...RULES, paused: 'file_tools' });
   assert.ok(html.includes(PAUSED_SENTENCE));
   assert.match(html, /<ul class="team-set-list team-set-list--paused" aria-disabled="true">/);
   const buttons = html.match(/<button[^>]*>/g);
@@ -215,11 +216,11 @@ test('rules: paused adds the sentence, dims the list and disables every button w
     assert.match(tag, /disabled/, tag);
     assert.ok(tag.includes('title="' + PAUSED_TITLE + '"'), tag);
   }
-  assert.ok(html.includes('Always allowed') && html.includes('write_file'), 'the rules stay visible');
+  assert.ok(html.includes('Always allowed') && html.includes('Adding or replacing files'), 'the rules stay visible');
   const fake = (action, extra = {}) => ({ dataset: { projectAction: action, requestSeq: '7', ruleSeq: '1', ...extra } });
   for (const action of ['rule-allow', 'rule-change', 'rule-decline', 'rule-add', 'rule-remove']) rules.onClick(fake(action));
   assert.deepEqual(calls.filter((c) => c.method !== 'projectRules'), [], 'a paused click calls nothing');
-  assert.equal(rules.html(), html, 'and opens no form');
+  assert.equal(markup(), html, 'and opens no form');
 });
 
 test('rules: without paused the markup carries none of it', async (t) => {

@@ -244,7 +244,7 @@
       if (!slot) return;
       const status = transientStatus.text ? transientStatus : persistentStatus;
       if (!status.text) {
-        slot.innerHTML = '';
+        slot.replaceChildren();
         return;
       }
       if (typeof statusRow === 'function') {
@@ -488,7 +488,7 @@
       }
       unbindEvents();
       if (hostEl) {
-        hostEl.innerHTML = '';
+        hostEl.replaceChildren();
       }
       searchInputEl = null;
       toggleCountEl = null;

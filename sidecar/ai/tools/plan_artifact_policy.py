@@ -235,6 +235,13 @@ def is_safe_plan_document(
     return resolved_extension in SAFE_PLAN_ARTIFACT_EXTENSIONS
 
 
+def _keeps_own_notes() -> bool:
+    """A specialist's own notes are not the project's (row 257 Wave 5)."""
+    from sidecar.ai.tools.own_notes import keeps_own_notes  # loaded on use
+
+    return keeps_own_notes()
+
+
 def is_plan_artifact_write_eligible(
     descriptor: Any | None,
     tool_name: str,
@@ -243,13 +250,15 @@ def is_plan_artifact_write_eligible(
     plan_mode: bool,
     read_only: bool,
 ) -> bool:
+    normalized_name = str(tool_name or "").strip()
+    if normalized_name == "memory" and _keeps_own_notes():
+        return True
     if not plan_artifact_mode_exemption(
         descriptor,
         plan_mode=plan_mode,
         read_only=read_only,
     ):
         return False
-    normalized_name = str(tool_name or "").strip()
     # The todo list is in-memory session state, never a workspace write.
     if normalized_name == "todo_write":
         return True

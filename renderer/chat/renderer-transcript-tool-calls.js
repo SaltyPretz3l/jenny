@@ -446,6 +446,7 @@
         ? _calendarChatBlock.buildHomeResultBlockMarkup(viewModel.metadata, {
           escapeHtml,
           hasLiveJournalEntry: globalThis.rendererCalendarChatBindings?.hasLiveJournalEntry,
+          isUndoneJournalEntry: globalThis.rendererCalendarChatBindings?.isUndoneJournalEntry,
           isExpanded: globalThis.rendererCalendarChatBindings?.isCalendarBlockExpanded,
         }) : '';
       const notesMarkup = viewModel.metadata?.result_kind === 'project_notes'

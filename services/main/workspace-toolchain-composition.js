@@ -572,7 +572,7 @@ function createWorkspaceToolchain({
     setEnvironment,
     checkSetupScript,
     confirmSetupScript,
-    forgetTrust,
+    forgetTrust, projectTrust: getTrust,
     describe,
     ownerView,
     onChange,

@@ -53,8 +53,7 @@ def default_builtin_tool_config() -> dict[str, Any]:
         "tools_dataset_max_spill_gb": 8,
         "tools_todo_enabled": False,
         "tools_connections_enabled": True,
-        "connections_engine_type": "mock",
-        "connections_engine_host": None,
+        "connections_engine_type": "unknown",  # each call names its own (connections.py)
         "connections_mcp_servers": (),
         "tools_workspace_manifest_enabled": False,
         "tools_rich_files_enabled": False,
@@ -136,8 +135,7 @@ def builtin_tool_config(
         "tools_dataset_max_spill_gb": int(str(args.dataset_max_spill_gb).strip() or "8"),
         "tools_todo_enabled": _parse_bool_arg(args.todo_enabled),
         "tools_connections_enabled": _parse_bool_arg(args.connections_enabled),
-        "connections_engine_type": str(args.connections_engine_type).strip() or "mock",
-        "connections_engine_host": str(args.connections_engine_host).strip() or None,
+        "connections_engine_type": "unknown",
         "connections_mcp_servers": tuple(
             (str(server[0]).strip(), str(server[1]).strip(), str(server[2]).strip())
             for server in args.connections_mcp_servers
@@ -281,12 +279,6 @@ def build_argument_parser() -> argparse.ArgumentParser:
     parser.add_argument("--dataset-max-spill-gb", dest="dataset_max_spill_gb", default="8")
     parser.add_argument("--todo-enabled", dest="todo_enabled", default="0")
     parser.add_argument("--connections-enabled", dest="connections_enabled", default="1")
-    parser.add_argument(
-        "--connections-engine-type", dest="connections_engine_type", default="mock"
-    )
-    parser.add_argument(
-        "--connections-engine-host", dest="connections_engine_host", default=""
-    )
     parser.add_argument(
         "--connections-mcp-server",
         dest="connections_mcp_servers",

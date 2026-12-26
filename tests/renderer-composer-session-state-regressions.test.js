@@ -37,7 +37,7 @@ test('identity-duplicate attachment releases its distinct unretained managed ass
 
 test('rekey collision preserves target draft while merging and releasing source attachments', () => {
   const released = [];
-  const targetAttachments = Array.from({ length: 7 }, (_, index) => ({
+  const targetAttachments = Array.from({ length: 19 }, (_, index) => ({
     path: `C:/target-${index}.txt`, assetPath: `asset-target-${index}`,
   }));
   const state = {
@@ -73,7 +73,7 @@ test('rekey collision preserves target draft while merging and releasing source 
   assert.equal(state.composerSessionState.has('local'), false);
   assert.equal(target.text, 'target draft');
   assert.deepEqual([target.selectionStart, target.selectionEnd], [5, 5]);
-  assert.equal(target.attachments.length, 8);
+  assert.equal(target.attachments.length, 20);
   assert.equal(target.attachments.at(-1).assetPath, 'asset-source-kept');
   assert.deepEqual(released, ['asset-source-dropped']);
 });
@@ -134,6 +134,26 @@ test('W2-2b helpers act on the record for any other session, leaving the live qu
   assert.deepEqual(live.map((entry) => entry.id), ['a1']);
 });
 
+test('a chat switch that already named the next chat still saves what the box and the queue hold now', () => {
+  const chatInput = { value: '', selectionStart: 0, selectionEnd: 0, setSelectionRange() {} };
+  const state = { currentSessionId: 'a', attachments: { queued: [] }, sessions: [] };
+  const controller = createComposerSessionState({ state, getChatInput: () => chatInput });
+  controller.restoreForSession('a');
+  chatInput.value = 'queued text';
+  controller.captureActive('a', 'input');
+  chatInput.value = ''; // a queued Send empties the box without an input event
+  state.attachments.queued = [{ path: 'C:/late.txt' }]; // attached, not sent
+  state.currentSessionId = 'b'; // a click in the chat list names the next chat first
+  controller.captureActive('a', 'session_switch');
+  controller.restoreForSession('b');
+  assert.deepEqual(state.attachments.queued, []);
+  state.currentSessionId = 'a';
+  controller.captureActive('b', 'session_switch');
+  controller.restoreForSession('a');
+  assert.equal(chatInput.value, '', 'the queued text does not come back');
+  assert.deepEqual(state.attachments.queued, [{ path: 'C:/late.txt' }], 'the file is still attached');
+});
+
 test('W2-2b with two panes the live queue is pane 0\'s even while pane 1 is focused', () => {
   const state = twoPaneState(1);
   const live = state.attachments.queued;
@@ -186,4 +206,32 @@ test('W2-2b capture/restore are unchanged with one pane (by-reference capture, r
   controller.restoreForSession('session_a');
   assert.equal(state.attachments.queued, live, 'restore hands back the same array');
   assert.equal(input.value, 'draft a');
+});
+
+test('JB-507: words handed back go to their own chat\'s draft, ahead of what it holds, never to the box of the chat on screen', () => {
+  const input = { value: 'typed in A', focused: 0, dispatchEvent() { return true; }, focus() { this.focused += 1; }, setSelectionRange() {} };
+  const state = { currentSessionId: 'session_a', attachments: { queued: [] }, sessions: [{ id: 'session_c', composer_draft: 'saved in C' }] };
+  const controller = createComposerSessionState({ state, getChatInput: () => input });
+  controller.captureActive('session_a', 'input');
+  // On screen: exactly the old take-back, caret included.
+  assert.equal(controller.returnDraft('session_a', ['first', 'second'], input), true);
+  assert.equal(input.value, 'first\nsecond\ntyped in A');
+  assert.equal(input.focused, 1);
+  // The person has clicked another chat, but the box still holds A's text: B's words do not go into it.
+  state.currentSessionId = 'session_b';
+  controller.returnDraft('session_b', ['for B'], input);
+  assert.equal(input.value, 'first\nsecond\ntyped in A');
+  controller.captureActive('session_a', 'session_switch');
+  controller.restoreForSession('session_b');
+  assert.equal(input.value, 'for B');
+  controller.returnDraft('session_a', ['late'], input);
+  controller.returnDraft('session_c', ['late too'], input);
+  assert.equal(input.value, 'for B', 'B\'s box is left alone');
+  assert.equal(input.focused, 1);
+  controller.captureActive('session_b', 'session_switch');
+  state.currentSessionId = 'session_a';
+  controller.restoreForSession('session_a');
+  assert.equal(input.value, 'late\nfirst\nsecond\ntyped in A');
+  assert.equal(state.composerSessionState.get('session_c').text, 'late too\nsaved in C', 'a chat not opened yet keeps its saved draft too');
+  assert.equal(controller.returnDraft('', ['nowhere'], input), false);
 });

@@ -14,8 +14,8 @@
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, Object.assign({ count: count }, params || {})); };
   const WORKED = new Set(['done']);
-  // Held while the owner had the mouse, then handed back: not a failure, but the action itself was not sent.
-  const NOT_COUNTED = new Set(['done', 'resumed']);
+  // Held while the owner had the mouse or ended by the owner: not a failure tally.
+  const NOT_COUNTED = new Set(['done', 'resumed', 'paused_by_user', 'stopped_by_user']);
   const RUNNING_ROW = '.tool-call-row--minimal[data-tool-name="computer"][data-tool-status="running"], .tool-call-row--minimal[data-tool-name="computer"][data-tool-status="executing"]';
   const isComputer = (metadata) => Boolean(metadata) && metadata.result_kind === 'computer';
 
@@ -43,6 +43,7 @@
       case 'refused': return jt('chat.computerStep.refused', "Didn't work: {reason}", { reason: reasonText(reason) });
       case 'declined': return jt('chat.computerStep.declined', 'You denied it');
       case 'paused_by_user': return jt('chat.computerStep.pausedByUser', 'Paused: you took the mouse');
+      case 'stopped_by_user': return jt('chat.computerStep.stoppedByUser', 'Stopped by you');
       case 'resumed': return jt('chat.computerStep.resumed', 'Paused, then handed back: not done');
       case 'no_target': return jt('chat.computerStep.noTarget', "Didn't work: no window in front");
       case 'not_found': return jt('chat.computerStep.notFound', "Didn't work: no program by that name");
@@ -94,8 +95,8 @@
     line.setAttribute('role', 'status');
     line.innerHTML = '<span class="status-dot status-dot--warn" aria-hidden="true"></span><span>'
       + actionButton.escapeHtml(jt('chat.computerStep.pausedLine', 'Paused while you use the mouse or keyboard.')) + '</span>'
-      + actionButton({ id: 'computer-resume', label: jt('chat.computerStep.resume', 'Resume'), variant: 'primary', size: 'sm' })
-      + actionButton({ id: 'computer-stop', label: jt('chat.computerStep.stop', 'Stop'), size: 'sm' });
+      + actionButton({ id: 'computer-resume', label: jt('chat.computerStep.resume', 'Resume Jenny'), variant: 'primary', size: 'sm' })
+      + actionButton({ id: 'computer-stop', label: jt('chat.computerStep.stop', 'End turn'), size: 'sm' });
     const buttons = [...line.querySelectorAll('button')];
     ['resume', 'stop'].forEach((method, index) => buttons[index].addEventListener('click', () => {
       buttons.forEach((b) => { b.disabled = true; });
@@ -152,7 +153,7 @@
   // ---- the live turn state per chat (for the pause line and the Tools menu's granted programs) ----------
   // Main pushes jennyShell.computerUse.onTurnState({ sessionId, state, action, programName }); this keeps the
   // last one per chat and tells subscribers. It subscribes on first use.
-  const TURN_STATES = new Set(['thinking', 'step', 'paused', 'idle']);
+  const TURN_STATES = new Set(['thinking', 'step', 'paused', 'approval', 'idle']);
   const MAX_CHATS = 64;
 
   function createComputerTurnState({ windowRef = globalThis } = {}) {

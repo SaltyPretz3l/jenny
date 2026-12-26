@@ -5,6 +5,7 @@
 //! The two tables have no timers: an entry ages out when the table is next used, and a full
 //! table evicts its oldest entry. The caller passes the clock, so tests control time.
 
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::Hash;
 use std::net::IpAddr;
@@ -39,6 +40,10 @@ pub const SUMMARY_INTERVAL: Duration = Duration::from_secs(1);
 pub const MAX_WAITING: u32 = 16;
 pub const MAX_HANDSHAKES_PER_SOURCE: u32 = 8;
 pub const REFUSED_COOLDOWN_MS: u32 = 60_000;
+/// The ceiling on how long a dropped key's admitted connections drain before they are closed
+/// (JB-264): the drain only lets the response that caused the drop reach the member. The
+/// parent sends one second (`server/team/transport/host-bridge.js`).
+pub const DROP_GRACE_MS: u32 = 5_000;
 
 /// Who a handshake is counted against.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -176,7 +181,94 @@ pub struct Admission {
     known: HashSet<[u8; 32]>,
     known_rates: Aged<Source, Window>,
     cooled: Aged<[u8; 32], Instant>,
+    /// Handshakes in flight by source and by IPv6 /48, at most one entry per held slot
+    /// (JB-237): one source stalling its handshakes holds only its own small share.
+    in_flight: HashMap<FlightKey, u32>,
     counts: Counts,
+}
+
+/// What a handshake in flight is counted against besides its slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum FlightKey {
+    Source(Source),
+    /// The /48 of a direct IPv6 address: one site can hold many /64 networks.
+    V6Site([u8; 6]),
+    /// The /24 of a direct public IPv4 address (JB-237): one network can hold many addresses.
+    /// Private, loopback, link-local and shared (100.64/10) addresses are not grouped: the
+    /// pairing bridge serves only the room's network, where grouping would let one machine
+    /// hold the only pairing slot for everyone.
+    V4Net([u8; 3]),
+}
+
+impl FlightKey {
+    fn cap(self, max_handshakes: u32) -> u32 {
+        match self {
+            FlightKey::Source(_) => source_in_flight_cap(max_handshakes),
+            FlightKey::V6Site(_) | FlightKey::V4Net(_) => site_in_flight_cap(max_handshakes),
+        }
+    }
+}
+
+/// The in-flight counts one admitted handshake holds, given back when its slot is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Flight {
+    keys: [Option<FlightKey>; 2],
+}
+
+impl Flight {
+    fn of(remote: &IncomingAddr) -> Self {
+        let keys = match remote {
+            IncomingAddr::Ip(address) => {
+                let site = match address.ip().to_canonical() {
+                    IpAddr::V6(v6) => {
+                        let mut site = [0u8; 6];
+                        site.copy_from_slice(&v6.octets()[..6]);
+                        Some(FlightKey::V6Site(site))
+                    }
+                    IpAddr::V4(v4) if is_groupable_v4(v4) => {
+                        let [a, b, c, _] = v4.octets();
+                        Some(FlightKey::V4Net([a, b, c]))
+                    }
+                    IpAddr::V4(_) => None,
+                };
+                [Some(FlightKey::Source(Source::direct(address.ip()))), site]
+            }
+            IncomingAddr::Relay { endpoint_id, .. } => [
+                Some(FlightKey::Source(Source::Relayed(*endpoint_id.as_bytes()))),
+                None,
+            ],
+            _ => [None, None],
+        };
+        Flight { keys }
+    }
+
+    fn keys(self) -> impl Iterator<Item = FlightKey> {
+        self.keys.into_iter().flatten()
+    }
+}
+
+/// The handshakes one source may have in flight at once: a sixteenth of the slots, at least
+/// one. The pairing bridge's four slots give each source one, the host's 64 give four.
+pub fn source_in_flight_cap(max_handshakes: u32) -> u32 {
+    (max_handshakes / 16).max(1)
+}
+
+/// True for a public IPv4 address, the only kind grouped by its /24.
+fn is_groupable_v4(address: std::net::Ipv4Addr) -> bool {
+    let [a, b, ..] = address.octets();
+    let shared = a == 100 && (64..128).contains(&b);
+    !(address.is_private()
+        || address.is_loopback()
+        || address.is_link_local()
+        || address.is_unspecified()
+        || address.is_broadcast()
+        || shared)
+}
+
+/// The handshakes one IPv6 /48, or one public IPv4 /24, may have in flight at once: a quarter
+/// of the slots.
+pub fn site_in_flight_cap(max_handshakes: u32) -> u32 {
+    (max_handshakes / 4).max(1)
 }
 
 /// What a full rate table does with a source it does not know.
@@ -196,8 +288,45 @@ impl Admission {
             known: HashSet::new(),
             known_rates: Aged::new(MAX_KNOWN_KEYS),
             cooled: Aged::new(MAX_COOLED_KEYS),
+            in_flight: HashMap::new(),
             counts: Counts::default(),
         }
+    }
+
+    /// True when the source of `remote` already has its share of handshakes in flight, by
+    /// itself or (IPv6) with the rest of its /48. The caller treats it as a full host: the
+    /// connection is ignored and spends no rate.
+    pub fn source_busy(&self, remote: &IncomingAddr, max_handshakes: u32) -> bool {
+        Flight::of(remote).keys().any(|key| {
+            self.in_flight
+                .get(&key)
+                .is_some_and(|held| *held >= key.cap(max_handshakes))
+        })
+    }
+
+    /// Counts one admitted handshake in flight; give the result back with [`Self::end_flight`].
+    pub fn begin_flight(&mut self, remote: &IncomingAddr) -> Flight {
+        let flight = Flight::of(remote);
+        for key in flight.keys() {
+            *self.in_flight.entry(key).or_insert(0) += 1;
+        }
+        flight
+    }
+
+    pub fn end_flight(&mut self, flight: Flight) {
+        for key in flight.keys() {
+            if let Entry::Occupied(mut held) = self.in_flight.entry(key) {
+                *held.get_mut() = held.get().saturating_sub(1);
+                if *held.get() == 0 {
+                    held.remove();
+                }
+            }
+        }
+    }
+
+    /// How many sources and sites have a handshake in flight.
+    pub fn in_flight_entries(&self) -> usize {
+        self.in_flight.len()
     }
 
     /// Replaces the known keys wholesale with at most [`MAX_KNOWN_KEYS`] of `keys`. A key that
@@ -214,11 +343,18 @@ impl Admission {
         self.known = next;
     }
 
-    /// True when a relayed connection claims a key the parent named as known.
-    pub fn is_known_relayed(&self, remote: &IncomingAddr) -> bool {
+    /// Which share of the handshake slots a connection from `remote` draws on. The key a relay
+    /// names is claimed, not proven, so a relayed dial claiming a known key still draws on the
+    /// relayed slots, in a part of them strangers cannot reach (JB-255).
+    pub fn slot_class(&self, remote: &IncomingAddr) -> SlotClass {
         match remote {
-            IncomingAddr::Relay { endpoint_id, .. } => self.known.contains(endpoint_id.as_bytes()),
-            _ => false,
+            IncomingAddr::Relay { endpoint_id, .. }
+                if self.known.contains(endpoint_id.as_bytes()) =>
+            {
+                SlotClass::RelayedKnown
+            }
+            IncomingAddr::Relay { .. } => SlotClass::RelayedStranger,
+            _ => SlotClass::Direct,
         }
     }
 
@@ -350,17 +486,67 @@ pub fn relayed_slot_share(max_handshakes: u32) -> u32 {
     (max_handshakes / 2).max(1)
 }
 
-/// True when a connection from `remote` finds no handshake slot: every slot is held, or it
-/// is relayed and the relayed share is held.
-pub fn slots_full(
-    remote: &IncomingAddr,
-    held: u32,
-    relayed_held: u32,
-    max_handshakes: u32,
-) -> bool {
-    held >= max_handshakes
-        || (matches!(remote, IncomingAddr::Relay { .. })
-            && relayed_held >= relayed_slot_share(max_handshakes))
+/// Each relayed class's part of the relayed share: half of it (at least one). Strangers stalling
+/// relayed dials cannot lock out members over the relay, and a relay claiming known keys holds
+/// at most this part, never the direct members' half (JB-255).
+pub fn relayed_class_share(max_handshakes: u32) -> u32 {
+    (relayed_slot_share(max_handshakes) / 2).max(1)
+}
+
+/// Which share of the handshake slots a dial draws on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SlotClass {
+    Direct,
+    /// Relayed, claiming a key the parent named as known.
+    RelayedKnown,
+    /// Relayed, claiming any other key.
+    RelayedStranger,
+}
+
+/// The handshake slots held, in all and by relayed class.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Held {
+    pub total: u32,
+    pub relayed_known: u32,
+    pub relayed_stranger: u32,
+}
+
+impl Held {
+    fn class_mut(&mut self, class: SlotClass) -> Option<&mut u32> {
+        match class {
+            SlotClass::Direct => None,
+            SlotClass::RelayedKnown => Some(&mut self.relayed_known),
+            SlotClass::RelayedStranger => Some(&mut self.relayed_stranger),
+        }
+    }
+
+    pub fn take(&mut self, class: SlotClass) {
+        self.total += 1;
+        if let Some(held) = self.class_mut(class) {
+            *held += 1;
+        }
+    }
+
+    pub fn give(&mut self, class: SlotClass) {
+        self.total = self.total.saturating_sub(1);
+        if let Some(held) = self.class_mut(class) {
+            *held = held.saturating_sub(1);
+        }
+    }
+}
+
+/// True when a dial of `class` finds no handshake slot: every slot is held, or it is relayed
+/// and the relayed share, or its class's part of it, is held.
+pub fn slots_full(class: SlotClass, held: Held, max_handshakes: u32) -> bool {
+    let class_held = match class {
+        SlotClass::Direct => return held.total >= max_handshakes,
+        SlotClass::RelayedKnown => held.relayed_known,
+        SlotClass::RelayedStranger => held.relayed_stranger,
+    };
+    held.total >= max_handshakes
+        || held.relayed_known.saturating_add(held.relayed_stranger)
+            >= relayed_slot_share(max_handshakes)
+        || class_held >= relayed_class_share(max_handshakes)
 }
 
 /// Writes the summary line when anything was ignored or refused: counts by cause, never an

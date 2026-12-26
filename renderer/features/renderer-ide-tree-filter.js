@@ -229,12 +229,28 @@
       if (ownsFocus(getMountEl()?.ownerDocument?.activeElement)) wantFocus = true;
     }
 
+    // The header wraps in a narrow column, so the bar sticks under its real height, not under one row's.
+    let headerObserver = null;
+    function stickUnderHeader(panel, host) {
+      headerObserver?.disconnect();
+      headerObserver = null;
+      const header = panel.querySelector('.ide-tree-header');
+      if (!header) return;
+      const place = () => { if (header.offsetHeight > 0) host.style.top = `${header.offsetHeight}px`; };
+      place();
+      const Observer = header.ownerDocument.defaultView?.ResizeObserver;
+      if (typeof Observer !== 'function') return;
+      headerObserver = new Observer(place);
+      headerObserver.observe(header);
+    }
+
     function afterSwap(panel) {
       if (!isOpenFlag) return;
       const host = panel.querySelector(`[${HOST_ATTR}]`);
       const current = host ? ensureBar() : null;
       if (!current) return;
       current.mount(host);
+      stickUnderHeader(panel, host);
       barRoot = host.firstElementChild;
       barRoot.classList.add('ide-tree-filter-bar');
       barRoot.setAttribute('aria-label', jt('ide.tree.filterBarLabel', 'Filter files'));
@@ -274,6 +290,8 @@
       currentPath = '';
       wantFocus = false;
       composing = false;
+      headerObserver?.disconnect();
+      headerObserver = null;
       bar?.setQuery('');
       bar?.unmount();
       barRoot = null;

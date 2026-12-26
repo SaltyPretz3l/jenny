@@ -272,10 +272,21 @@ test('a malformed frame is dropped without breaking the stream', () => {
   assert.deepEqual(seen, []);
 });
 
+test('a file put aside for the phone is read as bytes, and one that is gone is a refusal', async () => {
+  const blob = { size: 3 };
+  const { fetchImpl, calls } = fakeFetch([{ ...jsonResponse(200, null), blob: async () => blob }, jsonResponse(404, {}), new Error('offline')]);
+  const transport = createHttpTransport({ fetchImpl, EventSourceImpl: FakeEventSource });
+  assert.equal(await transport.asset('ra_1'), blob);
+  assert.equal(calls[0].url, `${API}/assets/ra_1`);
+  assert.equal(transport.assetUrl('a/b'), `${API}/assets/a%2Fb`);
+  await assert.rejects(transport.asset('ra_1'), { reason: 'not_found' });
+  await assert.rejects(transport.asset('ra_1'), { reason: 'network' });
+});
+
 test('the method list is the seam a later transport implements', () => {
   const transport = createHttpTransport({ fetchImpl: async () => null, EventSourceImpl: FakeEventSource });
   for (const name of REMOTE_TRANSPORT_METHODS) assert.equal(typeof transport[name], 'function', name);
-  assert.deepEqual([...REMOTE_TRANSPORT_METHODS].sort(), ['command', 'onSignedOut', 'openEvents', 'pair', 'session', 'upload']);
+  assert.deepEqual([...REMOTE_TRANSPORT_METHODS].sort(), ['asset', 'command', 'onSignedOut', 'openEvents', 'pair', 'session', 'upload']);
 });
 
 test('v1.1: a closed event stream probes /session and emits signedOut when the phone was revoked (401)', async () => {
@@ -294,4 +305,19 @@ test('v1.1: a closed event stream probes /session and emits signedOut when the p
   assert.equal(signedOut, 1);
   assert.equal(typeof transport.sessionAssetUrl, 'function');
   assert.equal(transport.sessionAssetUrl('sess_1', 'att/2'), `${API}/sessions/sess_1/assets/att%2F2`);
+});
+
+test('a file read that is refused as signed out says so, like every other request (JB-487)', async () => {
+  const { fetchImpl } = fakeFetch([
+    jsonResponse(401, { ok: false, reason: 'unauthorized' }),
+    { ok: false, status: 401, json: async () => { throw new Error('not json'); } },
+    jsonResponse(404, { ok: false, reason: 'not_found' }),
+  ]);
+  const transport = createHttpTransport({ fetchImpl, EventSourceImpl: FakeEventSource });
+  let signedOut = 0;
+  transport.onSignedOut(() => { signedOut += 1; });
+  await assert.rejects(transport.asset('rasset_a'), { reason: 'unauthorized', status: 401 });
+  await assert.rejects(transport.asset('rasset_a'), { reason: 'unauthorized' });
+  await assert.rejects(transport.asset('rasset_a'), { reason: 'not_found' });
+  assert.equal(signedOut, 2);
 });

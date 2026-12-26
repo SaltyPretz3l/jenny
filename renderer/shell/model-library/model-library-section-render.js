@@ -32,6 +32,7 @@
   }
 
   function viewHelpers() { return lazy('modelLibraryView', function () { return require('./model-library-view'); }); }
+  function shownId(id) { return lazy('rendererComposerModelPickerUtils', function () { return require('../../chat/renderer-composer-model-picker-utils'); })?.displayModelId(id) || id; }
   function isHosted(card) { return viewHelpers().isHostedCard(card); }
   function engineName(card) { return viewHelpers().libraryEngineName(card); }
 
@@ -53,7 +54,7 @@
   }
 
   function runningMeta(card) {
-    if (isHosted(card)) return jt('settings.models.running.hosted', 'Cloud · {provider} · runs on the provider\'s servers', { provider: String(card.engineType) });
+    if (isHosted(card)) return jt('settings.models.running.hosted', 'Cloud · {provider} · runs on the provider\'s servers', { provider: engineName(card) });
     var parts = [engineName(card)];
     if (card.servedFile) parts.unshift(jt('settings.models.running.servedFile', 'Started from a file path · chats call it {model}', { model: String(card.displayName || card.tag || '') }));
     if (contextLabel(card.contextLength)) parts.push(jt('settings.models.running.context', '{n} context', { n: contextLabel(card.contextLength) }));
@@ -82,7 +83,8 @@
     var fill = loading || shown ? percent(need, vramMb) : 0;
     var barHtml = '';
     if (bar) {
-      var aria = loading ? jt('settings.models.running.ariaReserving', 'GPU memory: reserving about {n} of {total}', { n: gb(need), total: gb(vramMb) })
+      var aria = loading && !(need > 0) ? jt('settings.models.running.ariaLoading', 'GPU memory: loading a model')
+        : loading ? jt('settings.models.running.ariaReserving', 'GPU memory: reserving about {n} of {total}', { n: gb(need), total: gb(vramMb) })
         : need > 0 && shown ? jt('settings.models.running.ariaInUse', 'GPU memory: {n} in use of {total}', { n: gb(need), total: gb(vramMb) })
           : jt('settings.models.running.ariaFree', 'GPU memory: {total} free', { total: gb(vramMb) });
       barHtml = '<div class="mm-bar" role="img" aria-label="' + escapeHtml(aria) + '"><i class="mm-fill" style="width:' + fill + '%"></i>'
@@ -92,7 +94,7 @@
         }).join('') + '</div>';
     }
     var legend = '';
-    if (bar && loading) {
+    if (bar && loading && need > 0) {
       legend = '<span>' + escapeHtml(jt('settings.models.running.reserving', 'Reserving about {n}', { n: gb(need) })) + '</span><span class="mm-free">'
         + escapeHtml(jt('settings.models.running.willStayFree', '{n} will stay free', { n: gb(Math.max(0, vramMb - need)) })) + '</span>';
     } else if (bar && shown && need > 0) {
@@ -105,7 +107,7 @@
     return { barHtml: barHtml, legend: legend };
   }
 
-  // input: { merged: { cards, hardware }, activation, activeModelId, preferredModel, hardwarePending, preview }
+  // input: { merged: { cards, hardware }, activation, activeModelId, loadingModel, preferredModel, hardwarePending, preview }
   function buildRunningNow(input) {
     var o = input || {};
     var merged = o.merged || {};
@@ -118,6 +120,9 @@
     if (activation.status === 'running' && !activation.unloadingHelper) {
       var target = cards.find(function (card) { return card && card.key === activation.key; }) || null;
       if (target ? target !== active : !active) loading = target || { key: activation.key, tag: activation.key, displayName: activation.key };
+    } else if (o.loadingModel && !o.localHelper) {
+      loading = cards.find(function (card) { return card && (card.tag === o.loadingModel || card.key === o.loadingModel); })
+        || { key: o.loadingModel, tag: o.loadingModel, displayName: o.loadingModel };
     }
     var shown = loading || active;
     var vramMb = Number(hardware.vramMb) || 0;
@@ -127,6 +132,7 @@
     var bar = hardware.detected === true && vramMb > 0 && !hosted && (Boolean(shown) || idle);
     var disabled = activation.status === 'running';
     var name = shown ? String(shown.servedFile || shown.displayName || shown.tag || shown.key || '') : modelId;
+    name = shownId(name);
     var tag = shown ? String(shown.tag || shown.key || '') : modelId;
     var head;
     if (loading) {
@@ -135,7 +141,7 @@
         + (spinner ? spinner({ size: 'sm', label: jt('settings.models.running.startingLabel', 'Starting') }) : '') + ' '
         + escapeHtml(jt('settings.models.running.starting', 'Starting on {engine}…', { engine: engineName(loading) })) + '</span><span class="mm-actions"></span>';
     } else if (o.localHelper) {
-      var provider = modelId ? ' · ' + jt('healthPill.engine.badgeCloud', 'Cloud') + ' · ' + modelId : '';
+      var provider = modelId ? ' · ' + jt('healthPill.engine.badgeCloud', 'Cloud') + ' · ' + shownId(modelId) : '';
       head = '<span class="mm-name" title="' + escapeHtml(o.localHelper) + '">' + escapeHtml(o.localHelper) + '</span>'
         + '<span class="mm-meta">llama-server' + escapeHtml(provider) + '</span>'
         + '<span class="mm-actions">' + runningButton('unload', o.localHelper, o.localHelper, 'secondary', disabled, true) + '</span>';
@@ -207,7 +213,7 @@
       var host = d.host();
       if (!host) return;
       var html = buildRunningNow({
-        merged: d.getMerged() || { cards: [], hardware: {} }, activation: d.activationState(), activeModelId: d.activeModel(),
+        merged: d.getMerged() || { cards: [], hardware: {} }, activation: d.activationState(), activeModelId: d.activeModel(), loadingModel: d.loadingModel?.(),
         preferredModel: d.preferredModel(), localHelper: d.localHelper?.(), hardwarePending: d.hardwarePending(), preview: preview,
       });
       if (html === last && host.firstElementChild) return;
@@ -261,7 +267,7 @@
     var share = function () { return typeof d.share === 'function' ? d.share() : null; };
     var running = createRunningNow({
       host: d.runningHost, card: d.card, isDisposed: d.isDisposed, getMerged: d.getMerged, hardwarePending: d.hardwarePending,
-      activationState: d.activationState, activeModel: d.activeModel, localHelper: d.localHelper, preferredModel: d.preferredModel,
+      activationState: d.activationState, activeModel: d.activeModel, loadingModel: d.loadingModel, localHelper: d.localHelper, preferredModel: d.preferredModel,
     });
 
     function modelView() {
@@ -275,7 +281,7 @@
         // Slice 6-7: model sharing (model-library-share-section.js), when the team assets loaded it.
         shareOf: share() ? share().shareOf : null, before: share() ? share().before(view) : [],
         // Row 205: a pasted Hugging Face address lists its versions (model-library-hf.js); the no-match line offers Add GGUF file….
-        hfRows: d.hf && d.hf() ? d.hf().rowsFor(view.query) : null, canAddGguf: d.accelerationFlagEnabled(),
+        hfRows: d.hf && d.hf() ? d.hf().rowsFor(view.query) : null, canAddGguf: d.accelerationFlagEnabled(), pending: d.hardwarePending(),
       };
     }
 
@@ -320,9 +326,8 @@
           dataset: { 'model-library-section-action': 'refresh' },
         })
         + '</div></div>'
-        // Running now owns the card line; this one speaks only while there is no verdict to show.
-        + (d.hardwarePending() || hardware.detected !== true
-          ? viewModule.buildHardwareSummaryLine(hardware, { pending: d.hardwarePending() }) : '');
+        // Running now owns the card line and "Checking hardware"; this one speaks only for a check that found none.
+        + (!d.hardwarePending() && hardware.detected !== true ? viewModule.buildHardwareSummaryLine(hardware) : '');
     }
 
     function renderToolbar() {

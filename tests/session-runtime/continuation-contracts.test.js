@@ -123,10 +123,9 @@ test('normalization is fresh and encoding is canonical and deterministic', () =>
   assert.equal(normalized.wait.dependency_id, null);
 });
 
-const CODEC_KINDS = ['resource', 'resource_progress', 'approved_resource', 'explicit_pause', 'dependency', 'repeated_dependency', 'approval', 'user_questions', 'repeated_decision', 'unexecuted_failure', 'approval_bundle', 'mixed_dependency'];
+const CODEC_KINDS = ['resource', 'resource_progress', 'approved_resource', 'explicit_pause', 'approval', 'user_questions', 'repeated_decision', 'unexecuted_failure', 'approval_bundle'];
 function codecCaseEncoding(kind, withQuota) {
-  const value = ['approval', 'user_questions', 'repeated_decision', 'unexecuted_failure', 'approval_bundle'].includes(kind) ? decisionFixture(kind)
-    : kind === 'mixed_dependency' ? mixedDependencyFixture() : kind === 'repeated_dependency' ? repeatedDependencyFixture() : kind === 'dependency' ? dependencyFixture() : fixture();
+  const value = ['approval', 'user_questions', 'repeated_decision', 'unexecuted_failure', 'approval_bundle'].includes(kind) ? decisionFixture(kind) : fixture();
   if (kind === 'resource_progress') {
     Object.assign(value, { schema_version: 8, completed_effect_refs: [{ call_id: 'completed_1',
       tool_id: 'read_file', success: true, result_sha256: 'a'.repeat(64) }], prior_checkpoint_ref: null, prior_effect_count: 0 });
@@ -387,7 +386,7 @@ for (const [name, mutate] of [
   assert.throws(() => encodeContinuation(value), ContinuationContractError);
 });
 
-test('first-tool resume refuses dependency bodies before canonical hydration', () => {
+test('resume refuses retired dependency bodies before canonical hydration', () => {
   const { hydrateRuntimeContinuation } = require('../../services/backend/runtime-continuation-resume');
   const value = dependencyFixture();
   const encoded = encodeContinuation(value);
@@ -396,8 +395,8 @@ test('first-tool resume refuses dependency bodies before canonical hydration', (
       sha256: encoded.sha256, bytes: encoded.body.length, source_attempt: value.source_attempt } };
   assert.throws(() => hydrateRuntimeContinuation({ work, assertCurrent: () => true,
     checkpointStore: { read: () => value }, conversationStore: {
-      resolvePendingContinuation() { assert.fail('unsupported boundary must not hydrate history'); },
-    } }), { reason: 'runtime_resume_boundary_unsupported' });
+      resolvePendingContinuation() { assert.fail('a retired wait must not hydrate history'); },
+    } }), { reason: 'runtime_resume_retired_wait' });
 });
 
 

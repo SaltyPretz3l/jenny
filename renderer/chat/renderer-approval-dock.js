@@ -14,6 +14,9 @@
  * place is stamped with the time, and the card click handler ignores an answer that lands right
  * after it (renderer-chat-approval-card-bindings.js).
  *
+ * `extraCards()` adds cards that are no row of the chat, after the chat's own: a helper's waiting
+ * request (row 257 Wave 4). The pane calls sync() when those change.
+ *
  * One instance per pane timeline, created and disposed by the pane's approval card bindings. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
@@ -71,6 +74,7 @@
     const chatTimeline = opts.chatTimeline;
     const doc = opts.doc || chatTimeline?.ownerDocument || null;
     const composerWrap = opts.composerWrap || null;
+    const extraCards = typeof opts.extraCards === 'function' ? opts.extraCards : () => [];
     const now = typeof opts.now === 'function' ? opts.now : () => Date.now();
     const Observer = (doc && doc.defaultView && doc.defaultView.MutationObserver) || null;
     if (!chatTimeline || !doc || !composerWrap || !composerWrap.parentNode) return null;
@@ -120,6 +124,11 @@
         const turnNode = row.closest(TIMELINE_TURN_SELECTOR);
         docked.push({ callId, markup, turnId: turnNode ? String(turnNode.getAttribute('data-thread-message-id') || '') : '' });
       });
+      for (const extra of extraCards()) {
+        if (!extra || !extra.callId || !extra.markup || taken.has(extra.callId)) continue;
+        taken.add(extra.callId);
+        docked.push({ callId: extra.callId, markup: extra.markup, turnId: '' });
+      }
       return docked;
     }
 

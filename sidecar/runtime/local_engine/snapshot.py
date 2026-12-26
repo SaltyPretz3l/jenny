@@ -102,6 +102,13 @@ def _engine_model_context_length(engine: Any) -> int | None:
     return _positive_int(getattr(engine, "_context_length", None))
 
 
+def _served_or_configured_context_length(engine: Any, runtime_config: Any) -> int | None:
+    # llama-server lists no window with its models; the engine reads it from /props after a load.
+    getter = getattr(engine, "get_configured_context_length", None)
+    served = _positive_int(getter()) if callable(getter) else None
+    return served or _positive_int(getattr(runtime_config, "context_length", None))
+
+
 def _engine_supports_tool_calling(engine: Any) -> bool:
     supports = getattr(engine, "supports_tool_calling", False)
     if callable(supports):
@@ -142,7 +149,7 @@ def build_local_runtime_payload(
     if not local_residency:
         readiness["model_loaded"] = None
     context = context_metadata_payload(
-        configured_context_length=getattr(runtime_config, "context_length", None),
+        configured_context_length=_served_or_configured_context_length(engine, runtime_config),
         native_context_length=_engine_model_context_length(engine),
     )
     fallback = build_engine_fallback_payload(engine_fallback)

@@ -132,3 +132,20 @@ test('the retired plugin.host reverse request is not answered', async () => {
   assert.equal(client.pluginHostHandlers, undefined);
   assert.equal(client._handlePluginHostRequest, undefined);
 });
+
+test('an approval answered after the sidecar was replaced is not written to the new one (JB-430)', async () => {
+  const client = new SidecarClient();
+  const original = recordingProcess();
+  const replacement = recordingProcess();
+  client.attachProcess(original.proc);
+  let answer;
+  client.approvalHandlers.set('req_restart', () => new Promise((resolve) => { answer = resolve; }));
+  const pending = client._handleApprovalRequest({
+    jsonrpc: '2.0', id: 1_000_000, method: 'tool.request_approval',
+    params: { request_id: 'req_restart', tool_call_id: 'call_old', tool_name: 'Write' },
+  });
+  client.attachProcess(replacement.proc);
+  answer(true);
+  await pending;
+  assert.deepEqual([original.writes.length, replacement.writes.length], [0, 0]);
+});

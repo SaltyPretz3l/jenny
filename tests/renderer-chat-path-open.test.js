@@ -346,7 +346,7 @@ test('W7c: an open names the chat pane it came from; an event without one names 
 // delegated context menu
 // ---------------------------------------------------------------------------
 
-test('contextmenu on a path row shows Open in IDE plus the OS/path items', () => {
+test('contextmenu on a path row shows Open in Workspace plus the OS/path items', () => {
   const dom = buildDom(CHIP_ROW_HTML);
   const { calls } = makeHarness(dom);
   const row = dom.window.document.querySelector('.tool-call-row');
@@ -358,7 +358,7 @@ test('contextmenu on a path row shows Open in IDE plus the OS/path items', () =>
   assert.equal(calls.menus.length, 1);
   const labels = calls.menus[0].items.filter((item) => item.label).map((item) => item.label);
   assert.deepEqual(labels, [
-    'Open in IDE',
+    'Open in Workspace',
     'Reveal in File Explorer',
     'Open in Default App',
     'Copy Path',
@@ -381,7 +381,7 @@ test('contextmenu on a settled cite link resolves the citation path', () => {
 
   assert.equal(event.defaultPrevented, true);
   assert.equal(calls.menus.length, 1);
-  assert.equal(calls.menus[0].items[0].label, 'Open in IDE');
+  assert.equal(calls.menus[0].items[0].label, 'Open in Workspace');
 });
 
 test('contextmenu keeps the native menu on non-path targets and editable fields', () => {
@@ -401,7 +401,7 @@ test('contextmenu keeps the native menu on non-path targets and editable fields'
   assert.equal(calls.menus.length, 0);
 });
 
-test('contextmenu skips Open in IDE when the workspace root is known-empty', () => {
+test('contextmenu skips Open in Workspace when the workspace root is known-empty', () => {
   const dom = buildDom(CHIP_ROW_HTML);
   const { calls } = makeHarness(dom, { state: { workspaceRoot: { path: '' } } });
   const row = dom.window.document.querySelector('.tool-call-row');
@@ -410,7 +410,7 @@ test('contextmenu skips Open in IDE when the workspace root is known-empty', () 
 
   assert.equal(calls.menus.length, 1);
   const labels = calls.menus[0].items.filter((item) => item.label).map((item) => item.label);
-  assert.equal(labels.includes('Open in IDE'), false);
+  assert.equal(labels.includes('Open in Workspace'), false);
   assert.ok(labels.includes('Reveal in File Explorer'));
 });
 
@@ -487,7 +487,7 @@ test('contextmenu on a path-shaped inline code span shows the path menu', async 
     .dispatchEvent(new dom.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
 
   assert.equal(calls.menus.length, 1);
-  assert.equal(calls.menus[0].items[0].label, 'Open in IDE');
+  assert.equal(calls.menus[0].items[0].label, 'Open in Workspace');
 });
 
 test('an inline code path with :line:column opens at that line and column', async () => {
@@ -506,7 +506,7 @@ test('an inline code path with :line:column opens at that line and column', asyn
 // ---------------------------------------------------------------------------
 // Panel-first navigation: a claimed path opens in the chat page's read-only
 // artifact-review file preview instead of yanking the user into the IDE. The
-// IDE remains the fallback (and the explicit "Open in IDE" menu route).
+// IDE remains the fallback (and the explicit "Open in Workspace" menu route).
 // ---------------------------------------------------------------------------
 
 function makePanelHarness(dom, overrides) {
@@ -621,7 +621,7 @@ test('chips and inline prose paths route through the same panel preference', asy
   assert.deepEqual(calls.setActiveView, []);
 });
 
-test('the context menu leads with Open Preview and keeps Open in IDE on the direct route', async () => {
+test('the context menu leads with Open Preview and keeps Open in Workspace on the direct route', async () => {
   const dom = buildDom(CHIP_ROW_HTML);
   const { calls, panelCalls } = makePanelHarness(dom);
   const row = dom.window.document.querySelector('.tool-call-row');
@@ -631,7 +631,7 @@ test('the context menu leads with Open Preview and keeps Open in IDE on the dire
   const items = calls.menus[0].items.filter((item) => item.label);
   assert.deepEqual(items.map((item) => item.label), [
     'Open Preview',
-    'Open in IDE',
+    'Open in Workspace',
     'Reveal in File Explorer',
     'Open in Default App',
     'Copy Path',
@@ -640,7 +640,7 @@ test('the context menu leads with Open Preview and keeps Open in IDE on the dire
   ]);
 
   await items[1].action();
-  assert.deepEqual(panelCalls, [], 'Open in IDE never routes through the panel');
+  assert.deepEqual(panelCalls, [], 'Open in Workspace never routes through the panel');
   assert.deepEqual(calls.setActiveView, ['ide']);
   assert.equal(calls.openIdeFileAtLine.length, 1);
 
@@ -668,7 +668,7 @@ test('without the panel dep every entry point keeps the legacy IDE-first behavio
   row.dispatchEvent(new dom.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
   const labels = calls.menus[0].items.filter((item) => item.label).map((item) => item.label);
   assert.equal(labels.includes('Open Preview'), false);
-  assert.equal(labels[0], 'Open in IDE');
+  assert.equal(labels[0], 'Open in Workspace');
 });
 
 test('openInIdePath is exposed for the direct route', async () => {
@@ -812,7 +812,7 @@ test('an in-root absolute path menu matches the relative one', () => {
   const h = absHarness('<p><code>G:\\workspace\\src\\a.js</code></p>');
   openContextMenu(h.dom, 'code');
   assert.deepEqual(menuLabels(h), [
-    'Open in IDE', 'Reveal in File Explorer', 'Open in Default App', 'Copy Path', 'Copy Relative Path', 'Copy Name',
+    'Open in Workspace', 'Reveal in File Explorer', 'Open in Default App', 'Copy Path', 'Copy Relative Path', 'Copy Name',
   ]);
 });
 
@@ -931,7 +931,7 @@ test('the more button opens the file menu: same items as right-click, anchored o
   const right = absHarness(CHIP_ROW_HTML);
   openContextMenu(right.dom, '.tool-path-chip');
   assert.deepEqual(moreLabels, menuLabels(right));
-  assert.deepEqual(moreLabels, ['Open in IDE', 'Reveal in File Explorer', 'Open in Default App', 'Copy Path', 'Copy Relative Path', 'Copy Name']);
+  assert.deepEqual(moreLabels, ['Open in Workspace', 'Reveal in File Explorer', 'Open in Default App', 'Copy Path', 'Copy Relative Path', 'Copy Name']);
   h.calls.menus[0].onHide();
   assert.equal(button.getAttribute('aria-expanded'), 'false');
 });
@@ -961,7 +961,7 @@ test('a decorated inline-code chip in prose gets the button too', () => {
   hoverChip(h.dom, 'code');
   clickMore(h.dom);
   assert.equal(h.calls.menus.length, 1);
-  assert.ok(menuLabels(h).includes('Open in IDE'));
+  assert.ok(menuLabels(h).includes('Open in Workspace'));
 });
 
 test('clicking the open button again closes the menu; Enter and Space on it never reach the row toggle', () => {

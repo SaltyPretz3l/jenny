@@ -8,7 +8,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { TEAM, ME, DOT, MAYA, CODE, flush, pushed, snapshot, memberTeam, hostState, ROSTER, device, harness, chatMember, overview } = require('./helpers/team-settings-harness');
+const { TEAM, ME, DOT, MAYA, CODE, NONE, flush, pushed, snapshot, memberTeam, hostState, ROSTER, device, harness, chatMember, overview } = require('./helpers/team-settings-harness');
 
 const text = (el) => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
 const SOLO_ROSTER = [ROSTER[0]];
@@ -345,7 +345,7 @@ test('People: the count, the presence dot and quiet fact of each person; the own
 });
 
 test('Recent activity: the latest five entries, newest first, with All activity; "Nothing has happened yet." when empty; owners only', async (t) => {
-  const entries = [1, 2, 3, 4, 5, 6, 7].map((seq) => entry(seq, seq === 7 ? { kind: 'member_admitted', subject_member_id: DOT } : {}));
+  const entries = [1, 2, 3, 4, 5, 6, 7].map((seq) => entry(seq, seq % 2 ? { kind: 'member_admitted', subject_member_id: DOT } : {}));
   const h = await open(t, { answers: { auditRead: { ok: true, entries, next_cursor: null } } });
   const log = [...sec(h, 'activity').querySelectorAll('.team-ov-log li')];
   assert.equal(log.length, 5);
@@ -354,6 +354,16 @@ test('Recent activity: the latest five entries, newest first, with All activity;
   assert.equal(text(sec(h, 'activity').querySelector('.team-ov__h button')), 'All activity');
   const empty = await open(t);
   assert.equal(text(sec(empty, 'activity').querySelector('.team-ov__empty')), 'Nothing has happened yet.');
+});
+
+test('Recent activity names what changed, says your own profile change as yours and counts equal lines in a row', async (t) => {
+  const entries = [entry(1, { kind: 'project_created' }), entry(2, { kind: 'project_member_added', subject_member_id: DOT }),
+    entry(3, { kind: 'project_role_changed', subject_member_id: DOT }), entry(4, { kind: 'project_role_changed', subject_member_id: DOT }),
+    entry(5, { kind: 'member_profile_changed', subject_member_id: ME }), entry(6, { kind: 'execution_changed' })];
+  const h = await open(t, { answers: { auditRead: { ok: true, entries, next_cursor: null } } });
+  const lines = [...sec(h, 'activity').querySelectorAll('.team-ov-log li span')].map((el) => text(el).replace(/[\u2068\u2069]/g, ''));
+  assert.deepEqual(lines, ['You changed whether projects can run commands', 'You changed your name, PC name or icon', 'You changed Dot’s access to a project · 2 times',
+    'You added Dot to a project', 'You created a project']);
 });
 
 // ---------------------------------------------------------------- what it holds
@@ -428,4 +438,33 @@ test('Force local greys the GPU switch with its reason', async (t) => {
   toggle.click();
   await flush();
   assert.equal(h.sent('shareSet').length, 0);
+});
+
+test('while the team is not connected the GPU switch is greyed and says why', async (t) => {
+  const h = await open(t);
+  await pushed(() => h.listeners.state({ teams: [snapshot({ state: 'offline', since: 1 })] }));
+  await flush();
+  const toggle = fact(h, 'gpu').querySelector('[data-inv-toggle="teamOvShare"]');
+  const why = 'Connect to the team to change this.';
+  assert.equal(toggle.disabled, true);
+  assert.equal(toggle.closest('label').getAttribute('title'), why);
+  assert.equal(text(h.view.q('#' + toggle.getAttribute('aria-describedby'))), why);
+  toggle.click();
+  await flush();
+  assert.equal(h.sent('shareSet').length, 0);
+});
+
+test('an owner elsewhere gets Needs you, Seats and the invite, and no server control', async (t) => {
+  const h = await open(t, { host: NONE });
+  assert.ok(sec(h, 'needs'));
+  assert.ok(act(h, 'ov-invite'));
+  assert.ok(sec(h, 'activity'));
+  assert.equal(fact(h, 'server'), null);
+  assert.equal(fact(h, 'joining'), null);
+  assert.equal(act(h, 'stop'), null);
+  assert.equal(main(h, 'role'), 'Owner');
+  assert.equal(sub(h, 'connection'), '', 'never "hosted by" yourself');
+  assert.equal(text(h.view.q('.team-head__sub')), 'Studio');
+  const away = await open(t, { host: NONE, teams: [snapshot({ state: 'offline' })] });
+  assert.equal(sub(away, 'connection'), '', 'nor while the host does not answer');
 });

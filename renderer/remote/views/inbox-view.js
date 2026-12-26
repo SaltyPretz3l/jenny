@@ -3,10 +3,14 @@
 // The Needs you tray and the answers behind it (row 229, phone C5). A card names what is asked and shows the
 // exact command, or the file and its +N −M, so the one-tap Deny and Allow once under it are never blind. A card
 // with nothing to show opens its screen instead. An answer sends exactly the ids and the input digest the item
-// carried; the server decides whether it still stands.
+// carried; the server decides whether it still stands. The tray is a keyed list: a card is drawn again only when
+// its item changed.
 const {
   el, clear, button, rowButton, formatClock,
 } = require('../remote-dom');
+const { reconcileList } = require('../remote-list');
+const { expand, collapse } = require('../remote-motion');
+const { answerButtons, markAnswering, receiptFor } = require('./answer-card');
 
 const INLINE_TOOLS = Object.freeze({ run_command: 'command', edit_file: 'edit', write_file: 'write' });
 // A command longer than this is shown on its screen, not answered from the tray.
@@ -58,6 +62,15 @@ function toolWords(name) {
   return String(name || '').replace(/_/g, ' ').trim();
 }
 
+// What Jenny wants to do: the file when it is known, else the tool in words.
+function toolTitle(toolName, file, jt) {
+  const tool = INLINE_TOOLS[toolName];
+  if (tool === 'command') return jt('remote.pwa.inbox.runCommand', 'Run a command');
+  if (tool === 'edit') return file ? jt('remote.pwa.inbox.editFile', 'Edit {file}', { file }) : jt('remote.pwa.inbox.editAFile', 'Edit a file');
+  if (tool === 'write') return file ? jt('remote.pwa.inbox.writeFile', 'Write {file}', { file }) : jt('remote.pwa.inbox.writeAFile', 'Write a file');
+  return jt('remote.pwa.inbox.useTool', 'Use {tool}', { tool: toolWords(toolName) });
+}
+
 // What the item asks, one fact line, where it opens and whether a card may carry answer buttons.
 function describeTeamItem(item, key, jt) {
   const count = Number.isSafeInteger(item.count) && item.count > 0 ? item.count : 1;
@@ -94,11 +107,7 @@ function describeItem(item, jt, { formatTime = formatClock } = {}) {
   const detail = exact ? (exact.sensitive ? hiddenSummaryText(exact.hidden, jt) : exact.text)
     : (parked ? String(item.preview || '') : String(item.summary || ''));
   const tool = INLINE_TOOLS[item.tool_name] || '';
-  let what;
-  if (tool === 'command') what = jt('remote.pwa.inbox.runCommand', 'Run a command');
-  else if (tool === 'edit') what = file ? jt('remote.pwa.inbox.editFile', 'Edit {file}', { file }) : jt('remote.pwa.inbox.editAFile', 'Edit a file');
-  else if (tool === 'write') what = file ? jt('remote.pwa.inbox.writeFile', 'Write {file}', { file }) : jt('remote.pwa.inbox.writeAFile', 'Write a file');
-  else what = jt('remote.pwa.inbox.useTool', 'Use {tool}', { tool: toolWords(item.tool_name) });
+  const what = toolTitle(item.tool_name, file, jt);
   const parts = [chat];
   if (parked && Number.isSafeInteger(item.parked_at)) {
     parts.push(jt('remote.pwa.inbox.waitedSince', 'waited since {time}', { time: formatTime(item.parked_at) }));
@@ -124,6 +133,13 @@ function inlineAnswerable({ exact, tool, diff, file, detail }) {
   if (tool === 'command') return false;
   if (tool === 'edit' || tool === 'write') return Boolean(diff && file && diff.truncated !== true);
   return Boolean(detail);
+}
+
+// One part of a long card's whole text (Show all), over the same ids an answer sends.
+function textRequest(item, part) {
+  const { operation, params } = answerRequest(item, '');
+  delete params.decision;
+  return { operation: operation === 'parked.resolve' ? 'parked.text' : 'approval.text', params: { ...params, part } };
 }
 
 // The exact request an answer sends: the ids and the digest the item carried, unchanged.
@@ -180,10 +196,32 @@ function noticeText(kind, jt) {
 function refusalText(reason, jt) {
   if (reason === 'stale_approval') return noticeText('answered', jt);
   if (reason === 'desktop_only') return jt('remote.pwa.inbox.desktopOnly', 'This one can only be answered on your PC.');
+  if (reason === 'check_needed') return jt('remote.pwa.full.cancelled', 'Not checked. Try again.');
   if (reason === 'network') return jt('remote.pwa.inbox.network', 'Could not reach your PC.');
   if (reason === 'rate_limited') return jt('remote.pwa.inbox.rateLimited', 'Too many requests. Wait a moment and try again.');
   if (reason === 'not_found') return jt('remote.pwa.inbox.notFound', 'That is no longer available.');
   return jt('remote.pwa.inbox.failed', 'That did not go through. Try again.');
+}
+
+// Which control this is, by what it stands for: a list drawn again has new nodes under the same names.
+const FOCUS_ATTRS = Object.freeze(['data-session-id', 'data-action']);
+
+function focusName(node) {
+  const card = node.closest('[data-item-key]');
+  return JSON.stringify([card ? card.getAttribute('data-item-key') : '', ...FOCUS_ATTRS.map((name) => node.getAttribute(name))]);
+}
+
+// Call before drawing a keyed list again; call the result afterwards to put focus back where it was.
+function holdFocus(host) {
+  const doc = host.ownerDocument;
+  const active = doc.activeElement;
+  if (!active || active === host || !host.contains(active)) return () => {};
+  const name = focusName(active);
+  return () => {
+    if (doc.activeElement === active && !active.closest('[data-leaving]')) return;
+    const next = [...host.querySelectorAll('button')].find((node) => !node.closest('[data-leaving]') && focusName(node) === name);
+    if (next) next.focus({ preventScroll: true });
+  };
 }
 
 function createInboxView({ state, transport, nav, jt }) {
@@ -192,69 +230,121 @@ function createInboxView({ state, transport, nav, jt }) {
   let shownInbox = null;
   let shownNotice = null;
   let problem = '';
-  const busy = new Set();
+  let tray = null;
+  let noticeNode = null;
+  let drawn = false;
+  // By item key: the decision on its way, and the decision that went through from this phone.
+  const busy = new Map();
+  const answered = new Map();
 
   async function answer(item, decision) {
     const key = itemKey(item);
     if (busy.has(key)) return;
-    busy.add(key);
+    busy.set(key, decision);
     problem = '';
     render();
-    const outcome = await sendAnswer({ state, transport }, item, answerRequest(item, decision));
+    // Noted as soon as the PC accepts it, which is before the item leaves the list and its card closes.
+    const sender = {
+      command: async (operation, params) => {
+        const data = await transport.command(operation, params);
+        answered.set(key, decision);
+        return data;
+      },
+    };
+    const outcome = await sendAnswer({ state, transport: sender }, item, answerRequest(item, decision));
     busy.delete(key);
     if (!outcome.ok && !outcome.stale) problem = refusalText(outcome.reason, jt);
     if (outcome.ok || outcome.stale) nav.refresh(['inbox', 'sessions']);
     if (container) render();
   }
 
-  function card(doc, item) {
-    const info = describeItem(item, jt);
-    const working = busy.has(info.key);
+  function card(doc, { item, info }) {
     const row = rowButton(doc, { title: info.what, fact: info.fact, tone: 'waiting' });
     row.addEventListener('click', () => nav.go(info.route, info.params || { key: info.key }));
     const parts = [row];
     if (info.canAnswerInline) {
-      const deny = button(doc, { id: 'deny', label: jt('remote.pwa.inbox.deny', 'Deny'), size: 'sm', disabled: working });
-      const allow = button(doc, {
-        id: 'allow-once',
-        label: jt('remote.pwa.inbox.allowOnce', 'Allow once'),
-        variant: 'primary',
-        size: 'sm',
-        disabled: working || item.can_allow === false,
-        ariaDescription: item.can_allow === false ? jt('remote.pwa.inbox.allowOnPc', 'This one can only be allowed on your PC.') : '',
-      });
-      deny.addEventListener('click', () => { void answer(item, 'deny'); });
-      allow.addEventListener('click', () => { void answer(item, 'approve_once'); });
-      parts.push(el(doc, 'div', { className: 'rp-tray__acts' }, [deny, allow]));
-      if (item.can_allow === false) {
-        parts.push(el(doc, 'p', {
-          className: 'rp-note rp-tray__why',
-          data: { role: 'allow-on-pc' },
-          text: jt('remote.pwa.inbox.allowOnPc', 'This one can only be allowed on your PC.'),
-        }));
-      }
+      const why = item.can_allow === false ? jt('remote.pwa.inbox.allowOnPc', 'This one can only be allowed on your PC.') : '';
+      parts.push(answerButtons(doc, jt, { why, onDecide: (decision) => { void answer(item, decision); } }));
+      if (why) parts.push(el(doc, 'p', { className: 'rp-note rp-tray__why', data: { role: 'allow-on-pc' }, text: why }));
     }
     return el(doc, 'li', { data: { 'item-key': info.key } }, parts);
   }
 
-  function render() {
+  // A card answered from this phone says what was sent before it closes.
+  function leaving(node, key) {
+    const decision = answered.get(key);
+    answered.delete(key);
+    return receiptFor(node, decision, jt);
+  }
+
+  function trayParts(doc) {
+    const list = el(doc, 'ul', { className: 'rp-list' });
+    const node = el(doc, 'div', { className: 'rp-needs' }, [
+      el(doc, 'p', { className: 'rp-heading', text: jt('remote.pwa.inbox.heading', 'Needs you') }),
+      el(doc, 'div', { className: 'rp-tray', data: { role: 'tray' } }, [list]),
+    ]);
+    return { node, list };
+  }
+
+  function showTray(items) {
     const doc = container.ownerDocument;
+    const opening = !tray;
+    if (opening) tray = trayParts(doc);
+    const giveFocusBack = holdFocus(tray.node);
+    reconcileList(tray.list, items.map((item) => ({ item, info: describeItem(item, jt) })), {
+      key: (entry) => entry.info.key,
+      // The whole item: whatever an answer would send has to be what the card was drawn from.
+      signature: (entry) => JSON.stringify([entry.item, entry.info.what, entry.info.fact]),
+      build: (entry) => card(doc, entry),
+      onLeave: leaving,
+    });
+    for (const node of tray.list.children) markAnswering(node, busy.get(node.getAttribute('data-item-key')));
+    if (opening) {
+      container.insertBefore(tray.node, noticeNode);
+      if (drawn) expand(tray.node);
+    }
+    giveFocusBack();
+  }
+
+  // The last card does not close by itself: the heading and the tray go with it, in one movement.
+  function closeTray() {
+    if (!tray) return;
+    let delay = 0;
+    for (const node of tray.list.children) {
+      delay = Math.max(delay, leaving(node, node.getAttribute('data-item-key')).delay || 0);
+    }
+    collapse(tray.node, { delay });
+    tray = null;
+  }
+
+  function showNotice(text) {
+    if (!text) {
+      if (noticeNode) noticeNode.remove();
+      noticeNode = null;
+      return;
+    }
+    if (!noticeNode) {
+      noticeNode = el(container.ownerDocument, 'p', { className: 'rp-note rp-notice', data: { role: 'notice' }, attrs: { role: 'status' } });
+      container.appendChild(noticeNode);
+    }
+    if (noticeNode.textContent !== text) noticeNode.textContent = text;
+  }
+
+  function render() {
     const { inbox, notice } = state.get();
     shownInbox = inbox;
     shownNotice = notice;
-    clear(container);
-    if (inbox.length > 0) {
-      container.appendChild(el(doc, 'p', { className: 'rp-heading', text: jt('remote.pwa.inbox.heading', 'Needs you') }));
-      container.appendChild(el(doc, 'div', { className: 'rp-tray', data: { role: 'tray' } }, [
-        el(doc, 'ul', { className: 'rp-list' }, inbox.map((item) => card(doc, item))),
-      ]));
-    }
-    const text = problem || (notice === 'answered' ? noticeText('answered', jt) : '');
-    if (text) container.appendChild(el(doc, 'p', { className: 'rp-note rp-notice', data: { role: 'notice' }, attrs: { role: 'status' }, text }));
+    if (inbox.length > 0) showTray(inbox); else closeTray();
+    showNotice(problem || (notice === 'answered' ? noticeText('answered', jt) : ''));
+    drawn = true;
   }
 
   function mount(host) {
     container = host;
+    clear(host);
+    tray = null;
+    noticeNode = null;
+    drawn = false;
     render();
     unsubscribe = state.subscribe((next) => {
       if (container && (next.inbox !== shownInbox || next.notice !== shownNotice)) render();
@@ -271,5 +361,5 @@ function createInboxView({ state, transport, nav, jt }) {
 }
 
 module.exports = {
-  createInboxView, describeItem, exactOf, hiddenSummaryText, itemKey, answerRequest, sendAnswer, noticeText, refusalText, toolWords,
+  createInboxView, describeItem, exactOf, hiddenSummaryText, itemKey, answerRequest, textRequest, sendAnswer, noticeText, refusalText, toolWords, toolTitle, baseName, holdFocus,
 };

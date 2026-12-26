@@ -1,8 +1,8 @@
 'use strict';
 
 // The phone's chat room v1.1 upgrades (row 229): inline Next-Step cards, read-only desktop proposal previews,
-// settled-block Markdown streaming + live reasoning drawer, Quick Steer chips + Stop-to-Steer swap, Changes N
-// read-only diff sheet + Wrap lines toggle, photo thumbnails + lightbox, voice duration pills, and code Copy.
+// settled-block Markdown streaming + live thinking, Quick Steer chips + Stop-to-Steer swap, the Changes button,
+// photo thumbnails + lightbox, voice duration pills and code Copy; and row 277's message box, header and greeting.
 // new-test-file: covers new renderer modules views/chat-cards.js and views/chat-messages.js and keeps remote-pwa-chat.test.js under 600 lines.
 
 const assert = require('node:assert/strict');
@@ -65,7 +65,8 @@ function rig({ snap = snapshot(), handlers = {}, env = { deltaRenderMs: 0 } } = 
     async upload() { return { asset_id: `rasset_${'a'.repeat(20)}`, kind: 'image', name: 'x.png', size: 1 }; },
   };
   const headers = [];
-  const nav = { go() {}, back() {}, setHeader: (h) => headers.push(h), refresh: async () => {} };
+  const navCalls = [];
+  const nav = { go: (...args) => navCalls.push(args), back() {}, setHeader: (h) => headers.push(h), refresh: async () => {} };
   const host = doc.getElementById('host');
   const view = createChatRoomView({ state, transport, nav, jt, env });
   const q = (selector) => host.querySelector(selector);
@@ -78,7 +79,7 @@ function rig({ snap = snapshot(), handlers = {}, env = { deltaRenderMs: 0 } } = 
   };
   const event = (kind, data = {}, sessionId = SESSION) => view.onEvent({ type: kind, session_id: sessionId, data: { event_type: kind, session_id: sessionId, ...data } });
   return {
-    dom, doc, state, world, host, view, headers, q, all, type, event,
+    dom, doc, state, world, host, view, headers, navCalls, q, all, type, event,
     ops: () => world.calls.filter((call) => call.operation !== 'sessions.snapshot').map((call) => [call.operation, call.params]),
     async mount() { view.mount(host, { session_id: SESSION }); await settle(); return this; },
   };
@@ -139,13 +140,13 @@ test('v1.1: inline Next-Step card sends chat.send on tap, shows receipt, rolls b
   assert.equal(failRig.all('[data-action="next-step-action"]').length, 2);
 });
 
-test('v1.1: settled Markdown blocks stay frozen during streaming, thinking streams into drawer, and keyed messages survive completion', async () => {
+test('v1.1: settled Markdown blocks stay frozen during streaming, thinking streams into the sheet, and keyed messages survive completion', async () => {
   const r = await rig({ snap: running() }).mount();
   const userMsgBefore = r.q('[data-msg-id="m1"]');
   const workSlotBefore = r.q('[data-role="work-slot"]');
   const cardsSlotBefore = r.q('[data-role="cards"]');
 
-  // Stream thinking delta first and verify expandable reasoning drawer shows it live.
+  // Stream thinking delta first and verify the sheet shows it live.
   r.event('delta', { stream_id: 'st1', channel: 'thinking', text: 'Checking rounding edge cases...' });
   assert.match(r.q('[data-action="work-toggle"]').textContent, /Thinking/);
   r.q('[data-action="work-toggle"]').click();
@@ -199,32 +200,90 @@ test('v1.1: empty Send is disabled, Quick Steer chips send chat.steer, and Stop 
   assert.deepEqual(r.ops().at(-1), ['chat.steer', { session_id: SESSION, text: chips[0].textContent }]);
 });
 
-test('v1.1: Changes N header pill opens read-only diff sheet with Wrap lines toggle, and header onSub opens Model & Mode sheet', async () => {
+test('v1.1: the Changes button opens the files screen with the chat\'s own edits', async () => {
   const diff = { path_label: 'src/math.js', unified: '--- a\n+++ b\n@@ -1 +1 @@\n-oldLine()\n+newLine()', added: 1, removed: 1, truncated: false };
-  const r = await rig({
-    snap: snapshot({ session_changes: [{ path_label: 'src/math.js', added: 1, removed: 1, edits: 2, diff }] }),
-  }).mount();
+  const own = [{ path_label: 'src/math.js', added: 1, removed: 1, edits: 2, diff }];
+  const r = await rig({ snap: snapshot({ session_changes: own }) }).mount();
   const head = r.headers.at(-1);
-  assert.ok(head.trailing, 'Changes N trailing pill provided to header');
-  assert.match(head.trailing.textContent, /Changes.*1/);
+  assert.ok(head.trailing, 'Changes button provided to header');
+  // The switch is not known to be on, so the number is the chat's own.
+  assert.equal(head.trailing.getAttribute('aria-label'), 'Changes, 1 file');
+  assert.equal(head.trailing.querySelector('.rp-count').textContent, '1');
   head.trailing.click();
-  assert.ok(r.q('[data-role="changes-list"]'));
-  assert.match(r.q('[data-role="sheet"]').textContent, /Read-only preview/);
-  r.q('[data-change-path="src/math.js"]').click();
-  assert.ok(r.q('.rp-add'));
-  assert.ok(r.q('.rp-del'));
-  const wrapBtn = r.q('[data-action="toggle-wrap"]');
-  assert.ok(wrapBtn);
-  assert.equal(r.q('.rp-code').getAttribute('data-wrap'), null);
-  wrapBtn.click();
-  assert.equal(r.q('.rp-code').getAttribute('data-wrap'), 'true');
-  r.q('.rp-scrim').click();
+  assert.deepEqual(r.navCalls, [['files', {
+    session_id: SESSION, tab: 'changes', name: '', own, backTo: { route: 'chat', params: { session_id: SESSION } },
+  }]]);
+  assert.equal(r.q('[data-role="sheet"]'), null);
+});
 
-  // Tapping header subtitle opens combined Model & Mode sheet.
-  head.onSub();
-  assert.ok(r.q('[data-role="sheet"]'));
-  assert.deepEqual(r.all('[data-mode]').map((n) => n.getAttribute('data-mode')), ['ask', 'plan', 'plan_plus']);
-  assert.ok(r.q('[data-model="mock-v1"]'));
+test('row 277: the header names the project and nothing else', async () => {
+  const general = await rig().mount();
+  assert.equal(general.headers.at(-1).sub, '');
+  assert.equal(general.headers.at(-1).onSub, undefined);
+  const r = rig({ snap: snapshot({ session: { ...ROW, project_id: 'p1' } }) });
+  r.state.set({ bootstrap: { models: [], projects: [{ project_id: 'p1', name: 'Bike shop site' }] } });
+  await r.mount();
+  assert.equal(r.headers.at(-1).sub, 'Bike shop site');
+});
+
+test('row 277: the message box holds the field and its tools, with the model and the mode one tap away', async () => {
+  const r = await rig().mount();
+  const box = r.q('[data-role="field"]');
+  assert.ok(box.querySelector('textarea'));
+  assert.deepEqual(
+    [...box.querySelectorAll('button')].filter((node) => !node.hidden).map((node) => node.getAttribute('data-action')),
+    ['plus', 'model', 'mode', 'mic', 'send'],
+  );
+  const model = box.querySelector('[data-action="model"]');
+  const mode = box.querySelector('[data-action="mode"]');
+  assert.equal(model.textContent, 'Mock one');
+  assert.equal(model.getAttribute('aria-label'), 'Model: Mock one');
+  assert.equal(mode.textContent, '', 'Ask is not said on screen');
+  assert.equal(mode.getAttribute('aria-label'), 'Mode: Ask');
+
+  mode.click();
+  assert.equal(r.q('[data-mode="ask"]').getAttribute('aria-pressed'), 'true');
+  r.q('[data-mode="plan"]').click();
+  await settle();
+  assert.deepEqual(r.ops().at(-1), ['sessions.preferences', { session_id: SESSION, run_mode: 'plan' }]);
+  assert.equal(box.querySelector('[data-action="mode"]'), mode);
+  assert.equal(mode.textContent, 'Plan');
+  assert.equal(mode.getAttribute('aria-label'), 'Mode: Plan');
+
+  model.click();
+  assert.equal(r.q('[data-model="mock-v1"]').getAttribute('aria-pressed'), 'true');
+  r.q('[data-model=""]').click();
+  await settle();
+  assert.equal(model.textContent, 'Default');
+
+  r.state.set({ connection: 'reconnecting' });
+  assert.equal(model.disabled, true);
+  assert.equal(mode.disabled, true);
+});
+
+test('row 277: an empty chat greets by the phone\'s clock, until something is sent', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'] });
+  const hours = [[5, 'Good morning'], [11, 'Good morning'], [12, 'Good afternoon'], [17, 'Good afternoon'], [18, 'Good evening'], [4, 'Good evening']];
+  for (const [hour, greeting] of hours) {
+    t.mock.timers.setTime(new Date(2026, 11, 24, hour).getTime());
+    const r = await rig({ snap: snapshot({ messages: [] }) }).mount();
+    const hello = r.q('[data-role="hello"]');
+    assert.equal(hello.querySelector('h2').textContent, greeting, `at ${hour}`);
+    assert.equal(hello.querySelector('p').textContent, 'What should we work on?');
+    assert.ok(hello.querySelector('img.rp-jenny--big'));
+    assert.equal(r.q('[data-role="field"] textarea').placeholder, 'Ask anything, or start a job');
+    r.view.unmount();
+  }
+  const r = await rig({ snap: snapshot({ messages: [] }), handlers: { 'chat.send': () => new Promise(() => {}) } }).mount();
+  r.type('Hello');
+  r.q('[data-action="send"]').click();
+  assert.equal(r.q('[data-role="hello"]'), null, 'it goes the moment something is sent');
+  assert.notEqual(r.q('[data-role="field"] textarea').placeholder, 'Ask anything, or start a job');
+  for (const snap of [snapshot(), running({ messages: [] })]) {
+    const busy = await rig({ snap }).mount();
+    assert.equal(busy.q('[data-role="hello"]'), null);
+    busy.view.unmount();
+  }
 });
 
 test('v1.1: photo thumbnails open lightbox, voice pills show duration, and fenced code blocks expose Copy button', async () => {
@@ -300,4 +359,51 @@ test('v1.1: inline approval card visibly explains why Allow once is disabled whe
   assert.equal(host.querySelector('[data-action="deny"]').disabled, false);
   assert.match(host.querySelector('[data-role="allow-on-pc"]').textContent, /only be allowed on your PC/i);
   view.unmount();
+});
+
+test('the box shows the model without how it was packed, unless two differ only in that', async () => {
+  const name = 'muse-glimmer-1.5-30b-ud-q4_k_xl';
+  const r = rig({ snap: snapshot({ preferences: { model: name, run_mode: 'ask' } }) });
+  r.state.set({ bootstrap: { models: [{ id: name, label: name }, { id: 'qwq-32b', label: 'qwq-32b' }] } });
+  await r.mount();
+  const model = r.q('[data-action="model"]');
+  assert.equal(model.textContent, 'muse-glimmer-1.5-30b');
+  assert.equal(model.getAttribute('aria-label'), `Model: ${name}`);
+  r.state.set({ bootstrap: { models: [{ id: name, label: name }, { id: 'b', label: 'muse-glimmer-1.5-30b-q8_0' }] } });
+  r.type('x');
+  assert.equal(model.textContent, name);
+});
+
+const STORED = 'assistant_st1_seg0';
+const liveText = (r) => r.all('[data-role="live"] p').map((node) => node.textContent);
+const say = (r, text) => r.event('delta', { stream_id: 'st1', channel: 'text', text });
+const step = (r, status) => r.event('tool_changed', { stream_id: 'st1', call_id: 'c1', tool_name: 'jenny_status', status });
+
+test('text after a step starts a paragraph of its own, and news of the same step does not split it', async () => {
+  const r = await rig({ snap: running() }).mount();
+  say(r, 'I will look.');
+  step(r, 'running');
+  step(r, 'completed');
+  say(r, 'Got the');
+  step(r, 'completed');
+  say(r, ' first five.');
+  assert.deepEqual(liveText(r), ['I will look.', 'Got the first five.']);
+});
+
+test('a piece the PC has stored is shown once when the chat is read again in the middle of a turn', async () => {
+  const r = await rig({ snap: running() }).mount();
+  const said = () => r.all('[data-from="jenny"], [data-role="live"]').map((node) => node.textContent.trim());
+  say(r, 'Same.');
+  step(r, 'running');
+  say(r, 'Same.');
+  r.world.snap = running({
+    messages: [msg('m1', 'user', 'Fix the rounding.'), msg(STORED, 'assistant', 'Same.'), msg('m3', 'user', 'Be brief.')],
+  });
+  for (let i = 0; i < 2; i += 1) {
+    r.event('steer_changed', { stream_id: 'st1' });
+    await settle();
+    assert.deepEqual(said(), ['Same.', 'Same.'], 'one stored, one live, also after a second reading');
+  }
+  say(r, 'Next.');
+  assert.deepEqual(liveText(r), ['Same.', 'Next.'], 'what she writes after a steer is its own paragraph');
 });

@@ -238,8 +238,8 @@
       key: 'lifecycle-restore',
       wide: true,
       title: label,
-      summary: lost ? jt('settings.team.restore.lostLead', 'Choose the backup file and type its password. {team} comes back on this PC as it was when you exported it, with its key. What it left here since then is set aside, not deleted. Members who still have the team in their Jenny reconnect by themselves.', { team })
-        : jt('settings.team.restore.lead', 'Choose the backup file and type its password. The team comes back on this PC as it was when you exported it. Members who still have the team in their Jenny reconnect by themselves; anyone who removed it needs a new invite.'),
+      summary: lost ? jt('settings.team.restore.lostLead', 'Choose the backup file and type its password. {team} comes back on this PC as it was when you exported it, with its key. What it left here since then is set aside, not deleted. Members who still have the team in their Jenny reconnect by themselves. Anyone you removed since the export is a member again: remove them again under Members.', { team })
+        : jt('settings.team.restore.lead', 'Choose the backup file and type its password. The team comes back on this PC as it was when you exported it. Members who still have the team in their Jenny reconnect by themselves; anyone who removed it needs a new invite. Anyone you removed since the export is a member again: remove them again under Members.'),
       bodyHtml: '<div class="team-modal-form"><div class="team-set-inline">' + view.button(vm, 'restore-pick', jt('settings.team.restore.pick', 'Choose backup file…'), { busyKey: 'restore' }) + picked + '</div>'
         + (lost ? '<div class="team-del__type"><label for="teamRestoreName">' + escapeHtml(jt('settings.team.del.type', 'Type the team’s name, {team}, to confirm.', { team })) + '</label>'
           + input({ id: 'teamRestoreName', value: ui.restoreTyped, ariaLabel: jt('settings.team.del.typeLabel', 'The team’s name'), maxLength: NAME_FIELD_MAX }) + '</div>' : '')

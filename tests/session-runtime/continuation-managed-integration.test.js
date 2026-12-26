@@ -11,6 +11,8 @@ const { ElectronSessionStore } = require('../../services/backend/electron-sessio
 const { captureRuntimeContinuationHistory } = require('../../services/backend/runtime-continuation-history');
 const { createManagedContinuationBoundary } = require('../../services/backend/runtime-continuation-managed');
 const { hydrateRuntimeContinuation } = require('../../services/backend/runtime-continuation-resume');
+const { buildPreparedMessages } = require('../../services/backend/chat-stream-reasoning');
+const { resolveTurnAttachmentBudget } = require('../../services/backend/managed-sidecar-chat-helpers');
 const { SessionTurnActorRegistry } = require('../../services/backend/session-turn-actor');
 const { TurnEventJournal } = require('../../services/backend/turn-event-journal');
 const { CheckpointStore } = require('../../services/session-runtime/checkpoint-store');
@@ -193,6 +195,25 @@ test('real checkpoint hydration pins source A before fresh B and preserves origi
   assert.equal(f.store.getSessionMessages('session_1').filter(row => row.id === hydrated.userMessageId).length, 1);
   assert.equal(f.store.getSessionMessages('session_1').some(row => row.id === 'later_user'), true);
   registry.release(lease, { status: 'cancelled' });
+});
+
+test('a paused turn reopened from disk delivers the same file range as the live send', async t => {
+  const f = fixture(t);
+  const reply = await f.publish();
+  f.boundary.settlePause(reply, f.releaseArgs);
+  const source = structuredClone({ ...f.work, status: 'paused', checkpoint_ref: reply.checkpoint_ref });
+  source.input.request.attachments = [{ id: 'a', kind: 'text', promptName: 'long.txt', text: 'x'.repeat(100_000) }];
+  const next = f.reopen();
+  const hydrated = hydrateRuntimeContinuation({ work: source, checkpointStore: next.checkpointStore,
+    conversationStore: next.store.conversationStore, assertCurrent: () => true });
+  // A window the engine reports, then none at all (the live helper's fallback).
+  for (const status of [{ effective_context_length: 16_384 }, {}]) {
+    const attachmentBudget = resolveTurnAttachmentBudget({ currentStatus: status }, {});
+    const live = buildPreparedMessages([], source.input.request.prompt,
+      { attachments: source.input.request.attachments, attachmentBudget }).at(-1);
+    assert.match(live.content, /\[Delivered chars 0\.\.\d+ of 100000;/);
+    assert.equal(hydrated.buildMessages({ attachmentBudget }).find(row => row.role === 'user').content, live.content);
+  }
 });
 
 test('hydration rechecks canonical changes before actor admission and rejects a substituted source attempt', async t => {

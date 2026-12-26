@@ -52,7 +52,7 @@
   ]);
 
   // Before and after pictures (row 122) load lazily too: with the Changes view, and from the
-  // transcript the first time a chat shows a change. The IDE dock shows none.
+  // transcript the first time a chat shows a change, and with the Workspace's Changes tab.
   const CHANGE_PICTURES_SCRIPTS = Object.freeze([
     Object.freeze(['renderer/inventory/compare-slider.js', 'inventoryCompareSlider']),
     Object.freeze(['renderer/features/renderer-change-pictures-model.js', 'rendererChangePicturesModel']),
@@ -100,6 +100,7 @@
     const globalRef = options.windowRef || globalThis;
     const ensureScript = options.ensureScript || globalRef.scriptLoaderUtils?.ensureScript;
     const ok = await loadScriptList(CHANGE_PICTURES_SCRIPTS, { ensureScript, windowRef: globalRef, log: options.log });
+    if (ok && globalRef.document) picturesPreference(globalRef.document).load(); // "Hide the pictures" holds wherever they show
     return ok ? globalRef.rendererChangePictures || null : null;
   }
 

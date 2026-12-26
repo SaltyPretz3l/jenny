@@ -18,7 +18,7 @@ except ImportError:  # pragma: no cover - Windows.
     _resource = None  # type: ignore[assignment]
 
 from sidecar.ai.config import MCPServerConfig, read_environment_value
-from sidecar.ai.config_parsing import mcp_env_key_rejection
+from sidecar.ai.config_parsing_mcp import mcp_env_key_rejection
 from sidecar.ai.mcp.builtin_command_discovery import discover_command_directories
 from sidecar.ai.tools.builtins.executable_lookup import which_on_explicit_path
 from sidecar.ai.tools.builtins.python_runtime.job_object import JobObject

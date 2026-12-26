@@ -21,6 +21,8 @@ from sidecar.ai.tools.sanitization import sanitize_tool_output_no_truncate
 MAX_TRANSCRIPT_ENTRIES = 80
 # Shared by every text, input and output field of one child.
 MAX_TRANSCRIPT_CHARS = 24_000
+# Kept back for tool inputs, so a late step still says which file or search it was.
+_INPUT_RESERVE_CHARS = 8_000
 MAX_TRANSCRIPT_TEXT_CHARS = 1_500
 MAX_TRANSCRIPT_INPUT_CHARS = 1_000
 MAX_TRANSCRIPT_OUTPUT_CHARS = 2_000
@@ -239,7 +241,7 @@ class ChildTranscript:
         except (TypeError, ValueError):
             return
         paths = arguments if scrub else _KEEP_PATHS
-        text, _full, cut = self._field(raw, MAX_TRANSCRIPT_INPUT_CHARS, scrub=paths)
+        text, _full, cut = self._field(raw, MAX_TRANSCRIPT_INPUT_CHARS, scrub=paths, reserve=0)
         if text:
             entry["input"] = text
         if cut:
@@ -247,9 +249,10 @@ class ChildTranscript:
 
     def _field(
         self, value: object, cap: int, *, scrub: object = _KEEP_PATHS, strip: bool = False,
+        reserve: int = _INPUT_RESERVE_CHARS,
     ) -> tuple[str, int, bool]:
         """Redact, scrub a failed call's paths, cut to the cap and the shared
-        budget; returns the kept text, the full sanitized length and the cut."""
+        budget less the reserve; returns the kept text, the full sanitized length and the cut."""
 
         # A huge tool output is cut before the sanitizer runs: it runs under
         # the live-activity lock on the child's loop thread.
@@ -259,7 +262,7 @@ class ChildTranscript:
         full = sanitize_tool_output_no_truncate(value, tool_name=DELEGATE_TOOL_NAME)
         full = full.strip() if strip else full
         text = full if scrub is _KEEP_PATHS else scrub_failed_paths(full, scrub, max_chars=cap)
-        limit = min(cap, self._budget)
+        limit = max(0, min(cap, self._budget - reserve))
         kept = strip_format_controls(text[:limit])
         self._budget -= len(kept)
         full_chars = raw_chars or len(full)

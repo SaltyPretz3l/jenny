@@ -21,7 +21,6 @@ from sidecar.ai.engines.ollama_model_info import (
 )
 from sidecar.ai.host_policy import host_policy_is_enforced
 from sidecar.ai.memory.unavailable import memory_store_status_payload
-from sidecar.ai.tools.builtins.workspace_cleanup import start_workspace_cleanup
 from sidecar.runtime.chat_workspace_capabilities import (
     CHAT_WORKSPACE_VERSION,
     latch_session_handoff,
@@ -29,17 +28,6 @@ from sidecar.runtime.chat_workspace_capabilities import (
     negotiate_and_latch,
 )
 from sidecar.runtime.chatgpt_model_catalog import chatgpt_model_entries
-from sidecar.runtime.local_engine.load_failure import load_failure_listener
-from sidecar.runtime.local_engine.snapshot import (
-    active_app_profile_payload as _active_app_profile_payload,
-)
-from sidecar.runtime.local_engine.snapshot import (
-    active_model_capabilities_payload as _active_model_capabilities_payload,
-)
-from sidecar.runtime.local_engine.snapshot import (
-    build_local_runtime_payload,
-    derive_legacy_runtime_aliases,
-)
 from sidecar.runtime.provider_capabilities import (
     ProviderCapability,
     api_provider_models,
@@ -48,13 +36,10 @@ from sidecar.runtime.provider_capabilities import (
     is_engine_available,
     provider_capabilities_payload,
 )
-from sidecar.runtime.provider_capability_profile import (
-    provider_capability_profiles_payload,
-)
 from sidecar.runtime.schema_versions import get_all_schema_versions
 from sidecar.runtime.worker_secrets import BROKERED_SECRET_KEYS, SECRET_CONFIG_KEYS
 
-SERVER_VERSION = "1.14.5"
+SERVER_VERSION = "1.15.0"
 
 _ARCHIVED_CLOUD_ENGINE_TYPES = frozenset({"anthropic", "openai", "gemini"})
 _INSPECTABLE_ENGINE_TYPES = frozenset({"ollama", "openai-compatible"})
@@ -182,8 +167,11 @@ def initialize_response(  # noqa: PLR0913 - initialize transport callbacks are e
     notification_writer: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     # Imported per call, not at module load: the sidecar's startup import budget.
+    from sidecar.ai.tools.builtins.workspace_cleanup import start_workspace_cleanup
     from sidecar.runtime import capabilities_mcp
     from sidecar.runtime import subagent_control_capabilities as _sc_caps
+    from sidecar.runtime.capabilities_engine import engine_result
+    from sidecar.runtime.local_engine.load_failure import load_failure_listener
 
     raw_config = _runtime_initialize_config(params)
     secrets = initialize_secrets(params)
@@ -211,27 +199,8 @@ def initialize_response(  # noqa: PLR0913 - initialize transport callbacks are e
     initialize_provider_capabilities = _initialize_visible_provider_capabilities(
         provider_capabilities
     )
-    active_model_capabilities = _active_model_capabilities_payload(stack.engine)
     tools_status = _tools_status_payload(stack.router)
     tools_available = _tools_available_from_status(tools_status)
-
-    engine_fallback = None
-    if stack.engine_fallback_from:
-        engine_fallback = {
-            "requested_engine": stack.engine_fallback_from,
-            "reason": stack.engine_fallback_reason or "Engine initialization failed",
-        }
-    active_app_profile = _active_app_profile_payload(runtime_config)
-    local_runtime = build_local_runtime_payload(
-        runtime_config=runtime_config,
-        engine=stack.engine,
-        engine_fallback=engine_fallback,
-    )
-    compatibility_aliases = derive_legacy_runtime_aliases(
-        local_runtime=local_runtime,
-        active_app_profile=active_app_profile,
-        active_model_capabilities=active_model_capabilities,
-    )
 
     # Hosted answers the empty form (key present): "denied" differs from an old sidecar.
     chat_workspace_capabilities = negotiate_and_latch(
@@ -257,11 +226,7 @@ def initialize_response(  # noqa: PLR0913 - initialize transport callbacks are e
             "provider_capabilities": provider_capabilities_payload(
                 initialize_provider_capabilities
             ),
-            "provider_capability_profiles": provider_capability_profiles_payload(
-                getattr(stack, "provider_capability_profiles", None),
-            ),
-            "local_runtime": local_runtime,
-            **compatibility_aliases,
+            **engine_result(stack),
             "tools_status": tools_status,
             "tools_available": tools_available,
             "mcp_servers_connected": list(diagnostics.connected),

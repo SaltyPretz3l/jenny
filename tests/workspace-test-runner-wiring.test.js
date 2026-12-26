@@ -718,7 +718,7 @@ test('wave-c: registerWorkspaceTestRunnerIpcHandlers wires exactly 4 channels an
 
   const handlers = {};
   const ipcMain = { handle: (channel, fn) => { handlers[channel] = fn; } };
-  const channels = registerWorkspaceTestRunnerIpcHandlers(ipcMain, wiring);
+  const channels = registerWorkspaceTestRunnerIpcHandlers(ipcMain, wiring, { authorize: () => true });
 
   const expected = [
     'workspace-test-runner:abort',
@@ -771,7 +771,7 @@ test('panel runs: includeOutput reaches the service through the run channel; his
     makeRunId: () => 'run-out',
   });
   const handlers = {};
-  registerWorkspaceTestRunnerIpcHandlers({ handle: (channel, fn) => { handlers[channel] = fn; } }, wiring);
+  registerWorkspaceTestRunnerIpcHandlers({ handle: (channel, fn) => { handlers[channel] = fn; } }, wiring, { authorize: () => true });
   const runChannel = getBridgeChannel('workspaceTestRunner.run', 'invoke');
 
   const withOutput = await handlers[runChannel](null, { configId: 'unit', includeOutput: true });

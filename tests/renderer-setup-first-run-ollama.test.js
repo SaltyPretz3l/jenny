@@ -259,6 +259,9 @@ test('download failed: danger badge, plain sentence, Try again (same model) is p
   h.route.handleAction('ollama.download', null, null);
   await waitFor(() => h.calls.pull.length === 2, 'second pull');
   assert.equal(h.calls.pull[1].model, 'qwen3:8b');
+  h.hooks.pull({ requestId: h.calls.pull[1].requestId, status: 'failed', error: 'write C:\\secret: no space left on device' });
+  assert.match(h.parts().text, /Not enough free space to download qwen3:8b\./);
+  assert.doesNotMatch(h.parts().text, /secret/);
 });
 
 test('not installed: muted badge, sentence with the size, a tick box gating Install, presence absent', async (t) => {

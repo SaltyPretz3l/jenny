@@ -345,3 +345,190 @@ test('C2: one pane, a turn that ends while another field has the caret does not 
   await new Promise((resolve) => setTimeout(resolve, 30));
   assert.equal(focusCount, 1, 'with nothing else focused the composer still takes the caret');
 });
+
+/* ── Part D: queued sends from pane 1 (JB-505) ── */
+
+const { deferred } = require('./helpers/deferred');
+
+function sessionRuntimeStub(overrides = {}) {
+  const works = new Map();
+  const calls = { submits: [], snapshots: [], cancels: [] };
+  const bridge = {
+    async submit(payload) {
+      calls.submits.push(payload);
+      const early = await overrides.submit?.(payload, calls.submits.length);
+      if (early) return early;
+      const index = works.size + 1;
+      const work = { work_id: `work_${index}`, turn_id: `turn_${index}`, session_id: payload.session_id, status: 'pending', revision: 1, submission_sequence: index };
+      works.set(work.work_id, work);
+      return { ok: true, ...work };
+    },
+    async getWork({ work_id: id }) { return { ok: true, work: works.get(id) }; },
+    async getSnapshot({ session_id: id }) {
+      calls.snapshots.push(id);
+      return { ok: true, work: [...works.values()].filter((work) => work.session_id === id && work.status !== 'cancelled'), next_cursor: null };
+    },
+    async cancel({ work_id: id }) {
+      calls.cancels.push(id);
+      return (await overrides.cancel?.(works.get(id))) || { ok: true, status: 'cancelled', cleanup_confirmed: true };
+    },
+    async resume() { return { ok: true }; },
+    async pause() { return { ok: true, status: 'requested' }; },
+  };
+  return { bridge, calls, works };
+}
+
+async function openDurablePanes(t, overrides) {
+  const runtime = sessionRuntimeStub(overrides);
+  const panes = await openTwoPanes(t, { sessionRuntime: runtime.bridge });
+  const state = panes.window.__rendererState;
+  state.features.featureFlags = { ...state.features.featureFlags, session_runtime: true };
+  const sendFrom = async (input, button, text) => {
+    input.value = text;
+    input.dispatchEvent(new panes.window.Event('input', { bubbles: true }));
+    button.click();
+    await waitForUi(panes.window, 30);
+  };
+  return { ...panes, ...runtime, state,
+    sendB: (text) => sendFrom(panes.composition.getPane(1).dom.chatInput, panes.composition.getPane(1).sendButton, text),
+    sendA: (text) => sendFrom(panes.doc.getElementById('chatInput'), panes.doc.getElementById('sendButton'), text) };
+}
+
+test('JB-505: a send from pane 1 is held by the one controller the stream, the queue and the reloads ask', async (t) => {
+  const { app, window, composition, state, calls, sendB } = await openDurablePanes(t);
+  const sends = state.runtimeSendController;
+  await sendB('first from the side pane');
+  assert.equal(calls.submits[0].session_id, 'session-b');
+  assert.equal(state.runtimeSendController, sends, 'mounting and sending leave the one controller in place');
+  assert.equal(sends.listPending('session-b').length, 1);
+  const pane1 = composition.getPane(1);
+  assert.equal(pane1.queuedNotice.hidden, true, 'a send that starts at once is not queued');
+  assert.equal(sends.mergePending('session-b', []).length, 1, 'a reload keeps the waiting row');
+
+  // The live admission adopts the row, registers the stream and starts the turn clock.
+  await app.shell.__emitChat({ type: 'started', sessionId: 'session-b', streamId: 'stream_1', turnId: 'turn_1', runtimeAdmission: {
+    work_id: 'work_1', turn_id: 'turn_1', session_id: 'session-b', stream_id: 'stream_1', user_message_id: 'canonical_user_1',
+    idempotency_key: calls.submits[0].idempotency_key } });
+  await waitForUi(window, 30);
+  assert.equal(sends.listPending('session-b').length, 0);
+  assert.ok(state.messagesBySession.get('session-b').some((message) => message.id === 'canonical_user_1'));
+  assert.equal(state.turnClockBySession.get('session-b')?.endedAt, null, 'the turn clock runs');
+
+  await sendB('second waits its turn');
+  assert.equal(pane1.queuedNotice.textContent, '1 queued');
+  // Up in the empty box takes it back.
+  pane1.dom.chatInput.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+  await waitForUi(window, 30);
+  assert.deepEqual(calls.cancels, ['work_2']);
+  assert.equal(pane1.dom.chatInput.value, 'second waits its turn');
+  assert.equal(pane1.queuedNotice.hidden, true);
+});
+
+test('JB-505: a waiting send outlives its pane, and both chats on screen are polled', async (t) => {
+  const { window, composition, state, calls, sendA, sendB } = await openDurablePanes(t);
+  await sendA('from pane 0');
+  await sendB('from pane 1');
+  calls.snapshots.length = 0;
+  await state.runtimeSendController.refreshPending();
+  assert.deepEqual([...calls.snapshots].sort(), ['session-a', 'session-b'], 'each pane\'s queue is read');
+  assert.equal(composition.toggleSplit(), true, 'precondition: pane 1 closes');
+  await waitForUi(window, 60);
+  assert.equal(composition.getPane(1), null);
+  const waiting = (id) => Array.from(state.runtimeSendController.listPending(id), (row) => row.prompt);
+  assert.deepEqual(waiting('session-b'), ['from pane 1']);
+  assert.deepEqual(waiting('session-a'), ['from pane 0']);
+  calls.snapshots.length = 0;
+  await state.runtimeSendController.refreshPending();
+  assert.deepEqual(calls.snapshots, ['session-a'], 'a closed pane is polled no more');
+  assert.equal(state.runtimeSendController.listPending('session-b').length, 1, 'and its send is still tracked');
+});
+
+test('JB-505: a send still on its way when its pane closes is tracked when accepted and handed back when refused', async (t) => {
+  const answers = [deferred(), deferred()];
+  const { window, composition, state, sendB } = await openDurablePanes(t, { submit: (_payload, nth) => answers[nth - 1].promise });
+  await sendB('accepted after the close');
+  composition.toggleSplit();
+  await waitForUi(window, 60);
+  answers[0].resolve(null);
+  await waitForUi(window, 30);
+  const [row] = state.runtimeSendController.listPending('session-b');
+  assert.deepEqual([row?.prompt, row?.workId], ['accepted after the close', 'work_1']);
+
+  assert.equal(composition.toggleSplit(), true, 'session-b opens beside again');
+  await waitForUi(window, 60);
+  await sendB('refused after the close');
+  composition.toggleSplit();
+  await waitForUi(window, 60);
+  answers[1].resolve({ ok: false, acceptance: 'rejected', error: { code: 'CMP-RUNTIME-0006', reason: 'revision_conflict' } });
+  await waitForUi(window, 30);
+  assert.equal(state.runtimeSendController.listPending('session-b').length, 1);
+  assert.equal(composition.toggleSplit(), true);
+  await waitForUi(window, 60);
+  assert.equal(composition.getPane(1).dom.chatInput.value, 'refused after the close', 'the words come back to their own chat');
+});
+
+test('JB-507: a take-back that ends after its chat moved to the other pane lands in that pane, never in the chat now shown', async (t) => {
+  const gate = deferred();
+  const { window, doc, state, composition, sendB } = await openDurablePanes(t, { cancel: () => gate.promise });
+  await sendB('goes with its chat');
+  const [row] = state.runtimeSendController.listPending('session-b');
+  assert.ok(row, 'precondition: the send waits');
+  // A second one behind it is a queued message, which Up takes back.
+  await sendB('second goes too');
+  const input = composition.getPane(1).dom.chatInput;
+  input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+  await waitForUi(window, 20);
+  composition.getDropTarget().onDrop('session-a', 'right'); // the panes trade chats
+  await waitForUi(window, 60);
+  assert.equal(state.panes.panes[0].sessionId, 'session-b', 'precondition: swapped');
+  const zero = doc.getElementById('chatInput');
+  zero.value = 'typed since';
+  zero.dispatchEvent(new window.Event('input', { bubbles: true }));
+  gate.resolve({ ok: true, status: 'cancelled', cleanup_confirmed: true });
+  await waitForUi(window, 40);
+  assert.equal(zero.value, 'second goes too\ntyped since', 'both texts are kept, in the box of their own chat');
+  assert.equal(composition.getPane(1).dom.chatInput.value, '', 'the chat now in pane 1 gets nothing');
+});
+
+test('JB-507: one pane, Withdraw answered after a switch leaves the chat now open alone and keeps both texts in its own', async (t) => {
+  const gate = deferred();
+  const { window, doc, state, composition, sendA } = await openDurablePanes(t, { cancel: () => gate.promise });
+  assert.equal(composition.toggleSplit(), true, 'one pane');
+  await waitForUi(window, 60);
+  await sendA('starts');
+  await sendA('waits behind it');
+  const box = doc.getElementById('chatInput');
+  box.value = 'already typed here';
+  box.dispatchEvent(new window.Event('input', { bubbles: true }));
+  await waitForUi(window, 20);
+  doc.querySelector('#chatTimeline .queued-send-meta__action--withdraw').click();
+  await waitForUi(window, 20);
+  await state.harness.agentActions.openSession('session-b');
+  await waitForUi(window, 40);
+  gate.resolve({ ok: true, status: 'cancelled', cleanup_confirmed: true });
+  await waitForUi(window, 40);
+  assert.equal(state.currentSessionId, 'session-b');
+  assert.equal(box.value, '', 'chat B\'s box');
+  await state.harness.agentActions.openSession('session-a');
+  await waitForUi(window, 40);
+  assert.equal(box.value, 'waits behind it\nalready typed here');
+});
+
+test('JB-505: a send refused after the panes traded chats comes back in its own chat\'s box, from either pane', async (t) => {
+  for (const from of ['B', 'A']) {
+    const answer = deferred();
+    const { window, doc, state, composition, sendA, sendB } = await openDurablePanes(t, { submit: () => answer.promise });
+    await (from === 'B' ? sendB : sendA)('refused after the swap');
+    composition.getDropTarget().onDrop('session-a', 'right');
+    await waitForUi(window, 60);
+    assert.equal(state.panes.panes[1].sessionId, 'session-a', 'precondition: swapped');
+    // The person is in the pane that now shows the chat that sent.
+    const box = { B: doc.getElementById('chatInput'), A: composition.getPane(1).dom.chatInput };
+    box[from].dispatchEvent(new window.Event('pointerdown', { bubbles: true }));
+    await waitForUi(window, 20);
+    answer.resolve({ ok: false, acceptance: 'rejected', error: { code: 'CMP-RUNTIME-0006', reason: 'revision_conflict' } });
+    await waitForUi(window, 40);
+    assert.equal(box[from].value, 'refused after the swap', `sent from ${from}`);
+    assert.equal(box[from === 'A' ? 'B' : 'A'].value, '', 'the other chat gets nothing');
+  }
+});

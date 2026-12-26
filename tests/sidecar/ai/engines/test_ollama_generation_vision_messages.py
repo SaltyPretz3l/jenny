@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+import io
+
+import pytest
+
+from sidecar.ai.engines import vision_input
 from sidecar.ai.engines.base import EMPTY_ASSISTANT_CONTENT_PLACEHOLDER, VideoNote
 from sidecar.ai.engines.media_input import AudioClip
 from sidecar.ai.engines.ollama import OllamaEngine
-from sidecar.ai.engines.vision_input import VisionImage
+from sidecar.ai.engines.vision_input import VisionImage, VisionInputError
 
 
 def test_build_messages_translates_only_attached_row_images_to_base64() -> None:
@@ -130,3 +135,26 @@ def test_build_messages_ignores_a_video_note_that_cannot_split() -> None:
     assert OllamaEngine._build_messages(
         "", "", [{**row, "video_note": VideoNote("NOTE", 3)}]
     ) == OllamaEngine._build_messages("", "", [row])
+
+
+@pytest.mark.parametrize(("limit", "refused"), [(40_000, False), (100, True)])
+def test_a_converted_still_stays_under_the_image_limit(
+    monkeypatch: pytest.MonkeyPatch, limit: int, refused: bool
+) -> None:
+    """JB-396: the JPEG a WebP, GIF or BMP is sent as is held to the same limit as the file."""
+    image_module = pytest.importorskip("PIL.Image")
+    noise = image_module.effect_noise((256, 256), 90).convert("RGB")
+    out = io.BytesIO()
+    noise.save(out, "WEBP", quality=1)
+    data = out.getvalue()
+    first = io.BytesIO()
+    noise.save(first, "JPEG", quality=vision_input._STILL_JPEG_QUALITIES[0])
+    assert first.tell() > 100
+    monkeypatch.setattr(vision_input, "MAX_VISION_IMAGE_BYTES", limit)
+    if refused:
+        with pytest.raises(VisionInputError) as raised:
+            vision_input._sent_form(image_module, data, "image/webp", "WEBP")
+        assert raised.value.reason == "image_bytes"
+        return
+    sent, mime = vision_input._sent_form(image_module, data, "image/webp", "WEBP")
+    assert (mime, len(sent) <= limit) == ("image/jpeg", True)

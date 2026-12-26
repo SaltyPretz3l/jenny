@@ -144,6 +144,16 @@ test('Ctrl+Alt+B outside the Board is left alone', (t) => {
   assert.equal(ideEvent.defaultPrevented, false);
 });
 
+test('Ctrl+Alt+B in the Workspace, with focus outside the page, folds the stack holding the chat', (t) => {
+  const env = build(t, { activeView: 'ide' });
+  let toggled = 0;
+  env.window.rendererIdeWorkbenchWiring = { getActive: () => ({ toggleSecondarySide: () => { toggled += 1; return true; } }) };
+  const event = press(env.window, { key: 'b', code: 'KeyB', altKey: true });
+  assert.equal(toggled, 1);
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(env.calls.toggleChat, 0);
+});
+
 test('Ctrl+Alt+B from a foreign text field on the Board is not handled', (t) => {
   const env = build(t, { activeView: 'board', html: '<input id="field" type="text">' });
   env.doc.getElementById('field').focus();

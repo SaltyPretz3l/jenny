@@ -27,7 +27,7 @@
     buildWebSearchSectionMarkup, buildComputerStepLimitMarkup, syncComputerStepLimitBlock, buildCompactionTuningMarkup,
   } = settingsSupport;
   const {
-    buildSettingsControlTowerModel, renderSettingsControlTowerMarkup, syncSettingsControlTowerIndicators,
+    buildSettingsControlTowerModel, getModelName, renderSettingsControlTowerMarkup, syncSettingsControlTowerIndicators,
   } = load('rendererSettingsControlTowerUtils', './renderer-settings-control-tower-utils');
   const { renderSetupSettingsRow } = settingsCoreRenderers;
   const defaultsAdoptionMod = () => globalThis.rendererSettingsDefaultsAdoption || null;
@@ -47,6 +47,7 @@
   let teamLoadFailed = false;
   let teamWasActive = false;
   const TEAM_STYLE = 'styles/team-settings.css';
+  const TEAM_SECTION_STYLES = [TEAM_STYLE, 'styles/team-avatars.css']; // the You row's avatar button
   // E50: with `teamData: false` and no gate loaded, the page's own scripts and stylesheet load without it. The
   // sheet lands at its cascade slot (row 236 W1.1) and is waited for with the scripts; a failed sheet still shows.
   function loadSectionOnly(windowRef, loader, scripts, styles = [TEAM_STYLE]) {
@@ -68,11 +69,11 @@
     const [gateSrc, gateName] = ((manifest && manifest.teamGate) || [])[0] || [];
     let assets;
     if (teamData === false && !windowRef[gateName]) {
-      assets = loadSectionOnly(windowRef, loader, scripts);
+      assets = loadSectionOnly(windowRef, loader, scripts, TEAM_SECTION_STYLES);
     } else {
       const gate = () => windowRef[gateName] || nodeRequire('../team/renderer-team-tab-gate');
       const gateReady = gate() ? Promise.resolve(true) : Promise.resolve(loader.ensureScript({ src: gateSrc, isReady: () => Boolean(windowRef[gateName]) }));
-      assets = gateReady.then(() => (gate() ? gate().ensureTeamAssets({ windowRef, scripts, styles: [TEAM_STYLE] }) : false), () => false);
+      assets = gateReady.then(() => (gate() ? gate().ensureTeamAssets({ windowRef, scripts, styles: TEAM_SECTION_STYLES }) : false), () => false);
     }
     teamScriptsLoad = assets.then((ok) => {
       if (ok !== true) { teamScriptsLoad = null; teamLoadFailed = true; }
@@ -162,12 +163,12 @@
     const values = quiet.map((descriptor) => descriptors.normalizeSettingValue(descriptor, state?.[descriptor.key]));
     if (!list.firstElementChild) {
       const [start, end] = quiet.map((descriptor, index) => binding.renderSettingControl(descriptor, values[index], { describedBy: 'digestQuietHoursHelp' }));
-      const to = escapeHtml(jt('settings.jennyChat.quietHours.to', 'to'));
+      const [from, to] = [jt('settings.jennyChat.quietHours.from', 'From'), jt('settings.jennyChat.quietHours.to', 'to')].map((word) => `<span class="settings-field-side" aria-hidden="true">${escapeHtml(word)}</span>`);
       const quietRow = settingsField({
-        id: 'digestQuietHoursRow', variant: 'row', label: jt('settings.jennyChat.quietHours.label', 'Quiet hours'),
+        id: 'digestQuietHoursRow', variant: 'row', className: 'settings-field--block', // the group heading names it
         help: binding.resolveSettingCopy(quiet[0]).description, helpId: 'digestQuietHoursHelp',
         dataset: { 'setting-id': 'digestQuietHoursRow' },
-        controlHtml: `<span class="settings-field-stack-line">${start}<span class="settings-field-side" aria-hidden="true">${to}</span>${end}</span>`,
+        controlHtml: `<span class="settings-field-stack-line">${from}${start}${to}${end}</span>`,
       });
       if (quietList === list) list.innerHTML = binding.renderSettingRow(toggle, on) + quietRow;
       else {
@@ -321,8 +322,29 @@
       const teamKnown = teamSettingsApply(state);
       mountSettingRow(chatSettingsSection, 'appearanceTeamDensitySelect', appearancePreferences.teamDensityId, { afterId: 'transcriptViewDefaultSelect',
         disabledReason: teamKnown ? '' : jt('settings.teamDensity.noTeam', 'Join or host a team to use this.') });
+      mountSettingRow(chatSettingsSection, 'promptEnhanceToggle', state.features?.featureFlags?.prompt_enhance !== false, { afterId: 'appearanceTeamDensitySelect' });
+      globalThis.rendererPromptEnhanceLive?.syncAll();
       mountSettingRow(chatSettingsSection, 'appearanceArtifactAutoOpenToggle', appearancePreferences.artifactAutoOpen === true);
       mountSettingRow(chatSettingsSection, 'changePicturesToggle', state.features?.featureFlags?.change_pictures !== false, { afterId: 'appearanceArtifactAutoOpenToggle' });
+      // Row 257 2H: the helpers wake switch is the Chat page's Helpers group; greyed with its reason, never hidden, while helpers are off.
+      const helperFlags = state.features?.featureFlags || {};
+      mountSettingRow(chatSettingsSection, 'helpersWakeJennyToggle', state.helpersWakeJenny !== false, { disabledReason: helperFlags.subagent_unified_runtime === false
+        ? jt('settings.chat.helpers.off', 'Helpers are turned off.')
+        : (helperFlags.subagent_background === false || helperFlags.subagent_auto_wake === false ? jt('settings.chat.helpers.backgroundOff', 'Background helpers are turned off.') : '') });
+      // Row 257 3D: "Let Jenny resume helpers" follows the wake switch, greyed with its reason while helpers or resuming are off.
+      mountSettingRow(chatSettingsSection, 'helpersModelResumeToggle', state.helpersModelResume !== false, { afterId: 'helpersWakeJennyToggle', disabledReason: helperFlags.subagent_unified_runtime === false
+        ? jt('settings.chat.helpers.off', 'Helpers are turned off.')
+        : (helperFlags.subagent_model_resume === false || helperFlags.subagent_resume === false ? jt('settings.chat.helpers.resumeOff', 'Resuming helpers is turned off.') : '') });
+      // Row 257 Wave 4: "Let helpers edit files" follows, greyed with its reason while helpers or writing helpers are off.
+      mountSettingRow(chatSettingsSection, 'helpersWriteToggle', state.helpersWrite !== false, { afterId: 'helpersModelResumeToggle', disabledReason: helperFlags.subagent_unified_runtime === false
+        ? jt('settings.chat.helpers.off', 'Helpers are turned off.')
+        : (helperFlags.subagent_write_helpers === false ? jt('settings.chat.helpers.writeOff', 'Helpers that edit files are turned off.') : '') });
+      // Row 257 Wave 6: messages between helpers, greyed the same way.
+      mountSettingRow(chatSettingsSection, 'helpersMessageToggle', state.helpersMessage !== false, { afterId: 'helpersWriteToggle', disabledReason: helperFlags.subagent_unified_runtime === false
+        ? jt('settings.chat.helpers.off', 'Helpers are turned off.')
+        : (helperFlags.subagent_sibling_messaging === false ? jt('settings.chat.helpers.messageOff', 'Messages between helpers are turned off.') : '') });
+      mountSettingRow(chatSettingsSection?.ownerDocument, 'specialistMemoryReviewToggle', state.specialistMemoryReview === true, { disabledReason: helperFlags.subagent_unified_runtime === false || helperFlags.subagent_specialists === false
+        ? jt('settings.specialists.off', 'Specialists are turned off.') : '' });
       // With sketch blocks off the model is told Mermaid whatever this says: keep the row, greyed out, with the reason.
       const sketchOff = state.features?.featureFlags?.sketch_blocks === false;
       const drawingMount = chatSettingsSection?.querySelector?.('[data-setting-mount="drawingInstructionsSelect"]');
@@ -390,7 +412,7 @@
         }
       }
       renderSetupSettingsRow({
-        setupSnapshot: state.setup || {},
+        setupSnapshot: state.setup || {}, hasModel: Boolean(getModelName(state)),
         setupSettingsSummary,
         setupSettingsActions,
       });
@@ -542,16 +564,19 @@
           active: activeSection === 'permissions',
         });
       }
-      // Permissions > File access (row 252): its own group inside the card, read over IPC only while that section shows.
-      globalThis.rendererSettingsFileAccess?.renderFileAccess?.({
-        card: permissionsSettingsSection,
-        api: (typeof window !== 'undefined' && window.jennyShell?.tools) || null,
-        projectsApi: (typeof window !== 'undefined' && window.jennyShell?.projects) || null,
+      // Permissions > File access (row 252) and Project hooks (row 244): groups in the card, read over IPC only while it shows.
+      const shell = (typeof window !== 'undefined' && window.jennyShell) || {};
+      const groupOptions = {
+        card: permissionsSettingsSection, active: activeSection === 'permissions',
+        projectsApi: shell.projects || null,
         activeProjectId: String(getActiveSession?.()?.project_id || ''),
-        escapeHtml,
-        showToast: deps.callbacks.showToastMessage,
-        active: activeSection === 'permissions',
-      });
+        escapeHtml, showToast: deps.callbacks.showToastMessage,
+      };
+      globalThis.rendererSettingsFileAccess?.renderFileAccess?.({ ...groupOptions, api: shell.tools || null });
+      globalThis.rendererSettingsProjectHooks?.renderProjectHooks?.({ ...groupOptions, api: shell.projectHooks || null });
+      // Extensions > Specialists (row 257 Wave 5) and the notes they keep, on the Memory page.
+      globalThis.rendererSettingsSpecialists?.renderSpecialists?.({ ...groupOptions, card: null, active: activeSection === 'extensions', api: shell.specialists || null });
+      globalThis.rendererSpecialistNotes?.renderSpecialistNotes?.({ ...groupOptions, card: null, active: activeSection === 'memories', api: shell.specialists || null });
       renderSurfaceEffectCopy({
         descriptionEl: surfaceEffectMount?.querySelector('.settings-field-help') || null,
         metaEl: appearanceSurfaceEffectMeta,

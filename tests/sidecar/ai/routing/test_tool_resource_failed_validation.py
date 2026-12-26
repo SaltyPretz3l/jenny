@@ -14,6 +14,7 @@ gateway's quarantine rule (services/session-runtime/resource-operations.js).
 from __future__ import annotations
 
 import logging
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -28,7 +29,8 @@ from sidecar.ai.mcp.exceptions import MCPError
 from sidecar.ai.mcp.models import MCPToolResult
 from sidecar.ai.mcp.transport_stdio import StdioMCPTransport
 from sidecar.ai.routing.tool_dispatch import dispatch_tool_call
-from sidecar.ai.tools.builtins import shell
+from sidecar.ai.tools.builtins import shell, shell_background_jobs, worktree_observation
+from sidecar.ai.tools.builtins.owned_process_observation import create_process_cleanup_observer
 from sidecar.ai.tools.contracts import ToolExecutionFailure
 from sidecar.ai.tools.workspace import WorkspaceGuard
 
@@ -204,10 +206,6 @@ def test_a_launched_command_still_reports_its_own_cleanup_verdict(
 ) -> None:
     """Zero-child proof is only the no-launch case: once the owned-process
     service registered a child, the child's own verdict decides."""
-    from sidecar.ai.tools.builtins.owned_process_observation import (
-        create_process_cleanup_observer,
-    )
-
     def launched_then_failed(*_args: Any, **_kwargs: Any) -> Any:
         assert create_process_cleanup_observer() is not None  # registered, never settles
         raise OSError("pipe broke after spawn")
@@ -240,6 +238,45 @@ def test_background_start_that_registered_a_child_stays_uncertain_on_error() -> 
     with pytest.raises(MCPError):
         _dispatch(_Failing(), gateway, "run_command",  # type: ignore[arg-type]
                   {"command": "server", "run_in_background": True})
+    assert gateway.settled == [("run_command", "failed", "uncertain")]
+
+
+def _git_project_at_the_job_cap(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    subprocess.run(["git", "init", "-q", str(root)], check=True, capture_output=True)
+    (root / "marker.txt").write_text("still-readable", encoding="utf-8")
+    full = {f"job{index}": object() for index in range(shell_background_jobs.MAX_BACKGROUND_JOBS)}
+    monkeypatch.setattr(shell_background_jobs, "_active_jobs", full)
+
+
+def test_a_start_refused_at_the_job_cap_in_a_git_project_releases_the_lease(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """2026-12-22: the ``git status`` taken before a background start hid the
+    zero-child proof, so a refused fourth job locked the workspace for good."""
+    _git_project_at_the_job_cap(tmp_path, monkeypatch)
+    server, gateway = _Server(tmp_path), _Gateway()
+    with pytest.raises(MCPError, match="background process capacity") as caught:
+        _dispatch(server, gateway, "run_command",
+                  {"command": "echo hi", "run_in_background": True})
+    assert caught.value.resource_cleanup == _NO_PROCESS
+    assert gateway.settled == [("run_command", "failed", "confirmed")]
+    assert _dispatch(server, gateway, "read_file", {"path": "marker.txt"}).output == "still-readable"
+
+
+def test_a_probe_that_never_proved_its_end_keeps_the_lease(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _git_project_at_the_job_cap(tmp_path, monkeypatch)
+
+    def left_running(*_args: Any, **_kwargs: Any) -> Any:
+        create_process_cleanup_observer()  # registered, never settles
+        raise OSError("probe lost")
+
+    monkeypatch.setattr(worktree_observation, "_status_snapshot", left_running)
+    server, gateway = _Server(tmp_path), _Gateway()
+    with pytest.raises(MCPError, match="background process capacity"):
+        _dispatch(server, gateway, "run_command",
+                  {"command": "echo hi", "run_in_background": True})
     assert gateway.settled == [("run_command", "failed", "uncertain")]
 
 

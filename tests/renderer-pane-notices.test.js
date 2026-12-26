@@ -305,3 +305,44 @@ test('a draft over 1 MB is refused at send in either pane: the size notice shows
   await waitForUi(window, 80);
   assert.equal(chatCalls.length, 1, 'a draft under the cap still sends');
 });
+
+// JB-509: the send gate asked about the pane's model and files, but the pane's composer never did, and the refusal showed in pane 0.
+test('JB-509: a picture pane 1\'s model cannot see disables pane 1\'s Send and says why there; pane 0 sends on', async (t) => {
+  const { window, doc, composition, pane1, state } = await openTwoPanes(t);
+  const chatCalls = window.jennyShell.__state.chatCalls;
+  state.status = { ...state.status, model: 'gpt-test', local_runtime: { capabilities: { vision: { available: false, source: 'server_props' } } } };
+  const type = (input, value) => { input.value = value; input.dispatchEvent(new window.Event('input', { bubbles: true })); };
+  const enter = (input) => input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  const paneOneNotice = paneNode(pane1, 'composerStatusNotice');
+  const paneZeroNotice = doc.getElementById('composerStatusNotice');
+  pasteImage(window, pane1.dom.chatInput, 'one.png');
+  type(pane1.dom.chatInput, 'what is this');
+  await waitForState(window, () => paneNode(pane1, 'attachmentTray').querySelector('[data-attachment-remove]'));
+  await waitForUi(window, 40);
+  assert.equal(pane1.sendButton.disabled, true, 'Send waits');
+  assert.match(pane1.sendButton.title, /Remove the image or choose a vision model/);
+  assert.match(paneOneNotice.textContent, /can't see images/);
+  assert.equal(isShown(paneZeroNotice), false);
+  enter(pane1.dom.chatInput);
+  await waitForUi(window, 60);
+  assert.equal(chatCalls.length, 0, 'nothing sends');
+  assert.match(paneOneNotice.textContent, /can't see images/, 'the refusal shows where it was sent from');
+  assert.equal(isShown(paneZeroNotice), false, 'pane 0 has no picture and says nothing');
+
+  const input = doc.getElementById('chatInput');
+  type(input, 'only words');
+  state.harness.agentActions.setActiveView('chat'); // a full pane-0 repaint
+  await waitForUi(window, 60);
+  assert.equal(isShown(paneOneNotice), true, 'pane 0\'s render leaves pane 1\'s warning up');
+  assert.equal(doc.getElementById('sendButton').disabled, false);
+  enter(input);
+  await waitForUi(window, 80);
+  assert.deepEqual(chatCalls.map((call) => call.sessionId), ['session-a'], 'pane 0 sends');
+
+  paneNode(pane1, 'attachmentTray').querySelector('[data-attachment-remove]').click();
+  composition.renderSessionPane('session-b', 'composer');
+  await waitForUi(window, 60);
+  assert.equal(pane1.sendButton.disabled, false, 'without the picture it sends');
+  assert.equal(pane1.sendButton.title, 'Send message (Enter)');
+  assert.equal(isShown(paneOneNotice), false);
+});

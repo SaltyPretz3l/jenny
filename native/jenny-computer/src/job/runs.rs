@@ -147,15 +147,23 @@ fn start_failed(step: &str) -> ProtoError {
     )
 }
 
+/// A `:` anywhere but after the drive letter names a stream of a file (`run.bat::$DATA`), not a program.
+fn names_a_stream(program: &str) -> bool {
+    let path = program.strip_prefix(r"\\?\").unwrap_or(program);
+    path.char_indices().any(|(at, c)| c == ':' && at != 1)
+}
+
 /// A batch file runs through `cmd`, whose syntax the C-runtime quoting of the command line does not
-/// escape; only a plain path and plain arguments are handed to it.
+/// escape; only a plain path and plain arguments are handed to it. Windows decides what is one, so every
+/// name that is not plainly a program file counts.
 fn check_batch_args(program: &str, args: &[String]) -> Result<(), ProtoError> {
     // Windows drops trailing dots and spaces from a file name, so `run.bat.` starts `run.bat`.
-    let is_batch = Path::new(program.trim_end_matches(['.', ' ']))
+    let is_program = Path::new(program.trim_end_matches(['.', ' ']))
         .extension()
         .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("bat") || e.eq_ignore_ascii_case("cmd"));
-    if is_batch && (program.contains(CMD_PATH_REFUSED) || !args.iter().all(|a| cmd_safe_arg(a))) {
+        .is_some_and(|e| e.eq_ignore_ascii_case("exe") || e.eq_ignore_ascii_case("com"));
+    if !is_program && (program.contains(CMD_PATH_REFUSED) || !args.iter().all(|a| cmd_safe_arg(a)))
+    {
         return Err(ProtoError::refused(
             "batch_args_unsafe",
             "a batch file runs through cmd, which cannot quote this argument safely",
@@ -215,6 +223,11 @@ impl Runs {
         if !Path::new(cwd).is_absolute() || !Path::new(cwd).is_dir() {
             return Err(ProtoError::bad_request(
                 "cwd must be the absolute path of an existing folder",
+            ));
+        }
+        if names_a_stream(program) {
+            return Err(ProtoError::bad_request(
+                "program must be a file, not a stream of one",
             ));
         }
         check_batch_args(program, &args)?;
@@ -474,6 +487,35 @@ mod tests {
             let err = check_batch_args(program, &strings(&["a&b"])).unwrap_err();
             assert_eq!(err.reason, Some("batch_args_unsafe"), "{program}");
         }
+    }
+
+    #[test]
+    fn a_stream_of_a_file_is_not_a_program() {
+        for program in [
+            r"C:\x\run.bat::$DATA",
+            r"C:\x\run.exe:a.bat",
+            r"\\?\C:\x\a:b",
+        ] {
+            assert!(names_a_stream(program), "{program}");
+        }
+        for program in [
+            r"C:\x\run.bat",
+            r"\\?\C:\x\run.exe",
+            r"\\server\share\run.exe",
+        ] {
+            assert!(!names_a_stream(program), "{program}");
+        }
+    }
+
+    #[test]
+    fn a_name_that_is_not_plainly_a_program_counts_as_a_batch_file() {
+        for program in [r"C:\x\run.bat::$DATA", r"C:\x\run.batx", r"C:\x\run"] {
+            assert!(
+                check_batch_args(program, &strings(&["a&b"])).is_err(),
+                "{program}"
+            );
+        }
+        assert!(check_batch_args(r"C:\x\run.COM", &strings(&["a&b"])).is_ok());
     }
 
     #[test]

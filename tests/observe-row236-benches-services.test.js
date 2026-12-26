@@ -14,7 +14,7 @@ const test = require('node:test');
 const REPO_ROOT = path.resolve(__dirname, '..');
 const BENCH_DIR = path.join(REPO_ROOT, 'scripts', 'observe', 'row236');
 const METRIC_KEYS = ['max', 'median', 'metric', 'min', 'runs', 'spread_pct', 'unit'];
-const UNITS = new Set(['ms', 'count', 'bytes']);
+const UNITS = new Set(['ms', 'count', 'bytes', 'MiB']);
 
 function runBench(name, expectedMetrics) {
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-row236-bench-test-'));
@@ -50,6 +50,11 @@ test('bench-budgets reports the round cost of the first and last rounds and the 
   const lines = runBench('bench-budgets.js', ['budgets_round_ms_first_100', 'budgets_round_ms_last_100', 'budgets_total_ms']);
   const metrics = byMetric(lines);
   assert.ok(metrics.budgets_total_ms.median > 0);
+});
+
+test('bench-team-tickets reports the index, a page, a find and a change of one project', () => {
+  runBench('bench-team-tickets.js', ['tickets_open_rebuild_ms', 'tickets_rebuild_longest_hold_ms', 'tickets_checkpoint_ms', 'tickets_open_checkpoint_ms', 'tickets_rows_heap_mib',
+    'tickets_first_page_ms', 'tickets_closed_page_ms', 'tickets_find_ms', 'tickets_change_first_ms', 'tickets_change_ms']);
 });
 
 test('bench-team-host reports static-asset memory and unified-search latency over a built profile', () => {

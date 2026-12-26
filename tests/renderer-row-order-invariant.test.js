@@ -152,13 +152,13 @@ test('rows sharing a message id rank by their own source event, not the message'
 });
 
 // Shape checks: rows a seq comparison cannot see (equal or missing seq).
-function paintTurn(rows, { live = false, dividers = 0 } = {}) {
+function paintTurn(rows, { live = false, dividers = [] } = {}) {
   const doc = createRenderDom().window.document;
   const article = doc.createElement('article');
   article.setAttribute('data-turn-id', 'turn_shape');
   const list = rows.map(([kind, attrs = {}]) => `<div class="chat-row" data-row-kind="${kind}"`
     + Object.entries(attrs).map(([name, value]) => ` ${name}="${value}"`).join('') + '></div>').join('');
-  article.innerHTML = '<span data-timeline-divider="time-gap"></span>'.repeat(dividers)
+  article.innerHTML = dividers.map((id) => `<span data-timeline-divider="time-gap" data-before-message-id="${id}"></span>`).join('')
     + `<div data-turn-row-list="true"${live ? ' data-turn-live="true"' : ''}>${list}</div>`;
   doc.body.appendChild(article);
   return doc;
@@ -167,10 +167,10 @@ const shapeEvents = [{ event_id: 'ev_shape_user', event_seq: 1, kind: 'user_prom
 const problems = (doc) => rowOrderInvariant.findRowOrderViolations(doc, shapeEvents).map((violation) => violation.problem);
 const userRow = ['user_bubble', { 'data-source-event-id': 'ev_shape_user' }];
 
-test('a duplicated tool card, a second divider and a misplaced final answer are violations', () => {
+test('a duplicated tool card, a repeated divider and a misplaced final answer are violations', () => {
   assert.deepEqual(problems(paintTurn([userRow, ['tool_call', { 'data-tool-call-id': 'c1' }], ['tool_call', { 'data-tool-call-id': 'c1' }]])),
     ['duplicate_tool_card']);
-  assert.deepEqual(problems(paintTurn([userRow, ['assistant_text', { 'data-assistant-phase': 'final_answer' }]], { dividers: 2 })),
+  assert.deepEqual(problems(paintTurn([userRow, ['assistant_text', { 'data-assistant-phase': 'final_answer' }]], { dividers: ['assistant_seg1', 'assistant_seg1'] })),
     ['extra_divider']);
   const answer = ['assistant_text', { 'data-assistant-phase': 'final_answer', 'data-source-message-id': 'assistant_seg1' }];
   assert.deepEqual(problems(paintTurn([userRow, answer, ['reasoning', { 'data-source-message-id': 'assistant_seg1' }]])),
@@ -179,12 +179,14 @@ test('a duplicated tool card, a second divider and a misplaced final answer are 
     ['final_answer_not_last']);
 });
 
-test('the canonical shapes stay quiet: one divider, a live turn, a notice painted at its own message', () => {
+test('the canonical shapes stay quiet: a divider per long gap, a live turn, a notice painted at its own message', () => {
   const commentary = ['assistant_text', { 'data-assistant-phase': 'commentary', 'data-source-message-id': 'assistant_seg0' }];
   const answer = ['assistant_text', { 'data-assistant-phase': 'final_answer', 'data-source-message-id': 'assistant_seg1' }];
   const tool = ['tool_call', { 'data-tool-call-id': 'c1' }];
   const reasoning = ['reasoning', { 'data-source-message-id': 'assistant_seg1' }];
-  assert.deepEqual(problems(paintTurn([userRow, commentary, tool, reasoning, answer], { dividers: 1 })), []);
+  assert.deepEqual(problems(paintTurn([userRow, commentary, tool, reasoning, answer], { dividers: ['user_shape'] })), []);
+  // 2026-12-22: two tools of one turn each ran over five minutes, so two of its messages start after a gap.
+  assert.deepEqual(problems(paintTurn([userRow, commentary, tool, reasoning, answer], { dividers: ['assistant_seg0', 'assistant_seg1'] })), []);
   // Live text is stamped final until the turn settles; only a settled turn is checked.
   assert.deepEqual(problems(paintTurn([userRow, answer, tool], { live: true })), []);
   // The store records a compaction notice right after the prompt; it paints after the tool.

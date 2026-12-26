@@ -172,3 +172,12 @@ test('a root commit resets the gutter HEAD cache synchronously, even from a non-
   void harness.controller.handleWorkspaceRootCommitted({ context: ROOT_B });
   assert.equal(resets, before + 1, 'not left to a git status notify the old root may never send');
 });
+
+test('a file asked for while the first restore runs still says why it could not open', async (t) => {
+  const harness = createHarness({ bridgeOptions: { files: {} } });
+  t.after(() => harness.dispose());
+  const activation = harness.controller.activateIde();
+  assert.equal(await harness.controller.openFileAtLine('src/Missing.ts', 3), false);
+  await activation;
+  assert.deepEqual(harness.toasts.map((toast) => toast.meta.dedupeKey), ['ide:vanished:src/Missing.ts']);
+});

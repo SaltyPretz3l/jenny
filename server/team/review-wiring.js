@@ -19,14 +19,14 @@ const { createProjectChanges } = require('./project-changes');
 const { createTeamParked } = require('./team-parked');
 
 function createReviewWiring({ config, settings, writersOf, isWriter, approvals, nameOf, folders, pool, backend, publish, clock, logger,
-  env = process.env, directory = null, authorize = () => null, single = () => null }) {
+  env = process.env, directory = null, authorize = () => null, single = () => null, onChangeRecorded = () => {} }) {
   const enabled = isFeatureEnabledByDefault(env.JENNY_ENABLE_TEAM_COLLAB, true);
   const review = createApprovalReview({ settings, writersOf, projectOf: (id) => approvals.projectOf(id), nameOf, backend, clock });
   let changes = null;
   const parked = createTeamParked({ userDataPath: config.userDataPath, review, approvals, isWriter, folders, pool, backend, publish, clock,
-    logger, enabled, onAllowed: (note) => changes?.noteApprover(note) });
+    logger, enabled, onAllowed: (note) => changes?.noteApprover(note), cardDigest: (approvalId) => changes?.cardDigest(approvalId) ?? null });
   changes = createProjectChanges({ config, approvals, review, folders, single, directory, authorize, backend,
-    parkedTargets: (projectId) => parked.targetsIn(projectId), publish, clock, logger, enabled });
+    parkedTargets: (projectId) => parked.targetsIn(projectId), publish, clock, logger, enabled, onRecorded: onChangeRecorded });
 
   // The review part of one conversation's snapshot, or null for a conversation in no team project.
   function snapshotOf(sessionId) {

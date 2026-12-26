@@ -443,16 +443,16 @@ def test_trim_preview_images_respects_budget_share_keeps_newest_and_spares_unsee
         history.extend(rows(key)[1:])
     assert admit(runtime, "u5")[0] == "queued"
     history.extend(rows("u5")[1:])
-    # Each 2x1 PNG costs 255 tokens -> 5 images = 1,275 tokens.
-    assert trim_preview_images(runtime, history, token_budget=1_275) == 0
+    # Each 2x1 PNG costs 85 tokens -> 5 images = 425 tokens.
+    assert trim_preview_images(runtime, history, token_budget=425) == 0
     assert list(runtime.preview_images) == ["s1", "s2", "s3", "s4", "u5"]
 
-    # Budget 600 fits newest supplied (s4, 255) + unseen (u5, 255) = 510 <= 600 -> drops s1..s3.
-    assert trim_preview_images(runtime, history, token_budget=600) == 3
+    # Budget 200 fits newest supplied (s4, 85) + unseen (u5, 85) = 170 <= 200 -> drops s1..s3.
+    assert trim_preview_images(runtime, history, token_budget=200) == 3
     assert list(runtime.preview_images) == ["s4", "u5"]
 
-    # Budget 300 fits only unseen (u5, 255) -> drops remaining supplied s4, spares unseen u5.
-    assert trim_preview_images(runtime, history, token_budget=300) == 1
+    # Budget 100 fits only unseen (u5, 85) -> drops remaining supplied s4, spares unseen u5.
+    assert trim_preview_images(runtime, history, token_budget=100) == 1
     assert list(runtime.preview_images) == ["u5"]
 
     # Budget 0 still never drops unseen captures.

@@ -178,7 +178,8 @@ pub fn env_block_sorted(pairs: &[(String, String)]) -> Option<Vec<u16>> {
     let mut sorted: Vec<(Vec<u16>, &(String, String))> = Vec::with_capacity(pairs.len());
     for pair in pairs {
         let (key, value) = pair;
-        let key_ok = !key.is_empty() && !key.get(1..).unwrap_or_default().contains('=');
+        // By characters: a byte offset inside a wide first character would skip the whole check (JB-532).
+        let key_ok = !key.is_empty() && !key.chars().skip(1).any(|c| c == '=');
         if !key_ok || key.contains('\0') || value.contains('\0') {
             return None;
         }
@@ -233,6 +234,15 @@ mod tests {
             ]),
             "C:\\Windows\\System32\\cmd.exe /d /s /c \"echo \"a b\"\""
         );
+    }
+
+    #[test]
+    fn env_block_sorted_checks_keys_that_start_with_a_wide_character() {
+        let pair = |k: &str, v: &str| (k.to_owned(), v.to_owned());
+        // JB-532: the check must not skip by bytes, or "é=evil" passes and reads back as key "é".
+        assert_eq!(env_block_sorted(&[pair("\u{e9}=evil", "v")]), None);
+        assert_eq!(env_block_sorted(&[pair("\u{1f600}=x", "v")]), None);
+        assert!(env_block_sorted(&[pair("\u{e9}", "v"), pair("=C:", "v")]).is_some());
     }
 
     #[test]

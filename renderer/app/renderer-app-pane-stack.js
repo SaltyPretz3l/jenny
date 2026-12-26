@@ -111,8 +111,6 @@
         controllers: Object.assign({
           scrollCoordinator: pane.surface.scrollCoordinator || null,
           getSendOutboxActions: function () { return pane.shell ? pane.shell.sendOutboxActions : null; },
-          // The pane's own durable send controller (buildShell keeps it off the state slot).
-          getRuntimeSendController: function () { return pane.runtimeSendController || null; },
         }, pane.controllers),
         overrides: Object.assign({}, GLOBAL_CHROME_NOOPS, {
           syncPaneLayout: undefined,
@@ -130,11 +128,10 @@
       if (pane.shell && typeof pane.shell.bind === 'function') pane.shell.bind();
     }
 
-    /* Pane 0's two send-controller single slots (state.runtimeSendController,
-       state.sendReceiptController) stay pane 0's: a second shell registers its
-       own and would otherwise take them over. Wave 2 makes them per pane. */
+    /* The state.sendReceiptController slot stays pane 0's: a second shell registers its own
+       and would otherwise take it over. (Runtime sends share pane 0's controller, JB-505.) */
     function buildShell(pane, getSessionId, viewportApi) {
-      var savedSlots = { runtimeSendController: state.runtimeSendController, sendReceiptController: state.sendReceiptController };
+      var savedReceipts = state.sendReceiptController;
       var fromViewport = function (name, fallback) {
         return function () { return typeof viewportApi[name] === 'function' ? viewportApi[name].apply(null, arguments) : fallback; };
       };
@@ -183,13 +180,9 @@
           },
         }) || null;
       } finally {
-        if (state.runtimeSendController !== savedSlots.runtimeSendController) {
-          pane.runtimeSendController = state.runtimeSendController;
-          state.runtimeSendController = savedSlots.runtimeSendController;
-        }
-        if (state.sendReceiptController !== savedSlots.sendReceiptController) {
+        if (state.sendReceiptController !== savedReceipts) {
           pane.sendReceiptController = state.sendReceiptController;
-          state.sendReceiptController = savedSlots.sendReceiptController;
+          state.sendReceiptController = savedReceipts;
         }
       }
       return shell;

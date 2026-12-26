@@ -23,8 +23,10 @@
 //   the chain, refused while an approval waits on the file, `expected_sha256` (null: the file must not exist) checked
 //   against the file as it is now, the quota, audited (`file_edited_inline`, `files_uploaded`), written whole
 //   (project-file-write.js), then a change (`inline_edit`, `upload`) with no conversation.
+// - Every write waits on the way (staging, the chain, the reads), so the member's right is asked again as the last thing
+//   before its audit entry (`recheck`: null or the refusal, JB-440). A caller without one is refused with a TypeError.
 // Every label a member's client gets (paths, titles) goes through safeLabel. Every change tells the project's audience
-// `team_project_changes_changed` (ids only), coalesced: the changes of one burst (a tool run, an upload of many files) make
+// `team_project_changes_changed` (ids, and the paths that changed), coalesced: the changes of one burst (a tool run, an upload of many files) make
 // one announce per project, sent when a short window from the first of them ends. Off: `JENNY_ENABLE_TEAM_COLLAB=0` answers `team_changes_off` here and on
 // the route, keeps no new copies and warns of no collision; the copies already kept stay, and stay deleted with their
 // project. Logs carry ids, counts and reason words only.
@@ -51,12 +53,14 @@ const PATH_MAX = 1024;
 const SNIFF_BYTES = 8 * 1024;
 // One announce per project per window: the viewers read the whole list again on each, so a burst needs only the last word.
 const ANNOUNCE_WINDOW_MS = 200;
+const ANNOUNCE_PATHS = 16;
 
 const attempt = (fn, fallback = null) => { try { return fn(); } catch { return fallback; } };
 const off = () => hostFailure('unavailable', 'team_changes_off');
 const notFound = () => hostFailure('forbidden', 'team_not_found');
 const conflict = () => hostFailure('conflict', 'team_change_conflict');
 const sameFile = (left, right) => pathKey(left) === pathKey(right);
+const mustRecheck = (recheck) => { if (typeof recheck !== 'function') throw new TypeError('A project file write needs a recheck.'); };
 // The file is exactly as the change left it: its post-edit hash, or still absent after a removal.
 const asLeft = (entry, now) => now.ok && (entry.post_sha256 === null ? !now.existed : now.existed && now.sha256 === entry.post_sha256);
 
@@ -67,14 +71,14 @@ const asLeft = (entry, now) => now.ok && (entry.post_sha256 === null ? !now.exis
  */
 function createProjectChanges({
   config, approvals, review, folders, single = () => null, directory, authorize, backend = () => null,
-  parkedTargets = () => [], publish = () => {}, clock = Date.now, logger = null, enabled = true,
+  parkedTargets = () => [], onRecorded = () => {}, publish = () => {}, clock = Date.now, logger = null, enabled = true,
   randomBytes = crypto.randomBytes, store = null, heldMaxBytes = undefined, timers = { setTimeout, clearTimeout },
 }) {
   const log = safeLogger(logger);
   const snapshots = store || createProjectSnapshotsStore({ userDataPath: config.userDataPath, logger, now: clock });
-  const publishNow = (projectId, sessionId) => {
+  const publishNow = (projectId, sessionId, paths) => {
     try {
-      publish(CHANGED_EVENT, { project_id: projectId, session_id: sessionId },
+      publish(CHANGED_EVENT, { project_id: projectId, session_id: sessionId, paths },
         { audience: projectAudience(directory, projectId), bucket: `${PROJECT_BUCKET}${projectId}` });
     } catch {
       log('WARN', 'team_changes.publish_failed', { project_id: projectId });
@@ -82,16 +86,20 @@ function createProjectChanges({
   };
   // The announces waiting for their window, by project. A burst across conversations names no conversation (null).
   const waitingAnnounce = new Map();
-  const announce = (projectId, sessionId = null) => {
+  // `paths`: what changed, newest last (row 271: the Live tab follows it). The newest ANNOUNCE_PATHS are kept.
+  const announce = (projectId, sessionId = null, paths = []) => {
     const held = waitingAnnounce.get(projectId);
+    const named = (list) => list.filter((one) => typeof one === 'string').slice(-ANNOUNCE_PATHS).map((one) => safeLabel(one, PATH_MAX));
     if (held) {
       if (held.sessionId !== sessionId) held.sessionId = null;
+      const fresh = named(paths);
+      held.paths = [...held.paths.filter((one) => !fresh.includes(one)), ...fresh].slice(-ANNOUNCE_PATHS);
       return;
     }
-    const entry = { sessionId, timer: null };
+    const entry = { sessionId, timer: null, paths: named(paths) };
     entry.timer = timers.setTimeout(() => {
       waitingAnnounce.delete(projectId);
-      publishNow(projectId, entry.sessionId);
+      publishNow(projectId, entry.sessionId, entry.paths);
     }, ANNOUNCE_WINDOW_MS);
     entry.timer?.unref?.();
     waitingAnnounce.set(projectId, entry);
@@ -103,7 +111,7 @@ function createProjectChanges({
   };
   const dispose = () => { for (const projectId of [...waitingAnnounce.keys()]) dropAnnounce(projectId); };
   const track = createProjectChangesTrack({ approvals, review, folders, snapshots, backend, parkedTargets,
-    onChanged: announce, clock, logger, enabled, randomBytes, heldMaxBytes });
+    onChanged: announce, onRecorded, clock, logger, enabled, randomBytes, heldMaxBytes });
   const allowed = (deviceId, action, resource) => attempt(() => authorize({ device_id: deviceId }, action, resource)?.ok === true, false);
   const audited = (entry) => attempt(() => approvals.append(entry)?.ok === true, false);
 
@@ -218,11 +226,13 @@ function createProjectChanges({
 
   /**
    * One person's write of one file (the text editor, the single upload): `expected` a sha256, null (must not exist) or
-   * undefined (any); `same(now)`, when given, must also hold (the upload's before-and-after look). The bytes go to
+   * undefined (any); `same(now)`, when given, must also hold (the upload's before-and-after look). `recheck()` asks the
+   * member's right again just before the audit and the write. The bytes go to
    * disk first (`stageFile`), so the chain is held for the checks and the rename, not for the write and its sync.
    */
-  async function writeOne({ projectId, path: relative, bytes, expected, memberId, source, audit, same = null }) {
+  async function writeOne({ projectId, path: relative, bytes, expected, memberId, source, audit, recheck, same = null }) {
     if (!enabled) return off();
+    mustRecheck(recheck);
     if (!isOpenPath(relative, folders.carried?.(projectId))) return hostFailure('invalid', 'team_project_path_invalid');
     const port = single();
     const gated = port ? port.gate(projectId) : hostFailure('unavailable', 'team_project_files_unavailable');
@@ -242,12 +252,14 @@ function createProjectChanges({
       }
       const over = await port.room(projectId, now.existed ? 0 : 1, Math.max(0, bytes.length - now.size));
       if (over) return over;
+      const again = recheck();
+      if (again) return again;
       if (!audited({ ...audit, project_id: projectId, actor_member_id: memberId })) return hostFailure('unavailable', 'team_audit_unavailable', '', true);
       const placed = await place(projectId, relative, now, bytes, staged);
       if (!placed.ok) return placed;
       attempt(() => port.wrote(projectId, bytes.length - now.size, now.existed ? 0 : 1));
       const entry = record(projectId, { source, path: relative, now, after: bytes, memberId });
-      announce(projectId);
+      announce(projectId, null, [relative]);
       log('INFO', 'team_changes.written', { project_id: projectId, source, bytes: bytes.length });
       return { ok: true, sha256: sha256(bytes), size: bytes.length, snapshot_id: entry?.snapshot_id ?? null };
     }).finally(unused);
@@ -257,7 +269,7 @@ function createProjectChanges({
     const bytes = Buffer.from(params.text, 'utf8');
     if (bytes.length > LIMITS.INLINE_EDIT_MAX_BYTES) return hostFailure('limit', 'team_upload_size_limit');
     return writeOne({ projectId: params.project_id, path: params.path, bytes, expected: params.expected_sha256,
-      memberId: call.actor.member_id, source: 'inline_edit', audit: { kind: 'file_edited_inline', detail: { bytes: bytes.length } } });
+      memberId: call.actor.member_id, source: 'inline_edit', recheck: call.recheck, audit: { kind: 'file_edited_inline', detail: { bytes: bytes.length } } });
   }
 
   async function revertOn(params, call) {
@@ -279,6 +291,8 @@ function createProjectChanges({
       const over = await port.room(projectId, now.existed ? 0 : 1, Math.max(0, restored.length - now.size));
       if (over) return over;
     }
+    const again = call.recheck();
+    if (again) return again;
     const memberId = call.actor.member_id;
     if (!audited({ kind: 'file_reverted', project_id: projectId, actor_member_id: memberId, detail: { bytes: restored?.length ?? 0 } })) {
       return hostFailure('unavailable', 'team_audit_unavailable', '', true);
@@ -289,12 +303,13 @@ function createProjectChanges({
     const own = record(projectId, { sessionId: entry.session_id, source: 'revert', path: entry.path, now, after: restored, memberId });
     const marked = snapshots.markReverted(projectId, entry.snapshot_id, { by: memberId, at: new Date(clock()).toISOString() });
     if (marked.ok !== true) log('WARN', 'team_changes.mark_failed', { project_id: projectId });
-    announce(projectId, entry.session_id);
+    announce(projectId, entry.session_id, [entry.path]);
+    if (own) attempt(() => onRecorded(projectId, own));
     log('INFO', 'team_changes.reverted', { project_id: projectId });
     return { ok: true, snapshot_id: own?.snapshot_id ?? null };
   }
 
-  const revert = (params, call) => folders.serialized(() => revertOn(params, call));
+  const revert = (params, call) => { mustRecheck(call.recheck); return folders.serialized(() => revertOn(params, call)); };
   const handlers = { [OPERATIONS.list]: list, [OPERATIONS.revert]: revert, [OPERATIONS.write]: write };
 
   async function dispatch(command, call) {
@@ -310,10 +325,12 @@ function createProjectChanges({
     dispatch,
     writeOne,
     enabled: () => enabled,
+    // Row 271: a folder upload or a linked folder's new files are in the project (project-files.js): told, never kept as changes.
+    placed: (projectId, paths) => announce(projectId, null, paths),
     // The route's look at the file before its body arrives.
     stateOf: (projectId, relative) => track.digestOf(projectId, relative),
     // The router (approvals.review) and the parked resume.
-    noteApprover: track.noteApprover, targetChanged: track.targetChanged, collisionFor: track.collisionFor,
+    noteApprover: track.noteApprover, targetChanged: track.targetChanged, cardDigest: track.cardDigest, collisionFor: track.collisionFor,
     attach: (host) => [...track.attach(host), dispose],
     dispose,
     removeProject: (projectId) => { dropAnnounce(projectId); return snapshots.remove(projectId); },

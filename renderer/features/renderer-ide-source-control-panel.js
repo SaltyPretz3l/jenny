@@ -27,6 +27,11 @@
   // Spec C5 (WORKSPACE_GIT_PANEL_SPEC_2026-12-15): header, state cards, banners, commit feedback.
   const statusView = globalThis.rendererIdeScmStatusView
     || (typeof require === 'function' ? require('./renderer-ide-scm-status-view') : {});
+  // Row 269: the live progress block, and Fetch / Pull / Push with their cards.
+  const progressUtils = globalThis.rendererIdeScmProgress
+    || (typeof require === 'function' ? require('./renderer-ide-scm-progress') : {});
+  const networkUtils = globalThis.rendererIdeScmNetwork
+    || (typeof require === 'function' ? require('./renderer-ide-scm-network') : {});
   const STAGING_ACTIONS = new Set(['stage', 'unstage', 'stage-all', 'unstage-all']);
 
   const STATE_BADGE = {
@@ -185,10 +190,16 @@
     // captured generation went stale (an old root's generated message must
     // never land in the new root's draft).
     let operationGeneration = 0;
-    // Loading flag for the AI "Write message" action. Closure state (not a DOM
-    // attribute) so it survives a store-driven re-render and doubles as the
-    // double-fire guard.
-    let writingMessage = false;
+    const writer = statusView.createScmMessageWriter({
+      getDiff: onGetDiff, writeMessage: onWriteMessage, appendClientLog, rerender: () => renderSourceControlPanel(),
+      onMessage: (message) => { commitMessage = message; }, onHint: (hint) => { commitHint = hint; },
+    });
+    const commitProgress = progressUtils.createScmProgress({ kind: 'commit', client: options.gitClient, getHost: getMountEl, actionButton });
+    const network = networkUtils.createIdeScmNetwork({
+      client: options.gitClient, store, getHost: getMountEl, isVisible: () => isActivePanel(), rerender: () => renderSourceControlPanel(),
+      actionButton, escapeHtml, appendClientLog, copyText: options.gitActions?.copyText, shelveChanges: headerActions.shelve,
+      openTerminal: options.openTerminal, getUnsavedPaths: options.getUnsavedPaths, onPulled: () => history?.refresh(),
+    });
     let committing = false;
     // An open IME composition in the commit textarea: a re-render never writes it.
     let composing = false;
@@ -292,7 +303,7 @@
 
     // One source for the Write-message label (full paint and in-place patch).
     function writeLabelText() {
-      return writingMessage ? 'Writing…' : jt('ide.sourceControl.writeMessage', 'Write message');
+      return writer.isWriting() ? 'Writing…' : jt('ide.sourceControl.writeMessage', 'Write message');
     }
 
     // A transient commit hint wins; otherwise conflicts show a derived one.
@@ -309,7 +320,7 @@
         feedback: statusView.buildCommitFeedback({
           ...feedback.state(), committing, hint: effectiveHint(c.conflictCount),
           stageCue: c.stagedCount === 0 && c.changedCount > 0 && !amend && !c.mergeInProgress && c.conflictCount === 0 && !committing,
-        }, { actionButton, escapeHtml }),
+        }, { actionButton, escapeHtml, progressMarkup: commitProgress.mountMarkup() }),
       };
     }
 
@@ -332,6 +343,7 @@
       const commitButton = actionButton({
         label: state.label,
         variant: 'primary',
+        size: 'sm', // the height of Write message beside it
         className: 'ide-scm-commit-button',
         disabled: state.disabled,
         ariaBusy: committing,
@@ -346,7 +358,7 @@
           domId: 'ideScmWriteMessage',
           title: jt('ide.sourceControl.writeMessageTitle', 'Write a commit message from the staged changes — a one-shot request to your configured model, kept out of the chat transcript'),
           ariaLabel: jt('ide.sourceControl.writeMessageLabel', 'Write commit message with AI'),
-          disabled: c.stagedCount === 0 || writingMessage,
+          disabled: c.stagedCount === 0 || writer.isWriting(),
           dataset: { 'ide-scm-action': 'write-message' },
           trustedHtml: SPARKLE_ICON
             + `<span class="ide-scm-write-label">${escapeHtml(writeLabelText())}</span>`,
@@ -401,7 +413,8 @@
         resolveConfirm && resolveConfirm.path === file.path ? resolveConfirm.count : 0, snapshot.operation === 'rebase',
         isConflictTooLarge(file.path));
       const mergeInProgress = snapshot.operation === 'merge';
-      const header = statusView.buildHeaderMarkup(snapshot, { menuOpen: menu.isOpen(), actions: headerActions, actionButton, escapeHtml });
+      const header = statusView.buildHeaderMarkup(snapshot, { menuOpen: menu.isOpen(), actions: headerActions, network: network.headerParts(snapshot), actionButton, escapeHtml })
+        + network.bodyMarkup(snapshot);
       const notices = statusView.buildRefreshFailedBanner(snapshot, { actionButton, escapeHtml })
         + statusView.buildPartialNotices(snapshot, omitted, escapeHtml)
         + statusView.buildOperationBanner(snapshot, conflicts.length, escapeHtml);
@@ -453,7 +466,7 @@
       rowActions.syncCommitOptions(commitEl, { unborn: c.unborn });
       const writeButton = commitEl.querySelector('[data-ide-scm-action="write-message"]');
       if (!writeButton) return;
-      writeButton.disabled = c.stagedCount === 0 || writingMessage;
+      writeButton.disabled = c.stagedCount === 0 || writer.isWriting();
       const label = writeButton.querySelector('.ide-scm-write-label');
       const text = writeLabelText();
       if (label && label.textContent !== text) label.textContent = text;
@@ -468,9 +481,9 @@
       lastCommit = view.commit || null;
       const markup = view.markup;
       if (view.conflictPaths && view.conflictPaths.length) onProbeConflicts(view.conflictPaths, renderSourceControlPanel);
-      if (panel.__jennyIdeRailMarkup === markup) {
-        return;
-      }
+      const afterPaint = (focused) => { commitProgress.paint(); network.afterRender(focused); };
+      if (panel.__jennyIdeRailMarkup === markup) return afterPaint();
+      const focused = network.focusedAction();
       // Still our repo panel in this host: swap only the list region (before
       // the commit box) and patch the commit box; it and the History mount
       // stay the same nodes. Anything else (first paint, another panel painted
@@ -493,6 +506,7 @@
       }
       rowActions.reinject(panel);
       panel.__jennyIdeRailMarkup = markup;
+      afterPaint(focused);
       // Repaint cached commits into the fresh (just-replaced) container, then
       // load the log once (first open). Staging/unstaging re-render this panel
       // but don't move HEAD, so they only repaint - a new card comes from the
@@ -544,11 +558,12 @@
       commitHint = '';
       feedback.clear();
       const commitGeneration = operationGeneration;
+      const operationId = commitProgress.begin({ title: jt('ide.scmProgress.commitChecks', 'Running commit checks') });
       renderSourceControlPanel();
       let result;
       let thrown = '';
       try {
-        result = await onCommit(message, rowActions.commitOptions());
+        result = await onCommit(message, { ...rowActions.commitOptions(), ...(operationId ? { operationId } : {}) });
       } catch (error) {
         thrown = String((error && error.message) || error || '');
         try {
@@ -559,6 +574,7 @@
       } finally {
         if (commitGeneration === operationGeneration) {
           committing = false;
+          commitProgress.end();
         }
       }
       if (commitGeneration !== operationGeneration) {
@@ -584,60 +600,6 @@
       }
     }
 
-    async function runWriteMessage() {
-      // Double-fire / unavailable guard (the flag also drives the disabled +
-      // "Writing…" render so it survives a store-driven re-render).
-      if (writingMessage || !onGetDiff || !onWriteMessage) {
-        return;
-      }
-      writingMessage = true;
-      commitHint = '';
-      const writeGeneration = operationGeneration;
-      renderSourceControlPanel();
-
-      let diffText = '';
-      try {
-        const diffResult = await onGetDiff();
-        diffText = diffResult && typeof diffResult.diff === 'string' ? diffResult.diff : '';
-      } catch (error) {
-        appendClientLog('WARN', 'ide.scm_write_message_diff_failed', { message: String((error && error.message) || error || '') });
-      }
-      if (writeGeneration !== operationGeneration) {
-        return;
-      }
-      if (!diffText.trim()) {
-        writingMessage = false;
-        commitHint = jt('ide.sourceControl.noStagedChangesToSummarize', 'No staged changes to summarize — stage some files first.');
-        renderSourceControlPanel();
-        return;
-      }
-
-      let generated = '';
-      let writeResult = null;
-      try {
-        writeResult = await onWriteMessage(diffText);
-        generated = statusView.extractGeneratedMessage(writeResult);
-      } catch (error) {
-        appendClientLog('WARN', 'ide.scm_write_message_failed', { message: String((error && error.message) || error || '') });
-      }
-      if (writeGeneration !== operationGeneration) {
-        return;
-      }
-      writingMessage = false;
-      if (!generated) {
-        commitHint = statusView.writeFailureHint(writeResult);
-        renderSourceControlPanel();
-        return;
-      }
-      // Intentional overwrite: clicking "Write message" is an explicit request to
-      // generate, so a SUCCESSFUL result replaces whatever was typed (the result
-      // is editable, and a failure/empty-diff preserves the draft — see the
-      // asymmetry above). This conscious contract is locked by a panel test.
-      commitMessage = generated;
-      commitHint = statusView.writeTruncationNotice(writeResult);
-      renderSourceControlPanel();
-    }
-
     function handleClick(event) {
       const target = event.target;
       if (!target || typeof target.closest !== 'function') {
@@ -649,7 +611,12 @@
       }
       const action = actionEl.dataset.ideScmAction;
       if (STAGING_ACTIONS.has(action) && feedback.hasSuccess()) feedback.clearSuccess();
-      if (handleStatusAction(action)) return;
+      if (handleStatusAction(action) || commitProgress.handleAction(action)) return;
+      if (action.startsWith('net-')) {
+        menu.close();
+        network.handleAction(action);
+        return;
+      }
       if (rowActions.handleClick(action, actionEl, pathFor(target))
         || (action.startsWith('history-') && history?.handleAction?.(action, actionEl))) {
         return;
@@ -666,7 +633,7 @@
         return;
       }
       if (action === 'write-message') {
-        runWriteMessage();
+        void writer.run();
         return;
       }
       const confirmLine = actionEl.closest('[data-ide-scm-confirm-path]');
@@ -730,6 +697,7 @@
         case 'refresh-scm':
         case 'retry-status':
           run('refresh');
+          network.refresh();
           history?.refresh();
           return true;
         case 'toggle-error-details': feedback.toggleDetails(); return true;
@@ -759,6 +727,7 @@
 
     function handleInput(event) {
       const target = event.target;
+      if (network.handleInput(target)) return;
       if (target && target.dataset && target.dataset.ideScmInput === 'commit') {
         commitMessage = String(target.value || '');
         if (commitHint || feedback.hasSuccess()) {
@@ -824,6 +793,8 @@
       history?.dispose?.();
       menu.dispose();
       feedback.clear();
+      commitProgress.end();
+      network.dispose();
       if (boundHost) {
         for (const [type, handler, capture] of HOST_EVENTS) boundHost.removeEventListener(type, handler, capture === true);
       }
@@ -836,6 +807,7 @@
     // wouldn't notify on. While the panel is hidden the log is only marked
     // stale, so the next activation's ensureLoaded() re-pulls it.
     function refreshHistory() {
+      network.watch();
       if (!history) return;
       if (isActivePanel()) history.refresh();
       else history.markStale();
@@ -863,7 +835,9 @@
       feedback.clear();
       menu.dispose();
       committing = false;
-      writingMessage = false;
+      commitProgress.end();
+      network.resetForRoot();
+      writer.reset();
       composing = false;
       resolveConfirm = null;
       rowActions.reset();
@@ -887,6 +861,7 @@
       refreshHistory,
       resetForRoot,
       commitFromPalette,
+      runNetworkStep: (op) => network.run(op),
     };
   }
 

@@ -79,6 +79,46 @@ test('composer pill dedupes active attempts, hides at zero, and opens the dedica
   assert.equal(host.hidden, true);
 });
 
+test('composer pill counts a helper the owner started, and one of Jenny\'s in the background once', async (t) => {
+  const dom = makeDom();
+  t.after(() => { controls.dispose(); dom.window.document.body.innerHTML = ''; });
+  let helpers = [];
+  let onChanged = null;
+  dom.window.jennyShell = { subagentControl: {
+    listLive: async () => ({ ok: true, bindings: [] }),
+    listBackground: async ({ sessionId }) => ({ ok: true, helpers: sessionId === 's1' ? helpers : [] }),
+    onChanged: (fn) => { onChanged = fn; return () => {}; },
+  } };
+  const state = { currentSessionId: 's1', messagesBySession: new Map() };
+  const settle = () => new Promise((r) => setTimeout(r, 10));
+  const pillText = () => dom.window.document.querySelector('[data-subagent-composer-pill]')?.textContent || '';
+  controls.bind({ windowRef: dom.window, state });
+  await settle();
+  assert.equal(pillText(), '');
+  helpers = [{ helperSessionId: 'h1', title: 'Mine', state: 'running', callKey: '' }];
+  onChanged({ kind: 'helper_launched', sessionId: 's1', helperSessionId: 'h1' });
+  await settle();
+  assert.match(pillText(), /1 helper · running/);
+  // Jenny's own background helper is both a row of the chat and a background entry.
+  state.messagesBySession.set('s1', [{ agent_status_steps: [{ source: 'delegate', taskType: 'sub_agent', toolCallId: 'c1', childTaskId: 'c1:1',
+    childAgentId: 'a1', childLabel: 'Alpha', status: 'running', attemptId: 'att_1' }] }]);
+  helpers = [...helpers, { helperSessionId: 'h2', title: 'Alpha', state: 'running', callKey: 'c1|1' }];
+  onChanged({ kind: 'helper_launched', sessionId: 's1', helperSessionId: 'h2' });
+  await settle();
+  assert.match(pillText(), /2 helpers/);
+  // Before that row lands, the live binding alone says which call the background entry is.
+  state.messagesBySession.set('s1', []);
+  onChanged({ kind: 'added', sessionId: 's1', binding: { attemptId: 'att_1', sessionId: 's1', status: 'running', toolCallId: 'c1', childTaskId: 'sub_agent:req_1:c1:task:1' } });
+  await settle();
+  assert.match(pillText(), /2 helpers/);
+  onChanged({ kind: 'settled', sessionId: 's1', attemptId: 'att_1' });
+  helpers = [];
+  state.messagesBySession.set('s1', []);
+  onChanged({ kind: 'helper_finished', sessionId: 's1', helperSessionId: 'h1' });
+  await settle();
+  assert.equal(pillText(), '');
+});
+
 test('stopHelper reuses actionId on duplicate click, handles disconnect without cancelStream, and keeps write disabled', async (t) => {
   const dom = makeDom();
   t.after(() => { controls.dispose(); });
@@ -96,6 +136,11 @@ test('stopHelper reuses actionId on duplicate click, handles disconnect without 
   controls.bind({ windowRef: dom.window, state: { currentSessionId: 's1', messagesBySession: new Map() } });
   const child = { key: 't1', label: 'Alpha', attemptId: 'att_1', controlRef: 'scref_1', canStop: true, status: 'running', terminal: false };
   controls.applyEvent({ kind: 'added', sessionId: 's1', binding: { ...child, sessionId: 's1' } });
+  // The Background button follows the live control's answer: off when the background switch is off.
+  assert.equal(controls.overlayChild({ ...child, canStop: undefined }, 's1').canPromote, false);
+  controls.applyEvent({ kind: 'updated', sessionId: 's1', binding: { ...child, sessionId: 's1', canPromote: true } });
+  assert.equal(controls.overlayChild({ ...child, canStop: undefined }, 's1').canPromote, true);
+  assert.equal(controls.overlayChild({ ...child, terminal: true }, 's1').canPromote, false);
 
   const [r1, r2] = await Promise.all([
     controls.stopHelper(child, 's1'),
@@ -261,4 +306,94 @@ test('delivery_unknown preserves draft and reuses actionId on identical retry', 
   });
   const doneFooter = view.renderMonitor(doneVm, { page: 'detail', idSuffix: '' }).footer;
   assert.doesNotMatch(doneFooter, /data-subagent-message/);
+});
+
+// JB-262: messages and notices are kept after a helper settles (it still shows them), so they are bounded instead:
+// a long session with many helpers does not grow renderer memory without end, and a cleared session drops its own.
+test('helper message caches are bounded and a cleared session drops its helpers messages', (t) => {
+  const dom = makeDom();
+  t.after(() => { controls.dispose(); dom.window.document.body.innerHTML = ''; });
+  controls.bind({ windowRef: dom.window, state: { currentSessionId: 's1', messagesBySession: new Map() } });
+  const message = (attemptId) => [{ sequence: 1, role: 'owner', text: `hi ${attemptId}` }];
+  for (let index = 0; index < 300; index += 1) {
+    const attemptId = `att_${index}`;
+    controls.applyEvent({ kind: 'settled', attemptId, messages: message(attemptId) });
+  }
+  assert.deepEqual(controls.getMessages('att_0'), [], 'the oldest settled helper is forgotten');
+  assert.deepEqual(controls.getMessages('att_299'), message('att_299'), 'a recent one is kept after it settled');
+  controls.applyEvent({ kind: 'added', binding: { attemptId: 'att_live', sessionId: 's2', status: 'running', messages: message('att_live') } });
+  assert.deepEqual(controls.getMessages('att_live'), message('att_live'));
+  controls.applyEvent({ kind: 'session_cleared', sessionId: 's2' });
+  assert.deepEqual(controls.getMessages('att_live'), []);
+});
+
+// Row 257 2C: a helper shown from its own session has no live stream binding (`controlRef` is empty); its message goes
+// through messageHelper by helper session, and its receipts and draft are keyed by the helper's work id.
+const sessionChild = (extra = {}) => ({ key: 'session:hs-1', label: 'Survey', attemptId: 'work-1', helperId: 'work-1', helperSessionId: 'hs-1', source: 'session',
+  controlRef: '', canMessage: true, status: 'running', terminal: false, model: 'glimmer', provider: 'local', ...extra });
+
+test('a session child sends through messageHelper, keyed by its work id', async (t) => {
+  const dom = makeDom();
+  t.after(() => { controls.dispose(); });
+  const sent = [];
+  const legacy = [];
+  dom.window.jennyShell = {
+    subagentControl: {
+      listLive: async () => ({ ok: true, bindings: [] }),
+      onChanged: () => () => {},
+      sendMessage: async (payload) => { legacy.push(payload); return { ok: true }; },
+      messageHelper: async (payload) => { sent.push(payload); return { ok: true, status: 'queued', actionId: payload.actionId }; },
+    },
+  };
+  controls.bind({ windowRef: dom.window, state: { currentSessionId: 's1', messagesBySession: new Map() } });
+  const child = sessionChild();
+  const root = dom.window.document.createElement('div');
+  root.innerHTML = view.renderMonitor({ ...model.buildMonitorViewModel({ steps: [] }), childCount: 1, children: [child], selected: child, selectedKey: child.key }, { page: 'detail', idSuffix: '' }).footer;
+  const field = root.querySelector('textarea[data-subagent-message]');
+  assert.ok(field && !field.disabled, 'the message box is enabled for a session child');
+  assert.match(root.textContent, /Sends to glimmer · local\. Enter sends, Shift\+Enter for a new line\./);
+  assert.notEqual(root.querySelector('[data-subagent-message-send]').getAttribute('aria-disabled'), 'true');
+  controls.setDraft('work-1', 'check the import', 's1');
+  const result = await controls.sendMessage(child, 's1', 'check the import');
+  assert.equal(result.ok, true);
+  assert.equal(legacy.length, 0, 'not through the stream-bound sendMessage');
+  assert.deepEqual(Object.keys(sent[0]).sort(), ['actionId', 'helperSessionId', 'sessionId', 'text']);
+  assert.deepEqual([sent[0].sessionId, sent[0].helperSessionId, sent[0].text], ['s1', 'hs-1', 'check the import']);
+  assert.match(sent[0].actionId, /^msg_/);
+  assert.equal(controls.getDraft('work-1'), '', 'the draft clears on success');
+  // The receipt arrives as a messages event for the work id and shows on the child.
+  controls.applyEvent({ kind: 'messages', attemptId: 'work-1', messages: [{ sequence: 1, action_id: sent[0].actionId, sender: 'owner', status: 'queued', excerpt: 'check the import' }] });
+  assert.equal(controls.overlayChild(child, 's1').messages.length, 1, 'a session child shows its receipts');
+});
+
+test('a session child without messageHelper is refused as unavailable', async (t) => {
+  const dom = makeDom();
+  t.after(() => { controls.dispose(); });
+  dom.window.jennyShell = { subagentControl: { listLive: async () => ({ ok: true, bindings: [] }), onChanged: () => () => {}, sendMessage: async () => ({ ok: true }) } };
+  controls.bind({ windowRef: dom.window, state: { currentSessionId: 's1', messagesBySession: new Map() } });
+  const result = await controls.sendMessage(sessionChild(), 's1', 'hello');
+  assert.deepEqual([result.ok, result.reason], [false, 'unavailable']);
+});
+
+test('a session child keeps its draft and action id when delivery is unknown, and the notice sticks', async (t) => {
+  const dom = makeDom();
+  t.after(() => { controls.dispose(); });
+  const calls = [];
+  dom.window.jennyShell = { subagentControl: {
+    listLive: async () => ({ ok: true, bindings: [] }), onChanged: () => () => {},
+    messageHelper: async (payload) => { calls.push(payload); return { ok: false, status: 'delivery_unknown', reason: 'transport_unavailable' }; },
+  } };
+  controls.bind({ windowRef: dom.window, state: { currentSessionId: 's1', messagesBySession: new Map() } });
+  const child = sessionChild();
+  assert.equal((await controls.sendMessage(child, 's1', 'keep this text')).status, 'delivery_unknown');
+  assert.equal(controls.getDraft('work-1'), 'keep this text');
+  await controls.sendMessage(child, 's1', 'keep this text');
+  assert.equal(calls[0].actionId, calls[1].actionId, 'an identical retry reuses the action id');
+  assert.match(controls.overlayChild(child, 's1').controlNotice, /delivery is unknown/);
+  controls.setNotice('work-1', 'Helper stopped.');
+  assert.equal(controls.overlayChild(child, 's1').controlNotice, 'Helper stopped.');
+  controls.setNotice('work-1', 'Stopping…');
+  assert.equal(controls.overlayChild(child, 's1').controlNotice, 'Stopping…');
+  assert.equal(controls.overlayChild({ ...child, terminal: true }, 's1').controlNotice, '', 'a stopped helper is no longer stopping');
+  assert.equal(controls.getDraft('work-2'), '', 'a draft is never moved to another helper');
 });

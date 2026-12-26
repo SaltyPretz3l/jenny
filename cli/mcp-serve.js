@@ -79,6 +79,22 @@ function rpcError(code, message, data) {
 
 const { isRecord } = require('../services/value-utils');
 
+// JB-450: the launch limits are ceilings. A caller can lower one, never raise it; where the launch set
+// none, the caller's value counts. A run always has a time limit (the default when none was given).
+function askBudgets(launch, args) {
+  const lower = (...values) => {
+    const set = values.filter((value) => typeof value === 'number');
+    return set.length ? Math.min(...set) : null;
+  };
+  const asked = typeof args.timeout_seconds === 'number' ? Math.round(args.timeout_seconds * 1000) : null;
+  return {
+    max_turns: lower(launch.max_turns, args.max_turns),
+    max_inference_requests: lower(launch.max_inference_requests, args.max_turns),
+    max_output_tokens: lower(launch.max_output_tokens, args.max_output_tokens),
+    timeout_ms: lower(launch.timeout_ms, asked),
+  };
+}
+
 // Frames go nowhere in MCP mode (the result is the tool result); only the
 // diagnostics reach stderr.
 function silentOutput(stderr) {
@@ -146,12 +162,7 @@ async function runMcpServe({ settings, stdin, stdout, stderr, appVersion = '', r
         ...settings,
         sessionId: typeof args.session_id === 'string' ? args.session_id : null,
         continue: args.continue === true && typeof args.session_id !== 'string',
-        budgets: {
-          max_turns: args.max_turns ?? null,
-          max_inference_requests: args.max_turns ?? null,
-          max_output_tokens: args.max_output_tokens ?? null,
-          timeout_ms: typeof args.timeout_seconds === 'number' ? Math.round(args.timeout_seconds * 1000) : settings.budgets.timeout_ms,
-        },
+        budgets: askBudgets(settings.budgets, args),
       };
       const { payload } = await runTurn({ host, settings: turnSettings, prompt: args.prompt, output: silentOutput(stderr), signals, appVersion, logger: log });
       return payload;
@@ -289,4 +300,4 @@ async function runMcpServe({ settings, stdin, stdout, stderr, appVersion = '', r
   return exitCode;
 }
 
-module.exports = { PROTOCOL_VERSIONS, TOOLS, runMcpServe };
+module.exports = { PROTOCOL_VERSIONS, TOOLS, askBudgets, runMcpServe };

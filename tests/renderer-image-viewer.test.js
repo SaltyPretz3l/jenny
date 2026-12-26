@@ -364,7 +364,7 @@ test('More menu focus and arrows skip entries disabled by a pending file action'
   assert.notEqual(h.doc.activeElement, control(h, 'open-with'));
 });
 
-test('source items load file URLs, never offer editing, and gate file actions on a ref', async (t) => {
+test('source items load file URLs, offer editing only for an attached PNG, and gate file actions on a ref', async (t) => {
   const h = harness({ getCapabilities: async () => ({ openWith: true, imageEditing: true, imageEditSizes: ['1000x500'] }) });
   t.after(() => h.viewer.dispose());
   await h.viewer.open({ items: [{ kind: 'source', sessionId: 's', src: 'file:///C:/images/a.png', title: 'Pasted' }, { kind: 'source', sessionId: 's', src: source, ref: 'r1' }] });
@@ -382,6 +382,21 @@ test('source items load file URLs, never offer editing, and gate file actions on
   key(h, { key: 's', ctrlKey: true }); await tick();
   assert.deepEqual(h.calls.filter((call) => call[0] === 'action'), [['action', 'save-as', { kind: 'source', sessionId: 's', src: source, ref: 'r1' }]]);
   assert.equal(h.calls.filter((call) => call[0] === 'read').length, 0);
+});
+
+test('an attached PNG of any size can be edited, by its attachment id; an attached JPEG cannot', async (t) => {
+  const edits = [];
+  const h = harness({ getCapabilities: async () => ({ imageEditing: true, imageEditSizes: ['1x1'] }), onEdit: async (record) => { edits.push(record); return false; } });
+  t.after(() => h.viewer.dispose());
+  const attached = (name) => ({ kind: 'source', sessionId: 's', src: `file:///C:/images/${name}`, ref: { kind: 'attachment', id: 'image_1' } });
+  await h.viewer.open({ items: [attached('a.png'), attached('b.jpg')] });
+  h.load(); await tick();
+  assert.equal(h.doc.querySelector('.image-viewer-edit-entry').hidden, false);
+  h.click('edit'); h.click('send-edit'); await tick();
+  h.click('edit-cancel');
+  assert.deepEqual(edits.map((record) => [record.sessionId, record.artifactId]), [['s', 'image_1']]);
+  h.click('next'); await tick(); h.load(); await tick();
+  assert.equal(h.doc.querySelector('.image-viewer-edit-entry').hidden, true);
 });
 
 test('unsupported source URLs are unavailable; artifacts offer a Show in folder fallback', async (t) => {

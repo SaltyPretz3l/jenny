@@ -2,7 +2,7 @@
  *
  * The Workspace's workbench (renderer-ide-workbench.js) draws a layout tree of resizable, collapsible
  * columns. The Board is a second instance of it, handed its own root element, its own layout (the `board`
- * profile: boards | canvas | chat + changes), a three-view registry and the canvas where the Workspace has
+ * profile: boards | canvas | chat + changes + project), its view registry and the canvas where the Workspace has
  * its editor. This binding is the Board's counterpart of renderer-ide-workbench-wiring.js, without
  * terminals, Zen mode or editor groups. The `chat` and `changes` views get host elements marked
  * `data-board-chat-host` and `data-board-changes-host`: board-chat-dock.js moves the chat dock into the first
@@ -50,7 +50,11 @@
         icon: ICONS.boards,
         actions: boardsActions,
         stripActions: boardsActions,
-        onAction: (name) => { if (name === 'new-board' && boardsChrome && boardsChrome.canCreate === true && typeof boardsChrome.onCreate === 'function') boardsChrome.onCreate(); },
+        onAction: (name) => {
+          if (name !== 'new-board' || !boardsChrome || boardsChrome.canCreate !== true || typeof boardsChrome.onCreate !== 'function') return;
+          if (!workbench.isViewVisible('boards')) workbench.revealView('boards'); // pressed on a strip: the new board is named in the list
+          boardsChrome.onCreate();
+        },
       },
       chat: {
         label: () => (chatTab && chatTab.label(chatShown())) || jt('board.view.chat', 'Chat'),
@@ -105,13 +109,16 @@
       hide: (opts) => baseMenu.hide && baseMenu.hide(opts),
     } : undefined;
 
+    // Project follows the personal chat docked here; a team board's column holds the team's conversation instead.
+    const isTeam = () => typeof deps.isTeam === 'function' && deps.isTeam() === true;
+    const isViewAvailable = (id) => Boolean(views[id]) && (id !== 'project' || !isTeam());
     const workbench = workbenchUtils.createIdeWorkbench({
       getRoot: () => rootEl,
       idPrefix: 'board-',
       getLayout: () => layout,
       commitLayout: commit,
       views,
-      isViewAvailable: () => true,
+      isViewAvailable,
       getEditorElement: () => centreEl,
       getGroupElement: () => null,
       focusEditor: focusCanvas,
@@ -125,7 +132,7 @@
       jt,
     });
 
-    // The three views' persistent hosts: the list fills the first, the other two wait empty for the chat dock.
+    // The views' persistent hosts: the list fills the first, the chat's and Changes' wait empty for the chat dock.
     workbench.hostFor('boards').appendChild(listEl);
     const chatHost = doc.createElement('div');
     chatHost.className = 'board-chat-host';
@@ -136,12 +143,14 @@
     changesHost.setAttribute('data-board-changes-host', '');
     workbench.hostFor('changes').appendChild(changesHost);
 
-    // Row 190 Wave 4, row 195: the side panel's Artifacts, Project and Runs join the chat's stack when one opens here (renderer-chat-right-stack.js).
+    // Row 190 Wave 4, row 195: the side panel's views (renderer-chat-right-stack.js). Project is always here; Artifacts joins
+    // when one opens here, and Runs also when the docked chat starts something.
     const rightStackUtils = deps.rightStackUtils || globalThis.rendererChatRightStack || null;
     const layoutOps = deps.layoutOps || globalThis.jennyWorkbenchLayoutOps || null;
     const roomStack = rightStackUtils && rightStackUtils.createRoomStack && layoutOps ? rightStackUtils.createRoomStack({
       workbench, getLayout: () => layout, commit, model: layoutModel, ops: layoutOps, jt, doc,
       modeViews: { artifact: 'artifacts', tasks: 'project', notes: 'project', background_tasks: 'runs', subagents: 'helpers' }, near: ['helpers', 'runs', 'project', 'artifacts', 'changes', 'chat'],
+      fixedViews: ['project'], autoRuns: () => !isTeam(), isViewAvailable,
     }) : null;
     if (roomStack) Object.assign(views, roomStack.views());
     const leaveRoom = roomStack ? rightStackUtils.registerRoom('board', () => (disposed ? null : roomStack)) : () => {};
@@ -164,8 +173,8 @@
         const sig = boardsChrome ? [Boolean(boardsChrome.canCreate), boardsChrome.createLabel || '', boardsChrome.createTitle || '', Boolean(boardsChrome.canImport), boardsChrome.importLabel || '', boardsChrome.importTitle || ''].join('\u0001') : '';
         if (!disposed && sig !== boardsChromeSig) { boardsChromeSig = sig; workbench.render(); }
       },
-      // Ctrl+B and Ctrl+Alt+B: flips the `boards` or `chat` column (treats a solver-folded strip as closed); false once disposed.
-      toggle: (id) => !disposed && (workbench.toggleViewStack(id), true),
+      // Ctrl+B and Ctrl+Alt+B: flips the `boards` or `chat` column on the tab it shows (treats a solver-folded strip as closed); false once disposed.
+      toggle: (id) => !disposed && (workbench.toggleViewStack(workbench.getActiveView(id) || id), true),
       // Shows the Changes view and puts focus on its heading (board-proposals-view.js keeps that heading in the host).
       revealChanges: () => {
         if (disposed) return false;
@@ -174,12 +183,13 @@
         if (heading && typeof heading.focus === 'function') heading.focus({ preventScroll: true });
         return true;
       },
-      render: () => { if (!disposed) workbench.render(); },
+      render: () => { if (disposed) return; roomStack?.sync?.(); workbench.render(); },
       dispose() {
         if (disposed) return;
         disposed = true;
         rootEl.removeEventListener('contextmenu', onContextCapture, true);
         leaveRoom();
+        roomStack?.dispose?.();
         workbench.dispose();
       },
     };

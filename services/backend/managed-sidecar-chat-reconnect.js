@@ -180,6 +180,23 @@ function hasOtherActiveStream(service, ownStreamId) {
   return false;
 }
 
+// Why the sidecar is restarted as this turn ends, '' for no restart. A timed-out turn has its process replaced, but
+// not under another chat's reply: the last reply to end does it then. Any other reason means the process is gone.
+function restartReasonAtTurnEnd(service, reason, streamId) {
+  const process = service.sidecarManager?.process || null;
+  if (reason && reason !== 'chat.timeout') return reason;
+  if (!reason && !(process && service._restartWhenIdleProcess === process)) return '';
+  if (!hasOtherActiveStream(service, streamId)) {
+    service._restartWhenIdleProcess = null;
+    return 'chat.timeout';
+  }
+  if (reason) {
+    service._restartWhenIdleProcess = process;
+    service._emitServiceLog('INFO', 'chat.sidecar_restart_postponed', { streamId, reason });
+  }
+  return '';
+}
+
 function needsManagedSidecarChatReconnect(service, ownStreamId) {
   if (!service?.sidecarManager) {
     return false;
@@ -195,8 +212,8 @@ function needsManagedSidecarChatReconnect(service, ownStreamId) {
   }
   // Replacing the process ends every response on it, so a stalled initialize
   // is acted on only when no other conversation is still streaming from it.
-  if (service._managedInitializeStalledProcess != null
-    && service._managedInitializeStalledProcess === service.sidecarManager.process
+  // So is one a timed-out reply left behind, when no reply ended to restart it (restartReasonAtTurnEnd).
+  if ([service._managedInitializeStalledProcess, service._restartWhenIdleProcess].includes(service.sidecarManager.process)
     && !hasOtherActiveStream(service, ownStreamId)) {
     return true;
   }
@@ -514,6 +531,7 @@ function scheduleManagedSidecarReconnectAfterFailure(
 }
 
 module.exports = {
+  restartReasonAtTurnEnd,
   waitForManagedInitialization,
   clearManagedInitializeStall,
   markManagedInitializeStalled,

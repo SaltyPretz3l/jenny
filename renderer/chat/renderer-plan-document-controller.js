@@ -21,6 +21,7 @@
     const button = actionButton || win?.inventoryActionButton;
     const field = textField || win?.inventoryTextField;
     let disposed = false;
+    const timelines = new Set();
     const cleanups = new Map();
     const planStates = new Map();
     const focusedProposalRefs = new Map();
@@ -41,6 +42,8 @@
       || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
     const planDocument = globalThis.rendererPlanDocument
       || (typeof require === 'function' ? require('../features/renderer-plan-document') : null);
+    const citeUtils = globalThis.rendererChatCodebaseCiteUtils
+      || (typeof require === 'function' ? require('./renderer-chat-codebase-cite-utils') : null);
 
     function planChanged(state) {
       return state.working.title !== state.original.title
@@ -103,7 +106,8 @@
     }
 
     function renderStepControls(container) {
-      container.innerHTML = button({ label: '', trustedHtml: '&#10239;', ariaLabel: jt('chat.planDocument.reorderStep', 'Reorder step'), title: jt('chat.planDocument.dragToReorderStep', 'Drag to reorder step'), plain: true,
+      container.innerHTML = button({ label: '', trustedHtml: '<svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor" aria-hidden="true">'
+        + [4, 8, 12].map((y) => `<circle cx="6" cy="${y}" r="1.2"></circle><circle cx="10" cy="${y}" r="1.2"></circle>`).join('') + '</svg>', ariaLabel: jt('chat.planDocument.reorderStep', 'Reorder step'), title: jt('chat.planDocument.dragToReorderStep', 'Drag to reorder step'), plain: true,
         className: 'plan-document__step-control plan-document__drag-handle',
         dataset: { 'plan-drag-handle': '' } })
         + button({ label: '', trustedHtml: '&times;', ariaLabel: jt('chat.planDocument.removeStep', 'Remove step'), title: jt('chat.planDocument.removeThisStep', 'Remove this step'), plain: true,
@@ -125,7 +129,7 @@
     function renderSteps(host, state, editIndex = -1) {
       const list = host.querySelector('.plan-document__steps');
       if (!list) return;
-      list.innerHTML = '';
+      list.replaceChildren();
       state.working.steps.forEach((step, index) => {
         const item = doc.createElement('li');
         item.draggable = true;
@@ -373,21 +377,23 @@
         planStates.delete(host);
       });
       if (!focusedProposalRefs.has(ref)) {
-        actions.querySelector('[data-plan-decision="approved"]')?.focus({ preventScroll: true });
+        // A plan in the pane the person is not in never takes the caret from the one they are in.
+        if (host.closest('.chat-pane')?.dataset.paneFocused !== 'false') actions.querySelector('[data-plan-decision="approved"]')?.focus({ preventScroll: true });
         if (ref) remember(focusedProposalRefs, ref, true);
       }
     }
 
-    // Only the latest plan offers "Build it": on its accepted receipt, or as the primary action of a card cut off by a stop.
-    function syncBuildAcceptedSlots() {
-      const documents = timeline ? [...timeline.querySelectorAll('[data-plan-document]')] : [];
+    // Only a chat's latest plan offers "Build it": on its accepted receipt, or as the primary action of a card cut off by a stop.
+    const syncBuildAcceptedSlots = () => timelines.forEach(syncTimelineBuildSlots);
+    function syncTimelineBuildSlots(timeline) {
+      const documents = [...timeline.querySelectorAll('[data-plan-document]')];
       const latest = documents[documents.length - 1] || null;
       documents.forEach((host) => {
         const slot = host.querySelector('[data-plan-build-accepted]');
         if (!slot || typeof button !== 'function') return;
         const stopped = host.dataset.planState === 'abandoned';
         const live = host === latest && (host.dataset.planState === 'accepted' || stopped);
-        if (!live) { slot.innerHTML = ''; return; }
+        if (!live) { slot.replaceChildren(); return; }
         if (slot.querySelector('[data-action="plan-build-accepted"]')) return;
         slot.innerHTML = button({ id: 'plan-build-accepted', label: jt('artifacts.plan.buildAccepted', 'Build it'),
           variant: stopped ? 'primary' : 'ghost', size: 'sm', className: 'plan-document-receipt__build',
@@ -426,18 +432,32 @@
             touched ||= Boolean(record.addedNodes.length && record.target.closest?.('[data-plan-document]'));
           });
           cleanups.forEach((cleanup, host) => {
-            if (host.dataset.planState !== 'pending') { cleanup(); cleanups.delete(host); }
+            const pending = host.dataset.planState === 'pending';
+            const actions = pending && host.querySelector('[data-plan-actions]');
+            if (pending && (!actions || actions.firstChild)) return;
+            cleanup();
+            cleanups.delete(host);
+            // A re-render of the row (a reload repaints it) empties the mounted buttons but keeps the card: mount again.
+            if (pending) mount(host);
           });
           if (touched && !disposed) syncBuildAcceptedSlots();
         })
       : null;
-    observer?.observe(timeline, { childList: true, subtree: true });
-    scan(timeline);
-    syncBuildAcceptedSlots();
+    const openTimeline = (node) => {
+      timelines.add(node);
+      observer?.observe(node, { childList: true, subtree: true });
+      scan(node);
+      syncTimelineBuildSlots(node);
+    };
+    if (timeline) openTimeline(timeline);
+    // The second pane has a timeline of its own while it is open (JB-506).
+    const stopPaneWatch = observer ? citeUtils?.watchSideTimelines?.({ doc, win, onOpen: openTimeline,
+      onClose: (node) => { timelines.delete(node); unmountTree(node); } }) : null;
 
     return {
       dispose() {
         disposed = true;
+        stopPaneWatch?.();
         observer?.disconnect();
         for (const cleanup of cleanups.values()) cleanup();
         cleanups.clear();

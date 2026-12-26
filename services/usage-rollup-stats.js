@@ -325,4 +325,5 @@ module.exports = {
   RANGE_KEYS,
   computeUsageStats,
   defaultIsLocalProvider,
+  localDateKey,
 };

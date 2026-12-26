@@ -7,6 +7,20 @@ const path = require('node:path');
 const { componentProblem, validateRelativePath, protectionPolicy, isProtected, isSyncExcluded,
   discoverProtectionPolicy, foldName } = require('../services/execution/sandbox-protected-paths');
 
+// The PC's own Git settings do not leak in: discovery reads the user's global config.
+const fakeHome = require('node:fs').mkdtempSync(path.join(os.tmpdir(), 'jenny-protected-home-'));
+for (const name of ['HOME', 'USERPROFILE', 'XDG_CONFIG_HOME']) process.env[name] = fakeHome;
+test.after(() => fs.rm(fakeHome, { recursive: true, force: true }));
+
+// A folder holding `.git/config` with this text, inside a temporary folder of its own.
+async function repository(t, config, at = null) {
+  const base = await fs.realpath(await fs.mkdtemp(path.join(at || os.tmpdir(), 'jenny-protected-')));
+  t.after(() => fs.rm(base, { recursive: true, force: true }));
+  await fs.mkdir(path.join(base, '.git'));
+  await fs.writeFile(path.join(base, '.git', 'config'), config);
+  return base;
+}
+
 test('every P0a alias of a protected name is protected or refused before it reaches the folder', () => {
   const policy = protectionPolicy();
   // Exact names, case variants and Unicode case folds that NTFS treats as the same name.
@@ -119,4 +133,62 @@ test('a linked worktree reads the shared config, its own config.worktree and inc
   assert.deepEqual(policy.includes, ['cfg/a.inc', 'cfg/b.inc']);
   assert.equal(isProtected('.githooks/pre-commit', policy), true);
   assert.deepEqual(policy.gitDirs, []);
+});
+
+test('JB-438: a hooksPath is read as git reads it: BOM, quotes, escapes, comments and continued lines', async (t) => {
+  const values = ['tools/hooks', '"tools/hooks"', './tools/hooks ; mine', 'tools/hooks;mine', 'tools/"hooks"#x',
+    'tools/\\\nhooks', '"tools/\\\nhooks"', 'tools/h\\ooks'];
+  if (process.platform === 'win32') values.push('TOOLS\\\\hooks');
+  const configs = [...values.map((value) => `\ufeff[core]\n\thooksPath = ${value}\n`),
+    '[core] hooksPath = tools/hooks\n', '\ufeff[core]\r\n\thooksPath = tools/\\\r\nhooks\r\n',
+    // A comment does not continue: the line after it is still read.
+    '[core]\n\t# old \\\n\thooksPath = tools/hooks\n'];
+  for (const config of configs) {
+    const policy = await discoverProtectionPolicy(await repository(t, config));
+    assert.equal(isProtected('tools/hooks/pre-commit', policy), true, JSON.stringify(config));
+    assert.equal(isProtected('tools/readme.md', policy), false, JSON.stringify(config));
+  }
+});
+
+test('JB-438: a repository above the opened folder counts, with hooks resolved from the top of its checkout', async (t) => {
+  const top = await repository(t, '[include]\n\tpath = ../app/team.gitconfig\n');
+  const project = path.join(top, 'app');
+  await fs.mkdir(project);
+  await fs.writeFile(path.join(project, 'team.gitconfig'), '[core]\n\thooksPath = app/ci\n');
+  const policy = await discoverProtectionPolicy(project);
+  assert.deepEqual([policy.includes, policy.hooks, policy.gitDirs], [['team.gitconfig'], ['ci'], []]);
+  assert.equal(isProtected('ci/pre-push', policy), true);
+  assert.equal(isProtected('src/ci.py', policy), false);
+  // A hooks folder outside the opened folder still names nothing in it.
+  await fs.writeFile(path.join(top, '.git', 'config'), '[core]\n\thooksPath = shared/hooks\n');
+  assert.deepEqual(await discoverProtectionPolicy(project), protectionPolicy());
+});
+
+test('JB-438: ~ and ~/x in core.hooksPath mean the home folder', async (t) => {
+  const root = await repository(t, '', fakeHome);
+  const inHome = path.relative(await fs.realpath(fakeHome), root).split(path.sep).join('/');
+  await fs.writeFile(path.join(root, '.git', 'config'), `[core]\n\thooksPath = ~/${inHome}/tools/hooks\n`);
+  const policy = await discoverProtectionPolicy(root);
+  assert.deepEqual(policy.hooks, ['tools/hooks']);
+  // `~` alone is the home folder itself, which holds the project rather than sitting in it.
+  await fs.writeFile(path.join(root, '.git', 'config'), '[core]\n\thooksPath = ~\n');
+  assert.deepEqual((await discoverProtectionPolicy(root)).hooks, []);
+  await fs.writeFile(path.join(fakeHome, '.gitconfig'), '[core]\n\thooksPath = ~/hooks\n');
+  t.after(() => fs.rm(path.join(fakeHome, '.gitconfig'), { force: true }));
+  await fs.mkdir(path.join(fakeHome, '.git'), { recursive: true });
+  t.after(() => fs.rm(path.join(fakeHome, '.git'), { recursive: true, force: true }));
+  assert.deepEqual((await discoverProtectionPolicy(fakeHome)).hooks, ['hooks']);
+});
+
+test('JB-438: the common git folder of an in-root gitfile is protected and never synced', async (t) => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'jenny-protected-')));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const gitDir = path.join(root, '.bare', 'worktrees', 'main');
+  await fs.mkdir(gitDir, { recursive: true });
+  await fs.writeFile(path.join(root, '.git'), 'gitdir: .bare/worktrees/main\n');
+  await fs.writeFile(path.join(gitDir, 'commondir'), '../..\n');
+  const policy = await discoverProtectionPolicy(root);
+  assert.deepEqual(policy.gitDirs, ['.bare', '.bare/worktrees/main']);
+  assert.equal(isProtected('.bare/config', policy), true);
+  assert.equal(isSyncExcluded('.bare/config', policy), true);
 });

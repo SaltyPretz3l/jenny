@@ -113,7 +113,7 @@
     read_only: jt('chat.proposal.runReadOnly', "Run isn't available in a read-only chat."),
     unsupported_capability: jt('chat.proposal.runUnsupported', "Run isn't available yet."),
     lockdown: jt('chat.proposal.runLockdown', "Run isn't available while this chat is in offline lockdown."),
-    sandbox_not_ready: jt('chat.proposal.runSandboxNotReady', "Run isn't available until the command sandbox is ready (Settings)."),
+    sandbox_not_ready: jt('chat.proposal.runNeedsSandbox', "Run needs the command sandbox, which is off or not ready (Settings \u203A Tools)."),
     sandbox_mode_changed: jt('chat.proposal.runSandboxModeChanged', "Run isn't available because the command sandbox mode changed since this was proposed (Settings)."),
     long_running: jt('chat.proposal.runLongRunning', "Run isn't available because this command keeps running (a server or watcher), so Run would wait until it times out. Copy it into your own terminal."),
   });

@@ -160,7 +160,7 @@ test('runtime root eviction logs only a count and the hydration state carries th
   const handlers = new Map();
   registerWorkspaceIpcHandlers({
     handle(channel, handler) { handlers.set(channel, handler); },
-  }, touched, { getRootContext: () => ({
+  }, touched, { authorization: { authorize: () => true }, getRootContext: () => ({
     rootPath: 'G:/eleventh', rootId: rootId(11), generation: 1, phase: 'ready',
   }) });
 

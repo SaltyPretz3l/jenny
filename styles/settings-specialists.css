@@ -1,0 +1,220 @@
+/* Settings > Extensions > Specialists and its notes on the Memory page (row 257 Wave 5). */
+
+#specialistsHost {
+  margin-block-start: var(--space-7);
+}
+
+.sp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-5);
+  margin-block-start: var(--space-7);
+}
+
+.sp-group {
+  margin-block-start: var(--space-8);
+}
+
+.sp-group + .sp-group {
+  padding-block-start: var(--space-8);
+  border-block-start: 1px solid var(--line);
+}
+
+.sp-group-heading {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--font-size-footnote);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.sp-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4) var(--space-6);
+  padding-block: var(--space-5);
+}
+
+.sp-row-text {
+  display: flex;
+  flex: 1 1 240px;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.sp-row-name {
+  color: var(--text-primary);
+  font-size: var(--font-size-body);
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.sp-row-description {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: var(--font-size-footnote);
+  line-height: 1.5;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+/* Approval covers the whole description, so an open review shows all of it. */
+.sp-row[data-open] .sp-row-description {
+  display: block;
+}
+
+.sp-row-status {
+  color: var(--text-muted);
+  font-size: var(--font-size-footnote);
+  line-height: 1.5;
+}
+
+.sp-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.sp-detail {
+  padding-block-end: var(--space-8);
+}
+
+.sp-note,
+.sp-fixed,
+.sp-list,
+.sp-entry-description,
+.sp-error {
+  margin: var(--space-3) 0 0;
+  color: var(--text-secondary);
+  font-size: var(--font-size-footnote);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.sp-fixed {
+  color: var(--text-primary);
+  font-size: var(--font-size-body);
+}
+
+.sp-list {
+  padding-inline-start: var(--space-10);
+}
+
+.sp-error {
+  color: var(--text-danger-emphasis);
+}
+
+.sp-field-label {
+  display: block;
+  margin-block-end: var(--space-2);
+  color: var(--text-secondary);
+  font-size: var(--font-size-body);
+  font-weight: 500;
+}
+
+.sp-label {
+  margin: var(--space-6) 0 var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--font-size-footnote);
+}
+
+.sp-code {
+  max-block-size: 320px;
+  margin: 0;
+  overflow: auto;
+  padding: var(--space-5);
+  border: 1px solid var(--settings-shell-muted-border);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-code);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Row 257 Wave 6: the hooks of a specialist, one block each with the same spacing as the other review parts. */
+.sp-hook + .sp-hook {
+  margin-block-start: var(--space-7);
+}
+
+.sp-hook .sp-code {
+  margin-block-start: var(--space-3);
+}
+
+/* The first line of a block says when the hook runs. */
+.sp-hook > .sp-note:first-child {
+  color: var(--text-primary);
+}
+
+.sp-line--del {
+  color: var(--text-danger-emphasis);
+}
+
+.sp-line--add {
+  color: var(--widget-tool-success-color);
+}
+
+.sp-heading {
+  margin: var(--space-5) 0 0;
+  color: var(--text-primary);
+  font-size: var(--font-size-heading);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.sp-field {
+  margin-block-start: var(--space-7);
+}
+
+.sp-checks {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+  max-block-size: 260px;
+  margin-block-start: var(--space-4);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.sp-entry {
+  padding-block: var(--space-7);
+}
+
+.sp-entry + .sp-entry {
+  border-block-start: 1px solid var(--settings-row-hairline);
+}
+
+.sp-disclosure {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-block-start: var(--space-4);
+  color: var(--text-secondary);
+  font-size: var(--font-size-footnote);
+}
+
+.sp-disclosure::before {
+  inline-size: 12px;
+  block-size: 12px;
+  background-color: currentColor;
+  content: "";
+  -webkit-mask: var(--inv-disclosure-icon) center / 12px no-repeat;
+  mask: var(--inv-disclosure-icon) center / 12px no-repeat;
+}
+
+[dir="rtl"] .sp-disclosure::before {
+  transform: scaleX(-1);
+}
+
+.sp-disclosure[aria-expanded="true"]::before {
+  transform: rotate(90deg);
+}

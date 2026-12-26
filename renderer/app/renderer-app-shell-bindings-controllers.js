@@ -20,10 +20,13 @@
 
   // Row 94: the primary chat changed other chats (list, rail, header, composer). Row 229: a turn started outside this
   // window (a paired phone) stored its prompt row, so each chat shown (the open one, a second split pane's) re-reads it.
-  function createSessionsChangedRefresh({ state, windowRef, refreshSummaries, renderSessions, reloadMessages, getPaneComposition = () => null, renderHeader, renderComposerState }) {
+  function createSessionsChangedRefresh({ state, windowRef, refreshSummaries, renderSessions, reloadMessages, openSession, getPaneComposition = () => null, renderHeader, renderComposerState }) {
     return async function refreshSessionsChanged(sessionIds, flags) {
-      await refreshSummaries?.(state.currentSessionId, { preserveCurrentSession: true });
+      const before = state.currentSessionId;
+      await refreshSummaries?.(before, { preserveCurrentSession: true });
       renderSessions?.();
+      // Row 277: the chat on screen was deleted from a phone, so the list has moved on to another one.
+      if (before && state.currentSessionId && state.currentSessionId !== before) void Promise.resolve(openSession?.(state.currentSessionId)).catch(() => {});
       // Row 94 P2: the Jenny chat may also have created a project or removed one with Undo; the switcher re-reads.
       if (flags?.projectsChanged) {
         try { windowRef.dispatchEvent(new windowRef.CustomEvent('jenny:projects-changed', { detail: { source: 'primary_chat' } })); } catch (_error) { /* best-effort */ }
@@ -36,6 +39,7 @@
       for (const id of (Array.isArray(flags?.messageSessionIds) ? flags.messageSessionIds : []).filter((chat) => shown.has(chat))) {
         void Promise.resolve(reloadMessages?.(id)).then((read) => { if (read && id !== state.currentSessionId) panes?.renderMessagesForSession?.(id); }, () => {});
       }
+      for (const id of (flags?.queueSessionIds || []).filter((chat) => shown.has(chat))) void state.runtimeSendController?.refreshSessionRows?.(id, { fresh: true });
       if (!sessionIds.includes(state.currentSessionId)) return;
       renderHeader?.();
       renderComposerState?.();
@@ -107,6 +111,7 @@
           state, windowRef, renderSessions,
           refreshSummaries: (...args) => callbacks.refreshSessionSummaries?.(...args),
           reloadMessages: (id) => controllers.lifecycleController?.reloadSessionMessages?.(id),
+          openSession: (id) => activateWorkspaceSession?.(id),
           getPaneComposition: () => root.rendererAppPaneComposition?.getPaneComposition?.() || null,
           renderHeader: () => callbacks.renderHeader?.(),
           renderComposerState: () => callbacks.renderComposerState?.(),
@@ -465,6 +470,8 @@
           || (state?.ui?.activeView === 'chat' && root.rendererChatWorkbenchController?.toggle?.('chats') === true)
           || (state?.ui?.activeView === 'board' && root.rendererBoardPage?.toggleBoardsList?.() === true)
           || (state?.ui?.activeView === 'team' && toggleTeamList()),
+        // Row 257 (2E): Ctrl+B first moves the focused foreground helper to the background (Chat only).
+        promoteHelper: () => state?.ui?.activeView === 'chat' && root.rendererSubagentPromoteShortcut?.handleShortcut?.({ documentRef: ctx.documentRef, state }) === true,
         togglePaneSplit: () => root.rendererAppPaneComposition?.getPaneComposition?.()?.toggleSplit?.() === true,
         toggleChatWidth: () => chatWidthToggle?.toggle('shortcut'),
         // Ctrl+\: the Chat workbench folds and reopens its right stack (row 190).
@@ -506,6 +513,13 @@
       root.rendererDictationLive = dictationController;
       registerCleanup(() => { dictationController.dispose(); if (root.rendererDictationLive === dictationController) root.rendererDictationLive = null; });
     }
+
+    // Enhance prompt (row 247): loads after boot and puts its button beside the mic of each composer.
+    const enhanceDeps = { windowRef, documentRef: ctx.documentRef, state, appendClientLog, getPrimaryComposerInput: () => dom.chatInput || null, multiStreamController };
+    let unmountEnhance = () => { unmountEnhance = null; }; // a teardown before the script arrives cancels the mount
+    void root.scriptLoaderUtils?.ensureScript({ src: 'renderer/features/renderer-prompt-enhance.js', isReady: () => Boolean(root.rendererPromptEnhance), log: appendClientLog })
+      .then((ready) => { if (ready && unmountEnhance) unmountEnhance = root.rendererPromptEnhance.mount(enhanceDeps); });
+    registerCleanup(() => unmountEnhance?.());
 
     // Settings > Your data (row 95): sizes, folder links and the guarded clear flow.
     const dataStorageController = (root.rendererDataStorage || {}).createDataStorageController?.({

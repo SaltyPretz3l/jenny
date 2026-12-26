@@ -22,7 +22,7 @@ function verifyTransitionAuthorized(owner, state, { operationId, toolName, args,
   if (!descriptor) {
     throw new Error('Worktree transition descriptor is unavailable.');
   }
-  const snapshot = owner._permissionStore.getSnapshot(state.authority);
+  const snapshot = owner.policySnapshot(state.authority, state.commitOnly);
   const policy = evaluatePolicy({ descriptor, args, mode: state.mode, snapshot });
   if (policy.decision === 'deny') {
     throw new Error('Worktree transition is denied by tool policy.');
@@ -129,6 +129,8 @@ function prepareSessionWorktreeTransition(owner, state, options = {}, helpers) {
   };
 
   assertPrepared();
+  // Row 257 Wave 4: a helper works where the app put it.
+  if (sessionStore?.getSessionSummary?.(state.sessionId)?.session_type === 'helper') throw new Error('A helper cannot change its worktree.');
   if (!sessionStore || typeof sessionStore.setSessionWorktreePath !== 'function') {
     throw new Error('Session store does not support per-chat worktree persistence.');
   }
@@ -164,7 +166,7 @@ function prepareSessionWorktreeTransition(owner, state, options = {}, helpers) {
         throw new Error('Execution authority revision is invalid.');
       }
       const nextPolicySnapshot = deepFreeze(cloneJson(
-        owner._permissionStore.getSnapshot(nextAuthority),
+        owner.policySnapshot(nextAuthority, state.commitOnly),
         'Tool policy snapshot',
         limits.maxPolicySnapshotBytes
       ));

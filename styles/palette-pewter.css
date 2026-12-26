@@ -129,7 +129,6 @@
 
   --surface-composer-inner: #171a20;
   --surface-composer-signal-background: rgba(14, 17, 23, 0.78);
-  --surface-composer-mode-background: rgba(14, 17, 23, 0.72);
 
   --surface-auth-overlay: rgba(6, 8, 11, 0.78);
 
@@ -257,7 +256,6 @@
   --widget-attachment-color: #dfe5f0;
   --widget-attachment-meta-color: #959eb0;
   --widget-attachment-remove-color: #aab2c2;
-  --widget-attachment-clear-color: #737b8c;
 
   /* Popover badge & stop */
   --widget-stop-bg: rgba(255, 110, 124, 0.16);

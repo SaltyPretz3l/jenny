@@ -1,14 +1,15 @@
 /* Settings > Remote Control markup (row 229). Pure: the service's state snapshot plus what the page itself holds (pending
  * switches, busy keys, sentences, drafts, open folds, the pairing tray's markup) in, one HTML string out. Built from
  * inventory primitives only; phone labels come from a phone and are escaped. Design law: no side bars, one soft tray,
- * a control that does not apply is greyed with its reason, never hidden. The pairing tray is renderer-settings-remote-pairing.js. */
+ * a control that does not apply is greyed with its reason, never hidden. The pairing tray is renderer-settings-remote-pairing.js,
+ * Full control's rows, trays and log are renderer-settings-remote-full.js. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('./renderer-settings-remote-strings'));
+    module.exports = factory(require('./renderer-settings-remote-strings'), require('./renderer-settings-remote-full'));
     return;
   }
-  root.rendererSettingsRemoteView = factory(root.rendererSettingsRemoteStrings);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (words) {
+  root.rendererSettingsRemoteView = factory(root.rendererSettingsRemoteStrings, root.rendererSettingsRemoteFull);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (words, full) {
   'use strict';
 
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
@@ -26,7 +27,7 @@
   // ------------------------------------------------------------------ the model
 
   const EMPTY = Object.freeze({ phase: 'off', enabled: false, force_local: false, error_reason: '', settings: {}, has_webhook_token: false,
-    port: null, origins: [], lan: {}, tailscale: null, devices: [], device_limit: MAX_PHONES, pairing: { open: false }, tray: {} });
+    has_webhook_url: false, webhook_url_display: '', port: null, origins: [], lan: {}, tailscale: null, devices: [], device_limit: MAX_PHONES, pairing: { open: false }, tray: {} });
 
   function normalize(snap) {
     const s = { ...EMPTY, ...(snap && typeof snap === 'object' ? snap : {}) };
@@ -61,6 +62,8 @@
     if (v.held) return words.forceLocal();
     return '';
   }
+  // Also while it cannot answer yet: what a phone is given needs Remote Control running.
+  const startReason = (v) => lockReason(v) || (v.phase === 'starting' ? words.starting() : v.phase === 'error' ? words.notStarted() : '');
   const locked = (v) => v.off !== '' || lockReason(v) !== '';
   const setting = (v, key) => (Object.hasOwn(v.pending, key) ? v.pending[key] : v.s.settings[key]);
 
@@ -73,10 +76,11 @@
 
   // ----------------------------------------------------------------- primitives
 
-  function btn(v, name, label, { variant = 'secondary', disabled = false, deviceId = '', ariaLabel = '', ariaExpanded, copy } = {}) {
+  function btn(v, name, label, { variant = 'secondary', disabled = false, deviceId = '', ariaLabel = '', ariaExpanded, copy, code } = {}) {
     const dataset = { 'remote-action': name };
     if (deviceId) dataset['device-id'] = deviceId;
     if (copy !== undefined) dataset['remote-copy'] = copy;
+    if (code !== undefined) dataset['remote-code'] = code;
     return inv().actionButton({ label, variant, size: 'sm', dataset, disabled: disabled || v.off !== '' || v.busy.has(name + deviceId),
       ...(ariaLabel ? { ariaLabel } : {}), ...(ariaExpanded === undefined ? {} : { ariaExpanded }) });
   }
@@ -95,8 +99,8 @@
   }
 
   // `reason` takes the help's place (the Settings idiom for a greyed row); `help` stays as the description.
-  function row(id, label, help, controlHtml, reason = '') {
-    return inv().settingsField({ id: id + 'Row', variant: 'row', label, help, controlHtml, titleId: id + 'Title', helpId: id + 'Help', ...(reason ? { reason } : {}) });
+  function row(id, label, help, controlHtml, reason = '', className = '') {
+    return inv().settingsField({ id: id + 'Row', variant: 'row', label, help, controlHtml, titleId: id + 'Title', helpId: id + 'Help', className, ...(reason ? { reason } : {}) });
   }
 
   function note(text, extra = '') {
@@ -165,7 +169,9 @@
     const { t, key } = info;
     const said = words.tailscaleDetail(key);
     let html = said ? '<p class="' + (key === 'funnel_on' ? 'remote-set-warn' : 'remote-set-detail__text') + '">' + esc(said) + '</p>' : '';
-    for (const o of v.s.origins.filter((x) => x.kind === 'tailscale' || x.kind === 'custom')) html += codeLine(v, words.phoneOpens(), o.origin);
+    const https = v.s.origins.filter((x) => x.kind === 'tailscale' || x.kind === 'custom');
+    for (const o of https) html += codeLine(v, words.phoneOpens(), o.origin);
+    if (https.length) html += '<p class="remote-set-detail__text">' + esc(words.onlyJenny()) + '</p>';
     if (t && t.installed && t.running && t.command) html += codeLine(v, words.runOnce(), t.command);
     const typed = Object.hasOwn(v.drafts, 'custom') ? v.drafts.custom : v.s.settings.custom_https_origin;
     html += '<div class="remote-set-detail__line">' + textInput(v, 'remoteCustomOrigin', typed, words.customLabel(), { placeholder: words.customPlaceholder() })
@@ -228,6 +234,9 @@
     return v.s.origins.length >= 2 && v.s.origins.some((o) => !seen.has(o.origin));
   }
 
+  // What renderer-settings-remote-full.js draws with.
+  const primitives = { btn, sw, row, note, startReason, whenText };
+
   function phoneRow(v, d) {
     const label = typeof d.label === 'string' ? d.label : '';
     const fact = '<span class="team-set-person__fact">' + esc(factOf(v, d)) + '</span>';
@@ -239,22 +248,21 @@
         + textFieldFn()({ id: 'remoteRenameInput', value: draft, ariaLabel: words.renameField(label), maxLength: LABEL_MAX, disabled: v.off !== '' })
         + fact + '</div><div class="team-set-person__acts">'
         + btn(v, 'device-rename-save', words.save(), { variant: 'primary', deviceId: d.device_id })
-        + btn(v, 'device-rename-cancel', words.cancel(), { deviceId: d.device_id }) + '</div>' + hintHtml + '</li>';
+        + btn(v, 'device-rename-cancel', words.cancel(), { deviceId: d.device_id }) + '</div>' + hintHtml + full.phoneBlock(v, d, primitives) + '</li>';
     }
     const another = lacksAnAddress(v, d)
       ? btn(v, 'pair-another', words.addAnother(), { variant: 'ghost', deviceId: d.device_id, ariaLabel: words.addAnotherNamed(label), disabled: lockReason(v) !== '' || v.trayHtml !== '' }) : '';
     const rename = btn(v, 'device-rename', words.rename(), { variant: 'ghost', deviceId: d.device_id, ariaLabel: words.renameNamed(label) });
-    return '<li class="team-set-person" data-device-id="' + esc(d.device_id) + '"><div class="team-set-person__who"><span class="team-set-person__name">' + esc(label)
+    return '<li class="team-set-person" data-device-id="' + esc(d.device_id) + '"><div class="team-set-person__who"><span class="team-set-person__name" id="' + esc(full.SWITCH + d.device_id) + 'Phone">' + esc(label)
       + '</span>' + fact + '</div><div class="team-set-person__acts">' + another + rename
-      + btn(v, 'device-remove', words.remove(), { deviceId: d.device_id, ariaLabel: words.removeNamed(label) }) + '</div>' + hintHtml + '</li>';
+      + btn(v, 'device-remove', words.remove(), { deviceId: d.device_id, ariaLabel: words.removeNamed(label) }) + '</div>' + hintHtml
+      + full.phoneBlock(v, d, primitives) + '</li>';
   }
 
   // Add a phone's reason, in the order the page gives: off, held, no address, five phones.
   function addReason(v) {
-    const why = lockReason(v);
+    const why = startReason(v);
     if (why) return why;
-    if (v.phase === 'starting') return words.starting();
-    if (v.phase === 'error') return words.notStarted();
     if (!v.s.origins.length) return words.addNoOrigin();
     return v.s.devices.length >= v.s.device_limit ? words.addFull() : '';
   }
@@ -274,20 +282,23 @@
       : btn(v, 'pair-toggle', words.addLabel(), { variant: 'primary', disabled: why !== '' }), open ? '' : why);
     const list = devices.length ? '<ul class="team-set-list" data-remote-devices>' + devices.map((d) => phoneRow(v, d)).join('') + '</ul>'
       : '<p class="settings-group-copy">' + esc(words.noPhones()) + '</p>';
-    return group('phones', words.phonesHeading(), add + v.trayHtml + note(v.notes.add) + list + note(v.notes.phones) + (devices.length ? forgetBlock(v) : ''),
+    return group('phones', words.phonesHeading(), add + v.trayHtml + note(v.notes.add) + list + note(v.notes.phones) + (devices.length ? forgetBlock(v) : '') + full.logFold(v, primitives),
       words.phonesCount(devices.length, v.s.device_limit));
   }
 
   // -------------------------------------------------------------------- away
 
   function hookFold(v, why) {
-    const url = Object.hasOwn(v.drafts, 'hookUrl') ? v.drafts.hookUrl : v.s.settings.webhook_url;
+    // The saved address is never sent to this page (JB-238): only where it points, shown as the placeholder.
+    const url = Object.hasOwn(v.drafts, 'hookUrl') ? v.drafts.hookUrl : '';
+    const urlHint = v.s.has_webhook_url ? words.hookAddressSaved(v.s.webhook_url_display || '') : words.hookAddressPlaceholder();
     const lock = why !== '';
     const on = row('remoteWebhookOn', words.hookOn(), '', sw(v, 'remoteWebhookOn', setting(v, 'webhook_enabled'), lock, 'remoteWebhookOnTitle', 'remoteWebhookOnHelp'), why);
     const fields = '<div class="remote-set-detail"><div class="remote-set-detail__line">'
-      + textInput(v, 'remoteWebhookUrl', url, words.hookAddress(), { placeholder: words.hookAddressPlaceholder(), maxLength: 512, disabled: lock })
+      + textInput(v, 'remoteWebhookUrl', url, words.hookAddress(), { placeholder: urlHint, maxLength: 512, disabled: lock })
       + textInput(v, 'remoteWebhookToken', '', words.hookToken(), { placeholder: v.s.has_webhook_token ? words.hookTokenSaved() : words.hookTokenOptional(), maxLength: 256, type: 'password', disabled: lock })
       + btn(v, 'hook-save', words.save(), { disabled: lock })
+      + (v.s.has_webhook_url ? btn(v, 'hook-clear-url', words.hookRemoveAddress(), { disabled: lock }) : '')
       + (v.s.has_webhook_token ? btn(v, 'hook-clear', words.hookRemoveToken(), { disabled: lock }) : '') + '</div>'
       + '<span>' + esc(words.hookNote()) + '</span></div>';
     return '<details class="settings-fold inv-disclosure" data-remote-fold="hook"' + (v.folds.hook ? ' open' : '') + '><summary data-remote-summary="hook">' + esc(words.hookSummary()) + '</summary>'
@@ -296,16 +307,20 @@
 
   function awayGroup(v) {
     const why = lockReason(v);
+    const pick = inv().selectField({ id: 'remoteKeepAwake', ariaLabel: words.awakeLabel(), value: setting(v, 'keep_awake') || 'off', disabled: locked(v) || v.busy.has('remoteKeepAwake'),
+      options: [{ value: 'off', label: words.awakeNever() }, { value: 'plugged_in', label: words.awakePluggedIn() }, { value: 'always', label: words.awakeAlways() }] });
+    const awake = row('remoteAwake', words.awakeLabel(), words.awakeHelp(), pick, why, 'settings-field--fit-select');
     const noTray = v.s.tray.reason === 'unavailable';
     const trayWhy = noTray ? words.trayUnavailable() : why;
     const tray = row('remoteTray', words.trayLabel(), words.trayHelp(), sw(v, 'remoteTray', setting(v, 'keep_in_tray'), noTray || why !== '', 'remoteTrayTitle', 'remoteTrayHelp'), trayWhy);
+    const files = row('remoteFiles', words.filesLabel(), words.filesHelp(), sw(v, 'remoteFiles', setting(v, 'files_enabled'), why !== '', 'remoteFilesTitle', 'remoteFilesHelp'), why);
     const wifiOnly = v.s.origins.length > 0 && v.s.origins.every((o) => o.kind === 'lan');
     const pushOn = Boolean(setting(v, 'push_enabled'));
     const alerts = row('remoteAlerts', words.alertsLabel(), wifiOnly ? words.alertsNeedTailscale() : words.alertsHelp(),
       sw(v, 'remoteAlerts', pushOn, why !== '', 'remoteAlertsTitle', 'remoteAlertsHelp'), why);
     const under = pushOn && !v.off ? '<div class="remote-set-detail"><div class="remote-set-detail__line"><span>' + esc(words.alertsEach()) + '</span>'
       + btn(v, 'alert-test', words.testAlert(), { disabled: why !== '' || !v.running }) + '</div></div>' : '';
-    return group('away', words.awayHeading(), tray + note(v.notes.tray) + alerts + under + note(v.notes.alerts) + hookFold(v, why));
+    return group('away', words.awayHeading(), awake + note(v.notes.awake) + tray + note(v.notes.tray) + files + note(v.notes.files) + alerts + under + note(v.notes.alerts) + hookFold(v, why));
   }
 
   // ---------------------------------------------------------------- advanced
@@ -328,7 +343,7 @@
   }
 
   // Where focus was, as a selector that outlives a redraw.
-  const FOCUS_ATTRS = ['data-remote-action', 'data-device-id', 'data-inv-toggle', 'data-value', 'data-remote-summary'];
+  const FOCUS_ATTRS = ['data-remote-action', 'data-device-id', 'data-inv-toggle', 'data-value', 'data-remote-summary', 'data-remote-code'];
   function focusSelector(el) {
     const own = FOCUS_ATTRS.filter((name) => el.hasAttribute(name)).map((name) => '[' + name + '="' + String(el.getAttribute(name)).replace(/["\\]/g, '\\$&') + '"]').join('');
     return own ? el.localName + own : '';

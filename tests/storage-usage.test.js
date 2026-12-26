@@ -335,7 +335,8 @@ test('caches: the Chromium caches go through the injected clearer, compile-cache
     assert.deepEqual(preview.items.map((item) => item.label), [
       'Browser caches', 'Startup compile cache', 'Image engine scratch files',
     ]);
-    assert.equal(preview.kept.length, 1);
+    assert.deepEqual(preview.kept, ['The graphics cache, in use while Jenny runs', 'Files used in the last few minutes']);
+    assert.equal(preview.items[0].bytes, 200, 'the graphics cache is not promised');
     const cleared = await fixture.service.clearCategory({ categoryId: 'caches', previewToken: preview.previewToken });
     assert.equal(cleared.status, 'ok');
     assert.equal(fixture.calls.browser, 1);

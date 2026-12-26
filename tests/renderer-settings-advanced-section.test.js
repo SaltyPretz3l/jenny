@@ -13,12 +13,12 @@ const {
 } = require('../shared/engine-tuning-schema');
 const { createHarness, fire, inventory } = require('./helpers/settings-advanced-section-harness');
 
-test('renders the table once: four groups, one fold, 27 rows and all side labels', () => {
+test('renders the table once: four groups, one fold, 26 rows and all side labels', () => {
   const { sectionDom, documentRef } = createHarness();
   const host = sectionDom.advancedTuningFields;
   assert.deepEqual([...host.querySelectorAll('[data-limits-group]')].map(node => node.dataset.limitsGroup), ['reply', 'timeouts', 'helpers', 'running']);
-  assert.equal(host.querySelectorAll('.settings-field--stack').length, 27);
-  assert.equal(host.querySelectorAll('[data-limits-line]').length, 38);
+  assert.equal(host.querySelectorAll('.settings-field--stack').length, 26);
+  assert.equal(host.querySelectorAll('[data-limits-line]').length, 36);
   assert.equal(host.querySelectorAll('[data-tuning-input]').length, 27);
   assert.equal(host.querySelector('[data-limits-fold]').open, false);
   assert.equal(documentRef.getElementById('advancedTuningProfileSwitch'), null);
@@ -255,8 +255,8 @@ test('a per-field revert is offered only for overrides and reads as Revert', () 
   const { sectionDom } = createHarness({ values: { maxToolsPerTurn: 7 } });
   const revert = sectionDom.advancedTuningFields.querySelector('[data-setting-revert="advancedTuningField-maxToolsPerTurn"]');
   assert.ok(revert, 'override row offers a revert');
-  assert.equal(revert.getAttribute('data-setting-revert-default'), '0');
-  assert.match(revert.getAttribute('aria-label') || '', /^Revert .* to 0$/);
+  assert.equal(revert.getAttribute('data-setting-revert-default'), 'No limit');
+  assert.match(revert.getAttribute('aria-label') || '', /^Revert .* to No limit$/);
   assert.ok(revert.classList.contains('settings-field-reset'), 'same affordance class as the Appearance per-field reset');
   assert.equal(sectionDom.advancedTuningFields.querySelector('[data-setting-revert="advancedTuningField-maxChatLoopIterations"]'), null);
 });
@@ -268,7 +268,7 @@ test('a stacked row places Modified beside the title and Revert before its side 
   const lines = [...row.querySelectorAll('.settings-field-stack-line')];
   assert.equal(lines.length, 2);
   assert.deepEqual([...lines[0].children].map(node => node.className), ['settings-field-revert-slot', 'settings-field-side', 'settings-field-number']);
-  assert.equal(lines[0].querySelector('button[data-setting-revert]').getAttribute('data-setting-revert-default'), '0');
+  assert.equal(lines[0].querySelector('button[data-setting-revert]').getAttribute('data-setting-revert-default'), 'No limit');
   assert.equal(lines[1].querySelector('.settings-field-revert-slot').textContent, '');
   assert.equal(row.querySelector('.settings-field-meta-default'), null);
 });

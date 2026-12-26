@@ -521,6 +521,27 @@ test('archive reader bounds metadata and binds payload paths and sizes to the ma
   });
 });
 
+test('a stored file reached through a link or junction is neither verified nor extracted (JB-452)', async () => {
+  for (const encrypted of [false, true]) {
+    const root = tempRoot();
+    const passphrase = encrypted ? 'a correct horse battery staple' : '';
+    const result = await createArchive({
+      destinationRoot: path.join(root, 'archives'), archiveName: 'Linked.jenny-archive', encrypted, passphrase,
+      entries: [{ logicalPath: 'preferences/preferences.json', category: 'preferences', data: '{}' }],
+    });
+    // The folder holding the payload moves outside the archive and a junction takes its place.
+    const folder = path.join(result.archivePath, encrypted ? 'payload' : path.join('data', 'preferences'));
+    const outside = path.join(root, 'outside');
+    fs.renameSync(folder, outside);
+    linkDirectory(outside, folder);
+    const refused = { code: 'CMP-DATA-0007', reason: 'archive_corrupt' };
+    await assert.rejects(verifyArchive(result.archivePath, { passphrase }), refused);
+    const output = path.join(root, 'output');
+    await assert.rejects(extractArchive(result.archivePath, output, { passphrase }), refused);
+    assert.equal(fs.existsSync(path.join(output, 'preferences', 'preferences.json')), false);
+  }
+});
+
 test('restore rejects archive-controlled KDF work factors', () => {
   assert.throws(() => validateKdfProfile({
     name: 'scrypt-v1',

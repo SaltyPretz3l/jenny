@@ -50,7 +50,7 @@ function makeHarness({ launchGate, chatModelGate } = {}) {
         pid: reused ? 0 : pid,
         baseUrl: `http://127.0.0.1:${options.port}/v1`,
         reused,
-        mmproj: '',
+        mmproj: reused ? 'unknown' : '',
         // A real launch honors the retained key; a fresh one mints its own.
         apiKey: reused ? '' : (options.retainedApiKey || `key-${pid}`),
         async stop() {

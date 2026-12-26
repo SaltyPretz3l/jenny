@@ -175,6 +175,7 @@ const bytes = (n) => new Uint8Array(n);
 test('staged: a file uploads, waits with #team\'s words, then is ready and goes as an attachment id; the ask clears only what it carried', async () => {
   const { s, uploads } = staged();
   s.add([{ name: 'shot.png', type: 'image/png', bytes: bytes(10) }]);
+  await flush(); // a picture's bytes are read back from the Blob its thumbnail shows
   assert.equal(s.count(), 1);
   assert.equal(s.blockReason(), 'Waiting for 1 file to finish uploading');
   assert.deepEqual(uploads.map((u) => [u.file.name, u.file.type, u.file.bytes.byteLength, /^[A-Za-z0-9_-]{1,64}$/.test(u.file.upload_id)]), [['shot.png', 'image/png', 10, true]]);
@@ -185,6 +186,7 @@ test('staged: a file uploads, waits with #team\'s words, then is ready and goes 
   await flush();
   assert.deepEqual([s.blockReason(), s.ids()], ['', ['att_1']]);
   s.add([{ name: 'notes.txt', type: 'text/plain', bytes: bytes(5) }]);
+  await flush();
   s.clearSent(['att_1']);
   assert.equal(s.count(), 1, 'the file added while the ask was out stays');
 });
@@ -199,8 +201,9 @@ test('staged: refused before an upload (type, empty, too large), a failed upload
   for (const id of [...parse(s.trayHtml()).querySelectorAll('[data-team-upload].attachment-chip')].map((el) => el.dataset.teamUpload)) s.remove(id);
   assert.equal(s.count(), 0);
   s.add([{ name: HOSTILE, type: 'image/webp', bytes: bytes(3) }]);
+  await flush();
   const chip = parse(s.trayHtml());
-  assert.equal(chip.querySelector('img'), null);
+  assert.deepEqual([...chip.querySelectorAll('img')].map((el) => [el.className, el.getAttribute('src').startsWith('blob:'), el.getAttribute('onerror')]), [['attachment-chip-preview', true, null]], 'only its own thumbnail: the name is text');
   assert.equal(chip.querySelector('.attachment-chip-name .team-staged__sr').textContent, HOSTILE, 'the whole name is the accessible text (the shown one is cut in the middle)');
   assert.equal(chip.querySelector('.attachment-chip-remove').getAttribute('aria-label'), 'Remove ' + HOSTILE);
   s.remove(uploads[0].file.upload_id);
@@ -209,12 +212,14 @@ test('staged: refused before an upload (type, empty, too large), a failed upload
   await flush();
   assert.equal(s.count(), 0, 'an answer for a removed file adds nothing');
   s.add(Array.from({ length: 10 }, (_, i) => ({ name: i + '.png', type: 'image/png', bytes: bytes(1) })));
+  await flush();
   assert.equal(s.count(), 8);
   s.stop();
   for (const u of uploads) u.resolve(null); // #team's attach module runs three uploads at once across the app: let these go
   await flush();
   const failed = staged();
   failed.s.add([{ name: 'x.png', type: 'image/png', bytes: bytes(1) }]);
+  await flush();
   failed.uploads[0].resolve({ ok: false, error: { code: 'CMP-TEAM-0001', reason: 'attachment_size_limit' } });
   await flush();
   assert.equal(parse(failed.s.trayHtml()).querySelector('.attachment-chip-meta').dataset.tone, 'danger');
@@ -225,6 +230,7 @@ test('staged: pick asks #team\'s dialog for the room left and adds its answer; s
   const rooms = [];
   const { s, uploads, cancelled } = staged({ pick: async (space) => { rooms.push(space); return { ok: true, files: [{ name: 'a.png', type: 'image/png', size: 2, bytes: [1, 2] }] }; } });
   await s.pick();
+  await flush();
   assert.deepEqual([rooms, s.count(), uploads[0].file.bytes instanceof Uint8Array], [[8], 1, true]);
   await s.pick();
   assert.deepEqual(rooms, [8, 7]);
@@ -290,20 +296,23 @@ test('staged: a conversation\'s files outlive its view; an upload under way fini
   t.after(() => attach.forgetTeam('team_h'));
   const first = staged({ teamId: 'team_h', key: 'sess_1' });
   first.s.add([{ name: 'a.png', type: 'image/png', bytes: bytes(2) }, { name: 'b.txt', type: 'text/plain', bytes: bytes(2) }]);
-  first.uploads[0].resolve({ ok: true, attachment: { id: 'att_a' } });
+  await flush();
+  const uploadOf = (name) => first.uploads.find((u) => u.file.name === name); // the text file goes first: a picture is read from its Blob
+  uploadOf('a.png').resolve({ ok: true, attachment: { id: 'att_a' } });
   await flush();
   first.s.stop();
   assert.deepEqual([first.cancelled, first.s.count()], [[], 0], 'closing the view cancels nothing; the closed view shows nothing');
   const second = staged({ teamId: 'team_h', key: 'sess_1' });
   assert.deepEqual([second.s.count(), second.s.ids(), parse(second.s.trayHtml()).querySelectorAll('.attachment-chip').length], [2, ['att_a'], 2]);
   const seen = [first.changed(), second.changed()];
-  first.uploads[1].resolve({ ok: true, attachment: { id: 'att_b' } });
+  uploadOf('b.txt').resolve({ ok: true, attachment: { id: 'att_b' } });
   await flush();
   assert.deepEqual([second.s.ids(), first.changed() === seen[0], second.changed() > seen[1]], [['att_a', 'att_b'], true, true], 'the upload finished into the open view');
   assert.equal(staged({ teamId: 'team_h', key: 'sess_2' }).s.count(), 0, 'another conversation has its own list');
   second.s.clearSent(['att_a']);
   assert.deepEqual(second.s.ids(), ['att_b'], 'sent: those files go');
   second.s.add([{ name: 'c.png', type: 'image/png', bytes: bytes(1) }]);
+  await flush();
   second.s.discard();
   assert.deepEqual([second.s.count(), second.cancelled.length], [0, 1], 'discarded: an upload still going is cancelled');
   second.s.stop();
@@ -328,10 +337,30 @@ test('staged: an ask refused because the host no longer holds the upload takes t
   t.after(() => attach.forgetTeam('team_h'));
   const view = staged({ teamId: 'team_h', key: 'sess_gone' });
   view.s.add([{ name: 'a.png', type: 'image/png', bytes: bytes(2) }, { name: 'b.png', type: 'image/png', bytes: bytes(2) }]);
+  await flush();
   view.uploads[0].resolve({ ok: true, attachment: { id: 'att_a' } });
   await flush();
   assert.equal(view.s.refused({ reason: 'team_rate_limit' }), false);
   assert.equal(view.s.count(), 2);
   assert.equal(view.s.refused({ reason: 'attachment_not_owned' }), true);
   assert.deepEqual([view.s.count(), view.s.ids()], [1, []], 'the ready file is gone; the one still uploading stays');
+});
+
+test('staged: a picture shows its own thumbnail like #team and lets the object URL go when removed; other files keep the file glyph', (t) => {
+  const revoked = [];
+  const real = URL.revokeObjectURL;
+  URL.revokeObjectURL = (url) => { revoked.push(url); real.call(URL, url); };
+  t.after(() => { URL.revokeObjectURL = real; });
+  const { s, uploads } = staged();
+  t.after(() => s.discard());
+  s.add([{ name: 'shot.png', type: 'image/png', bytes: bytes(10) }, { name: 'note.txt', type: 'text/plain', bytes: bytes(4) }]);
+  const chips = [...parse(s.trayHtml()).querySelectorAll('.attachment-chip')];
+  const img = chips[0].querySelector('img.attachment-chip-preview');
+  assert.ok(img, 'the picture is shown');
+  assert.match(img.getAttribute('src'), /^blob:/);
+  assert.ok(chips[1].querySelector('.team-staged__glyph'));
+  assert.equal(chips[1].querySelector('img'), null);
+  s.remove(chips[0].dataset.teamUpload);
+  assert.deepEqual(revoked, [img.getAttribute('src')]);
+  assert.ok(uploads.length >= 1);
 });

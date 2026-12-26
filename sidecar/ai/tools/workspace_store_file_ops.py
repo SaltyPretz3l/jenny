@@ -8,6 +8,7 @@ import re
 import stat as stat_module
 import time
 import uuid
+from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
 
@@ -23,6 +24,30 @@ def fsync_directory(path: Path) -> None:
     )
 
     _durable_fsync_directory(path, best_effort=True)
+
+@dataclass(frozen=True)
+class StoreWriteMode:
+    """How the store lands a file: create-only or replace, fsynced or not.
+
+    ``durable=False`` keeps the atomic temp-file replace and every containment check but skips
+    the file and directory fsyncs. Only display mirrors rewritten on a timer use it (the
+    background job ``live-output.json`` / ``progress.json`` tails): a crash can lose the last
+    rewrite, never leave a torn file, and the next tick replaces it anyway.
+    """
+
+    exclusive: bool = False
+    durable: bool = True
+
+
+def sync_written(
+    write: StoreWriteMode, *, descriptor: int | None = None, parent: Path | None = None
+) -> None:
+    """Fsync a written temp file (``descriptor``) or its directory unless ``write`` opts out."""
+    if write.durable and descriptor is not None:
+        os.fsync(descriptor)
+    if write.durable and parent is not None:
+        fsync_directory(parent)
+
 
 _MAX_QUARANTINE_SOURCE_CHARS = 160
 _SAFE_QUARANTINE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
@@ -276,6 +301,8 @@ __all__ = [
     "recover_pending",
     "remove_no_follow",
     "store_failure",
+    "StoreWriteMode",
+    "sync_written",
     "unlink_if_identity",
     "unlink_link_object",
 ]

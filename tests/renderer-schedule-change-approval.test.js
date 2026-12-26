@@ -78,7 +78,7 @@ test('create: facts, the quoted instruction, the Next line and the note, never t
   assert.equal(note(root), 'It runs as a turn in this chat. Turn it off or delete it from Home, or ask Jenny.');
   assert.equal(root.querySelector('.tool-approval-command'), null);
   assert.ok(!root.textContent.includes('MODEL TEXT') && !root.textContent.includes('MODEL FACT'));
-  assert.equal(root.querySelector('.tool-approval-prompt').textContent, 'Allow Schedule Change?');
+  assert.equal(root.querySelector('.tool-approval-prompt').textContent, 'Change scheduled checks?');
   assert.match(root.querySelector('.tool-approval-jenny').textContent, /^Jenny: A weekday-morning summary/);
 });
 

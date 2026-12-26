@@ -124,3 +124,8 @@ test('the bar module stays under the 600-line ceiling and the old reserve is gon
   );
   assert.equal(css.rulesMatching(/chat-timeline-utility-cluster/, { sheet: 'styles/context-panel.css' }).length, 0, 'the overlay no longer flips the cluster');
 });
+
+test('a squeezed branch chip keeps its glyph column and drops the whole counts before clipping them', () => {
+  assertDeclares(css, '.chat-view > .chat-pane:not(.ide-chat-dock-body) > .chat-timeline-utility-cluster > .session-bar-diff', { 'grid-template-columns': 'max-content minmax(0, 1fr)' }, BAR);
+  assertDeclares(css, '.session-bar-diff .session-bar-diff-text', { 'flex-wrap': 'wrap', 'block-size': '1.25em', overflow: 'hidden', 'align-content': 'flex-start' }, BAR);
+});

@@ -200,7 +200,7 @@
       entry.count.hidden = !members.length;
       entry.count.textContent = jtn('composer.chatPanel.toolCount', members.length, { count: members.length }, '{count} tool', '{count} tools');
       entry.count.setAttribute('aria-label', jt('composer.chatPanel.showMembers', 'Show the tools in {label}', { label: row.label }));
-      deferred = setHtml(entry, 'membersHtml', entry.members, members.map((member) => '<code>' + escapeHtml(member.name) + '</code>'
+      deferred = setHtml(entry, 'membersHtml', entry.members, members.map((member) => '<code>' + escapeHtml(row.kind === 'mcp' ? member.name.replace(/^mcp__.+?__/, '') : member.name) + '</code>'
         + (member.asksFirst ? ' ' + warn(jt('composer.chatPanel.asksFirst', 'asks first')) : '')).join(', ')) || deferred;
       if (row.id === COMPUTER) deferred = patchGrants(entry, on) || deferred;
       const labelHit = row.label.toLowerCase().includes(query);

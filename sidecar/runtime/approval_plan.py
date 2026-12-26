@@ -28,6 +28,7 @@ SIDECAR_INJECTED_ARG_KEYS: tuple[str, ...] = (
     "_jenny_change_set_id",
     "_jenny_live_suggestions",
     "_jenny_read_output_char_budget",
+    "_jenny_downloads_blocked",
 )
 
 SIDECAR_HISTORY_HASH_FIELDS: tuple[str, ...] = (

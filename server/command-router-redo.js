@@ -2,6 +2,7 @@
 
 const { hostFailure } = require('./api-contract');
 const { createRateLimiter } = require('./team/rate-limit');
+const { MODEL_WAIT_REASONS } = require('../services/backend/managed-sidecar-model-wait');
 const { memberAuthor } = require('../services/backend/message-author');
 const { askNoteValid } = require('./team/approval-review');
 const { roleAtLeast } = require('./team/project-visibility');
@@ -129,8 +130,10 @@ function createRedoHandlers({
 
   function startRefusal(error, requestId) {
     const code = typeof error?.code === 'string' ? error.code : '';
-    return ANCHOR_REFUSALS.has(code) ? hostFailure('conflict', code, requestId)
-      : hostFailure('unavailable', 'runtime_submission_refused', requestId, true);
+    if (ANCHOR_REFUSALS.has(code)) return hostFailure('conflict', code, requestId);
+    // A redo starts at once or not at all: other chats hold the model, often one that waits for a person.
+    const busy = code === 'session_busy' && MODEL_WAIT_REASONS.has(error.reason);
+    return hostFailure('unavailable', busy ? 'team_redo_model_busy' : 'runtime_submission_refused', requestId, true);
   }
 
   async function redo(command, context) {
@@ -154,8 +157,14 @@ function createRedoHandlers({
         attachments = loaded.attachments;
       }
       let started;
-      try { started = await backend.editAndRegenerate(startOptions(command, admitted.anchor, attachments)); }
+      // The turn is the caller's (the pool leases for them); the prompt keeps the author it has.
+      const author = memberAuthor(admitted.memberId);
+      try { started = await backend.editAndRegenerate(startOptions(command, admitted.anchor, attachments), { author }); }
       catch (error) { return startRefusal(error, command.request_id); }
+      // Kept with the prompt: a later regenerate carries it on, and alone never sets it.
+      if (command.operation === 'team.project.edit_resend' && command.params.prompt !== admitted.anchor.content) {
+        backend.sessionStore?.updateMessage?.(sessionId, admitted.anchor.id, { prompt_edited_at: new Date().toISOString() });
+      }
       const revision = bumpRevision(sessionId);
       if (gate(command, context)) return indeterminate(command);
       publish('session_changed', { session_id: sessionId, revision, reason: 'chat_saved' });

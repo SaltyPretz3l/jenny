@@ -57,7 +57,7 @@
   var CARD_SELECTOR = '.settings-card[data-settings-section="models"]';
   var TOOLBAR_HOST_ID = 'modelLibrarySectionToolbarHost';
   var HOST_ID = 'modelLibrarySectionHost';
-  var RECOVERY_ACTIONS = ['retry', 'loadSmaller', 'showFits', 'diagnostics', 'copyDetails'];
+  var RECOVERY_ACTIONS = ['retry', 'loadSmaller', 'showFits', 'diagnostics', 'copyDetails', 'textOnce'];
   var ACTIONS = ['use', 'unload', 'tune', 'pull', 'cancel', 'menu'].concat(RECOVERY_ACTIONS);
 
   if (!sourcesModule || typeof sourcesModule.createModelLibrarySource !== 'function'
@@ -265,7 +265,7 @@
       getEngineBlocks: getEngineBlocks, renderFolders: renderFolders, hideMenu: menu.hide,
       currentPulls: currentPulls, activationState: function () { return runtimeActions.activationState(); },
       renderConfirmModal: deleteFlow.renderConfirmModal, findModel: findModel,
-      runningHost: function () { return byId('modelRunningHost'); }, activeModel: mergeInputs.activeModel, localHelper, preferredModel: mergeInputs.preferredLocalModel, share: share, hf: hf,
+      runningHost: function () { return byId('modelRunningHost'); }, activeModel: mergeInputs.activeModel, loadingModel: mergeInputs.loadingModel, localHelper, preferredModel: mergeInputs.preferredLocalModel, share: share, hf: hf,
     });
     var renderRows = renderer.renderRows;
 
@@ -276,12 +276,15 @@
     }
     function renderRoles() { windowRef.rendererSettingsLazyRenderers?.mountModelRoles?.({ windowRef: windowRef, documentRef: documentRef, state: state, onDefaultChange: rebuildFromState }); } // row 194
 
+    var ollamaLeftStopped = false;
     // force: this refresh answers a user action or follows a mutation, so it must
     // start its own read instead of joining one that began before the change.
     function refresh(options) {
       if (disposed) return Promise.resolve(null);
+      ollamaLeftStopped = !liveSync.isWatching(); // the boot read runs behind the page: only an open page starts Ollama
       return source.load({
         llamaServer: accelerationFlagEnabled(),
+        startOllama: !ollamaLeftStopped,
         force: Boolean(options && options.force === true),
       }).then(function (result) {
         if (disposed || result.generation !== source.latestGeneration()) return null;
@@ -503,14 +506,14 @@
       var flagsChanged = nextSignature !== featureSignature;
       featureSignature = nextSignature;
       if (!flagsChanged && sourceData) {
-        rebuildFromState(); renderRoles(); // row 179 P5: the helper's status is outside the merge signature; the block memoizes
+        rebuildFromState(); renderRoles(); liveSync.syncLlamaServerStatus(); // row 179 P5: the helper's status is outside the merge signature; the block memoizes
         return Promise.resolve(null);
       }
       return refresh();
     }
 
     function rebuildFromState() {
-      if (!sourceData) return;
+      if (!sourceData) { if (mergeInputs.loadingModel()) render(); return; } // a load at the start of the app shows before the list is read
       if (mergeInputs.signatureUnchanged()) return;
       merged = buildMerged();
       render();
@@ -526,13 +529,16 @@
         merged = buildMerged();
         render();
       },
-      refresh: function () { return refresh(); }, rebuildFromState: rebuildFromState, onShown: function () { if (sourceData) render(); }, // Model roles loads after boot
+      refresh: function () { return refresh(); }, rebuildFromState: rebuildFromState, onShown: function () { if (ollamaLeftStopped) void refresh(); if (sourceData || mergeInputs.loadingModel()) render(); }, // Model roles loads after boot
     });
 
     function syncEngineSettings(localEngines) {
       if (localEngines) state.localEngines = localEngines;
       rebuildFromState();
     }
+
+    // The row and Running now show the context the scan reported: read it again after Tune changed it.
+    function syncContext() { if (sourceData) void refresh({ force: true }); }
 
     function bind() {
       if (disposed || !documentRef) return;
@@ -551,8 +557,8 @@
       if (features && typeof features.onChanged === 'function') {
         unsubscribeFeatures = features.onChanged(syncFeatureState);
       }
-      syncFeatureState();
       liveSync.bindWatch();
+      syncFeatureState();
     }
 
     function dispose() {
@@ -590,7 +596,7 @@
       refresh: refresh,
       syncFeatureState: syncFeatureState,
       syncFromState: liveSync.syncFromState,
-      syncEngineSettings: syncEngineSettings,
+      syncEngineSettings: syncEngineSettings, syncContext: syncContext,
       startPull: startPull,
       cancelPull: function (tag) { return ensurePullController().cancel(tag); },
     };

@@ -12,6 +12,7 @@ import ntpath
 import posixpath
 import re
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from sidecar.ai.config_models import ToolPolicyRule, ToolPolicySnapshot
@@ -39,6 +40,12 @@ _RULE_HIT_STAGE = {
     POLICY_DECISION_AUTO: "user_allow",
     POLICY_DECISION_ASK: "user_ask",
 }
+# Row 252: "Ask before" made in Settings for one project. It outranks every allow, and only a
+# person's answer to the call settles it: not Auto, not a saved grant.
+FRESH_ASK_STAGE = "user_ask_fresh"
+_UNCLEAR_COMMAND_REASON = (
+    "part of this command could not be checked against the command rules of this project"
+)
 # Lazily derived from services/tools/tool-manifest.json (`policy_default` field)
 # so Electron and Python share one source of truth without startup disk I/O.
 _DEFAULT_TOOL_DEFAULTS: Mapping[str, str] = _LazyManifestMap(manifest_policy_defaults)
@@ -199,6 +206,11 @@ def _rule_matches(
 
 def _command_rule_matches(match: Any, *, descriptor: Any, arguments: dict[str, Any]) -> bool:
     # `is None`, never truthiness: an empty key must not read as "no command key" (whole tool).
+    if match.command_start is not None:  # what it says about the command: _start_answer
+        # Imported here and below: most projects have no such rule, and startup need not load it.
+        from sidecar.ai.tools.command_start import COMMAND_TOOLS
+
+        return _descriptor_name(descriptor) in COMMAND_TOOLS
     if match.command_prefix is None and match.command_exact is None:
         return True
     if _descriptor_name(descriptor) != "run_command":
@@ -207,7 +219,36 @@ def _command_rule_matches(match: Any, *, descriptor: Any, arguments: dict[str, A
     prefix = match.command_prefix
     if prefix is not None and not command_matches_prefix(command, prefix):
         return False
+    if match.command_cwd is not None and not _runs_in_folder(
+        arguments.get("cwd"), match.command_cwd
+    ):
+        return False
     return match.command_exact is None or command_matches_exact(command, match.command_exact)
+
+
+def _runs_in_folder(cwd: object, folder: str) -> bool:
+    """No ``cwd`` is the project folder."""
+    if cwd is None:
+        return True
+    if not isinstance(cwd, str):
+        return False
+    wanted = cwd.strip()
+    return wanted in {"", "."} or (
+        _path_prefix_matches(wanted, folder) and _path_prefix_matches(folder, wanted)
+    )
+
+
+def _start_answer(rule: ToolPolicyRule, tool_name: str, arguments: dict[str, Any]) -> str:
+    start = rule.match.command_start
+    if start is None:
+        return "match"
+    from sidecar.ai.tools.command_start import match_command_call
+
+    return match_command_call(tool_name, arguments, start)
+
+
+def _hit_stage(rule: ToolPolicyRule) -> str:
+    return FRESH_ASK_STAGE if rule.fresh_approval else _RULE_HIT_STAGE[rule.decision]
 
 
 def _first_rule_hit(
@@ -217,15 +258,27 @@ def _first_rule_hit(
     arguments: dict[str, Any],
     mode: str,
 ) -> ToolPolicyRule | None:
+    first_fresh: ToolPolicyRule | None = None
     first_auto: ToolPolicyRule | None = None
     first_ask: ToolPolicyRule | None = None
     for rule in rules:
         if not _rule_matches(rule, descriptor=descriptor, arguments=arguments, mode=mode):
             continue
+        start = _start_answer(rule, _descriptor_name(descriptor), arguments)
+        if start == "no":
+            continue
+        if start == "unclear":
+            first_fresh = first_fresh or replace(
+                rule, decision=POLICY_DECISION_ASK, fresh_approval=True,
+                reason=_UNCLEAR_COMMAND_REASON,
+            )
+            continue
         if rule.decision == POLICY_DECISION_DENY:
             return rule
-        if rule.decision == POLICY_DECISION_AUTO and first_auto is None:
+        if rule.fresh_approval:
+            first_fresh = first_fresh or rule
+        elif rule.decision == POLICY_DECISION_AUTO and first_auto is None:
             first_auto = rule
         elif rule.decision == POLICY_DECISION_ASK and first_ask is None:
             first_ask = rule
-    return first_auto or first_ask
+    return first_fresh or first_auto or first_ask

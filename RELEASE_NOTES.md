@@ -1,5 +1,83 @@
 # Release Notes
 
+## 1.15.0 - 2026-12-25
+
+Jenny 1.15.0 gives her helpers that can keep working, edit in their own copy of
+a project and run as specialists you approve. A paired phone can now do far
+more, Team projects get tickets and a live view, and the Git panel can fetch,
+pull and push. It also includes the December reliability and security fixes
+through JB-587.
+
+### Changelog
+
+**Features**
+
+- **Helpers and specialists.** Helpers can run in the background, report back
+  to the chat, and be stopped, messaged or continued later. With your
+  permission they edit files in a separate Git worktree that you review and
+  merge. Reusable specialists run only after you approve their exact contents.
+- **Full control from your phone.** You can turn on Full control for a paired
+  phone, one phone at a time, from Settings on your PC. It then covers chats,
+  permissions, files, Git, a terminal, boards and Teams. It is off by default,
+  needs HTTPS and a passkey, and asks for the passkey again for risky actions.
+  The phone page is also redesigned.
+- **Team tickets and Live.** Projects have tickets with a list, a board,
+  comments and links to chats. Jenny can suggest ticket changes, and a member
+  accepts them. The Live tab shows a page, picture or 3D model as it changes.
+- **Git in Workspace.** Fetch, Pull and Push buttons, with live commit progress.
+  Only you can press them. Jenny never force pushes, and Pull is fast-forward
+  only.
+- **Permissions.** Give Jenny read access to chosen files and folders outside a
+  project, leave items out of a folder, and set command and MCP tool rules for
+  one project.
+- **Project hooks.** Run your own scripts when a chat starts, around tool calls
+  and when a turn ends. Each script runs only after you review its contents.
+- **Two models at once.** A ChatGPT or API-key chat can answer beside a chat on
+  your local model, and the local model stays loaded.
+- **In chat.** Enhance prompt rewrites a draft in place. Long replies show where
+  their time went. Review findings are easier to scan. Attach more pictures at
+  once, and let Jenny look again at an earlier one.
+
+**Reworks**
+
+- The context meter names the point where the next turn really compacts, and it
+  follows a running reply.
+- Team project settings are on one page, and messages appear as soon as you send
+  them.
+- Follow-up messages on a local engine re-read only what is new, and long turns
+  redraw less.
+- Sending in Auto no longer asks "Turn on Auto run?" first. Full Auto keeps its
+  warning.
+- The bundled llama.cpp build list is updated for newer models.
+
+**Fixes**
+
+- Tightened guards for Git, shell commands, private files such as `.env`, Team
+  invitations and Remote Control.
+- Fixed saved chats that could not send again after 1,024 messages, approvals
+  that were lost across a restart, and model switches that failed or showed the
+  wrong model.
+- Corrected cloud prompt caching and cost estimates, including long Claude
+  Haiku requests.
+
+### Migration and qualification
+
+- Canonical sessions migrate from 30 to 31 and memory from 10 to 11. Desktop File
+  access rules migrate from 1 to 2. Team audit logs move from 8 to 9 and project
+  audit logs from 5 to 6, and Team tickets add a new store. Shell configuration
+  stays at 64, tool permissions at 3, and the sidecar `API_VERSION` remains
+  `2026-10-15`.
+- Back up your profile before you update. Jenny 1.14.5 cannot write to chats or
+  memory that 1.15.0 has migrated, so do not downgrade with the same profile.
+- Update every PC in a Team together. A 1.14.5 member on a 1.15.0 host has not
+  been tested.
+- Windows is the supported desktop platform. Linux x64 and Apple Silicon
+  downloads are experimental. The Windows installer is unsigned, and the Apple
+  Silicon build is not signed or notarized.
+- Team was tested with a simulated second PC, not on two physical machines.
+  Installed upgrades with an existing Windows profile, Git sign-in windows and
+  installation on Apple Silicon hardware remain unverified.
+
 ## 1.14.5 - 2026-12-19
 
 Jenny 1.14.5 improves desktop setup, gives General chats a place to work with

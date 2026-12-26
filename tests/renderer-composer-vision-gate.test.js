@@ -113,20 +113,21 @@ test('evaluateComposerVisionGate applies capability and image-cap precedence wit
     assert.equal(gate.sendReason, '');
   });
 
-  await t.test('five images blocks before capability evaluation', () => {
-    const gate = evaluateComposerVisionGate({ state: stateWithImages(5, {
-      model: 'Vision',
-      local_runtime: { capabilities: { vision: { available: true, source: 'runtime' } } },
-    }) });
-    assert.equal(gate.notice, 'Up to 4 images per message. Remove 1 to send.');
-    assert.equal(gate.sendReason, 'Remove 1 image to send.');
-    assert.equal(gate.blocked, true);
+  await t.test('no picture number blocks while the window is unknown', () => {
+    assert.equal(evaluateComposerVisionGate({ state: stateWithImages(MAX_IMAGE_ATTACHMENTS) }).blocked, false);
   });
 
-  await t.test('six images pluralizes the disabled reason', () => {
-    const gate = evaluateComposerVisionGate({ state: stateWithImages(6) });
-    assert.equal(gate.notice, 'Up to 4 images per message. Remove 2 to send.');
+  await t.test('pictures past the room block, and the tray says it', () => {
+    // 8000 tokens, 1024 kept for the reply: nine pictures of 768.
+    const gate = evaluateComposerVisionGate({ state: stateWithImages(11, { model: 'Vision', effective_context_length: 8000 }) });
+    assert.equal(gate.blocked, true);
+    assert.equal(gate.inTray, true);
+    assert.equal(gate.notice, '9 of 11 fit. Vision has room for about 7k tokens here.');
     assert.equal(gate.sendReason, 'Remove 2 images to send.');
+    assert.equal(evaluateComposerVisionGate({ state: stateWithImages(9, { model: 'Vision', effective_context_length: 8000 }) }).blocked, false);
+    // The window is the loaded model's: a chat that picked another model is not judged by it.
+    const other = { state: stateWithImages(11, { model: 'Vision', effective_context_length: 8000 }), runtimePreferences: { preferredModel: 'Big' } };
+    assert.equal(evaluateComposerVisionGate(other).blocked, false);
   });
 });
 
@@ -175,8 +176,15 @@ test('syncComposerVisionGate applies send state and owner-scoped notices', () =>
   assert.deepEqual(calls.clears.at(-1), [{ owner: 'attachments.vision' }]);
 });
 
+test('the tray says how many fit, so the status line stays quiet while Send is off', () => {
+  const notices = []; const clears = [];
+  const sendButton = { disabled: false };
+  const gate = syncComposerVisionGate({ state: stateWithImages(11, { model: 'Vision', effective_context_length: 8000 }), sendButton,
+    setComposerStatusNotice: (text) => notices.push(text), clearComposerStatusNotice: () => clears.push(1) });
+  assert.deepEqual([gate.blocked, sendButton.disabled, notices, clears.length], [true, true, [], 1]);
+});
+
 test('attachment queue mutations re-render composer state after the tray', () => {
-  assert.equal(MAX_IMAGE_ATTACHMENTS, 4);
   const calls = [];
   const state = { attachments: { queued: [] } };
   const controller = createAttachmentQueueController({
@@ -357,14 +365,12 @@ test('video entries gate on vision stills, never on heuristics, and stay out of 
     assert.equal(gate.video.supported, null);
   });
 
-  await t.test('a video is not counted toward the image cap', () => {
-    const status = loadedStatus(VISION_OK);
-    const four = evaluateComposerVisionGate({ state: stateWithQueue(['image', 'image', 'image', 'image', 'video'], status), runtimePreferences: {} });
-    assert.equal(four.blocked, false);
-    assert.equal(four.imageCount, 4);
-    const five = evaluateComposerVisionGate({ state: stateWithQueue(['image', 'image', 'image', 'image', 'image', 'video'], status), runtimePreferences: {} });
-    assert.equal(five.blocked, true);
-    assert.equal(five.notice, 'Up to 4 images per message. Remove 1 to send.');
+  await t.test('a video is not a picture, but its stills take the room pictures would', () => {
+    const status = { ...loadedStatus(VISION_OK), effective_context_length: 8000 };
+    const alone = evaluateComposerVisionGate({ state: stateWithQueue(['image', 'image'], status), runtimePreferences: {} });
+    assert.deepEqual([alone.blocked, alone.imageCount], [false, 2]);
+    const both = evaluateComposerVisionGate({ state: stateWithQueue(['image', 'image', 'video'], status), runtimePreferences: {} });
+    assert.deepEqual([both.blocked, both.imageCount], [true, 2]);
   });
 });
 
@@ -433,8 +439,8 @@ test('row 143 S4: blockedKinds follow the evidence, not the winning notice', asy
     assert.deepEqual(gate.blockedReasons, {});
   });
 
-  await t.test('images over the cap are not a blocked kind', () => {
-    const state = stateWithQueue(['image', 'image', 'image', 'image', 'image'], loadedStatus({ vision: { available: true, source: 'server_props' } }));
+  await t.test('images there is no room for are not a blocked kind', () => {
+    const state = stateWithQueue(['image', 'image'], { ...loadedStatus({ vision: { available: true, source: 'server_props' } }), effective_context_length: 2000 });
     const gate = evaluateComposerVisionGate({ state, runtimePreferences: {} });
     assert.equal(gate.blocked, true);
     assert.deepEqual(gate.blockedKinds, []);

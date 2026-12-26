@@ -50,7 +50,7 @@ function createHarness(overrides = {}) {
   const responses = [];
   const backend = {
     activeStreams: new Map(),
-    sessionRuntime: { hasPendingOrAdmittedWork: () => false },
+    sessionRuntime: { hasProducingWork: () => false },
     exclusiveGpuCoordinator: { getState: () => ({ state: 'chat_resident', leaseId: null }) },
     _modelLifecycle: { state: 'ready' },
     sidecarManager: { getStatus: () => ({ phase: 'ready' }) },
@@ -106,7 +106,7 @@ async function tickAfterQuiet(harness) {
 test('isMainModelBusy counts every main-model and GPU signal, and treats unknown state as busy', () => {
   const idle = {
     activeStreams: new Map(),
-    sessionRuntime: { hasPendingOrAdmittedWork: () => false },
+    sessionRuntime: { hasProducingWork: () => false },
     exclusiveGpuCoordinator: { getState: () => ({ state: 'chat_resident' }) },
     _modelLifecycle: { state: 'ready' },
   };
@@ -114,8 +114,8 @@ test('isMainModelBusy counts every main-model and GPU signal, and treats unknown
   assert.equal(isMainModelBusy(idle, { pendingInference: none }), false);
   assert.equal(isMainModelBusy(null, { pendingInference: none }), true);
   assert.equal(isMainModelBusy({ ...idle, activeStreams: new Map([['s', {}]]) }, { pendingInference: none }), true);
-  assert.equal(isMainModelBusy({ ...idle, sessionRuntime: { hasPendingOrAdmittedWork: () => true } }, { pendingInference: none }), true);
-  assert.equal(isMainModelBusy({ ...idle, sessionRuntime: { hasPendingOrAdmittedWork: () => { throw new Error('x'); } } }, { pendingInference: none }), true);
+  assert.equal(isMainModelBusy({ ...idle, sessionRuntime: { hasProducingWork: () => true } }, { pendingInference: none }), true);
+  assert.equal(isMainModelBusy({ ...idle, sessionRuntime: { hasProducingWork: () => { throw new Error('x'); } } }, { pendingInference: none }), true);
   assert.equal(isMainModelBusy(idle, { pendingInference: () => 1 }), true);
   assert.equal(isMainModelBusy({ ...idle, exclusiveGpuCoordinator: { getState: () => ({ state: 'privileged_resident' }) } }, { pendingInference: none }), true);
   assert.equal(isMainModelBusy({ ...idle, exclusiveGpuCoordinator: { getState: () => ({ state: 'transitioning' }) } }, { pendingInference: none }), true);

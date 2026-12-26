@@ -56,6 +56,7 @@
 
 .ide-scm-group-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   padding: 2px 2px 4px;
@@ -76,6 +77,8 @@
 /* Row 82 G1: Discard All / Stage All, Unstage All at the group header's end. */
 .ide-scm-group-actions {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: 2px;
   margin-inline-start: auto;
@@ -301,6 +304,7 @@
 
 .ide-scm-commit-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   justify-content: flex-end;

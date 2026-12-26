@@ -338,7 +338,10 @@ test('a root with a live frame shows "Jenny is replying…" as a link that opens
   assert.equal(link.textContent, 'Jenny is replying…');
   assert.equal(link.dataset.teamMsgAction, 'thread', 'the row’s own action opens the thread');
   assert.notEqual(live.sig, jenny.afterFor(root, ctxOf(), { frame: null }).sig);
-  assert.equal(jenny.afterFor(root, ctxOf(), { frame: { state: 'failed' } }).html, '');
+  const failed = dom(jenny.afterFor(root, ctxOf(), { frame: { state: 'failed' } }).html).querySelector('button.team-thread-link');
+  assert.equal(failed.textContent, 'Jenny couldn’t finish this reply', 'the channel says so once the thread is closed');
+  assert.equal(failed.dataset.teamMsgAction, 'thread');
+  assert.equal(jenny.afterFor({ ...root, thread_root_id: 'msg_root' }, ctxOf(), { frame: { state: 'failed' } }).html, '');
   assert.equal(jenny.afterFor(root, ctxOf(), { frame: null }).html, '');
 });
 

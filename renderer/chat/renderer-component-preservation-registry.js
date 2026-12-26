@@ -15,7 +15,9 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (toggleDetailClamp) {
   'use strict';
 
+  const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const DEFAULT_CAPTURE_CAP = 64;
+  const SCROLLABLE_CODE_SELECTOR = 'pre';
   const IDENTITY_ATTRIBUTES = Object.freeze([
     'data-row-id',
     'data-message-id',
@@ -181,6 +183,7 @@
           const toggles = [];
           const bodies = [];
           for (const element of queryAllSafe(node, '[aria-expanded], .tool-call-row-body')) {
+            if (element.hasAttribute('data-review-finding-action')) continue; // a finding opens on its own, not with the row
             if (element.hasAttribute('aria-expanded') && !element.parentElement?.closest('.tool-call-row-body')) toggles.push(element);
             if (element.classList.contains('tool-call-row-body')) bodies.push(element);
           }
@@ -393,5 +396,84 @@
     return { capture, dispose, getNodeKey, register, restore, shouldRetainNode };
   }
 
-  return { DEFAULT_CAPTURE_CAP, createComponentPreservationRegistry, hashText };
+  // Code blocks keep their scroll, wrap and expand state by ordinal across a patch.
+  function captureCodeBlockScroll(rootNode) {
+    const blocks = queryAllSafe(rootNode, SCROLLABLE_CODE_SELECTOR);
+    const saved = [];
+    for (let index = 0; index < blocks.length; index += 1) {
+      const block = blocks[index];
+      const left = Number(block.scrollLeft) || 0;
+      const top = Number(block.scrollTop) || 0;
+      if (left || top) saved.push({ index, left, top });
+    }
+    return saved;
+  }
+
+  function restoreCodeBlockScroll(rootNode, saved) {
+    if (!saved || !saved.length) return;
+    const blocks = queryAllSafe(rootNode, SCROLLABLE_CODE_SELECTOR);
+    for (const entry of saved) {
+      const block = blocks[entry.index];
+      if (!block) continue;
+      if (entry.left) block.scrollLeft = entry.left;
+      if (entry.top) block.scrollTop = entry.top;
+    }
+  }
+
+  function captureCodeBlockWrapState(rootNode) {
+    const blocks = collectSelfAndDescendants(rootNode, '.markdown-code-block');
+    const saved = [];
+    for (let index = 0; index < blocks.length; index += 1) {
+      if (blocks[index].classList?.contains('is-wrapped')) saved.push(index);
+    }
+    return saved;
+  }
+
+  function restoreCodeBlockWrapState(rootNode, saved) {
+    if (!saved || !saved.length) return;
+    const blocks = collectSelfAndDescendants(rootNode, '.markdown-code-block');
+    for (const index of saved) {
+      const block = blocks[index];
+      if (!block) continue;
+      block.classList.add('is-wrapped');
+      block.querySelector('.inv-codeblock-wrap-toggle')?.setAttribute('aria-pressed', 'true');
+    }
+  }
+
+  function captureCodeBlockExpandState(rootNode) {
+    const blocks = collectSelfAndDescendants(rootNode, '.markdown-code-block');
+    const saved = [];
+    for (let index = 0; index < blocks.length; index += 1) {
+      const classList = blocks[index].classList;
+      if (classList?.contains('collapsible') && !classList.contains('collapsed')) saved.push(index);
+    }
+    return saved;
+  }
+
+  function restoreCodeBlockExpandState(rootNode, saved) {
+    if (!saved || !saved.length) return;
+    const blocks = collectSelfAndDescendants(rootNode, '.markdown-code-block');
+    for (const index of saved) {
+      const block = blocks[index];
+      if (!block?.classList?.contains('collapsible')) continue;
+      block.classList.remove('collapsed');
+      const overlay = block.querySelector?.('.markdown-code-expand-overlay');
+      overlay?.setAttribute('aria-expanded', 'true');
+      overlay?.setAttribute('aria-label', jt('chat.streamPatch.showLessCode', 'Show less code'));
+      const label = overlay?.querySelector?.('span');
+      if (label) label.textContent = jt('chat.streamPatch.showLess', 'Show less');
+    }
+  }
+
+  return {
+    DEFAULT_CAPTURE_CAP,
+    captureCodeBlockExpandState,
+    captureCodeBlockScroll,
+    captureCodeBlockWrapState,
+    createComponentPreservationRegistry,
+    hashText,
+    restoreCodeBlockExpandState,
+    restoreCodeBlockScroll,
+    restoreCodeBlockWrapState,
+  };
 });

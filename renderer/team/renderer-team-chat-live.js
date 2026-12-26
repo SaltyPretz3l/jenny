@@ -80,15 +80,13 @@
       return function unwatch() {
         state.threads.delete(key);
         if (state.typing.delete(key)) armTyping();
-        const held = state.jenny.get(channelId + ':' + rootId);
-        if (held && held.state === 'failed') state.jenny.delete(channelId + ':' + rootId); // a failure stays until the thread closes
       };
     }
 
     // ---------------------------------------------------------------- Jenny's stream
 
     // One frame of her answer (`jenny_stream`): the latest per thread is kept, oldest first and bounded; `done` of the held ask drops
-    // it (the stored reply arrives as a message); a failed one stays until a new ask there or the thread closes.
+    // it (the stored reply arrives as a message); a failed one stays until a new ask there.
     function onJenny(teamId, state, p) {
       if (typeof p.channel_id !== 'string' || typeof p.root_id !== 'string' || !JENNY_STATES.has(p.state)) return;
       const key = p.channel_id + ':' + p.root_id;

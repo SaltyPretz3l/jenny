@@ -1,6 +1,7 @@
 // Per-area workspace handler registrars (fs, root, git, pty, file map, test runner, terminal
 // shutdown). ./ipc-registration/workspace-ipc.js builds the workspace services and calls them.
 const { registerIpcInvokeHandlers } = require('../ipc-contract');
+const { createGitOperationRegistry } = require('../workspace-git-progress');
 const {
   isWorkspaceIdeRecord,
   normalizeWorkspaceIdeRootState,
@@ -243,7 +244,11 @@ function registerWorkspaceRootIpcHandlers(ipcMainLike, {
   });
 }
 
-function registerWorkspaceGitIpcHandlers(ipcMainLike, workspaceGitService, authorization = {}) {
+// Row 269: these steps take `operationId` and get live progress and a cancel signal.
+const GIT_OPERATION_METHODS = ['commit', 'fetch', 'pull', 'push', 'publish'];
+
+function registerWorkspaceGitIpcHandlers(ipcMainLike, workspaceGitService, authorization = {}, { sendBridgeEvent = () => {} } = {}) {
+  const operations = createGitOperationRegistry({ emit: (event) => sendBridgeEvent('workspaceGit.onOperationProgress', event) });
   registerIpcInvokeHandlers(ipcMainLike, {
     'workspaceGit.getStatus': (_, payload) => workspaceGitService.getStatus(payload),
     'workspaceGit.getDiff': (_, payload) => workspaceGitService.getDiff(payload),
@@ -255,7 +260,12 @@ function registerWorkspaceGitIpcHandlers(ipcMainLike, workspaceGitService, autho
     'workspaceGit.checkIgnored': (_, payload) => workspaceGitService.checkIgnored(payload),
     'workspaceGit.stage': (_, payload) => workspaceGitService.stage(payload),
     'workspaceGit.unstage': (_, payload) => workspaceGitService.unstage(payload),
-    'workspaceGit.commit': (_, payload) => workspaceGitService.commit(payload),
+    ...Object.fromEntries(GIT_OPERATION_METHODS.map((method) => [`workspaceGit.${method}`, (_, payload) => {
+      const { operationId, ...request } = payload || {};
+      return operations.run(method, operationId, (hooks) => workspaceGitService[method]({ ...request, ...hooks }));
+    }])),
+    'workspaceGit.cancelOperation': (_, payload) => operations.cancel(payload || {}),
+    'workspaceGit.getRemoteState': (_, payload) => workspaceGitService.getRemoteState(payload),
     'workspaceGit.discardFile': (_, payload) => workspaceGitService.discardFile(payload),
     'workspaceGit.checkout': (_, payload) => workspaceGitService.checkout(payload),
     'workspaceGit.stash': (_, payload) => workspaceGitService.stash(payload),

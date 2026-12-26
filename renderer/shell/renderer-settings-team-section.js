@@ -119,6 +119,8 @@
       host, hosting, online, revokedHostedId, status: lifecycle.hostStatus(host, online && lists.roster ? lists.roster.length : null, teamStore.MAX_MEMBERS), forceLocal: store().forceLocal(),
       hosted: hosting ? { team: hosted, owner: online && hosted.role === 'owner', roster: lists.roster || null, invites: lists.invites,
         devices: lists.devices, audit: lists.audit } : null,
+      remoteOwned: store().ownedTeams().filter((team) => !(host && team.team_id === host.team_id && (host.deployed || hosting)))
+        .map((team) => ({ ...allLists[team.team_id], team, owner: true, remote: true, roster: allLists[team.team_id]?.roster || null })),
       joined: teams.filter((team) => team.state === 'needs_repair' || team.team_id === revokedHostedId || !(host && host.deployed && team.team_id === host.team_id)),
       teamCount: teams.length, maxTeams: teamStore.MAX_TEAMS, maxMembers: teamStore.MAX_MEMBERS,
       needNames: !(reuse.displayName && reuse.label),
@@ -169,6 +171,7 @@
           : jt('settings.team.people.whileRunning', 'Members and invites are listed while the server runs.') });
       if (vm.stoppedHere) html += network.networkGroup(vm, data(), store().hostedTeam()) + projectGroups.hostGroup(vm, data(), vm.host.owner === true ? { stopped: true } : null);
     }
+    html += ownerView.remoteGroups(vm, (id, groupHtml) => view.fold(id, groupHtml, isOpen));
     vm.restoreHtml = vm.showHost ? lifecycle.restoreRow(vm, data()) : '';
     vm.exportRowHtml = owner ? lifecycle.exportRow(vm, data()) : '';
     html += view.joinedGroup(vm);
@@ -288,6 +291,11 @@
     return who;
   }
 
+  // The team a member, invite or log control belongs to: the owned one it names (null once that one is offline, never
+  // another), else the one hosted here. Its errors show under its own groups.
+  function teamFor(teamId) { return teamId ? store().ownedTeams().find((team) => team.team_id === teamId) || null : store().hostedTeam(); }
+  function place(group, team) { return !team || store().isHostedHere(team) ? group : group + ':' + team.team_id; }
+
   function applyOwnerOutcome(s, answer, group) {
     if (answer.host && alive(s)) store().seed({ host: answer.host });
     const outcome = answer.owner;
@@ -335,7 +343,7 @@
     if (s.busy.has('invite-create')) return;
     s.reveal = null;
     let created = false;
-    await run('invite-create', 'invite', async () => {
+    await run('invite-create', place('invite', team), async () => {
       const made = await call('inviteCreate', { team_id: team.team_id, role: s.drafts.inviteRole, ttl_ms: s.drafts.inviteTtl });
       if (!made.ok) return made;
       created = true;
@@ -379,16 +387,9 @@
   }
 
   function openMore(button, memberId) {
-    const hosted = store().hostedTeam();
+    const hosted = teamFor(button?.dataset.teamId);
     const member = (data().lists[hosted && hosted.team_id]?.roster || []).find((m) => m.member_id === memberId);
-    const menu = (globalThis.inventory && globalThis.inventory.contextMenu) || globalThis.inventoryContextMenu;
-    if (!member || !menu || typeof menu.show !== 'function') return;
-    const ask = (confirm) => () => { live.confirm = confirm; render(); };
-    menu.show({ anchorEl: button, rootEl: button, ariaLabel: jt('settings.team.people.more', 'More for {name}', { name: member.display_name }),
-      items: [
-        { label: jt('settings.team.people.makeOwner', 'Make {name} the owner…', { name: member.display_name }), action: ask('owner:' + memberId) },
-        { label: jt('settings.team.people.remove', 'Remove from team…'), danger: true, action: ask('remove:' + memberId) },
-      ] });
+    if (member) ownerView.openMore(button, member, (kind) => { live.confirm = kind + ':' + memberId; render(); });
   }
 
   function revokeDevice(deviceId) { live.confirm = 'device:' + deviceId; render(); }
@@ -441,7 +442,7 @@
     const jump = event.target.closest && event.target.closest('[data-team-jump]');
     if (jump) { event.preventDefault(); const opened = view.revealGroup(body(), jump.getAttribute('data-team-jump')); if (opened) live.folds.add(opened); return; }
     if (gpu.onClick(event, gpuContext) || models.onClick(event, gpuContext) || projectGroups.onClick(event, gpuContext) || network.onClick(event, gpuContext) || lifecycle.onClick(event, gpuContext) || pairing.onClick(event, gpuContext)) return;
-    const segment = event.target.closest && event.target.closest('[data-inv-segmented="teamInviteRole"] [data-value]');
+    const segment = event.target.closest && event.target.closest('[data-inv-segmented^="teamInviteRole"] [data-value]');
     if (segment) { live.drafts.inviteRole = segment.getAttribute('data-value') === 'read_only' ? 'read_only' : 'member'; render(); return; }
     const button = event.target.closest && event.target.closest('[data-team-action]');
     if (!button || button.disabled) return;
@@ -450,11 +451,13 @@
 
   function act(action, ids = {}, button = null) {
     const { teamId, memberId, deviceId, inviteId } = ids;
-    if (server.action(action, { render, target: button })) return;
+    if (server.action(action, { render, target: button }) || modals.leaveAction(action, teamId, gpuContext)) return;
     const snap = data();
     const hosted = store().hostedTeam();
     const hostedId = hosted && hosted.team_id;
-    const roster = (hostedId && snap.lists[hostedId]?.roster) || [];
+    const target = teamFor(teamId);
+    const targetId = target && target.team_id;
+    const roster = (targetId && snap.lists[targetId]?.roster) || [];
     const done = (_answer, s) => { s.confirm = ''; };
     switch (action) {
       case 'deploy':
@@ -471,15 +474,15 @@
         if (!okText(name)) { live.errors.rename = words.errorText({ reason: 'team_name_invalid' }); render(); return; }
         void command('rename', 'rename', 'rename', { team_id: hostedId, name: name.trim() }, { after: (_a, s) => { s.drafts.rename = undefined; }, refresh: 'all' }); return;
       }
-      case 'invite-create': if (hosted) void createInvite(hosted); return;
-      case 'invite-revoke': void command('invite-revoke:' + inviteId, 'invite', 'inviteRevoke', { team_id: hostedId, invite_id: inviteId }); return;
-      case 'admit': void command('admit:' + memberId, 'people', 'memberAdmit', { team_id: hostedId, member_id: memberId }); return;
+      case 'invite-create': if (target) void createInvite(target); return;
+      case 'invite-revoke': if (target) void command('invite-revoke:' + inviteId, place('invite', target), 'inviteRevoke', { team_id: targetId, invite_id: inviteId }); return;
+      case 'admit': if (target) void command('admit:' + memberId, place('people', target), 'memberAdmit', { team_id: targetId, member_id: memberId }); return;
       case 'decline': live.confirm = 'decline:' + memberId; render(); return;
-      case 'confirm-decline': if (live.confirm === 'decline:' + memberId && roster.some((m) => m.member_id === memberId && m.state === 'pending')) void command('decline:' + memberId, 'people', 'memberRevoke', { team_id: hostedId, member_id: memberId }, { after: done }); else cancelConfirm(); return;
+      case 'confirm-decline': if (live.confirm === 'decline:' + memberId && roster.some((m) => m.member_id === memberId && m.state === 'pending')) void command('decline:' + memberId, place('people', target), 'memberRevoke', { team_id: targetId, member_id: memberId }, { after: done }); else cancelConfirm(); return;
       case 'more': openMore(button, memberId); return;
       case 'confirm-cancel': cancelConfirm(); return;
-      case 'confirm-remove': if (live.confirm === 'remove:' + memberId && roster.some((m) => m.member_id === memberId && m.state === 'active' && m.role !== 'owner')) void command('remove:' + memberId, 'people', 'memberRevoke', { team_id: hostedId, member_id: memberId }, { after: done }); else cancelConfirm(); return;
-      case 'confirm-owner': if (live.confirm === 'owner:' + memberId && roster.some((m) => m.member_id === memberId && m.state === 'active' && m.role !== 'owner')) void command('owner:' + memberId, 'people', 'ownerTransfer', { team_id: hostedId, member_id: memberId }, { after: done }); else cancelConfirm(); return;
+      case 'confirm-remove': if (live.confirm === 'remove:' + memberId && roster.some((m) => m.member_id === memberId && m.state === 'active' && m.role !== 'owner')) void command('remove:' + memberId, place('people', target), 'memberRevoke', { team_id: targetId, member_id: memberId }, { after: done }); else cancelConfirm(); return;
+      case 'confirm-owner': if (live.confirm === 'owner:' + memberId && roster.some((m) => m.member_id === memberId && m.state === 'active' && m.role !== 'owner')) void command('owner:' + memberId, place('people', target), 'ownerTransfer', { team_id: targetId, member_id: memberId }, { after: done }); else cancelConfirm(); return;
       case 'device-invite': void deviceInvite(teamId, teamId === hostedId ? 'devices' : 'joined'); return;
       case 'device-revoke': revokeDevice(deviceId); return;
       case 'confirm-device': if (live.confirm === 'device:' + deviceId && hosted && teamId === hostedId && view.ownDevicesOf(hosted, snap.lists[hostedId]?.devices).some((d) => d.device_id === deviceId)) void command('device-revoke:' + deviceId, 'devices', 'deviceRevoke', { team_id: teamId, device_id: deviceId }, { after: done }); else cancelConfirm(); return;
@@ -487,7 +490,6 @@
       case 'leave-export': if (exporter()) void exporter().start({ teamId, scope: 'all', origin: 'leave' }); return;
       case 'leave-export-cancel': if (exporter()) exporter().cancel(); return;
       case 'confirm-leave': if (live.confirm === 'leave:' + teamId && snap.teams.some((t) => t.team_id === teamId && !['pending', 'deleted', 'revoked', 'needs_repair'].includes(t.state))) void command('leave:' + teamId, 'joined', 'leave', { team_id: teamId }, { after: done, refresh: 'all' }); else cancelConfirm(); return;
-      case 'cancel-request': void command('leave:' + teamId, 'joined', 'leave', { team_id: teamId }, { refresh: 'all' }); return;
       case 'remove-team':
         // A needs_repair row deletes this PC's saved file and key: it asks first.
         if ((snap.teams.find((team) => team.team_id === teamId) || {}).state === 'needs_repair') { live.confirm = 'remove-team:' + teamId; render(); return; }
@@ -505,8 +507,8 @@
           { after: (answer, s) => { s.confirm = ''; applyOwnerOutcome(s, answer, 'reclaim'); }, refresh: 'all' }); return;
       }
       case 'copy-code': copyCode(); return;
-      case 'activity-all': live.activity = { expanded: true, pages: [], nextCursor: 0 }; void loadActivity(hostedId); return;
-      case 'activity-more': void loadActivity(hostedId); return;
+      case 'activity-all': if (!target) return; live.activity = { expanded: true, pages: [], nextCursor: 0, teamId: targetId }; void loadActivity(targetId); return;
+      case 'activity-more': void loadActivity(targetId); return;
       case 'activity-less': live.activity = { expanded: false, pages: [], nextCursor: null }; render(); return;
       default:
     }
@@ -516,7 +518,7 @@
     const s = live;
     const cursor = s.activity.nextCursor;
     if (!teamId || cursor === null) return;
-    const answer = await run('activity', 'activity', () => call('auditRead', { team_id: teamId, cursor, limit: ACTIVITY_PAGE }));
+    const answer = await run('activity', place('activity', teamFor(teamId)), () => call('auditRead', { team_id: teamId, cursor, limit: ACTIVITY_PAGE }));
     if (!answer || !Array.isArray(answer.entries) || !alive(s)) return;
     s.activity.pages = s.activity.pages.concat(answer.entries);
     s.activity.nextCursor = answer.next_cursor ?? null;
@@ -535,12 +537,12 @@
   function onChange(event) {
     const target = event.target;
     if (!target || gpu.onChange(event, gpuContext) || models.onChange(event, gpuContext)) return;
-    if (target.id === 'teamInviteExpiry') { live.drafts.inviteTtl = Number(target.value) || 86_400_000; return; }
+    if (String(target.id).startsWith('teamInviteExpiry')) { live.drafts.inviteTtl = Number(target.value) || 86_400_000; return; }
     const memberId = target.dataset && target.dataset.memberId;
     if (memberId && target.tagName === 'SELECT') {
       const role = target.value === 'read_only' ? 'read_only' : 'member';
-      const hosted = store().hostedTeam();
-      if (hosted) void command('role:' + memberId, 'people', 'memberSetRole', { team_id: hosted.team_id, member_id: memberId, role });
+      const team = teamFor(target.dataset.teamId);
+      if (team) void command('role:' + memberId, place('people', team), 'memberSetRole', { team_id: team.team_id, member_id: memberId, role });
     }
   }
 
@@ -584,7 +586,7 @@
     server.reset();
     pairing.reset();
     const target = body();
-    if (target) target.innerHTML = '';
+    if (target) target.replaceChildren();
     live = freshLive();
     lastHtml = null;
     container = null;

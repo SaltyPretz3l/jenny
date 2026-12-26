@@ -159,7 +159,7 @@ function deleteHarness(t, hardResult, { formatBytes, openYourData, projects } = 
     },
   });
   t.after(() => dom.window.close());
-  return { toasts, controller, commit: async () => { controller.requestDeleteSession('s1'); await scheduled.commit(); }, getScheduled: () => scheduled };
+  return { toasts, controller, state, commit: async () => { controller.requestDeleteSession('s1'); await scheduled.commit(); }, getScheduled: () => scheduled };
 }
 
 test('a committed delete that freed space says how much', async (t) => {
@@ -213,4 +213,45 @@ test('General deletion offers Save files and keeps the chat when export fails', 
   await h.toasts[0].options.actions.find((action) => action.id === 'scratch-export').onClick();
   assert.equal(h.getScheduled(), null);
   assert.equal(h.toasts.at(-1).options.tone, 'warning');
+});
+
+test('a chat already moved into a project still asks before its kept scratch files are deleted', async (t) => {
+  const projects = { listGeneralScratch: async () => ({ ok: true, files: [{ relPath: 'kept.md' }] }) };
+  const h = deleteHarness(t, {}, { projects });
+  h.state.sessions[0].project_id = 'proj_1';
+  h.controller.requestDeleteSession('s1');
+  await flush();
+  assert.equal(h.getScheduled(), null, 'nothing is deleted before the owner answers');
+  assert.match(h.toasts[0].message, /kept\.md/);
+});
+
+test('Make project that had to keep some originals offers to save them', async () => {
+  const { makeProjectFromSession } = require('../renderer/shell/renderer-lifecycle-session-actions');
+  const toasts = [];
+  const saved = [];
+  const api = {
+    promoteGeneralScratch: async () => ({ ok: true, project: { name: 'Notes' }, recoveryDir: 'C:/scratch/s1' }),
+    exportGeneralScratch: async (payload) => { saved.push(payload); return { ok: true, exportedCount: 2 }; },
+  };
+  await makeProjectFromSession({
+    sessionId: 's1', windowRef: { jennyShell: { projects: api } }, TOAST_SOURCE: {}, jt: (_key, text, params = {}) => text.replace(/\{(\w+)\}/g, (_m, name) => params[name]),
+    showToastMessage: (message, options) => toasts.push({ message, options }), showSessionActionError: assert.fail,
+  });
+  await toasts[0].options.actions[0].onClick();
+  assert.deepEqual(saved, [{ session_id: 's1' }]);
+  assert.equal(toasts.at(-1).message, 'Saved 2 file(s).');
+});
+
+test('the Make project question stays until it is answered, one per chat', async () => {
+  const { makeProjectFromSession } = require('../renderer/shell/renderer-lifecycle-session-actions');
+  const toasts = [];
+  await makeProjectFromSession({
+    sessionId: 's1', TOAST_SOURCE: { sessionAction: 'session' }, jt: (_key, text) => text,
+    windowRef: { jennyShell: { projects: { promoteGeneralScratch: async () => assert.fail('asked first'), listGeneralScratch: async () => ({ files: [{ relPath: 'a.md' }] }) } } },
+    showToastMessage: (message, options) => toasts.push(options), showSessionActionError: assert.fail,
+  });
+  assert.equal(toasts[0].sticky, true);
+  assert.equal(toasts[0].durationMs, undefined);
+  assert.notEqual(toasts[0].dismissible, false, 'it can be closed: not now');
+  assert.equal(toasts[0].dedupeKey, 'session:make-project:s1');
 });

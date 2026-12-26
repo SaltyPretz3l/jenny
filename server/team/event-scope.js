@@ -74,7 +74,10 @@ const PUBLISHER_SCOPED = new Set(['team_chat_channel', 'team_chat_message', 'tea
   // it is written, to the asking member's devices only, live only (channel-jenny.js `recap`).
   'team_project_brain_changed', 'team_catch_up',
   // Row 223 Phase 6: a project's Changes moved, to the project's audience (project-changes.js).
-  'team_project_changes_changed']);
+  'team_project_changes_changed',
+  // Row 272 (tickets/ticket-commands.js): a project's tickets changed, to the project's audience, and news about a ticket a member
+  // follows, to that member's devices only. Ids and one word, never a title or a text.
+  'team_project_tickets_changed', 'team_ticket_news']);
 
 // sessionScope: authorize.js's { audience(sessionId), redeem(options, sessionId) }.
 // logger: (level, event, fields). Returns scopeEvent(type, payload, options): the

@@ -27,7 +27,7 @@ const DEV_A = 'rdev_AAAAAAAAAAAAAAAAAAAA';
 const DEV_B = 'rdev_BBBBBBBBBBBBBBBBBBBB';
 
 const settings = (over = {}) => ({ enabled: true, port: 47820, allow_lan: false, lan_interface: null, custom_https_origin: '',
-  keep_in_tray: false, push_enabled: false, webhook_enabled: false, webhook_url: '', ...over });
+  keep_in_tray: false, push_enabled: false, webhook_enabled: false, webhook_url: '', files_enabled: true, ...over });
 const tailscale = (over = {}) => ({ installed: true, running: true, dns_name: 'desk.tail1a2b.ts.net',
   serve: { active: true, https_origin: TS_ORIGIN }, funnel: false, command: SERVE, reason: '', ...over });
 const snap = (over = {}) => ({ loaded: true, phase: 'running', enabled: true, force_local: false, error_reason: '', settings: settings(),
@@ -60,7 +60,7 @@ test('the page opens with its heading, the intro line and a status line that is 
   const root = draw(snap());
   assert.equal(root.querySelector('h3').textContent, 'Remote Control');
   assert.match(text(root.querySelector('.settings-copy')), /^Only phones you add here can connect\./);
-  assert.match(text(root.querySelector('.settings-copy')), /switch a chat to Auto\.$/);
+  assert.match(text(root.querySelector('.settings-copy')), /A phone with Full control can also change settings, set “always allow” rules and switch a chat to Auto\.$/);
   assert.equal(root.querySelector('.settings-page-status').getAttribute('role'), 'status');
 });
 
@@ -223,7 +223,7 @@ test('Home Wi-Fi on: the warning, the network picker, the address with Copy and 
 test('Home Wi-Fi on: the chosen network is selected, and a lan reason gets words', () => {
   const chosen = draw(snap({ settings: settings({ allow_lan: true, lan_interface: '192.168.1.30' }) }), { lan: [{ name: 'Ethernet', address: '192.168.1.30', virtual: false, is_default: false }] });
   assert.equal(chosen.querySelector('#remoteLanInterface').value, '192.168.1.30');
-  for (const [reason, sentence] of [['no_adapter', /found no home network on this PC/], ['bind_failed', /could not use that network/]]) {
+  for (const [reason, sentence] of [['no_adapter', /found no home network on this PC/], ['bind_failed', /could not use that network/], ['lan_interface_changed', /different network from the one you chose/]]) {
     const root = draw(snap({ settings: settings({ allow_lan: true }), origins: [], lan: { allowed: true, address: null, reason } }));
     assert.match(text(root.querySelector('[data-remote-detail="lan"]')), sentence);
   }
@@ -333,6 +333,22 @@ test('When you are away: the tray switch, greyed with its reason where there is 
   assert.match(row(none), /Not available on this system\./);
 });
 
+test('When you are away: phones can open project files, on by default, greyed with the page reason while off', () => {
+  const row = (root) => fieldText(root, 'remoteFilesRow');
+  const on = draw(snap());
+  assert.match(row(on), /Phones can open project files/);
+  assert.match(row(on), /Paired phones can read files in a chat’s project\. A phone with Full control can also change them, use Git and open a terminal\. Private files such as passwords and keys stay closed in the file list\./);
+  assert.equal(toggle(on, 'remoteFiles').getAttribute('aria-checked'), 'true');
+  assert.equal(toggle(on, 'remoteFiles').disabled, false);
+  assert.equal(toggle(draw(snap({ settings: settings({ files_enabled: false }) })), 'remoteFiles').getAttribute('aria-checked'), 'false');
+  const off = draw(snap({ phase: 'off', enabled: false, settings: settings({ enabled: false }), origins: [] }));
+  assert.equal(toggle(off, 'remoteFiles').disabled, true, 'greyed, never hidden');
+  assert.match(row(off), /Turn on Remote Control first\./);
+  const held = draw(snap({ phase: 'held', force_local: true, origins: [] }));
+  assert.equal(toggle(held, 'remoteFiles').disabled, true);
+  assert.match(row(held), /Off while Force local is on\./);
+});
+
 test('Alerts: the switch, the lines under it, and the Wi-Fi-only note', () => {
   const off = draw(snap());
   assert.match(fieldText(off, 'remoteAlertsRow'), /A short alert when Jenny is waiting on you or a reply is done\. It carries no message text, but it passes through your phone browser’s push service \(Apple, Google or Mozilla\)\./);
@@ -364,11 +380,14 @@ test('the own-service fold: closed or open as the person left it; the token fiel
   assert.equal(none.value, '');
   assert.equal(none.placeholder, 'Optional');
   assert.equal(draw(snap(), { folds: { hook: true } }).querySelector('[data-remote-action="hook-clear"]'), null, 'nothing to remove');
-  const saved = draw(snap({ has_webhook_token: true, settings: settings({ webhook_url: 'https://ntfy.example.home/jenny' }) }), { folds: { hook: true } });
+  const saved = draw(snap({ has_webhook_token: true, has_webhook_url: true, webhook_url_display: 'https://ntfy.example.home/…' }), { folds: { hook: true } });
   const token = saved.querySelector('#remoteWebhookToken');
   assert.equal(token.value, '', 'no saved value ever reaches the field');
   assert.equal(token.placeholder, 'Saved. Type to replace.');
-  assert.equal(saved.querySelector('#remoteWebhookUrl').value, 'https://ntfy.example.home/jenny');
+  const url = saved.querySelector('#remoteWebhookUrl');
+  assert.equal(url.value, '', 'the saved address is never put back in the field');
+  assert.equal(url.placeholder, 'Saved: https://ntfy.example.home/…. Type to replace.');
+  assert.ok(!saved.innerHTML.includes('ntfy.example.home/jenny'));
   assert.equal(saved.querySelector('[data-remote-action="hook-clear"]').textContent.trim(), 'Remove token');
   assert.match(text(saved.querySelector('details[data-remote-fold="hook"]')), /The token is kept in this PC’s secure store and is never shown again\./);
   assert.ok(!saved.innerHTML.includes('secret'), 'a saved token is not in the markup');
@@ -456,7 +475,7 @@ test('Advanced: a fold at the foot of the page, closed, with the port prefilled 
   assert.equal(input.min, '1024');
   assert.equal(input.max, '65535');
   assert.equal(fold.querySelector('[data-remote-action="port-save"]').textContent.trim(), 'Save');
-  assert.match(text(fold), /Port.*Change this only if another program uses the port\./);
+  assert.match(text(fold), /Port.*Change this only if another program uses the port\. Phones on home Wi-Fi then have to be added again, and Tailscale has to be pointed at the new port: run the command under Away from home once more\./);
   assert.equal(draw(snap(), { folds: { advanced: true } }).querySelector('details[data-remote-fold="advanced"]').open, true);
   assert.equal(draw(snap(), { drafts: { port: '50000' } }).querySelector('#remotePortInput').value, '50000');
   assert.match(text(draw(snap(), { notes: { port: words.portRange(1024, 65535) } })), /Use a port between 1024 and 65535\./);
@@ -485,4 +504,23 @@ test('the Wi-Fi warning and the alerts line name the command-approval risk and t
   assert.match(alerts, /push service \(Apple, Google or Mozilla\)/);
   assert.match(alerts, /no message text/);
   assert.ok(!/Status page/.test(text(draw(snap({ settings: settings({ push_enabled: true }) })))), 'the phone has no Status page');
+});
+
+test('Keep this PC awake: the first row when away, with three choices, greyed with the page reason like its neighbours', () => {
+  const root = draw(snap({ settings: settings({ keep_awake: 'plugged_in' }) }));
+  const group = root.querySelector('[data-remote-group="away"]');
+  assert.equal(group.querySelector('[data-settings-field]'), field(root, 'remoteAwakeRow'));
+  assert.match(fieldText(root, 'remoteAwakeRow'), /Keep this PC awake A sleeping PC cannot be reached\. The screen may still turn off, and closing a laptop lid may still put it to sleep\./);
+  const select = root.querySelector('#remoteKeepAwake');
+  assert.deepEqual([...select.options].map((o) => [o.value, o.textContent]), [['off', 'Never'], ['plugged_in', 'While plugged in'], ['always', 'Always']]);
+  assert.equal(select.value, 'plugged_in');
+  assert.equal(select.disabled, false);
+  assert.equal(draw(OFF).querySelector('#remoteKeepAwake').disabled, true);
+  assert.match(fieldText(draw(OFF), 'remoteAwakeRow'), /Turn on Remote Control first\./);
+});
+
+test('the Tailscale detail says, under the addresses, to use the address only for Jenny', () => {
+  const line = /Use this address only for Jenny: other apps on the same address receive the phone’s sign-in too\. They cannot use Full control with it\./;
+  assert.match(text(draw(snap(), { folds: { ts: true } }).querySelector('[data-remote-detail="ts"]')), line);
+  assert.doesNotMatch(text(draw(snap({ origins: [] }), { folds: { ts: true } })), line, 'no address, no line');
 });

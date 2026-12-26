@@ -1,6 +1,6 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { forkSession } = require('../services/backend/session-branching');
+const { forkSession, forkSessionWithArtifacts } = require('../services/backend/session-branching');
 const E = require('../services/backend/session-message-envelope');
 const F = require('./helpers/session-mail-fixtures');
 // forkSessionWithArtifacts and the artifact rewrite/strip helpers are covered
@@ -424,4 +424,20 @@ it('records a request still pending in the copied messages as cancelled', () => 
   const copied = store.getSession(branch.id).messages.find((message) => message.kind === 'tool_use');
   assert.deepEqual([copied.tool_call.status, copied.tool_call.approval_state], ['cancelled', 'cancelled']);
   assert.equal(store.getSession('sess_1').messages[1].tool_call.status, 'pending_approval');
+});
+
+// Row 257: a helper's transcript is spawned work; it is never forked into an ordinary chat.
+it('refuses to fork a helper session and still forks an ordinary chat', async () => {
+  const record = (id, extra = {}) => ({
+    id, title: id, linked_session_ids: [], last_model_used: '', preferred_model: '', reasoning_effort: 'default',
+    conversation_mode: 'chat', context_preferences: {},
+    messages: [{ id: 'msg_1', role: 'user', content: 'Hello' }, { id: 'msg_2', role: 'assistant', content: 'Hi' }], ...extra,
+  });
+  const store = createMockSessionStore({ sess_chat: record('sess_chat'), sess_helper: record('sess_helper', { session_type: 'helper' }) });
+  assert.equal(forkSession(store, 'sess_helper', 'msg_2'), null);
+  assert.equal(await forkSessionWithArtifacts(store, 'sess_helper', 'msg_2', { artifactService: {
+    cloneSessionArtifactsForBranch() { assert.fail('a helper fork must not clone artifacts'); },
+  } }), null);
+  assert.deepEqual(Object.keys(store._sessions).sort(), ['sess_chat', 'sess_helper'], 'no branch was written');
+  assert.ok(forkSession(store, 'sess_chat', 'msg_2'), 'the ordinary chat still forks');
 });

@@ -160,16 +160,26 @@ function openStream(port, { headers = {}, body, paused = false }) {
     state.status = response.statusCode;
     state.headers = response.headers;
     response.on('close', () => { state.closed = true; });
-    if (paused) { response.pause(); return; }
-    response.on('data', (chunk) => { state.text += chunk.toString(); });
-    response.on('end', () => { state.ended = true; });
     response.on('aborted', () => { state.aborted = true; });
     response.on('error', () => { state.aborted = true; });
+    if (paused) { held = response; response.pause(); return; }
+    read(response);
   });
+  let held = null;
+  function read(response) {
+    response.on('data', (chunk) => { state.text += chunk.toString(); });
+    response.on('end', () => { state.ended = true; });
+  }
   request.on('error', () => { state.aborted = true; });
   request.end(payload);
   const until = (predicate, label) => waitFor(() => predicate(state), `${label}: ${JSON.stringify(state)}`);
-  return { state, request, until };
+  // A paused client sees the host's cut only once it reads again: on Linux the end of a cut stream waits behind
+  // the bytes already in the client's receive buffer.
+  const resumeUntil = (predicate, label) => {
+    if (held) { read(held); held.resume(); held = null; }
+    return until(predicate, label);
+  };
+  return { state, request, until, resumeUntil };
 }
 
 // The scripted node: claims the queued job of the lease that matches, answers it chunk by chunk.

@@ -488,3 +488,21 @@ test('buildThemeConfig scales fontSize from the Text size axis (--font-scale), c
   }
   assert.equal(keys.size, cases.length, 'each distinct zoom factor must produce a distinct theme cache key');
 });
+
+test('buildThemeConfig sets Mermaid maxTextSize and maxEdges to the shared diagram limits (live and fallback configs)', (t) => {
+  const dom = new JSDOM('<!doctype html><html><head></head><body></body></html>', { pretendToBeVisual: true });
+  installDomGlobals(dom, t);
+  installPaletteTokens(dom, 'midnight', PALETTE_FIXTURES.find((fixture) => fixture.paletteId === 'midnight').tokens);
+  const live = themeUtils.buildThemeConfig();
+  assert.equal(live.config.maxTextSize, 50000);
+  assert.equal(live.config.maxEdges, 500);
+  assert.equal(live.config.maxTextSize, themeUtils.MAX_SOURCE_LENGTH);
+  assert.equal(live.config.maxEdges, themeUtils.MAX_EDGES);
+
+  delete global.window;
+  delete global.document;
+  const fallback = themeUtils.buildThemeConfig();
+  assert.equal(fallback.key, 'fallback');
+  assert.equal(fallback.config.maxTextSize, 50000);
+  assert.equal(fallback.config.maxEdges, 500);
+});

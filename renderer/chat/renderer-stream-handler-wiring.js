@@ -77,6 +77,7 @@
       reconcileTurnRows,
       turnTreeProjectorUtils,
       streamRehydrateUtils,
+      getSessionTurnEvents: (sessionId) => state?.turnEventsBySession?.get?.(sessionId)?.turnEvents,
       isDeterministicRowIdEnabled,
       recordChatTimelineRolloutSignal,
       // Render-path telemetry (Track A): local-only diagnostics for the
@@ -127,7 +128,7 @@
     });
     // Live image render progress (ephemeral DOM patches of the pending figure).
     // Like the live tail, only the visible session's figure is patched.
-    const imageRenderProgress = createImageRenderProgress({ getChatTimeline: () => chatTimeline });
+    const imageRenderProgress = createImageRenderProgress({ getChatTimeline: () => chatTimeline, isSessionVisible: isPaneZeroSession });
     // Live test-run progress (row 96): bar, counts, grid and failures under a running test command.
     const toolTestProgress = createToolTestProgress({ getChatTimeline: () => chatTimeline });
     const foregroundStopMod = globalThis.rendererStreamTestProgress

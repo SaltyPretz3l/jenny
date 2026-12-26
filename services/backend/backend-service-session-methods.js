@@ -7,6 +7,7 @@ const path = require('path');
 
 const { bindServiceDelegates } = require('../shared/install-prototype-methods');
 const sessions = require('./backend-sessions');
+const { listHelperSessions } = require('./helper-session-list');
 const { deleteSessionWithQuiescence: _deleteSessionWithQuiescence } = require('./backend-session-delete-lifecycle');
 const { PRIMARY_PROTECTED, ensurePrimarySession: _ensurePrimarySession, isPrimarySession } = require('./primary-session');
 const { trackMemoryOptOutChange: _trackMemoryOptOutChange } = require('./backend-memory');
@@ -35,6 +36,7 @@ async function reconcilePrimaryModelPin(service, sessionId) {
 const sessionMethods = {
   ...bindServiceDelegates({
     listSessions: sessions.listSessions,
+    listHelperSessions,
     renameSession: sessions.renameSession,
     getSessionMessages: sessions.getSessionMessages,
     setSessionMeta: sessions.setSessionMeta,

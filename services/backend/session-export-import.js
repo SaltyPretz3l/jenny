@@ -22,6 +22,11 @@ const {
 } = require('./session-store-migrations');
 const { GENERAL_PROJECT_ID, normalizeProjectId } = require('../projects/project-schema');
 const { PRIMARY_SESSION_ROLE, normalizeSessionRole } = require('./primary-session');
+const { isHelperSession } = require('./session-type');
+const { inferEngineTypeFromModel } = require('./backend-service-utils');
+const { CLOUD_ENGINE_TYPES } = require('../model-size-class');
+const { isCloudModelName } = require('../model-size-class');
+const { isTeamModelId } = require('./team-engine-models');
 const { settleCopiedPendingApprovals } = require('./chat-terminal-tool-repair-planner');
 const {
   PERSIST_ERROR_CODES,
@@ -231,7 +236,8 @@ async function importMemoryAppendix(service, session, memory, summary) {
  */
 function exportSession(sessionStore, sessionId, attachmentStore = null, options = {}) {
   const session = sessionStore.getSession(sessionId);
-  if (!session) {
+  // Row 257: a helper is not exportable; it answers as a missing chat.
+  if (!session || isHelperSession(session)) {
     return null;
   }
   const messagesWithAssets = session.messages.map((message) => {
@@ -417,6 +423,11 @@ function validateSessionImportPayload(jsonPayload) {
   return parsed;
 }
 
+// A chat from someone else's file never comes up on a cloud or team model by itself: the owner picks one (JB-400).
+function localModelOnly(model) {
+  return model && !isTeamModelId(model) && !isCloudModelName(model) && !CLOUD_ENGINE_TYPES.has(inferEngineTypeFromModel(model)) ? model : '';
+}
+
 function importSession(sessionStore, jsonPayload, attachmentStore, options = {}) {
   const parsed = validateSessionImportPayload(jsonPayload);
 
@@ -496,6 +507,7 @@ function importSession(sessionStore, jsonPayload, attachmentStore, options = {})
                   transcriptLanguage: attachment.transcriptLanguage,
                 })
               : saveMethod.call(attachmentStore, buffer, {
+                  restoring: true,
                   mimeType: attachment._exportedMime || 'image/png',
                   sourceKind: attachment.sourceKind || 'import',
                   displayName: attachment.displayName || 'imported-image',
@@ -534,7 +546,7 @@ function importSession(sessionStore, jsonPayload, attachmentStore, options = {})
       project_id: trustedProjectRemap
         || (preserveIdentity ? normalizeProjectId(source.project_id) : '')
         || GENERAL_PROJECT_ID,
-      preferred_model: source.preferred_model || '',
+      preferred_model: preserveIdentity ? source.preferred_model || '' : localModelOnly(source.preferred_model),
       reasoning_effort: source.reasoning_effort || 'default',
       lockdown: source.lockdown === true,
       conversation_mode: source.conversation_mode || 'chat',

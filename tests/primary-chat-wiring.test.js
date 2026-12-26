@@ -122,3 +122,12 @@ test('row 144: a model pin write retries held checks, and held notices go to the
   assert.deepEqual(second.primaryScheduledChecks.listHeld(), []);
   assert.deepEqual(bridged, []);
 });
+
+test('the manage port sees the real store: an ordinary chat changes, a locked one reads as unknown (JB-445)', async (t) => {
+  const { backendService, store, primary, other } = setup(t);
+  backendService.setSessionMeta = async (id, meta) => store.setSessionMeta(id, meta);
+  const pin = () => backendService.primaryChatManage.organize({ target_session_id: other.id, caller_session_id: primary.id, action: 'pin' });
+  assert.equal((await pin()).ok, true);
+  store.setSessionPreferences(other.id, { lockdown: true });
+  assert.deepEqual(await pin(), { ok: false, reason: 'not_found' });
+});

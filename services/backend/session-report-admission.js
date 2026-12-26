@@ -17,8 +17,9 @@ const { normalizeSpawnedFrom } = require('./session-coordination-records');
 const { createSessionMailStore } = require('./session-mail-store');
 const { ERROR_CODE_RE } = require('./session-message-envelope');
 const {
-  buildReportBody, findReservation, reportMessageId, reportOutcome, reserveReport,
+  buildReportBody, findReservation, helperReport, reportMessageId, reportOutcome, reserveReport, turnAnswerRows,
 } = require('./session-report-records');
+const { helperFailure } = require('./helper-failure');
 
 function logWarn(service, event, details) {
   try { service?._emitServiceLog?.('WARN', event, details); } catch { /* diagnostics never change the turn */ }
@@ -100,6 +101,31 @@ function proposalTitleFor(sessionStore, sessionId, proposalId) {
   }
 }
 
+// Row 257: a helper reports its own final answer, never its working notes; a failed one says why in plain words,
+// then its last note.
+function helperReportText(messages, turnId, outcome) {
+  const failure = outcome === 'failed' ? helperFailure(messages, turnId) : null;
+  if (!failure) return helperReport(messages, turnId).text;
+  const note = turnAnswerRows(messages, turnId).findLast((row) => String(row.content || '').trim());
+  return [failure.message, note?.content].filter(Boolean).join('\n\n');
+}
+
+// A helper session's turn as this settle will leave it: the saved rows, with the terminal patch's rows (not yet in
+// the store) in place of or after them. null for any other chat, or when the turn's rows cannot be read.
+function helperTurnRows(sessionStore, { sessionId, turnId }, mutation) {
+  if (sessionStore.peekSession?.(sessionId)?.session_type !== 'helper') return null;
+  const saved = sessionStore.getSession?.(sessionId)?.messages;
+  if (!Array.isArray(saved)) return null;
+  const pending = new Map((mutation?.messages || []).map((row) => [row.id, { ...row, turn_id: row.turn_id || turnId }]));
+  const rows = saved.map((row) => {
+    const next = pending.get(row.id);
+    pending.delete(row.id);
+    return next || row;
+  });
+  rows.push(...pending.values());
+  return rows.some((row) => row.turn_id === turnId) ? rows : null;
+}
+
 // Settle time. -> null (no reservation / nothing to report / deferred to the startup repair) or the
 // report descriptor `finishTerminalReport` consumes. Stamps the marker on the terminal patch's last
 // assistant row when one is written; `anchor` says the user anchor row must carry it instead.
@@ -119,7 +145,9 @@ function prepareTerminalReport(ctx, { kind, mutation, rendererPayload } = {}) {
     if (!outcome || outcome === 'defer') return null;
     const proposalTitle = outcome === 'awaiting_decision'
       ? proposalTitleFor(service.sessionStore, identity.sessionId, ctx.completion?.proposalId) : '';
-    const { body, clipped } = buildReportBody({ outcome, visibleText: ctx.assistantText, proposalTitle });
+    const helperRows = helperTurnRows(service.sessionStore, identity, mutation);
+    const visibleText = helperRows ? helperReportText(helperRows, identity.turnId, outcome) : ctx.assistantText;
+    const { body, clipped } = buildReportBody({ outcome, visibleText, proposalTitle });
     const errorCode = ERROR_CODE_RE.test(String(rendererPayload?.error_code || '')) ? rendererPayload.error_code : null;
     const messageId = reportMessageId(identity.sessionId, read.session_incarnation, identity.turnId);
     const carrier = [...(mutation?.messages || [])].reverse().find((message) => message?.role === 'assistant');
@@ -179,6 +207,7 @@ function finishTerminalReport(ctx, report, settled) {
 module.exports = {
   admitReportReservation,
   finishTerminalReport,
+  helperReportText,
   prepareTerminalReport,
   proposalTitleFor,
 };

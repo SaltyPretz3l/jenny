@@ -115,6 +115,15 @@ def test_unbound_route_and_route_change_refusal_and_queue_bounds() -> None:
     assert undelivered == ["last"]
 
 
+def test_a_record_whose_helper_runs_as_a_session_refuses_messages_its_queue_would_lose() -> None:
+    # Row 257 1F: an Electron helper session reads owner messages as mail, never this queue.
+    rec = _make_record("att_h", [])
+    rec.runtime_helper = True
+    refused = rec.enqueue_message(action_id="h1", text="note", digest="dh")
+    assert (refused["ok"], refused["status"], refused["reason"]) == (False, "not_delivered", "helper_unavailable")
+    assert rec.drain_pending_messages() == []
+
+
 def test_stop_between_drain_and_prompt_assembly_never_marks_included() -> None:
     events: list[dict[str, Any]] = []
     rec = _make_record("att_stop_race", events)

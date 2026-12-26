@@ -25,7 +25,7 @@
 const fsPromises = require('node:fs/promises');
 const nodePath = require('node:path');
 
-const { runWorkspaceGit, literalPathspec } = require('./workspace-git-executor');
+const { literalPathspec } = require('./workspace-git-executor');
 const { baseRefIsSafe } = require('./worktree-service-git');
 const { normalizeComparablePath } = require('./worktree-path-policy');
 const {
@@ -37,6 +37,7 @@ const {
   fileRow,
   nowIso,
   parseNumstat,
+  readWorkspaceGit,
   resolveContained,
   summarizeFiles,
 } = require('./workspace-git-change-summary');
@@ -95,7 +96,7 @@ function isSilentMiss(result) {
 const DIFF_REUSE_MS = 1500;
 
 function createWorkspaceGitBranchCompare({
-  exec = runWorkspaceGit,
+  exec = readWorkspaceGit,
   fs = fsPromises,
   path = nodePath,
   now = () => new Date(),

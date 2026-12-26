@@ -23,7 +23,7 @@ const { ownDirectory } = require('../../server/team/file-checks');
 const { foldKey } = require('../../server/team/transfer-manifest');
 const { invalidRequest } = require('./team-errors');
 const { LIMITS, TransferEnd, sensitiveFolder, sensitiveName } = require('./transfer-common');
-const { eachGitKept, gitKept, leftOutDir } = require('./transfer-import');
+const { eachGitKept, gitKept, leftOutDir, skipper, topOf } = require('./transfer-import');
 const { hashFile, walkFolder } = require('./transfer-upload');
 
 const HASH_FILES = 2000;
@@ -49,7 +49,9 @@ function createLinkStatus({ manager, teamId, links, busy = () => false, online =
   async function localSide({ link, base, carried, signal }) {
     const here = new Set();
     const old = []; // in the base with no size or time yet
+    const skipped = skipper(link.skip); // top folders the import left out: never a change
     const classify = (name, abs, size, mtimeMs) => {
+      if (skipped(topOf(name))) return;
       const was = base.get(name);
       if (!was) here.add(name);
       else if (was.size === null || was.mtime_ms === null) old.push({ path: name, abs, size, mtimeMs });

@@ -123,7 +123,7 @@ test('chipState: the live states, the asks states and the elapsed time', () => {
 });
 
 test('chipState: the finished states, the plural tool count and the Done fallback', () => {
-  assert.deepEqual(tl.chipState({ turn: { status: 'failed' } }), { state: 'failed', label: 'Jenny could not finish this answer', elapsed: '' });
+  assert.deepEqual(tl.chipState({ turn: { status: 'failed' } }), { state: 'failed', label: 'Jenny could not finish this answer', elapsed: '', reason: 'Something went wrong on the host. Send again, or look at Details.' });
   assert.deepEqual(tl.chipState({ turn: { status: 'stopped' } }), { state: 'stopped', label: 'Stopped before Jenny answered', elapsed: '' });
   const timed = { status: 'done', startedAt: at(0), finishedAt: at(38) };
   assert.equal(tl.chipState({ turn: { ...timed, tools: 2 } }).label, 'Worked for 38s · 2 tools');
@@ -239,7 +239,7 @@ test('channelShellHtml: every hook the controller uses, the pop host a column of
   assert.equal(root.dataset.board, 'false');
   for (const name of ['head', 'log', 'live', 'box', 'pop', 'announce']) assert.ok(body.querySelector(`[data-conv-region="${name}"]`), name);
   const scroll = body.querySelector('.team-conv__scroll.team-scroll[role="log"]');
-  assert.equal(scroll.hasAttribute('aria-live'), false);
+  assert.deepEqual([scroll, body.querySelector('[data-conv-region="arrivals"]')].map((el) => el.getAttribute('aria-live')), ['off', 'polite'], 'arrivals are said outside the log');
   assert.ok(scroll.querySelector('[data-conv-region="log"]'));
   assert.ok(scroll.querySelector('[data-conv-region="live"]'));
   assert.equal(body.querySelector('.team-conv__column'), null);
@@ -442,7 +442,7 @@ test('popModel: the tail is complete after the stream completes, error or cancel
 
 test('popModel: a failed or stopped turn ends with the live line\u2019s words; a done or running one has no end line (A7)', () => {
   const failed = harness({ messages: [user('u1', 'Hi', { turn_id: TURN }), said('a1', '', { turn_id: TURN, status: 'runtime_error' })] }).model();
-  assert.deepEqual(failed.end, { kind: 'failed', text: 'Jenny could not finish this answer' });
+  assert.deepEqual(failed.end, { kind: 'failed', text: 'Jenny could not finish this answer. Something went wrong on the host. Send again, or look at Details.' });
   const stopped = harness({ messages: [user('u1', 'Hi', { turn_id: TURN }), said('a1', '', { turn_id: TURN, status: 'cancelled' })] }).model();
   assert.deepEqual(stopped.end, { kind: 'stopped', text: 'Stopped before Jenny answered' });
   assert.equal(harness().model().end, null);
@@ -471,7 +471,7 @@ test('a conversation that failed to open says why and offers Try again; the butt
 const leadRows = { html: (items, o) => items.map((i) => (o && o.leadOf ? o.leadOf(i) : '')).join(''), keep() {} };
 const failedTurn = (extra = {}) => [user('u1', 'Hi', { turn_id: TURN }), said('a1', '', { turn_id: TURN, status: 'runtime_error', ...extra })];
 
-test('a failed turn shows its reason under its live line, from a fixed map of codes; an unknown code adds no line (F4)', () => {
+test('a failed turn shows its reason under its live line, from a fixed map of codes; an unknown code gets the plain line (F4)', () => {
   const lines = (extra) => parse(harness({ messages: failedTurn(extra), rows: leadRows }).log()).querySelectorAll('.team-turn-reason');
   const COPY = { timeout: 'It took too long to answer.', node_lost: 'The member sharing the model went offline.',
     pool_busy: 'Every shared model was busy.', team_pool_unavailable: 'No shared model was available.', service_stop: 'The host stopped this turn.',
@@ -483,7 +483,7 @@ test('a failed turn shows its reason under its live line, from a fixed map of co
   }
   assert.equal(lines({ terminal_subcode: 'node_lost' })[0].textContent, 'The member sharing the model went offline.', 'the saved subcode counts too');
   for (const code of ['', 'something_else', '<img src=x onerror=alert(1)>', 'x'.repeat(200), 'NODE LOST', 7]) {
-    assert.equal(lines({ error_code: code }).length, 0, 'no line for ' + String(code).slice(0, 20));
+    assert.equal(lines({ error_code: code })[0].textContent, 'Something went wrong on the host. Send again, or look at Details.', 'the plain line for ' + String(code).slice(0, 20));
   }
   const dom = parse(harness({ messages: failedTurn({ error_code: 'node_lost' }), rows: leadRows }).log());
   assert.equal(dom.querySelector('.team-live-line[data-state="failed"] .team-live-line__label').textContent, 'Jenny could not finish this answer', 'the words stay');
@@ -498,7 +498,7 @@ test('a stream that ended in an error carries its reason to the live line and th
   const h = ended({ reason: 'timeout' });
   assert.deepEqual(h.model().end, { kind: 'failed', text: 'Jenny could not finish this answer. It took too long to answer.' });
   assert.equal(parse(h.live()).querySelector('.team-turn-reason').textContent, 'It took too long to answer.');
-  assert.deepEqual(ended({}).model().end, { kind: 'failed', text: 'Jenny could not finish this answer' }, 'no code, no reason');
+  assert.deepEqual(ended({}).model().end, { kind: 'failed', text: 'Jenny could not finish this answer. Something went wrong on the host. Send again, or look at Details.' }, 'no code, the plain reason');
   const saved = harness({ messages: failedTurn({ error_code: 'node_lost' }) }).model();
   assert.equal(saved.end.text, 'Jenny could not finish this answer. The member sharing the model went offline.');
   const stopped = harness({ messages: [user('u1', 'Hi', { turn_id: TURN }), said('a1', '', { turn_id: TURN, status: 'cancelled', error_code: 'timeout' })] }).model();

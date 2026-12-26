@@ -78,3 +78,46 @@ test('a question batch settles the live turn the way complete does', async (t) =
   // Reconciled like a completed turn: no provisional turn is left to overlay.
   assert.equal(liveState?.turns_by_id?.['stream-qb'], undefined, 'the provisional turn is settled');
 });
+
+test('a model that fails to load toasts one plain sentence; the engine text stays on the bubble and in the log', async (t) => {
+  const logs = [];
+  const harness = createHarness({
+    callbackOverrides: { appendClientLog: (level, event, details) => logs.push({ level, event, details }) },
+  });
+  t.after(() => harness.restore());
+  const raw = 'Model "gone-model:latest" is unavailable: OpenAI-compatible engine failed to initialize: [CMP-AI-0002] not reachable';
+
+  await harness.emit({ type: 'started', sessionId: 'session-1', streamId: 'stream-gone' });
+  await harness.emit({ type: 'error', sessionId: 'session-1', streamId: 'stream-gone', message: raw });
+
+  assert.deepEqual(harness.calls.toasts.map((toast) => toast.message), ['gone-model:latest could not be loaded.']);
+  assert.equal(harness.state.messagesBySession.get('session-1').find((m) => m.stream_error).stream_error, raw);
+  assert.ok(logs.some((entry) => entry.event === 'stream.handle_error' && entry.details.message === raw));
+});
+
+test('a refused engine argument toasts the plain sentence that names it, not the engine\'s code', async (t) => {
+  const harness = createHarness();
+  t.after(() => harness.restore());
+  const message = 'Could not start llama-server for "qwen": llama_server_bad_argument:--nope';
+  await harness.emit({ type: 'started', sessionId: 'session-1', streamId: 'stream-arg' });
+  await harness.emit({ type: 'error', sessionId: 'session-1', streamId: 'stream-arg', message });
+  assert.deepEqual(harness.calls.toasts.map((toast) => toast.message),
+    ['Could not start qwen: its llama-server build does not know --nope. Change Extra arguments in Tune.']);
+});
+
+test('a load failure is titled "Model did not start" and never toasts the engine code', async (t) => {
+  const toasted = async (message) => {
+    const harness = createHarness();
+    t.after(() => harness.restore());
+    await harness.emit({ type: 'started', sessionId: 'session-1', streamId: 'stream-load' });
+    await harness.emit({ type: 'error', sessionId: 'session-1', streamId: 'stream-load', message });
+    return [harness.calls.toasts[0].message, harness.calls.toasts[0].options.title];
+  };
+  const title = 'Model did not start';
+  assert.deepEqual(await toasted('llama-server is unavailable: llama_server_readiness_timeout'), ['The model could not be loaded.', title]);
+  assert.deepEqual(await toasted('llama-server is unavailable: crashed'), ['The model could not be loaded.', title]);
+  assert.deepEqual(await toasted('Model "qwen" is unavailable: llama_server_binary_not_found'),
+    ['Could not start qwen: no llama-server build was found. Choose a build in Tune.', title]);
+  assert.deepEqual(await toasted('NInfer is unavailable: Not enough GPU memory.'), ['NInfer is unavailable: Not enough GPU memory.', title]);
+  assert.deepEqual(await toasted('The reply stopped.'), ['The reply stopped.', 'Streaming Error']);
+});

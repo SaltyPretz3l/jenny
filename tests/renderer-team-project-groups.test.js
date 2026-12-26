@@ -1,99 +1,72 @@
 'use strict';
 
-// new-test-file: the Settings groups module (row 231), and the page file is near its 600-line cap
+// A shared project's Settings page as groups of lines (row 273; the groups are from row 231): which line holds a section, the kept open
+// line, a line's markup and the frame. The page around it: tests/renderer-team-projects-page.test.js.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 
 const groups = require('../renderer/team/renderer-team-project-groups');
+const setRows = require('../renderer/team/renderer-team-set-rows');
+const { loadCascade, assertDeclares } = require('./helpers/css-cascade');
 
-const ids = (list) => list.map((g) => g.id);
+const draw = (html) => { const doc = new JSDOM('<!doctype html><body></body>').window.document; doc.body.innerHTML = html; return doc; };
 
-test('groupOf maps every section of the page to its group and anything else to null', () => {
-  const expected = { brief: 'knows', brain: 'knows', decisions: 'knows', members: 'people', rules: 'approvals', review: 'approvals', model: 'workspace', pulse: 'workspace',
-    files: 'workspace', commands: 'workspace', activity: 'activity', leave: 'leave', delete: 'leave' };
-  for (const [section, group] of Object.entries(expected)) assert.equal(groups.groupOf(section), group, section);
-  for (const other of ['', 'home', 'toString', '__proto__', null, undefined, 7]) assert.equal(groups.groupOf(other), null, String(other));
+test('rowOf names the line that holds a section, with the old names, and null for anything else', () => {
+  assert.deepEqual(['brief', 'brain', 'decisions', 'review', 'rules', 'members', 'leave', 'delete', 'activity'].map(groups.rowOf), ['brief', 'brief', 'decisions', 'review', 'rules', 'members', 'leave', 'leave', 'activity']);
+  for (const odd of ['approvals', '', null, undefined, 4, 'constructor', '__proto__']) assert.equal(groups.rowOf(odd), null, String(odd));
 });
 
-test('an admin sees six groups, anyone else five without Activity; Leave is titled by who may delete', () => {
-  const admin = groups.visible({ admin: true, mayDelete: true });
-  assert.deepEqual(ids(admin), ['knows', 'people', 'approvals', 'workspace', 'activity', 'leave']);
-  assert.deepEqual(admin.map((g) => g.label), ['What Jenny knows', 'People', 'Approvals', 'Model, channel and files', 'Activity', 'Leave or delete']);
-  assert.deepEqual(admin.map((g) => g.who), ['Writers and admins change these', 'Admins change these', 'Admins change these', 'Admins change these', '', '']);
-  const writer = groups.visible({ admin: false, mayDelete: false });
-  assert.deepEqual(ids(writer), ['knows', 'people', 'approvals', 'workspace', 'leave']);
-  assert.equal(writer.at(-1).label, 'Leave');
-  assert.equal(groups.visible({ admin: false, mayDelete: true }).at(-1).label, 'Leave or delete', 'the team owner may delete');
-  assert.deepEqual(admin.flatMap((g) => g.parts), ['brain', 'members', 'rules', 'review', 'model', 'pulse', 'files', 'commands', 'activity', 'leave', 'delete']);
+test('one line is open at a time, kept per project; an unknown name opens nothing', () => {
+  groups.show('t|a', 'rules');
+  groups.show('t|b', 'delete');
+  assert.deepEqual([groups.opened('t|a'), groups.opened('t|b'), groups.opened('t|c')], ['rules', 'leave', '']);
+  groups.show('t|a', 'nonsense');
+  assert.equal(groups.opened('t|a'), 'rules');
+  groups.toggle('t|a', 'members');
+  assert.equal(groups.opened('t|a'), 'members');
+  groups.toggle('t|a', 'members');
+  assert.equal(groups.opened('t|a'), '');
 });
 
-test('the kept choice is per project, defaults to What Jenny knows, and falls back when its group is no longer seen', () => {
-  const admin = groups.visible({ admin: true });
-  const writer = groups.visible({ admin: false });
-  assert.equal(groups.choice('t|p-kept', admin), 'knows');
-  groups.choose('t|p-kept', 'activity');
-  groups.choose('t|other', 'people');
-  assert.equal(groups.choice('t|p-kept', admin), 'activity');
-  assert.equal(groups.choice('t|other', admin), 'people');
-  assert.equal(groups.choice('t|p-kept', writer), 'knows', 'a demoted admin does not stay on Activity');
-  groups.choose('t|p-kept', 'nonsense');
-  assert.equal(groups.choice('t|p-kept', admin), 'activity', 'an unknown group is not kept');
+test('a line: its name, how it is set, a button that says Change, Show or Close; without controls there is no button; host text is text', () => {
+  const at = (row, over = {}) => draw(groups.lineHtml({ key: 't|line', id: 'pulse', row, project: '<b>x</b>', ...over }));
+  const doc = at({ now: '<img src=x>', body: '<p>controls</p>' });
+  assert.equal(doc.querySelectorAll('b, img').length, 0);
+  assert.equal(doc.querySelector('.team-srow__name').textContent, 'Posts in #<b>x</b>');
+  assert.equal(doc.querySelector('[data-row-now]').textContent, '<img src=x>');
+  const button = doc.querySelector('button');
+  assert.deepEqual([button.id, button.textContent, button.getAttribute('aria-expanded'), button.dataset.projectAction, button.dataset.rowId], ['teamRow-pulse', 'Change', 'false', 'row-toggle', 'pulse']);
+  assert.equal(doc.getElementById(button.getAttribute('aria-controls')).hidden, true);
+  assert.equal(at({ now: 'x', body: 'y', may: false }).querySelector('button').textContent, 'Show');
+  assert.equal(at({ now: 'It could not be read' }).querySelector('button'), null);
+  assert.equal(groups.lineHtml({ key: 't|line', id: 'files', row: null }), '');
+  groups.show('t|line', 'pulse');
+  assert.deepEqual([at({ now: 'x', body: 'y' }).querySelector('button').textContent, at({ now: 'x', body: 'y' }).querySelector('.team-srow__more').hidden], ['Close', false]);
 });
 
-test('the strip is a segmented control of the groups; only an admin\'s Approvals carries the waiting count and says it in words', () => {
-  globalThis.inventory = { segmentedControl: require('../renderer/inventory/segmented-control') };
-  try {
-    const doc = new JSDOM('<!doctype html><body></body>').window.document;
-    const draw = (html) => { doc.body.innerHTML = html; return [...doc.querySelectorAll('[role="radio"]')]; };
-    const none = draw(groups.stripHtml({ value: 'people', groups: groups.visible({ admin: true }), waiting: 0 }));
-    assert.deepEqual(none.map((b) => [b.dataset.value, b.getAttribute('aria-checked')]), [['knows', 'false'], ['people', 'true'], ['approvals', 'false'], ['workspace', 'false'], ['activity', 'false'], ['leave', 'false']]);
-    assert.equal(doc.querySelector('.team-group-tabs').getAttribute('aria-label'), 'Settings group');
-    assert.equal(doc.querySelector('.inv-segmented-count'), null);
-    const two = draw(groups.stripHtml({ value: 'knows', groups: groups.visible({ admin: true }), waiting: 2 }));
-    assert.deepEqual(two.filter((b) => b.querySelector('.inv-segmented-count')).map((b) => [b.dataset.value, b.getAttribute('aria-label')]), [['approvals', 'Approvals, 2 requests wait for you']]);
-    assert.equal(draw(groups.stripHtml({ value: 'knows', groups: groups.visible({ admin: false }), waiting: 0 })).length, 5);
-  } finally {
-    delete globalThis.inventory;
-  }
-});
-
-test('the frame holds each group\'s parts in order, hidden, with a head part; a head names its group and says who changes it', () => {
-  const doc = new JSDOM('<!doctype html><body></body>').window.document;
-  doc.body.innerHTML = groups.frameHtml();
+test('the frame holds each group\'s lines in order, hidden until the page shows them; a head names its group and says who changes it', () => {
+  const doc = draw(groups.frameHtml());
   const wrappers = [...doc.querySelectorAll('section.team-group')];
   assert.deepEqual(wrappers.map((el) => [el.dataset.teamGroup, el.hidden, el.getAttribute('aria-labelledby')]), groups.GROUPS.map((g) => [g.id, true, 'teamProjectGroup_' + g.id]));
-  assert.deepEqual([...wrappers[2].querySelectorAll('[data-page-part]')].map((el) => el.dataset.pagePart), ['head-approvals', 'rules', 'review']);
   assert.deepEqual([...doc.querySelectorAll('[data-page-part]')].map((el) => el.dataset.pagePart), groups.partNames());
-  doc.body.innerHTML = groups.headHtml(groups.visible({ admin: true })[1]) + groups.headHtml({ id: 'activity', label: 'Activity & more', who: '' });
-  assert.deepEqual([...doc.querySelectorAll('.team-group__heading')].map((el) => [el.id, el.tagName, el.textContent]), [['teamProjectGroup_people', 'H3', 'People'], ['teamProjectGroup_activity', 'H3', 'Activity & more']]);
-  assert.deepEqual([...doc.querySelectorAll('.team-group__who')].map((el) => el.textContent), ['Admins change these'], 'no who-line, no paragraph');
+  const head = draw(groups.headHtml(groups.GROUPS[2]));
+  assert.deepEqual([head.querySelector('h3').id, head.querySelector('h3').textContent, head.querySelector('.team-group__who').textContent], ['teamProjectGroup_commands', 'Running commands', 'Admins change these']);
 });
 
-// P5 (Team UI audit): at a narrow width "Leave or delete" must not sit alone on a wrapped capsule line. The strip is a stacked
-// list unless the view is wide (the wide-view capsule is an @container rule); the declared rules are read from the parsed cascade.
-test('P5: the strip stacks as a list with Leave or delete last and apart, and the selected group is still marked', () => {
-  const { loadCascade, assertDeclares } = require('./helpers/css-cascade');
-  globalThis.inventory = { segmentedControl: require('../renderer/inventory/segmented-control') };
-  try {
-    const dom = new JSDOM('<!doctype html><body></body>');
-    const { document } = dom.window;
-    document.body.innerHTML = groups.stripHtml({ value: 'people', groups: groups.visible({ admin: true, mayDelete: true }), waiting: 0 });
-    const strip = document.querySelector('.team-group-tabs');
-    const options = [...strip.querySelectorAll('.inv-segmented-option')];
-    assert.equal(options.at(-1).dataset.value, 'leave', 'the danger section is the final one');
-    assert.equal(options.at(-1).textContent.trim(), 'Leave or delete');
-    const css = loadCascade();
-    assertDeclares(css, '.team-group-tabs.inv-segmented', { 'flex-direction': 'column', 'align-self': 'stretch' }, { at: null });
-    assertDeclares(css, '.team-group-tabs.inv-segmented', { 'flex-direction': 'row' }, { at: /min-width: 1100px/ });
-    assertDeclares(css, '.team-group-tabs .inv-segmented-option', { 'justify-content': 'flex-start' }, { at: null });
-    assertDeclares(css, '.team-group-tabs .inv-segmented-option[data-value="leave"]', { 'margin-block-start': /var\(--space-/ }, { at: null });
-    assert.deepEqual(options.map((o) => o.getAttribute('aria-checked')), ['false', 'true', 'false', 'false', 'false', 'false'], 'the selected group stays marked');
-    assert.ok(options[1].classList.contains('inv-segmented-option--on'));
-  } finally {
-    delete globalThis.inventory;
-  }
+test('the groups are set apart: a rule, space above it and a heading above the text size', () => {
+  const css = loadCascade({ sheets: ['styles/team-projects-settings.css', 'styles/team-set-rows.css'] });
+  assertDeclares(css, '.team-group', { 'border-block-start': /^1px solid/, 'padding-block-start': 'var(--space-12)' }, { at: null });
+  assertDeclares(css, '.team-page .team-group__heading', { 'font-size': 'var(--font-size-heading)' }, { at: null });
+  assertDeclares(css, '.team-srow__more', { 'padding-inline-start': '0' }, { at: /max-width: 720px/ });
+});
+
+test('who is in the project and long lists are said in one line', () => {
+  const nameOf = (id) => ({ m: 'Maya', l: 'Lena' })[id];
+  assert.equal(groups.membersText([{ member_id: 'd', role: 'admin' }, { member_id: 'm', role: 'writer' }, { member_id: 'l', role: 'reader' }], { me: 'd', nameOf }), 'You (admin), Maya, and Lena (can only read)');
+  assert.equal(setRows.someText(['a', 'b', 'c', 'd', 'e'], 3), 'a, b, and 3 more');
+  assert.equal(setRows.someText(['a', 'b', 'c'], 3), 'a, b, and c');
 });
 
 test('C4: People add bar sits above the member list, stays disabled when full, and Remove keeps its button while opening a danger modal', async (t) => {

@@ -1,18 +1,18 @@
 /* styles/chat-selection-v2.css
  *
  * F4/F5/F6: multi-select mode visual layer. Scoped to
- *   .chat-entry-select-handle  â€” per-row checkbox affordance
- *   [data-selected="true"]     â€” selected chat-entry highlight
- *   .selection-action-bar      â€” floating action bar above the timeline
- *   .selection-action-bar-export-menu â€” export-format dropdown
+ *   .chat-entry-select-handle  — per-row checkbox affordance
+ *   [data-selected="true"]     — selected chat-entry highlight
+ *   .selection-action-bar      — floating action bar above the timeline
+ *   .selection-action-bar-export-menu — export-format dropdown
  *
- * Sibling stylesheet â€” registered in styles.css immediately after
+ * Sibling stylesheet — registered in styles.css immediately after
  * chat-bubble-editor-v2.css so the cascade resolves base bubble rules first,
  * then the selection overrides. Visual vocabulary matches D3 hover-actions
  * (accent-tinted V2 surface).
  */
 
-/* â”€â”€ Per-row selection-handle (checkbox) â”€â”€ */
+/* ── Per-row selection-handle (checkbox) ── */
 
 .chat-entry-select-handle {
   position: absolute;
@@ -49,12 +49,12 @@
 }
 
 .chat-entry-select-handle[aria-checked="true"] .chat-entry-select-handle-glyph::before {
-  content: "âœ“";
+  content: "✓";
   font-size: var(--font-size-caption);
   color: var(--text-primary);
 }
 
-/* â”€â”€ Selected chat-entry highlight â”€â”€ */
+/* ── Selected chat-entry highlight ── */
 
 .chat-entry[data-selected="true"] {
   background: color-mix(in srgb, var(--accent-cyan) 8%, transparent);
@@ -67,7 +67,7 @@
   position: relative;
 }
 
-/* â”€â”€ Selection action bar (floating toolbar) â”€â”€ */
+/* ── Selection action bar (floating toolbar) ── */
 
 .chat-selection-overlay-host {
   position: sticky;
@@ -142,7 +142,7 @@
   border-color: var(--line);
 }
 
-/* â”€â”€ Export submenu â”€â”€ */
+/* ── Export submenu ── */
 
 .selection-action-bar-export-wrap {
   position: relative;

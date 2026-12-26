@@ -2,7 +2,7 @@
  * A 288px left column (team switcher, Wants to join, People) beside the main
  * area; the frame the chat slice (2a-5) fills later. Loaded on the tab's first
  * activation, with team-settings.css for the shared person row. No side bars,
- * no cards, no motion: hierarchy comes from spacing, weight and alignment, and
+ * no cards: hierarchy comes from spacing, weight and alignment (motion is team-motion.css, row 271), and
  * a state is always said in words beside its dot (the inventory status row).
  * Colours and spacing are tokens from foundation.css; the few fixed sizes
  * (the 288px column, the 520px measure, the 720px breakpoint) are the mockup's
@@ -459,9 +459,11 @@
 .team-ov-fact--wide { display: block; min-height: 0; padding-top: 0; border-top: 0; }
 .team-ov-fact__wide { padding-bottom: var(--space-4); }
 .team-ov-people { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 0 var(--space-8); }
-.team-ov-people .team-row { padding-inline: 0; }
+/* A name is never cut while there is room: the role and Change icon wrap under it instead. */
+/* Lines start at the top, so a name keeps its height beside a cell that has Change icon under it. */
+.team-ov-people .team-row { flex-wrap: wrap; align-content: flex-start; padding-inline: 0; }
 /* The role sits beside its own name: at the cell's far edge it read as the next person's (live run 2026-11-25). */
-.team-ov-people .team-row__name { flex: 0 1 auto; }
+.team-ov-people .team-row__name { flex: 0 1 auto; max-width: calc(100% - var(--space-16)); }
 .team-ov-people__edit { flex: none; white-space: nowrap; }
 .team-ov-log { color: var(--text-secondary); }
 .team-ov-log li { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: var(--space-6); padding: var(--space-2) 0; }

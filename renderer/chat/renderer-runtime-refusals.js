@@ -61,6 +61,11 @@
   var IMAGE_RENDER = entry('loop', 'calm', null,
     jt('chat.runtimeRefusal.imageRender.title', 'An image is being drawn'),
     jt('chat.runtimeRefusal.imageRender.hint', 'Send again when it finishes — your draft is back in the composer.'));
+  /* A render Jenny cannot prove ended (she was closed mid-render) keeps the GPU
+   * until the owner cleans it up beside the image engine. */
+  var RENDER_UNPROVEN = entry('loop', 'danger', 'open_settings',
+    jt('chat.runtimeRefusal.renderUnproven.title', "Jenny can't tell if the last image finished drawing"),
+    jt('chat.runtimeRefusal.renderUnproven.hint', 'The graphics card stays reserved for it. Clean it up in Settings › Models, under the image engine, then send again. Your draft is back in the composer.'));
   var SNAPSHOT_STALE = entry('loop', 'calm', null,
     jt('chat.runtimeRefusal.snapshotStale.title', 'The work list moved on'),
     jt('chat.runtimeRefusal.snapshotStale.hint', 'Refresh to see the current queue.'));
@@ -146,6 +151,7 @@
     runtime_closing: RUNTIME_CLOSING,
     gpu_busy_plugin: IMAGE_RENDER,
     gpu_lease_held: IMAGE_RENDER,
+    gpu_render_unproven: RENDER_UNPROVEN,
     runtime_disabled: RUNTIME_DISABLED,
     runtime_transcript_cache_pressure: TRANSCRIPT_PRESSURE,
     session_pending_capacity: SESSION_QUEUE_FULL,
@@ -168,6 +174,8 @@
     runtime_resume_refused: RESUME_REFUSED,
     work_not_paused: WORK_NOT_PAUSED,
     runtime_checkpoint_required: CHECKPOINT_REQUIRED,
+    /* Paused by a tool Jenny no longer has: the same way out, Discard and send again. */
+    runtime_resume_retired_wait: CHECKPOINT_REQUIRED,
     work_not_found: WORK_GONE,
     runtime_work_not_found: WORK_GONE,
     runtime_store_read_only: RUNTIME_STORE_READ_ONLY,

@@ -15,6 +15,7 @@ const { REMOTE_LIMITS } = require('./remote-limits');
 const { remoteError } = require('./remote-errors');
 const { cleanLabel } = require('./remote-contracts');
 const { TRANSPORTS } = require('./remote-policy');
+const { isUsableKey } = require('./remote-passkey');
 
 const RECORD_KEY = 'remote_control:v2:record';
 const RECORD_SCHEMA = 1;
@@ -24,6 +25,7 @@ const HASH_RE = /^[a-f0-9]{64}$/;
 const DEVICE_ID_RE = /^rdev_[a-f0-9]{24}$/;
 const ORIGIN_RE = /^https?:\/\/[A-Za-z0-9.-]{1,253}(?::\d{1,5})?$/;
 const PUSH_KEY_RE = /^[A-Za-z0-9_-]{16,96}$/;
+const CREDENTIAL_ID_RE = /^[A-Za-z0-9_-]{1,1364}$/;
 
 function sha256Hex(value) {
   return crypto.createHash('sha256').update(String(value), 'utf8').digest('hex');
@@ -67,6 +69,20 @@ function cleanPush(input) {
   return { endpoint, p256dh: input.p256dh, auth: input.auth };
 }
 
+// Full control (row 277): the passkey the owner confirmed on the PC, or null. Anything that does not read as a whole,
+// usable key on an HTTPS address is null, so a damaged record means a standard phone. The field is additive: an
+// older Jenny drops it, and the phone is standard there too.
+function cleanFullControl(input) {
+  if (!input || typeof input !== 'object') return null;
+  const origin = String(input.origin || '');
+  if (!ORIGIN_RE.test(origin) || !origin.startsWith('https://')) return null;
+  if (!CREDENTIAL_ID_RE.test(String(input.credential_id || '')) || !isTime(input.confirmed_at)) return null;
+  if (!isUsableKey(input.public_key, input.algorithm) || !/^[a-f0-9]{64}$/.test(String(input.key_hash || ''))) return null;
+  return {
+    credential_id: input.credential_id, public_key: input.public_key, algorithm: input.algorithm, key_hash: input.key_hash, origin, confirmed_at: input.confirmed_at,
+  };
+}
+
 function cleanDevice(input) {
   if (!input || typeof input !== 'object' || !DEVICE_ID_RE.test(String(input.device_id || ''))) return null;
   const label = cleanLabel(input.label || '');
@@ -87,6 +103,7 @@ function cleanDevice(input) {
     last_seen_at: isTime(input.last_seen_at) ? input.last_seen_at : input.created_at,
     sessions,
     push: cleanPush(input.push),
+    full_control: cleanFullControl(input.full_control),
   };
 }
 
@@ -118,6 +135,8 @@ function publicDevice(device, now) {
     created_at: device.created_at,
     last_seen_at: device.last_seen_at,
     push: Boolean(device.push),
+    // Whether, and for which address; the key itself is never projected.
+    full_control: device.full_control ? { origin: device.full_control.origin, confirmed_at: device.full_control.confirmed_at } : null,
     sessions: device.sessions
       .filter((session) => session.expires_at > now)
       .map((session) => ({ origin: session.origin, transport: session.transport, last_seen_at: session.last_seen_at })),
@@ -142,7 +161,13 @@ function createRemoteDeviceStore({ getSecureStore, now = Date.now, randomBytes =
   const listeners = new Set();
   // JB-011: a revoke or Forget All whose write failed still holds here, until a
   // write succeeds. Every read filters by them, so the old cookie stays refused.
+  // While any of these is held nothing is cached, so every later load tries the write again (JB-478).
   const revokedPending = new Set();
+  // The same for Full control the owner took away: the phone stays paired, without it.
+  const standardPending = new Set();
+  // JB-479: the same for one address's sign-out, as `device\norigin`. A sign-in there again is only kept by a write,
+  // which clears these first, so it is never caught by one.
+  const signedOutPending = new Set();
   // A Forget All whose delete failed and whose devices could not be read either: every device
   // stored now is held as forgotten until a write succeeds.
   let forgetEveryStored = false;
@@ -150,13 +175,31 @@ function createRemoteDeviceStore({ getSecureStore, now = Date.now, randomBytes =
   const readyStore = () => readyRemoteStore(getSecureStore);
 
   function pending() {
-    return revokedPending.size > 0 || forgetEveryStored;
+    return revokedPending.size > 0 || standardPending.size > 0 || signedOutPending.size > 0 || forgetEveryStored;
+  }
+
+  function clearPending() {
+    revokedPending.clear();
+    standardPending.clear();
+    signedOutPending.clear();
+    forgetEveryStored = false;
+  }
+
+  // The device without its signed-out addresses; null when that leaves none.
+  function withoutSignedOut(device) {
+    const sessions = device.sessions.filter((session) => !signedOutPending.has(`${device.device_id}\n${session.origin}`));
+    if (sessions.length === device.sessions.length) return device;
+    return sessions.length > 0 ? { ...device, sessions } : null;
   }
 
   // A device paired after a failed Forget All is kept: the hold names devices, not a time (JB-033).
   function withoutPending(record) {
     const devices = forgetEveryStored ? [] : record.devices.filter((device) => !revokedPending.has(device.device_id));
-    return devices.length === record.devices.length ? record : { schema: RECORD_SCHEMA, devices };
+    return {
+      schema: RECORD_SCHEMA,
+      devices: devices.map(withoutSignedOut).filter(Boolean)
+        .map((device) => (standardPending.has(device.device_id) ? { ...device, full_control: null } : device)),
+    };
   }
 
   function load() {
@@ -169,9 +212,9 @@ function createRemoteDeviceStore({ getSecureStore, now = Date.now, randomBytes =
       cached = record;
       return cached;
     }
-    // Try to make a failed removal stick now; a failure keeps it in memory.
-    try { save(record); } catch { cached = record; }
-    return cached;
+    // Try to make a failed removal stick now. A failure answers with the filtered record and caches nothing.
+    try { save(record); } catch { return record; }
+    return record;
   }
 
   function save(record) {
@@ -184,8 +227,7 @@ function createRemoteDeviceStore({ getSecureStore, now = Date.now, randomBytes =
       throw remoteError('not_reachable', 'secure_store');
     }
     // Every record saved came through load(), which filtered the pending removals: they are on disk now.
-    revokedPending.clear();
-    forgetEveryStored = false;
+    clearPending();
     cached = record;
   }
 
@@ -225,7 +267,7 @@ function createRemoteDeviceStore({ getSecureStore, now = Date.now, randomBytes =
       if (!clean) throw remoteError('invalid_request', 'bad_pair_request');
       device = {
         device_id: `rdev_${randomBytes(12).toString('hex')}`,
-        label: clean, created_at: at, last_seen_at: at, sessions: [], push: null,
+        label: clean, created_at: at, last_seen_at: at, sessions: [], push: null, full_control: null,
       };
       devices.push(device);
     }
@@ -335,12 +377,22 @@ function createRemoteDeviceStore({ getSecureStore, now = Date.now, randomBytes =
   function signOut(deviceId, origin) {
     bumpEpoch(deviceId);
     let kept = false;
-    const changed = mutateDevice(deviceId, (device) => {
-      const sessions = device.sessions.filter((session) => session.origin !== origin);
-      kept = sessions.length > 0;
-      return kept ? { ...device, sessions } : null;
-    });
-    if (changed) emit(kept ? { type: 'signed_out', device_id: deviceId, origin } : { type: 'revoked', device_id: deviceId });
+    const ended = () => (kept ? { type: 'signed_out', device_id: deviceId, origin } : { type: 'revoked', device_id: deviceId });
+    let changed;
+    try {
+      changed = mutateDevice(deviceId, (device) => {
+        const sessions = device.sessions.filter((session) => session.origin !== origin);
+        kept = sessions.length > 0;
+        return kept ? { ...device, sessions } : null;
+      });
+    } catch (err) {
+      // JB-479: like a revoke. A record that could not even be read counts as the last address.
+      signedOutPending.add(`${deviceId}\n${origin}`);
+      cached = null;
+      emit(ended());
+      throw err;
+    }
+    if (changed) emit(ended());
     return changed;
   }
 
@@ -360,8 +412,7 @@ function createRemoteDeviceStore({ getSecureStore, now = Date.now, randomBytes =
       emit({ type: 'forgot_all' });
       throw remoteError('not_reachable', 'secure_store');
     }
-    revokedPending.clear();
-    forgetEveryStored = false;
+    clearPending();
     cached = { schema: RECORD_SCHEMA, devices: [] };
     emit({ type: 'forgot_all' });
   }
@@ -370,6 +421,34 @@ function createRemoteDeviceStore({ getSecureStore, now = Date.now, randomBytes =
     const push = subscription === null ? null : cleanPush(subscription);
     if (subscription !== null && !push) throw remoteError('invalid_request', 'bad_push_subscription');
     return mutateDevice(deviceId, (device) => ({ ...device, push }));
+  }
+
+  // The passkey a phone's checks are verified against, or null for a standard phone. Main process only.
+  function fullControl(deviceId) {
+    const stored = load().devices.find((device) => device.device_id === deviceId)?.full_control;
+    return stored ? {
+      credentialId: stored.credential_id, publicKey: stored.public_key, algorithm: stored.algorithm, keyHash: stored.key_hash, origin: stored.origin,
+    } : null;
+  }
+
+  // Set only after the owner confirmed the code on the PC; null takes Full control away. False when the phone is not paired.
+  function setFullControl(deviceId, credential) {
+    const next = credential === null ? null : cleanFullControl({
+      credential_id: credential.credentialId, public_key: credential.publicKey, algorithm: credential.algorithm,
+      key_hash: credential.keyHash, origin: credential.origin, confirmed_at: credential.confirmedAt,
+    });
+    if (credential !== null && !next) throw remoteError('invalid_request', 'passkey_key');
+    const removed = () => emit({ type: 'full_control_removed', device_id: deviceId });
+    let changed;
+    try {
+      changed = mutateDevice(deviceId, (device) => ({ ...device, full_control: next }));
+    } catch (err) {
+      // Taken away all the same, as a revoke is: it must not come back with the next read or a restart that could write.
+      if (next === null) { standardPending.add(deviceId); cached = null; removed(); }
+      throw err;
+    }
+    if (changed && next === null) removed();
+    return changed;
   }
 
   // Endpoint and keys for the push sender only; never projected to a device or the renderer.
@@ -393,6 +472,8 @@ function createRemoteDeviceStore({ getSecureStore, now = Date.now, randomBytes =
     signOut,
     forgetAll,
     setPushSubscription,
+    fullControl,
+    setFullControl,
     listPushSubscriptions,
     onChange,
     count: () => load().devices.length,
@@ -407,6 +488,7 @@ module.exports = { readyRemoteStore,
   RECORD_SCHEMA,
   createRemoteDeviceStore,
   csrfTokenFor,
+  sha256Hex,
   csrfMatches,
   parseRecord,
 };

@@ -92,7 +92,7 @@
         showToastMessage(jt('commandSandbox.offer.body', 'Commands can run offline inside Docker instead of directly on this PC.'), {
           title: jt('commandSandbox.offer.title', 'Docker sandbox available'),
           tone: 'info',
-          sticky: false,
+          sticky: true, // waits for an answer; closing it runs onExpire: "not now"
           dedupeKey: 'command-sandbox-offer',
           onExpire,
           actions: [

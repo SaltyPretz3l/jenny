@@ -53,6 +53,157 @@ function isAffectedSource(relPath) {
   return rel.startsWith('sidecar/') && rel.endsWith('.py');
 }
 
+// JB-266: GitHub Actions runs no cargo for these crates (hosted qualification is owner-run, owner 2026-12-20), so
+// the inner loop runs a changed crate's gate itself: cargo fmt --check, clippy -D warnings and cargo test, the gate
+// AGENTS.md asks of a Rust component. Workspace members run from native/; an excluded crate (its own Cargo.lock)
+// runs from its own folder.
+const RUST_ROOT = 'native';
+const RUST_EXCLUDED_CRATES = new Set(['jenny-file-access']);
+// JB-289: a crate whose Cargo.toml declares [features] also runs under --all-features, since a plain
+// `cargo test -p` never compiles the feature-gated code (jenny-ndjson's async, secret-wiping reader).
+const RUST_DEFAULT_FEATURE_CRATES = ['jenny-ndjson'];
+// Whole workspace plus the excluded crates: what runs when the changed set cannot be trusted.
+const RUST_ALL = ['*', ...RUST_EXCLUDED_CRATES];
+
+function isRustSource(relPath) {
+  const rel = String(relPath).split('\\').join('/');
+  if (!rel.startsWith(`${RUST_ROOT}/`) || rel.split('/').includes('target')) return false;
+  return /\.rs$/.test(rel) || /(^|\/)(Cargo\.(toml|lock)|\.cargo\/config\.toml)$/.test(rel);
+}
+
+/** The crates the changed Rust sources belong to, sorted; a workspace-level file names every member. */
+function rustCratesFor(sources, root = ROOT, exists = fs.existsSync) {
+  const crates = new Set();
+  for (const source of sources) {
+    const parts = String(source).split('\\').join('/').split('/');
+    if (parts.length >= 3 && exists(path.join(root, RUST_ROOT, parts[1], 'Cargo.toml'))) crates.add(parts[1]);
+    else if (parts.length === 2) crates.add('*');
+    // cargo also reads native/.cargo/config.toml for the crates outside the workspace.
+    else if (parts[1] === '.cargo') RUST_ALL.forEach((crate) => crates.add(crate));
+  }
+  return [...crates].sort();
+}
+
+function readTextFile(file) {
+  return fs.readFileSync(file, 'utf8');
+}
+
+/**
+ * The path-dependency graph of the Rust crates: { members, deps: Map(crate -> Set(crates it depends on)),
+ * featureCrates }. Members come from native/Cargo.toml, edges from each Cargo.toml's `path = "../X"` entries
+ * (dependencies, dev-, build- and target-specific tables alike). Returns null when anything cannot be read.
+ */
+function readRustGraph(root = ROOT, read = readTextFile) {
+  try {
+    const manifest = read(path.join(root, RUST_ROOT, 'Cargo.toml')).replace(/#.*$/gm, '');
+    const list = /members\s*=\s*\[([^\]]*)\]/.exec(manifest);
+    if (!list) return null;
+    const members = [...list[1].matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+    if (members.length === 0) return null;
+    const nodes = new Set([...members, ...RUST_EXCLUDED_CRATES]);
+    const deps = new Map();
+    const featureCrates = new Set();
+    for (const crate of nodes) {
+      const toml = read(path.join(root, RUST_ROOT, crate, 'Cargo.toml')).replace(/#.*$/gm, '');
+      deps.set(crate, new Set([...toml.matchAll(/\bpath\s*=\s*"\.\.\/([^"/]+)\/?"/g)]
+        .map((match) => match[1]).filter((name) => nodes.has(name))));
+      if (/^\[features\]/m.test(toml) && !RUST_EXCLUDED_CRATES.has(crate)) featureCrates.add(crate);
+    }
+    return { members, deps, featureCrates };
+  } catch {
+    return null;
+  }
+}
+
+/** Pure: `crates` plus every crate that depends on one of them, transitively ('*' keeps the whole workspace). */
+function expandRustDependents(crates, graph) {
+  if (!graph) return RUST_ALL;
+  const selected = new Set(crates.includes('*') ? [...graph.members, '*'] : crates);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const [crate, deps] of graph.deps) {
+      if (!selected.has(crate) && [...deps].some((dep) => selected.has(dep))) {
+        selected.add(crate);
+        grew = true;
+      }
+    }
+  }
+  if (selected.has('*')) for (const member of graph.members) selected.delete(member);
+  return [...selected].sort();
+}
+
+/** The crates to test (changed ones plus their dependents) and the crates to also run --all-features, or the whole set on a parse failure. */
+function resolveRustLane(crates, root = ROOT, read = readTextFile) {
+  if (crates.length === 0) return { crates, featureCrates: RUST_DEFAULT_FEATURE_CRATES };
+  const graph = readRustGraph(root, read);
+  const featureCrates = new Set(RUST_DEFAULT_FEATURE_CRATES);
+  if (graph) for (const crate of graph.featureCrates) featureCrates.add(crate);
+  return { crates: expandRustDependents(crates, graph), featureCrates: [...featureCrates].sort() };
+}
+
+function buildFeatureSteps(crates, featureCrates) {
+  const steps = [];
+  for (const crate of featureCrates) {
+    if (!crates.includes(crate)) continue;
+    steps.push({ cwd: RUST_ROOT, args: ['clippy', '-p', crate, '--all-features', '--all-targets', '--locked', '--', '-D', 'warnings'] });
+    steps.push({ cwd: RUST_ROOT, args: ['test', '-p', crate, '--all-features', '--locked'] });
+  }
+  return steps;
+}
+
+/** Pure: the cargo invocations for `crates` ('*' is the whole workspace), as { cwd, args } in run order. */
+function buildRustLanePlan(crates, featureCrates = RUST_DEFAULT_FEATURE_CRATES) {
+  const steps = [];
+  const workspace = crates.filter((crate) => crate !== '*' && !RUST_EXCLUDED_CRATES.has(crate));
+  const whole = crates.includes('*');
+  // The whole workspace runs once with --all-features instead of again per feature crate.
+  const selection = whole ? ['--workspace', '--all-features'] : workspace.flatMap((crate) => ['-p', crate]);
+  if (whole || workspace.length) {
+    steps.push({ cwd: RUST_ROOT, args: ['fmt', ...(whole ? ['--all'] : selection), '--check'] });
+    steps.push({ cwd: RUST_ROOT, args: ['clippy', ...selection, '--all-targets', '--locked', '--', '-D', 'warnings'] });
+    steps.push({ cwd: RUST_ROOT, args: ['test', ...selection, '--locked'] });
+    if (!whole) steps.push(...buildFeatureSteps(crates, featureCrates));
+  }
+  for (const crate of crates.filter((name) => RUST_EXCLUDED_CRATES.has(name))) {
+    const cwd = `${RUST_ROOT}/${crate}`;
+    steps.push({ cwd, args: ['fmt', '--check'] });
+    steps.push({ cwd, args: ['clippy', '--all-targets', '--locked', '--', '-D', 'warnings'] });
+    steps.push({ cwd, args: ['test', '--locked'] });
+  }
+  return steps;
+}
+
+function runRustLane(steps, run = spawnSync) {
+  let exit = 0;
+  for (const step of steps) {
+    console.log(`[affected] rust lane: (${step.cwd}) cargo ${step.args.join(' ')}`);
+    const result = run('cargo', step.args, { cwd: path.join(ROOT, step.cwd), stdio: 'inherit', shell: false, windowsHide: true });
+    if (result.error) {
+      console.log('[affected] rust lane: cargo is not available; a changed Rust crate needs its cargo gate');
+      return 1;
+    }
+    if (result.status !== 0) exit = result.status === null ? 1 : result.status;
+  }
+  return exit;
+}
+
+// One git pass for both lanes: the affected sources and the changed Rust crates.
+// Deleted paths are collected too: a commit that only deletes a .rs file still changes its crate, and a deleted
+// source still selects the tests that load it. When git collection falls back nothing says what changed under
+// native/, so the Rust lane runs everything rather than skipping silently.
+function collectChangedOnce(root = ROOT, collect = collectChangedSources, exists = fs.existsSync) {
+  const result = collect(root, {
+    sourceFilter: (rel) => isAffectedSource(rel) || isRustSource(rel),
+    diffFilter: 'ACMRD',
+  });
+  const sources = result.sources || [];
+  return {
+    affected: { ...result, sources: sources.filter(isAffectedSource) },
+    rustCrates: result.reason ? RUST_ALL : rustCratesFor(sources.filter(isRustSource), root, exists),
+    rustFallbackReason: result.reason || null,
+  };
+}
+
 // Prefer the repo venv (same resolution as scripts/tests/run-dist-tests.js) so
 // the pytest lane sees the sidecar's installed dependencies.
 function resolvePythonExecutable(root = ROOT, exists = fs.existsSync) {
@@ -264,13 +415,21 @@ function main() {
   const argv = process.argv.slice(2);
   const dryRun = argv.includes('--dry-run');
 
-  const plan = computeAffectedPlan({ root: ROOT });
+  const changed = collectChangedOnce(ROOT);
+  const plan = computeAffectedPlan({ root: ROOT }, { collectChangedSources: () => changed.affected });
   console.log(plan.bannerLine);
   if (plan.fallbackReason) {
     console.log(`NOTE: ${plan.fallbackReason}`);
   }
 
+  if (changed.rustFallbackReason) {
+    console.log(`[affected] rust lane: change detection fell back (${changed.rustFallbackReason}); running the whole workspace`);
+  }
+  const rustLane = resolveRustLane(changed.rustCrates, ROOT);
+  const rustSteps = buildRustLanePlan(rustLane.crates, rustLane.featureCrates);
+
   if (dryRun) {
+    for (const step of rustSteps) console.log(`[affected] dry-run: rust lane: (${step.cwd}) cargo ${step.args.join(' ')}`);
     const { nodeTests, pyTests } = partitionTests(plan.tests);
     if (plan.mode === 'affected') {
       console.log(
@@ -290,7 +449,9 @@ function main() {
     return;
   }
 
-  process.exitCode = runChild(plan);
+  const childExit = runChild(plan);
+  const rustExit = rustSteps.length ? runRustLane(rustSteps) : 0;
+  process.exitCode = childExit !== 0 ? childExit : rustExit;
 }
 
 if (require.main === module) {
@@ -302,6 +463,14 @@ module.exports = {
   partitionTests,
   buildLanePlan,
   isAffectedSource,
+  isRustSource,
+  rustCratesFor,
+  readRustGraph,
+  expandRustDependents,
+  resolveRustLane,
+  collectChangedOnce,
+  buildRustLanePlan,
+  runRustLane,
   resolvePythonExecutable,
   resolvePythonLane,
 };

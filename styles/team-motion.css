@@ -1,0 +1,107 @@
+/* Row 271: docs/plans/TEAM_LIVE_VIEW_AND_MOTION_SPEC_2026-12-22.md
+ * Entry motion only, opacity and transform only, every time and curve a token (the system's reduced motion zeroes them).
+ * `data-arrived` is put on an element that really is new by renderer-team-motion.js and taken off when it is done.
+ * The jump button alone also leaves with motion: it stays in the page while hidden. */
+
+/* An arriving message, Jenny's turn or live row, and the approval card when its dock appears. */
+.team-msg[data-arrived]:not([data-jumped]),
+.team-jenny-live[data-arrived],
+.approval-dock[data-arrived] {
+  animation: team-rise-in var(--motion-duration-regular) var(--motion-ease-emphasis) both;
+}
+
+@keyframes team-rise-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* A reaction chip that appears. */
+.team-react[data-arrived] {
+  animation: team-pop-in var(--motion-duration-regular) var(--motion-ease-elastic) both;
+}
+
+@keyframes team-pop-in {
+  from { opacity: 0; transform: scale(0.7); }
+  to { opacity: 1; transform: none; }
+}
+
+/* The side columns, from the inline end, marked by their owners when they open where no column was open: showing the
+ * Team tab again or closing a preview over a thread moves nothing. */
+.team-turn-pop-host[data-arrived],
+.team-shell > .team-thread[data-arrived],
+.team-shell > .team-preview[data-arrived] {
+  animation: team-side-in var(--motion-duration-regular) var(--motion-ease-emphasis);
+}
+
+[dir="rtl"] .team-turn-pop-host[data-arrived],
+[dir="rtl"] .team-shell > .team-thread[data-arrived],
+[dir="rtl"] .team-shell > .team-preview[data-arrived] {
+  animation-name: team-side-in-rtl;
+}
+
+@keyframes team-side-in {
+  from { opacity: 0; transform: translateX(14px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes team-side-in-rtl {
+  from { opacity: 0; transform: translateX(-14px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* Team's popovers and menus (context menus animate already), and its dialogs' backdrop. */
+.team-pop,
+.team-menu:not([hidden]) {
+  animation: palette-in var(--motion-duration-fast) var(--motion-ease-emphasis);
+}
+
+.inv-step-modal-backdrop:has(> .team-modal) {
+  animation: scrim-in var(--motion-duration-fast) var(--motion-ease-standard);
+}
+
+/* Hover and press. */
+.team-row {
+  transition: background-color var(--transition-fast), color var(--transition-fast);
+}
+
+.team-icon-btn {
+  transition: background-color var(--transition-fast), color var(--transition-fast), transform var(--transition-fast);
+}
+
+.team-icon-btn:active:not(:disabled, [aria-disabled="true"]) {
+  transform: scale(0.94);
+}
+
+/* "Jump to latest" fades and rises in and out. Two classes: `.btn` sets its own transition in a later sheet. */
+.btn.team-jump {
+  transition:
+    opacity var(--transition-fast),
+    transform var(--transition-fast),
+    display var(--motion-duration-fast) allow-discrete,
+    color var(--motion-duration-press) var(--motion-ease-standard),
+    border-color var(--motion-duration-press) var(--motion-ease-standard),
+    background var(--motion-duration-press) var(--motion-ease-standard);
+}
+
+.btn.team-jump[hidden] {
+  opacity: 0;
+  transform: translateY(8px);
+  pointer-events: none;
+}
+
+@starting-style {
+  .btn.team-jump:not([hidden]) {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+/* The messages that take the place of the placeholder rows: opacity only. */
+.team-scroll[data-loaded-in] > * {
+  animation: team-fade-in var(--motion-duration-regular) var(--motion-ease-standard);
+}
+
+@keyframes team-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}

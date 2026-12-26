@@ -77,7 +77,7 @@ function canBind(port) {
 
 function call(port, { method = 'GET', path = '/', headers = {}, body = null } = {}) {
   return new Promise((resolve, reject) => {
-    const payload = body === null ? null : Buffer.from(JSON.stringify(body));
+    const payload = body === null ? null : (Buffer.isBuffer(body) ? body : Buffer.from(JSON.stringify(body)));
     const request = http.request({
       host: '127.0.0.1', port, method, path, agent: false,
       headers: { Host: HOST, ...(payload ? { 'Content-Length': payload.length } : {}), ...headers },

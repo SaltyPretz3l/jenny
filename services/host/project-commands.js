@@ -148,7 +148,9 @@ function createProjectCommandDispatcher({
     }
     const caps = extras?.fileCaps;
     const fileCaps = Number.isSafeInteger(caps?.files) && Number.isSafeInteger(caps?.bytes) ? { files: caps.files, bytes: caps.bytes } : null;
-    return { ...listed, projects, files_supported: extras?.filesSupported === true, ...(fileCaps ? { file_caps: fileCaps } : {}) };
+    return { ...listed, projects, files_supported: extras?.filesSupported === true, ...(fileCaps ? { file_caps: fileCaps } : {}),
+      ...(extras?.fileRaw === true ? { file_raw: true } : {}), // row 271: `files.read` takes `raw` on this host
+      ...(typeof extras?.tickets === 'boolean' ? { tickets: extras.tickets } : {}) }; // row 272: project tickets are on here, or turned off
   }
   async function dispatch(command, context) {
     const initialAuthFailure = identity(command, context);

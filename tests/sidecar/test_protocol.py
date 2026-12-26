@@ -94,6 +94,7 @@ def test_memory_methods_roster() -> None:
         "memory.erase",
         "memory.operations",
         "memory.embed_step",
+        "memory.specialist",
         "memory.reflection_state",
         "memory.policy_epoch",
         "memory.reflect",

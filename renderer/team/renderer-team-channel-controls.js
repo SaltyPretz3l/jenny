@@ -50,6 +50,14 @@
       read_files: j.read_files !== false };
   }
 
+  // Nobody serves, as the Project Chat reads it (renderer-team-project-conversation.js `gpuState`): connected, the list
+  // read, no PC online and unpaused. null, else { team, canShare }.
+  function gpuGone(c, pool) {
+    if (c.state !== 'online' || !pool || pool.nodes.some((n) => n && n.online === true && !n.paused)) return null;
+    const column = load('rendererTeamProjectColumn', './renderer-team-project-column');
+    return { team: (column && column.clean(c.teamName, 64)) || jt('team.conv.thisTeam', 'this team'), canShare: Boolean(c.canWrite) };
+  }
+
   const downReason = () => jt('team.channelBox.downReason', 'The team’s model is not available now: pick another.');
   const askWhy = (reason) => jt('team.channelBox.askBlocked', 'Ask Jenny. {reason}', { reason });
 
@@ -152,7 +160,11 @@
         now = given;
         try {
           const box = controlsOf().box();
-          return { tools: box.tools, model: box.model, above: box.above, hold: box.offline ? box.reason : box.down ? downReason() : '', down: box.down,
+          // With nobody sharing, that is the one line: there is no other model to pick.
+          const gone = gpuGone(c(), o.pool());
+          const words = gone ? load('rendererTeamProjectBox', './renderer-team-project-box') : null;
+          return { tools: box.tools, model: box.model, above: words ? words.noGpuHtml(gone) : box.above,
+            hold: words ? words.noGpuText(gone.team) : box.offline ? box.reason : box.down ? downReason() : '', down: !gone && box.down,
             whyNot: whyNot(), readFiles: readFiles() };
         } finally { now = null; }
       },

@@ -26,12 +26,14 @@ const MAX_TRANSCRIPT_CHARS = 24000;
 const MAX_TRANSCRIPT_NOTE_CHARS = 1500;
 const MAX_TRANSCRIPT_INPUT_CHARS = 1000;
 const MAX_TRANSCRIPT_OUTPUT_CHARS = 2000;
+const REPORT_CAPS = Object.freeze({ note: MAX_TRANSCRIPT_NOTE_CHARS, input: MAX_TRANSCRIPT_INPUT_CHARS, output: MAX_TRANSCRIPT_OUTPUT_CHARS });
 const TOOL_STATUSES = ['running', 'completed', 'failed', 'interrupted'];
 // Child deadlines derive from the parent turn's wall clock, whose longest
 // supported setting is cloud_max_loop_wall_seconds' 86,400 s ceiling (sidecar/ai/config.py).
 const MAX_RUNTIME_MS = 86400000;
 const REPORT_STATUSES = new Set([
   'completed', 'partial', 'failed', 'cancelled', 'rejected', 'skipped_budget',
+  'background', // row 257 1C: a task handed to the background; its result arrives later as a report
 ]);
 const TERMINAL_REASONS = new Set([
   'deadline_exceeded', 'budget_exhausted', 'max_iterations_summary', 'capacity_unavailable',
@@ -322,9 +324,10 @@ function normalizeTranscript(value) {
   return entries;
 }
 
-function normalizeTranscriptEntry(raw, budget) {
+// `caps` are the saved report's unless the helper's own chat is read (row 257, subagent-helper-transcript.js).
+function normalizeTranscriptEntry(raw, budget, caps = REPORT_CAPS) {
   if (raw.kind === 'thought' || raw.kind === 'text') {
-    const note = transcriptField(raw.text, MAX_TRANSCRIPT_NOTE_CHARS, false, budget);
+    const note = transcriptField(raw.text, caps.note, false, budget);
     if (raw.kind === 'text' && !note.text) return null;
     const entry = { kind: raw.kind, text: note.text };
     if (raw.kind === 'thought' && raw.live === true) entry.live = true;
@@ -344,10 +347,10 @@ function normalizeTranscriptEntry(raw, budget) {
   if (TOOL_STATUSES.includes(raw.status)) entry.status = raw.status;
   // An admitted call keeps real paths (HB-012); a refused one may name a path outside the workspace.
   const scrub = raw.status !== 'completed' && raw.status !== 'running';
-  const input = transcriptField(raw.input, MAX_TRANSCRIPT_INPUT_CHARS, scrub, budget);
+  const input = transcriptField(raw.input, caps.input, scrub, budget);
   if (input.text) entry.input = input.text;
   if (raw.input_truncated === true || input.cut) entry.input_truncated = true;
-  const output = transcriptField(raw.output, MAX_TRANSCRIPT_OUTPUT_CHARS, scrub, budget);
+  const output = transcriptField(raw.output, caps.output, scrub, budget);
   if (output.text) entry.output = output.text;
   const outputChars = optionalInteger(raw.output_chars, 0, MAX_TOKEN_COUNT)
     ?? (output.cut ? output.length : null);
@@ -517,6 +520,8 @@ module.exports = {
   normalizeSubagentMetadata,
   normalizeSubagentReport,
   normalizeTranscript,
+  normalizeTranscriptEntry,
+  transcriptField,
   normalizeUsage,
   normalizeChildActivity,
 };

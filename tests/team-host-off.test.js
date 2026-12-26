@@ -64,7 +64,7 @@ for (const flags of [{ team: false }, undefined]) {
     const touched = spyFs(t, path.join(dir, 'team-host'));
     const { registerTeam } = require('../services/main/team-registration');
     const ipcMain = fakeIpcMain();
-    const result = registerTeam(ipcMain, { featureFlags: flags, backendService: fakeBackend(flags), userDataPath: dir,
+    const result = registerTeam(ipcMain, { authorization: { authorize: () => true }, featureFlags: flags, backendService: fakeBackend(flags), userDataPath: dir,
       getSecureStore: () => { throw new Error('no secure store'); } });
     await new Promise((resolve) => { setImmediate(resolve); });
     assert.equal(result.registered, false);
@@ -82,7 +82,7 @@ test('flag on, no host: host handlers exist; member calls load no host module an
   const ipcMain = fakeIpcMain();
   const shutdown = [];
   const secureStore = createMemorySecureStore();
-  registerTeam(ipcMain, { featureFlags: { team: true }, backendService: fakeBackend({ team: true }), userDataPath: dir,
+  registerTeam(ipcMain, { authorization: { authorize: () => true }, featureFlags: { team: true }, backendService: fakeBackend({ team: true }), userDataPath: dir,
     getSecureStore: () => secureStore, getMainLifecycle: () => ({ registerShutdownTask: (task) => shutdown.push(task) }),
     readOfflineMode: () => 'disabled' });
   for (const channel of ['team:host-deploy', 'team:host-stop', 'team:host-status', 'team:host-recover', 'team:host-internet']) {
@@ -108,7 +108,7 @@ test('flag on: hostStatus with no host answers stopped, deployed false, and load
   const ipcMain = fakeIpcMain();
   const shutdown = [];
   let storeAsked = 0;
-  registerTeam(ipcMain, { featureFlags: { team: true }, backendService: fakeBackend({ team: true }), userDataPath: dir,
+  registerTeam(ipcMain, { authorization: { authorize: () => true }, featureFlags: { team: true }, backendService: fakeBackend({ team: true }), userDataPath: dir,
     getSecureStore: () => { storeAsked += 1; return createMemorySecureStore(); },
     getMainLifecycle: () => ({ registerShutdownTask: (task) => shutdown.push(task) }), readOfflineMode: () => 'disabled',
     hostOptions: { fork: () => { throw new Error('no spawn expected'); } } });
@@ -134,7 +134,7 @@ test('the shutdown task waits for both stops even when one of them fails', async
   const fakeService = { handle: async () => ({ ok: true }), startExisting: async () => {},
     stopAll: () => new Promise((resolve) => { setTimeout(() => { serviceStopped = true; resolve(); }, 50); }) };
   const fakeHost = { handle: async () => ({ ok: true }), stop: async () => { throw new Error('host stop failed'); } };
-  registerTeam(ipcMain, { featureFlags: { team: true }, backendService: fakeBackend({ team: true }), userDataPath: dir,
+  registerTeam(ipcMain, { authorization: { authorize: () => true }, featureFlags: { team: true }, backendService: fakeBackend({ team: true }), userDataPath: dir,
     getSecureStore: () => createMemorySecureStore(), getMainLifecycle: () => ({ registerShutdownTask: (task) => shutdown.push(task) }),
     loadService: () => ({ createTeamService: () => fakeService }), loadHost: () => ({ createHostController: () => fakeHost }),
     loadHostLaunch: () => ({ hostEnvironment: () => ({}) }), readOfflineMode: () => 'disabled' });
@@ -160,7 +160,7 @@ test('the host going running asks the loaded team service to retry the host team
   const fakeService = { handle: async () => ({ ok: true }), startExisting: async () => {}, stopAll: async () => {},
     retryTeam: (...args) => { retries.push(args); } };
   const fakeHost = { handle: async () => ({ ok: true }), stop: async () => {} };
-  registerTeam(ipcMain, { featureFlags: { team: true }, backendService: fakeBackend({ team: true }), userDataPath: dir,
+  registerTeam(ipcMain, { authorization: { authorize: () => true }, featureFlags: { team: true }, backendService: fakeBackend({ team: true }), userDataPath: dir,
     getSecureStore: () => createMemorySecureStore(), sendBridgeEvent: (channel) => pushed.push(channel),
     loadService: () => { loads += 1; return { createTeamService: () => fakeService }; },
     loadHost: () => ({ createHostController: (options) => { hostSend = options.sendState; return fakeHost; } }),

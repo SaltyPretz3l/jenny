@@ -11,14 +11,12 @@
         "local": {
           "runnable_turns": 1,
           "inference_requests": 1,
-          "descendants": 8,
-          "descendant_depth": 2
+          "descendants": 8
         },
         "cloud": {
           "runnable_turns": 2,
           "inference_requests": 4,
-          "descendants": 16,
-          "descendant_depth": 3
+          "descendants": 16
         },
         "resources": {
           "tool_operations": 2,
@@ -243,6 +241,7 @@
           "maxWebToolCallsPerTurn",
           "maxLoopWallSeconds"
         ],
+        "fresh": false,
         "available": true,
         "dismissed": false,
         "appliedKeys": [],
@@ -258,7 +257,10 @@
         "trayNoticeShown": false,
         "pushEnabled": false,
         "webhookEnabled": false,
-        "webhookUrl": ""
+        "webhookUrl": "",
+        "filesEnabled": true,
+        "keepAwake": "off",
+        "lanAdapter": null
       },
       "preferredEngineType": "",
       "lastChatgptModel": "",
@@ -268,6 +270,11 @@
       "browserUseActionCues": true,
       "uiLanguage": "en",
       "use24HourTime": false,
+      "helpersWakeJenny": true,
+      "helpersModelResume": true,
+      "helpersWrite": true,
+      "helpersMessage": true,
+      "specialistMemoryReview": false,
       "drawingInstructions": "short",
       "safetyMode": "normal",
       "autoApproveStreakCap": 250,
@@ -468,14 +475,12 @@
         "local": {
           "runnable_turns": 1,
           "inference_requests": 1,
-          "descendants": 8,
-          "descendant_depth": 2
+          "descendants": 8
         },
         "cloud": {
           "runnable_turns": 2,
           "inference_requests": 4,
-          "descendants": 16,
-          "descendant_depth": 3
+          "descendants": 16
         },
         "resources": {
           "tool_operations": 2,
@@ -698,6 +703,7 @@
           "maxWebToolCallsPerTurn",
           "maxLoopWallSeconds"
         ],
+        "fresh": false,
         "available": true,
         "dismissed": false,
         "appliedKeys": [],
@@ -713,7 +719,10 @@
         "trayNoticeShown": false,
         "pushEnabled": false,
         "webhookEnabled": false,
-        "webhookUrl": ""
+        "webhookUrl": "",
+        "filesEnabled": true,
+        "keepAwake": "off",
+        "lanAdapter": null
       },
       "preferredEngineType": "",
       "lastChatgptModel": "",
@@ -723,6 +732,11 @@
       "browserUseActionCues": true,
       "uiLanguage": "en",
       "use24HourTime": false,
+      "helpersWakeJenny": true,
+      "helpersModelResume": true,
+      "helpersWrite": true,
+      "helpersMessage": true,
+      "specialistMemoryReview": false,
       "drawingInstructions": "short",
       "safetyMode": "normal",
       "autoApproveStreakCap": 250,
@@ -925,14 +939,12 @@
         "local": {
           "runnable_turns": 1,
           "inference_requests": 1,
-          "descendants": 8,
-          "descendant_depth": 2
+          "descendants": 8
         },
         "cloud": {
           "runnable_turns": 2,
           "inference_requests": 4,
-          "descendants": 16,
-          "descendant_depth": 3
+          "descendants": 16
         },
         "resources": {
           "tool_operations": 2,
@@ -1160,6 +1172,7 @@
           "maxWebToolCallsPerTurn",
           "maxLoopWallSeconds"
         ],
+        "fresh": false,
         "available": true,
         "dismissed": false,
         "appliedKeys": [],
@@ -1175,7 +1188,10 @@
         "trayNoticeShown": false,
         "pushEnabled": false,
         "webhookEnabled": false,
-        "webhookUrl": ""
+        "webhookUrl": "",
+        "filesEnabled": true,
+        "keepAwake": "off",
+        "lanAdapter": null
       },
       "preferredEngineType": "",
       "lastChatgptModel": "",
@@ -1185,6 +1201,11 @@
       "browserUseActionCues": true,
       "uiLanguage": "en",
       "use24HourTime": false,
+      "helpersWakeJenny": true,
+      "helpersModelResume": true,
+      "helpersWrite": true,
+      "helpersMessage": true,
+      "specialistMemoryReview": false,
       "drawingInstructions": "short",
       "safetyMode": "normal",
       "autoApproveStreakCap": 250,
@@ -1364,14 +1385,12 @@
         "local": {
           "runnable_turns": 1,
           "inference_requests": 1,
-          "descendants": 8,
-          "descendant_depth": 2
+          "descendants": 8
         },
         "cloud": {
           "runnable_turns": 2,
           "inference_requests": 4,
-          "descendants": 16,
-          "descendant_depth": 3
+          "descendants": 16
         },
         "resources": {
           "tool_operations": 2,
@@ -1597,6 +1616,7 @@
           "maxWebToolCallsPerTurn",
           "maxLoopWallSeconds"
         ],
+        "fresh": false,
         "available": true,
         "dismissed": false,
         "appliedKeys": [],
@@ -1612,7 +1632,10 @@
         "trayNoticeShown": false,
         "pushEnabled": false,
         "webhookEnabled": false,
-        "webhookUrl": ""
+        "webhookUrl": "",
+        "filesEnabled": true,
+        "keepAwake": "off",
+        "lanAdapter": null
       },
       "preferredEngineType": "",
       "lastChatgptModel": "",
@@ -1622,6 +1645,11 @@
       "browserUseActionCues": true,
       "uiLanguage": "en",
       "use24HourTime": false,
+      "helpersWakeJenny": true,
+      "helpersModelResume": true,
+      "helpersWrite": true,
+      "helpersMessage": true,
+      "specialistMemoryReview": false,
       "drawingInstructions": "short",
       "safetyMode": "normal",
       "autoApproveStreakCap": 250,
@@ -1803,14 +1831,12 @@
         "local": {
           "runnable_turns": 1,
           "inference_requests": 1,
-          "descendants": 8,
-          "descendant_depth": 2
+          "descendants": 8
         },
         "cloud": {
           "runnable_turns": 2,
           "inference_requests": 4,
-          "descendants": 16,
-          "descendant_depth": 3
+          "descendants": 16
         },
         "resources": {
           "tool_operations": 2,
@@ -2038,6 +2064,7 @@
           "maxWebToolCallsPerTurn",
           "maxLoopWallSeconds"
         ],
+        "fresh": false,
         "available": true,
         "dismissed": false,
         "appliedKeys": [],
@@ -2053,7 +2080,10 @@
         "trayNoticeShown": false,
         "pushEnabled": false,
         "webhookEnabled": false,
-        "webhookUrl": ""
+        "webhookUrl": "",
+        "filesEnabled": true,
+        "keepAwake": "off",
+        "lanAdapter": null
       },
       "preferredEngineType": "",
       "lastChatgptModel": "",
@@ -2063,6 +2093,11 @@
       "browserUseActionCues": true,
       "uiLanguage": "en",
       "use24HourTime": false,
+      "helpersWakeJenny": true,
+      "helpersModelResume": true,
+      "helpersWrite": true,
+      "helpersMessage": true,
+      "specialistMemoryReview": false,
       "drawingInstructions": "short",
       "safetyMode": "normal",
       "autoApproveStreakCap": 250,
@@ -2267,14 +2302,12 @@
         "local": {
           "runnable_turns": 1,
           "inference_requests": 1,
-          "descendants": 8,
-          "descendant_depth": 2
+          "descendants": 8
         },
         "cloud": {
           "runnable_turns": 2,
           "inference_requests": 4,
-          "descendants": 16,
-          "descendant_depth": 3
+          "descendants": 16
         },
         "resources": {
           "tool_operations": 2,
@@ -2500,6 +2533,7 @@
           "maxWebToolCallsPerTurn",
           "maxLoopWallSeconds"
         ],
+        "fresh": false,
         "available": true,
         "dismissed": false,
         "appliedKeys": [],
@@ -2515,7 +2549,10 @@
         "trayNoticeShown": false,
         "pushEnabled": false,
         "webhookEnabled": false,
-        "webhookUrl": ""
+        "webhookUrl": "",
+        "filesEnabled": true,
+        "keepAwake": "off",
+        "lanAdapter": null
       },
       "preferredEngineType": "",
       "lastChatgptModel": "",
@@ -2525,6 +2562,11 @@
       "browserUseActionCues": true,
       "uiLanguage": "en",
       "use24HourTime": false,
+      "helpersWakeJenny": true,
+      "helpersModelResume": true,
+      "helpersWrite": true,
+      "helpersMessage": true,
+      "specialistMemoryReview": false,
       "drawingInstructions": "short",
       "safetyMode": "normal",
       "autoApproveStreakCap": 250,
@@ -2731,14 +2773,12 @@
         "local": {
           "runnable_turns": 1,
           "inference_requests": 1,
-          "descendants": 8,
-          "descendant_depth": 2
+          "descendants": 8
         },
         "cloud": {
           "runnable_turns": 2,
           "inference_requests": 4,
-          "descendants": 16,
-          "descendant_depth": 3
+          "descendants": 16
         },
         "resources": {
           "tool_operations": 2,
@@ -2966,6 +3006,7 @@
           "maxWebToolCallsPerTurn",
           "maxLoopWallSeconds"
         ],
+        "fresh": false,
         "available": true,
         "dismissed": false,
         "appliedKeys": [],
@@ -2981,7 +3022,10 @@
         "trayNoticeShown": false,
         "pushEnabled": false,
         "webhookEnabled": false,
-        "webhookUrl": ""
+        "webhookUrl": "",
+        "filesEnabled": true,
+        "keepAwake": "off",
+        "lanAdapter": null
       },
       "preferredEngineType": "",
       "lastChatgptModel": "",
@@ -2991,6 +3035,11 @@
       "browserUseActionCues": true,
       "uiLanguage": "en",
       "use24HourTime": false,
+      "helpersWakeJenny": true,
+      "helpersModelResume": true,
+      "helpersWrite": true,
+      "helpersMessage": true,
+      "specialistMemoryReview": false,
       "drawingInstructions": "short",
       "safetyMode": "normal",
       "autoApproveStreakCap": 250,
@@ -3163,14 +3212,12 @@
         "local": {
           "runnable_turns": 1,
           "inference_requests": 1,
-          "descendants": 8,
-          "descendant_depth": 2
+          "descendants": 8
         },
         "cloud": {
           "runnable_turns": 2,
           "inference_requests": 4,
-          "descendants": 16,
-          "descendant_depth": 3
+          "descendants": 16
         },
         "resources": {
           "tool_operations": 2,
@@ -3396,6 +3443,7 @@
           "maxWebToolCallsPerTurn",
           "maxLoopWallSeconds"
         ],
+        "fresh": false,
         "available": true,
         "dismissed": false,
         "appliedKeys": [],
@@ -3411,7 +3459,10 @@
         "trayNoticeShown": false,
         "pushEnabled": false,
         "webhookEnabled": false,
-        "webhookUrl": ""
+        "webhookUrl": "",
+        "filesEnabled": true,
+        "keepAwake": "off",
+        "lanAdapter": null
       },
       "preferredEngineType": "",
       "lastChatgptModel": "",
@@ -3421,6 +3472,11 @@
       "browserUseActionCues": true,
       "uiLanguage": "en",
       "use24HourTime": false,
+      "helpersWakeJenny": true,
+      "helpersModelResume": true,
+      "helpersWrite": true,
+      "helpersMessage": true,
+      "specialistMemoryReview": false,
       "drawingInstructions": "short",
       "safetyMode": "normal",
       "autoApproveStreakCap": 250,
@@ -3595,14 +3651,12 @@
         "local": {
           "runnable_turns": 1,
           "inference_requests": 1,
-          "descendants": 8,
-          "descendant_depth": 2
+          "descendants": 8
         },
         "cloud": {
           "runnable_turns": 2,
           "inference_requests": 4,
-          "descendants": 16,
-          "descendant_depth": 3
+          "descendants": 16
         },
         "resources": {
           "tool_operations": 2,
@@ -3827,6 +3881,7 @@
           "maxWebToolCallsPerTurn",
           "maxLoopWallSeconds"
         ],
+        "fresh": false,
         "available": true,
         "dismissed": false,
         "appliedKeys": [],
@@ -3842,7 +3897,10 @@
         "trayNoticeShown": false,
         "pushEnabled": false,
         "webhookEnabled": false,
-        "webhookUrl": ""
+        "webhookUrl": "",
+        "filesEnabled": true,
+        "keepAwake": "off",
+        "lanAdapter": null
       },
       "preferredEngineType": "",
       "lastChatgptModel": "",
@@ -3852,6 +3910,11 @@
       "browserUseActionCues": true,
       "uiLanguage": "en",
       "use24HourTime": false,
+      "helpersWakeJenny": true,
+      "helpersModelResume": true,
+      "helpersWrite": true,
+      "helpersMessage": true,
+      "specialistMemoryReview": false,
       "drawingInstructions": "short",
       "safetyMode": "normal",
       "autoApproveStreakCap": 250,
@@ -4014,14 +4077,12 @@
         "local": {
           "runnable_turns": 1,
           "inference_requests": 1,
-          "descendants": 8,
-          "descendant_depth": 2
+          "descendants": 8
         },
         "cloud": {
           "runnable_turns": 2,
           "inference_requests": 4,
-          "descendants": 16,
-          "descendant_depth": 3
+          "descendants": 16
         },
         "resources": {
           "tool_operations": 2,
@@ -4244,6 +4305,7 @@
           "maxWebToolCallsPerTurn",
           "maxLoopWallSeconds"
         ],
+        "fresh": false,
         "available": true,
         "dismissed": false,
         "appliedKeys": [],
@@ -4259,7 +4321,10 @@
         "trayNoticeShown": false,
         "pushEnabled": false,
         "webhookEnabled": false,
-        "webhookUrl": ""
+        "webhookUrl": "",
+        "filesEnabled": true,
+        "keepAwake": "off",
+        "lanAdapter": null
       },
       "preferredEngineType": "",
       "lastChatgptModel": "",
@@ -4269,6 +4334,11 @@
       "browserUseActionCues": true,
       "uiLanguage": "en",
       "use24HourTime": false,
+      "helpersWakeJenny": true,
+      "helpersModelResume": true,
+      "helpersWrite": true,
+      "helpersMessage": true,
+      "specialistMemoryReview": false,
       "drawingInstructions": "short",
       "safetyMode": "normal",
       "autoApproveStreakCap": 250,
@@ -4433,14 +4503,12 @@
         "local": {
           "runnable_turns": 1,
           "inference_requests": 1,
-          "descendants": 8,
-          "descendant_depth": 2
+          "descendants": 8
         },
         "cloud": {
           "runnable_turns": 2,
           "inference_requests": 4,
-          "descendants": 16,
-          "descendant_depth": 3
+          "descendants": 16
         },
         "resources": {
           "tool_operations": 2,
@@ -4664,6 +4732,7 @@
           "maxWebToolCallsPerTurn",
           "maxLoopWallSeconds"
         ],
+        "fresh": false,
         "available": true,
         "dismissed": false,
         "appliedKeys": [],
@@ -4679,7 +4748,10 @@
         "trayNoticeShown": false,
         "pushEnabled": false,
         "webhookEnabled": false,
-        "webhookUrl": ""
+        "webhookUrl": "",
+        "filesEnabled": true,
+        "keepAwake": "off",
+        "lanAdapter": null
       },
       "preferredEngineType": "",
       "lastChatgptModel": "",
@@ -4689,6 +4761,11 @@
       "browserUseActionCues": true,
       "uiLanguage": "en",
       "use24HourTime": false,
+      "helpersWakeJenny": true,
+      "helpersModelResume": true,
+      "helpersWrite": true,
+      "helpersMessage": true,
+      "specialistMemoryReview": false,
       "drawingInstructions": "short",
       "safetyMode": "normal",
       "autoApproveStreakCap": 250,
@@ -4861,14 +4938,12 @@
         "local": {
           "runnable_turns": 1,
           "inference_requests": 1,
-          "descendants": 8,
-          "descendant_depth": 2
+          "descendants": 8
         },
         "cloud": {
           "runnable_turns": 2,
           "inference_requests": 4,
-          "descendants": 16,
-          "descendant_depth": 3
+          "descendants": 16
         },
         "resources": {
           "tool_operations": 2,
@@ -5090,6 +5165,7 @@
           "maxWebToolCallsPerTurn",
           "maxLoopWallSeconds"
         ],
+        "fresh": false,
         "available": true,
         "dismissed": false,
         "appliedKeys": [],
@@ -5105,7 +5181,10 @@
         "trayNoticeShown": false,
         "pushEnabled": false,
         "webhookEnabled": false,
-        "webhookUrl": ""
+        "webhookUrl": "",
+        "filesEnabled": true,
+        "keepAwake": "off",
+        "lanAdapter": null
       },
       "preferredEngineType": "",
       "lastChatgptModel": "",
@@ -5115,6 +5194,11 @@
       "browserUseActionCues": true,
       "uiLanguage": "en",
       "use24HourTime": false,
+      "helpersWakeJenny": true,
+      "helpersModelResume": true,
+      "helpersWrite": true,
+      "helpersMessage": true,
+      "specialistMemoryReview": false,
       "drawingInstructions": "short",
       "safetyMode": "normal",
       "autoApproveStreakCap": 250,
@@ -5289,14 +5373,12 @@
         "local": {
           "runnable_turns": 1,
           "inference_requests": 1,
-          "descendants": 8,
-          "descendant_depth": 2
+          "descendants": 8
         },
         "cloud": {
           "runnable_turns": 2,
           "inference_requests": 4,
-          "descendants": 16,
-          "descendant_depth": 3
+          "descendants": 16
         },
         "resources": {
           "tool_operations": 2,
@@ -5518,6 +5600,7 @@
           "maxTaskLoopIterations",
           "maxWebToolCallsPerTurn"
         ],
+        "fresh": false,
         "available": true,
         "dismissed": false,
         "appliedKeys": [],
@@ -5533,7 +5616,10 @@
         "trayNoticeShown": false,
         "pushEnabled": false,
         "webhookEnabled": false,
-        "webhookUrl": ""
+        "webhookUrl": "",
+        "filesEnabled": true,
+        "keepAwake": "off",
+        "lanAdapter": null
       },
       "preferredEngineType": "",
       "lastChatgptModel": "",
@@ -5543,6 +5629,11 @@
       "browserUseActionCues": true,
       "uiLanguage": "en",
       "use24HourTime": false,
+      "helpersWakeJenny": true,
+      "helpersModelResume": true,
+      "helpersWrite": true,
+      "helpersMessage": true,
+      "specialistMemoryReview": false,
       "drawingInstructions": "short",
       "safetyMode": "normal",
       "autoApproveStreakCap": 250,
@@ -5705,14 +5796,12 @@
         "local": {
           "runnable_turns": 1,
           "inference_requests": 1,
-          "descendants": 8,
-          "descendant_depth": 2
+          "descendants": 8
         },
         "cloud": {
           "runnable_turns": 2,
           "inference_requests": 4,
-          "descendants": 16,
-          "descendant_depth": 3
+          "descendants": 16
         },
         "resources": {
           "tool_operations": 2,
@@ -5932,6 +6021,7 @@
           "maxTaskLoopIterations",
           "maxWebToolCallsPerTurn"
         ],
+        "fresh": false,
         "available": true,
         "dismissed": false,
         "appliedKeys": [],
@@ -5947,7 +6037,10 @@
         "trayNoticeShown": false,
         "pushEnabled": false,
         "webhookEnabled": false,
-        "webhookUrl": ""
+        "webhookUrl": "",
+        "filesEnabled": true,
+        "keepAwake": "off",
+        "lanAdapter": null
       },
       "preferredEngineType": "",
       "lastChatgptModel": "",
@@ -5957,6 +6050,11 @@
       "browserUseActionCues": true,
       "uiLanguage": "en",
       "use24HourTime": false,
+      "helpersWakeJenny": true,
+      "helpersModelResume": true,
+      "helpersWrite": true,
+      "helpersMessage": true,
+      "specialistMemoryReview": false,
       "drawingInstructions": "short",
       "safetyMode": "normal",
       "autoApproveStreakCap": 250,

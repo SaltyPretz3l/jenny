@@ -73,7 +73,12 @@
     return (bytes / BYTES_PER_MB).toFixed(1);
   }
 
+  function localOnlyMessage() {
+    return jt('models.library.runtime.localOnly', 'Local only is on, so Jenny downloads nothing.');
+  }
+
   function failureMessage(model) {
+    if (model.reason === 'local_only') return localOnlyMessage();
     if (model.reason === 'network') {
       return jt('settings.pdfAddon.failedNetwork', 'Not installed · pypi.org could not be reached. Nothing was changed.');
     }
@@ -329,7 +334,8 @@
         const result = payload === undefined ? await bridge[method]() : await bridge[method](payload);
         if (disposed || request !== generation) return;
         if (result && result.ok === false && result.authorized !== false) {
-          actionError = jt('settings.pdfAddon.actionFailed', 'That did not work. Try again.');
+          actionError = result.reason === 'local_only' ? localOnlyMessage()
+            : jt('settings.pdfAddon.actionFailed', 'That did not work. Try again.');
         }
         if (result && VALID_STATES.has(result.state)) setModel(result);
       } catch (_error) {

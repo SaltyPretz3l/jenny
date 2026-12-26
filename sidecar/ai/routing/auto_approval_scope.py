@@ -47,7 +47,7 @@ def auto_runs_without_card(
     return False
 
 
-def _bound_root(execution_context: Any) -> Path | None:
+def bound_root(execution_context: Any) -> Path | None:
     raw = getattr(execution_context, "root_path", None)
     if not isinstance(raw, str) or not raw.strip():
         return None
@@ -58,7 +58,7 @@ def _bound_root(execution_context: Any) -> Path | None:
 def _python_in_workspace(
     tool_name: str, arguments: Mapping[str, Any], execution_context: Any,
 ) -> bool:
-    root = _bound_root(execution_context)
+    root = bound_root(execution_context)
     if root is None:
         return False
     cwd = arguments.get("cwd") if tool_name == "run_temp_script" else None
@@ -72,7 +72,7 @@ def _python_in_workspace(
 
 def _delete_restorable_by_turn(arguments: Mapping[str, Any], execution_context: Any) -> bool:
     raw_path = arguments.get("path", arguments.get("file_path"))
-    root = _bound_root(execution_context)
+    root = bound_root(execution_context)
     if root is None or arguments.get("recursive") is True:
         return False
     if not isinstance(raw_path, str) or not raw_path.strip():

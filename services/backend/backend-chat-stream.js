@@ -20,6 +20,8 @@ const { contextCalibrationSendField } = require('./session-context-usage');
 const { teamSpeakersFor } = require('./team-speakers');
 const { GUIDED_DENY_SCOPE } = require('./chat-stream-tool-approval');
 const { requestRuntimeInference } = require('./backend-runtime-inference');
+const { SECOND_SLOT, countPrimaryStreams, chooseStackSlot, engineOfModel } = require('./turn-stack-slot');
+const { ensureSecondStack } = require('./second-model-stack');
 const { resolveForcedLocalRoute } = require('./local-engine-requests');
 const { assertTeamModelUsable, liveTeamSelection } = require('./team-engine-models');
 const { NEVER_PERSIST_ALWAYS_ALLOW } = require('../tools/tool-permission-store');
@@ -126,9 +128,24 @@ async function prepareSessionHistoryRequest(service, sessionId, { logEvent = 'ch
   } catch (error) {
     return fail('model_unavailable', String(error?.message || error || '').slice(0, 300));
   }
+  const secondEngine = lockdownActive ? '' : secondStackEngine(service, target);
+  if (secondEngine) {
+    // Row 212: a cloud chat's own model beside the loaded one, which stays loaded.
+    for (const stream of service.activeStreams?.values?.() || []) {
+      if (stream?.stackSlot === SECOND_SLOT && stream.turnView?.currentModel !== target.model) return fail('session_busy');
+    }
+    try {
+      await ensureSecondStack(service, {
+        engineType: secondEngine, model: target.model, ids: { sessionId: normalizedSessionId },
+      });
+    } catch (error) {
+      return fail('model_unavailable', String(error?.message || error || '').slice(0, 300));
+    }
+    return { ok: true, ...sessionHistoryPayload(service, normalizedSessionId, session), stack: { engineType: secondEngine, model: target.model } };
+  }
   if (target.model && target.model !== service.currentModel && !lockdownActive
     && typeof service._resolveModel === 'function') {
-    if (Number(service.activeStreams?.size) > 0) return fail('session_busy');
+    if (countPrimaryStreams(service.activeStreams) > 0) return fail('session_busy');
     try {
       await service._resolveModel(target.model, target.engineType);
     } catch (error) {
@@ -140,6 +157,7 @@ async function prepareSessionHistoryRequest(service, sessionId, { logEvent = 'ch
       active: lockdownActive,
       engineType: service.currentEngineType,
       openAiCompatibleApiUrl: openAiCompatibleUrlFromService(service),
+      model: service.currentModel,
     });
   } catch (_lockdownError) {
     return refuse('session_offline_lockdown');
@@ -151,14 +169,25 @@ async function prepareSessionHistoryRequest(service, sessionId, { logEvent = 'ch
   if (teamSelection) {
     try { assertTeamModelUsable(service, target.model); } catch (error) { return refuse(String(error.reason)); }
   }
-  const rawMessages = service.sessionStore.getSessionMessages(normalizedSessionId);
+  return { ok: true, ...sessionHistoryPayload(service, normalizedSessionId, session) };
+}
+
+// The engine of a chat whose own model would run on the second stack, or ''. Only the runtime can name a slot.
+function secondStackEngine(service, target) {
+  if (!target.model || !service.sessionRuntime) return '';
+  const engineType = target.engineType || engineOfModel(service, target.model);
+  return chooseStackSlot(service, { engineType, model: target.model }) === SECOND_SLOT ? engineType : '';
+}
+
+function sessionHistoryPayload(service, sessionId, session) {
+  const rawMessages = service.sessionStore.getSessionMessages(sessionId);
   const canonicalMessages = Array.isArray(rawMessages) ? rawMessages : [];
   const persistedSnapshot = session?.compaction_snapshot || null;
   const payload = buildCompactPayload(canonicalMessages, {
     snapshot: isCompactionSnapshotEnabled(service.featureFlags, persistedSnapshot) ? persistedSnapshot : null,
     speakers: teamSpeakersFor(service, session?.project_id),
   });
-  return { ok: true, session, canonicalMessages, messages: payload.messages, payload };
+  return { session, canonicalMessages, messages: payload.messages, payload };
 }
 
 // Manual/on-demand compaction (Settings "Compact now"): forwards the prepared
@@ -251,7 +280,7 @@ async function compactContextNow(service, sessionId) {
       ...(overhead === null ? {} : { fixed_overhead_tokens: overhead }),
       // A history larger than one summariser request is folded in up to four
       // model passes (sidecar compaction_passes.py), so this outlasts two slow ones.
-    }, { sessionId: normalizedSessionId, timeoutMs: 300_000, consumeResult });
+    }, { sessionId: normalizedSessionId, timeoutMs: 300_000, consumeResult, stack: prepared.stack });
   } catch (error) {
     service._emitServiceLog('WARN', 'chat.compact_now_result', {
       sessionId: normalizedSessionId,

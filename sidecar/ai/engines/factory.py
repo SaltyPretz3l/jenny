@@ -242,6 +242,8 @@ def _create_openai_compatible_selection(
             capability_profile_store=capability_profile_store,
         )
 
+    register_exact_secret(config.openai_compatible_api_key)
+
     def build() -> tuple[BaseEngine, str, Callable[[], None]]:
         engine = engine_class(
             host=host,
@@ -347,6 +349,8 @@ def _create_chatgpt_selection(
             fallback_reason="chatgpt engine unavailable: not signed in",
             capability_profile_store=capability_profile_store,
         )
+    # The access token is a JWT the fallback redaction patterns do not catch.
+    register_exact_secret(access_token)
     resolved_model = str(config.model or _DEFAULT_CHATGPT_MODEL).strip() or _DEFAULT_CHATGPT_MODEL
     # Reasoning items are replayed once per admitted function_call, so the cache must
     # cover a whole turn's tool budget or long turns lose their oldest replay items.

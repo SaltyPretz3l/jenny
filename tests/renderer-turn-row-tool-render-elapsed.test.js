@@ -189,5 +189,5 @@ test('approval gap row markup degrades to its question alone on unparsable input
   });
 
   assert.doesNotMatch(markup, /tool-approval-command/);
-  assert.match(markup, /<p class="tool-approval-prompt">Allow Bash\?<\/p>/);
+  assert.match(markup, /<p class="tool-approval-prompt">Allow Run command\?<\/p>/);
 });

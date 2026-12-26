@@ -42,6 +42,7 @@ test('listLocalGgufs lists every quant in a library folder, each with the folder
   }
   const ipc = createFakeIpcMain();
   registerLlamaServerIpcHandlers(ipc, {
+    authorization: { authorize: () => true },
     getManager: () => null,
     userDataPath: path.join(root, 'user-data'),
     repoRoot: path.join(root, 'repo'),

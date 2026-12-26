@@ -112,6 +112,11 @@ test('stored todo_write tool results refresh the task rail once and other tools 
   });
   assert.equal(refreshCount, 1);
 
+  await todoHarness.handlers.handleToolResult({
+    type: 'tool_result', sessionId: 'session-1', streamId: 'stream-1', callId: 'call-2',
+    toolName: 'todo_write', content: '{"unchanged":true,"todos":[]}', isError: false,
+  });
+  assert.equal(refreshCount, 1);
   const readHarness = createToolHandlerHarness({ initialToolName: 'Read' });
   await readHarness.handlers.handleToolResult({
     type: 'tool_result', sessionId: 'session-1', streamId: 'stream-1', callId: 'call-1',

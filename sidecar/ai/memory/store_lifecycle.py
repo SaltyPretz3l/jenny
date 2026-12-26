@@ -145,6 +145,10 @@ class _MemoryLifecycleMixin(_MemoryWriteSupportMixin):
             pending = self._connection.execute(
                 "DELETE FROM pending_memory_candidates WHERE project_id = ?", (project,)
             ).rowcount
+            # Row 257 Wave 5: what specialists remembered about the project goes with it.
+            specialist = self._connection.execute(
+                "DELETE FROM specialist_memories WHERE project_id = ?", (project,)
+            ).rowcount
             self._connection.execute(
                 """
                 INSERT OR IGNORE INTO memory_project_state (project_id, archived_at)
@@ -154,9 +158,10 @@ class _MemoryLifecycleMixin(_MemoryWriteSupportMixin):
             )
         counts = {"archived": int(archived or 0), "pending_deleted": int(pending or 0)}
         logger.info(
-            "memory_project_archived archived=%d pending_deleted=%d",
+            "memory_project_archived archived=%d pending_deleted=%d specialist_deleted=%d",
             counts["archived"],
             counts["pending_deleted"],
+            int(specialist or 0),
         )
         return counts
 

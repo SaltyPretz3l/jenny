@@ -16,11 +16,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from sidecar.ai.error_codes import CMP_TOOL_IO_FAILED
-from sidecar.ai.tools.builtins.file_state import open_regular_file
+from sidecar.ai.tools.builtins.file_state import is_binary_extension, open_regular_file
 from sidecar.ai.tools.builtins.filesystem_common import (
     SEARCH_IGNORE_DIRS,
     workspace_relative_path,
 )
+from sidecar.ai.tools.builtins.filesystem_external import is_external_folder, is_not_local
 from sidecar.ai.tools.contracts import ToolExecutionFailure
 
 if TYPE_CHECKING:
@@ -41,6 +42,17 @@ _GLOB_METACHARACTERS = frozenset("*?[")
 
 class BraceExpansionLimitError(ValueError):
     pass
+
+
+def file_kind(workspace: WorkspaceGuard, path: Path) -> str:
+    """How a search treats a candidate: ``binary``, ``not_local`` or ``text`` (read)."""
+    if is_binary_extension(path):
+        return "binary"
+    # Row 252: a cloud file that is only online would be downloaded by reading it. Only
+    # files about to be read pay for the check.
+    if is_external_folder(workspace) and is_not_local(path):
+        return "not_local"
+    return "text"
 
 
 def matches_relative_glob(relative_path: str, pattern: str) -> bool:
@@ -252,6 +264,8 @@ class _CandidateWalk:
         self._workspace = workspace
         self._budget_exhausted = budget_exhausted
         self._ignore_filter = ignore_filter
+        # What the owner left out of an outside folder (row 252); empty for a project.
+        self._left_out: tuple[str, ...] = getattr(workspace, "excluded", ())
         self._entries = 0
         self.pending = list(reversed(roots))
         # Backstop against any link shape the entry check misses.
@@ -293,6 +307,13 @@ class _CandidateWalk:
         return [path for path in paths if self._ignore_filter.allows_file(path)]
 
     def _allows_directory(self, path: Path) -> bool:
+        if self._left_out:
+            # Lazy, as in filesystem_common. Before git is asked: an ignored folder is counted
+            # in the result, a left-out one must not be (JB-460).
+            from sidecar.ai.tools.external_read_grant import is_left_out
+
+            if is_left_out(str(path), self._left_out):
+                return False
         return self._ignore_filter is None or self._ignore_filter.allows_directory(path)
 
     def _over_budget(self) -> bool:

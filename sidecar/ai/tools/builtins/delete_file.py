@@ -58,6 +58,14 @@ def _leaf_refusal(
             ),
             metadata={"path": relative},
         )
+    from sidecar.ai.tools.builtins.git_protected_paths import git_protected_place
+
+    place = git_protected_place(relative, workspace.root, or_holds_one=True)
+    if place:
+        return _failure_result(
+            message=f"Refusing to delete {relative}: file tools cannot change files {place}.",
+            metadata={"path": relative},
+        )
     try:
         workspace.ensure_scratch_dir_safe(relative)
     except ToolExecutionFailure as error:

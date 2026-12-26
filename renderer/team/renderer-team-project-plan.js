@@ -84,7 +84,7 @@
 
     const mayDecide = () => o.role() !== 'reader';
     // Row 223 Phase 2: the plan's side-thread link under its card (the conversation's column words it; '' on the Board).
-    const threadFoot = (id) => (typeof o.threadFoot === 'function' ? String(o.threadFoot(id) || '') : '');
+    const threadFoot = (id, repliesOnly) => (typeof o.threadFoot === 'function' ? String(o.threadFoot(id, repliesOnly) || '') : '');
     // Row 223 closeout (L74): a decided plan also shows the foot of its approval's own thread, there only when that thread has replies.
     const approvalFoot = (id) => (typeof o.approvalFoot === 'function' && id ? String(o.approvalFoot(id) || '') : '');
     function on() {
@@ -180,15 +180,25 @@
       const p = doc.plan;
       const rec = decisions.get(p.approval_id) || (p.decided_by ? { by: p.decided_by, at: o.timeText(p.decided_at), kind: '' } : null) || receiptOf(p);
       const state = p.state === 'pending' && rec && rec.kind ? rec.kind : p.state;
-      return receiptHtml({ ...p, state }, labelOf(state, rec)) + (build && state === 'accepted' ? buildHtml(doc) : '');
+      // Keep planning's words stay readable with the plan they answered.
+      const asked = p.feedback && p.feedback !== '<no feedback given>' ? who(jt('team.plan.askedFor', 'Asked for: {text}', { text: p.feedback })) : '';
+      return receiptHtml({ ...p, state, ...(asked ? { feedback: '' } : {}) }, labelOf(state, rec)) + asked + (build && state === 'accepted' ? buildHtml(doc) : '');
     }
-    function rowOf(doc, pop) {
+    // `part`: 'pop' (the work panel), 'foot' (under Jenny's words: the plan still waiting, and the last plan's thread link) or 'above'
+    // (decided plans' receipts, above them, in order). `last`: only the turn's last plan offers Reply in thread; an earlier one shows its replies alone.
+    function rowOf(doc, part, last) {
+      const pop = part === 'pop';
       const pair = pairs().find((p) => p.doc && p.doc.id === doc.id);
-      if (pair) return pop ? receiptHtml(doc.plan, jt('team.plan.popWaits', 'Waiting for a decision')) : pendingHtml(pair.a, doc) + threadFoot(doc.id);
+      if (pair) {
+        if (pop) return receiptHtml(doc.plan, jt('team.plan.popWaits', 'Waiting for a decision'));
+        return part === 'foot' ? pendingHtml(pair.a, doc) + threadFoot(doc.id) : '';
+      }
       const rec = decisions.get(doc.plan.approval_id);
-      return doc.plan.state !== 'pending' || (rec && rec.kind) ? decidedHtml(doc, !pop) + (pop ? '' : threadFoot(doc.id) + approvalFoot(doc.plan.approval_id)) : '';
+      if (doc.plan.state === 'pending' && !(rec && rec.kind)) return '';
+      if (part === 'foot') return last ? threadFoot(doc.id) : '';
+      return decidedHtml(doc, !pop) + (pop ? '' : (last ? '' : threadFoot(doc.id, true)) + approvalFoot(doc.plan.approval_id));
     }
-    const inItem = (item, pop) => (item && item.kind === 'turn' ? docsOf(item.messages).map((d) => rowOf(d, pop)).join('') : '');
+    const inItem = (item, part) => (item && item.kind === 'turn' ? docsOf(item.messages).map((d, i, all) => rowOf(d, part, i === all.length - 1)).join('') : '');
 
     function record(id, by, kind) {
       decisions.set(id, { by, at: o.time(), kind: KINDS.has(kind) ? kind : '' });
@@ -280,8 +290,9 @@
       visible, blank, on, click, key, input, decided,
       blur(event) { if (event && event.target && event.target.matches && event.target.matches('[data-project-input="prompt"]')) passBack = false; },
       version: () => { visible(o.snapshot()); return rev + ':' + (on() ? sendBlock() : ''); }, // Build it's reason is part of the row
-      footHtml: (item) => inItem(item, false),
-      popHtml: (item) => inItem(item, true),
+      aboveHtml: (item) => inItem(item, 'above'),
+      footHtml: (item) => inItem(item, 'foot'),
+      popHtml: (item) => inItem(item, 'pop'),
       cardsHtml: () => pairs().filter((p) => !p.doc).map((p) => pendingHtml(p.a, null)).join(''),
       join: (parts) => ({ ...parts, tools: parts.tools + chipHtml() }),
       box: () => ({ planOn: on(), planWaits: waitingList().length > 0 }),

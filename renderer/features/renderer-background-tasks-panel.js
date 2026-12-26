@@ -3,6 +3,7 @@
    The `background_tasks` mode of the chat's right-hand panel, the Runs tab (row 195): this chat's background commands
    (window.jennyShell.backgroundJobs), helpers (read from the chat's messages through the monitor's own list), and
    linked chats and test runs (the chat workspace summary), one list with a filter, a Running group and a Finished fold.
+   Between them the chat's long replies, each opening its timeline page (row 270: renderer-run-timeline-view.js).
    A command or server opens in its own row with its live output (row 206 wave 6); a linked chat opens a page (its
    markup, reads, message box and Stop: renderer-linked-chat-page.js); a helper opens in the subagent monitor (mode
    `subagents`) and comes back here. Loaded lazily on first open; the shell
@@ -13,18 +14,18 @@
    dispose() releases everything. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('./renderer-background-tasks-panel-render'), require('../chat/renderer-session-rail-jobs'), require('../chat/renderer-subagent-monitor-view'), require('./renderer-background-tasks-output'), require('./renderer-linked-chat-page'));
+    module.exports = factory(require('./renderer-background-tasks-panel-render'), require('../chat/renderer-session-rail-jobs'), require('../chat/renderer-subagent-monitor-view'), require('./renderer-background-tasks-output'), require('./renderer-linked-chat-page'), require('./renderer-run-timeline-view'));
     return;
   }
-  root.rendererBackgroundTasksPanelOwner = factory(root.rendererBackgroundTasksPanelRender, root.rendererSessionRailJobs, root.rendererSubagentMonitorView, root.rendererBackgroundTasksOutput, root.rendererLinkedChatPage);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (renderModule, railJobsModule, monitorViewModule, outputModule, linkedModule) {
+  root.rendererBackgroundTasksPanelOwner = factory(root.rendererBackgroundTasksPanelRender, root.rendererSessionRailJobs, root.rendererSubagentMonitorView, root.rendererBackgroundTasksOutput, root.rendererLinkedChatPage, root.rendererRunTimelineView);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (renderModule, railJobsModule, monitorViewModule, outputModule, linkedModule, timelineModule) {
   'use strict';
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const MODE = 'background_tasks';
   const TICK_MS = 1000;
   const SUMMARY_DELAY_MS = 120;
-  const FOCUS_KEYS = ['data-bgt-open', 'data-bgt-stop', 'data-bgt-fold', 'data-bgt-clear', 'data-bgt-undo', 'data-bgt-back', 'data-bgt-copy-command',
-    'data-bgt-copy-output', 'data-bgt-open-address', 'data-bgt-copy-address', 'data-bgt-open-full', 'data-bgt-open-chat', 'data-bgt-jump', 'data-bgt-output', 'data-bgt-task-toggle', 'data-value'];
+  const FOCUS_KEYS = ['data-bgt-open', 'data-bgt-stop', 'data-bgt-start-again', 'data-bgt-fold', 'data-bgt-clear', 'data-bgt-undo', 'data-bgt-back', 'data-bgt-copy-command',
+    'data-bgt-copy-output', 'data-bgt-open-address', 'data-bgt-copy-address', 'data-bgt-open-full', 'data-bgt-open-chat', 'data-bgt-jump', 'data-bgt-output', 'data-bgt-task-toggle', 'data-bgt-step', 'data-value'];
   function noop() {}
 
   /* Stops a linked chat's turn: the renderer's own Stop first, else the turn the main process knows. Truthy when stopped. */
@@ -53,6 +54,7 @@
     const monitorView = monitorViewModule || globalThis.rendererSubagentMonitorView || {};
     const outputApi = outputModule || globalThis.rendererBackgroundTasksOutput;
     const linkedApi = linkedModule || globalThis.rendererLinkedChatPage;
+    const timelineApi = timelineModule || globalThis.rendererRunTimelineView;
     const win = d.windowRef || globalThis.window || globalThis;
     const doc = win.document;
     const panelEl = d.dom?.artifactReviewPanel || null;
@@ -75,6 +77,7 @@
     let disposed = false, bound = false;
     let sessionId = null; // the session last painted; null until the first paint
     let page = 'list', openTaskId = '', returnTaskId = '', returnScrollTop = 0; // a linked chat's page (id); returnTaskId/ScrollTop: Back restores row & scroll
+    let replyId = '', helperReturn = null, allReplies = false; // row 270: the reply whose timeline page is open; the row a helper was opened from; Show more
     let openRowId = ''; // the command or server row open in place (one at a time)
     let foldKeptRowId = ''; // row 206 C38: the finished row the Finished fold closed, reopened when the fold opens again
     let filter = 'all', foldOpen = true, jobs = [], chatItems = [];
@@ -94,8 +97,7 @@
     };
     const kindOf = (task) => (task.kind === 'chat' ? 'linked' : task.kind === 'command' && task.serving ? 'server' : task.kind);
     const rowData = (task) => ({
-      id: task.id, kind: kindOf(task), label: task.kind === 'helper' ? jt('runs.helperRow', 'Helper: {name}', { name: task.text })
-        : task.serving ? rr.addressOf(task) : task.text,
+      id: task.id, kind: kindOf(task), label: task.serving ? rr.addressOf(task) : task.text,
       detail: rr.detailOf(task), startedAt: task.serving?.sinceMs || task.startedAtMs, canStop: task.kind === 'command' && task.live && !task.stopping,
     });
     // The running rows in list order, for the Session tab and the strip: one source of truth with the list below.
@@ -193,6 +195,46 @@
     // A linked chat's page: its detail, reads, message box and Stop (renderer-linked-chat-page.js).
     const linked = linkedApi.createLinkedChatPage({ rr, win, state, sid, rootEl, getTask: currentTask, swap, mark, tick, setT, clearT, visible, stopSession, announce });
 
+    // Row 270: a long reply's timeline page (renderer-run-timeline-view.js). A reply is not a run: it is never counted, filtered or cleared.
+    const timeline = timelineApi.createRunTimelinePage({ rootEl, win, getChatTarget: fn(d.getChatTarget, () => null),
+      getHelpers: () => (typeof monitorView.helperRuns === 'function' ? monitorView.helperRuns(getMessages(sid())) : []),
+      openHelper: async (helper, index) => {
+        helperReturn = { replyId, index };
+        try { return await openHelper({ sessionId: sid(), key: helper.delegationKey, childKey: helper.childKey, origin: 'runs', opener: panelEl }); } catch (error) { logWarn('background_tasks.helper_open_failed', error); return false; }
+      } });
+    const repliesOn = () => timelineApi.isOn(state);
+    const replies = () => timelineApi.listRuns(state, sid());
+    const currentReply = () => (replyId ? replies().find((run) => run.id === replyId) || null : null);
+    const headerHtml = () => rr.headerHtml(runningCount(), repliesOn());
+
+    // Paints a whole page unless it already shows this markup; the scroll and the focused control survive. False when nothing changed.
+    function paintPage(host, name, body, scroller) {
+      const html = `<div class="background-tasks-panel" data-bgt-page="${name}">${body}</div>`;
+      if (html === lastListHtml && rootEl()?.dataset.bgtPage === name) return false;
+      const key = focusKey(host);
+      const scrollTop = rootEl()?.querySelector(scroller)?.scrollTop || 0;
+      host.innerHTML = html;
+      lastListHtml = html;
+      const next = rootEl()?.querySelector(scroller);
+      if (next && scrollTop) next.scrollTop = scrollTop;
+      restoreFocus(host, key);
+      return true;
+    }
+
+    const paintReply = (host, run) => { if (paintPage(host, 'reply', timeline.html(run), '.run-timeline-rows')) timeline.sync(); };
+
+    function openReply(id, index) {
+      const place = replies().findIndex((run) => run.id === id);
+      if (place < 0) return false;
+      if (page !== 'list' || !rowNode(id)) [filter, allReplies] = ['all', allReplies || place >= rr.REPLIES_SHOWN]; // Back finds its row
+      if (page === 'list') returnScrollTop = Number(rootEl()?.querySelector('.background-tasks-list')?.scrollTop || 0);
+      leaveDetail();
+      [page, replyId, returnTaskId] = ['reply', id, id];
+      renderArtifactReviewPanel();
+      if (index >= 0) timeline.select(index, paint); else panelEl?.querySelector?.('[data-bgt-back]')?.focus?.();
+      return true;
+    }
+
     // The open row closes when its command left the list, the filter hides it or the fold holds it; a row the fold holds is kept.
     function syncRow(all) {
       const task = openRowId ? all.find((entry) => entry.id === openRowId) : null;
@@ -215,20 +257,13 @@
     function paintList(host) {
       const all = tasks();
       syncRow(all);
-      const list = rootEl()?.querySelector('.background-tasks-list');
-      const html = `<div class="background-tasks-panel" data-bgt-page="list">${rr.listHtml({
-        tasks: all, filter, foldOpen, openId: openRowId, clearable: typeof jobsApi()?.clearFinished === 'function',
-        undoCount: typeof jobsApi()?.restoreFinished === 'function' ? undoIds.length : 0 })}</div>`;
-      if (html === lastListHtml && rootEl()?.dataset.bgtPage === 'list') return;
-      const key = focusKey(host);
-      const scrollTop = list?.scrollTop || 0;
       const boxTop = output.capture();
-      host.innerHTML = html;
-      lastListHtml = html;
-      const next = rootEl()?.querySelector('.background-tasks-list');
-      if (next && scrollTop) next.scrollTop = scrollTop;
-      restoreFocus(host, key);
-      if (openRowId) output.restore(boxTop); // the markup never holds output: refill the box from what is held
+      const body = rr.listHtml({
+        tasks: all, filter, foldOpen, openId: openRowId, allReplies,
+        replies: repliesOn() ? replies().map((run) => ({ id: run.id, name: run.name, duration: timelineApi.formatDuration(run.total) })) : null,
+        clearable: typeof jobsApi()?.clearFinished === 'function',
+        undoCount: typeof jobsApi()?.restoreFinished === 'function' ? undoIds.length : 0 });
+      if (paintPage(host, 'list', body, '.background-tasks-list') && openRowId) output.restore(boxTop); // the markup never holds output: refill the box from what is held
     }
 
     function paintDetail(host, task) {
@@ -250,8 +285,9 @@
       const host = rootEl()?.parentElement || hostRef;
       if (disposed || !host) return;
       const task = page === 'detail' ? currentTask() : null;
-      if (page === 'detail' && !task) leaveDetail(); // cleared or evicted: back to the list
-      if (task) paintDetail(host, task); else paintList(host);
+      const reply = page === 'reply' ? currentReply() : null;
+      if ((page === 'detail' && !task) || (page === 'reply' && !reply)) leaveDetail(); // cleared or evicted: back to the list
+      if (task) paintDetail(host, task); else if (reply) paintReply(host, reply); else paintList(host);
       const shown = task || openRowTask();
       if (shown) wasLive = shown.live;
       syncTicker();
@@ -265,6 +301,7 @@
       sessionId = next;
       chatItems = [];
       undoIds = [];
+      [helperReturn, allReplies] = [null, false];
       filter = 'all';
       if (!first) leaveDetail();
       lastListHtml = '';
@@ -284,7 +321,7 @@
     function refresh() {
       if (disposed || !isOpen() || !rootEl()) return;
       const task = page === 'detail' ? currentTask() : null;
-      if (page === 'detail' && !task) { leaveDetail(); renderArtifactReviewPanel(); return; } // the title leaves the task too
+      if ((page === 'detail' && !task) || (page === 'reply' && !currentReply())) { leaveDetail(); renderArtifactReviewPanel(); return; } // the title leaves the task too
       const row = openRowTask();
       const settled = row && wasLive && !row.live;
       paint();
@@ -293,7 +330,7 @@
         announce(rootEl()?.querySelector('[data-bgt-open-area] [data-bgt-status]')?.textContent || '');
       }
       output.syncPolling();
-      const header = page === 'list' ? rr.headerHtml(runningCount()) : '';
+      const header = page === 'list' ? headerHtml() : '';
       if (header && header !== lastTitle) { lastTitle = header; renderArtifactReviewPanel(); } // the running count in the pane's header
     }
 
@@ -322,8 +359,9 @@
       closeRow();
       foldKeptRowId = ''; // Back, a session switch and Close forget a row the fold kept
       linked.leave();
+      timeline.leave();
       if (page === 'detail') returnTaskId = openTaskId;
-      [page, openTaskId] = ['list', ''];
+      [page, openTaskId, replyId] = ['list', '', ''];
     }
 
     // Opens a command or server row in place, or closes it when it is the open one: the list is rebuilt once, then the box is read.
@@ -340,6 +378,7 @@
     }
 
     function openTask(taskId, focus) {
+      if (String(taskId).startsWith(timelineApi.REPLY_PREFIX)) return openReply(taskId);
       const task = tasks().find((entry) => entry.id === taskId);
       if (!task || task.kind === 'test') return false; // a test run's output is read in Workspace
       if (task.kind === 'live') { win.rendererLiveRunView?.open?.(); return true; } // the Live tab is the one place to act on it
@@ -359,8 +398,11 @@
 
     function back() {
       const target = openTaskId || returnTaskId;
+      const scrollTop = page === 'reply' ? returnScrollTop : 0;
       leaveDetail();
       renderArtifactReviewPanel();
+      const list = scrollTop ? rootEl()?.querySelector('.background-tasks-list') : null;
+      if (list) [list.scrollTop, returnScrollTop] = [scrollTop, 0];
       const row = Array.from(panelEl?.querySelectorAll?.('[data-bgt-open]') || []).find((node) => node.getAttribute('data-bgt-open') === target);
       (row || panelEl?.querySelector?.('.background-tasks-toolbar [aria-checked="true"]'))?.focus?.();
     }
@@ -377,6 +419,8 @@
       if (disposed) return false;
       leaveDetail();
       const focusId = String(o.focusTaskId || '').trim();
+      const cameFrom = focusId ? helperReturn : null; // Back from a helper a timeline opened: the timeline, on that row
+      helperReturn = null;
       const taskId = String(o.taskId || '').trim();
       if (o.filter && rr.FILTERS.includes(o.filter)) filter = o.filter;
       const focusTask = focusId ? tasks().find((entry) => entry.id === focusId) : null;
@@ -390,6 +434,7 @@
         if (listEl) listEl.scrollTop = returnScrollTop;
         returnScrollTop = 0;
       }
+      if (cameFrom) openReply(cameFrom.replyId, cameFrom.index);
       if (focusTask) rowNode(focusId)?.focus?.();
       if (taskId) openTask(taskId, true); // an unknown id stays on the list
       return isOpen();
@@ -422,6 +467,23 @@
       stopTask(task).then((ok) => {
         if (!ok && button.isConnected) [button.disabled, button.title] = [false, jt('chat.backgroundJobs.stopFailed', 'Could not stop the background job.')]; // a list row's Stop is a command's
       });
+    }
+
+    // Start again is a normal message in the row's chat, so the command meets the usual approvals. When Jenny
+    // starts it, the tracker puts the new run in this row's place.
+    const starting = new Set();
+    const asked = new Set(); // sent: a second ask waits until Jenny's reply is over
+    async function startAgain(button) {
+      const task = tasks().find((entry) => entry.id === (button.getAttribute('data-bgt-start-again') || ''));
+      if (!task?.interrupted || task.commandCut || starting.has(task.id)) return;
+      const host = win.rendererSuggestedChangesHost;
+      if (asked.has(task.id) && host?.isSessionStreaming?.(sessionId)) return void host.showToastMessage?.(jt('runs.startAgainAsked', 'Jenny has already been asked to start it.'));
+      starting.add(task.id);
+      try {
+        const started = await host?.startPromptSend?.(rr.startAgainMessage(task), { sessionIdOverride: sessionId, preserveComposerDraft: true, replayImageAttachments: [] });
+        if (started && !started.rejected) asked.add(task.id);
+        else host?.showToastMessage?.(jt('runs.startAgainFailed', 'Not sent. Try again when Jenny has finished replying.'));
+      } catch (error) { logWarn('background_tasks.start_again_failed', error); } finally { starting.delete(task.id); }
     }
 
     async function clearFinished() {
@@ -462,11 +524,14 @@
       const hit = (selector) => target?.closest?.(selector);
       let node;
       if (hit('[data-bgt-back]')) return back();
+      if (page === 'reply' && timeline.click(event, paint)) return;
+      if (hit('[data-bgt-more-replies]')) { const first = replies()[rr.REPLIES_SHOWN]?.id; allReplies = true; paint(); return void rowNode(first)?.focus(); }
       if ((node = hit('[data-action="bgt-filter"] [data-value]'))) return setFilter(node.getAttribute('data-value'));
       if (hit('[data-bgt-fold]')) return toggleFold();
       if (hit('[data-bgt-clear]')) return void clearFinished();
       if (hit('[data-bgt-undo]')) return void undoClear();
       if ((node = hit('[data-bgt-stop]'))) return stop(node);
+      if ((node = hit('[data-bgt-start-again]'))) return void startAgain(node);
       if ((node = hit('[data-bgt-open]'))) return void openTask(node.getAttribute('data-bgt-open'));
       if ((node = hit('[data-bgt-copy-command]'))) return output.copy(node, openRowTask()?.text || '');
       if ((node = hit('[data-bgt-copy-output]'))) return output.copyOutput(node);
@@ -488,10 +553,10 @@
       if (event.key !== 'Escape' || event.isComposing || !inPanel(event) || !rootEl()?.contains(event.target)) return;
       const id = openRowId;
       const inRow = id && event.target.closest?.('[data-bgt-task]')?.getAttribute('data-bgt-task') === id;
-      if (page !== 'detail' && !inRow) return;
+      if (page === 'list' && !inRow) return;
       event.preventDefault();
       event.stopPropagation();
-      if (page === 'detail') back(); else toggleRow(id);
+      if (page !== 'list') back(); else toggleRow(id);
     }
 
     function handleContextMenu(event) {
@@ -506,7 +571,8 @@
     function handleVisibility() { if (!disposed) { output.syncPolling(); linked.sync(); } }
 
     const listeners = [['click', handleClick, false], ['inv-segmented-change', handleSegmentedChange, false], ['keydown', handleKeydown, true],
-      ['scroll', (event) => { if (inPanel(event)) output.handleScroll(event); }, true], ['contextmenu', handleContextMenu, false]];
+      ['scroll', (event) => { if (inPanel(event)) output.handleScroll(event); }, true], ['contextmenu', handleContextMenu, false],
+      ...['pointerover', 'focusin'].map((type) => [type, (event) => { if (page === 'reply' && inPanel(event)) timeline.point(event); }, false])];
 
     function bind() {
       if (bound || disposed) return;
@@ -525,6 +591,7 @@
       disposed = true;
       output.dispose();
       linked.dispose();
+      timeline.dispose();
       if (ticker) clearI(ticker);
       if (summaryTimer) clearT(summaryTimer);
       [ticker, summaryTimer] = [0, null];
@@ -533,8 +600,8 @@
       while (unsubscribers.length) { const off = unsubscribers.pop(); try { if (typeof off === 'function') off(); } catch (_error) { /* best effort */ } }
     }
 
-    // The pane's header on the list ("Background tasks", "N running"); a chat's page keeps its Back control and name.
-    const titleHtml = () => { lastTitle = page === 'detail' && currentTask() ? rr.titleHtml(currentTask()) : rr.headerHtml(runningCount()); return lastTitle; };
+    // The pane's header on the list ("Runs", "N running"); a chat's or a reply's page keeps its Back control and name.
+    const titleHtml = () => { const reply = page === 'reply' ? currentReply() : null; lastTitle = page === 'detail' && currentTask() ? rr.titleHtml(currentTask()) : reply ? rr.titleHtml({ text: reply.name }) : headerHtml(); return lastTitle; };
 
     return { bind, dispose, open, openRun, close, isOpen, renderRailContent, titleHtml, refresh, refreshHelpers, runningCount, runningRows, finishedCount, stopRun };
   }

@@ -138,6 +138,17 @@ test('a cached Anthropic turn stores its cache counters and an estimated cost fr
   });
 });
 
+test('a long prompt is priced higher when it is recorded, and its counts are not stored', () => {
+  const service = new UsageHistoryService({
+    priceForModel: () => ({ ...ANTHROPIC_PRICES, long_prompt_multiplier: 5 }),
+    now: () => Date.parse('2026-08-17T12:00:00.000Z'),
+  });
+  service.recordTurnUsage('s', cachedAnthropicUsage({ long_prompt_input_tokens: 10000 }), { streamId: 'long' });
+  const row = service.getSnapshot().recent_turns[0];
+  assert.equal(row.cost_usd, 0.378); // 0.258 + 4 x 10,000 x 3 / 1M
+  assert.equal(Object.hasOwn(row, 'long_prompt_input_tokens'), false);
+});
+
 test('a re-recorded turn does not double count its spend', () => {
   const service = new UsageHistoryService({
     priceForModel: () => ANTHROPIC_PRICES,

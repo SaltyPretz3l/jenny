@@ -1,4 +1,4 @@
-/* ============================================================================
+/*
  * Chat Timeline design tokens — the single visual contract for everything
  * rendered inside the chat timeline (settled transcript + active-turn deck).
  *
@@ -15,7 +15,7 @@
  *    must re-derive from these, never define their own colors.
  *  - Metrics (--tl-row-h, gaps) are the density axis: comfortable defaults
  *    here; the IDE chat dock overrides them to the compact profile.
- * ========================================================================= */
+ */
 
 :root {
   /* --- Type scale: aliases of the role tokens in foundation.css --- */

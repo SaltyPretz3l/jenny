@@ -14,7 +14,7 @@ const ALLOWED = new Set(['run_command', 'ask_user', 'suggest_next_step', 'exit_p
   'propose_session', 'complete_session_handoff', 'conversations_recent', 'conversation_open', 'conversations_search',
   'sessions_list', 'session_status', 'session_transcript', 'session_stop', 'session_prioritize', 'jenny_help',
   'settings_get', 'settings_change', 'chat_organize', 'chat_configure', 'project_create', 'projects_list', 'app_view', 'schedule_list', 'schedule_change', 'away_digest',
-  'session_export', 'terminal_read', 'browser', 'run_view_look']); // row 94 P4: not terminal_run, which types into a real shell;
+  'session_export', 'terminal_read', 'browser', 'run_view_look', 'view_picture']); // row 94 P4: not terminal_run, which types into a real shell;
 // row 197: not run_view_restart, which starts a program on the desktop
 // What the model reads for a refusal it cannot fix by retrying; other reasons keep the plain form.
 const SNAPSHOT_LIMITS = require('./desktop-workspace-snapshot').LIMITS;
@@ -43,6 +43,7 @@ function approvalReason(binding) {
   return binding.undo === true ? APPROVAL_REASON.synced : APPROVAL_REASON.synced_no_undo;
 }
 function failureOutput(reason, mode = 'copy') {
+  if (reason === 'snapshot_changed') return 'The workspace changed while this command waited, so it did not run. Ask for it again.';
   const guidance = (mode === 'synced' && SYNCED_GUIDANCE[reason]) || FAILURE_GUIDANCE[reason];
   if (!guidance) return 'Docker sandbox: ' + reason.replaceAll('_', ' ') + '. No host command was run.';
   return `Docker sandbox: ${guidance}. No host command was run. Give the user the command to run in their own `
@@ -62,18 +63,21 @@ function writeBackNotice(writeBack) {
   if (refused.length) {
     const listed = refused.slice(0, 5).map((item) => `${item.path} (${String(item.reason).replaceAll('_', ' ')})`).join(', ');
     lines.push(`${refused.length} changed path(s) were not copied back to the workspace on this computer: ${listed}`
-      + `${refused.length > 5 ? ', ...' : ''}. Those paths still hold their earlier content there.`);
+      + `${refused.length > 5 ? ', ...' : ''}. Those paths were left as they are on this computer.`);
   }
   return lines.join(' ');
 }
+// The person said no, stopped the reply or changed its mode before anything ran: that is no failure.
+const NEVER_STARTED = new Set(['sandbox_approval_denied', 'sandbox_cancelled', 'sandbox_stale_authority', 'run_mode_changed']);
 // Row 214 S4: credential files the sandbox left out; the model's next read of one would otherwise look like a bug.
 function omittedNotice(count, listed) {
   if (!(count > 0)) return '';
   const paths = (Array.isArray(listed) ? listed : []).slice(0, 5).map((item) => String(item?.path).replace(/\p{Cc}/gu, '?'));
-  return `Left out of the sandbox: ${count} credentials or key file(s) (${paths.join(', ')}${count > paths.length ? ', ...' : ''}). `
-    + "They stay on this computer; the variables Jenny passes from the project's .env are not affected. "
-    + 'A command that reads one of these files from disk will not find it.';
+  return `Left out of the sandbox: ${count} credential or key ${count === 1 ? 'file or folder' : 'files or folders'} (${paths.join(', ')}${count > paths.length ? ', ...' : ''}). `
+    + `${count === 1 ? 'It stays' : 'They stay'} on this computer; the variables Jenny passes from the project's .env are not affected. `
+    + `A command that reads ${count === 1 ? 'it' : 'one of these files'} from disk will not find it.`;
 }
+const STOPPED_NOTICE = 'Stopped before it finished.';
 const RULE_REMOVED_NOTICE = 'Stopped: the saved rule that let this command run without asking was removed while it ran.';
 function sandboxEnabled(service) {
   return service?.commandSandbox?.enabled === true
@@ -124,6 +128,7 @@ function completedRunReport(result) {
   const missing = MISSING_PROGRAM.exec(`${result.stdout || ''}\n${result.stderr || ''}`);
   if (missing || exitCode === 127) {
     notes.push(`The sandbox image has only ${SANDBOX_RUNTIMES}${missing ? `; ${missing[1]} is not installed there` : ''}. `
+      + (missing?.[1] === 'git' ? 'Git history is never copied in; use the Git tools for it. ' : '')
       + 'Give the user the command for their own terminal, or tell them they can turn the command sandbox off in Settings.');
   }
   if (result.success === true) return { notes, metadata: {} };
@@ -173,7 +178,7 @@ async function executeSandboxCommand(service, { input, sessionId, streamId, call
         + [omittedNotice(omittedCount, error.omitted), writeBackNotice(error.synced.write_back)].filter(Boolean).join(' ')
         : failureOutput(reason, mode),
       error_code: TOOL_ERROR_CODES.EXECUTION_FAILED,
-      metadata: { execution: { backend: 'docker', status: 'failed', cleanup_confirmed: sandbox?.state !== 'recovery-required' && !['sandbox_cleanup_unconfirmed', 'sandbox_execution_uncertain'].includes(reason),
+      metadata: { execution: { backend: 'docker', status: !ran && NEVER_STARTED.has(reason) ? 'cancelled' : 'failed', cleanup_confirmed: sandbox?.state !== 'recovery-required' && !['sandbox_cleanup_unconfirmed', 'sandbox_execution_uncertain'].includes(reason),
         workspace, reason, ...(omittedCount ? { omitted_count: omittedCount } : {}) }, ...(review || {}) },
     };
   };
@@ -244,12 +249,14 @@ async function executeSandboxCommand(service, { input, sessionId, streamId, call
     const writeBack = result.synced?.write_back;
     const success = result.success === true && !WRITE_BACK_FAILED[writeBack?.status];
     const report = completedRunReport(result);
+    const stopped = result.status === 'cancelled' && !revoked.signal.aborted;
     return {
       tool_name: 'run_command', success, content_type: 'text', generated_artifacts: [],
-      output: [result.stdout, result.stderr, omittedNotice(result.omitted_count, result.omitted),
-        result.synced && writeBackNotice(writeBack), revoked.signal.aborted && RULE_REMOVED_NOTICE, ...report.notes]
+      output: [revoked.signal.aborted && RULE_REMOVED_NOTICE, stopped && STOPPED_NOTICE,
+        result.status === 'timed_out' && `Stopped after ${args.timeoutSeconds} s, its time limit.`, result.stdout, result.stderr,
+        omittedNotice(result.omitted_count, result.omitted), result.synced && writeBackNotice(writeBack), ...report.notes]
         .filter(Boolean).join('\n'),
-      error_code: success ? null : TOOL_ERROR_CODES.EXECUTION_FAILED,
+      error_code: success ? null : stopped ? TOOL_ERROR_CODES.COMMAND_ABORTED : TOOL_ERROR_CODES.EXECUTION_FAILED,
       metadata: { execution: { backend: 'docker', job_id: result.job_id, status: result.status,
         exit_code: result.exit_code, output_truncated: result.output_truncated === true,
         cleanup_confirmed: result.cleanup_confirmed === true, workspace,
@@ -257,9 +264,10 @@ async function executeSandboxCommand(service, { input, sessionId, streamId, call
     };
   } catch (error) {
     if (projectToolResourceWait(error)) throw error;
-    const reason = /^[a-z_]{1,100}$/u.test(error?.reason || '') ? error.reason : 'sandbox_execution_failed';
+    const reason = error?.code === 'run_mode_changed' ? 'run_mode_changed'
+      : /^[a-z_]{1,100}$/u.test(error?.reason || '') ? error.reason : 'sandbox_execution_failed';
     const failed = failure(reason, error);
-    return revoked.signal.aborted ? { ...failed, output: `${failed.output} ${RULE_REMOVED_NOTICE}` } : failed;
+    return revoked.signal.aborted ? { ...failed, output: `${RULE_REMOVED_NOTICE} ${failed.output}` } : failed;
   } finally {
     stopWatching();
   }

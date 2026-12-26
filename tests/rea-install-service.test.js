@@ -106,6 +106,29 @@ function noStaging(svc) {
   assert.deepEqual(fs.readdirSync(svc.prefixDir).filter((name) => name.startsWith('staging-')), []);
 }
 
+test('Local only refuses the install before any request and stops one in flight', async () => {
+  let local = true;
+  const refused = harness({ serviceOptions: { isLocalOnly: () => local } });
+  assert.deepEqual(await refused.svc.installRea({ confirmed: true }),
+    { ok: false, error: { code: 'local_only', message: 'local_only' } });
+  assert.equal(refused.calls.download.length, 0);
+  assert.equal(refused.calls.fetch, 0);
+  assert.equal(fs.existsSync(refused.svc.prefixDir), false);
+
+  local = false;
+  const mid = harness({ serviceOptions: { isLocalOnly: () => local }, downloadImpl: async (payload) => {
+    local = true;
+    payload.onProgress({ downloadedBytes: 1, totalBytes: bytes.length });
+    assert.equal(payload.abortController.signal.aborted, true);
+    throw Object.assign(new Error('stopped'), { code: 'cancelled' });
+  } });
+  const result = await mid.svc.installRea({ confirmed: true });
+  assert.equal(result.status, 'failed');
+  assert.equal(result.code, 'local_only');
+  assert.equal(mid.calls.npm.length, 0);
+  noStaging(mid.svc);
+});
+
 test('plan uses local Node and reads the installed version and managed command without fetching', async () => {
   const { svc, calls } = harness({ scopeEnabled: true });
   write(path.join(svc.packageDir, 'package.json'), JSON.stringify({ name: manifest.package, version: manifest.version }));

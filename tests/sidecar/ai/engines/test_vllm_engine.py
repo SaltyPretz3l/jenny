@@ -942,6 +942,22 @@ class TestStream:
         assert chunks[1] == StreamingEvent(kind="content", text=" world")
         assert chunks[2] == StreamingEvent(kind="done", text="", finish_reason="stop")
 
+    def test_accepts_data_lines_without_a_space(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # JB-269: the space after "data:" is optional in SSE.
+        engine = _make_streaming_engine(monkeypatch)
+        lines = [
+            _sse_chunk({"content": "Hello"}).replace("data: ", "data:", 1),
+            "data:[DONE]",
+        ]
+        _patch_stream_response(monkeypatch, _FakeSSEStream(lines))
+
+        chunks = list(engine.stream(prompt="hi"))
+
+        assert chunks == [
+            StreamingEvent(kind="content", text="Hello"),
+            StreamingEvent(kind="done", text="", finish_reason="stop"),
+        ]
+
     def test_emits_done_event(self, monkeypatch: pytest.MonkeyPatch) -> None:
         engine = _make_streaming_engine(monkeypatch)
         lines = [

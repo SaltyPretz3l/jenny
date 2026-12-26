@@ -1042,7 +1042,8 @@
         "tool_cap",
         "max_iterations",
         "uncertain_progress", "diminishing_returns",
-        "context_budget"
+        "context_budget",
+        "output_length"
       ],
       "description": "Resumable stop reported by the turn."
     },
@@ -1810,6 +1811,7 @@
                 "max_iterations",
                 "uncertain_progress", "diminishing_returns",
                 "context_budget",
+                "output_length",
                 "runtime_budget",
                 "timeout",
                 "paused"

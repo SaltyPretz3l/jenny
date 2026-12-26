@@ -20,6 +20,7 @@
 // a display name, a label, a team name or an address.
 
 const { hostFailure } = require('../api-contract');
+const { LIMITS } = require('./collab-contract');
 const { inviteContent, readInternetSetting } = require('./invites');
 const { resolveCommand } = require('./operation-registry');
 const { effectiveProjectRole } = require('./project-visibility');
@@ -64,10 +65,15 @@ const TEAM_LIST_LIMIT = Object.freeze({ limit: 240, windowMs: 60_000, maxKeys: 6
 const LIST_READS = new Set(['team.members.list', 'team.invite.list', 'team.device.list', 'team.audit.read', 'team.pool.usage',
   'team.project.audit.read', 'team.project.members.list', 'team.project.unjoined', 'team.project.rules.list',
   // Row 175 wave 5: the reader view's pages and file reads.
-  'team.project.files.list', 'team.project.files.read']);
+  'team.project.files.list', 'team.project.files.read',
+  // Row 272: the tickets' lists, a ticket and its marks, read again after each push.
+  'team.project.tickets.list', 'team.project.tickets.get', 'team.project.tickets.activity', 'team.project.tickets.seen',
+  'team.project.tickets.follow', 'team.tickets.mine', 'team.tickets.sources']);
+// Row 272: ticket changes and comments count on their own, 120 a member a minute (a board of tickets is dragged card by card).
+const TEAM_TICKET_LIMIT = Object.freeze({ limit: LIMITS.TICKET_WRITES_PER_MINUTE, windowMs: 60_000, maxKeys: 64 });
 
 function createTeamCommands({
-  store, invites, directory, addresses = () => [], internet = () => null, settle = null, limiter = null, listLimiter = null, clock = Date.now,
+  store, invites, directory, addresses = () => [], internet = () => null, settle = null, limiter = null, listLimiter = null, ticketLimiter = null, clock = Date.now,
   logger = null, chat = null, projects = null, nodes = null, usage = () => null, projectAudit = () => null,
   files = null, models = null, rules = null, boards = null, admitChatBoard = null, settings = null, carriedNames = null,
 } = {}) {
@@ -294,16 +300,19 @@ function createTeamCommands({
     // A family's fixed refusal (model sharing off or stopped) costs no rate-limit token.
     const refused = owner?.preflight ? owner.preflight() : null;
     if (refused) return withRequestId(refused, requestId);
-    const counter = listLimiter && LIST_READS.has(operation) ? listLimiter : limiter;
+    const apart = LIST_READS.has(operation) ? listLimiter : owner?.writeLimit?.(operation) ? ticketLimiter : null;
+    const counter = apart ?? limiter;
     if (counter && counter.take(live.member_id) !== true) {
       log('WARN', 'team_command.rate_limited', { operation });
       return hostFailure('limit', 'team_rate_limit', requestId);
     }
-    const call = { params: command.params, publish,
+    const call = { params: command.params, publish, recheck: recheckFor(command, context),
       actor: { member_id: live.member_id, owner: live.role === 'owner', device_id: context.deviceId } };
-    const answer = read
+    let answer = read
       ? withRequestId(await read(call), requestId)
       : await runReceipt(command, context, async () => withRequestId(await mutate(call), requestId));
+    // Row 272: what a family adds after its small receipt (a ticket is larger than a receipt may be).
+    if (mutate && owner?.complete) answer = withRequestId(await owner.complete(answer, { projectId: command.params.project_id, memberId: live.member_id, recheck: call.recheck }), requestId);
     log('INFO', 'team_command.answered', { operation, ok: answer.ok === true, ...(answer.ok ? {} : { reason: answer.error?.reason }) });
     return answer;
   }
@@ -326,7 +335,9 @@ function createTeamCommands({
     const fileCaps = attempt(() => files?.caps?.() ?? null, null);
     // Row 225 wave 4: the sensitive names each project carries (`.github`, `.vscode`), for the member's own leave-out.
     const carriedOf = (projectId) => attempt(() => carriedNames?.(projectId) ?? [], []);
-    return { filesSupported, roleOf, carriedOf, ...(fileCaps ? { fileCaps } : {}) };
+    // Row 272: whether project tickets are on here (an older host says nothing).
+    const tickets = settingsFamilies.find((family) => family.handles('team.project.tickets.list'))?.enabled === true;
+    return { filesSupported, fileRaw: filesSupported, roleOf, carriedOf, tickets, ...(fileCaps ? { fileCaps } : {}) };
   }
 
   // Row 175 F13: a member's effective role in an active project of the team, by member id; null when they hold no row,
@@ -340,4 +351,4 @@ function createTeamCommands({
     ...(typeof admitChatBoard === 'function' ? { admitChatBoard } : {}) });
 }
 
-module.exports = { createTeamCommands, TEAM_LIST_LIMIT };
+module.exports = { createTeamCommands, TEAM_LIST_LIMIT, TEAM_TICKET_LIMIT };

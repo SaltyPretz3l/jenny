@@ -163,29 +163,61 @@ const REVERT_OF_RE = /^revert-(\d{1,15})-/u;
 const OP_NAME_RE = /^[a-z]{1,16}\.[a-z_]{1,16}$/u;
 const isHostBatchId = (value) => typeof value === 'string' && HOST_BATCH_PREFIXES.some((prefix) => value.startsWith(prefix));
 
+const onlyOp = (record) => (Array.isArray(record?.ops) && record.ops.length === 1 ? record.ops[0] : null);
+
+/**
+ * The way back of a note's first text. A note is added empty and written a moment later: one act to the person, two
+ * batches. When the same member's own add of that note is the batch just before, taking the text back takes the note
+ * off too. Any other batch keeps the inverse it has.
+ */
+function firstTextInverse(journal, board, actor, result) {
+  const edit = onlyOp(result.applied);
+  const last = journal.entries[journal.entries.length - 1];
+  const added = onlyOp(last?.inverse);
+  const card = edit?.op === 'card.edit' ? board.cards[edit.id] : null;
+  if (!card || card.kind !== 'note' || card.data.text !== '' || !added || added.op !== 'card.remove' || added.id !== edit.id
+    || added.content_rev !== edit.content_rev || last.rev !== board.rev || last.actor !== actor) return result.inverse;
+  return { ...result.inverse, ops: [{ ...added, content_rev: edit.content_rev + 1 }] };
+}
+
+/** True when `entry` is a note's first text whose way back is the note's own (firstTextInverse); `before` added it. */
+function writesNewNote(entry, before) {
+  const edit = onlyOp(entry.applied);
+  const undo = onlyOp(entry.inverse);
+  const add = onlyOp(before?.applied);
+  return edit?.op === 'card.edit' && undo?.op === 'card.remove' && add?.op === 'card.add'
+    && undo.id === edit.id && add.card?.id === edit.id && before.rev === entry.rev - 1;
+}
+
 /**
  * The journal as a list people can read, newest first (slice T9): for each batch its rev, actor and time, how it
  * came (`kind`: 'change', 'proposal' for an accepted proposal, 'revert' with the rev it took back in `of_rev`), how
  * many operations of each name it applied (`ops`, null when the entry no longer holds them), whether its way back
- * is still held (`takeable`) and whether a later batch took it back (`reverted`). Counts only: no board text.
+ * is still held (`takeable`) and whether a later batch took it back (`reverted`). Counts only: no board text. A new
+ * note and its first text are one line, the text's, counted as the add.
  */
 function history(journal) {
   const taken = new Set();
-  const changes = journal.entries.map((entry) => {
+  const folded = new Set();
+  const changes = journal.entries.map((entry, at) => {
+    const before = journal.entries[at - 1];
+    const whole = writesNewNote(entry, before);
+    if (whole) folded.add(before.rev);
     const of = REVERT_OF_RE.exec(entry.batch_id);
     const ofRev = of ? Number(of[1]) : null;
     if (ofRev !== null) taken.add(ofRev);
     let ops = null;
-    if (Array.isArray(entry.applied?.ops)) {
+    const counted = whole ? before.applied.ops : entry.applied?.ops;
+    if (Array.isArray(counted)) {
       ops = {};
-      for (const op of entry.applied.ops) {
+      for (const op of counted) {
         if (typeof op?.op === 'string' && OP_NAME_RE.test(op.op)) ops[op.op] = (ops[op.op] ?? 0) + 1;
       }
     }
     const kind = entry.batch_id.startsWith('revert-') ? 'revert' : (entry.batch_id.startsWith('proposal-') ? 'proposal' : 'change');
     return { rev: entry.rev, actor: entry.actor, at: entry.at, kind, of_rev: ofRev, ops, takeable: Boolean(entry.inverse) };
   });
-  return changes.reverse().map((change) => ({ ...change, reverted: taken.has(change.rev) }));
+  return changes.filter((change) => !folded.has(change.rev)).reverse().map((change) => ({ ...change, reverted: taken.has(change.rev) }));
 }
 
 /** True while the journal holds a batch with this id. */
@@ -199,6 +231,6 @@ function findEntry(journal, rev) {
 }
 
 module.exports = {
-  CAPS, JOURNAL_SCHEMA_VERSION, emptyJournal, findEntry, hasBatch, history, isHostBatchId, isIso, isToken, pushEntry,
+  CAPS, JOURNAL_SCHEMA_VERSION, emptyJournal, findEntry, firstTextInverse, hasBatch, history, isHostBatchId, isIso, isToken, pushEntry,
   readJournal, since, withHostAttribution,
 };

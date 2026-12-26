@@ -68,6 +68,7 @@ function options(dir, backend, extra = {}) {
     value: {
       featureFlags: backend.featureFlags, backendService: backend, userDataPath: dir,
       getSecureStore: () => { throw new Error('the secure store must not be touched'); },
+      authorization: { authorize: () => true },
       sendBridgeEvent: () => {}, getMainLifecycle: () => ({ registerShutdownTask: (task) => shutdown.push(task) }),
       readOfflineMode: () => 'disabled', // Force local off (E64: no reader wired counts as on)
       serviceOptions: { spawnChild: (mode) => { spawns.push(mode); throw new Error('no bridge expected'); } },

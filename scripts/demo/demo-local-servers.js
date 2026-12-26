@@ -98,6 +98,8 @@ async function startMockLocalLlmServer({
   ],
   responder = null,
   chunkDelayMs = 28,
+  // Optional pause before the first streamed word (a model 'thinking'); 0 keeps other demos unchanged.
+  firstTokenDelayMs = 0,
 } = {}) {
   let turnIndex = 0;
   const server = http.createServer((req, res) => {
@@ -208,7 +210,7 @@ async function startMockLocalLlmServer({
           res.write('data: [DONE]\n\n');
           res.end();
         };
-        step();
+        setTimeout(step, Math.max(0, Number(firstTokenDelayMs) || 0));
       });
       return;
     }

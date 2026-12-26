@@ -1,6 +1,7 @@
 'use strict';
 
-// The phone's + sheet (photo, file, voice note, model, mode) and the WAV encoder behind voice notes (row 229, phone C8).
+// The phone's Add sheet (photo, file, voice note), its Model and mode sheets, and the WAV encoder behind voice notes
+// (row 229, phone C8; row 277).
 // new-test-file: new renderer modules (composer-media.js, remote-wav.js) with no earlier test file.
 
 const assert = require('node:assert/strict');
@@ -86,7 +87,9 @@ test('a recording longer than the audio limit is refused, not cut', () => {
 
 // ---- the + sheet ----
 
-function rig({ transportName = 'loopback_https', media, models = MODELS, preferences = { model: '', run_mode: 'ask' }, command, upload } = {}) {
+function rig({
+  transportName = 'loopback_https', media, models = MODELS, preferences = { model: '', run_mode: 'ask' }, session = {}, command, upload,
+} = {}) {
   const dom = new JSDOM('<!doctype html><body><div id="host"></div></body>');
   const doc = dom.window.document;
   const state = createRemoteState({ storage: { getItem: () => null, setItem() {}, removeItem() {} } });
@@ -114,6 +117,7 @@ function rig({ transportName = 'loopback_https', media, models = MODELS, prefere
     sessionId: SESSION,
     env: { media },
     getPreferences: () => prefs,
+    getSession: () => session,
     onPreferences: (next) => { Object.assign(prefs, next); picked.push(next); },
     onProblem: (text) => problems.push(text),
     onChange: () => changes.push(true),
@@ -126,22 +130,32 @@ function rig({ transportName = 'loopback_https', media, models = MODELS, prefere
   };
 }
 
-test('the sheet lists Photo, File, Voice note, Model and Mode and never offers Auto or Full Auto', () => {
+test('the Add sheet lists Photo, File and Voice note only', () => {
   const r = rig();
   r.mediaCtl.openSheet();
-  assert.deepEqual(r.all('[data-row]').map((row) => row.getAttribute('data-row')), ['photo', 'file', 'voice', 'model', 'mode']);
-  r.q('[data-row="mode"]').click();
-  const modes = r.all('[data-mode]').map((row) => row.getAttribute('data-mode'));
-  assert.deepEqual(modes, ['ask', 'plan', 'plan_plus']);
-  assert.match(r.q('[data-role="sheet"]').textContent, /Auto is set on the desktop\./);
-  assert.doesNotMatch(r.q('[data-role="sheet"]').textContent.replace('Auto is set on the desktop.', ''), /auto/i);
+  assert.equal(r.q('[data-role="sheet"]').getAttribute('aria-label'), 'Add');
+  assert.deepEqual(r.all('[data-row]').map((row) => row.getAttribute('data-row')), ['photo', 'file', 'voice']);
+});
+
+test('the mode sheet says what each mode does and shows Auto greyed without Full control', () => {
+  const r = rig();
+  r.mediaCtl.openModes();
+  assert.equal(r.q('[data-role="sheet"]').getAttribute('aria-label'), 'What Jenny may do');
+  assert.deepEqual(r.all('[data-mode]').map((row) => row.getAttribute('data-mode')), ['ask', 'plan', 'plan_plus', 'auto']);
+  assert.deepEqual(r.all('[data-mode] .rp-opt__note').map((note) => note.textContent), [
+    'Asks before each change or command', 'Looks and plans, changes nothing', 'Plans with you, then works through it',
+    'Needs Full control, which you turn on at your PC.',
+  ]);
+  assert.deepEqual(r.all('.rp-subhead').map((head) => head.textContent), ['Without asking', 'Use your PC']);
+  assert.equal(r.q('[data-mode="ask"]').getAttribute('aria-pressed'), 'true');
+  assert.equal(r.q('[data-mode="auto"]').disabled, true);
+  assert.equal(r.q('[data-mode="auto"]').getAttribute('aria-pressed'), 'false');
 });
 
 test('choosing a mode sends only ask, plan or plan_plus', async () => {
   const r = rig();
   for (const [word, label] of [['plan', 'Plan'], ['plan_plus', 'Plan Plus'], ['ask', 'Ask']]) {
-    r.mediaCtl.openSheet();
-    r.q('[data-row="mode"]').click();
+    r.mediaCtl.openModes();
     const row = r.q(`[data-mode="${word}"]`);
     assert.match(row.textContent, new RegExp(label));
     row.click();
@@ -155,18 +169,23 @@ test('choosing a mode sends only ask, plan or plan_plus', async () => {
   assert.equal(r.q('[data-role="sheet"]'), null, 'the sheet closes after a choice');
 });
 
-test('a chat that is in Auto shows Auto as its mode but offers only the three choices', () => {
-  const r = rig({ preferences: { model: '', run_mode: 'auto' } });
-  r.mediaCtl.openSheet();
-  assert.match(r.q('[data-row="mode"]').textContent, /Auto/);
-  r.q('[data-row="mode"]').click();
-  assert.deepEqual(r.all('[data-mode]').map((row) => row.getAttribute('data-mode')), ['ask', 'plan', 'plan_plus']);
+test('a chat on Auto or Full Auto shows it pressed, and Full Auto is listed only in Jenny\'s own chat', () => {
+  const auto = rig({ preferences: { model: '', run_mode: 'auto' } });
+  auto.mediaCtl.openModes();
+  assert.equal(auto.q('[data-mode="auto"]').getAttribute('aria-pressed'), 'true');
+  assert.equal(auto.q('[data-mode="full_auto"]'), null);
+  const jenny = rig({ preferences: { model: '', run_mode: 'full_auto' }, session: { is_primary_jenny: true } });
+  jenny.mediaCtl.openModes();
+  const full = jenny.q('[data-mode="full_auto"]');
+  assert.equal(full.querySelector('.rp-opt__t').firstChild.textContent, 'Full Auto');
+  assert.equal(full.disabled, true);
+  assert.equal(full.getAttribute('aria-pressed'), 'true');
+  assert.equal(jenny.q('[data-mode="auto"]').getAttribute('aria-pressed'), 'false');
 });
 
 test('a refused mode change shows the server refusal and leaves the mode alone', async () => {
   const r = rig({ command: async () => { const error = new Error('refused'); error.reason = 'desktop_only'; throw error; } });
-  r.mediaCtl.openSheet();
-  r.q('[data-row="mode"]').click();
+  r.mediaCtl.openModes();
   r.q('[data-mode="plan"]').click();
   await settle();
   assert.equal(r.picked.length, 0);
@@ -176,9 +195,11 @@ test('a refused mode change shows the server refusal and leaves the mode alone',
 
 test('the model list shows configured models, disables an unavailable one and sends the pick', async () => {
   const r = rig();
-  r.mediaCtl.openSheet();
-  r.q('[data-row="model"]').click();
+  r.mediaCtl.openModels();
+  assert.equal(r.q('[data-role="sheet"]').getAttribute('aria-label'), 'Model');
   assert.equal(r.q('[data-model="mock-off"]').disabled, true);
+  assert.match(r.q('[data-model="mock-off"]').textContent, /Not available/);
+  assert.equal(r.q('[data-model=""]').getAttribute('aria-pressed'), 'true');
   r.q('[data-model="mock-v1"]').click();
   await settle();
   assert.deepEqual(r.calls[0], { operation: 'sessions.preferences', params: { session_id: SESSION, preferred_model: 'mock-v1' } });
@@ -319,7 +340,7 @@ test('a photo and a file upload with this chat as the target and show a chip per
   assert.equal(chips[1].querySelector('b'), null, 'a file name is text, never markup');
   chips[0].querySelector('[data-action="chip-remove"]').click();
   assert.equal(r.mediaCtl.attachmentIds().length, 1);
-  r.mediaCtl.clearAttachments();
+  r.mediaCtl.clearAttachments(r.mediaCtl.attachmentIds());
   assert.equal(r.mediaCtl.attachmentIds().length, 0);
 });
 
@@ -339,16 +360,6 @@ test('a refused upload shows the server reason and adds no chip', async () => {
   await settle();
   assert.equal(r.all('[data-role="chip"]').length, 0);
   assert.match(r.problems[0], /type/i);
-});
-
-test('v1.1: openModelModeSheet combines safe modes (no Auto) and configured models in one sheet', async () => {
-  const r = rig();
-  r.mediaCtl.openModelModeSheet();
-  assert.deepEqual(r.all('[data-mode]').map((n) => n.getAttribute('data-mode')), ['ask', 'plan', 'plan_plus']);
-  assert.equal(r.q('[data-model="mock-off"]').disabled, true);
-  r.q('[data-model="mock-v1"]').click();
-  await settle();
-  assert.deepEqual(r.calls[0], { operation: 'sessions.preferences', params: { session_id: SESSION, preferred_model: 'mock-v1' } });
 });
 
 test('v1.1: Record & Send uploads WAV and invokes onVoiceSend callback immediately', async () => {

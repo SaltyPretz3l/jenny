@@ -2,8 +2,9 @@
 
 // Opt-in, metadata-only alerts for Desktop Remote Control (row 229): Web Push
 // (RFC 8291) to a paired phone and an optional webhook. A notification says
-// that something waits; the payload is built here from a closed list of
-// fields and is never a copy of what the caller passed in.
+// that something waits; each body is built here from a closed list of
+// fields and is never a copy of what the caller passed in. The webhook body
+// has fewer fields than the encrypted push.
 //
 // Two outbound surfaces, both fail closed:
 //  - Web Push goes only to the push services' own hosts.
@@ -18,6 +19,7 @@ const nodeDns = require('node:dns');
 const { REMOTE_LIMITS } = require('./remote-limits');
 const { readyRemoteStore } = require('./remote-device-store');
 const { remoteError } = require('./remote-errors');
+const { SESSION_ID_RE } = require('./remote-session-access');
 const {
   PAYLOAD_MAX_BYTES, encryptPayload, generateVapidKeys, parseSubscriptionKeys, vapidAuthorization,
 } = require('./remote-push-crypto');
@@ -145,6 +147,23 @@ function clampCount(value) {
   const number = Math.floor(Number(value));
   if (!Number.isFinite(number)) return 1;
   return Math.min(Math.max(number, 1), 99);
+}
+
+// The encrypted push: what every alert says, plus the chat that finished and the number waiting when the caller has them.
+function buildPushBody(input, timestamp) {
+  const body = {
+    event: input.event, count: clampCount(input.count), surface: input.surface, timestamp,
+  };
+  if (typeof input.session_id === 'string' && SESSION_ID_RE.test(input.session_id)) body.session_id = input.session_id;
+  if (Number.isSafeInteger(input.waiting) && input.waiting > 0) body.waiting = clampCount(input.waiting);
+  return JSON.stringify(body);
+}
+
+// The owner's own service reads this in clear, so it gets these four fields and never more.
+function buildWebhookBody(input, timestamp) {
+  return JSON.stringify({
+    event: input.event, count: clampCount(input.count), surface: input.surface, timestamp,
+  });
 }
 
 // Rejects when the signal fires, so a lookup or fetch that ignores abort
@@ -394,26 +413,16 @@ function createRemotePush({
     }
   }
 
-  // The closed formatter: the only fields that ever leave this process.
-  function buildPayload(input) {
-    if (!input || typeof input !== 'object') return null;
-    const { event, surface } = input;
-    if (!EVENTS.includes(event) || !SURFACES.includes(surface)) return null;
-    return JSON.stringify({
-      event, count: clampCount(input.count), surface, timestamp: now(),
-    });
-  }
-
   async function notify(input) {
     const none = { push: 0, webhook: false };
     if (isHeld()) return none;
     const config = readConfig();
     if (!config.pushEnabled && !(config.webhookEnabled && config.webhookUrl)) return none;
-    const payloadText = buildPayload(input);
-    if (!payloadText) return none;
+    if (!input || typeof input !== 'object' || !EVENTS.includes(input.event) || !SURFACES.includes(input.surface)) return none;
+    const timestamp = now();
     const [push, webhook] = await Promise.all([
-      config.pushEnabled ? sendPush(payloadText) : 0,
-      config.webhookEnabled && config.webhookUrl ? sendWebhook(config, payloadText, input.event) : false,
+      config.pushEnabled ? sendPush(buildPushBody(input, timestamp)) : 0,
+      config.webhookEnabled && config.webhookUrl ? sendWebhook(config, buildWebhookBody(input, timestamp), input.event) : false,
     ]);
     return { push, webhook };
   }

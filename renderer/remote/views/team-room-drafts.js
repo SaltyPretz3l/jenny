@@ -90,5 +90,5 @@ function sendingEntry(key, text) {
 }
 
 module.exports = {
-  DRAFT_MAX, draftKey, saveDraft, keepDraftOnLeave, peekDraft, forgetDraft, forgetTeamDrafts, keepTeamDrafts, clearDrafts, unsealDrafts, beginSend, endSend, sendingEntry,
+  draftKey, saveDraft, keepDraftOnLeave, peekDraft, forgetDraft, forgetTeamDrafts, keepTeamDrafts, clearDrafts, unsealDrafts, beginSend, endSend, sendingEntry,
 };

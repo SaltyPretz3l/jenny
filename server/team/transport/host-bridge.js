@@ -52,7 +52,8 @@ const DEFAULT_LIMITS = Object.freeze({
   // While a connection admitted as an invite is open, the host asks `admit` again this often (X3b-F01).
   inviteRecheckMs: 5000,
 });
-const CAPPED_LIMITS = Object.freeze(['maxWaiting', 'maxHandshakesPerSource', 'refusedCooldownMs']);
+// dropGraceMs too (JB-264): a dropped key's connections drain only so its last response arrives; the binary caps it at 5 s.
+const CAPPED_LIMITS = Object.freeze(['maxWaiting', 'maxHandshakesPerSource', 'refusedCooldownMs', 'dropGraceMs']);
 // The most keys one `known_keys` line carries (the binary's MAX_KNOWN_KEYS).
 const MAX_KNOWN_KEYS = 128;
 const ADMIT_ANSWERS = new Set(['device', 'invite']);

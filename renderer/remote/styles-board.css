@@ -1,0 +1,66 @@
+/* Boards on the phone (row 277, Wave 5): the drawn plane, its cards and lines, and what their sheets hold. The shared
+ * shapes are in styles-frame.css and styles-hub.css. Tokens and logical properties only. */
+
+.rp-board__tabs { padding: 0 var(--rp-gutter) var(--space-4); }
+.rp-board__tabs .inv-segmented { display: flex; }
+.rp-board__tabs .inv-segmented-option { flex: 1 1 0; min-block-size: 44px; max-inline-size: none; }
+
+/* ---- The plane ---- */
+.rp-board__canvas { position: relative; }
+/* Clipped, not hidden: focus on a card outside the view must not scroll the plane away from its transform. */
+.rp-board__view { position: relative; block-size: 60dvh; min-block-size: 280px; overflow: hidden; overflow: clip; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.rp-board__plane { position: absolute; inset-block-start: 0; inset-inline-start: 0; transform-origin: 0 0; }
+.rp-board__zoom { position: absolute; inset-block-end: var(--space-4); inset-inline-end: var(--rp-gutter); display: grid; gap: var(--space-3); }
+/* A card may lie under them, in the round button's own colour. */
+.rp-board__zoom .rp-roundbtn { border: 1px solid var(--border-subtle); background: var(--bg-base); }
+
+.rp-bcard, .rp-bgroup { --rp-tone: var(--text-primary); position: absolute; inset-block-start: 0; inset-inline-start: 0; box-sizing: border-box; margin: 0; overflow: hidden; font-size: var(--font-size-footnote); text-align: start; }
+.rp-bgroup { padding: var(--space-3) var(--space-5); border-radius: var(--radius-lg); background: color-mix(in srgb, var(--rp-tone) 7%, transparent); color: var(--text-muted); font-weight: 600; }
+.rp-bcard {
+  --rp-wash: 0%;
+  /* A button centres what it holds; a card reads from its top. */
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--rp-tone) var(--rp-wash), var(--bg-surface-2));
+  color: var(--text-primary);
+  font-family: inherit;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+/* The desktop's four card tones; any other word is no tone. */
+.rp-board__plane [data-tone="amber"] { --rp-tone: var(--accent-amber); --rp-wash: 14%; }
+.rp-board__plane [data-tone="blue"] { --rp-tone: var(--state-info); --rp-wash: 14%; }
+.rp-board__plane [data-tone="green"] { --rp-tone: var(--state-success); --rp-wash: 14%; }
+.rp-board__plane [data-tone="red"] { --rp-tone: var(--state-danger); --rp-wash: 14%; }
+.rp-bcard__full, .rp-bcard__name, .rp-bcard__detail { display: block; }
+.rp-bcard__name { font-weight: 600; }
+.rp-bcard__detail { color: var(--text-muted); }
+.rp-bcard__short { display: none; }
+.rp-board__plane[data-far] .rp-bcard__full { display: none; }
+.rp-board__plane[data-far] .rp-bcard__short { display: block; font-size: var(--font-size-title); font-weight: 600; line-height: 1.2; }
+
+.rp-bconns { position: absolute; inset-block-start: 0; inset-inline-start: 0; overflow: visible; color: var(--text-muted); pointer-events: none; }
+.rp-bconns path { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.rp-bconns path[data-dashed] { stroke-dasharray: 7 6; }
+.rp-bconns text { fill: var(--text-secondary); stroke: var(--bg-base); stroke-width: 4px; paint-order: stroke; font-size: var(--font-size-footnote); text-anchor: middle; }
+
+/* ---- Sheets: one card, and what Jenny proposes ---- */
+.rp-bsheet__text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.rp-bsheet__picture { display: block; max-inline-size: 100%; max-block-size: 50dvh; margin-inline: auto; border-radius: var(--radius-base); }
+.rp-bchange { border-block-start: 1px solid var(--border-subtle); padding-block-start: var(--space-5); }
+/* Up alone on the first line, then the two sides, then down: the way they move. */
+.rp-bpad { display: grid; grid-template-columns: repeat(3, 48px); justify-content: center; gap: var(--space-2); margin-block-end: var(--space-5); }
+.rp-bpad [data-way="up"], .rp-bpad [data-way="down"] { grid-column: 2; }
+.rp-bpad [data-way="left"] { grid-column: 1; grid-row: 2; }
+.rp-bpad [data-way="right"] { grid-column: 3; grid-row: 2; }
+.rp-bpad [data-way="down"] { grid-row: 3; }
+.rp-bpad [data-way="up"] > svg { transform: rotate(180deg); }
+.rp-bpad [data-way="left"] > svg { transform: rotate(90deg); }
+.rp-bpad [data-way="right"] > svg { transform: rotate(-90deg); }
+.rp-bpad .rp-roundbtn:disabled { color: var(--text-muted); cursor: default; }

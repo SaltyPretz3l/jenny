@@ -30,6 +30,13 @@ const { buildCommittedRepo, createGitTemplates, initStandardRepo } = require('./
 
 const execFileAsync = promisify(execFile);
 
+// The PC's own Git settings do not leak in.
+const emptyGitConfig = path.join(require('node:fs').mkdtempSync(path.join(require('node:os').tmpdir(), 'jenny-empty-gitconfig-')), 'empty');
+require('node:fs').writeFileSync(emptyGitConfig, '');
+process.env.GIT_CONFIG_GLOBAL = emptyGitConfig;
+process.env.GIT_CONFIG_SYSTEM = emptyGitConfig;
+test.after(() => require('node:fs').rmSync(path.dirname(emptyGitConfig), { recursive: true, force: true }));
+
 function git(cwd, args) {
   return execFileAsync('git', args, { cwd, windowsHide: true, encoding: 'utf8' });
 }
@@ -195,7 +202,7 @@ test('getChangeDiff returns tracked, deleted, renamed, untracked and binary diff
   assert.deepEqual([deleted.old_line_count, deleted.new_line_count, deleted.fingerprint], [null, null, null], 'no working-tree file, no lines to open');
 
   const renamed = await call('new-name.txt');
-  assert.equal(renamed.change, 'renamed');
+  assert.deepEqual([renamed.change, renamed.orig_path], ['renamed', 'old-name.txt']);
   assert.match(renamed.diff, /rename from old-name\.txt/u);
   assert.deepEqual(facts(renamed), [4, 4, true], 'a rename with no hunk: both files have the same lines');
 
@@ -348,4 +355,58 @@ test('the shared row, totals and diff-result helpers keep unknown counts unknown
   assert.deepEqual([big.truncated, big.diff.length], [true, MAX_DIFF_CHARS]);
   assert.equal(GIT_ARGS_PREFIX.includes('--no-textconv'), true);
   assert.equal(typeof createWorkspaceGitChangeSummary().kit.measureUntracked, 'function');
+});
+
+// A repository program that records that it ran. A clean filter also passes its input through.
+function markerCommand(marker, passInput = true) {
+  const script = `require('fs').appendFileSync(process.argv[1],'ran')${passInput ? ';process.stdin.pipe(process.stdout)' : ''}`;
+  const forward = (value) => value.split(path.sep).join('/');
+  return `"${forward(process.execPath)}" -e "${script}" "${forward(marker)}"`;
+}
+
+test('JB-424: a summary and a diff run no program the repository or a submodule configures', async (t) => {
+  t.after(cleanupTrackedResources);
+  const root = await createRepo();
+  const markers = createTrackedTempDir('jenny-chatws-markers-');
+  const marker = (name) => path.join(markers, name);
+  const mod = path.join(root, 'mod');
+  await fs.mkdir(mod);
+  await initStandardRepo(mod);
+  await fs.writeFile(path.join(mod, '.gitattributes'), '*.txt filter=sub diff=sub\n');
+  await fs.writeFile(path.join(mod, 's.txt'), 'one\n');
+  await git(mod, ['add', '.']);
+  await git(mod, ['commit', '-m', 'sub']);
+  await fs.writeFile(path.join(root, '.gitattributes'), '*.md filter=evil\n');
+  await git(root, ['add', '.gitattributes', 'mod']);
+  await git(root, ['commit', '-m', 'hostile']);
+  await fs.writeFile(path.join(mod, 's.txt'), 'two\n');
+  await git(mod, ['commit', '-am', 'moved on']);
+  await git(mod, ['config', 'filter.sub.clean', markerCommand(marker('submodule-clean'))]);
+  await git(mod, ['config', 'diff.sub.textconv', markerCommand(marker('submodule-textconv'), false)]);
+  await fs.writeFile(path.join(mod, 's.txt'), 'six\n');
+  // `diff.submodule=diff` asks for a second diff inside the submodule, under its config.
+  await git(root, ['config', 'diff.submodule', 'diff']);
+  await git(root, ['config', 'filter.evil.clean', markerCommand(marker('clean'))]);
+  await git(root, ['config', 'core.fsmonitor', markerCommand(marker('fsmonitor'), false)]);
+  await fs.writeFile(path.join(root, 'README.md'), 'one\ntwo\nTHREE\n');
+
+  const svc = createWorkspaceGitChangeSummary({ now: fixedNow });
+  const service = gitService(root);
+  const listed = await svc.listChanges({ gitService: service, root });
+  const diff = await svc.getChangeDiff({ gitService: service, root, path: 'README.md' });
+  const link = await svc.getChangeDiff({ gitService: service, root, path: 'mod' });
+  assert.deepEqual(await fs.readdir(markers), []);
+  assert.equal(listed.state, 'available', JSON.stringify(listed));
+  assert.match(diff.diff, /^\+THREE$/mu);
+  assert.match(link.diff, /^\+Subproject commit /mu);
+});
+
+test('JB-424: a configuration that cannot be neutralized reads as unavailable', async (t) => {
+  t.after(cleanupTrackedResources);
+  const root = await createRepo();
+  await fs.appendFile(path.join(root, '.git', 'config'), '[filter "a=b"]\n\tclean = cat\n');
+  await fs.writeFile(path.join(root, 'README.md'), 'changed\n');
+  const svc = createWorkspaceGitChangeSummary({ now: fixedNow });
+  const result = await svc.listChanges({ gitService: gitService(root), root });
+  assert.deepEqual([result.state, result.reason, result.data], ['unavailable', 'config_unverified', null]);
 });

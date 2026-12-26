@@ -8,6 +8,7 @@ import time
 from collections.abc import Callable
 from typing import Any, Protocol
 
+from sidecar.ai.container_slots import StackSlotError
 from sidecar.ai.engines.admitted import InferenceAdmissionError
 from sidecar.ai.error_codes import CMP_RESOURCE_EXCEEDED
 from sidecar.protocol import (
@@ -33,6 +34,11 @@ from sidecar.runtime.rpc import (
     DEFAULT_MAX_WORKERS_BY_FAMILY,
     error_response,
     result_response,
+)
+from sidecar.runtime.stack_slot_requests import (
+    bind_request_slot,
+    lease_request_stack,
+    slot_error_response,
 )
 
 RequestRunner = Callable[..., ProcessOutcome]
@@ -102,17 +108,30 @@ def create_process_message_runner(  # explicit server dependencies
         response_reader_factory: Any | None = None,
         cancel_handle: Any | None = None,
     ) -> ProcessOutcome:
+        container = brain_container()
         try:
-            with bind_auxiliary_cancel_handle(cancel_handle):
+            with (
+                bind_request_slot(message),
+                lease_request_stack(message, container),
+                bind_auxiliary_cancel_handle(cancel_handle),
+            ):
                 return request_runner()(
                     message,
                     initialized,
-                    brain_container=brain_container(),
+                    brain_container=container,
                     logger=logger,
                     write_message=write_frame or write_message,
                     read_message=read_message,
                     response_reader_factory=response_reader_factory,
                 )
+        except StackSlotError as error:
+            # Released or replaced since the loop's check: refused, never sent elsewhere.
+            return ProcessOutcome(
+                initialized=initialized,
+                shutdown_requested=False,
+                response=slot_error_response(message.get("id"), error),
+                notifications=[],
+            )
         except InferenceAdmissionError as error:
             if cancel_handle is not None and cancel_handle.cancelled:
                 # A cancel that ended the admit exchange is a cancel, not a refusal.

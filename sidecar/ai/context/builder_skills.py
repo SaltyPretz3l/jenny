@@ -195,6 +195,21 @@ class _BuilderSkillsMixin:
         )
         return ""
 
+    def build_review_skill_system_message(
+        self, skill_authority: SkillAuthority | None = None,
+    ) -> str:
+        for entry in self._load_skills(skill_authority):
+            if self._skill_id(entry) == "bundled/review":
+                import sidecar.ai.context.builder as _builder_hub
+
+                _builder_hub.log_event(
+                    LOGGER, logging.INFO, component="ai.context.builder",
+                    event="ai.context.review_skill_resolved", status="success",
+                    message="Applied the bundled engineering review skill.",
+                )
+                return self._render_invoked_skill(entry, "Apply this procedure to this review.")
+        return ""
+
     def build_mentioned_skill_system_message(
         self,
         latest_user_content: str,

@@ -1,7 +1,10 @@
 import base64
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
+from functools import partial
 from unittest.mock import patch
 
 from server.worker import job
@@ -12,22 +15,22 @@ class JobTests(unittest.TestCase):
     def test_fixed_helper_entrypoint_compiles(self):
         compile(_job_entry_code(), "<worker-helper>", "exec")
 
-    @unittest.skipUnless(
-        os.name == "posix" and os.geteuid() == 0 and os.getegid() == 10003,  # noqa: PLR2004
-        "foreground helper proof needs the trusted supervisor capability set and input mount",
-    )
+    @unittest.skipUnless(sys.platform == "linux" and os.geteuid() == 0,
+                         "starting a job as the job user needs root on Linux")
     def test_foreground_command_and_output_bound(self):
+        def popen(argv, **kwargs):
+            # The container starts the supervisor with no-new-privileges; the job refuses without it.
+            return subprocess.Popen(argv, preexec_fn=job._set_no_new_privs, **kwargs)  # noqa: PLW1509
+
         with tempfile.TemporaryDirectory() as root:
-            result = run_command(
-                "printf hello",
-                ".",
-                timeout_seconds=2,
-                workspace_root=root,
-                uid=os.getuid(),
-                gid=os.getgid(),
-            )
-            self.assertEqual(result.status, "completed")
-            self.assertEqual(result.stdout, "hello")
+            os.chown(root, job.DEFAULT_UID, job.DEFAULT_GID)
+            # Synced mode: a copy job reads the container's fixed /inputs mount.
+            run = partial(run_command, timeout_seconds=10, workspace_root=root, mode="synced", popen=popen)
+            result = run("printf hello; id -u >&2", ".")
+            self.assertEqual((result.status, result.stdout, result.stderr), ("completed", "hello", "10001\n"))
+            bounded = run("head -c 5000 /dev/zero | tr '\\0' x", ".", output_limit=100)
+            self.assertTrue(bounded.output_truncated)
+            self.assertEqual(bounded.stdout, "x" * 100)
 
     def test_job_environment_keeps_the_fixed_base_and_refuses_shell_and_loader_names(self):
         base = job._job_environment()

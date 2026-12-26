@@ -13,7 +13,7 @@ const IROH_MANIFEST = '[package]\nname = "x"\nversion = "0.1.0"\n\n[dependencies
 // The bridge crate's own shape: iroh without its default features (they include its port mapper).
 const BRIDGE_MANIFEST = '[package]\nname = "jenny-team-bridge"\nversion = "0.1.0"\n\n[dependencies]\n'
   + 'iroh = { version = "=1.4.1", default-features = false, features = ["tls-ring"] }\n'
-  + 'portmapper = { version = "=0.19.3", default-features = false }\n';
+  + 'portmapper = { version = "=0.20.3", default-features = false }\n';
 const PORTMAP_RS = 'native/jenny-team-bridge/src/portmap.rs';
 
 function runCheck(rootDir) {

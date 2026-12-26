@@ -333,6 +333,7 @@ describe('canonical route: workspaceRoot prepare/commit process recheck', () => 
 function buildAuxiliaryIpcDeps(overrides = {}) {
   const ipcMain = createFakeIpcMain();
   const deps = {
+    ipcAuthorization: { authorize: () => true },
     ipcMainLike: ipcMain,
     personalityWorkspace: {},
     artifactService: {},

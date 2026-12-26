@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const child_process = require('child_process');
 const { isProcessAlive, getProcessCommandLine, getProcessCommandLineSync } = require('./backend/process-utils');
@@ -221,6 +222,25 @@ async function reapRecordedTree(record, tools, retainUnresolved) {
   return gone;
 }
 
+// A crash leaves a marked record with no tree evidence. In a later run, with its root gone (or the pid naming another
+// process), two things prove the render left nothing: this PC started after it, or a fresh process table that shows no
+// child of the root's pid, no process that names the render or runs from its program's folder, and no parentless process
+// from between the render and this run whose program cannot be read. Read-only: any doubt keeps the record.
+async function leftNothingRunning(record, tools) {
+  if (record.treeSince < (tools.bootedMs ?? Date.now() - os.uptime() * 1000) - treeTools.CLOCK_SLACK_MS) return true;
+  const table = await tools.listProcessRows();
+  if (table?.ok !== true) return false;
+  const byPid = new Map(table.rows.map((row) => [row.pid, row]));
+  const thisRun = byPid.get(tools.ownPid ?? process.pid)?.createdMs;
+  if (!(record.treeSince < thisRun)) return false; // the same run (its own cleanup went unproven), or no times to go by
+  if (table.rows.some((row) => isUnresolvedChild(row, byPid, { pid: record.pid, createdMs: record.treeSince }))) return false;
+  const traces = await tools.findProgramTraces({ token: record.opId, folder: path.dirname(record.exePath) });
+  if (traces?.ok !== true || traces.pids.length) return false;
+  const hidden = new Set(traces.unreadable);
+  return !table.rows.some((row) => hidden.has(row.pid) && !(row.createdMs < record.treeSince - treeTools.CLOCK_SLACK_MS || row.createdMs >= thisRun)
+    && (!byPid.has(row.ppid) || byPid.get(row.ppid).createdMs > row.createdMs));
+}
+
 async function reconcileRenderRecord({
   userDataPath, fsImpl = fs, isProcessAliveImpl = isProcessAlive,
   getProcessCommandLineImpl = getProcessCommandLine, killTreeImpl = treeTools.killTreeWithProof,
@@ -240,10 +260,10 @@ async function reconcileRenderRecord({
   };
   const tools = { ...treeTools, ...processTools };
   const retainUnresolved = (unresolved) => retainRenderTree(pidPath, record.opId, { ...record.tree, unresolved }, { fsImpl });
-  // A marked record without tree evidence has no proof beyond its root: only the
-  // kill-with-proof pass over its live root's tree clears it.
+  // A marked record without tree evidence is cleared by the kill-with-proof pass over its live root's tree,
+  // or, with the root already gone, by a process table that shows the render left nothing running.
   const treeGone = async (liveTreeProven) => (record.tree ? reapRecordedTree(record, tools, retainUnresolved)
-    : record.treeSince === undefined || liveTreeProven);
+    : record.treeSince === undefined || liveTreeProven || leftNothingRunning(record, tools));
   const proven = async (action, liveTreeProven = false) => ((await treeGone(liveTreeProven))
     ? finish(true, action, true) : finish(false, 'unconfirmed'));
   try {

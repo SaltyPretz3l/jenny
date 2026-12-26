@@ -136,11 +136,16 @@ async function startMountedHost(t, { pool = POOL, clock = createClock(), writeTi
         'X-Client-Token': registered.client_token } : {};
       return { client, hello, auth };
     },
-    // One registered node with one slot and the given models, on the node host's next free device (seed first).
-    node({ models = [model('alpha')], slots = 1 } = {}) {
-      const device = nodeHost.devices.find((id) => !seen.pool.scheduler.nodeIdForDevice(id));
+    // The node host's member id: a conversation turn is served only by a node whose member may read it (JB-234),
+    // so a test that serves a project conversation adds this member to the project.
+    nodeHostId: () => nodeHost.member_id,
+    // One registered node with one slot and the given models, on the node host's next free device (seed first),
+    // or on `host`'s own device (a seat from seed()), for a conversation only that member may read.
+    node({ models = [model('alpha')], slots = 1, host = null } = {}) {
+      const device = host ? host.device_id : nodeHost.devices.find((id) => !seen.pool.scheduler.nodeIdForDevice(id));
       if (!device) throw new Error('node(): seed() first, at most three nodes');
-      const registered = seen.pool.scheduler.registerNode({ deviceId: device, memberId: nodeHost.member_id, slots, models });
+      const memberId = host ? host.member_id : nodeHost.member_id;
+      const registered = seen.pool.scheduler.registerNode({ deviceId: device, memberId, slots, models });
       if (!registered.ok) throw new Error(`node failed: ${JSON.stringify(registered)}`);
       return { nodeId: registered.node_id, ...createNode(seen.pool.scheduler, registered.node_id) };
     },

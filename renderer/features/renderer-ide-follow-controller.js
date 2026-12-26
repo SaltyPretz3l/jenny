@@ -228,7 +228,10 @@
 
     // Keeps the arrival line in view until the user scrolls away from it.
     function followCaret(entry) {
-      const caret = entry.view?.caret;
+      // An engine that hands its edit over whole (or one that waits for an answer) has no arrival line: the first
+      // sight of the draft goes to its first change instead, once.
+      const first = entry.view?.regions?.[0];
+      const caret = entry.view?.caret || (!entry.caretLine && first && { line: first.addedCount ? first.addedStart : first.removedStart });
       if (!caret) return;
       const editor = editorHost.editorFor?.(entry.id);
       // Nothing is remembered while no editor shows the draft (a background tab, or the editor still
@@ -324,7 +327,11 @@
         }
         const finish = () => closeDraft(entry);
         entry.state = 'closing';
-        Promise.resolve().then(() => openFile(entry.relPath, { preview: true })).then(finish, finish);
+        // The file opens at the draft's first change, not at its top: that line holds the replacement now.
+        const line = entry.view?.regions?.[0]?.removedStart || 0;
+        Promise.resolve().then(() => openFile(entry.relPath, { preview: true })).then(() => {
+          if (line > 1) editorHost.editorFor?.(entry.relPath)?.revealLineInCenterIfOutsideViewport?.(line, SCROLL_IMMEDIATE);
+        }).then(finish, finish);
       } else if (ENDED_PHASES.has(phase)) {
         capEnded();
       }

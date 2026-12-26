@@ -16,7 +16,7 @@ function runtimeId(prefix, createId) {
 const APPLICATION_REFUSAL_REASONS = new Set([
   'runtime_closing', 'runtime_disabled', 'runtime_submission_capacity', 'host_pending_capacity',
   'project_pending_capacity', 'session_pending_capacity', 'pending_input_capacity',
-  'runtime_transcript_cache_pressure', 'session_busy', 'gpu_busy_plugin',
+  'runtime_transcript_cache_pressure', 'session_busy', 'gpu_busy_plugin', 'gpu_render_unproven',
   'command_proposal_invalid', 'command_proposal_read_only', 'command_proposal_authority_changed',
   'command_sandbox_transition', 'command_proposal_lockdown', 'linked_first_turn_pending',
 ]);

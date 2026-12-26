@@ -313,7 +313,7 @@ The memory database is an SQLite file opened by
 calls `run_migrations(connection)` on every open so migrations are idempotent
 and safe to run on partially-upgraded databases.
 
-**Current migration chain (v0 → v10).** `run_migrations()` advances every
+**Current migration chain (v0 → v11).** `run_migrations()` advances every
 required step during the same open and fails if a migration does not advance
 `PRAGMA user_version`. The entire chain is one outer transaction; individual
 steps may use savepoints, but no intermediate schema version commits. Failure
@@ -332,10 +332,11 @@ reports `preserved: true` only after rollback completes and the original
 | 7 | 8 | `migrate_v7_to_v8` ([store_project_migration.py](../../sidecar/ai/memory/store_project_migration.py)) | Atomic rebuild adding `project_id` isolation to every table, preserving AUTOINCREMENT high-waters. |
 | 8 | 9 | `migrate_v8_to_v9` ([store_v9_migration.py](../../sidecar/ai/memory/store_v9_migration.py)) | Atomic rebuild for the memory lifecycle: `memories` gains `scope_session_id`, `origin`, `status`/`archived_at`, `revision`, `protected`, `always_on` and `source_message_ids` and loses `family_key`; kinds map to the closed v9 list; digests become text-only and rows that collapse to one digest keep the lowest id (the rest are quarantined `v9_duplicate_collapsed`); legacy kind+text suppressions are dropped and counted; `memory_extraction_runs` is dropped; adds `memory_operations`, `memory_reflection_cursor`, `memory_project_state` and `memory_session_markers`. |
 | 9 | 10 | `migrate_v9_to_v10` ([store_v10_migration.py](../../sidecar/ai/memory/store_v10_migration.py)) | Additive, in one transaction: re-salts reflection-recap fingerprints (`recap_text_digest`, so a chat note and a recap with the same text no longer collide), then adds `memory_vectors` (one float32 embedding per active non-recap row: `memory_id` → `memories(id)` ON DELETE CASCADE, `content_fingerprint`, `model_key`, `dim`, `norm`, `blob`, `created_at`) and the triggers `memory_vectors_invalidate` (an edit of title/text/fingerprint or leaving `active` drops the vector) and `memory_vectors_delete`. Vectors are derived data rebuilt by `memory.embed_step`. |
+| 10 | 11 | `migrate_v10_to_v11` ([store_v11_migration.py](../../sidecar/ai/memory/store_v11_migration.py)) | Additive, in one transaction: `specialist_memories` (a specialist's own notes, keyed by origin, specialist id, project and scope, with the definition digest, resource class and attempt that wrote each row) and `specialist_memory_vectors` with its two triggers. No existing table, row or trigger changes. |
 
 A fresh database is created with the consolidated
-`v10_schema_script()` DDL (the v9 script plus the v10 additions,
-[store_v10_migration.py](../../sidecar/ai/memory/store_v10_migration.py))
+`v11_schema_script()` DDL (the v10 script plus the v11 additions,
+[store_v11_migration.py](../../sidecar/ai/memory/store_v11_migration.py))
 — migration functions only run on upgrades from older `PRAGMA user_version`
 values.
 
@@ -358,13 +359,13 @@ full-table fallback. Individual malformed rows are removed from active tables,
 represented in bounded metadata-only quarantine records, and reported through
 `memory.status`; no lesson, prompt, fingerprint, or path appears in status.
 
-**Template for a v11 migration.** Bump `SCHEMA_VERSION`, add a complete
-`v11_schema_script()` for fresh installs in its own module (`store_migrations.py`
+**Template for a v12 migration.** Bump `SCHEMA_VERSION`, add a complete
+`v12_schema_script()` for fresh installs in its own module (`store_migrations.py`
 is at the line cap and may only shrink), add one explicitly transactional
-`migrate_v10_to_v11()` step, register it in the ordered migration map, and add
-fresh-v11, v10→v11, future-version refusal, schema-parity, and fault-after-each-
+`migrate_v11_to_v12()` step, register it in the ordered migration map, and add
+fresh-v12, v11→v12, future-version refusal, schema-parity, and fault-after-each-
 stage tests. Every schema bump must add the immediate predecessor fixture
-(`tests/release-compat/fixtures/memory-v10/`; v10 added `memory-v9/`).
+(`tests/release-compat/fixtures/memory-v11/`; v11 added `memory-v10/`).
 
 **Invariants.**
 

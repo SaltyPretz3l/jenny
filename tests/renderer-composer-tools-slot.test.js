@@ -204,6 +204,13 @@ test('clicking a row flips it exactly once, as does clicking its switch; a block
   assert.equal(track(slot, 'images').disabled, true);
 });
 
+test('a connection lists its tools by their own names, without the server id the heading already says', (t) => {
+  const { dom, controller, slot, tools } = setup(t);
+  controller.setAvailableTools([{ name: 'mcp__gate_tiny__gate_alpha', connectionId: 'mcp:gate_tiny', serverName: 'gate-tiny', available: true }]);
+  tools.render(); bindPanel(dom, slot, tools);
+  assert.deepEqual([...row(slot, 'mcp:gate_tiny').querySelectorAll('.composer-tool-members code')].map((node) => node.textContent), ['gate_alpha']);
+});
+
 test('the count button expands a row to its tools, marks asks first, and leaves the preference alone', async (t) => {
   const { dom, controller, slot, tools } = setup(t);
   controller.setAvailableTools([{ name: 'read_file', surfaceFamily: 'files', available: true },

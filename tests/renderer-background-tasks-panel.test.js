@@ -57,6 +57,20 @@ test('render: running first, the fold, finished newest first, each fact and dot'
   assert.equal(rr.formatClock(3_723_000), '1:02:03');
 });
 
+test('render: runs that stopped with Jenny lead what is over, each with Start again and one Clear', () => {
+  const stopped = (id, extra) => job(id, 'failed', { stopRequested: true, interrupted: true, endedAtMs: NOW - 1000, ...extra });
+  const tasks = rr.buildTasks({ jobs: [...JOBS, stopped('111111111111'), stopped('222222222222', { commandCut: true })], sessionId: 's1' });
+  const doc = parse(rr.listHtml({ tasks, filter: 'all', foldOpen: true, clearable: true, openId: 'job:111111111111' }));
+  assert.deepEqual([...doc.querySelectorAll('.background-tasks-fold .session-rail-divider-text')].map((el) => el.textContent), ['Stopped when Jenny closed', 'Finished']);
+  assert.equal(doc.querySelector('.background-tasks-group-count').textContent, '3', 'they are not counted twice');
+  assert.equal(doc.querySelectorAll('[data-bgt-clear]').length, 1);
+  assert.deepEqual([...doc.querySelectorAll('[data-bgt-start-again]')].map((el) => [el.dataset.bgtStartAgain, el.disabled]), [['job:111111111111', false], ['job:222222222222', true]]);
+  assert.equal(doc.querySelector('[data-bgt-task="job:111111111111"] [data-bgt-status]').textContent, 'Stopped when Jenny closed');
+  const only = parse(rr.listHtml({ tasks: tasks.filter((task) => task.interrupted), filter: 'all', foldOpen: true, clearable: true }));
+  assert.equal(only.querySelectorAll('[data-bgt-clear]').length, 1);
+  assert.equal(rr.startAgainMessage({ text: 'echo ```hi```' }), 'Start this command in the background again. It stopped when Jenny closed.\n\n````\necho ```hi```\n````');
+});
+
 test('render: the filters, their empty states, Clear only with a finished command and the method', () => {
   const tasks = rr.buildTasks({ jobs: JOBS, sessionId: 's1', items: [chat('kid1', 'running')] });
   const commands = parse(rr.listHtml({ tasks, filter: 'commands', foldOpen: true, clearable: true }));
@@ -305,7 +319,9 @@ test('global API: loads the panel lazily, open, toggle, close and isOpen per mod
     loaded.push(src);
     if (src.endsWith('-render.js')) win.rendererBackgroundTasksPanelRender = rr;
     else if (src.endsWith('-output.js')) win.rendererBackgroundTasksOutput = require('../renderer/features/renderer-background-tasks-output.js');
+    else if (src.endsWith('-session-detail.js')) win.rendererSubagentSessionDetail = require('../renderer/chat/renderer-subagent-session-detail.js');
     else if (src.endsWith('-linked-chat-page.js')) win.rendererLinkedChatPage = require('../renderer/features/renderer-linked-chat-page.js');
+    else if (src.endsWith('-run-timeline-view.js')) win.rendererRunTimelineView = require('../renderer/features/renderer-run-timeline-view.js');
     else win.rendererBackgroundTasksPanelOwner = owner;
     return true;
   } };
@@ -328,7 +344,7 @@ test('global API: loads the panel lazily, open, toggle, close and isOpen per mod
   assert.equal(api.isOpen(), false);
   const opener = win.document.getElementById('opener');
   assert.equal(await api.open({ sessionId: 's1', opener }), true);
-  assert.deepEqual([...new Set(loaded)], ['renderer/features/renderer-background-tasks-panel-render.js', 'renderer/features/renderer-background-tasks-output.js', 'renderer/features/renderer-linked-chat-page.js', 'renderer/features/renderer-background-tasks-panel.js']);
+  assert.deepEqual([...new Set(loaded)], ['renderer/features/renderer-background-tasks-panel-render.js', 'renderer/features/renderer-background-tasks-output.js', 'renderer/chat/renderer-subagent-session-detail.js', 'renderer/features/renderer-linked-chat-page.js', 'renderer/features/renderer-run-timeline-view.js', 'renderer/features/renderer-background-tasks-panel.js']);
   assert.equal(api.isOpen(), true);
   assert.ok(h.$('.background-tasks-list'));
   state.ui.artifactReview.mode = 'tasks';
@@ -341,7 +357,7 @@ test('global API: loads the panel lazily, open, toggle, close and isOpen per mod
   assert.equal(api.close(), false, 'closing a closed panel does nothing');
   assert.equal(await api.open({ sessionId: 's1', taskId: 'job:aaaaaaaaaaaa' }), true);
   assert.ok(h.$('[data-bgt-open-area="job:aaaaaaaaaaaa"]'), 'a command opens in its row');
-  assert.ok(api.titleHtml().includes('Background tasks'));
+  assert.ok(api.titleHtml().includes('>Runs<'));
   for (const fn of cleanups.reverse()) fn();
   assert.equal(win.rendererBackgroundTasksPanel, undefined, 'removed on dispose');
   win.close();

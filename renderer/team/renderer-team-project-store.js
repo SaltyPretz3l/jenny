@@ -70,7 +70,7 @@
     const teamRow = (teamId) => currentTeams().find((team) => team.team_id === teamId) || null;
 
     function fresh(teamId) {
-      return { teamId, projects: null, filesSupported: false, conversations: [], activity: {}, unjoined: [], requests: {},
+      return { teamId, projects: null, filesSupported: false, fileRaw: false, conversations: [], activity: {}, unjoined: [], requests: {},
         counted: new Set(), counting: new Set(), countFailed: new Map(), transfer: null, reading: false, unjoinedRead: null, unjoinedStale: true,
         listKey: '', truncated: false, epoch: 0, deleting: new Set(), created: new Set(), retry: null, backoff: 0, error: null };
     }
@@ -135,6 +135,8 @@
       if (!Array.isArray(list.projects)) return;
       state.projects = list.projects.filter((row) => row && typeof row === 'object');
       state.filesSupported = list.files_supported === true;
+      state.fileRaw = list.file_raw === true; // row 271: the Live tab's whole-file read
+      state.tickets = list.tickets; // row 272: true, false (turned off) or absent (an older host)
       state.conversations = Array.isArray(list.conversations) ? list.conversations : state.conversations;
       if (list.activity && typeof list.activity === 'object') state.activity = { ...list.activity };
       state.truncated = list.conversations_truncated === true || list.projects_truncated === true || list.truncated === true;
@@ -215,6 +217,7 @@
           const prev = state.transfer;
           const same = prev && prev.project_id === payload.project_id && prev.direction === payload.direction;
           state.transfer = { ...payload, ...(!payload.folder && same && prev.folder ? { folder: prev.folder } : {}) };
+          state.created.delete(payload.project_id); // files may have arrived: no longer "nothing to download"
           emit({ type: 'transfer', team_id: teamId });
           return;
         }
@@ -229,7 +232,12 @@
           return;
         // Row 223 Phase 6: a project's Changes moved (a write, an upload, a revert); open Changes and Files panes read again.
         case 'changes_changed':
-          if (typeof payload.project_id === 'string') emit({ type: 'changes', team_id: teamId, project_id: payload.project_id, session_id: typeof payload.session_id === 'string' ? payload.session_id : null });
+          if (typeof payload.project_id === 'string') emit({ type: 'changes', team_id: teamId, project_id: payload.project_id, session_id: typeof payload.session_id === 'string' ? payload.session_id : null,
+            paths: Array.isArray(payload.paths) ? payload.paths.filter((one) => typeof one === 'string') : [] });
+          return;
+        // Row 272: one ticket of a project changed, or one has news for this member. The holder reads that ticket alone.
+        case 'tickets_changed': case 'ticket_news':
+          if (typeof payload.project_id === 'string') emit({ type: 'tickets', team_id: teamId, project_id: payload.project_id, number: payload.number, rev: payload.rev, change: payload.change, news: payload.kind === 'ticket_news' });
           return;
         case 'rule_requests':
           if (!state.counted.has(payload.project_id)) return;

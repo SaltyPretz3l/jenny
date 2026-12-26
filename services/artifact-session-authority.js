@@ -12,11 +12,34 @@ function sameProjectAuthority(left, right) {
 }
 
 class ArtifactSessionAuthority {
-  constructor({ configService, projectAuthorityProvider, sanitizeSessionId }) {
+  constructor({ configService, projectAuthorityProvider, generalScratchProvider, sanitizeSessionId }) {
     this._configService = configService;
     this._provider = projectAuthorityProvider;
+    this._generalScratchProvider = typeof generalScratchProvider === 'function' ? generalScratchProvider : () => null;
     this._sanitizeSessionId = sanitizeSessionId;
     this.hasProvider = projectAuthorityProvider !== undefined && projectAuthorityProvider !== null;
+  }
+
+  // A General chat with no project folder keeps its artifacts in its own isolated
+  // scratch folder (general-scratch-service.js). Planning the path creates nothing,
+  // so reads of a text-only chat leave no directories; only writes create it.
+  _generalScratchService() {
+    const service = this._generalScratchProvider();
+    return service && typeof service.plannedScratchDir === 'function'
+      && typeof service.ensureScratchAuthority === 'function' ? service : null;
+  }
+
+  _plannedGeneralScratchRoot(sessionId) {
+    return String(this._generalScratchService()?.plannedScratchDir(sessionId) || '');
+  }
+
+  ensureGeneralScratchRoot(scope) {
+    const service = this._generalScratchService();
+    if (!scope.generalScratch || !service) {
+      throw artifactError(ARTIFACT_ERROR_CODES.WORKSPACE_ROOT_MISSING, 'Tools workspace root is not configured.');
+    }
+    service.ensureScratchAuthority(scope.sessionId); // refuses links, junctions and redirects
+    this.assertCurrent(scope);
   }
 
   getProjectAuthority() {
@@ -108,11 +131,14 @@ class ArtifactSessionAuthority {
       }
     }
     const authority = admittedAuthority || captured;
+    const projectRoot = String(authority.root_path || '').trim();
+    const scratchRoot = projectRoot ? '' : this._plannedGeneralScratchRoot(safeSessionId);
     return Object.freeze({
       kind: 'project',
       sessionId: safeSessionId,
       authority,
-      rootPath: String(authority.root_path || '').trim(),
+      rootPath: projectRoot || scratchRoot,
+      ...(scratchRoot ? { generalScratch: true } : {}),
     });
   }
 
@@ -173,7 +199,9 @@ class ArtifactSessionAuthority {
       );
     }
     const current = provider.captureSession(scope.sessionId);
-    if (!sameProjectAuthority(current, scope.authority)) {
+    // A General chat that was promoted or lost its scratch eligibility mid-operation is stale too.
+    if (!sameProjectAuthority(current, scope.authority)
+      || (scope.generalScratch && this._plannedGeneralScratchRoot(scope.sessionId) !== scope.rootPath)) {
       throw artifactError(
         ARTIFACT_ERROR_CODES.WORKSPACE_ROOT_UNAVAILABLE,
         'Artifact session authority is stale.',
@@ -206,14 +234,20 @@ class SessionArtifactWorkspaceFacade {
     return safeSessionId;
   }
 
+  // A General chat's artifact folder is not a workspace: tools asking for one get none.
   getWorkspaceRoot() {
-    return this._owner._captureSessionScope(this._sessionId, this._authority).rootPath;
+    const scope = this._owner._captureSessionScope(this._sessionId, this._authority);
+    return scope.generalScratch ? '' : scope.rootPath;
   }
   requireWorkspaceRoot() {
-    return this._owner._requireWorkspaceRootForScope(
-      this._owner._captureSessionScope(this._sessionId, this._authority)
-    );
+    const scope = this._owner._captureSessionScope(this._sessionId, this._authority);
+    if (scope.generalScratch) {
+      return Promise.reject(artifactError(ARTIFACT_ERROR_CODES.WORKSPACE_ROOT_MISSING, 'Tools workspace root is not configured.'));
+    }
+    return this._owner._requireWorkspaceRootForScope(scope);
   }
+  // Read-only: can this session save an artifact at all? Creates no scratch folder.
+  canStoreSessionArtifacts(id) { return this._owner._canStoreSessionArtifacts(this._assertSession(id), this._authority); }
   getSessionScratchDir(id) { return this._owner._getSessionScratchDir(this._assertSession(id), this._authority); }
   createArtifact(id, input) { return this._owner._createArtifact(this._assertSession(id), input, this._authority); }
   createBinaryArtifact(id, input) { return this._owner._createBinaryArtifact(this._assertSession(id), input, this._authority); }

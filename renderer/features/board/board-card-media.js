@@ -25,6 +25,9 @@
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const URL_CACHE = 64;
   const PICTURE_WIDTH = 320;
+  // A small icon or a wide banner still gets a card its picture shows in, under the name.
+  const PICTURE_MIN_WIDTH = 160;
+  const PICTURE_MIN_HEIGHT = 120;
   const ALT_CHARS = 1000; // the model's FIELD_MAX.alt
   const ASSET_MAX_BYTES = 10 * 1024 * 1024; // the model's LIMITS.image_asset_bytes, checked before the bytes are read
   const PICTURE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
@@ -85,16 +88,26 @@
 
   /**
    * Stores a picture file and adds its card, centred on `point` (board coordinates; the board's next free place when none).
+   * `boardId` is the board it was chosen for (the one shown now when not given); after a switch nothing is added (JB-542).
    * Resolves { ok: true, id } or { ok: false, reason }; a refusal is told. Never rejects.
    */
-  async function addPictureFromFile(ctx, file, point) {
+  async function addPictureFromFile(ctx, file, point, boardId = boardIdOf(ctx)) {
+    const switched = () => {
+      if (boardIdOf(ctx) === boardId) return null;
+      tell(ctx, refusalText('board_changed'));
+      return { ok: false, reason: 'board_changed' };
+    };
+    const before = switched();
+    if (before) return before;
     if (!ctx.editor.canEdit()) { tell(ctx, refusalText('read_only')); return { ok: false, reason: 'read_only' }; }
     if (!file || typeof file.size !== 'number') return { ok: false, reason: 'invalid' };
     if (file.size > ASSET_MAX_BYTES) { tell(ctx, refusalText('too_large')); return { ok: false, reason: 'too_large' }; }
     let answer;
     try {
       const bytes = await readBytes(file, ctx.windowRef);
-      answer = await ctx.source.addAsset({ boardId: boardIdOf(ctx), bytes });
+      const moved = switched();
+      if (moved) return moved;
+      answer = await ctx.source.addAsset({ boardId, bytes });
     } catch (_error) {
       answer = { ok: false, reason: 'unreadable' };
     }
@@ -103,9 +116,11 @@
       tell(ctx, (answer && typeof answer.message === 'string' && answer.message) || refusalText(reason)); // a team board's own sentence first
       return { ok: false, reason };
     }
+    const moved = switched(); // the card would name a picture the other board does not have
+    if (moved) return moved;
     // The model's own default for a picture: at most PICTURE_WIDTH wide, keeping its shape.
-    const w = Math.max(8, Math.min(PICTURE_WIDTH, answer.width));
-    const h = Math.max(8, Math.round((w * answer.height) / answer.width));
+    const w = Math.max(PICTURE_MIN_WIDTH, Math.min(PICTURE_WIDTH, answer.width));
+    const h = Math.max(PICTURE_MIN_HEIGHT, Math.round((w * answer.height) / answer.width));
     const card = { kind: 'image', data: { asset: answer.asset, width: answer.width, height: answer.height, alt: baseTitle(file.name) }, w, h };
     if (point) Object.assign(card, { x: Math.round(point.x - w / 2), y: Math.round(point.y - h / 2) });
     const result = await ctx.editor.addCard(card);
@@ -286,9 +301,10 @@
       const fileInput = resolveGlobal(ctx.windowRef, 'inventoryFileInput', '../../inventory/file-input');
       if (typeof fileInput !== 'function') { tell(ctx, jt('board.picture.noChooser', 'Choosing a picture is not available here.')); return; }
       const input = fileInput(doc, { accept: PICTURE_TYPES.join(','), className: 'board-file-chooser' });
+      const boardId = boardIdOf(ctx);
       input.addEventListener('change', () => {
         const file = input.files && input.files[0];
-        if (file && !disposed) void addPictureFromFile(ctx, file, null);
+        if (file && !disposed) void addPictureFromFile(ctx, file, null, boardId);
       }, { once: true });
       input.click();
     }

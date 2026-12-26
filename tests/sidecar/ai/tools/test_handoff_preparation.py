@@ -211,6 +211,28 @@ def test_a_sub_agent_is_never_offered_a_boundary_tool() -> None:
     assert restricted["propose_session"].available is True
 
 
+def test_message_helper_is_offered_only_to_a_helper_electron_lets_message_its_run() -> None:
+    @dataclasses.dataclass(frozen=True)
+    class _Contract:
+        entries: tuple
+
+    @dataclasses.dataclass(frozen=True)
+    class _Entry:
+        descriptor: Any
+        available: bool = True
+        deferred: bool = False
+        prompt_schema: Any = None
+        reason: str | None = None
+
+    contract = _Contract(entries=(_Entry(SimpleNamespace(name="message_helper")),))
+    for helper, surface, offered in (
+        (SimpleNamespace(peers=True), "sub_agent", True), (SimpleNamespace(peers=False), "sub_agent", False),
+        (None, "sub_agent", False), (None, "main", False),
+    ):
+        context = SimpleNamespace(agent_surface=surface, handoff_preparation=None, runtime_helper=helper)
+        assert hp.apply_handoff_preparation(contract, context).entries[0].available is offered
+
+
 def test_session_message_is_offered_only_with_the_latched_grant_and_a_bound_chat() -> None:
     @dataclasses.dataclass(frozen=True)
     class _Entry:

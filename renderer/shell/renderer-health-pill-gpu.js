@@ -250,14 +250,13 @@
   const canon = (id) => text(id).toLowerCase().replace(/:latest$/, '');
   const gbNumber = (mb) => Math.round((Number(mb) / 1024) * 10) / 10;
   const runtimeOf = (snapshot) => (isObject(snapshot) && isObject(snapshot.runtime) ? snapshot.runtime : {});
-  // The pill's words for a cloud model keep the wire name (spec "Do not change"); the popover uses friendlyEngineName.
-  const PROVIDERS = Object.freeze({ chatgpt: () => 'ChatGPT', 'codex-cli': (jt) => jt('composer.modelPicker.codexCliGroup', 'Codex CLI') });
-  const providerOf = (runtime) => (PROVIDERS[text(runtime.engine)] ? PROVIDERS[text(runtime.engine)](resolveJt()) : text(runtime.engine));
+  // A cloud model's provider by name in the pill and the popover (owner, 2026-12-25; the pill showed the wire name before).
+  const providerOf = (runtime) => markup.friendlyEngineName(runtime);
   const meterBuilder = () => (globalThis.modelLibrarySectionRender || require('./model-library/model-library-section-render')).buildMemoryMeter;
   // Row 201 C1 / OD-1: the composer picker's helpers own the one team-model predicate and the formatted name.
   const pickerUtils = () => globalThis.rendererComposerModelPickerUtils || require('../chat/renderer-composer-model-picker-utils');
   const isTeamModel = (id) => pickerUtils().isTeamModel(id);
-  const shownName = (id) => (isTeamModel(id) ? pickerUtils().displayModelId(id) : id);
+  const shownName = (id) => pickerUtils().displayModelId(id);
 
   // A provider model (cloud or CLI): the facts module's one residency rule.
   const isCloud = (runtime) => markup.readModelResidency(runtime).isProvider;
@@ -292,7 +291,7 @@
     const modelName = shownName(kind === 'loading' || kind === 'failed' ? text(acquisition.requested_model || lifecycle.requested_model) || model : model);
     let words = signal.label;
     if (kind === 'loaded' || kind === 'team') words = shownName(model);
-    else if (kind === 'cloud') words = providerOf(runtime) + ' · ' + model;
+    else if (kind === 'cloud') words = providerOf(runtime) + ' · ' + shownName(model);
     else if (kind === 'loading') words = signal.label.replace(/ · (\d+:\d\d)$/, ' $1');
     else if (kind === 'idle') words = jt('healthPill.named.none', 'No model loaded');
     // The load clock as it ends the shown words, so the pill can keep it whole beside a long name.
@@ -531,6 +530,30 @@
     };
   }
 
+  // A turn's, a wake's or a helper's load ends in a push, no status read: name its model and, on a move, its engine (the old facet goes).
+  function settledLoad(runtime, lifecycle, modelState, acquisition) {
+    const model = text(acquisition?.requested_model), before = text(lifecycle.model_acquisition?.requested_model);
+    const same = !before || before === model; // one cloud model after another can arrive with no loading push between
+    if (modelState !== 'ready' || (same && lifecycle.model_state === 'ready' && runtime.model_loaded === true)) return {};
+    const engine = text(acquisition?.engine);
+    return model ? { model, model_loaded: true, ...(engine && engine !== text(runtime.engine) ? { engine, local_runtime: null } : {}) } : {};
+  }
+
+  // A settled push with no model (Unload, or a start that loads nothing) carries no model_loaded: say it, so the
+  // pill never keeps the last name. A provider's, team's or scripted engine's model is not one held here.
+  function settledUnload(runtime, modelState, backendStatus, phase) {
+    if (phase !== 'ready' || modelState !== 'unloaded' || typeof backendStatus.model_loaded === 'boolean') return {};
+    if (/^(mock|replay)$/.test(text(runtime.engine)) || isCloud(runtime) || (text(runtime.model) && isTeamModel(text(runtime.model)))) return {};
+    return { model: '', model_loaded: false };
+  }
+
+  // A model is ready again: an earlier server's failure is over (the pushed status carries no server facet to replace it).
+  function settledServers(runtime, modelState) {
+    if (modelState !== 'ready') return {};
+    const failed = (server) => isObject(server) && ['stopped', 'crashed', 'failed'].includes(text(server.state));
+    return { ...(failed(runtime.managed_server) ? { managed_server: null } : {}), ...(failed(runtime.llama_server) ? { llama_server: null } : {}) };
+  }
+
   // Row 203 C2: merge pushed backend.onStatus lifecycle fields into the pill's
   // snapshot so normal startup transitions paint without invoking getJennyStatus().
   function mergeBackendStatusSnapshot(prevSnapshot, backendStatus) {
@@ -556,6 +579,9 @@
       runtime: {
         ...prevRuntime,
         lifecycle: nextLifecycle,
+        ...settledLoad(prevRuntime, prevLifecycle, modelState, acquisition),
+        ...settledUnload(prevRuntime, modelState, backendStatus, phase),
+        ...settledServers(prevRuntime, modelState),
         ...(backendStatus.engine ? { engine: backendStatus.engine } : {}),
         ...(backendStatus.model ? { model: backendStatus.model } : {}),
         ...(typeof backendStatus.model_loaded === 'boolean' ? { model_loaded: backendStatus.model_loaded } : {}),

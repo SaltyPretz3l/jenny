@@ -17,7 +17,7 @@
  *   edit open with the reason beside it; a failed archive says why in the header's note; a failed delete says why in
  *   its dialog. Names and topics are other members' text: escaped, `dir="auto"`.
  * - The change lines (`changeHtml`, `placeChanges`): one quiet line after the message a change followed.
- * - Row 226 (C12): `Daily brief…` in the menu of #team, a custom channel, a project's channel and its sub-channels (greyed with its reason for
+ * - Row 226 (C12): `Daily summary…` in the menu of #team, a custom channel, a project's channel and its sub-channels (greyed with its reason for
  *   anyone who may not set it and in an archived channel). It opens the setup form (renderer-team-channel-brief.js) in the channel's pane
  *   in place of the timeline and box, as New channel does; `Brief settings` and `Run now` on a brief's lines reach it through the tab's
  *   `brief-open` and `brief-run` actions. A project's own channel (`kind: 'project'`) has the one item and nothing else. */
@@ -325,7 +325,7 @@
         if (shared && entry.description === fixedWhy()) delete entry.description;
         return entry;
       };
-      const briefItem = item('brief', jt('team.brief.menu', 'Daily brief…'), { description: briefWhy(row, team) || jt('team.brief.menuDesc', 'Jenny posts one summary here on a schedule.'), action: () => openBrief(team, row), ...(briefWhy(row, team) ? { disabled: true } : {}) });
+      const briefItem = item('brief', jt('team.summary.menu', 'Daily summary…'), { description: briefWhy(row, team) || jt('team.brief.menuDesc', 'Jenny posts one summary here on a schedule.'), action: () => openBrief(team, row), ...(briefWhy(row, team) ? { disabled: true } : {}) });
       const items = row.kind === 'project' ? [briefItem] : row.archived
         ? [item('unarchive', jt('team.channels.menu.unarchive', 'Unarchive'), { description: can.unarchive || (row.kind === 'project_sub' ? jt('team.psub.menu.unarchiveDesc', 'Back among {project}’s channels.', { project: projectName }) : jt('team.channels.menu.unarchiveDesc', 'Back in Channels; everyone can post again.')), action: () => archive(team, row, false) }),
           briefItem, { separator: true },
@@ -514,7 +514,7 @@
       s.errors.head = '';
       const answer = await briefCall(team.team_id)('chatBriefRun', { channel_id: channelId });
       if (deps.live() !== s) return;
-      if (answer && answer.ok) { const main = deps.container().querySelector('.team-main'); if (main) briefs().say(main, jt('team.brief.running', 'Writing today’s brief…')); return; }
+      if (answer && answer.ok) { const main = deps.container().querySelector('.team-main'); if (main) briefs().say(main, jt('team.summary.runningShort', 'Jenny is writing a summary…')); return; }
       s.errors.head = briefs().failText({ ...answer, channelName: deps.channels.channelName(channelId, team.team_id) });
       deps.render();
     }

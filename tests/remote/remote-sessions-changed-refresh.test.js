@@ -28,10 +28,10 @@ function controllers(t) {
 }
 
 // The bridge keeps the callback; the timer is run by hand so a test is not waiting on the sync delay.
-function rig(t, { current = 'chat-a', paneSessions = null, reloadAnswer = true } = {}) {
+function rig(t, { current = 'chat-a', paneSessions = null, reloadAnswer = true, goneTo = '' } = {}) {
   const { loaded, window } = controllers(t);
-  const state = { currentSessionId: current };
-  const log = { summaries: [], sessions: 0, reloads: [], paneRenders: [], header: 0, composer: 0, projects: [] };
+  const state = { currentSessionId: current, runtimeSendController: { refreshSessionRows: (id, options) => log.queues.push([id, options]) } };
+  const log = { summaries: [], sessions: 0, reloads: [], paneRenders: [], header: 0, composer: 0, projects: [], opened: [], queues: [] };
   window.addEventListener('jenny:projects-changed', (event) => log.projects.push(event.detail));
   const panes = paneSessions && {
     getPaneCount: () => paneSessions.length,
@@ -40,10 +40,11 @@ function rig(t, { current = 'chat-a', paneSessions = null, reloadAnswer = true }
   };
   const refresh = loaded.createSessionsChangedRefresh({
     state, windowRef: window,
-    refreshSummaries: async (id, options) => { log.summaries.push([id, options]); },
+    refreshSummaries: async (id, options) => { log.summaries.push([id, options]); if (goneTo) state.currentSessionId = goneTo; },
     renderSessions: () => { log.sessions += 1; },
     reloadMessages: async (id) => { log.reloads.push(id); return reloadAnswer; },
     getPaneComposition: () => panes || null,
+    openSession: (id) => { log.opened.push(id); },
     renderHeader: () => { log.header += 1; },
     renderComposerState: () => { log.composer += 1; },
   });
@@ -121,4 +122,19 @@ test('projectsChanged raises jenny:projects-changed once for the primary chat', 
   assert.deepEqual(r.log.reloads, []);
   await r.push({ session_ids: ['chat-q'] });
   assert.equal(r.log.projects.length, 1);
+});
+
+test('row 277: waiting messages a phone changed are read again for the chats on screen only', async (t) => {
+  const { log, push } = rig(t, { paneSessions: ['chat-a', 'chat-b'] });
+  await push({ session_ids: ['chat-a', 'chat-z'], queue_changed: true });
+  assert.deepEqual(log.queues, [['chat-a', { fresh: true }]]);
+  assert.deepEqual(log.opened, []);
+  await push({ session_ids: ['chat-a'] });
+  assert.equal(log.queues.length, 1, 'a plain change reads no queue');
+});
+
+test('row 277: when a phone deleted the chat on screen, the one the list moved on to is opened', async (t) => {
+  const { log, push } = rig(t, { goneTo: 'chat-b' });
+  await push({ session_ids: ['chat-a'] });
+  assert.deepEqual(log.opened, ['chat-b']);
 });

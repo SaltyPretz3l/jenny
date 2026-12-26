@@ -145,7 +145,23 @@ test('execution_mode_changed and env_prepare_started/finished: the actor and bou
     'env_prepare_started', 'env_prepare_finished', 'env_prepare_finished']);
 });
 
-test('a schema 4 file opens and is written as schema 5; a schema 4 file holding a schema 5 kind is refused and kept', (t) => {
+// Row 272 (schema 6): a ticket deleted, restored, or a suggestion of Jenny's accepted. The number only.
+test('ticket kinds: the actor and the ticket number; an accepted suggestion also names its prompter', (t) => {
+  const { audit } = openAudit(t);
+  for (const kind of ['ticket_deleted', 'ticket_restored']) {
+    assert.equal(audit.append(execEntry(kind, { ticket: 14 })).ok, true, kind);
+    for (const overrides of [{ actor_member_id: null }, { session_id: SESSION }, { prompter_member_id: PROMPTER }]) {
+      assert.throws(() => audit.append(execEntry(kind, { ticket: 14 }, overrides)), TypeError, `${kind} ${JSON.stringify(overrides)}`);
+    }
+    for (const detail of [null, { ticket: 'Login' }, { ticket: 1, title: 1 }]) assert.throws(() => audit.append(execEntry(kind, detail)), TypeError);
+  }
+  const accepted = (overrides) => audit.append(execEntry('ticket_suggestion_accepted', { ticket: 14 }, overrides));
+  assert.equal(accepted({ prompter_member_id: PROMPTER, session_id: SESSION }).ok, true);
+  assert.equal(accepted({ prompter_member_id: PROMPTER }).ok, true, 'from a channel: no conversation');
+  assert.throws(() => accepted({}), TypeError);
+});
+
+test('an older file opens and is written as schema 6; a file holding a kind newer than its schema is refused and kept', (t) => {
   const { audit, file } = openAudit(t);
   audit.append(policyEntry());
   const doc = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -153,10 +169,15 @@ test('a schema 4 file opens and is written as schema 5; a schema 4 file holding 
   const older = new ProjectAudit({ filePath: file });
   assert.deepEqual(older.read({ projectId: P }).entries.map((entry) => entry.kind), ['review_policy_changed']);
   assert.deepEqual(older.append(execEntry('execution_mode_changed', { mode: 1 })), { ok: true, seq: 2 });
-  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).schema_version, 5);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).schema_version, 6);
   const bytes = JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), schema_version: 4 });
   fs.writeFileSync(file, bytes);
   const refused = new ProjectAudit({ filePath: file });
   assert.equal(refused.append(policyEntry()).ok, false);
   assert.equal(fs.readFileSync(file, 'utf8'), bytes);
+  // Schema 5 (row 145): what it holds stays, and a ticket kind is not one of its.
+  fs.writeFileSync(file, bytes.replace('"schema_version":4', '"schema_version":5'));
+  assert.deepEqual(new ProjectAudit({ filePath: file }).append(execEntry('ticket_deleted', { ticket: 1 })), { ok: true, seq: 3 });
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), schema_version: 5 }));
+  assert.equal(new ProjectAudit({ filePath: file }).append(policyEntry()).ok, false);
 });

@@ -52,6 +52,7 @@ test('row menu: "Move to project ›" sits after Rename and before Archive and o
   assert.equal(h.controller.openSessionRowMenu({ sessionId: 's1', trigger }), true);
   const labels = h.shown[0].items.filter((item) => !item.separator).map((item) => item.label);
   assert.deepEqual(labels, ['Pin', 'Rename', 'Move to project ›', 'Archive', 'Delete']);
+  assert.deepEqual(h.shown[0].items.filter((item) => item.danger).map((item) => item.label), ['Delete']);
   await h.shown[0].items.find((item) => item.label === 'Move to project ›').action();
   assert.equal(switcher.opened.length, 1);
   assert.deepEqual(switcher.opened[0].ids, ['s1'], 'only the row\'s chat, not the open one');

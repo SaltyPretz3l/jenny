@@ -6,7 +6,8 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { createRequestSecurity } = require('./request-security');
 const { ERROR_CODES, hostFailure } = require('./api-contract');
-const { DEFAULT_RESOURCE_LIMITS } = require('./config');
+const { DEFAULT_RESOURCE_LIMITS, canonicalIp } = require('./config');
+const { addressRateKey } = require('./browser-access-policy');
 const { requireBoundedInteger } = require('./resource-limits');
 const { SUPPORTED_TAGS } = require('../shared/i18n-utils');
 const { singleOwnerActor } = require('./team/authorize');
@@ -14,6 +15,15 @@ const { createSingleOwnerGuard } = require('./team/route-guard');
 const { STATIC_INVALID, createOnDemandStaticFiles, readBodyBytes, readStaticFile } = require('../services/host/http-primitives');
 
 const RESPONSE_WRITE_TIMEOUT_MS = 60_000;
+// JB-247: the unauthenticated phase that can hold a request slot is the login body read. At most 4 such requests per
+// client address (a household or one NAT; logins are rare) and under half of all slots overall, and the body has 15 s
+// (the headers deadline) instead of the 120 s an authenticated request keeps. Authenticated routes are unchanged.
+const UNAUTHENTICATED_PER_ADDRESS = 4;
+const UNAUTHENTICATED_BODY_TIMEOUT_MS = 15_000;
+// A login body is at most 4 KiB: a client that has not sent it in 5 s gives its slot back, so a few slow
+// connections hold the shared unauthenticated slots for seconds, not the full body timeout (JB-277).
+const LOGIN_BODY_TIMEOUT_MS = 5_000;
+const FORWARDED_ENTRIES_MAX = 64;
 
 const STATIC_FILES = Object.freeze({
   '/': ['index.html', 'text/html; charset=utf-8'],
@@ -84,6 +94,32 @@ function requireBodyless(request) {
   if ((declared !== undefined && declared !== '0') || transferEncoding !== undefined) {
     throw new Error('unexpected_body');
   }
+}
+
+// JB-246: the login limiter's key. The socket peer unless it is one of the configured trusted proxies; then the
+// right-most X-Forwarded-For entry that is not itself a trusted proxy. An entry that is not an IP literal ends the
+// walk (nothing left of it can be believed), so the peer keys the request.
+function clientAddress(request, trusted) {
+  const peer = request.socket?.remoteAddress || 'unknown';
+  if (!trusted.size || !trusted.has(canonicalIp(peer))) return peer;
+  const forwarded = request.headers['x-forwarded-for'];
+  if (typeof forwarded !== 'string') return peer;
+  const entries = forwarded.split(',').slice(-FORWARDED_ENTRIES_MAX);
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const address = canonicalIp(entries[index]);
+    if (address === null) return peer;
+    if (!trusted.has(address)) return address;
+  }
+  return peer;
+}
+
+async function readJsonWithin(request, security, maximum, timeoutMs) {
+  let timer;
+  const expired = new Promise((_resolve, reject) => {
+    timer = setTimeout(() => { request.destroy(); reject(new Error('body_timeout')); }, timeoutMs);
+    timer.unref();
+  });
+  try { return await Promise.race([readJson(request, security, maximum), expired]); } finally { clearTimeout(timer); }
 }
 
 function publicAuth(result) {
@@ -186,7 +222,7 @@ function retainResponseAdmission(response, release, writeTimeoutMs) {
 function createHttpServer({ canonicalOrigin, staticRoot, auth, clients, events, router,
   bootEpoch, isReady = () => true, logger = () => {}, assetRoutes = null,
   resourceLimits = DEFAULT_RESOURCE_LIMITS, browserAccessMode = 'private_https',
-  executionStatus = () => false }) {
+  executionStatus = () => false, trustedProxyAddresses = [] }) {
   const limits = { ...DEFAULT_RESOURCE_LIMITS, ...resourceLimits };
   const writeTimeoutMs = requireBoundedInteger(limits.responseWriteTimeoutMs ?? RESPONSE_WRITE_TIMEOUT_MS,
     RESPONSE_WRITE_TIMEOUT_MS);
@@ -195,6 +231,13 @@ function createHttpServer({ canonicalOrigin, staticRoot, auth, clients, events, 
   const assets = readStaticAssets(staticRoot);
   const catalog = openLocaleCatalog(staticRoot);
   const streams = new Map();
+  const trusted = new Set(trustedProxyAddresses.map((address) => canonicalIp(address)).filter(Boolean));
+  const perAddressLimit = limits.maxUnauthenticatedPerAddress ?? UNAUTHENTICATED_PER_ADDRESS;
+  const unauthenticatedLimit = Math.max(1, Math.floor(limits.maxConcurrentRequests / 2));
+  const bodyTimeoutMs = Math.min(limits.unauthenticatedBodyTimeoutMs ?? UNAUTHENTICATED_BODY_TIMEOUT_MS,
+    limits.requestTimeoutMs);
+  const unauthenticated = new Map();
+  let unauthenticatedTotal = 0;
   let active = 0;
   let disposed = false;
 
@@ -225,12 +268,24 @@ function createHttpServer({ canonicalOrigin, staticRoot, auth, clients, events, 
       if (route === 'GET /healthz') { json(response, 200, { alive: true }); return; }
       if (route === 'GET /readyz') { const ready = isReady(); json(response, ready ? 200 : 503, { ready }); return; }
       if (route === 'POST /api/v1/auth/login') {
-        const { body } = await readJson(request, security, 4096);
-        const result = await security.login(auth, { method: request.method, headers: request.headers, body,
-          rateKey: request.socket.remoteAddress || 'unknown' });
-        if (!result.ok) { authFailure(response, result, requestId); return; }
-        response.setHeader('Set-Cookie', result.setCookie);
-        json(response, 200, publicAuth(result)); return;
+        const rateKey = addressRateKey(clientAddress(request, trusted));
+        const held = unauthenticated.get(rateKey) || 0;
+        if (held >= perAddressLimit || unauthenticatedTotal >= unauthenticatedLimit) {
+          failure(response, 'limit', 'request_capacity', requestId); return;
+        }
+        unauthenticated.set(rateKey, held + 1);
+        unauthenticatedTotal += 1;
+        try {
+          const { body } = await readJsonWithin(request, security, 4096, Math.min(bodyTimeoutMs, LOGIN_BODY_TIMEOUT_MS));
+          const result = await security.login(auth, { method: request.method, headers: request.headers, body, rateKey });
+          if (!result.ok) { authFailure(response, result, requestId); return; }
+          response.setHeader('Set-Cookie', result.setCookie);
+          json(response, 200, publicAuth(result)); return;
+        } finally {
+          unauthenticatedTotal -= 1;
+          if ((unauthenticated.get(rateKey) || 0) <= 1) unauthenticated.delete(rateKey);
+          else unauthenticated.set(rateKey, unauthenticated.get(rateKey) - 1);
+        }
       }
       if (route === 'GET /api/v1/bootstrap') {
         const result = await security.bootstrap(auth, request);
@@ -306,7 +361,7 @@ function createHttpServer({ canonicalOrigin, staticRoot, auth, clients, events, 
     } catch (error) {
       log('WARN', 'host.request_rejected', requestId);
       if (response.headersSent) response.destroy();
-      else failure(response, ['json_required', 'invalid_json', 'body_limit', 'unexpected_body'].includes(error.message)
+      else failure(response, ['json_required', 'invalid_json', 'body_limit', 'unexpected_body', 'body_timeout'].includes(error.message)
         ? 'invalid' : 'unavailable', 'request_failed', requestId);
     } finally { dispatchReturned(); }
   }

@@ -530,15 +530,14 @@ class _OllamaGenerationMixin:
             options["min_p"] = min_p
         if presence_penalty is not None and -2.0 <= presence_penalty <= 2.0:
             options["presence_penalty"] = presence_penalty
-        if thinking:
-            # App-profile repetition guidance wins (Qwen-style thinking models
-            # prescribe repeat_penalty=1.0 - penalties push them into weirder
-            # loops, not out of them); 1.15/256 stays as the no-profile
-            # fallback for unprofiled models.
-            options["repeat_penalty"] = repeat_penalty if repeat_penalty is not None else 1.15
-            options["repeat_last_n"] = 256
-        elif repeat_penalty is not None:
+        # Only an app profile sets a repetition penalty. An unprofiled model
+        # keeps its own Modelfile defaults (Ollama's 1.1/64 when it has
+        # none): a forced 1.15 overrode the publisher's recommended value and
+        # suppressed newlines in long thinking (see app_profiles/ornith15.py).
+        if repeat_penalty is not None:
             options["repeat_penalty"] = repeat_penalty
+            if thinking:
+                options["repeat_last_n"] = 256
         return options
 
     def _graded_reasoning_supported(self) -> bool:

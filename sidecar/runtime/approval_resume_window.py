@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Callable
 
 from sidecar.ai.tools.tool_actions import effective_side_effecting
 from sidecar.runtime.approval_plan import ApprovalPlan
@@ -45,6 +45,7 @@ def approval_gate_for_call(
     *,
     kernel: Any,
     tool_contract: Any | None,
+    hook: Callable[[Any], Any | None] | None = None,
 ) -> tuple[str, Any | None]:
     """What the turn's full approval policy says about *call*, run on its own.
 
@@ -52,7 +53,8 @@ def approval_gate_for_call(
     (deny and ASK), paranoid mode, auto-run and the live run mode. Returns
     ``(GATE_RUNS, None)`` for a call that would run unprompted,
     ``(GATE_ASKS, request)`` for one that would ask, and ``(GATE_BLOCKED, None)``
-    for a denied call or anything the gate cannot evaluate.
+    for a denied call or anything the gate cannot evaluate. ``hook`` asks the owner's
+    ``pre_tool`` hooks (row 244) about a call the policy lets through.
     """
     from sidecar.ai.mode_policy import policy_for_mode
 
@@ -87,6 +89,15 @@ def approval_gate_for_call(
             execution_context=execution,
             **gate,
         )
+        answer = hook(call) if hook is not None else None
+        if answer is not None and answer.decision == "deny":
+            return GATE_BLOCKED, None
+        if answer is not None and answer.decision == "ask":
+            from sidecar.ai.routing.tool_hooks import ask_card
+
+            approval = ask_card(
+                approval, call, answer, tool_contract=tool_contract, mode=mode_policy.mode
+            )
     except Exception:  # noqa: BLE001 - fail closed: the call is re-issued instead.
         return GATE_BLOCKED, None
     return (GATE_RUNS, None) if approval is None else (GATE_ASKS, approval)
@@ -98,10 +109,11 @@ def _runs_without_approval(
     *,
     kernel: Any,
     tool_contract: Any | None,
+    hook: Callable[[Any], Any | None] | None = None,
 ) -> bool:
     """True when the turn's full approval policy would run *call* unprompted."""
     state, _approval = approval_gate_for_call(
-        plan, call, kernel=kernel, tool_contract=tool_contract
+        plan, call, kernel=kernel, tool_contract=tool_contract, hook=hook
     )
     return state == GATE_RUNS
 
@@ -112,6 +124,7 @@ def _approval_resume_call_window(
     kernel: Any,
     tool_contract: Any | None,
     recheck_trailing: bool = False,
+    hook: Callable[[Any], Any | None] | None = None,
 ) -> tuple[tuple[Any, ...], tuple[Any, ...]]:
     """Return ``(selected, dropped)`` calls for the approved execution window.
 
@@ -144,7 +157,7 @@ def _approval_resume_call_window(
                     kernel=kernel, tool_contract=tool_contract, call=trailing[0]
                 )
                 if not _read_only_call(descriptor, trailing[0]) or not _runs_without_approval(
-                    plan, trailing[0], kernel=kernel, tool_contract=tool_contract
+                    plan, trailing[0], kernel=kernel, tool_contract=tool_contract, hook=hook
                 ):
                     break
                 selected.append(trailing.pop(0))

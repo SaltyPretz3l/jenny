@@ -16,7 +16,7 @@
   // ------------------------------------------------------------ page and status
 
   const heading = () => jt('settings.remote.heading', 'Remote Control');
-  const intro = () => jt('settings.remote.intro', 'Only phones you add here can connect. They can chat and answer one-off questions; they cannot change settings, set “always allow” rules or switch a chat to Auto.');
+  const intro = () => jt('settings.remote.intro', 'Only phones you add here can connect. They can chat and answer one-off questions. A phone with Full control can also change settings, set “always allow” rules and switch a chat to Auto.');
   const statusLabel = () => jt('settings.remote.status.label', 'Remote Control');
   const forceLocal = () => jt('settings.remote.forceLocal', 'Off while Force local is on.');
   const turnOnFirst = () => jt('settings.remote.turnOnFirst', 'Turn on Remote Control first.');
@@ -92,6 +92,7 @@
   const tailscaleDetail = (key) => (TS_DETAIL[key] || (() => ''))();
   const phoneOpens = () => jt('settings.remote.reach.phoneOpens', 'Your phone opens');
   const runOnce = () => jt('settings.remote.reach.runOnce', 'Run once on this PC, if you have not:');
+  const onlyJenny = () => jt('settings.remote.reach.onlyJenny', 'Use this address only for Jenny: other apps on the same address receive the phone’s sign-in too. They cannot use Full control with it.');
   const copy = () => jt('settings.remote.copy', 'Copy');
   const copied = () => jt('common.copied', 'Copied');
   const checkAgain = () => jt('settings.remote.reach.checkAgain', 'Check again');
@@ -111,6 +112,7 @@
   const LAN_REASON = {
     no_adapter: () => jt('settings.remote.wifi.noAdapter', 'Jenny found no home network on this PC. Connect to your Wi-Fi or router, then choose a network below.'),
     bind_failed: () => jt('settings.remote.wifi.bindFailed', 'Jenny could not use that network, so Wi-Fi is off for now. Choose another network below.'),
+    lan_interface_changed: () => jt('settings.remote.wifi.interfaceChanged', 'This PC is now on a different network from the one you chose, so Wi-Fi is off for now. To use this network, choose it below, or turn Home Wi-Fi off and on again.'),
   };
   const lanReason = (key) => (LAN_REASON[key] || (() => ''))();
 
@@ -151,6 +153,189 @@
   };
   const via = (kind) => (VIA[kind] || (() => ''))();
 
+  // --------------------------------------------------------------- Full control
+
+  const fullLabel = () => jt('settings.remote.full.label', 'Full control');
+  const fullHelpOff = () => jt('settings.remote.full.helpOff', 'Lets this phone do what you can do here: rules, Full Auto, Computer Use, files and the terminal.');
+  const fullHelpOn = () => jt('settings.remote.full.helpOn', 'Risky actions ask the phone for Face ID, a fingerprint or its PIN, then stay open for 1 hour.');
+  const fullNeedsHttps = () => jt('settings.remote.full.needsHttps', 'Needs Tailscale or your own HTTPS address. Home Wi-Fi is not encrypted.');
+  const fullOtherFirst = () => jt('settings.remote.full.otherFirst', 'Finish the other phone first.');
+  const fullOpenOn = (name) => jt('settings.remote.full.openOn', 'Open Jenny on {name}.', { name });
+  const fullWaiting = (time) => jt('settings.remote.full.waiting', 'It asks you to turn on Full control there. {time} left.', { time });
+  const fullClosed = () => jt('settings.remote.full.closed', 'The set-up closed. Turn the switch on again to start over.');
+  const fullAsk = (name) => jt('settings.remote.full.ask', 'Does {name} show this code?', { name });
+  const fullWrongCode = () => jt('settings.remote.full.wrongCode', 'If it shows another code, or none, press Cancel and remove the phone: someone else answered.');
+  const fullYes = () => jt('settings.remote.full.yes', 'Yes, turn it on');
+  const fullOn = (name) => jt('settings.remote.full.on', 'Full control is on for {name}.', { name });
+  const fullLogSummary = () => jt('settings.remote.full.logSummary', 'What phones did with Full control');
+  const fullLogNone = () => jt('settings.remote.full.logNone', 'Nothing yet.');
+  const fullLogLine = (name, what) => jt('settings.remote.full.logLine', '{name} {what}', { name, what });
+  const FULL_DID = {
+    full_control_on: () => jt('settings.remote.full.did.on', 'got Full control'),
+    full_control_off: () => jt('settings.remote.full.did.off', 'lost Full control'),
+    check_passed: () => jt('settings.remote.full.did.passed', 'passed the check'),
+    check_failed: () => jt('settings.remote.full.did.failed', 'failed the check'),
+    always_allow: () => jt('settings.remote.full.did.always', 'pressed Always allow'),
+    run_mode_auto: () => jt('settings.remote.full.did.auto', 'switched a chat to Auto'),
+    full_auto_arm: () => jt('settings.remote.full.did.fullAuto', 'turned on Full Auto'),
+    pc_tools: () => jt('settings.remote.full.did.pcTools', 'used the browser or the mouse and keyboard'),
+    chat_settings: () => jt('settings.remote.full.did.chatSettings', 'changed how Jenny works in a chat'),
+    full_tool: () => jt('settings.remote.full.did.fullTool', 'allowed a tool that changes Jenny or your PC'),
+    approval_text: () => jt('settings.remote.full.did.readCard', 'opened a long request'),
+    parked_text: () => jt('settings.remote.full.did.readCard', 'opened a long request'),
+    pc_picture: () => jt('settings.remote.full.did.picture', 'looked at what Jenny was using'),
+    chats_rename: () => jt('settings.remote.full.did.chatRename', 'renamed a chat'),
+    chats_pin: () => jt('settings.remote.full.did.chatPin', 'pinned or unpinned a chat'),
+    chats_archive: () => jt('settings.remote.full.did.chatArchive', 'archived a chat or brought one back'),
+    chats_move: () => jt('settings.remote.full.did.chatMove', 'moved a chat to a project'),
+    chats_branch: () => jt('settings.remote.full.did.chatBranch', 'branched a chat'),
+    chats_export: () => jt('settings.remote.full.did.chatExport', 'saved a copy of a chat'),
+    chats_delete: () => jt('settings.remote.full.did.chatDelete', 'deleted a chat'),
+    chats_delete_undo: () => jt('settings.remote.full.did.chatRestore', 'brought back a deleted chat'),
+    chat_edit: () => jt('settings.remote.full.did.chatEdit', 'edited a message'),
+    chat_regenerate: () => jt('settings.remote.full.did.chatAgain', 'asked for a reply again'),
+    chat_compact: () => jt('settings.remote.full.did.chatCompact', 'shortened what Jenny keeps of a chat'),
+    chat_helper_stop: () => jt('settings.remote.full.did.workStop', 'stopped something a chat was running'),
+    chat_job_stop: () => jt('settings.remote.full.did.workStop', 'stopped something a chat was running'),
+    projects_create: () => jt('settings.remote.full.did.projectNew', 'made a project'),
+    projects_create_folder: () => jt('settings.remote.full.did.projectFolder', 'gave a project a folder'),
+    projects_set_folder: () => jt('settings.remote.full.did.projectFolder', 'gave a project a folder'),
+    projects_rename: () => jt('settings.remote.full.did.projectRename', 'renamed a project'),
+    projects_delete: () => jt('settings.remote.full.did.projectDelete', 'deleted a project'),
+    schedules_create: () => jt('settings.remote.full.did.scheduleNew', 'made a schedule'),
+    schedules_update: () => jt('settings.remote.full.did.scheduleChange', 'changed a schedule'),
+    schedules_delete: () => jt('settings.remote.full.did.scheduleDelete', 'deleted a schedule'),
+    schedules_run_held: () => jt('settings.remote.full.did.scheduleRun', 'ran a waiting check'),
+    schedules_skip_held: () => jt('settings.remote.full.did.scheduleSkip', 'skipped a waiting check'),
+    settings_change: () => jt('settings.remote.full.did.setting', "changed one of Jenny's settings"),
+    settings_looser: () => jt('settings.remote.full.did.settingLooser', 'let Jenny save memories without asking'),
+    models_load: () => jt('settings.remote.full.did.modelLoad', 'loaded a model'),
+    models_unload: () => jt('settings.remote.full.did.modelUnload', 'unloaded the model'),
+    models_set_default: () => jt('settings.remote.full.did.modelDefault', 'changed the default model'),
+    models_restart_engine: () => jt('settings.remote.full.did.engineRestart', "restarted Jenny's engine"),
+    models_download: () => jt('settings.remote.full.did.modelDownload', 'downloaded a model'),
+    models_hf_download: () => jt('settings.remote.full.did.modelDownload', 'downloaded a model'),
+    models_download_cancel: () => jt('settings.remote.full.did.modelCancel', 'stopped a download'),
+    models_hf_cancel: () => jt('settings.remote.full.did.modelCancel', 'stopped a download'),
+    connections_set_enabled: () => jt('settings.remote.full.did.connectionSwitch', 'turned a connection on or off'),
+    connections_test: () => jt('settings.remote.full.did.connectionTest', 'tested a connection'),
+    connections_approve: () => jt('settings.remote.full.did.connectionApprove', "approved a connection's tools"),
+    connections_add: () => jt('settings.remote.full.did.connectionAdd', 'added a connection'),
+    connections_remove: () => jt('settings.remote.full.did.connectionRemove', 'removed a connection'),
+    files_project: () => jt('settings.remote.full.did.readFiles', 'looked at project files'),
+    files_save: () => jt('settings.remote.full.did.fileSave', 'changed a file'),
+    files_create: () => jt('settings.remote.full.did.fileCreate', 'made a file or folder'),
+    files_move: () => jt('settings.remote.full.did.fileMove', 'renamed or moved a file'),
+    files_trash: () => jt('settings.remote.full.did.fileTrash', 'deleted a file'),
+    files_put: () => jt('settings.remote.full.did.filePut', 'sent a file to this PC'),
+    edits_undo: () => jt('settings.remote.full.did.editsUndo', 'undid an edit of Jenny’s'),
+    git_stage: () => jt('settings.remote.full.did.gitStage', 'changed what is staged'),
+    git_unstage: () => jt('settings.remote.full.did.gitStage', 'changed what is staged'),
+    git_discard: () => jt('settings.remote.full.did.gitDiscard', 'discarded changes'),
+    git_commit: () => jt('settings.remote.full.did.gitCommit', 'made a commit'),
+    git_fetch: () => jt('settings.remote.full.did.gitFetch', 'checked for new commits'),
+    git_pull: () => jt('settings.remote.full.did.gitPull', 'pulled new commits'),
+    git_push: () => jt('settings.remote.full.did.gitPush', 'pushed commits'),
+    git_switch: () => jt('settings.remote.full.did.gitSwitch', 'switched branches'),
+    git_stop: () => jt('settings.remote.full.did.gitStop', 'stopped a Git step'),
+    terminal_open: () => jt('settings.remote.full.did.terminal', 'opened a terminal'),
+    terminal_close: () => jt('settings.remote.full.did.terminalClose', 'closed a terminal'),
+    folders_list: () => jt('settings.remote.full.did.readFolders', 'looked at folder names'),
+    projects_list: () => jt('settings.remote.full.did.readSetup', 'looked at how Jenny is set up'),
+    schedules_list: () => jt('settings.remote.full.did.readSetup', 'looked at how Jenny is set up'),
+    settings_list: () => jt('settings.remote.full.did.readSetup', 'looked at how Jenny is set up'),
+    models_status: () => jt('settings.remote.full.did.readSetup', 'looked at how Jenny is set up'),
+    models_hf_versions: () => jt('settings.remote.full.did.readSetup', 'looked at how Jenny is set up'),
+    connections_list: () => jt('settings.remote.full.did.readSetup', 'looked at how Jenny is set up'),
+    rules_list: () => jt('settings.remote.full.did.readSetup', 'looked at how Jenny is set up'),
+    files_search: () => jt('settings.remote.full.did.readFiles', 'looked at project files'),
+    files_open: () => jt('settings.remote.full.did.readFiles', 'looked at project files'),
+    files_get: () => jt('settings.remote.full.did.readFiles', 'looked at project files'),
+    artifacts_list: () => jt('settings.remote.full.did.readMade', 'looked at what Jenny made'),
+    artifacts_open: () => jt('settings.remote.full.did.readMade', 'looked at what Jenny made'),
+    git_status: () => jt('settings.remote.full.did.readGit', 'looked at Git changes'),
+    git_diff: () => jt('settings.remote.full.did.readGit', 'looked at Git changes'),
+    git_log: () => jt('settings.remote.full.did.readGit', 'looked at Git changes'),
+    git_commit_view: () => jt('settings.remote.full.did.readGit', 'looked at Git changes'),
+    git_branches: () => jt('settings.remote.full.did.readGit', 'looked at Git changes'),
+    edits_list: () => jt('settings.remote.full.did.readEdits', 'looked at Jenny’s edits'),
+    edits_preview: () => jt('settings.remote.full.did.readEdits', 'looked at Jenny’s edits'),
+    terminal_read: () => jt('settings.remote.full.did.terminalUse', 'used the terminal'),
+    terminal_write: () => jt('settings.remote.full.did.terminalUse', 'used the terminal'),
+    terminal_resize: () => jt('settings.remote.full.did.terminalUse', 'used the terminal'),
+    chats_archived: () => jt('settings.remote.full.did.readArchived', 'looked at archived chats'),
+    chat_work: () => jt('settings.remote.full.did.readWork', 'looked at what a chat is running'),
+    rules_remove: () => jt('settings.remote.full.did.ruleRemove', 'removed a saved permission'),
+    memory_update: () => jt('settings.remote.full.did.memoryChange', 'changed a memory'),
+    memory_forget: () => jt('settings.remote.full.did.memoryForget', 'made Jenny forget something'),
+    memory_undo: () => jt('settings.remote.full.did.memoryChange', 'changed a memory'),
+    memory_decide: () => jt('settings.remote.full.did.memoryDecide', 'decided on a memory Jenny proposed'),
+    home_loop_add: () => jt('settings.remote.full.did.homeChange', 'changed Home'),
+    home_loop_edit: () => jt('settings.remote.full.did.homeChange', 'changed Home'),
+    home_loop_move: () => jt('settings.remote.full.did.homeChange', 'changed Home'),
+    home_loop_delete: () => jt('settings.remote.full.did.homeChange', 'changed Home'),
+    home_note_save: () => jt('settings.remote.full.did.homeChange', 'changed Home'),
+    calendar_create: () => jt('settings.remote.full.did.calendarChange', 'changed the calendar'),
+    calendar_update: () => jt('settings.remote.full.did.calendarChange', 'changed the calendar'),
+    calendar_delete: () => jt('settings.remote.full.did.calendarChange', 'changed the calendar'),
+    boards_create: () => jt('settings.remote.full.did.boardChange', 'changed a board'),
+    boards_rename: () => jt('settings.remote.full.did.boardChange', 'changed a board'),
+    boards_delete: () => jt('settings.remote.full.did.boardDelete', 'deleted a board'),
+    boards_restore: () => jt('settings.remote.full.did.boardChange', 'changed a board'),
+    boards_change: () => jt('settings.remote.full.did.boardChange', 'changed a board'),
+    boards_undo: () => jt('settings.remote.full.did.boardChange', 'changed a board'),
+    boards_decide: () => jt('settings.remote.full.did.boardChange', 'changed a board'),
+    team_member_admit: () => jt('settings.remote.full.did.teamAdmit', 'let someone into a team'),
+    team_member_set_role: () => jt('settings.remote.full.did.teamRole', 'changed what someone may do in a team'),
+    team_member_remove: () => jt('settings.remote.full.did.teamRemove', 'removed someone from a team'),
+    team_invite_cancel: () => jt('settings.remote.full.did.teamInvite', 'cancelled an invite'),
+    team_project_create: () => jt('settings.remote.full.did.teamProject', 'changed a team project'),
+    team_project_rename: () => jt('settings.remote.full.did.teamProject', 'changed a team project'),
+    team_project_delete: () => jt('settings.remote.full.did.teamProjectDelete', 'deleted a team project'),
+    team_project_member_set: () => jt('settings.remote.full.did.teamRole', 'changed what someone may do in a team'),
+    team_project_conversation_create: () => jt('settings.remote.full.did.teamChat', 'changed a team chat'),
+    team_project_conversation_rename: () => jt('settings.remote.full.did.teamChat', 'changed a team chat'),
+    team_project_conversation_delete: () => jt('settings.remote.full.did.teamChatDelete', 'deleted a team chat'),
+    team_project_message_react: () => jt('settings.remote.full.did.teamReact', 'reacted to a team message'),
+    team_project_rules_add: () => jt('settings.remote.full.did.teamRule', 'changed what Jenny may do in a team project'),
+    team_project_rules_remove: () => jt('settings.remote.full.did.teamRule', 'changed what Jenny may do in a team project'),
+    team_project_rules_answer: () => jt('settings.remote.full.did.teamRule', 'changed what Jenny may do in a team project'),
+    team_ticket_create: () => jt('settings.remote.full.did.teamTicket', 'changed a team ticket'),
+    team_ticket_update: () => jt('settings.remote.full.did.teamTicket', 'changed a team ticket'),
+    team_ticket_comment: () => jt('settings.remote.full.did.teamTicket', 'changed a team ticket'),
+    team_ticket_follow: () => jt('settings.remote.full.did.teamTicket', 'changed a team ticket'),
+    team_ticket_decide: () => jt('settings.remote.full.did.teamTicket', 'changed a team ticket'),
+    team_ticket_restore: () => jt('settings.remote.full.did.teamTicket', 'changed a team ticket'),
+    team_ticket_delete: () => jt('settings.remote.full.did.teamTicketDelete', 'deleted a team ticket'),
+    team_board_create: () => jt('settings.remote.full.did.teamBoard', 'changed a team board'),
+    team_board_rename: () => jt('settings.remote.full.did.teamBoard', 'changed a team board'),
+    team_board_restore: () => jt('settings.remote.full.did.teamBoard', 'changed a team board'),
+    team_board_change: () => jt('settings.remote.full.did.teamBoard', 'changed a team board'),
+    team_board_decide: () => jt('settings.remote.full.did.teamBoard', 'changed a team board'),
+    team_board_delete: () => jt('settings.remote.full.did.teamBoardDelete', 'deleted a team board'),
+    team_channel_send_files: () => jt('settings.remote.full.did.teamFiles', 'sent files to a team'),
+    memory_list: () => jt('settings.remote.full.did.readMemory', 'looked at what Jenny remembers'),
+    usage_stats: () => jt('settings.remote.full.did.readUsage', 'looked at usage'),
+    home_get: () => jt('settings.remote.full.did.readHome', 'looked at Home'),
+    calendar_list: () => jt('settings.remote.full.did.readHome', 'looked at Home'),
+    boards_list: () => jt('settings.remote.full.did.readBoards', 'looked at boards'),
+    boards_get: () => jt('settings.remote.full.did.readBoards', 'looked at boards'),
+    boards_picture: () => jt('settings.remote.full.did.readBoards', 'looked at boards'),
+    team_members_list: () => jt('settings.remote.full.did.readTeam', 'looked at how a team is set up'),
+    team_project_members: () => jt('settings.remote.full.did.readTeam', 'looked at how a team is set up'),
+    team_project_rules_list: () => jt('settings.remote.full.did.readTeam', 'looked at how a team is set up'),
+    team_tickets_mine: () => jt('settings.remote.full.did.readTickets', 'looked at team tickets'),
+    team_tickets_list: () => jt('settings.remote.full.did.readTickets', 'looked at team tickets'),
+    team_ticket_get: () => jt('settings.remote.full.did.readTickets', 'looked at team tickets'),
+    team_boards_list: () => jt('settings.remote.full.did.readTeamBoards', 'looked at team boards'),
+    team_board_get: () => jt('settings.remote.full.did.readTeamBoards', 'looked at team boards'),
+    team_board_picture: () => jt('settings.remote.full.did.readTeamBoards', 'looked at team boards'),
+    team_channel_file: () => jt('settings.remote.full.did.readTeamFile', 'opened a file in a team'),
+  };
+  // Any other action is a command's own name.
+  const fullDid = (action) => (Object.hasOwn(FULL_DID, action) ? FULL_DID[action]()
+    : jt('settings.remote.full.did.used', 'used {action}', { action: action.replace(/_/g, ' ') }));
+
   // --------------------------------------------------------------- pairing tray
 
   const pairStepCamera = () => jt('settings.remote.pair.stepCamera', 'Point your phone’s camera at the picture.');
@@ -168,9 +353,16 @@
   // ------------------------------------------------------------ away from the PC
 
   const awayHeading = () => jt('settings.remote.away.heading', 'When you are away from this PC');
+  const awakeLabel = () => jt('settings.remote.away.awakeLabel', 'Keep this PC awake');
+  const awakeHelp = () => jt('settings.remote.away.awakeHelp', 'A sleeping PC cannot be reached. The screen may still turn off, and closing a laptop lid may still put it to sleep.');
+  const awakeNever = () => jt('settings.remote.away.awakeNever', 'Never');
+  const awakePluggedIn = () => jt('settings.remote.away.awakePluggedIn', 'While plugged in');
+  const awakeAlways = () => jt('settings.remote.away.awakeAlways', 'Always');
   const trayLabel = () => jt('settings.remote.away.trayLabel', 'Keep Jenny running when I close the window');
   const trayHelp = () => jt('settings.remote.away.trayHelp', 'Closing the window hides Jenny beside the clock, so your phone still works. Quit from that icon stops Jenny.');
   const trayUnavailable = () => jt('settings.remote.away.trayUnavailable', 'Not available on this system.');
+  const filesLabel = () => jt('settings.remote.away.filesLabel', 'Phones can open project files');
+  const filesHelp = () => jt('settings.remote.away.filesHelp', 'Paired phones can read files in a chat’s project. A phone with Full control can also change them, use Git and open a terminal. Private files such as passwords and keys stay closed in the file list.');
   const alertsLabel = () => jt('settings.remote.away.alertsLabel', 'Alerts on your phone');
   const alertsHelp = () => jt('settings.remote.away.alertsHelp', 'A short alert when Jenny is waiting on you or a reply is done. It carries no message text, but it passes through your phone browser’s push service (Apple, Google or Mozilla).');
   const alertsNeedTailscale = () => jt('settings.remote.away.alertsNeedTailscale', 'Needs Tailscale. Phones on home Wi-Fi only cannot get alerts.');
@@ -186,6 +378,9 @@
   const hookOn = () => jt('settings.remote.hook.on', 'Send alerts to this address');
   const hookAddress = () => jt('settings.remote.hook.address', 'Address');
   const hookAddressPlaceholder = () => jt('settings.remote.hook.addressPlaceholder', 'https://ntfy.example.home/jenny');
+  const hookAddressSaved = (display) => jt('settings.remote.hook.addressSaved', 'Saved: {address}. Type to replace.', { address: display });
+  const hookRemoveAddress = () => jt('settings.remote.hook.removeAddress', 'Remove address');
+  const hookAddressRemoved = () => jt('settings.remote.hook.addressRemoved', 'The address was removed.');
   const hookToken = () => jt('settings.remote.hook.token', 'Token');
   const hookTokenSaved = () => jt('settings.remote.hook.tokenSaved', 'Saved. Type to replace.');
   const hookTokenOptional = () => jt('settings.remote.hook.tokenOptional', 'Optional');
@@ -198,7 +393,7 @@
 
   const advancedSummary = () => jt('settings.remote.advanced.summary', 'Advanced');
   const portLabel = () => jt('settings.remote.advanced.portLabel', 'Port');
-  const portHelp = () => jt('settings.remote.advanced.portHelp', 'Change this only if another program uses the port.');
+  const portHelp = () => jt('settings.remote.advanced.portHelp', 'Change this only if another program uses the port. Phones on home Wi-Fi then have to be added again, and Tailscale has to be pointed at the new port: run the command under Away from home once more.');
   const portRange = (min, max) => jt('settings.remote.advanced.portRange', 'Use a port between {min} and {max}.', { min, max });
   const portSaved = () => jt('settings.remote.advanced.portSaved', 'Saved.');
 
@@ -213,6 +408,8 @@
     secure_store: () => ERROR_NOTE.secure_store(),
     page_not_built: () => ERROR_NOTE.page_not_built(),
     device_gone: () => jt('settings.remote.failed.deviceGone', 'That phone was already removed.'),
+    full_code_changed: () => jt('settings.remote.failed.codeChanged', 'The code changed. Compare it again.'),
+    full_not_open: () => fullClosed(),
   };
   const BY_REASON = {
     disabled: () => DISABLED_REASON.flag(),
@@ -238,15 +435,17 @@
     offValue, offNote, startingValue, heldValue, heldNote, noOriginValue, noOriginNote, errorValue, runningOn, runningNote, errorNote,
     masterLabel, masterHelp,
     reachHeading, awayLabel, awayHelp, setUp, hideDetail, tailscaleState, tailscaleDetail, phoneOpens, runOnce, copy, copied, checkAgain,
-    customLabel, customPlaceholder, save, notHttps,
+    customLabel, customPlaceholder, save, notHttps, onlyJenny,
     wifiLabel, wifiHelp, wifiWarn, networkLabel, networkAuto, networkVirtual, networkOption, firewall, lanReason,
     phonesHeading, phonesCount, addLabel, addHelp, addNoOrigin, addFull, cancel, noPhones, remove, removeNamed, removedHint, removedAllHint,
     rename, renameNamed, renameField, renameFailed, advancedSummary, portLabel, portHelp, portRange, portSaved,
     addAnother, addAnotherNamed, forgetLabel, forgetHelp, forgetButton, forgetConfirm, keepThem, connectedNow, lastSeen, neverConnected,
     dayToday, dayYesterday, via,
+    fullLabel, fullHelpOff, fullHelpOn, fullNeedsHttps, fullOtherFirst, fullOpenOn, fullWaiting, fullClosed, fullAsk, fullWrongCode, fullYes, fullOn,
+    fullLogSummary, fullLogNone, fullLogLine, fullDid, awakeLabel, awakeHelp, awakeNever, awakePluggedIn, awakeAlways,
     pairStepCamera, pairStepCode, pairStepCodeOnly, pairCodeLabel, pairAddressLabel, pairLeft, pairPictureLabel, pairWhich, pairOpening, pairEnded, pairUsed,
-    awayHeading, trayLabel, trayHelp, trayUnavailable, alertsLabel, alertsHelp, alertsNeedTailscale, alertsEach, testAlert, testSent,
-    hookSummary, hookOn, hookAddress, hookAddressPlaceholder, hookToken, hookTokenSaved, hookTokenOptional, hookRemoveToken, hookNote, hookSaved, hookTokenRemoved,
+    awayHeading, trayLabel, trayHelp, trayUnavailable, filesLabel, filesHelp, alertsLabel, alertsHelp, alertsNeedTailscale, alertsEach, testAlert, testSent,
+    hookSummary, hookOn, hookAddress, hookAddressPlaceholder, hookAddressSaved, hookRemoveAddress, hookAddressRemoved, hookToken, hookTokenSaved, hookTokenOptional, hookRemoveToken, hookNote, hookSaved, hookTokenRemoved,
     failure,
   };
 });

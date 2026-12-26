@@ -590,7 +590,7 @@
         for (const [type, fn] of listeners) el.removeEventListener(type, fn);
         if (typeof uninstallSeg === 'function') uninstallSeg();
         if (typeof off === 'function') off();
-        el.innerHTML = '';
+        el.replaceChildren();
       },
     };
   }

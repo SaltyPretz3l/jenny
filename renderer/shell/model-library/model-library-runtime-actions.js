@@ -182,7 +182,10 @@
       // A managed llama-server launch code names its own fix (read raw, before bounding).
       var message = llamaServerFailureText(error && error.message ? error.message : error, modelId)
         || boundedErrorMessage(error, fallback);
+      // The attempt's start rides along, so a stored load failure from before it yields to this message (JB-298).
+      var startedAt = activation.status === 'running' && activation.key === key ? activation.startedAt : undefined;
       activation = { status: 'idle', key: key, message: message };
+      if (startedAt) activation.startedAt = startedAt;
       setStatusMessage(message);
       appendClientLog('WARN', eventName, { model: modelId, message: message });
       render();
@@ -263,7 +266,7 @@
       var key = model ? model.key : canonicalOllamaTag(modelId);
       var operationId = ++runtimeOperationId;
       clearRemedies();
-      activation = { status: 'running', key: key, message: '' };
+      activation = { status: 'running', key: key, message: '', startedAt: new Date().toISOString() };
       if (useOptions && useOptions.note) activation.pendingNote = String(useOptions.note);
       var engineHint = model && model.selectedEngine === 'llama-server' ? 'openai-compatible'
         : model && model.selectedEngine === 'ollama' && model.engines && model.engines.ollama
@@ -326,7 +329,7 @@
       var model = findModel(modelId);
       var key = model ? model.key : canonicalOllamaTag(modelId);
       var operationId = ++runtimeOperationId;
-      activation = { status: 'running', key: key, message: '' };
+      activation = { status: 'running', key: key, message: '', unloading: true };
       if (localOnly) activation.unloadingHelper = true;
       setStatusMessage('Unloading "' + modelId + '"…');
       render();
@@ -410,6 +413,29 @@
       if (!failure || formatUtils.canonicalOllamaTag(failure.model) !== formatUtils.canonicalOllamaTag(tag)) return;
       switch (action) {
         case 'retry': return d.runtimeActions.handleUse(tag);
+        case 'textOnce': {
+          // Row 262 E: main checks the failure is still this model's and arms one text-only launch.
+          var arm = d.windowRef.jennyShell?.llamaServer?.loadTextOnce;
+          if (typeof arm !== 'function') return controlsUnavailable();
+          if (inFlight) return;
+          inFlight = true;
+          try {
+            var armed = await arm({ modelTag: tag });
+            if (armed?.ok !== true) {
+              if (armed?.reason === 'chat_template_rejects') {
+                return d.setStatusMessage(jt('models.library.textOnce.chatTemplate', "This build can't read the model's chat template either, so text only won't load. Use a newer build."));
+              }
+              return d.setStatusMessage(armed?.reason === 'cleanup_pending'
+                ? jt('models.library.textOnce.cleanupPending', 'Jenny is still confirming the last llama-server stopped. Try again in a moment.')
+                : jt('models.library.textOnce.stale', 'That failure is no longer current. Load the model again to see what it needs.'));
+            }
+            return d.runtimeActions.handleUse(tag, {
+              note: jt('models.library.textOnce.starting', 'Loading text only. Images stay off until you unload or restart this model.'),
+            });
+          } catch (error) {
+            return d.setStatusMessage(formatUtils.boundedErrorMessage(error, jt('models.library.runtime.controlsUnavailable', 'Model lifecycle controls are unavailable right now.')));
+          } finally { inFlight = false; }
+        }
         case 'showFits': return d.showCatalog();
         case 'diagnostics': return d.openDiagnostics?.();
         case 'loadSmaller': {

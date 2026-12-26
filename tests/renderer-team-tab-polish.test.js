@@ -10,7 +10,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { ME, TEAM, OTHER, CHAT_MEMBERS, message, msgId, openChat, type, flush, elapse, SEARCH_WAIT_MS, key, menu, memberTeam, snapshot, chatChannel, overview, searchField, searchMatch } = require('./helpers/team-settings-harness');
+const { ME, DOT, TEAM, OTHER, CHAT_MEMBERS, message, msgId, openChat, type, flush, elapse, SEARCH_WAIT_MS, key, menu, memberTeam, snapshot, chatChannel, overview, searchField, searchMatch } = require('./helpers/team-settings-harness');
+const { dmChannelId } = require('../services/host/team-chat-schema');
 const { listAnswer, openProjects } = require('./helpers/team-project-renderer-host');
 const { assertDeclares, loadCascade } = require('./helpers/css-cascade');
 
@@ -328,4 +329,53 @@ test('every Team stylesheet the tab loads exists and is readable: under 600 line
       assert.deepEqual(wide, [], href + ': lines over 200 characters (line, length)');
     }
   }
+});
+
+test('P7: Alt+Shift+Down and Up open the next and previous unread row in list order, round; with none it says so', async (t) => {
+  const channels = [chatChannel(), chatChannel({ channel_id: 'chan_c_aaaaaaaaaaaaaaaa', kind: 'channel', name: 'alpha', unread: 2, last_seq: 2 }),
+    chatChannel({ channel_id: 'chan_c_bbbbbbbbbbbbbbbb', kind: 'channel', name: 'beta', unread: 1, last_seq: 1 })];
+  const { h } = await openChat({ answers: { chatOverview: overview({ channels }), chatMarkRead: { ok: false } } });
+  t.after(h.restore);
+  // The app shell's closed menus and palette stay in the page under class="hidden": they cover nothing.
+  h.window.document.body.insertAdjacentHTML('beforeend', '<div class="hidden" role="menu"></div><div class="hidden"><div aria-modal="true"></div></div>');
+  const current = () => h.view.q('[data-team-channel][aria-current="true"]').dataset.teamChannel;
+  const press = async (name) => { key(h, h.view.q('.team-composer__input'), name, { altKey: true, shiftKey: true }); await flush(); };
+  await press('ArrowDown');
+  assert.equal(current(), 'chan_c_aaaaaaaaaaaaaaaa');
+  assert.equal(h.window.document.activeElement, h.view.q('.team-composer__input'), 'the focus is in the message box, so the next press is heard');
+  await press('ArrowDown');
+  assert.equal(current(), 'chan_c_bbbbbbbbbbbbbbbb');
+  await press('ArrowDown');
+  assert.equal(current(), 'chan_c_aaaaaaaaaaaaaaaa', 'round');
+  await press('ArrowUp');
+  assert.equal(current(), 'chan_c_bbbbbbbbbbbbbbbb');
+  h.view.click('[data-team-tab-action="section-fold"][data-section="channels"]');
+  await flush();
+  await press('ArrowDown');
+  const head = h.view.q('[data-team-tab-action="section-fold"][data-section="channels"]');
+  assert.deepEqual([h.window.document.activeElement === head, head.getAttribute('aria-expanded')], [true, 'false'], 'a folded section with unread inside takes the focus, still folded');
+  const { h: quiet } = await openChat({});
+  t.after(quiet.restore);
+  const field = quiet.view.q('.team-composer__input');
+  key(quiet, field, 'ArrowDown', { altKey: true, shiftKey: true });
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  assert.equal(quiet.view.q('[data-team-caughtup]').textContent, 'No unread channels or direct messages');
+});
+
+test('P7: a folded section does not stop the keys: the next press goes on to an unread direct message below it', async (t) => {
+  const DM = dmChannelId([DOT, ME]);
+  const channels = [chatChannel(), chatChannel({ channel_id: 'chan_c_aaaaaaaaaaaaaaaa', kind: 'channel', name: 'alpha', unread: 2, last_seq: 2 }),
+    chatChannel({ channel_id: DM, kind: 'dm', participants: [DOT, ME].sort(), unread: 1, last_seq: 1 })];
+  const { h } = await openChat({ answers: { chatOverview: overview({ channels }), chatMarkRead: { ok: false } } });
+  t.after(h.restore);
+  const head = () => h.view.q('[data-team-tab-action="section-fold"][data-section="channels"]');
+  if (head().getAttribute('aria-expanded') === 'true') h.view.click('[data-team-tab-action="section-fold"][data-section="channels"]');
+  await flush();
+  const press = async (el) => { key(h, el, 'ArrowDown', { altKey: true, shiftKey: true }); await flush(); };
+  const rows = () => [...h.window.document.querySelectorAll('[data-team-channel]')].filter((el) => el.dataset.unread === 'true').map((el) => el.dataset.teamChannel);
+  assert.deepEqual(rows(), [DM]);
+  await press(h.view.q('.team-composer__input'));
+  assert.equal(h.window.document.activeElement === head(), true, 'the folded section first');
+  await press(head());
+  assert.equal(h.view.q('[data-team-channel][aria-current="true"]').dataset.teamChannel, DM);
 });

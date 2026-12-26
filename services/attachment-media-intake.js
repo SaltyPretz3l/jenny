@@ -170,7 +170,7 @@ function capRefusal(absolutePath, kind, counts, admits) {
     return refuse(t('main.attachments.audioClipLimit', 'Up to {max} audio clips per message.', { max: MAX_AUDIO_CLIPS }), 'clip_limit');
   }
   if (!admits(absolutePath, counts.audio + counts.video)) {
-    return refuse('Attachment limit reached (8 files max).', 'attachment_limit');
+    return refuse(`Attachment limit reached (${MAX_ATTACHMENTS} files max).`, 'attachment_limit');
   }
   return null;
 }
@@ -240,7 +240,7 @@ async function prepareMixedEntries(paths, { prepareSync, getMediaWorker, assetSt
   const rejected = [
     ...(synced.rejected || []),
     ...media.rejected,
-    ...overCap.map((entry) => createRejectedEntry(entry.path || entry.displayName, 'Attachment limit reached (8 files max).')),
+    ...overCap.map((entry) => createRejectedEntry(entry.path || entry.displayName, `Attachment limit reached (${MAX_ATTACHMENTS} files max).`)),
   ].sort(byInput);
   return { ...synced, accepted, rejected };
 }

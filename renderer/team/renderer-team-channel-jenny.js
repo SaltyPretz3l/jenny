@@ -57,7 +57,9 @@
     if (pool) return pool;
     const w = load('rendererSettingsTeamStrings', '../shell/renderer-settings-team-strings');
     const known = Boolean(w && Array.isArray(w._reasons) && w._reasons.includes(reason));
-    return failText({ code: '', reason: known ? reason : 'team_jenny_failed' });
+    if (known) return failText({ code: '', reason });
+    const tl = load('rendererTeamProjectTimeline', './renderer-team-project-timeline'); // the cause, in the Project Chat's words
+    return [failText({ code: '', reason: 'team_jenny_failed' }), tl ? tl.reasonText(tl.failureReason({ reason })) : ''].filter(Boolean).join(' ');
   }
 
   // ------------------------------------------------------------------ asking
@@ -234,10 +236,6 @@
     const frame = typeof chat.jennyFrame === 'function' ? chat.jennyFrame(teamId, channelId, rootId) : null;
     return frame && !(LIVE.has(frame.state) && Number.isFinite(frame.at) && Date.now() - frame.at > FRAME_STALE_MS) ? frame : null;
   };
-  const liveFrame = (chat, teamId, channelId, rootId) => {
-    const frame = heldFrame(chat, teamId, channelId, rootId);
-    return frame && LIVE.has(frame.state) ? frame : null;
-  };
 
   function liveLabel(frame, c) {
     switch (frame.state) {
@@ -254,10 +252,11 @@
   }
 
   // The thread's last item for a frame: `{ key, kind, role, sig, html }`, or null when nothing shows (no frame, or done).
-  function liveItem(frame, c, { renderBody = true } = {}) {
+  // `again`: trusted markup, the "Send again" button of a failed reply.
+  function liveItem(frame, c, { renderBody = true, again = '' } = {}) {
     if (!frame || !(LIVE.has(frame.state) || frame.state === 'failed')) return null;
     const label = liveLabel(frame, c);
-    const line = common.liveLineHtml({ state: frame.state === 'failed' ? 'failed' : 'live', label });
+    const line = common.liveLineHtml({ state: frame.state === 'failed' ? 'failed' : 'live', label, tail: again });
     let html = line;
     if (frame.state === 'writing' && renderBody) {
       // Live incremental Markdown (raw HTML escaped, images omitted) so channel replies never snap from raw text.
@@ -268,7 +267,7 @@
         + '<div class="team-msg__text team-jenny-live__text chat-bubble-markdown" dir="auto">' + rendered + '</div>' + line + '</div></div>';
     }
     // `base` is what a redraw is for; `text` alone changes while she writes (`patchLive`).
-    const base = [frame.ask_id, frame.state, frame.position, label].join('|');
+    const base = [frame.ask_id, frame.state, frame.position, label, again ? 'again' : ''].join('|');
     const text = frame.state === 'writing' ? String(frame.text || '') : '';
     return { key: 'jenny-live', kind: 'jenny', role: frame.state === 'writing' ? null : 'status', base, text, writing: frame.state === 'writing', sig: base + '|' + (frame.text == null ? '' : frame.text), html };
   }
@@ -284,7 +283,8 @@
     } catch (_error) { return items.join(', '); }
   }
   // What she read: the messages, then (when the note says it went into the prompt) the brief and decisions, then the project files.
-  function readText(note, c) {
+  const ticketLinks = () => load('rendererTeamTicketLinks', './renderer-team-ticket-links'); // row 272
+  function readText(note, c, id) {
     const n = note.messages;
     const params = { channel: c.channelName };
     const lead = note.source === 'thread' ? jtn('team.jenny.readThread', n, {}, 'Read this thread ({count} message)', 'Read this thread ({count} messages)')
@@ -293,6 +293,7 @@
     if (note.brief === true && note.decisions === true) items.push(jt('team.jenny.readBriefDecisions', 'the brief and decisions'));
     else if (note.brief === true) items.push(jt('team.jenny.readBrief', 'the brief'));
     else if (note.decisions === true) items.push(jt('team.jenny.readDecisions', 'the decisions'));
+    if (ticketLinks()?.wasRead(id)) items.push(jt('team.jenny.readTickets', 'the tickets'));
     if (note.project_files === true) items.push(jt('team.jenny.readFiles', 'project files'));
     return listText(items);
   }
@@ -312,7 +313,7 @@
     if (briefs && briefs.isBrief(note)) return briefs.lineHtml(message, c, tail); // row 226: a daily brief's own line, marked by its model
     if (!Number.isSafeInteger(note.messages) || note.messages < 1) return '';
     const ran = ranOn(message.served_by, c);
-    const text = readText(note, c) + (ran ? ' · ' + ran : '');
+    const text = readText(note, c, message.id) + (ran ? ' · ' + ran : '');
     return '<div class="team-turn-line team-jenny-foot"><span class="team-turn-state" dir="auto">' + escapeHtml(text) + '</span>' + tail + '</div>';
   }
 
@@ -321,6 +322,11 @@
     if (frame && LIVE.has(frame.state) && !message.thread_root_id) {
       const text = jt('team.jenny.replying', 'Jenny is replying…');
       return { sig: 'replying', html: inv().actionButton({ plain: true, className: 'team-thread-link', title: text, dataset: { 'team-msg-action': 'thread' }, label: text }) };
+    }
+    // With the thread closed nothing else says the reply failed (gate 2026-12-23).
+    if (frame && frame.state === 'failed' && !message.thread_root_id) {
+      const text = jt('team.jenny.failedShort', 'Jenny couldn’t finish this reply');
+      return { sig: 'failed', html: inv().actionButton({ plain: true, className: 'team-thread-link', title: jt('team.jenny.failedOpen', 'Open the thread to see why'), dataset: { 'team-msg-action': 'thread' }, label: text }) };
     }
     const html = replyLineHtml(message, c);
     return { sig: html, html };
@@ -372,8 +378,10 @@
 
   // `ctx()`: the frame's context; `writes.call`; `rootText()`: the thread root's text.
   // `after(message, c)` is the row's `{ html, sig }`: the quiet line and the Continue link (which stays mounted while the modal is open).
-  function createThreadJenny({ scroll, chat, teamId, channelId, rootId, ctx, writes, rootText, onLivePatch = null, clock, frames, timers }) {
+  function createThreadJenny({ scroll, chat, teamId, channelId, rootId, ctx, writes, rootText, redraw = () => {}, messageById = () => null, onLivePatch = null, clock, frames, timers }) {
     let form = null; // { seq, messageId, value, busy, error }
+    let resent = null; // the failed frame "Send again" was pressed on: no second press for it
+    let resendError = null; // { frame, text }
     let seq = 0;
     let offProjects = null;
     let disposed = false;
@@ -478,9 +486,40 @@
       if (input) input.focus();
     }
 
+    // The message a failed reply may be asked for again by this member: their own, still there, with no other ask of theirs
+    // waiting in this thread. The frame names no asker, so the message's author stands for them.
+    function againFor(frame, c) {
+      if (!frame || frame.state !== 'failed' || frame === resent || !c.online || c.archived) return null;
+      const option = mentionOption(c);
+      const message = messageById(frame.ask_id);
+      if (!option || option.disabled || !message || message.deleted || !message.author || message.author.member_id !== c.me) return null;
+      const waiting = (chat.pending ? chat.pending(teamId) || [] : []).some((e) => e && e.channel_id === channelId && e.thread_root_id === rootId && e.state !== 'failed' && mentionsJenny(e.text));
+      return waiting ? null : message;
+    }
+    function againHtml(frame, c) {
+      if (!againFor(frame, c)) return '';
+      const button = inv().actionButton({ label: jt('team.jenny.sendAgain', 'Send again'), size: 'sm', title: jt('team.jenny.sendAgainTitle', 'Ask Jenny again with the same message'), dataset: { 'jenny-act': 'again' } });
+      return button + (resendError && resendError.frame === frame ? '<span class="team-set-note" role="alert">' + escapeHtml(resendError.text) + '</span>' : '');
+    }
+    async function sendAgain() {
+      const frame = heldFrame(chat, teamId, channelId, rootId);
+      const message = againFor(frame, ctx());
+      if (!message) return;
+      resent = frame;
+      resendError = null;
+      redraw();
+      const answer = await writes.call('chatAskJenny', { channel_id: channelId, message_id: message.id });
+      if (disposed || (answer && answer.ok === true)) return;
+      resent = null;
+      resendError = { frame, text: failText((answer && answer.error) || { code: '', reason: 'team_chat_answer_invalid' }) };
+      redraw();
+    }
+
     function onClick(event) {
       const target = event.target && event.target.closest ? event.target.closest('[data-jenny-act]') : null;
-      if (!target || target.disabled || !scroll.contains(target) || target.dataset.jennyAct !== 'promote') return;
+      if (!target || target.disabled || !scroll.contains(target)) return;
+      if (target.dataset.jennyAct === 'again') { void sendAgain(); return; }
+      if (target.dataset.jennyAct !== 'promote') return;
       const row = target.closest('.team-msg');
       const c = ctx();
       if (!row || !c.project || !roleMayAsk(c)) return;
@@ -506,7 +545,8 @@
       after,
       live(c) {
         if (form && !form.busy && (!roleMayAsk(c) || !c.project || scroll.isConnected === false)) close(false);
-        const item = liveItem(heldFrame(chat, teamId, channelId, rootId), c);
+        const frame = heldFrame(chat, teamId, channelId, rootId);
+        const item = liveItem(frame, c, { again: againHtml(frame, c) });
         const nextBase = item && item.writing ? item.base : null;
         if (streamMd && (nextBase !== shownBase || streamMd.pending())) streamMd.reset();
         shownBase = nextBase;
@@ -543,5 +583,5 @@
     };
   }
 
-  return { mentionOption, mentionsJenny, asksJenny, askWire, scopeText, createBrain, followAsk, liveFrame, liveItem, listText, replyLineHtml, afterFor, pulseItem, pulseClick, createThreadJenny };
+  return { mentionOption, mentionsJenny, asksJenny, askWire, scopeText, createBrain, followAsk, heldFrame, liveItem, listText, ranOn, replyLineHtml, afterFor, pulseItem, pulseClick, createThreadJenny };
 });

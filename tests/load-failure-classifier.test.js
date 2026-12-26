@@ -45,3 +45,18 @@ test('row 197 R3b: a live run record is kept only when valid, and older records 
     assert.deepEqual(buildLoadFailure({ ...base, live_run }), plain, JSON.stringify(live_run));
   }
 });
+
+test('row 262 D: a detail keeps only known, well-formed fields, and none at all keeps the old shape', () => {
+  const base = { cause: 'other', message: 'llama_server_model_unsupported:custom:projector', engine: 'openai-compatible', model: 'glimmer' };
+  assert.deepEqual(buildLoadFailure({ ...base, detail: { runtimeSource: 'saved', runtimeBuild: 13514, projectorType: 'muse-glimmer-1.5', exitCode: -1 } }).detail,
+    { runtime_source: 'saved', runtime_build: 13514, projector_type: 'muse-glimmer-1.5', exit_code: -1 });
+  assert.deepEqual(buildLoadFailure({ ...base, detail: { chatTemplate: 'rejects' } }).detail, { chat_template: 'rejects' });
+  assert.deepEqual(buildLoadFailure({ ...base, detail: { chat_template: 'rejects' } }).detail, { chat_template: 'rejects' }, 'idempotent');
+  assert.equal(buildLoadFailure({ ...base, detail: { chat_template: 'reads' } }).detail, undefined, 'only the reviewed rejection');
+  assert.deepEqual(buildLoadFailure({ ...base, detail: { runtimeSource: 'C:\\evil', runtimeBuild: 0, projectorType: '<img src=x>', exitCode: 1.5, stderr: 'x' } }).detail, undefined);
+  assert.deepEqual(buildLoadFailure({ ...base, detail: { projectorType: 'Muse-Glimmer' } }).detail, undefined, 'lowercase types only');
+  assert.equal('detail' in buildLoadFailure(base), false);
+  const built = buildLoadFailure({ ...base, detail: { runtimeSource: 'auto', runtimeBuild: 13514, exitCode: 1 } });
+  assert.deepEqual(buildLoadFailure(built).detail, built.detail, 'a built failure passed through again keeps its detail');
+  assert.equal('detail' in buildLoadFailure({ ...base, detail: ['bundled'] }), false);
+});

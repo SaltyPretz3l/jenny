@@ -154,3 +154,19 @@ test('no terminal is sent for work this process never streamed, or that the user
   }
   assert.equal(emitCancelledPausedTurnTerminal(emitter(), stoppedPaused, ''), false);
 });
+
+test('a request still being asked when its paused turn is stopped is closed as cancelled, once', () => {
+  const asked = { event_id: 'ask_1', event_seq: 2, turn_id: TURN, kind: 'approval_requested', status: 'pending',
+    tool_call_id: 'call_asked', payload: { approval_id: 'approval_1', approval_state: 'pending', tool_name: 'write_file' } };
+  const answered = [{ ...asked, event_id: 'ask_0', tool_call_id: 'call_done' },
+    { ...asked, event_id: 'done_0', tool_call_id: 'call_done', kind: 'approval_resolved' }];
+  const store = makeStore([...answered, asked]);
+  assert.equal(backfillCancelledPausedTurnEvents(store, cancelledPaused), 1);
+  assert.deepEqual(store.appended.map((event) => [event.kind, event.tool_call_id, event.payload.approval_state, event.payload.approval_id]),
+    [['approval_resolved', 'call_asked', 'cancelled', 'approval_1']]);
+  assert.equal(backfillCancelledPausedTurnEvents(store, cancelledPaused), 0);
+  // A Deny or an expiry of a kept request writes its own outcome.
+  const denied = makeStore([asked]);
+  assert.equal(backfillCancelledPausedTurnEvents(denied,
+    { ...cancelledPaused, transition: { from: 'paused', to: 'cancelled', reason: 'parked_approval_denied' } }), 0);
+});

@@ -50,3 +50,99 @@ jobs:
         run: ./.venv/bin/python -B scripts/checks/check_release_metadata.py
       - name: Distribution verification suite
         run: npm run test:dist
+
+  # Link, permission and worker cases that a Windows checkout skips (JB-302 to JB-304). The hosted and Team
+  # servers and the command worker run on Linux, so their refusals are checked there on every push.
+  linux-boundaries:
+    name: File boundaries (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.11"
+      - name: Install Node dependencies
+        run: npm ci --ignore-scripts
+      - name: Links, permissions and worker unit tests
+        env:
+          JENNY_TEST_PYTHON: python
+        run: >-
+          node scripts/run-node-tests-safe.js --no-lock
+          tests/file-access-rules.test.js tests/file-access-target.test.js tests/remote/remote-static.test.js
+          tests/server/auth.test.js tests/server/host-storage.test.js
+          tests/server/team-project-changes-store.test.js tests/server/worker-unit.test.js
+      # The worker package is stdlib only. Root starts the job as its own user, as the container does; that
+      # user may not enter the runner's home folder, so the two packages are copied to a readable one.
+      - name: Worker job as the job user
+        run: |
+          dir="$(mktemp -d)"
+          cp -r --parents server/worker tests/__init__.py tests/worker "$dir"
+          chmod -R a+rX "$dir"
+          cd "$dir"
+          sudo "$(command -v python)" -B -m unittest -v tests.worker.test_job
+
+  # Every Rust crate's fmt, clippy and tests (AGENTS.md; JB-284, JB-291). Private Actions are
+  # billing-blocked (docs/process/RELEASE.md), so these public jobs are the automatic Rust gate after
+  # a push; the owner gate scripts/checks/run_ci.py runs the same commands locally. One pinned
+  # toolchain everywhere: bump it with hosted.yml, release.yml and ci-linux-package.yml.
+  native-windows:
+    name: Rust crates (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust toolchain
+        shell: bash
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal --component clippy --component rustfmt
+          rustup default 1.99.1
+      - name: Workspace crates
+        shell: bash
+        working-directory: native
+        run: |
+          cargo fmt --all --check
+          cargo clippy --workspace --all-features --all-targets --locked -- -D warnings
+          cargo test --workspace --all-features --locked
+      - name: File-access crate, default and test-seams builds
+        shell: bash
+        working-directory: native/jenny-file-access
+        run: |
+          cargo fmt --check
+          cargo clippy --all-features --all-targets --locked -- -D warnings
+          cargo test --locked
+          cargo test --locked --features test-seams --target-dir target/seams
+
+  native-unix:
+    name: Rust crates (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust toolchain
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal --component clippy --component rustfmt
+          rustup default 1.99.1
+      # jenny-launch is the Windows command bootstrap; the file-access crate builds its stub here.
+      - name: Workspace crates
+        working-directory: native
+        run: |
+          cargo clippy --workspace --exclude jenny-launch --all-features --all-targets --locked -- -D warnings
+          cargo test --workspace --exclude jenny-launch --all-features --locked
+      - name: File-access stub
+        working-directory: native/jenny-file-access
+        run: cargo test --locked

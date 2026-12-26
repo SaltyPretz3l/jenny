@@ -165,7 +165,7 @@
         : jt('settings.team.fw.helpLinux', 'Nobody has connected from another PC yet. If people cannot join, this PC’s firewall may be blocking them. Run this once in a terminal; it asks for your password. Jenny cannot run it for you.');
       const blocks = fw.commands.map((command, index) => '<div class="team-set-code team-fw__code"><code>' + escapeHtml(command.text) + '</code>'
         + button('server-fw-copy', s.copiedFw === index ? jt('common.copied', 'Copied') : jt('settings.team.code.copy', 'Copy'), { data: { index } }) + '</div>').join('');
-      return inv().settingsField({ id: P + 'FwRow', variant: 'row', className: 'settings-field--block team-fw', label: jt('settings.team.fw.title', 'Firewall on this PC'), help, controlHtml: blocks });
+      return inv().settingsField({ id: P + 'FwRow', variant: 'row', className: 'settings-field--block team-fw', label: jt('settings.team.fw.title', 'Firewall on this PC'), help: help + ' ' + jt('settings.team.fw.stays', 'The rules stay after the team stops: delete them when you no longer host one.'), controlHtml: blocks });
     }
 
     // Settings > Team's group "This server", for a server deployed on this PC (running or not).

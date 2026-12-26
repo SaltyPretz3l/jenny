@@ -402,3 +402,21 @@ test('shell controller: the one-pane default, in Node and in browser load order'
   paneBrowser.seen.send.sessionContext.setSessionId('session-3');
   assert.equal(paneState.currentSessionId, A);
 });
+
+test('JB-509: a send refused for its picture says so in the pane it was sent from; pane 0\'s notice keeps no chat', async (t) => {
+  const visionGate = require('../renderer/chat/renderer-composer-vision-gate');
+  withGlobals(t, { rendererComposerVisionGate: visionGate });
+  const refuse = async (h, sessionId) => {
+    h.state.status = { ...h.state.status, model: 'blind', local_runtime: { capabilities: { vision: { available: false, source: 'server_props' } } } };
+    const picture = [{ id: 'p', kind: 'image', displayName: 'p.png', assetPath: 'asset-p' }];
+    if (sessionId === A) h.state.attachments = { ...h.state.attachments, queued: picture };
+    else h.state.composerSessionState = new Map([[sessionId, { sessionId, text: '', attachments: picture, generation: 0, draftRevision: 0 }]]);
+    assert.equal(await h.controller.startPromptSend('look'), null);
+    return h.calls.composerNotices.filter((notice) => notice.options.owner === 'attachments.vision').map((notice) => notice.options.sessionId);
+  };
+  assert.deepEqual(await refuse(twoPaneSendHarness(t).h, B), [B]);
+  const one = createControllerHarness([]);
+  t.after(() => one.restore());
+  one.state.currentSessionId = A;
+  assert.deepEqual(await refuse(one, A), [undefined], 'one pane: as before');
+});

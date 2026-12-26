@@ -10,6 +10,7 @@ const { extractWheel } = require('./pdf-addon-wheel');
 const { GITHUB_UPDATE_HOSTS } = require('./github-release-client');
 const { sanitizeSpawnEnv } = require('./backend/sanitize-spawn-env');
 const { removeTree, removeTreeSync } = require('./fs-remove-no-follow');
+const { readLocalOnly, stopInstallOnLocalOnly } = require('./ollama-local-only-gate');
 const {
   PUBLISH_RENAME_DELAYS_MS,
   SHARING_LOCK_ERROR_CODES,
@@ -86,10 +87,10 @@ class ImageEngineService extends EventEmitter {
     manifestPath = path.join(__dirname, '..', 'config', 'sdcpp-engine-manifest.json'),
     platform = process.platform, arch = process.arch, fetchImpl = globalThis.fetch, fsImpl = fs,
     execFileImpl = execFile, extractImpl = extractWheel, now = Date.now, logger = null,
-    responseStartTimeoutMs = 30_000, inactivityMs = 60_000 }) {
+    responseStartTimeoutMs = 30_000, inactivityMs = 60_000, isLocalOnly = () => false }) {
     super();
     Object.assign(this, { platform, fetchImpl, fsImpl, execFileImpl, extractImpl, now, logger,
-      responseStartTimeoutMs, inactivityMs });
+      responseStartTimeoutMs, inactivityMs, isLocalOnly });
     this.userDataPath = path.resolve(userDataPath);
     this.root = path.join(this.userDataPath, ENGINE_DIRECTORY, 'sdcpp');
     this.stateFile = path.join(this.root, 'state.json');
@@ -283,6 +284,7 @@ class ImageEngineService extends EventEmitter {
       }
       if (this.disposed) return { ok: false, reason: 'image_engine_disposed' };
     }
+    if (readLocalOnly(this.isLocalOnly)) return { ok: false, reason: 'local_only' };
     const op = { cancelled: false, published: false, abortController: new AbortController(), streams: new Set(), child: null };
     const staging = path.join(this.root, `staging-${crypto.randomUUID()}`);
     const extract = path.join(staging, 'extract');
@@ -303,11 +305,11 @@ class ImageEngineService extends EventEmitter {
       this._emit();
       let completedBytes = 0;
       for (const [index, asset] of this.pin.assets.entries()) {
-        this._checkCancelled(op);
+        this._stopIfLocalOnly(op);
         this.progress.phase = 'downloading';
         this.progress.asset_index = index;
         const resolved = await this._resolveUrl(asset.url, op);
-        this._checkCancelled(op);
+        this._stopIfLocalOnly(op);
         if (!resolved.ok) throw engineError(resolved.reason);
         const wheelPath = path.join(staging, asset.filename);
         const digest = await downloadPinnedFile({ url: resolved.url, destPath: wheelPath,
@@ -315,6 +317,7 @@ class ImageEngineService extends EventEmitter {
           abortController: op.abortController, responseStartTimeoutMs: this.responseStartTimeoutMs,
           inactivityMs: this.inactivityMs, fetchOptions: { redirect: 'error' }, isCancelled: () => op.cancelled,
           onProgress: ({ downloadedBytes }) => {
+            stopInstallOnLocalOnly(this.isLocalOnly, op);
             this.progress.downloaded_bytes = completedBytes + downloadedBytes;
             const now = this.now();
             if (now - this.lastProgressEmit >= 250) { this.lastProgressEmit = now; this._emit(); }
@@ -357,14 +360,14 @@ class ImageEngineService extends EventEmitter {
       await this._removeSupersededGenerations();
       result = { ok: true };
     } catch (error) {
-      const reason = op.cancelled && !op.published ? 'cancelled' : this._errorReason(error)
+      const reason = op.cancelled && !op.published ? (op.localOnly ? 'local_only' : 'cancelled') : this._errorReason(error)
         || (error.code === 'wheel_invalid' ? 'image_engine_archive_invalid'
           : DOWNLOAD_REASONS.has(error.code) ? error.code
             : !error.code && this.progress.phase === 'extracting' ? 'image_engine_archive_invalid'
               : !error.code && this.progress.phase === 'downloading' ? 'download_failed' : 'image_engine_install_failed');
       this.lastError = reason;
       // A cancel is the user's choice, not a failure for Diagnostics to flag.
-      if (reason === 'cancelled') this._log('INFO', 'install_cancelled', {});
+      if (reason === 'cancelled' || reason === 'local_only') this._log('INFO', 'install_cancelled', { reason });
       else this._log('WARN', 'install_failed', { reason });
       result = { ok: false, reason };
     } finally {
@@ -409,6 +412,11 @@ class ImageEngineService extends EventEmitter {
 
   _checkCancelled(op) {
     if (op.cancelled) throw engineError('cancelled');
+  }
+
+  _stopIfLocalOnly(op) {
+    stopInstallOnLocalOnly(this.isLocalOnly, op);
+    this._checkCancelled(op);
   }
 
   _errorReason(error) {

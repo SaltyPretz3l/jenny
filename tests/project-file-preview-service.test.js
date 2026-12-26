@@ -237,6 +237,7 @@ describe('project file preview: IPC envelope', () => {
     const proxy = {};
     const calls = [];
     registerWorkspaceFsIpcHandlers(ipc, proxy, {
+      authorization: { authorize: () => true },
       projectFilePreviewService: {
         async readText(payload) {
           calls.push(['readText', payload]);
@@ -264,7 +265,7 @@ describe('project file preview: IPC envelope', () => {
     assert.deepEqual(calls.map(([name]) => name), ['readText', 'readImage']);
 
     const closedIpc = createFakeIpcMain();
-    registerWorkspaceFsIpcHandlers(closedIpc, proxy, {});
+    registerWorkspaceFsIpcHandlers(closedIpc, proxy, { authorization: { authorize: () => true },});
     for (const name of ['workspaceFs.readProjectText', 'workspaceFs.readProjectImage']) {
       const result = await closedIpc.invoke.get(invokeChannel(name))({}, { projectId: 'project_a', path: 'a.txt' });
       assert.equal(result.ok, false, name);

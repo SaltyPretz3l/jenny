@@ -249,6 +249,11 @@ test('bindSessionsChangedSync gives an empty messageSessionIds without the field
   await flush();
   assert.deepEqual(flagsSeen.map((flags) => flags.messageSessionIds), [[], ['b'], []]);
   assert.deepEqual(flagsSeen.map((flags) => flags.projectsChanged), [false, false, true]);
+  // A project made from a phone has no chat to name.
+  bridge.emit({ session_ids: [], projects_changed: true });
+  timers.run();
+  await flush();
+  assert.deepEqual([flagsSeen.length, flagsSeen.at(-1).projectsChanged], [4, true]);
   dispose();
 });
 

@@ -24,6 +24,7 @@ const { pendingRuntimeInferenceCount } = require('./backend-runtime-inference');
 const { verifyGpuEvictedForEngine, verifyOllamaGpuEvicted } = require('./exclusive-gpu-preflight');
 const { residentLocalSubagentEngine } = require('./local-subagent-engine');
 const { isProcessAlive, wait } = require('./process-utils');
+const { countPrimaryStreams } = require('./turn-stack-slot');
 
 const DEFAULT_OLLAMA_BASE_URL = 'http://127.0.0.1:11434';
 const OLLAMA_REQUEST_TIMEOUT_MS = 3_000;
@@ -152,12 +153,7 @@ function createChatGpuHandoff({
   }
 
   function busyReason(owner) {
-    const streams = backendService?.activeStreams;
-    if (streams && typeof streams.size === 'number') {
-      for (const streamId of streams.keys()) {
-        if (String(streamId) !== owner.stream_id) return 'other_stream_active';
-      }
-    }
+    if (countPrimaryStreams(backendService?.activeStreams, owner.stream_id) > 0) return 'other_stream_active';
     if (pendingInferenceCount(backendService) > 0) return 'auxiliary_inference_pending';
     const registry = backendService?.sessionTurnActorRegistry || backendService?.sessionTurnActors;
     if (registry) {

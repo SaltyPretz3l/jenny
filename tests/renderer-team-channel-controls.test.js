@@ -450,3 +450,16 @@ test('CSS: channel and thread composers wrap cleanly and let the model pill shri
     assert.deepEqual(last.declarations.filter(([prop]) => prop === 'padding-inline'), [['padding-inline', '54px 12px', false]]);
   }
 });
+
+test('nobody shares a GPU: #team says it in a Project Chat’s words with the share button; no "Pick another model", even for a pick', (t) => {
+  const h = env(t);
+  const sentence = 'Nobody is sharing a GPU with Studio right now, so Jenny cannot answer here yet.';
+  for (const over of [{ pool: { ...POOL, nodes: [] } }, { pool: { ...POOL, nodes: [node({ paused: true })] }, row: { jenny: { ...JENNY, model: 'old:7b' } } }]) {
+    const b = boxWith(t, h, { ...over, ctx: ctxOf({ teamName: 'Studio' }) });
+    assert.equal(strip(b.above().textContent), sentence + 'Share this PC’s GPU…');
+    assert.equal(b.above().querySelector('button').dataset.teamTabAction, 'share-settings');
+    type(h, 'summarize @Jenny', b.input());
+    assert.deepEqual([b.send().disabled, b.send().title], [true, 'Ask Jenny. ' + sentence]);
+    assert.notEqual(b.hint(), 'Pick a model to ask Jenny');
+  }
+});

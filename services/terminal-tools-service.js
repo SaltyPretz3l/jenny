@@ -17,9 +17,14 @@
  * A project chat may run too (row 178, owner pick D4), on its own project only: it is refused (`not_in_project`) unless
  * that project is the one the IDE has open, checked again at run time; it always runs in the project folder and may not ask
  * for the start folder. Every run is carded; the approval policy never offers "Always allow".
+ * The command rules (row 252) of the project the shell starts in hold for every chat (JB-502): Never refuses before the
+ * card and again at the run, and Ask leaves the card to a person, also in Full auto (`ruleFor`, read by
+ * SessionExecutionAuthority.needsFreshApproval). Any rule of another project that covers the command asks as well.
  * Desktop only: hosted mode has no pty bridge. Answers carry stable reasons, never exception text.
  */
 
+const fs = require('node:fs');
+const { isSameOrWithin } = require('./tools/file-access-target');
 const { redactExportSecrets } = require('./backend/transcript-export-redaction');
 const { redactSecretLikeText } = require('./backend/tool-loop-input-sanitization');
 
@@ -79,10 +84,11 @@ function createTerminalToolsService({
   ptyService = () => null, featureFlags = () => ({}), primarySessionId = () => null, hostMode = () => 'desktop',
   workspaceRoot = () => '', startFolder = () => ({ ok: false, reason: 'start_folder_unavailable' }),
   sessionSummary = () => null, projectService = () => null, projectApplicationService = () => null,
+  projectCommandRule = () => 'ask', realpath = fs.realpathSync.native, // (project, tool, args) -> 'deny', 'ask' or ''
   sendBridgeEvent = () => {}, isRendererAvailable = () => true, now = () => Date.now(), setTimer = setTimeout,
   clearTimer = clearTimeout, log = () => {},
 } = {}) {
-  const cards = new Map(); // tool_call_id -> { caller, command, expires }
+  const cards = new Map(); // tool_call_id -> { caller, command, where, folder, rule, expires }
   const pending = new Map(); // request_id -> { resolve, timer }
   let sequence = 0;
 
@@ -167,6 +173,40 @@ function createTerminalToolsService({
       ? { folder: answer.folder } : { reason: 'start_folder_unavailable' };
   }
 
+  // The projects a folder is in: the nearest one, or each of several that name the same folder.
+  // Both sides by their real path: a project may be reached through a link, a junction or a substituted drive (JB-577).
+  function projectsAt(folder, projects) {
+    const at = realpath(folder);
+    const real = (root) => { try { return realpath(root); } catch (_error) { return root; } }; // a folder that is gone holds nothing
+    const around = projects.filter((project) => project.root_path).map((project) => ({ project, root: real(project.root_path) }))
+      .filter(({ root }) => isSameOrWithin(at, root, process.platform));
+    const nearest = Math.max(...around.map(({ root }) => root.length));
+    return new Set(around.filter(({ root }) => root.length === nearest).map(({ project }) => project));
+  }
+
+  // What the projects' own rules say about the command: 'deny', 'ask' or ''. Rules that cannot be read ask. Where the
+  // shell starts is not always where the command runs (`cd ../app && git push`, or a shell an earlier line moved), so a
+  // rule of any other project that covers it asks (JB-577).
+  function ruleAt(folder, command) {
+    try {
+      const projects = projectService().list();
+      const rules = projects.map((project) => projectCommandRule(project, 'terminal_run', { command }));
+      if (!rules.includes('deny')) return rules.includes('ask') ? 'ask' : '';
+      // Only a refusal depends on where the shell starts. A project on a share that is away takes seconds to look up.
+      const here = projectsAt(folder, projects);
+      return projects.some((project, at) => rules[at] === 'deny' && here.has(project)) ? 'deny' : 'ask';
+    } catch (_error) {
+      return 'ask';
+    }
+  }
+
+  /** `ruleAt` for a call as the model made it; '' for one `prepareRun` refuses anyway. */
+  function ruleFor(callerId, { command, where } = {}) {
+    const place = placeOf(callerId, where);
+    const target = place ? folderFor(place) : {};
+    return target.folder ? ruleAt(target.folder, command) : '';
+  }
+
   /** Before the card: `{ok, folder}` when the command may be asked about, else a refusal. */
   async function prepareRun({ session_id: callerId, tool_call_id: callId, command, where } = {}) {
     const blocked = await gateRun(callerId);
@@ -177,7 +217,9 @@ function createTerminalToolsService({
     if (!place) return refusal(where === WHERE.START_FOLDER ? 'project_chat_runs_in_project' : 'invalid_input');
     const target = folderFor(place);
     if (!target.folder) return refusal(target.reason);
-    remember(callId, { caller: callerId, command, where: place, folder: target.folder, expires: now() + CARD_TTL_MS });
+    const rule = ruleAt(target.folder, command);
+    if (rule === 'deny') return refusal('project_never_allows');
+    remember(callId, { caller: callerId, command, where: place, folder: target.folder, rule, expires: now() + CARD_TTL_MS });
     return { ok: true, folder: target.folder, where: place }; // the card names the folder the command runs in
   }
 
@@ -220,6 +262,9 @@ function createTerminalToolsService({
     const target = folderFor(place);
     if (!target.folder) return refusal(target.reason);
     if (target.folder !== card.folder) return refusal('folder_changed');
+    const rule = ruleAt(target.folder, command);
+    if (rule === 'deny') return refusal('project_never_allows');
+    if (rule === 'ask' && card.rule !== 'ask') return refusal('project_rule_changed'); // Full auto may have answered the card
     if (!read(isRendererAvailable)) return refusal('unavailable');
     sequence += 1;
     const requestId = `trm-${now().toString(36)}-${sequence}`;
@@ -256,7 +301,7 @@ function createTerminalToolsService({
     return { ok: true };
   }
 
-  return { prepareRun, readTerminal, recordRun, run };
+  return { prepareRun, readTerminal, recordRun, ruleFor, run };
 }
 
 module.exports = { LIMITS, createTerminalToolsService };

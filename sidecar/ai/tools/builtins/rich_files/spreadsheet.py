@@ -24,6 +24,7 @@ from sidecar.ai.tools.builtins.rich_files.ooxml import (
     local_name_of,
     macro_enabled,
     ooxml_boolean,
+    open_xml_part,
     preflight_ooxml_archive,
 )
 from sidecar.ai.tools.contracts import ToolHandlerResult
@@ -324,7 +325,7 @@ def _hidden_dimensions(
     hidden_rows: set[int] = set()
     hidden_columns: set[int] = set()
     last_row_index = 0
-    with archive.open(info) as stream:
+    with open_xml_part(archive, info) as stream:
         for _event, node in element_tree.iterparse(stream, events=("end",)):
             local_name = local_name_of(node.tag)
             if local_name == "col":
@@ -376,7 +377,7 @@ def _scanned_dimensions(
     max_row = 0
     max_column = 0
     last_row_index = 0
-    with archive.open(info) as stream:
+    with open_xml_part(archive, info) as stream:
         for _event, node in element_tree.iterparse(stream, events=("end",)):
             if local_name_of(node.tag) != "row":
                 continue

@@ -55,15 +55,15 @@ const boardsOn = (t, flag = true) => {
   t.after(() => { delete globalThis.rendererTopNavShellController; delete globalThis.rendererBoardTeam; delete globalThis.rendererTeamNotify; });
 };
 
-test('the header switch Home | Settings draws before Rename; Home is the default and the choice is kept for each project', async (t) => {
+test('the header switch Home | Tickets | Settings draws before Rename; Home is the default and the choice is kept for each project', async (t) => {
   const { h } = await openPage(P2);
   t.after(h.restore);
   const group = region(h).querySelector('.team-head__actions .team-page-switch');
   assert.equal(group.getAttribute('role'), 'radiogroup');
-  assert.deepEqual([...group.querySelectorAll('[role="radio"]')].map((el) => [el.textContent, el.getAttribute('aria-checked')]), [['Home', 'true'], ['Settings', 'false']]);
+  assert.deepEqual([...group.querySelectorAll('[role="radio"]')].map((el) => [el.textContent, el.getAttribute('aria-checked')]), [['Home', 'true'], ['Tickets', 'false'], ['Settings', 'false']]);
   assert.ok(group.compareDocumentPosition(act(h, 'rename')) & 4, 'the switch comes before Rename (an admin)');
-  assert.deepEqual(parts(h), ['header', 'notes', 'lede', 'home', 'groups', 'head-knows', 'brain', 'head-people', 'members', 'head-approvals', 'rules', 'review',
-    'head-workspace', 'model', 'pulse', 'files', 'commands', 'head-activity', 'activity', 'head-leave', 'leave', 'delete', 'join']);
+  assert.deepEqual(parts(h), ['header', 'notes', 'lede', 'asks', 'home', 'head-knows', 'row-brief', 'row-decisions', 'row-notes', 'head-may', 'row-review', 'row-rules', 'row-paths',
+    'head-commands', 'row-commands', 'row-deps', 'head-people', 'row-members', 'head-project', 'row-model', 'row-pulse', 'row-files', 'row-activity', 'row-leave', 'join']);
   assert.deepEqual(sections(h), ['home-actions', 'home-chats', 'home-brief', 'home-places']);
   await settingsView(h);
   assert.equal(region(h).querySelector('.team-page-switch [aria-checked="true"]').textContent, 'Settings');
@@ -140,7 +140,8 @@ test('Home: a decision row and the brief link open Settings; the decision gets t
   pageSection(h, 'home-brief').querySelector('.team-home__more a').click();
   await flush();
   assert.equal(region(h).querySelector('.team-page-switch [aria-checked="true"]').textContent, 'Settings');
-  assert.equal(doc(h).activeElement, pageSection(h, 'brief').querySelector('h4'), 'the focus goes to the brief section’s heading');
+  assert.equal(doc(h).activeElement, region(h).querySelector('#teamRow-brief'), 'the brief’s line is open and its button has the focus');
+  assert.equal(doc(h).activeElement.getAttribute('aria-expanded'), 'true');
   region(h).querySelector('.team-page-switch [data-value="home"]').click();
   pageSection(h, 'home-brief').querySelector('[data-decision-id="dec_b"]').click();
   await flush();
@@ -148,17 +149,6 @@ test('Home: a decision row and the brief link open Settings; the decision gets t
   assert.ok(row, 'Settings is shown');
   assert.equal(doc(h).activeElement, row, 'the decision’s row has the focus');
   assert.equal(row.getAttribute('data-jumped'), 'true');
-});
-
-test('summary-jump on Home switches to Settings first and shows the group that holds its section', async (t) => {
-  const { h } = await openPage(P2);
-  t.after(h.restore);
-  region(h).querySelector('.team-page').insertAdjacentHTML('beforeend', '<a href="#" data-project-action="summary-jump" data-jump="rules">Always allowed</a>');
-  act(h, 'summary-jump').click();
-  await flush();
-  assert.equal(region(h).querySelector('.team-page-switch [aria-checked="true"]').textContent, 'Settings');
-  assert.equal(region(h).querySelector('[data-team-group="approvals"]').hidden, false);
-  assert.equal(h.window.document.activeElement, pageSection(h, 'rules').querySelector('h4'));
 });
 
 test('Home: Channels and boards list the channel, each live sub-channel with its unread and each board; an unread change redraws it', async (t) => {
@@ -208,18 +198,18 @@ test('Home: Recent changes shows the three newest with the Changes tab’s by-li
   assert.equal(pageSection(none.h, 'home-changes'), null, 'nothing yet: the section is left out');
 });
 
-test('Settings: every old section in the old order plus Commands (the real section, row 145 C4); no Files buttons and no Boards list; the new lede', async (t) => {
+test('Settings: every setting on one page, in the order of its groups; no Files buttons and no Boards list; the new lede', async (t) => {
   const { h } = await openPage(P2);
   t.after(h.restore);
   await settingsView(h);
-  assert.deepEqual(sections(h), ['brief', 'decisions', 'members', 'rules', 'review', 'model', 'pulse', 'commands', 'activity', 'leave', 'delete']);
+  assert.deepEqual(sections(h), ['brief', 'decisions', 'notes', 'review', 'rules', 'paths', 'commands', 'deps', 'members', 'model', 'pulse', 'activity', 'leave', 'delete']);
   assert.match(text(region(h).querySelector('.team-page__lede')), /^What Jenny knows here, who works in palette-tools, and what Jenny may do here without asking\./);
   for (const action of ['browse-files', 'upload', 'download', 'upload-menu', 'board-open']) assert.equal(act(h, action), null, action);
   const commands = pageSection(h, 'commands');
   assert.deepEqual([text(commands.querySelector('h4')), commands.querySelector('h4').classList.contains('team-sec-quiet')], ['Commands', true]);
   assert.equal(text(commands).includes('Not in this version yet'), false, 'the retired placeholder is gone');
   assert.equal(commands.querySelector('[role="switch"]'), null, 'no switch: the three-way control and the Dependencies button (tests/renderer-team-project-commands.test.js)');
-  assert.ok(commands.querySelector('[data-commands-mode]') && commands.querySelector('[data-project-action="commands-prepare"]'));
+  assert.ok(commands.querySelector('[data-commands-mode]') && pageSection(h, 'deps').querySelector('[data-project-action="commands-prepare"]'));
   const writer = await openPage(P1);
   t.after(writer.h.restore);
   await settingsView(writer.h);
@@ -372,43 +362,57 @@ test('boards: nothing without boards or with the Board tab off; past 20 only 20;
 });
 
 // Row 225: Import a folder… shows a preview first (owner pick P1); nothing is sent until Import.
-test('import: the preview shows the counts for the choice, the switch changes them, too big greys Import with its reason, Import sends the token', async (t) => {
+test('import: the preview lists each top folder with a tick, the button says how much goes, too much greys it with its reason, Copy sends the token and what was unticked', async (t) => {
   const TOKEN = 'a'.repeat(32);
-  const plan = { ok: true, started: false, token: TOKEN, folder: 'jenny', git: true, on: { files: 9412, bytes: 640 * 1024 * 1024, ok: true },
-    off: { files: 41877, bytes: 3 * 1024 * 1024 * 1024, ok: false, reason: 'team_import_file_limit' }, left_out: ['.git'], links_skipped: 0, unreadable: 0 };
+  const MB = 1024 * 1024;
+  const plan = { ok: true, started: false, token: TOKEN, folder: 'jenny', git: true, on: { files: 9412, bytes: 640 * MB, ok: true, more: null,
+    parts: [{ name: 'docs', files: 400, bytes: 40 * MB }, { name: 'src', files: 9000, bytes: 599 * MB }, { name: '', files: 12, bytes: MB }] },
+    off: { files: 41877, bytes: 3 * 1024 * MB, ok: false, reason: 'team_import_file_limit', more: null,
+      parts: [{ name: 'docs', files: 400, bytes: 40 * MB }, { name: 'node_modules', files: 32000, bytes: 2000 * MB }, { name: 'src', files: 9465, bytes: 1031 * MB }, { name: '', files: 12, bytes: MB }] }, left_out: ['.git'], links_skipped: 0, unreadable: 0 };
   const { h, push } = await openPage(P1, { answers: { importPlan: plan, importStart: { ok: true, started: true, folder: 'jenny', files: 9412, bytes: 1, left_out: ['.git'] } } });
   t.after(h.restore);
   const home = () => pageSection(h, 'home-actions');
   const dialog = () => h.modal('[role="dialog"][aria-modal="true"].inv-step-modal--wide');
   const block = () => h.modal('.team-import');
-  const counts = () => [...block().querySelectorAll('dt')].map((dt) => dt.textContent + ' ' + dt.nextElementSibling.textContent);
+  const lines = () => [...block().querySelectorAll('.team-import__parts li')].map((li) => [li.querySelector('input').checked, li.querySelector('.inv-checkbox__label').textContent, li.querySelector('.team-import__size').textContent]);
+  const copy = () => modalAct(h, 'import-start');
   act(h, 'upload-menu').click();
-  menuItems(h)[2].click();
-  await flush();
+  menuItems(h)[2].click(); await flush();
   assert.deepEqual(h.sent('importPlan').map((c) => c.payload), [{ team_id: OTHER, project_id: P1 }]);
   assert.deepEqual([dialog()?.parentElement.parentElement, home().querySelector('.team-import'), dialog().querySelector('.inv-step-modal-title').textContent],
     [doc(h).body, null, 'Import a folder'], 'import preview opens in a wide modal on document.body');
-  assert.match(dialog().querySelector('.inv-step-modal-summary').textContent, /Import jenny into jenny-site as a new folder\. Your own folder is only read\./);
+  assert.match(dialog().querySelector('.inv-step-modal-summary').textContent, /^A copy of jenny goes into jenny-site\. Everyone in jenny-site can open it \(\d+ (person|people)\)\. The folder on your PC stays as it is\.$/);
   assert.deepEqual([...dialog().querySelectorAll('[data-step-modal-action]')].map((b) => b.dataset.stepModalAction), ['cancel', 'import-start']);
-  assert.equal(block().querySelector('[role="switch"]').getAttribute('aria-checked'), 'true');
-  assert.deepEqual(counts(), ['9,412 files, 640 MB', '32,465 left out: what .gitignore ignores', '1 always left out: .git']);
-  assert.equal(modalAct(h, 'import-start').disabled, false);
+  assert.deepEqual(lines(), [[true, 'docs', '400 files · 40 MB'], [true, 'src', '9,000 files · 599 MB'], [true, '12 files at the top', '1 MB']]);
+  assert.deepEqual([copy().textContent, copy().disabled], ['Copy 9,412 files · 640 MB', false]);
   assert.equal(h.sent('importStart').length, 0, 'nothing is sent by the preview');
 
-  const sw = block().querySelector('[role="switch"]');
-  sw.focus(); sw.click();
-  await flush();
-  assert.equal(block().querySelector('[role="switch"]').getAttribute('aria-checked'), 'false');
-  assert.equal(doc(h).activeElement, block().querySelector('[role="switch"]'), 'focus stays on the switch across in-place update');
-  assert.equal(counts()[0].startsWith('41,877 files'), true);
-  assert.match(block().textContent, /jenny has 41,877 files with this choice\. A project on this team holds 10,000\./);
-  assert.equal(modalAct(h, 'import-start').disabled, true);
-  block().querySelector('[role="switch"]').click();
-  await flush();
+  // What is left out: one sentence, and behind Show them the names and the tick that copies the ignored files too.
+  const left = () => block().querySelector('.team-import__left');
+  assert.equal(left().querySelector('span').textContent, 'Left out for you: private files (.git) and 32,465 files your project ignores, such as builds and downloads.');
+  assert.equal(left().querySelector('ul'), null);
+  const show = left().querySelector('button');
+  show.focus(); show.click(); await flush();
+  assert.deepEqual([left().querySelector('button').textContent, left().querySelector('button').getAttribute('aria-expanded'), doc(h).activeElement === left().querySelector('button')], ['Hide them', 'true', true]);
+  assert.deepEqual([...left().querySelectorAll('li')].map((li) => li.textContent), ['node_modules: 32,000 files', 'src: 465 files']);
+  const ignored = () => block().querySelector('#teamImportLeaveOut');
+  assert.equal(ignored().checked, false);
+  ignored().focus(); ignored().click(); await flush();
+  assert.deepEqual([ignored().checked, doc(h).activeElement === ignored()], [true, true], 'the focus stays on the tick');
+  assert.equal(lines().length, 4, 'the ignored folders are in the list now');
+  assert.match(block().textContent, /That is 41,877 files, and a project on this team holds 10,000\. Untick a folder, or ask the team’s owner to raise Project storage in Settings > Team\./);
+  assert.equal(copy().disabled, true);
+  block().querySelector('#teamImportPart-1').click(); await flush();
+  assert.deepEqual([copy().textContent, copy().disabled], ['Copy 9,877 files · 1 GB', false], 'without node_modules it fits');
+  ignored().click(); await flush();
 
-  modalAct(h, 'import-start').click();
-  await flush();
-  assert.deepEqual(h.sent('importStart').map((c) => c.payload), [{ team_id: OTHER, project_id: P1, token: TOKEN, leave_out: true }]);
+  for (const id of [0, 1, 2]) { block().querySelector('#teamImportPart-' + id).click(); await flush(); }
+  assert.match(block().textContent, /Tick at least one folder to copy\./);
+  assert.deepEqual([copy().textContent, copy().disabled], ['Copy', true]);
+  block().querySelector('#teamImportPart-1').click(); await flush();
+  assert.equal(copy().textContent, 'Copy 9,000 files · 599 MB');
+  copy().click(); await flush();
+  assert.deepEqual(h.sent('importStart').map((c) => c.payload), [{ team_id: OTHER, project_id: P1, token: TOKEN, leave_out: true, skip: ['node_modules', 'docs', ''] }]);
   assert.equal(h.modal(), null, 'the preview closes when the import starts');
   assert.equal(doc(h).activeElement, act(h, 'upload-menu'), 'focus returns to Upload files');
   const base = { kind: 'transfer', direction: 'upload', project_id: P1, imported: true, folder: 'jenny', files_total: 9412, bytes_total: 640 * 1024 * 1024, parts: 5, left_out: ['.git'] };
@@ -422,13 +426,12 @@ test('import: the preview shows the counts for the choice, the switch changes th
   push({ kind: 'transfer', direction: 'upload', project_id: P1, imported: true, folder: 'jenny', state: 'cancelled' });
   await flush();
   assert.match(home().textContent, /The import was stopped\. What had already arrived stays on the team\./);
+  push({ ...base, state: 'cancelled', arrived: false });  await flush(); assert.match(home().textContent, /The import was stopped\. Nothing had arrived\./);
 
   // Cancel closes the preview and sends nothing.
   act(h, 'upload-menu').click();
-  menuItems(h)[2].click();
-  await flush();
-  modalAct(h, 'cancel').click();
-  await flush();
+  menuItems(h)[2].click(); await flush();
+  modalAct(h, 'cancel').click(); await flush();
   assert.deepEqual([h.modal(), h.sent('importStart').length], [null, 1]);
   assert.equal(doc(h).activeElement, act(h, 'upload-menu'));
 });
@@ -558,10 +561,11 @@ test('linked folder: the update preview opens in a wide modal, expands disclosur
 });
 
 // Gate 2026-12-12 (row 225): the done line said what is never copied but not the files .gitignore left out, which the preview counted.
-test('import: the done line counts the files .gitignore left out, as the preview did; nothing when the switch is off or Git is absent', async (t) => {
+test('import: the done line counts the files .gitignore left out, as the preview did; nothing when they are copied too or Git is absent', async (t) => {
   const TOKEN = 'c'.repeat(32);
   let plan;
-  const make = (extra) => ({ ok: true, started: false, token: TOKEN, folder: 'jenny', git: true, on: { files: 100, bytes: 1024, ok: true }, off: { files: 112, bytes: 2048, ok: true }, left_out: ['.git'], links_skipped: 0, unreadable: 0, ...extra });
+  const side = (files, bytes) => ({ files, bytes, ok: true, more: null, parts: [{ name: 'src', files, bytes }] });
+  const make = (extra) => ({ ok: true, started: false, token: TOKEN, folder: 'jenny', git: true, on: side(100, 1024), off: side(112, 2048), left_out: ['.git'], links_skipped: 0, unreadable: 0, ...extra });
   const { h, push } = await openPage(P1, { answers: { importPlan: () => plan, importStart: { ok: true, started: true, folder: 'jenny', files: 100, bytes: 1, left_out: ['.git'] } } });
   t.after(h.restore);
   const home = () => pageSection(h, 'home-actions');
@@ -574,14 +578,14 @@ test('import: the done line counts the files .gitignore left out, as the preview
     act(h, 'upload-menu').click();
     menuItems(h)[2].click();
     await flush();
-    if (switchOff) { h.modal('.team-import [role="switch"]').click(); await flush(); }
+    if (switchOff) for (const selector of ['.team-import__left button', '#teamImportLeaveOut']) { h.modal(selector).click(); await flush(); }
     modalAct(h, 'import-start').click();
     await flush();
   };
   plan = make({});
   await start(false);
   assert.match(await done(100), /Imported jenny \(100 files, 1 KB\)\. Left out: \.git, and 12 files your \.gitignore names\. These are never copied to a team\./);
-  plan = make({ off: { files: 101, bytes: 2048, ok: true } });
+  plan = make({ off: side(101, 2048) });
   await start(false);
   assert.match(await done(100), /Left out: \.git, and 1 file your \.gitignore names\./);
   plan = make({});

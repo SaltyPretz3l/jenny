@@ -69,10 +69,10 @@ test('tool-run-utils folds, groups and summarizes runs with the injected vocabul
     [true, true, true, false]);
   assert.deepEqual(runs.workLedgerTail([{ kind: 'run' }, { kind: 'step', inRun: true }, { kind: 'step', pinned: true }]), [false, false, true]);
   // A run's rows show only while it is open; an open heading lists everything but the run lines, flat.
-  assert.deepEqual(runs.workLedgerShow({ kind: 'step', inRun: true, runExpanded: true, tail: true }, false), { show: true, nested: true });
-  assert.deepEqual(runs.workLedgerShow({ kind: 'step', inRun: true, runExpanded: false, tail: true }, false), { show: false, nested: false });
-  assert.deepEqual(runs.workLedgerShow({ kind: 'run', tail: true }, true), { show: false, nested: false });
-  assert.deepEqual(runs.workLedgerShow({ kind: 'note', tail: false }, true), { show: true, nested: false });
+  assert.deepEqual(runs.workLedgerShow({ kind: 'step', inRun: true, runExpanded: true, tail: true }, false), { show: true, nested: true, edge: false });
+  assert.deepEqual(runs.workLedgerShow({ kind: 'step', inRun: true, runExpanded: false, tail: true }, false), { show: false, nested: false, edge: true });
+  assert.deepEqual(runs.workLedgerShow({ kind: 'run', tail: true }, true), { show: false, nested: false, edge: false });
+  assert.deepEqual(runs.workLedgerShow({ kind: 'note', tail: false }, true), { show: true, nested: false, edge: false });
   assert.deepEqual(runs.groupToolRuns([{ role: 'member' }, { role: 'transparent' }, { role: 'member' }, { role: 'break' }]),
     [{ members: [0, 2], interior: [1] }]);
   const summary = runs.summarizeToolRun([{ tool: 'read_file', status: 'completed' }, { tool: 'read_file', status: 'errored' }]);
@@ -129,7 +129,7 @@ test('the approval gap row hands the block the exact command and the live card s
   const gap = build((model) => { calls.push(model); return '<card>'; }, (query) => ({ state: 'live', query }));
   assert.equal(gap.buildApprovalGapMarkup(row, [], { sessionId: 's1' }), '<card>');
   assert.equal(calls[0].toolCallId, 'c1');
-  assert.equal(calls[0].displayToolName, 'Bash');
+  assert.equal(calls[0].displayToolName, 'Run command');
   assert.equal(calls[0].commandText, 'npm test');
   assert.equal(calls[0].cardState, 'live');
   assert.deepEqual(gap.readApprovalCardState(row, 'c1', { sessionId: 's1' }).query,

@@ -105,6 +105,7 @@ test('a pending compaction no longer shows in the composer status host', () => {
   const classes = new Set(['hidden']);
   const host = {
     innerHTML: '',
+    replaceChildren() { this.innerHTML = ''; },
     classList: { toggle(name, force) { if (force) classes.add(name); else classes.delete(name); } },
     querySelector() { return null; },
     dataset: {},
@@ -405,6 +406,7 @@ function fakeNoticeHost() {
   const classes = new Set(['hidden']);
   return {
     innerHTML: '',
+    replaceChildren() { this.innerHTML = ''; },
     textContent: '',
     dataset: {},
     classes,

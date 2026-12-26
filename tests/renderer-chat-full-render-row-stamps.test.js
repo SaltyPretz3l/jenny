@@ -109,13 +109,21 @@ test('timeline-perf: a full render leaves the active turn rows stamped, so the n
     await waitForUi(window, 30);
   }
 
-  // The new segment's first delta renders the whole timeline.
+  // The new segment's first delta repaints its own turn root, not the timeline
+  // (row 239 F5), and its article carries no height prediction (38356436).
   await emit(reasoningPhaseEvent('phase_started', 3));
   metrics.take(STREAM_ID);
   await emit(reasoningDelta(3, 'Planning step 3.'), 0);
   await waitForPaint('the first delta of the segment', () => document.body.textContent.includes('Planning step 3.'));
+  const birth = metrics.take(STREAM_ID) || {};
+  assert.equal(birth.full_renders || 0, 0, `a segment's first delta is narrow: ${JSON.stringify(birth.full_render_reasons)}`);
+  assert.equal(document.querySelector('.chat-entry[style*="min-height"]'), null, 'no predicted height is left on an article');
+
+  // Another transcript view takes the full render this test is about.
+  window.__rendererState.ui.transcriptViewBySession.set(SESSION_ID, 'everything');
+  await emit(reasoningDelta(3, ' And one more thought.'), 60);
   const fullRender = metrics.take(STREAM_ID) || {};
-  assert.ok((fullRender.full_renders || 0) >= 1, `precondition: the segment's first delta is a full render (${JSON.stringify(fullRender.full_render_reasons)})`);
+  assert.ok((fullRender.full_renders || 0) >= 1, `precondition: a full render ran (${JSON.stringify(fullRender)})`);
 
   const settledTool = document.querySelector('.chat-row[data-row-kind="tool_call"]');
   const settledReasoning = document.querySelector('.chat-row[data-row-kind="reasoning"]');

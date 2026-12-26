@@ -1,5 +1,5 @@
 /* Slice 2b-2: reactions, pins, a message's earlier versions and "Seen by". Real tokens only; no side bars, no cards
- * around messages, nothing animates; state is words, a pressed button or a heavier count, never colour alone. */
+ * around messages (entry motion is team-motion.css, row 271); state is words, a pressed button or a heavier count, never colour alone. */
 .team-reacts {
   display: flex;
   flex-wrap: wrap;
@@ -436,22 +436,27 @@ button.team-seen:disabled {
   overflow-wrap: anywhere;
 }
 
-/* Other files (pick 5 A): one flat line, no box. */
+/* Other files: the local chat's own card (.message-file, chat-attachments-v2.css), so both chats show a file the same way
+   (owner, 2026-12-23; before it, pick 5 A, a flat line). */
 .team-file {
-  display: grid;
-  grid-template-columns: 20px minmax(0, auto) auto;
+  display: inline-grid;
+  grid-template-columns: 26px minmax(0, auto) auto;
   align-items: center;
-  column-gap: 8px;
+  column-gap: 9px;
+  min-block-size: 48px;
   max-inline-size: 100%;
+  padding: 0 var(--space-3) 0 var(--space-5);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
 }
 
 .team-file__glyph {
-  inline-size: 20px;
-  block-size: 20px;
-  color: var(--text-muted);
+  display: grid;
+  place-items: center;
+  color: var(--text-secondary);
 }
 
-.team-file__glyph svg,
+.team-file__glyph svg:not(.message-file-icon),
 .team-file__dl svg {
   inline-size: 16px;
   block-size: 16px;
@@ -464,18 +469,18 @@ button.team-seen:disabled {
 
 .team-file__text {
   min-inline-size: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  column-gap: 8px;
+  display: grid;
+  justify-items: start;
+  line-height: 1.3;
 }
 
 .team-file__name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-inline-size: 360px;
+  max-inline-size: min(360px, 100%);
   color: var(--text-primary);
+  font-size: var(--font-size-footnote);
 }
 
 .team-file__meta {
@@ -567,3 +572,10 @@ button.team-seen:disabled {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* A team review fact takes its own line, so no separator dot starts a wrapped one. */
+.tool-approval-facts .tool-approval-fact[data-review-fact] { flex-basis: 100%; }
+.tool-approval-facts .tool-approval-fact[data-review-fact]::before { content: none; }
+
+/* A ticket edit conflict: the latest title and description, line breaks kept. */
+.team-tk-latest { white-space: pre-wrap; overflow-wrap: anywhere; }

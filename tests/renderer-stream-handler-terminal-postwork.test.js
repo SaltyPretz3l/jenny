@@ -581,6 +581,8 @@ test('a user-cancelled stream settles calmly: no Streaming Error toast, classifi
     message: 'Stream cancelled.', status: 'cancelled', terminal_subcode: 'user_stop',
     error_code: 'CMP-SIDECAR-0002', category: 'cancelled',
   });
+  await harness.emit({ type: 'started', sessionId: 'session-1', streamId: 'stream-mode' });
+  await harness.emit({ type: 'error', sessionId: 'session-1', streamId: 'stream-mode', message: 'model generation failed: run_mode_changed', error_code: 'CMP-LOOP-0003' });
   await flushMicrotasks();
 
   assert.equal(

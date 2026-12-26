@@ -28,14 +28,9 @@ MAX_RESULTS = 25
 MIN_ID_PREFIX_LENGTH = 3
 MAX_DERIVED_SEARCH_HINT_CHARS = 160
 TOOL_SEARCH_TOOL_NAME = "tool_search"
-# Owner decision 2026-10-20 (row 69 Q6): defer-eligible tools that ``tst-auto`` defers even
-# under the threshold, so their schemas cost nothing until ``tool_search`` loads them.
-# ``JENNY_ENABLE_JENNY_HELP_DEFER=0`` offers them in full again.
-ALWAYS_DEFERRED_TOOL_NAMES = frozenset({"jenny_help"})
-JENNY_HELP_DEFER_FLAG = "JENNY_ENABLE_JENNY_HELP_DEFER"
 # Owner decision 2026-11-10 (tool review, row 129): tools a month of real chats never or
 # almost never called, each with another route to the same result. ``tst-auto`` defers the
-# eligible ones the same way; the model still sees their names in the "not loaded" line.
+# eligible ones even under the threshold; the model still sees their names in the "not loaded" line.
 # ``JENNY_ENABLE_RARE_TOOL_DEFER=0`` offers them in full again.
 RARELY_USED_DEFERRED_TOOL_NAMES = frozenset(
     {
@@ -226,6 +221,33 @@ def parse_tool_search_query(query: str) -> ParsedQuery:
 # ── Fuzzy scoring ──────────────────────────────────────────────────
 
 
+_HISSING = ("s", "x", "z", "ch", "sh")
+
+
+def _word_forms(term: str) -> tuple[str, ...]:
+    """*term* with its likely singular and plural, so "reminder" finds "reminders".
+
+    Number only: looser stems would load tools that merely mention a related word.
+    """
+    if len(term) < MIN_ID_PREFIX_LENGTH or term in {"its", "was", "has"}:
+        return (term,)
+    if term.endswith("ies"):
+        return (term, term[:-3] + "y")
+    if term.endswith("s") and not term.endswith(("ss", "us", "is")):
+        # "branches" is also "branch", but "notes" is not "not".
+        stem = term.removesuffix("es")
+        hissing = len(stem) >= MIN_ID_PREFIX_LENGTH and stem.endswith(_HISSING)
+        return (term, term[:-1], *((stem,) if hissing and stem != term else ()))
+    if term.endswith("y"):
+        return (term, term[:-1] + "ies", term + "s")
+    return (term, term + ("es" if term.endswith(_HISSING) else "s"))
+
+
+def _term_pattern(term: str) -> re.Pattern[str]:
+    """Matches *term*, or its other number, as a whole word."""
+    return re.compile(rf"\b(?:{'|'.join(map(re.escape, _word_forms(term)))})\b", re.IGNORECASE)
+
+
 def score_tool(  # noqa: PLR0913 - optional precompiled patterns avoid per-candidate work.
     query_terms: Sequence[str],
     tool_name: str,
@@ -264,8 +286,9 @@ def score_tool(  # noqa: PLR0913 - optional precompiled patterns avoid per-candi
         if term_lower in aliases_lower:
             total += SCORE_ALIAS
             continue
+        forms = _word_forms(term_lower)
         for part in parts:
-            if term == part:
+            if part in forms:
                 total += exact_builtin
                 matched = True
                 break
@@ -277,10 +300,7 @@ def score_tool(  # noqa: PLR0913 - optional precompiled patterns avoid per-candi
             total += SCORE_FULL_NAME_FALLBACK
             matched = True
         if not matched and pattern is None and (search_hint or description):
-            try:
-                pattern = re.compile(r"\b" + re.escape(term) + r"\b", re.IGNORECASE)
-            except re.error:
-                pass
+            pattern = _term_pattern(term)
         if search_hint and not matched and pattern is not None and pattern.search(search_hint):
             total += SCORE_SEARCH_HINT
             matched = True
@@ -328,19 +348,14 @@ class ToolSearchIndex:
             filtered: list[_IndexEntry] = []
             for entry in candidates:
                 haystack = f"{entry.name} {entry.description} {entry.search_hint}".lower()
-                if all(req in haystack for req in parsed.required_terms):
+                if all(
+                    any(form in haystack for form in _word_forms(req))
+                    for req in parsed.required_terms
+                ):
                     filtered.append(entry)
             candidates = filtered
 
-        term_patterns: dict[str, re.Pattern[str]] = {}
-        for term in all_terms:
-            try:
-                term_patterns[term] = re.compile(
-                    r"\b" + re.escape(term) + r"\b",
-                    re.IGNORECASE,
-                )
-            except re.error:
-                continue
+        term_patterns = {term: _term_pattern(term) for term in all_terms}
 
         scored: list[ScoredTool] = []
         for entry in candidates:
@@ -359,9 +374,16 @@ class ToolSearchIndex:
         scored.sort(key=lambda t: t.score, reverse=True)
         # When some tool matched on its own name, a tool that only mentions the words in its
         # description is noise: "git commit" used to load every tool that mentions Git (row 129).
+        # A built-in tool's hint is written for searches, so a match in it always counts.
         description_only = len(all_terms) * SCORE_DESCRIPTION
         if scored and scored[0].score > len(all_terms) * SCORE_SEARCH_HINT:
-            scored = [tool for tool in scored if tool.score > description_only]
+            hinted = {
+                entry.name for entry in candidates if not entry.is_mcp
+                and any(pattern.search(entry.search_hint) for pattern in term_patterns.values())
+            }
+            scored = [
+                tool for tool in scored if tool.score > description_only or tool.name in hinted
+            ]
         return scored[:max_results]
 
     def select(self, names: list[str]) -> list[ScoredTool]:
@@ -419,33 +441,13 @@ def fixed_tool_list_enabled(config: Any) -> bool:
     return read_environment_value(API_FIXED_TOOL_LIST_FLAG, "1") != "0"
 
 
-def always_deferred_tools_enabled() -> bool:
-    """Whether ``tst-auto`` always defers ``ALWAYS_DEFERRED_TOOL_NAMES`` (default on)."""
-    from sidecar.ai.config import read_environment_value
-
-    return read_environment_value(JENNY_HELP_DEFER_FLAG, "1") != "0"
-
-
-RUNTIME_CHILD_TOOLS_FLAG = "JENNY_ENABLE_RUNTIME_CHILD_TOOLS"
-
-
-def runtime_child_tools_offered() -> bool:
-    """Whether the child-task tools are offered at all (off unless the flag is 1)."""
-    from sidecar.ai.config import read_environment_value
-
-    return read_environment_value(RUNTIME_CHILD_TOOLS_FLAG, "0") == "1"
-
-
 def always_deferred_tool_names() -> frozenset[str]:
     """The built-in tools ``tst-auto`` defers under the threshold, by kill switch."""
     from sidecar.ai.config import read_environment_value
 
-    names: frozenset[str] = frozenset()
-    if always_deferred_tools_enabled():
-        names |= ALWAYS_DEFERRED_TOOL_NAMES
-    if read_environment_value(RARE_TOOL_DEFER_FLAG, "1") != "0":
-        names |= RARELY_USED_DEFERRED_TOOL_NAMES
-    return names
+    if read_environment_value(RARE_TOOL_DEFER_FLAG, "1") == "0":
+        return frozenset()
+    return RARELY_USED_DEFERRED_TOOL_NAMES
 
 
 def compute_deferral_set(
@@ -460,7 +462,7 @@ def compute_deferral_set(
 
     Built-in tools are never deferred.  The ``tool_search`` tool itself
     is never deferred, nor are the starter tools of a preset MCP server.
-    ``TST_AUTO`` always defers the eligible ``ALWAYS_DEFERRED_TOOL_NAMES``.
+    ``TST_AUTO`` always defers the eligible ``RARELY_USED_DEFERRED_TOOL_NAMES``.
     """
     if mode == DeferralMode.STANDARD:
         return frozenset()

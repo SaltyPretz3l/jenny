@@ -70,7 +70,7 @@ PRIMARY_CHAT_OVERLAY = "\n".join((
     "is a home tool reminder; show a setting, chat, file or panel with app_view, save a chat "
     "with session_export, read or run one line in the IDE terminal with "
     "terminal_read/terminal_run (run only when asked; a card), or answer Jenny app questions "
-    "from jenny_help (load via tool_search if not loaded). Approval cards above are skipped in "
+    "from jenny_help. Approval cards above are skipped in "
     "Full auto (except exit_plan_mode and computer). Use only the tools offered to you this "
     "turn. End real work that leaves the user a choice with suggest_next_step.",
     _NAME_FILE,

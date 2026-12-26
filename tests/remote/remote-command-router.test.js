@@ -268,7 +268,9 @@ test('the handler receives the actor, the params and the request id; operations(
   assert.equal(result.request_id, 'req_ctx00001');
   assert.equal(handler.calls[0].actor, a);
   assert.deepEqual(handler.calls[0].params, {});
-  assert.deepEqual(handler.calls[0].ctx, { requestId: 'req_ctx00001' });
+  const { authority, ...context } = handler.calls[0].ctx;
+  assert.deepEqual(context, { requestId: 'req_ctx00001', origin: '', phoneKey: '', checkToken: '' });
+  assert.equal(authority.isFull(), false, 'without Full control wired in, no phone has it');
   assert.deepEqual(router.operations(), ['inbox.list']);
   assert.ok(Object.isFrozen(router));
 });

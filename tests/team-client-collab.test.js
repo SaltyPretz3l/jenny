@@ -562,10 +562,10 @@ test('chatBrief payloads: get and run a channel only; set every setting in the h
 test('chatBrief calls send their host operations and answer only the checked brief and project rows; a bad answer is refused', async (t) => {
   const s = await ready(t);
   const option = { project_id: 'project_alpha', name: 'Alpha', channel_id: 'chan_project_alpha', coverable: true, missing: 0, total: 2 };
-  s.manager.hook = async ({ operation }) => ({ 'team.chat.brief_get': { ok: true, brief: BRIEF, projects: [option], leak: 1 },
+  s.manager.hook = async ({ operation }) => ({ 'team.chat.brief_get': { ok: true, brief: BRIEF, next_at: AT, projects: [option], leak: 1 },
     'team.chat.brief_set': { ok: true, brief: BRIEF }, 'team.chat.brief_run': { ok: true } })[operation] ?? null;
-  assert.deepEqual(await s.call('chatBriefGet', { channel_id: 'chan_team' }), { ok: true, brief: BRIEF, projects: [option] });
-  assert.deepEqual(await s.call('chatBriefSet', { channel_id: 'chan_team', ...BRIEF_SETTINGS }), { ok: true, brief: BRIEF });
+  assert.deepEqual(await s.call('chatBriefGet', { channel_id: 'chan_team' }), { ok: true, brief: BRIEF, next_at: AT, projects: [option] });
+  assert.deepEqual(await s.call('chatBriefSet', { channel_id: 'chan_team', ...BRIEF_SETTINGS }), { ok: true, brief: BRIEF, next_at: null });
   assert.deepEqual(await s.call('chatBriefRun', { channel_id: 'chan_team' }), { ok: true });
   assert.deepEqual(s.sent('team.chat.brief_set').map((call) => call.params), [{ channel_id: 'chan_team', ...BRIEF_SETTINGS }]);
   for (const bad of [{ ok: true, brief: { ...BRIEF, channel_id: 'chan_other' }, projects: [] }, { ok: true, brief: { ...BRIEF, rev: 0 }, projects: [] },

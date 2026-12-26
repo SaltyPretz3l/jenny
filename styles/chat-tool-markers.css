@@ -286,6 +286,12 @@
   flex-wrap: wrap;
 }
 
+.reply-cut-off {
+  margin: var(--tl-cluster-gap) 0 0;
+  color: var(--text-secondary);
+  font-size: var(--tl-font-ui);
+}
+
 .resume-turn-affordance {
   display: flex;
   align-items: center;
@@ -350,9 +356,7 @@
   }
 }
 
-/* Row 192 D2 A: an answered approval says its answer on the step's own row,
-   before the status and duration ("✓ Allowed once"); its approval row renders
-   empty, so the step keeps its place when the card closes. */
+/* Row 192 D2 A: an answered approval says its answer on the step's own row; its approval row renders empty. */
 .tool-call-approval-note {
   flex: none;
   white-space: nowrap;
@@ -400,6 +404,11 @@
 .approval-dock .approval-gap-row .tool-approval-block {
   gap: var(--space-4);
   padding: 0;
+}
+
+/* The tray has no gutter for the chat's hanging dot, and it clips what hangs out. */
+.approval-dock .approval-gap-row .tool-approval-kicker {
+  margin-inline-start: 0;
 }
 
 /* Several waiting: the bar is a plain line on the tray, above the card. */

@@ -79,6 +79,7 @@
       renderComposerState,
       renderSessions,
       appendClientLog = () => {},
+      onDispatchHeld = () => {},
       isBackendStarting = () => false,
       setTimeoutImpl = setTimeout,
       clearTimeoutImpl = clearTimeout,
@@ -258,6 +259,7 @@
         appendClientLog('INFO', 'send.outbox_dispatch_held_after_stop', {
           sessionId: normalizedSessionId.slice(0, 30),
         });
+        onDispatchHeld(normalizedSessionId);
         return Promise.resolve(null);
       }
       const pending = pendingDispatches.get(normalizedSessionId);

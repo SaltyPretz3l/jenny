@@ -39,8 +39,8 @@ test('2a-6c: the Leave confirm offers an export first; Leave waits while it runs
   assert.equal(h.modal('[data-step-modal-action="confirm-leave"]').disabled, false);
   assert.equal(h.sent('leave').length, 0, 'exporting never leaves');
   await pushed(() => h.listeners.state({ teams: [snapshot({ team_id: OTHER, team_name: 'Lab', role: 'member', state: 'offline' })] }));
-  assert.match(h.modal().textContent, /Lab is offline, so its messages cannot be exported now\./);
-  assert.equal(h.modal('[data-team-action="leave-export"]').disabled, true);
+  assert.match(h.modal().textContent, /Lab is offline, so it cannot be told that you left\./);
+  assert.equal(h.modal('[data-team-action="leave-export"]'), null, 'no export is offered offline');
   assert.equal(h.logged.some((line) => line.includes('hello')), false, 'no message text in a log');
 });
 
@@ -85,18 +85,6 @@ test('fix item 1: closing the Leave confirmation or leaving the page cancels an 
 });
 
 // Fix list item 21.
-test('item 21: offline, Leave is enabled and sends; the export button is greyed out with the reason', async (t) => {
-  const h = harness({ teams: [lab({ state: 'offline' })], answers: { leave: { ok: true } } });
-  t.after(h.restore);
-  await flush();
-  h.click('[data-team-action="leave"]');
-  assert.match(h.modal().textContent, /Lab is offline, so its messages cannot be exported now\./);
-  assert.deepEqual([h.modal('[data-team-action="leave-export"]').disabled, h.modal('[data-step-modal-action="confirm-leave"]').disabled], [true, false]);
-  h.modal('[data-step-modal-action="confirm-leave"]').click();
-  await flush();
-  assert.deepEqual(h.sent('leave').map((c) => c.payload), [{ team_id: OTHER }]);
-});
-
 test('item 21: "Cancel the export" stops it, saves nothing and gives Leave back; Leave after a cancelled and after a failed export sends', async (t) => {
   const releases = [];
   const saves = [];
@@ -126,4 +114,51 @@ test('item 21: "Cancel the export" stops it, saves nothing and gives Leave back;
   await flush();
   assert.deepEqual([h.sent('leave').map((c) => c.payload), saves.length], [[{ team_id: OTHER }], 0]);
   exporter.dismiss();
+});
+
+// Owner picks 2026-12-25 (C1): a team whose host is gone can still be dropped from this PC.
+test('C1: Leave on an offline team says it cannot be told and removes it here; back online it is the ordinary Leave', async (t) => {
+  const h = harness({ teams: [lab({ state: 'reconnecting' })], answers: { removeTeam: { ok: true } } });
+  t.after(h.restore);
+  await flush();
+  h.click('[data-team-action="leave"]');
+  assert.equal(h.modal().querySelector('h2, [data-step-modal-title]')?.textContent.trim(), 'Leave Lab');
+  assert.match(h.modal().textContent, /Lab is offline, so it cannot be told that you left\. If its host is only switched off, wait and leave later\./);
+  assert.match(h.modal().textContent, /Removing it takes its channels, shared projects and your key for it off this PC\. You stay on its member list until its owner removes you, and you can only come back with a new invite\./);
+  assert.equal(h.modal('[data-step-modal-action="confirm-leave"]'), null);
+  await pushed(() => h.listeners.state({ teams: [lab()] }));
+  assert.ok(h.modal('[data-step-modal-action="confirm-leave"]'), 'the ordinary Leave again');
+  assert.equal(h.modal('[data-step-modal-action="confirm-remove-offline"]'), null);
+  await pushed(() => h.listeners.state({ teams: [lab({ state: 'offline' })] }));
+  const remove = h.modal('[data-step-modal-action="confirm-remove-offline"]');
+  assert.equal(remove.textContent.trim(), 'Remove from this PC');
+  remove.click();
+  await flush();
+  assert.deepEqual(h.sent('removeTeam').map((call) => call.payload), [{ team_id: OTHER }]);
+  assert.equal(h.sent('leave').length, 0);
+});
+
+test('C1: an owner is told that nobody can invite them back', async (t) => {
+  const h = harness({ teams: [lab({ state: 'offline', role: 'owner' })], answers: { removeTeam: { ok: true } } });
+  t.after(h.restore);
+  await flush();
+  h.click('[data-team-action="leave"]');
+  assert.match(h.modal().textContent, /You own Lab and it is offline\. Remove it only if its host is gone for good\..*nobody can invite you in again\./s);
+  assert.doesNotMatch(h.modal().textContent, /new invite/);
+});
+
+test('C1: a Cancel request the host never answers offers the same removal; a refusal from the host does not', async (t) => {
+  let error = { code: 'CMP-HOST-0001', reason: 'team_request_invalid' };
+  const h = harness({ teams: [lab({ state: 'pending' })], answers: { leave: () => ({ ok: false, error }), removeTeam: { ok: true } } });
+  t.after(h.restore);
+  await flush();
+  h.click('[data-team-action="cancel-request"]');
+  await flush();
+  assert.equal(h.modal(), null);
+  error = { code: 'CMP-TEAM-0002', reason: 'team_not_connected' };
+  h.click('[data-team-action="cancel-request"]');
+  await flush();
+  h.modal('[data-step-modal-action="confirm-remove-offline"]').click();
+  await flush();
+  assert.deepEqual(h.sent('removeTeam').map((call) => call.payload), [{ team_id: OTHER }]);
 });

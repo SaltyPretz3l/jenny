@@ -252,6 +252,7 @@ class BackgroundProgressTap:
                     store.child(job_ref, PROGRESS_FILE),
                     fit_progress_body(body, PROGRESS_FILE_MAX_BYTES),
                     max_bytes=PROGRESS_FILE_MAX_BYTES,
+                    durable=False,  # display mirror rewritten each second: no fsync per tick
                 )
             except Exception:  # noqa: BLE001 - persistence must never fail the job
                 logger.debug("background progress.json write failed", exc_info=True)

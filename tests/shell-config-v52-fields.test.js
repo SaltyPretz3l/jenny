@@ -132,6 +132,11 @@ test('ShellConfigService persists and exposes v52 chat UI settings idempotently'
     digestQuietEnd: '07:00',
     browserOnInNewChats: false,
     browserUseActionCues: true,
+    helpersWakeJenny: true,
+    helpersModelResume: true,
+    helpersWrite: true,
+    helpersMessage: true,
+    specialistMemoryReview: false,
     drawingInstructions: 'short',
   });
   // One commit per patch (Settings cohesion F-5): the specific reasons ride in meta.reasons.

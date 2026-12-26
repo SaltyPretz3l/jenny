@@ -7,6 +7,7 @@ workspace manifest, edit and propose tools) can use them without importing
 
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Iterable, Iterator
 from dataclasses import replace
@@ -226,16 +227,27 @@ def refuse_sensitive_read(
 
 
 class SensitiveWalkFilter:
-    """Drops sensitive files from a walk and counts them. Built once per search."""
+    """Drops sensitive files from a walk and counts them. Built once per search.
 
-    def __init__(self, root: Path | None, *, external: bool = False) -> None:
+    ``left_out`` (row 252) are items the owner left out of an outside folder: dropped too, but never
+    counted, so no result shows that or how many there are.
+    """
+
+    def __init__(
+        self, root: Path | None, *, external: bool = False, left_out: tuple[str, ...] = (),
+    ) -> None:
         self._root = root
+        self._left_out = left_out
+        # Folder -> the folded names left out directly in it; None: the folder itself is left out.
+        self._left_out_folders: dict[Path, frozenset[str] | None] = {}
         self._external = external
         self._enabled = external or guard_enabled()
         self._folders: dict[Path, bool] = {}
         self.omitted = 0
 
     def allows(self, candidate: Path) -> bool:
+        if self._left_out and self._is_left_out(candidate):
+            return False
         if not self._enabled:
             return True
         if is_sensitive_file_parts(
@@ -258,6 +270,27 @@ class SensitiveWalkFilter:
     def allows_dir(self, folder: Path) -> bool:
         """Whether ``folder`` may be listed/traversed under this filter (JB-102)."""
         return not self._enabled or not self._in_sensitive_folder(folder)
+
+    def _is_left_out(self, candidate: Path) -> bool:
+        # Only a read outside the project leaves anything out, so startup need not load it.
+        from sidecar.ai.tools.external_read_grant import (
+            folded_name,
+            is_left_out,
+            left_out_names,
+        )
+
+        folder = candidate.parent
+        if folder not in self._left_out_folders:
+            # By its real path: a link or a short name may lead to a left-out item.
+            real = os.path.realpath(folder)
+            self._left_out_folders[folder] = (
+                None if is_left_out(real, self._left_out) else left_out_names(real, self._left_out)
+            )
+        names = self._left_out_folders[folder]
+        return (
+            names is None or folded_name(candidate.name) in names
+            or (candidate.is_symlink() and is_left_out(os.path.realpath(candidate), self._left_out))
+        )
 
     def _in_sensitive_folder(self, folder: Path) -> bool:
         known = self._folders.get(folder)

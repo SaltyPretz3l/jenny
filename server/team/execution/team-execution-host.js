@@ -23,7 +23,7 @@
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
-const { createHash } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 
 const { hostFailure } = require('../../api-contract');
 const { EXECUTION_MODES, LIMITS } = require('../collab-contract');
@@ -435,6 +435,17 @@ function createTeamExecutionHost({
     try { await reconcile(); } catch (error) { log('WARN', 'team_execution.dispose_reconcile_failed', { reason: reasonOf(error) }); }
   }
 
+  // The receipt of one dependency build, durable before its container and closed only once that is confirmed gone: a
+  // build not confirmed gone stops admission, and the reconcile (now, or after a restart) removes it (JB-499).
+  function trackBuild() {
+    const binding = { request_id: `dep-${randomUUID()}` };
+    receipts.append('admitted', binding);
+    return (confirmed) => {
+      if (!confirmed) setState('recovery-required', 'sandbox_cleanup_unconfirmed');
+      else receipts.append('terminal', binding, { cleanup_confirmed: true });
+    };
+  }
+
   // The checks a dependency prepare passes before it starts, in order: the host switch, the prepare switch, a ready
   // host, a project with commands on (unreadable settings refuse).
   function prepareGate(projectId) {
@@ -445,7 +456,7 @@ function createTeamExecutionHost({
     const project = settingsFor(projectId);
     if (!project.ok || !RUN_MODES.includes(project.execution_mode)) return off();
     // The prepare rebuilds the /deps volume a running command of this project has mounted.
-    return slots.has(projectId) ? busy() : { ok: true };
+    return slots.has(projectId) ? busy() : { ok: true, track: trackBuild };
   }
 
   // The live launcher and worker image for the dependency prepare: null unless the host is ready.

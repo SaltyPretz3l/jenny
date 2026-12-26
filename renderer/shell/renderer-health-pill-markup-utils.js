@@ -83,7 +83,9 @@
     const actionBtn = resolveActionButtonPrimitive();
     const pillMarkup = actionBtn({
       plain: true,
-      className: 'workbench-health-pill' + (words ? ' workbench-health-pill--named' : ''),
+      // Only a model name may be cut short; a state word ("Model failed") is always whole.
+      className: 'workbench-health-pill' + (words ? ' workbench-health-pill--named' : '')
+        + (toneLabel.loading || ['loaded', 'team', 'cloud'].includes(toneLabel.kind) ? '' : ' workbench-health-pill--state'),
       domId: ID_PILL_BUTTON,
       dataset: { 'health-tone': tone },
       ariaHaspopup: 'dialog',

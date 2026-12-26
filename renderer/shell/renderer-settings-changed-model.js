@@ -22,7 +22,8 @@
   }
 
   function valueTextOf(d, value, input, words) {
-    if (d.kind === 'boolean') return value === true ? words.on : words.off;
+    // An older row can hold the switch a choice used to be.
+    if (d.kind === 'boolean' || typeof value === 'boolean') return value === true ? words.on : words.off;
     const described = call(input.describeValue, [Object.assign({}, d, { default: value, defaultSource: 'static', noMeta: false }), undefined]);
     if (described) return described;
     return value == null ? '' : String(value);
@@ -122,7 +123,7 @@
       return new Intl.DateTimeFormat(localeTag || undefined, {
         hour: '2-digit',
         minute: '2-digit',
-        hour12: !use24HourTime,
+        ...(use24HourTime ? { hourCycle: 'h23' } : {}), // off means the system's own format
       }).format(date);
     } catch (_error) {
       return String(date.getHours()).padStart(2, '0') + ':' + String(date.getMinutes()).padStart(2, '0');

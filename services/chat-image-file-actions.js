@@ -8,6 +8,7 @@
 
 const path = require('node:path');
 const { t } = require('./i18n-main');
+const { isFileSafeToDecode } = require('./image-pixel-guard');
 const { MIME_TO_IMAGE_EXTENSION } = require('./attachment-asset-store');
 const { resolveToolResultAttachmentPath } = require('./backend/tool-result-attachments');
 
@@ -81,6 +82,7 @@ function createChatImageFileActions({
   }
 
   const copyImage = (sessionId, ref) => withImage(sessionId, ref, async (image) => {
+    if (!(await isFileSafeToDecode(image.path, fs))) return { ok: false, reason: 'image_unreadable' };
     const native = nativeImage.createFromPath(image.path);
     if (native.isEmpty()) return { ok: false, reason: 'image_unreadable' };
     await clipboard.writeImage(native);
@@ -122,4 +124,4 @@ function createChatImageFileActions({
   return { copyImage, saveAs, reveal };
 }
 
-module.exports = { createChatImageFileActions };
+module.exports = { createChatImageFileActions, resolveAttachmentImage };

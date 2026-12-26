@@ -161,7 +161,7 @@
     const { resolveApprovalFocusFallback, watchApprovalRowRemoval } = approvalCards;
 
     const userQuestionsActions = userQuestionsActionsModule.createUserQuestionsActions?.({
-      state,
+      getSessionId,
       doc,
       windowRef,
       appendClientLog,
@@ -189,7 +189,7 @@
       dispose() {},
     };
 
-    const messageAudio = attachmentsUtils.createMessageAudioController(); // row 143 S4: sent audio tiles
+    const messageAudio = attachmentsUtils.createMessageAudioController(); // sent audio tiles and picture blocks
     // Minimal tool rows and Answers tool runs: renderer-chat-tool-row-toggles.js.
     const { toggleMinimalToolRow, toggleToolRun } = toolRowToggles.createMinimalToolRowToggles({
       chatTimeline, doc, appendClientLog, renderAll, getToolDetailsTransitionMs,
@@ -330,6 +330,13 @@
           }).catch((error) => {
             showComposerActionError(error, jt('chat.transcript.artifactActionFailedTitle', 'Artifact Action Failed'));
           });
+          return;
+        }
+
+        const runLine = event.target.closest('[data-run-timeline]'); // row 270: "Worked for" opens the reply's timeline in Runs
+        if (runLine) {
+          event.preventDefault();
+          void doc?.defaultView?.rendererBackgroundTasksPanel?.open?.({ sessionId: getSessionId(), taskId: `reply:${runLine.dataset.runTimeline}`, opener: runLine });
           return;
         }
 
@@ -504,6 +511,7 @@
       // Generated images (data-inv-artifact-image-key) are handled by the artifact card loader.
       registerListener(chatTimeline, 'error', (event) => {
         const img = event.target;
+        if (img?.matches?.('img.message-media-image')) img.parentElement.dataset.unavailable = 'true';
         if (!img?.matches?.('img.inv-artifact-figure-image:not([data-inv-artifact-image-key])')) return;
         img.closest('.inv-artifact-figure')?.setAttribute('data-inv-artifact-image-state', 'unavailable');
         img.closest('.inv-artifact-figure-frame')?.setAttribute('aria-disabled', 'true');

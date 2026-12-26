@@ -323,3 +323,70 @@ test('a queue a restart left behind moves on at team start with no read: only wa
   endTurn(s);
   await until(() => s.h.backend.startCalls.some((call) => call.prompt === 'left ask 10'), 'the busy conversation\'s head to start when its turn ends');
 });
+
+// A host start: the sharing PCs have not connected again yet, so the pool's probe says no until one does.
+function afterStart({ asks, writers = () => true }) {
+  const { createSharedTurnQueue } = require('../../server/team/shared-turn-queue');
+  const { createConversationGate } = require('../../server/team/conversation-gate');
+  const record = { team_queue: asks.map((name, n) => ({ queue_id: `q_0123456789ABCDEFGHJKMNPQR${n}`, member_id: `member_${name}`,
+    device_id: `device_${name}`, prompt: `ask of ${name}`, board_id: null, attachment_ids: [], created_at: '2026-12-07T10:00:00.000Z' })) };
+  const state = { at: 1000, gpu: false, started: [], probes: [] };
+  const timers = new Map(); // id -> [due, fn]
+  let next = 0;
+  const store = { peekSession: () => record, getSessionIds: () => ['sess_x'], peekSessionSummary: () => ({ project_id: 'project_p', preferred_model: 'm1' }),
+    _updateSessionRecord: (_id, patch) => { record.team_queue = patch.team_queue; return {}; } };
+  const backend = { sessionStore: store, turnRoute: { eligible: (want) => { state.probes.push(want); return state.gpu; } } };
+  const q = createSharedTurnQueue({ backend, authorize: (actor) => ({ ok: writers(actor.device_id) }), allows: () => true,
+    conversationGate: createConversationGate({ identity: () => null, backend }), receipts: {}, runReceipt: () => null,
+    queue: { run: (_id, fn) => fn() }, publish: () => {}, currentRevision: () => 'r', bumpRevision: () => 'r', sessionBusy: () => false,
+    canAdmit: () => true, submitTurn: async (turn) => { state.started.push(turn.prompt); return { ok: true }; }, now: () => state.at,
+    timers: { setTimeout: (fn, ms) => { next += 1; timers.set(next, [state.at + ms, fn]); return next; }, clearTimeout: (id) => timers.delete(id) } });
+  // Runs the clock forward, firing what falls due.
+  const pass = async (ms) => {
+    const end = state.at + ms;
+    for (;;) {
+      const due = [...timers].filter(([, [at]]) => at <= end).sort((a, b) => a[1][0] - b[1][0])[0];
+      if (!due) break;
+      timers.delete(due[0]);
+      state.at = due[1][0];
+      due[1][1]();
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    state.at = end;
+  };
+  return { q, state, record, timers, pass };
+}
+
+test('after a host start a waiting ask waits for a sharing PC, then runs in order', async () => {
+  const { q, state, record, pass } = afterStart({ asks: ['carl', 'alice'] });
+  assert.equal(q.resumeStored(), 1);
+  await pass(5000);
+  assert.deepEqual([state.started, record.team_queue.length], [[], 2], 'no PC yet: nothing starts or leaves the queue');
+  assert.deepEqual(state.probes[0], { sessionId: 'sess_x', memberId: 'member_carl', model: 'm1', allowedNodes: null });
+  state.gpu = true;
+  await pass(1000);
+  assert.deepEqual(state.started, ['ask of carl']);
+  q.settled('sess_x');
+  await pass(1000);
+  assert.deepEqual(state.started, ['ask of carl', 'ask of alice']);
+  q.dispose();
+});
+
+test('the wait for a sharing PC ends after ninety seconds, never holds an ask whose member lost the right, and dispose clears it', async () => {
+  const none = afterStart({ asks: ['carl'] });
+  none.q.resumeStored();
+  await none.pass(89000);
+  assert.deepEqual(none.state.started, []);
+  await none.pass(2000);
+  assert.deepEqual(none.state.started, ['ask of carl'], 'it starts as before and says no PC was there');
+  none.q.dispose();
+
+  const lost = afterStart({ asks: ['carl', 'alice'], writers: (device) => device !== 'device_carl' });
+  lost.q.resumeStored();
+  await lost.pass(100);
+  assert.deepEqual(lost.record.team_queue.map((entry) => entry.member_id), ['member_alice'], 'dropped at once; the next one waits');
+  assert.deepEqual(lost.state.started, []);
+  assert.equal(lost.timers.size, 1);
+  lost.q.dispose();
+  assert.equal(lost.timers.size, 0);
+});

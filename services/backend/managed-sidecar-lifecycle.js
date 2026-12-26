@@ -130,8 +130,9 @@ async function initializeManagedSidecar(
   const desktopSandboxEnabled = service.configService?.getState?.()?.commandSandbox?.enabled === true;
   service._desktopPolicyProcess = null;
   const telemetrySettings = getConfiguredTelemetrySettings(service);
+  const config = buildManagedSidecarConfig(service, { telemetrySettings });
   const payload = await service.sidecarClient.initialize({
-    config: buildManagedSidecarConfig(service, { telemetrySettings }),
+    config,
     secrets: buildManagedSidecarSecrets(service, { telemetrySettings }),
     clientVersion: service.appVersion,
     chatWorkspaceCapabilities: REQUESTED_CHAT_WORKSPACE_CAPABILITIES,
@@ -143,6 +144,7 @@ async function initializeManagedSidecar(
     timeoutMs,
     onProgress,
   });
+  service._managedWorkspaceRoot = config.tools_workspace_root; // a root changed during a reply reaches it later
   if (service.hostMode === 'server') {
     const expectedVersion = Number(
       service.options?.hostExecutionPolicyVersion ?? service.hostExecutionPolicyVersion ?? 1
@@ -348,6 +350,10 @@ async function refreshManagedConfig(service, reason = 'config_updated', {
   if (!service.sidecarClient || !service.sidecarManager.process) {
     return null;
   }
+  // A refresh already running may have read its config before the mode changed, and an equal one only joins it.
+  if (reason === 'force_local_changed' && service._managedInitializeFlight?.configRefresh === true) {
+    await service._managedInitializeFlight.promise.catch(() => null);
+  }
   if (String(reason).startsWith('workspace_root_') && service.activeStreams?.size > 0) {
     service._emitServiceLog('INFO', 'sidecar.config_refresh_deferred', {
       reason,
@@ -519,6 +525,7 @@ function flushDeferredConfigRefreshWhileLoading(service) {
 module.exports = {
   createSidecarClient,
   disposeSidecarClient,
+  ensureSidecarClientAttached,
   flushDeferredConfigRefreshWhileLoading,
   getConfiguredToolsWorkspaceRoot,
   buildManagedSidecarConfig,

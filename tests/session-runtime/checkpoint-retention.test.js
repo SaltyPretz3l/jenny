@@ -8,34 +8,29 @@ const { stageRestore, promotePendingRestore } = require('../../services/data-lif
 const { ElectronSessionStore } = require('../../services/backend/electron-session-store');
 const { createOfflineRuntimeArchivePort } = require('../../services/data-lifecycle/runtime-coordination-archive');
 const assert = require('node:assert/strict');
-const { createHash } = require('node:crypto');
 const { fixture } = require('../helpers/session-runtime-children-fixture');
-const { dependencyFixture } = require('../helpers/session-runtime-dependency-fixture');
+const { pauseTurn } = require('../helpers/session-runtime-paused-fixture');
 const { waitFor } = require('../helpers/session-runtime-chat-adapter-harness');
 const { RETENTION_MS } = require('../../services/session-runtime/terminal-retention-contract');
-const { readRuntimeChildResult } = require('../../services/session-runtime/child-capabilities');
-const { stableJson, validateWorkRecord } = require('../../services/session-runtime/contracts');
+const { validateWorkRecord } = require('../../services/session-runtime/contracts');
 const { CheckpointStore, readPortableCheckpointSnapshot } = require('../../services/session-runtime/checkpoint-store');
 const { RuntimeStore } = require('../../services/session-runtime/store');
 const { recoverCheckpointRetirements } = require('../../services/backend/runtime-checkpoint-retention');
 const { collectRuntimeLedgerPayload } = require('../../services/data-lifecycle/runtime-ledger-archive');
 const { validateRuntimeCoordinationCrosslinks } = require('../../services/data-lifecycle/runtime-coordination-archive');
 const { rootDefinition } = require('../../services/session-runtime/root-run-start');
-const hash = value => createHash('sha256').update(stableJson(value)).digest('hex');
 
 async function terminalFixture(t, { repeated = false } = {}) {
   const h = await fixture(t);
   h.runtime.conversationStore = { ...h.runtime.conversationStore };
   const child = await h.spawn();
-  const f = dependencyFixture(h, child);
-  const pause = async (boundary, index) => {
-    const reply = await boundary.boundary.handleOperation(boundary.params);
-    assert.equal(reply.status, 'checkpointed', JSON.stringify(reply));
-    h.starts[index].settle(boundary.boundary.settlePause({ status: 'paused', request_id: boundary.params.request_id,
-      checkpoint_ref: reply.checkpoint_ref }, boundary.releaseArgs));
-    return reply.checkpoint_ref;
+  const resume = async count => {
+    await waitFor(() => h.runtime.store.get(h.started.work_id).status === 'paused', () => JSON.stringify(h.logs));
+    const { revision } = h.runtime.store.get(h.started.work_id);
+    assert.equal(h.runtime.resume(h.started.work_id, revision).status, 'accepted');
+    await waitFor(() => h.starts.length === count, () => JSON.stringify(h.logs));
   };
-  const refs = [await pause(f, 0)];
+  const refs = [await pauseTurn(h, 0)];
   await waitFor(() => h.starts.length === 2, 'child starts');
   function answer(workId) {
     const work = h.runtime.store.get(workId);
@@ -45,21 +40,10 @@ async function terminalFixture(t, { repeated = false } = {}) {
   }
   answer(child.child_work_id);
   h.starts[1].complete();
-  await waitFor(() => h.starts.length === 3, () => JSON.stringify(h.logs));
+  await resume(3);
   if (repeated) {
-    const work = h.runtime.store.get(h.started.work_id);
-    const args = { child_work_id: child.child_work_id };
-    const result = readRuntimeChildResult({ runtime: h.runtime, work }, args);
-    const events = ['tool_executing', 'tool_result'].map((kind, index) => ({
-      event_id: `${work.attempt.stream_id}:canonical:${index + 1}`, turn_id: work.turn_id, kind,
-      tool_call_id: 'wait_1', payload: { canonical_seq: index + 1, tool_name: 'session_wait', tool_input: args,
-        canonical_event_type: index ? 'tool_execution_completed' : 'tool_execution_started',
-        ...(index ? { success: true, tool_output_summary: JSON.stringify(result) } : {}) } }));
-    const prior = { prior_checkpoint_ref: refs[0], prior_effect_count: 1,
-      completed_spawn_refs: f.params.completed_spawn_refs,
-      completed_wait_refs: [{ call_id: 'wait_1', child_work_id: child.child_work_id, result_sha256: hash(result) }] };
-    refs.push(await pause(dependencyFixture(h, child, { entryIndex: 2, prior, currentEvents: events, waitId: 'wait_2' }), 2));
-    await waitFor(() => h.starts.length === 4, () => JSON.stringify(h.logs));
+    refs.push(await pauseTurn(h, 2));
+    await resume(4);
   }
   answer(h.started.work_id);
   h.starts.at(-1).complete();

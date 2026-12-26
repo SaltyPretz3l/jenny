@@ -10,6 +10,7 @@ const Ajv = require('ajv');
 const SCHEMA = require('./schemas/cli-v1.json');
 const { RUNTIME_ERROR_CODES, SIDECAR_ERROR_CODES } = require('../backend/error-codes');
 const { isRecord } = require('../value-utils');
+const { displayPartial } = require('../tools/progress-notice');
 
 const EXIT_CODES = Object.freeze({
   OK: 0,
@@ -219,7 +220,7 @@ const BUILDERS = {
         text: clipped(line.text, CLI_LIMITS.output_line_text) }));
     const payload = withOptional({ call_id: callId }, { tool_name: toolNameOf(event.toolName) });
     payload.lines = lines;
-    payload.partial = clipped(event.partial, CLI_LIMITS.output_line_text);
+    payload.partial = clipped(displayPartial(event.partial), CLI_LIMITS.output_line_text);
     return { kind: 'tool_output', payload: withOptional(payload, {
       sequence: countOf(event.sequence), dropped_lines: countOf(event.droppedLines) || null }) };
   },

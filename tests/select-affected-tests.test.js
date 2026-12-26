@@ -280,3 +280,113 @@ test('CLI --dry-run exits 0 and prints the [affected] banner against the real re
     `expected stdout to mention "sources ->" or "falling back", got:\n${result.stdout}`
   );
 });
+
+// JB-266: a changed Rust crate runs its cargo gate in the inner loop.
+test('the rust lane picks changed crates and builds their fmt, clippy and test steps', () => {
+  const affected = require('../scripts/select-affected-tests');
+  assert.equal(affected.isRustSource('native/jenny-team-bridge/src/admission.rs'), true);
+  assert.equal(affected.isRustSource('native/Cargo.lock'), true);
+  assert.equal(affected.isRustSource('native/target/debug/build/x.rs'), false);
+  assert.equal(affected.isRustSource('services/foo.js'), false);
+  const exists = (file) => /native[\\/](jenny-team-bridge|jenny-file-access)[\\/]Cargo\.toml$/.test(file);
+  assert.deepEqual(affected.rustCratesFor([
+    'native/jenny-team-bridge/src/admission.rs', 'native/jenny-team-bridge/tests/a.rs', 'native/jenny-file-access/src/lib.rs',
+  ], '/repo', exists), ['jenny-file-access', 'jenny-team-bridge']);
+  assert.deepEqual(affected.rustCratesFor(['native/Cargo.lock'], '/repo', exists), ['*']);
+  // JB-320: the build flags in .cargo/config.toml change what is compiled.
+  assert.equal(affected.isRustSource('native/.cargo/config.toml'), true);
+  assert.equal(affected.isRustSource('native/jenny-file-access/.cargo/config.toml'), true);
+  assert.deepEqual(affected.rustCratesFor(['native/.cargo/config.toml'], '/repo', exists), ['*', 'jenny-file-access']);
+  assert.deepEqual(affected.rustCratesFor(['native/jenny-file-access/.cargo/config.toml'], '/repo', exists), ['jenny-file-access']);
+  assert.deepEqual(affected.buildRustLanePlan(['jenny-file-access', 'jenny-team-bridge']), [
+    { cwd: 'native', args: ['fmt', '-p', 'jenny-team-bridge', '--check'] },
+    { cwd: 'native', args: ['clippy', '-p', 'jenny-team-bridge', '--all-targets', '--locked', '--', '-D', 'warnings'] },
+    { cwd: 'native', args: ['test', '-p', 'jenny-team-bridge', '--locked'] },
+    { cwd: 'native/jenny-file-access', args: ['fmt', '--check'] },
+    { cwd: 'native/jenny-file-access', args: ['clippy', '--all-targets', '--locked', '--', '-D', 'warnings'] },
+    { cwd: 'native/jenny-file-access', args: ['test', '--locked'] },
+  ]);
+  assert.deepEqual(affected.buildRustLanePlan(['*'])[0], { cwd: 'native', args: ['fmt', '--all', '--check'] });
+  assert.deepEqual(affected.buildRustLanePlan([]), []);
+});
+
+test('the rust lane fails closed when cargo is missing or a step fails', () => {
+  const affected = require('../scripts/select-affected-tests');
+  const steps = affected.buildRustLanePlan(['jenny-team-bridge']);
+  const log = console.log;
+  console.log = () => {};
+  try {
+    assert.equal(affected.runRustLane(steps, () => ({ error: new Error('ENOENT'), status: null })), 1);
+    assert.equal(affected.runRustLane(steps, () => ({ status: 0 })), 0);
+    let calls = 0;
+    assert.equal(affected.runRustLane(steps, () => ({ status: (calls += 1) === 2 ? 101 : 0 })), 101);
+    assert.equal(calls, 3, 'every step still runs after a failure');
+  } finally {
+    console.log = log;
+  }
+});
+
+// JB-289: dependents, crate features, git fallback and deletions in the Rust lane.
+const FAKE_CARGO = {
+  'native/Cargo.toml': 'members = [\n  "a-ndjson",\n  "b-win",\n  "c-launch",\n  "d-tool",\n  "e-solo",\n]\nexclude = ["jenny-file-access"]\n',
+  'native/a-ndjson/Cargo.toml': '[features]\nasync = []\n[dependencies]\n',
+  'native/b-win/Cargo.toml': '[lib]\npath = "src/lib.rs"\n[target.\'cfg(windows)\'.dependencies]\n',
+  'native/c-launch/Cargo.toml': '[dependencies]\nb-win = { path = "../b-win" }\n',
+  'native/d-tool/Cargo.toml': '[dev-dependencies]\nc-launch = { path = "../c-launch" }\n# e-solo = { path = "../e-solo" }\n',
+  'native/e-solo/Cargo.toml': '[dependencies]\n',
+  'native/jenny-file-access/Cargo.toml': '[features]\ntest-seams = []\n',
+};
+const fakeRead = (files) => (file) => {
+  const key = String(file).split('\\').join('/').replace(/^.*?(native\/.*)$/, '$1');
+  if (!(key in files)) throw new Error(`ENOENT ${key}`);
+  return files[key];
+};
+
+test('the rust lane adds the crates that depend on a changed crate, transitively', () => {
+  const read = fakeRead(FAKE_CARGO);
+  assert.deepEqual(sel.resolveRustLane(['b-win'], '/repo', read).crates, ['b-win', 'c-launch', 'd-tool']);
+  assert.deepEqual(sel.resolveRustLane(['e-solo'], '/repo', read).crates, ['e-solo']);
+  assert.deepEqual(sel.resolveRustLane([], '/repo', read).crates, []);
+  assert.deepEqual(sel.resolveRustLane(['*'], '/repo', read).crates, ['*']);
+});
+
+test('the rust lane runs the whole workspace when the crate graph cannot be read', () => {
+  const lane = sel.resolveRustLane(['b-win'], '/repo', () => { throw new Error('boom'); });
+  assert.deepEqual(lane.crates, ['*', 'jenny-file-access']);
+  const noMembers = sel.resolveRustLane(['b-win'], '/repo', () => '[workspace]\n');
+  assert.deepEqual(noMembers.crates, ['*', 'jenny-file-access']);
+});
+
+test('the rust lane tests a crate that declares features under --all-features', () => {
+  const lane = sel.resolveRustLane(['a-ndjson'], '/repo', fakeRead(FAKE_CARGO));
+  assert.deepEqual(lane.featureCrates, ['a-ndjson', 'jenny-ndjson']);
+  const steps = sel.buildRustLanePlan(['jenny-ndjson']);
+  assert.deepEqual(steps.slice(3), [
+    { cwd: 'native', args: ['clippy', '-p', 'jenny-ndjson', '--all-features', '--all-targets', '--locked', '--', '-D', 'warnings'] },
+    { cwd: 'native', args: ['test', '-p', 'jenny-ndjson', '--all-features', '--locked'] },
+  ]);
+  const whole = sel.buildRustLanePlan(['*']).map((step) => step.args.join(' '));
+  assert.ok(whole.includes('test --workspace --all-features --locked'), 'the whole workspace runs once with every feature');
+  assert.ok(!whole.some((line) => line.includes('-p jenny-ndjson')));
+  const other = sel.buildRustLanePlan(['jenny-win-proc']).map((step) => step.args.join(' '));
+  assert.ok(!other.some((line) => line.includes('--all-features')));
+});
+
+test('a git fallback runs the whole Rust workspace instead of skipping the lane', () => {
+  const changed = sel.collectChangedOnce('/repo', () => ({ sources: [], reason: 'git unavailable (not a work tree)' }));
+  assert.deepEqual(changed.rustCrates, ['*', 'jenny-file-access']);
+  assert.match(changed.rustFallbackReason, /not a work tree/);
+  assert.ok(sel.buildRustLanePlan(changed.rustCrates).length > 0);
+});
+
+test('a deleted Rust file selects its crate and the collector is asked for deletions', () => {
+  let asked = null;
+  const exists = (file) => /native[\\/]jenny-win-proc[\\/]Cargo\.toml$/.test(file);
+  const changed = sel.collectChangedOnce('/repo', (root, options) => {
+    asked = options;
+    return { sources: ['native/jenny-win-proc/src/gone.rs', 'services/deleted.js'].filter(options.sourceFilter), reason: null };
+  }, exists);
+  assert.match(asked.diffFilter, /D/);
+  assert.deepEqual(changed.rustCrates, ['jenny-win-proc']);
+  assert.deepEqual(changed.affected.sources, ['services/deleted.js'], 'a deleted source still selects the tests that load it');
+});

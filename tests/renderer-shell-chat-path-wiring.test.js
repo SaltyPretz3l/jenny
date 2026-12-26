@@ -82,3 +82,13 @@ test('index.html loads the shared path rules before the chat path controller', (
   const controller = scripts.indexOf('renderer/chat/renderer-chat-path-open.js');
   assert.ok(shared >= 0 && controller > shared);
 });
+
+test('a path chip gets the menu in the helper inspector and in the artifact panel', () => {
+  let captured = null;
+  const windowRef = {
+    document: { getElementById: (id) => ({ id }) },
+    rendererChatPathOpen: { createChatPathOpenController(deps) { captured = deps; return { attach() {} }; } },
+  };
+  createShellRuntimeController({ state: {}, windowRef, callbacks: {} });
+  assert.deepEqual(captured.pathRoots.map((root) => root.id), ['subagentInspector', 'artifactReviewPanel']);
+});

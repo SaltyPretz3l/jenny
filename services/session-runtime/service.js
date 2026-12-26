@@ -9,6 +9,7 @@ const { validStart, captureRootStart, ensureRootStart, assertRootStart } = requi
 const { normalizeReason, normalizeTimeout, waitForCleanup } = require('./lifecycle');
 
 const { TERMINAL } = require('./terminal-retention-contract');
+const { isHelperRooted, isOwnerRootWorkId, ownerLaunchedWork } = require('./helper-root');
 const { submitApplicationTurn, submitCommandProposal, getApplicationWork,
   findApplicationSubmission } = require('./application-submissions');
 
@@ -41,6 +42,19 @@ function pausedWorkForStream(runtime, streamId) {
       && work.attempt?.stream_id === id) return work;
   }
   return null;
+}
+
+// An older Jenny saved this run, or an earlier pause it builds on, inside `session_wait`, a tool that is gone: only
+// Discard and a new Send help.
+function waitedInRetiredTool(checkpointStore, reference) {
+  try {
+    for (let next = reference, left = 20; next && left > 0; left--) {
+      const saved = checkpointStore.inspectReference(next);
+      if (saved.wait.kind === 'dependency') return true;
+      next = saved.prior_checkpoint_ref;
+    }
+  } catch (_error) { /* An unreadable checkpoint is refused by the resume itself. */ }
+  return false;
 }
 
 class SessionRuntimeService {
@@ -286,6 +300,9 @@ class SessionRuntimeService {
     if (source.input?.kind === 'command_proposal') {
       return Object.freeze({ status: 'rejected', reason: 'command_proposal_not_resumable' });
     }
+    if (waitedInRetiredTool(this.checkpointStore, source.checkpoint_ref)) {
+      return Object.freeze({ status: 'rejected', reason: 'runtime_resume_retired_wait' });
+    }
     if (this.scheduler.enabled !== true) {
       return this.scheduler.resume(id, expectedRevision);
     }
@@ -366,13 +383,14 @@ class SessionRuntimeService {
     return this.scheduler.pausePending(options);
   }
 
+  // `cascade` (row 257 section 8.3): a deletion cancels the chat's unfinished children and
+  // waits for them instead of refusing at once. Lineage that still cannot settle refuses it.
   async cancelSessionAndWait(sessionId, { reason = 'session_cancelled', timeoutMs,
-    deletionHandle = null } = {}) {
+    deletionHandle = null, cascade = false } = {}) {
     const id = String(sessionId || '').trim();
     if (!id) return Object.freeze({ ok: false, reason: 'session_id_invalid' });
-    if (deletionHandle && this._hasLineageReferences(id)) {
-      return Object.freeze({ ok: false, reason: 'runtime_lineage_retained' });
-    }
+    const retained = () => Object.freeze({ ok: false, reason: 'runtime_lineage_retained' });
+    if (deletionHandle && cascade !== true && this._hasLineageReferences(id)) return retained();
     const timeout = normalizeTimeout(timeoutMs);
     const normalizedReason = normalizeReason(reason, 'session_cancelled');
     this._invalidateSubmissions(id);
@@ -380,13 +398,17 @@ class SessionRuntimeService {
     const lineageRelevant = this.lineageStore && this._hasLineageReferences(id);
     const pending = new Set();
     let descendantsClean = true;
-    for (const summary of this._listSummaries(id)) {
-      if (TERMINAL.has(summary.status) && !lineageRelevant) continue;
-      const work = this.store.get(summary.work_id);
+    // Row 257 2G: a helper the owner launched from this chat has no parent work here; the deletion stops it too.
+    // Unreadable lineage stops nothing here, and the reference check below then retains the chat.
+    let owned = [];
+    if (cascade === true) try { owned = ownerLaunchedWork(this, id).map(work => work.work_id); } catch (_error) { owned = []; }
+    const targets = this._listSummaries(id).filter(summary => !TERMINAL.has(summary.status) || lineageRelevant)
+      .map(summary => summary.work_id);
+    for (const workId of [...targets, ...owned]) {
+      const work = this.store.get(workId);
       if (!work) continue;
-      const report = cancelRuntimeSubtree(this, work.work_id, {
-        expectedRevision: work.revision, reason: normalizedReason, abort: true, deletionHandle,
-      });
+      const report = cancelRuntimeSubtree(this, work.work_id, { expectedRevision: work.revision, reason: normalizedReason,
+        abort: true, deletionHandle: owned.includes(workId) ? null : deletionHandle });
       if (report.settlement) {
         const settled = report.settlement.then(result => {
           descendantsClean = descendantsClean && result.cleanup_confirmed === true;
@@ -394,9 +416,10 @@ class SessionRuntimeService {
         pending.add(settled);
       } else descendantsClean = descendantsClean && report.cleanup_confirmed === true;
     }
-    return waitForCleanup(() => pending.size === 0 && descendantsClean && this._sessionCleanupConfirmed(id), {
+    const cleanup = await waitForCleanup(() => pending.size === 0 && descendantsClean && this._sessionCleanupConfirmed(id), {
       timeoutMs: timeout, waiters: () => [...pending, ...this.scheduler.cleanupPromises({ sessionId: id })],
     });
+    return cleanup.ok === true && deletionHandle && cascade === true && this._hasLineageReferences(id) ? retained() : cleanup;
   }
 
   beginShutdown({ reason = 'service_stop', timeoutMs } = {}) {
@@ -464,11 +487,15 @@ class SessionRuntimeService {
 
   _lineageWorkSettled(workId) {
     const work = this.store.get(workId);
-    return Boolean(work && TERMINAL.has(work.status) && !work.checkpoint_ref
+    if (!work && isOwnerRootWorkId(workId)) return true; // an owner root (2G) has no work of its own
+    // A turn that asked for approval parked on a checkpoint, and a finished one never resumes from it. Only an approved
+    // run's tree, which has a budget to account for, waits until terminal retention has retired those checkpoints.
+    const inert = Boolean(work) && !work.input.root_run && (!work.input.child_run || isHelperRooted(work));
+    return Boolean(work && TERMINAL.has(work.status) && (inert || !work.checkpoint_ref)
       && !this.scheduler.active.has(workId) && !this.scheduler.cancellationFences.has(workId)
       && !this.children?.publications.has(workId)
       && ![...this.pendingSubmissions].some(item => item.current && item.sessionId === work.session_id)
-      && (!this.checkpointStore || this.checkpointStore.canDiscardWorkContext(workId))
+      && (inert || !this.checkpointStore || this.checkpointStore.canDiscardWorkContext(workId))
       && !(this.resourceBroker?.snapshot().lease_count > 0));
   }
 

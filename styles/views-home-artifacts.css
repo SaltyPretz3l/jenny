@@ -74,10 +74,6 @@
     gap: var(--space-4);
   }
 
-  .artifact-detail-actions-primary,
-  .artifact-detail-actions-secondary {
-    flex-direction: column;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {

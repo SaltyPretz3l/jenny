@@ -110,6 +110,19 @@ test('runtime model resolution retains local pins, catalog hints, and force-loca
   adapter.discard(prepared);
 });
 
+test('an Ollama model picked while a llama-server of Jenny\'s runs goes to Ollama though it has no hint; an endpoint of the user\'s keeps it', async t => {
+  const { adapter, service, sessionId } = createAdapterHarness(t);
+  Object.assign(service, { currentEngineType: 'openai-compatible', currentModel: 'glimmer-q4', _modelEngineHints: new Map() });
+  const route = async (id) => {
+    const prepared = await adapter.prepareSubmission({ sessionId, prompt: 'hello', preferredModel: 'gemma4:latest' }, {}, { workId: `work-${id}`, turnId: `turn-${id}` });
+    adapter.discard(prepared);
+    return prepared.route.engine_type;
+  };
+  assert.equal(await route('own'), 'openai-compatible');
+  service.options = { ...service.options, getLlamaServerManager: () => ({ getStatus: () => ({ state: 'ready', alias: 'glimmer-q4' }) }) };
+  assert.equal(await route('managed'), 'ollama');
+});
+
 test('adapter captures authority before claim and gives the wire attempt a fresh request binding', async t => {
   const { adapter, service, sessionId } = createAdapterHarness(t);
   const prepared = await adapter.prepareImmediate(request(sessionId, {

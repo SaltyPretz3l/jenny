@@ -82,6 +82,13 @@ function parseSupportsCacheRam(helpText) {
   return /^[ \t]*(?:-cram,[ \t]+)?--cache-ram\b/m.test(helpText);
 }
 
+// True when the build can be told to read special-token text in chat messages as plain text
+// (`--no-chat-input-special`, llama.cpp v1.2.0; such builds parse it by default).
+function parseSupportsChatInputSpecial(helpText) {
+  if (typeof helpText !== 'string' || !helpText) return false;
+  return /^[ \t]*--chat-input-special,[ \t]*--no-chat-input-special\b/m.test(helpText);
+}
+
 function failedResult(token) {
   return {
     ok: false,
@@ -90,6 +97,7 @@ function failedResult(token) {
     supportsDirectLoad: false,
     supportsKvUnified: false,
     supportsCacheRam: false,
+    supportsChatInputSpecial: false,
     build: 0,
     commit: '',
     reason: `probe_failed:${token}`,
@@ -173,6 +181,7 @@ function probedResult(helpText, versionText) {
     supportsDirectLoad: parseSupportsDirectLoad(helpText),
     supportsKvUnified: parseSupportsKvUnified(helpText),
     supportsCacheRam: parseSupportsCacheRam(helpText),
+    supportsChatInputSpecial: parseSupportsChatInputSpecial(helpText),
     build,
     commit,
     reason: 'probed',
@@ -255,6 +264,7 @@ module.exports = {
   parseSupportsDirectLoad,
   parseSupportsKvUnified,
   parseSupportsCacheRam,
+  parseSupportsChatInputSpecial,
   peekCapabilities,
   probeCapabilities,
   probeCapabilitiesAsync,

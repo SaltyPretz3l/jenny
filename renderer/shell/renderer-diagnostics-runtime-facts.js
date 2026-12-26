@@ -86,11 +86,10 @@
     return first(backend.model_lifecycle?.requested_model, backend.model_acquisition?.requested_model, activeRuntime(state).model);
   }
 
-  function engineName(engine, state, managed) {
+  function engineName(engine, state, managed, model) {
     var key = String(engine || '').trim().toLowerCase();
-    if (key === 'chatgpt') return 'ChatGPT';
-    if (key === 'codex-cli') return jt('settings.subagents.codexCli', 'Codex CLI');
-    return loadFailureUtils.engineLabel(key, { runtime: state.diagnosticsStatus?.runtime }, managed);
+    var cloud = loadFailureUtils.cloudEngineName(key, model || activeRuntime(state).model);
+    return cloud || loadFailureUtils.engineLabel(key, { runtime: state.diagnosticsStatus?.runtime }, managed);
   }
 
   function clampText(value) {
@@ -145,13 +144,13 @@
   function engineFact(state, failure, phase) {
     var label = jt('diagnostics.inventory.engine', 'Engine');
     if (failure) {
-      return { label: label, value: engineName(failure.engine, state, failure.managed) + ' · ' + failure.model,
+      return { label: label, value: engineName(failure.engine, state, failure.managed, failure.model) + ' · ' + loadFailureUtils.plainModelId(failure.model),
         small: PHASE_WORDS.model_unavailable(), tone: 'error', title: failure.engine + ' · ' + failure.model };
     }
     var runtime = activeRuntime(state);
     if (!runtime.engine) return unavailable(label);
     var word = PHASE_WORDS[phase] ? PHASE_WORDS[phase]() : '';
-    return { label: label, value: engineName(runtime.engine, state) + (runtime.model ? ' · ' + runtime.model : ''),
+    return { label: label, value: engineName(runtime.engine, state) + (runtime.model ? ' · ' + loadFailureUtils.plainModelId(runtime.model) : ''),
       small: word, tone: phase === 'ready' ? 'ok' : '', title: runtime.engine + (runtime.model ? ' · ' + runtime.model : '') };
   }
 

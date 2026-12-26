@@ -48,6 +48,7 @@ function createChatWorkspaceService({ backendService, emit = () => {}, log = () 
     // The registry is the worktree service's own persisted list of Jenny-created worktrees.
     getWorktreeEntries: () => backendService.worktreeService?._registryService?.listAll?.() || [],
     getWorktreeService: () => backendService.worktreeService || null,
+    getHelperWorktrees: () => backendService.helperWorktrees || null,
     isSessionBusy: (sessionId) => isSessionBusy(backendService, sessionId),
     captureProject: (projectId) => backendService.projectAuthority?.captureProject?.(projectId) || null,
     getExecutionEnvironment: () => resolveExecutionEnvironment(backendService),

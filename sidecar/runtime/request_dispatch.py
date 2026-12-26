@@ -7,6 +7,7 @@ from time import perf_counter
 from typing import Any, Callable
 
 from sidecar.ai.container import BrainContainer
+from sidecar.ai.container_slots import SECOND_SLOT, StackSlotError, bound_slot, release_second
 from sidecar.ai.engines.catalog import models_for_engine
 from sidecar.ai.engines.ollama_model_info import resolve_ollama_model_blob  # noqa: F401
 from sidecar.ai.error_codes import CMP_SRV_INITIALIZE_FAILED
@@ -33,6 +34,7 @@ from sidecar.protocol import (
     MODELS_OLLAMA_BLOB_METHOD,
     MODELS_RESIDENT_METHOD,
     MODELS_UNLOAD_METHOD,
+    PROMPT_ENHANCE_METHOD,
     RUNTIME_PROGRESS_METHOD,
     SESSION_GENERATE_TITLE_METHOD,
     SHUTDOWN_METHOD,
@@ -77,6 +79,7 @@ from sidecar.runtime.rpc import (
     validate_accept_version,
     validate_method_version,
 )
+from sidecar.runtime.stack_slot_requests import slot_error_response
 from sidecar.runtime.telemetry import configure_telemetry, telemetry_status
 from sidecar.runtime.turn_retry import (
     InnerRetryableTurnError,  # noqa: F401
@@ -252,7 +255,9 @@ def _build_initialize_payload(
     request_id = str(params.get("request_id") or "").strip() if isinstance(params, dict) else ""
     from sidecar.ai.execution_policy import latch_runtime_policies
 
-    latch_runtime_policies(brain_container, params)
+    second = bound_slot() == SECOND_SLOT
+    if not second:
+        latch_runtime_policies(brain_container, params)
 
     def emit_runtime_progress(progress: dict[str, Any]) -> None:
         if request_id:
@@ -263,12 +268,20 @@ def _build_initialize_payload(
                 )
             )
 
+    progress_callback = emit_runtime_progress if request_id else None
+    if second:
+        from sidecar.runtime.capabilities_engine import initialize_second_result
+
+        return result_response(message_id, initialize_second_result(
+            params, brain_container=brain_container,
+            progress_callback=progress_callback, notification_writer=write_message,
+        ))
     return initialize_response(
         message_id,
         params,
         api_version=API_VERSION,
         brain_container=brain_container,
-        progress_callback=emit_runtime_progress if request_id else None,
+        progress_callback=progress_callback,
         notification_writer=write_message,
     )
 
@@ -310,7 +323,9 @@ def _handle_initialize(
 
     # No secret merge here: initialize_response lifts brokered secrets
     # off params["secrets"] itself and never writes them into the config.
-    apply_logging_preferences(params.get("config") if isinstance(params, dict) else {})
+    second = bound_slot() == SECOND_SLOT
+    if not second:
+        apply_logging_preferences(params.get("config") if isinstance(params, dict) else {})
     emit_startup_audit_mark(logger, "rpc-initialize-start")
     log_event(
         logger,
@@ -334,6 +349,8 @@ def _handle_initialize(
         initialize_payload = _build_initialize_payload(
             message_id, params, brain_container, write_message
         )
+    except StackSlotError as error:
+        return _reply(initialized, slot_error_response(message_id, error))
     except Exception as error:
         logger.exception("initialize failed")
         return _reply(
@@ -346,9 +363,10 @@ def _handle_initialize(
             ),
         )
 
-    telemetry_payload = _apply_telemetry_config(params)
-    if isinstance(initialize_payload.get("result"), dict):
-        initialize_payload["result"]["telemetry"] = telemetry_payload
+    if not second:
+        telemetry_payload = _apply_telemetry_config(params)
+        if isinstance(initialize_payload.get("result"), dict):
+            initialize_payload["result"]["telemetry"] = telemetry_payload
     log_event(
         logger,
         logging.INFO,
@@ -472,7 +490,10 @@ def _handle_models_unload(
     if refusal is not None:
         return refusal
     try:
-        unloaded_model = _unload_stack_engine_under_lease(brain_container)
+        unloaded_model = (
+            release_second(brain_container) if bound_slot() == SECOND_SLOT
+            else _unload_stack_engine_under_lease(brain_container)
+        )
     except Exception as error:
         logger.exception("models.unload failed")
         return _reply(
@@ -660,6 +681,10 @@ def _dispatch_inference_families(
         from sidecar.runtime.request_dispatch_session_title import process_session_title_method
 
         handler = process_session_title_method
+    elif method == PROMPT_ENHANCE_METHOD:
+        from sidecar.runtime.request_dispatch_prompt_enhance import process_prompt_enhance_method
+
+        handler = process_prompt_enhance_method
     elif method == CHAT_COMPACT_METHOD:
         from sidecar.runtime.request_dispatch_compact import process_compact_method
 

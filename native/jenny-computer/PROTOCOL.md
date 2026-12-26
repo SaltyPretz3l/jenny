@@ -189,15 +189,21 @@ already ended; an empty array when none is left or the list cannot be read.
 ### `capture`
 
 Arguments: `hwnd`, `max_long_edge` (64 to 4096, default 1568), `max_bytes` (65536 to 2097152, default
-2097152), `area` (`"bounds"` default, or `"client"`).
+2097152), `area` (`"bounds"` default, or `"client"`), `program` (optional: a program's path; computer use sends the
+granted one, and the picture is refused with `no_such_window` when the window belongs to another program by then,
+or with `refused` and reason `elevated` when that window's process runs as administrator or cannot be opened to ask),
+`mark` (optional: `{"x": int, "y": int, "width"?: int, "height"?: int}` in final picture pixels, with the size of the
+picture the point was chosen on; draws a crosshair on the encoded PNG copy while
+keeping `signature` computed from the unmarked pixels).
 
 One frame of that window with Windows' own capture (`Windows.Graphics.Capture`), no capture border, of the
 drawn bounds or cropped to the client area, scaled so its long edge is at most `max_long_edge`, encoded as PNG,
 and scaled down further until the PNG fits `max_bytes`.
 
-Result: `{"png_base64": string, "width": int, "height": int, "scale": number, "signature": string}`. `scale`
+Result: `{"png_base64": string, "width": int, "height": int, "scale": number, "signature": string, "marked": bool}`. `scale`
 is picture pixels per screen pixel. `signature` is 16 lowercase hex digits, the 64-bit FNV-1a hash of the
-scaled RGBA pixels, so two looks at a still screen give the same signature.
+scaled RGBA pixels, so two looks at a still screen give the same signature. `marked` is true only when `mark`
+was in bounds, any given size is this picture's size, and the marked PNG fit within `max_bytes`.
 
 ### Input, the owner's watch and program names (row 196)
 
@@ -220,7 +226,9 @@ Every `input.*` operation but `input.release_all` carries an `expect` object:
 - `program`: the full path of the program file the grant names, as `program.identify` answered it.
 - `deny_pids`: processes never touched, whatever the grant says. The service puts every process of every
   Jenny instance here. At most 256.
-- `deny_programs`: program files never touched (Jenny's own, and the never-granted list). At most 256.
+- `deny_programs`: program files never touched, whatever the grant says: Jenny's own. At most 256. (Which other
+  programs may be granted at all is the service's own rule, `services/computer-use/program-rules.js`; the helper
+  refuses every program but `program`.)
 
 Paths are compared without regard to case, after any `\\?\` prefix is removed. Before it injects, the helper
 refuses the input when, checked in this order, one of these holds. The error reply carries the reason:
@@ -278,7 +286,7 @@ it one off. Keys are sent by hardware scan code, which game engines read; text b
 | `input.type` | `expect`, `text` (1 to 2000 characters) | Each character is sent as itself, never through the clipboard; a line feed is the Enter key and a tab the Tab key; any other control character is a `bad_request`. The checks above run again before every character, so a window that takes the front part-way stops the rest; the characters already sent stay sent. An interrupted send includes error.typed, the count of complete Unicode scalar values sent. Inspect the field before retrying. `{"typed": int}` |
 | `input.key` | `expect`, `chord`, `hold_ms` (0 to 2000, default 0) | Presses the chord's modifiers, then its key; holds for `hold_ms`; releases in reverse order. If another window comes to the front during the hold, every key is let go and the reply is `refused` with reason `focus_moved`. `{}` |
 | `input.release_all` | none | Lets go of every key and button this helper holds. `{"released": int}` |
-| `watch.start` | `stop_chord` (default `"ctrl+alt+shift+f12"`), `move_px` (8 to 100, default 18), `move_ms` (50 to 1000, default 200) | Starts the owner's watch, or restarts it with new settings. `{"stop_chord_registered": bool}`: false when another program holds that chord, and the service says so |
+| `watch.start` | `stop_chord` (default `"ctrl+alt+shift+f12"`), `move_px` (8 to 200, default 48), `move_ms` (50 to 1000, default 200) | Starts the owner's watch, or restarts it with new settings. `{"stop_chord_registered": bool}`: false when another program holds that chord, and the service says so |
 | `watch.stop` | none | Stops the watch and unregisters the Stop chord. `{}` |
 | `watch.resume` | none | Clears the owner's-input latch, so input is allowed again. `{}` |
 | `watch.state` | none | `{"running": bool, "paused": bool, "last_real_input_ms": int \| null, "stop_chord_registered": bool}`. `last_real_input_ms` is how long ago the owner last pressed a key, pressed a button or moved the mouse (any movement, not only past the threshold); the unattended pause and the away digest read it while a computer turn is live, because Windows' own idle time counts injected input |
@@ -304,7 +312,7 @@ every input operation answers `refused` with `owner_active`, and an action in pr
 
 | Event | Fields | When |
 |---|---|---|
-| `watch.owner_input` | `kind`: `"key"`, `"button"` (a wheel turn included) or `"move"` | The latch went from clear to set by the owner's input (once per setting) |
+| `watch.owner_input` | `kind`: `"key"`, `"button"` (a wheel turn included) or `"move"`; optional `x`, `y` screen pixels for pointer events | The latch went from clear to set by the owner's input (once per setting) |
 | `watch.stop_chord` | none | The Stop chord was pressed (every time; it also sets the latch) |
 
 ## Events

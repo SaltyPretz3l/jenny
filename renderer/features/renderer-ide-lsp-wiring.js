@@ -39,6 +39,7 @@
    * @param {() => object} deps.getConfirmDialog
    * @param {object} [deps.statusBar]      attachLsp({ getStatus, onOpen })
    * @param {Function} [deps.showToastMessage] the shell toast (message, { tone, durationMs, actions })
+   * @param {Function} [deps.dismissToast]     takes such a toast away by the id it was given
    */
   function createIdeLspWiring(deps) {
     const d = deps || {};
@@ -105,6 +106,7 @@
       writeFile,
       getConfirmDialog: d.getConfirmDialog,
       showToast,
+      dismissToast: d.dismissToast,
       jt: d.jt,
     }) || null;
 
@@ -146,6 +148,7 @@
 
     function handleRootCommitted() {
       if (disposed) return;
+      edits?.resetForRoot?.();
       snapshots.clear();
       providers?.clearPreviews?.();
       bridge?.refresh?.();

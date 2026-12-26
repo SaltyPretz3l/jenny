@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from sidecar.ai.config_models import is_cloud_engine_type
+from sidecar.ai.context.turn_context import TURN_CONTEXT_HEADER
 from sidecar.ai.routing.iteration_limits import COMPUTER_USE_TOOL_ID
 
 EFFORT_ORDER: tuple[str, ...] = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
@@ -43,6 +44,77 @@ def normalize_effort_name(value: object) -> str | None:
 _SAME_CLICK_RADIUS_PX = 24.0
 _NO_CHANGE_REASSESS_STREAK = 2
 _MAX_VERIFIED_STEPS = 12
+_PREFIX_SENSITIVE_LOCAL_ENGINES = frozenset(
+    {"openai-compatible", "llama-server", "ollama", "vllm", "ninfer"}
+)
+
+
+def is_prefix_sensitive_local_engine(config: Any) -> bool:
+    """True for local engines (e.g. llama-server) where mid-turn effort flips wipe KV cache."""
+    engine_type = str(getattr(config, "engine_type", "") or "").strip().lower()
+    return engine_type in _PREFIX_SENSITIVE_LOCAL_ENGINES
+
+
+def _row_tool_names(row: dict[str, Any]) -> tuple[str, ...]:
+    role = str(row.get("role") or "").strip().lower()
+    if role == "tool":
+        name = str(row.get("name") or "").strip().lower()
+        return (name,) if name else ()
+    if role == "assistant" and isinstance(row.get("tool_calls"), (list, tuple)):
+        names: list[str] = []
+        for call in row["tool_calls"]:
+            if isinstance(call, dict):
+                fn = call.get("function")
+                raw = fn.get("name") if isinstance(fn, dict) else call.get("name")
+                name = str(raw or "").strip().lower()
+                if name:
+                    names.append(name)
+        return tuple(names)
+    return ()
+
+
+# A whole message that only asks Jenny to go on, or one that ends by asking it.
+_CONTINUE_RE = re.compile(
+    r"(?:(?:ok(?:ay)?|yes|please|now)[,.!]?\s+)*(?:continue|go|go on|go ahead|keep going|carry on|"
+    r"resume|proceed)(?:\s+(?:please|from where you (?:stopped|left off)))?[.!]*"
+    r"|.*\bplease continue[.!]*",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _latest_tools_used_computer(rows: list[dict[str, Any]]) -> bool:
+    for row in reversed(rows):
+        if names := _row_tool_names(row):
+            return COMPUTER_USE_TOOL_ID in names
+    return False
+
+
+def computer_continuation(messages: list[dict[str, object]] | tuple[Any, ...]) -> str:
+    """How this turn carries on computer work (JB-551).
+
+    ``"running"``: this turn already called ``computer`` (resumed after an approval).
+    ``"continued"``: the turn right before did, and either stopped mid-work or the new
+    message asks to go on. ``""``: anything else, so an unrelated follow-up is left alone.
+    """
+    rows = [
+        row
+        for row in messages or ()
+        if isinstance(row, dict)
+        and str(row.get("role") or "").strip().lower() not in {"system", "context"}
+        and not str(row.get("content") or "").startswith(TURN_CONTEXT_HEADER)
+    ]
+    users = [i for i, row in enumerate(rows) if str(row.get("role")).strip().lower() == "user"]
+    if not users:
+        return "running" if _latest_tools_used_computer(rows) else ""
+    if current := rows[users[-1] + 1 :]:
+        return "running" if _latest_tools_used_computer(current) else ""
+    previous = rows[users[-2] + 1 if len(users) > 1 else 0 : users[-1]]
+    if not _latest_tools_used_computer(previous):
+        return ""
+    last = previous[-1]
+    stopped_midway = str(last.get("role")).strip().lower() == "tool" or bool(last.get("tool_calls"))
+    text = str(rows[users[-1]].get("content") or "").strip()
+    return "continued" if stopped_midway or _CONTINUE_RE.fullmatch(text) else ""
 
 
 def _extend_efforts(target: list[object], raw: object) -> None:
@@ -193,7 +265,8 @@ def _parse_screen_changed(output: str) -> bool | None:
 class ComputerUsePacingState:
     """Mutable per-turn Computer Use pacing state owned by ``_ToolLoopRun``."""
 
-    has_computer_result: bool = False
+    has_computer_result: bool = False  # a `computer` call ran in this turn
+    seeded_continuation: bool = False  # this turn carries on the turn before (effort only)
     last_tool_was_computer: bool = False
     after_takeover: bool = False
     reassessment_pending: bool = False
@@ -229,7 +302,8 @@ class ComputerUsePacingState:
             self.pending_retry_effort = None
             return retry_effort, "repetition_retry"
 
-        if not self.has_computer_result or not self.last_tool_was_computer:
+        computer_turn = self.has_computer_result or self.seeded_continuation
+        if not computer_turn or not self.last_tool_was_computer:
             return owner_effort, "owner_selected"
 
         engine_type = str(getattr(config, "engine_type", "") or "").strip().lower()
@@ -252,11 +326,15 @@ class ComputerUsePacingState:
             return owner_effort, reason
 
         ceiling = _EFFORT_RANK[owner] if owner is not None else _EFFORT_RANK["max"]
-        reassess_level = self._select_reassessment_level(supported, ceiling)
-        if reassess_level is not None:
-            self.reassessment_pending = False
-            self.reassessment_used_in_episode = True
-            return reassess_level, "computer_reassessment"
+        # Local prefix-sensitive servers (llama-server / vLLM / Ollama) bake reasoning effort into
+        # the prompt template prefix; flipping low -> medium mid-turn wipes the entire KV cache.
+        # Hold steady Low for the turn instead (the append-only pacing nudge still guides retries).
+        if not is_prefix_sensitive_local_engine(config):
+            reassess_level = self._select_reassessment_level(supported, ceiling)
+            if reassess_level is not None:
+                self.reassessment_pending = False
+                self.reassessment_used_in_episode = True
+                return reassess_level, "computer_reassessment"
 
         return (
             ("low", "computer_routine")
@@ -337,9 +415,15 @@ class ComputerUsePacingState:
             obs_parts.append(f"screen changed: {'yes' if screen_changed else 'no'}")
         self.latest_observation = "; ".join(obs_parts)
 
-        if status in {"paused_by_user", "resumed", "refused", "declined"}:
+        if status in {"paused_by_user", "stopped_by_user", "resumed"}:
             if status in {"paused_by_user", "resumed"}:
                 self.after_takeover = True
+            # Never request an effort bump on pause, stop, or resume: keep pacing steady so
+            # local servers never pay a full KV-cache re-prefill right after owner handoff.
+            self.no_change_streak = 0
+            self.last_no_change_attempt = None
+            return False
+        if status in {"refused", "declined"}:
             self.reassessment_pending = not self.reassessment_used_in_episode
             self.no_change_streak = 0
             self.last_no_change_attempt = None

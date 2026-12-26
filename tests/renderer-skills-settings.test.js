@@ -412,3 +412,12 @@ test('folder Manage disclosure and Open folder use section-level delegation', ()
   assert.equal(disclosure.hidden, true);
   assert.equal(manage.getAttribute('aria-expanded'), 'false');
 });
+
+test('a repaint keeps keyboard focus on the switch or button that had it', () => {
+  const { doc, manager } = renderHarness();
+  for (const selector of ['[data-inv-toggle="skillToggle:user/notes"]', '[data-skills-action="toggle-folders"]']) {
+    doc.querySelector(selector).focus();
+    manager.renderSkillsManager();
+    assert.equal(doc.activeElement, doc.querySelector(selector));
+  }
+});

@@ -8,8 +8,8 @@ const { DEFAULT_SESSION_RUNTIME } = require('../../services/shell-config-session
 
 const NOW = Date.parse('2026-09-27T15:00:00.000Z');
 const clone = value => JSON.parse(JSON.stringify(value));
-const limits = { local: { runnable_turns: 1, inference_requests: 1, descendants: 8, descendant_depth: 2 },
-  cloud: { runnable_turns: 2, inference_requests: 4, descendants: 16, descendant_depth: 3 },
+const limits = { local: { runnable_turns: 1, inference_requests: 1, descendants: 8 },
+  cloud: { runnable_turns: 2, inference_requests: 4, descendants: 16 },
   resources: { tool_operations: 2, native_processes: 2, tests: 1 } };
 function item(id, overrides = {}) {
   return { work_id: id, session_id: `session_${id}`, project_id: 'project_general', turn_id: `turn_${id}`, purpose: 'chat',
@@ -24,7 +24,7 @@ function snapshot(work = [item('work_a')], overrides = {}) {
     resources: { configured_limits: limits.resources, effective_limits: { ...limits.resources, sandbox_commands: 1 },
       counts: { waiter_count: 0, quarantined_count: 0, lease_count: 0 } },
     limit_defaults: { defaults: clone(DEFAULT_SESSION_RUNTIME), ranges: { runnable_turns: { min: 1, max: 16 },
-      inference_requests: { min: 1, max: 64 }, descendants: { min: 0, max: 512 }, descendant_depth: { min: 0, max: 8 },
+      inference_requests: { min: 1, max: 64 }, descendants: { min: 0, max: 512 },
       tool_operations: { min: 1, max: 64 }, native_processes: { min: 1, max: 64 }, tests: { min: 1, max: 16 } } },
     ...overrides };
 }

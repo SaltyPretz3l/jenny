@@ -112,3 +112,47 @@ test('a failing task re-stamp does not keep the note alive, and a refused note d
     backend.dispose();
   }
 });
+
+// Live gate 2026-12-23: every write in a General chat was refused, because the resource claim knew only a project root.
+test('a General chat\'s file tools claim its own folder; an empty chat moved to General gets one, a used chat does not', async (t) => {
+  const { getTrustedExecutionBinding } = require('../services/backend/session-execution-authority');
+  const { PhysicalPathResolver } = require('../services/session-runtime/physical-paths');
+  const { ResourceBroker } = require('../services/session-runtime/resource-broker');
+  const { ToolResourceOperations } = require('../services/session-runtime/resource-operations');
+  const { admit } = require('./helpers/resource-operations-harness');
+  const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-general-claims-'));
+  trackDirectory(userDataPath);
+  const backend = new BackendService({ userDataPath, safeStorage: createFakeSafeStorage(), configService: new ShellConfigService({ userDataPath }) });
+  t.after(() => backend.dispose?.());
+  // This backend has no tool services, so its permission store refuses everything; the claim is what is tested.
+  backend.sessionExecutionAuthority._permissionStore = { getSnapshot: () => ({ version: 3, legacy_policies: { write_file: 'auto' }, rules: [] }) };
+  const broker = new ResourceBroker();
+  const pathResolver = new PhysicalPathResolver();
+  const write = (sessionId) => {
+    const authority = backend.sessionExecutionAuthority;
+    const binding = authority.captureSession(sessionId, { requestId: `request-${sessionId}` });
+    const gateway = new ToolResourceOperations({ broker, pathResolver, executionAuthority: authority, binding });
+    const call = { tool_name: 'write_file', arguments: { path: 'a.txt', content: 'x' } };
+    const answer = gateway.handle(admit(getTrustedExecutionBinding(binding), call));
+    const claim = gateway.getHeldOperationLease('operation-1')?.resources.at(-1).identity.comparison_path || '';
+    gateway.close({ producerSettled: true });
+    return { status: answer.status, reason: answer.reason || '', claim: claim.toLowerCase() };
+  };
+  const folderOf = (id) => path.join(fs.realpathSync.native(userDataPath), 'general-scratch', id).toLowerCase();
+
+  const general = backend.sessionStore.createSession({ title: 'General chat' });
+  const own = write(general.id);
+  assert.deepEqual([own.status, own.reason], ['granted', '']);
+  assert.equal(path.normalize(own.claim), folderOf(general.id));
+
+  const application = backend.projectApplicationService;
+  const projectId = application.createProject({ name: 'Site' }).project.id;
+  const empty = backend.sessionStore.createSession({ title: 'New chat', projectId });
+  assert.equal(application.assignSessionProject({ session_id: empty.id, project_id: 'project_general' }).ok, true);
+  assert.equal(write(empty.id).status, 'granted');
+
+  const used = backend.sessionStore.createSession({ title: 'Used chat', projectId });
+  backend.sessionStore.appendMessage(used.id, { role: 'user', content: 'hello' });
+  assert.equal(application.assignSessionProject({ session_id: used.id, project_id: 'project_general' }).ok, true);
+  assert.equal(write(used.id).reason, 'tool_unavailable', 'no file authority is given to an old conversation by moving it');
+});

@@ -17,6 +17,8 @@ const {
   toPersistedToolResultAttachmentRefs,
 } = require('../services/backend/tool-result-attachments');
 const { handleToolNotification } = require('../services/backend/chat-stream-tool-handling');
+const { jpegStill } = require('./helpers/jpeg-still');
+const { pngBytes } = require('./helpers/png-bytes');
 
 function makeTempStoreService(t) {
   const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-tool-result-att-'));
@@ -28,12 +30,12 @@ function makeTempStoreService(t) {
     }
   });
   return {
-    attachmentAssetStore: new AttachmentAssetStore({ rootDir, nativeImage: null }),
+    attachmentAssetStore: new AttachmentAssetStore({ rootDir }),
   };
 }
 
 function wireAttachment(overrides = {}) {
-  const data = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.from('fake-jpeg-bytes-0123456789')]);
+  const data = jpegStill();
   return {
     id: 'att_source_1',
     kind: 'image',
@@ -51,7 +53,7 @@ test('normalizeWireToolResultAttachment maps snake_case wire keys to camelCase',
   const normalized = normalizeWireToolResultAttachment(wireAttachment({ page_number: 2 }));
   assert.equal(normalized.id, 'att_source_1');
   assert.equal(normalized.mimeType, 'image/jpeg');
-  assert.equal(normalized.byteLength, 29);
+  assert.equal(normalized.byteLength, jpegStill().length);
   assert.equal(normalized.pageNumber, 2);
   assert.equal(normalized.width, 32);
 });
@@ -176,7 +178,7 @@ test('tool.result attachment survives a real session store restart and index evi
   const turnEvents = [];
   const service = {
     sessionStore,
-    attachmentAssetStore: new AttachmentAssetStore({ rootDir, nativeImage: null }),
+    attachmentAssetStore: new AttachmentAssetStore({ rootDir }),
     emit() {},
     pendingToolApprovals: new Map(),
     currentModel: 'mock-model',
@@ -204,7 +206,7 @@ test('tool.result attachment survives a real session store restart and index evi
   sessionStore.dispose();
   sessionStore = new ElectronSessionStore(storePath, { logger() {} });
   service.sessionStore = sessionStore;
-  service.attachmentAssetStore = new AttachmentAssetStore({ rootDir, nativeImage: null });
+  service.attachmentAssetStore = new AttachmentAssetStore({ rootDir });
   service._toolResultAttachmentIndex.clear();
 
   const read = readToolResultAttachment(service, ref.id, { sessionId });
@@ -259,7 +261,7 @@ test('production cache reads reject a deleted or replaced owning session', (t) =
 
 test('ingest records the sniffed image type, not the wire claim', (t) => {
   const service = makeTempStoreService(t);
-  const png = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.from('png-body')]);
+  const png = pngBytes('png-body');
   const refs = ingestToolResultAttachments(service, [wireAttachment({
     id: 'att_png', mime_type: 'image/jpeg', data_base64: png.toString('base64'), byte_length: png.length,
   })], { sessionId: 'session-a' });
@@ -271,8 +273,7 @@ test('ingest drops sliced base64 and enforces the aggregate cap whole-attachment
   const sliced = wireAttachment({ id: 'att_sliced' });
   sliced.data_base64 = sliced.data_base64.slice(0, sliced.data_base64.length - 3);
 
-  const big = Buffer.alloc(1_500_000, 7);
-  big.set([0xff, 0xd8, 0xff]);
+  const big = Buffer.concat([jpegStill(), Buffer.alloc(1_500_000, 7)]);
   const first = wireAttachment({
     id: 'att_big_1',
     data_base64: big.toString('base64'),
@@ -298,13 +299,12 @@ test('ingest drops sliced base64 and enforces the aggregate cap whole-attachment
 test('ingest refuses base64 whose length does not match the declared byte length', (t) => {
   const service = makeTempStoreService(t);
   const data = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(40, 1)]);
-  // Valid, complete base64 of 43 bytes declared as 29: the length rule rejects it
+  // Valid, complete base64 of 43 bytes declared as fewer: the length rule rejects it
   // before any decode, the same as a sliced payload.
   const refs = ingestToolResultAttachments(service, [wireAttachment({
-    id: 'att_long', data_base64: data.toString('base64'), byte_length: 29,
+    id: 'att_long', data_base64: data.toString('base64'), byte_length: jpegStill().length,
   })], { sessionId: 'session-a' });
   assert.deepEqual(refs, []);
-  assert.equal(normalizeWireToolResultAttachment(wireAttachment()).byteLength, 29);
 });
 
 test('persisted refs carry ids and scalars only - never bytes or base64', () => {

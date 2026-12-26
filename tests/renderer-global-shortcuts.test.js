@@ -85,8 +85,7 @@ test('shell binding wires the delegated spellcheck menu to the live document, br
   assert.equal(bindCalls[0].isEnabled(), true, 'an absent flag preserves the default-on contract');
   state.features.featureFlags.text_spellcheck = false;
   assert.equal(bindCalls[0].isEnabled(), false);
-  assert.equal(cleanups.length, 1);
-  cleanups[0]();
+  cleanups.forEach((cleanup) => cleanup()); // other features register theirs here too
   assert.equal(disposeCalls, 1);
 });
 

@@ -147,3 +147,32 @@ test('a request captured with prompt approvals while the chat was already Auto k
     'policy_rejected');
   assert.equal(getTrustedExecutionBinding(binding).autoRun, false);
 });
+
+test('Force local reaches the running turns of every chat (JB-404)', () => {
+  const authority = createAuthority({ id: 'session_1', run_mode: 'ask', plan_mode: false });
+  const bindings = ['session_1', 'session_2'].map((id) => authority.captureSession(id, {
+    requestId: `request_${id}`, mode: 'assist', approvalMode: 'prompt',
+  }));
+  assert.equal(bindings.some((binding) => authority.isToolSwitchedOff(binding, 'web_search')), false);
+  authority.disableToolsInRunningTurns(['web_search']);
+  assert.deepEqual(bindings.map((binding) => authority.isToolSwitchedOff(binding, 'web_search')), [true, true]);
+  assert.equal(authority.isToolSwitchedOff(bindings[0], 'read_file'), false);
+});
+
+test('the turn a pressed Commit card started asks before anything but a commit, in every run mode (JB-405)', () => {
+  const { executionOptionsFor } = require('../services/backend/session-runtime-chat-operations');
+  const authority = createAuthority({ id: 'session_1', run_mode: 'auto', plan_mode: false });
+  const capture = (choice) => authority.captureSession('session_1', { requestId: `request_${choice}`,
+    ...executionOptionsFor({ approvalMode: 'auto_run', proposalDecision: choice && { choice } }, null) });
+  const commit = capture('commit');
+  const asks = (binding, command) => authority.needsFreshApproval(binding, 'run_command', { command });
+  for (const command of ['git push', 'git add a && git push origin main', 'git commit --amend --no-edit', 'git -C app rebase main',
+    'git checkout --force main', 'git reset --hard', 'git pull', 'git merge x', 'git subtree push --prefix=a origin main',
+    'git send-pack origin main', 'gh pr create --fill', 'glab mr create', 'hub push origin', 'git svn dcommit', 'git p4 submit']) assert.equal(asks(commit, command), true, command);
+  for (const command of ['git status', 'git diff -- a.js', 'git add a.js', 'git commit -am "fix the push button"', 'npm test']) {
+    assert.equal(asks(commit, command), false, command);
+  }
+  // The sidecar asks first, from the same rules.
+  assert.equal(authority.toExecutionContext(commit).tool_policy_snapshot.rules.some((rule) => rule.match.command_start === 'git push'), true);
+  for (const other of ['test_first', undefined]) assert.equal(asks(capture(other), 'git push'), false);
+});

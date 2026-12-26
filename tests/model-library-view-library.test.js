@@ -314,7 +314,53 @@ test('a locked Strata row says why in the existing failed-row note and keeps its
   assert.ok(row.querySelector('[data-model-card-action="tune"]'));
 });
 
+// 2026-12-20: a failed Use showed the engine's raw code twice (the lifecycle note and the activation note).
+test('a failed load is told once: an unclassified cause yields to the activation message, a classified one keeps its sentence', () => {
+  const failedCard = (cause) => card({
+    key: 'glimmer:1', tag: 'glimmer', displayName: 'Glimmer', selectedEngine: 'llama-server', engineType: 'openai-compatible',
+    loadFailure: { cause, message: 'child_exited_before_ready', context: 262144, at: '', engine: 'openai-compatible', model: 'glimmer', managed: 'llama-server' },
+  });
+  const activation = { status: 'idle', key: 'glimmer:1', message: 'Could not start glimmer: choose a newer build in Tune.', actionsHtml: '<button class="probe-action"></button>' };
+  const other = fragment(view.buildLibraryRow(failedCard('other'), { actions: ['use', 'tune', 'menu', 'retry'], activation }));
+  assert.equal(other.querySelector('.model-card-note--failed'), null);
+  assert.deepEqual([...other.querySelectorAll('.model-card-note--error')].map((n) => n.textContent), [activation.message]);
+  assert.ok(other.querySelector('.probe-action'), 'the activation actions stay');
+  assert.equal(other.querySelector('.mrow').dataset.loadFailed, 'true', 'the row still reads as failed');
+  const oom = fragment(view.buildLibraryRow(failedCard('out_of_memory'), { actions: ['use', 'tune', 'menu', 'loadSmaller'], activation }));
+  assert.equal(oom.querySelectorAll('.model-card-note--failed').length, 1);
+  assert.equal(oom.querySelector('.model-card-note--error'), null);
+  assert.ok(oom.querySelector('.probe-action'));
+});
+
+// JB-298: a stored failure stamped before this Use began is an older problem; the newer activation outcome names the fix.
+test('a classified stored failure older than the activation yields to it; one stamped during the attempt is still told once', () => {
+  const startedAt = '2026-12-21T10:00:00.000Z';
+  const failedCard = (at) => card({
+    key: 'glimmer:1', tag: 'glimmer', displayName: 'Glimmer', selectedEngine: 'llama-server', engineType: 'openai-compatible',
+    loadFailure: { cause: 'out_of_memory', message: 'not enough memory', context: 262144, at, engine: 'openai-compatible', model: 'glimmer', managed: 'llama-server' },
+  });
+  const activation = { status: 'idle', key: 'glimmer:1', startedAt, message: 'Could not start glimmer: no llama-server build is installed.', actionsHtml: '<button class="probe-action"></button>' };
+  const options = { actions: ['use', 'tune', 'menu', 'loadSmaller'], activation };
+  const older = fragment(view.buildLibraryRow(failedCard('2026-12-21T09:00:00.000Z'), options));
+  assert.equal(older.querySelector('.model-card-note--failed'), null, 'the older stored cause is dropped');
+  assert.deepEqual([...older.querySelectorAll('.model-card-note--error')].map((n) => n.textContent), [activation.message]);
+  assert.ok(older.querySelector('.probe-action'));
+  const same = fragment(view.buildLibraryRow(failedCard('2026-12-21T10:00:05.000Z'), options));
+  assert.equal(same.querySelectorAll('.model-card-note--failed').length, 1, 'a failure stamped during the attempt keeps its sentence');
+  assert.equal(same.querySelector('.model-card-note--error'), null);
+  const unstamped = fragment(view.buildLibraryRow(failedCard(''), options));
+  assert.equal(unstamped.querySelectorAll('.model-card-note--failed').length, 1, 'with no timestamp to compare, the stored cause stays');
+  assert.equal(unstamped.querySelector('.model-card-note--error'), null);
+});
+
 // --- row 205: a pasted Hugging Face address, a found file, the no-match message ---
+
+test('a list still being read says nothing about filters; a search still answers', () => {
+  const empty = (options) => fragment(`<div>${view.buildLibraryList({ cards: [] }, { scope: 'all', query: '', sort: 'name', actions: [], ...options })}</div>`).querySelector('.mp-empty');
+  assert.equal(empty({ pending: true }).textContent, 'Reading your models…');
+  assert.match(empty({ pending: false }).textContent, /No models match this filter/);
+  assert.match(empty({ pending: true, query: 'zzz' }).textContent, /Nothing on this PC matches/);
+});
 
 test('the no-match message names every route and offers Add GGUF file… when llama-server is on', () => {
   const root = fragment(`<div>${view.buildLibraryList(libraryMerged(), { scope: 'all', query: 'mistral-large', sort: 'name', actions: [], canAddGguf: true })}</div>`);
@@ -358,4 +404,26 @@ test('a file found in a models folder is a row with its flag, its first-load con
   const saved = fragment(view.buildLibraryRow({ ...found, foundGguf: false }, { actions: ['use', 'tune', 'menu'] })).querySelector('.mrow');
   assert.equal(saved.querySelector('.mrow-flag'), null);
   assert.ok(saved.querySelector('[data-model-card-action="menu"]'));
+});
+
+// Row 262 E: a build that could not read the projector offers the text for one load; that load says so.
+test('a projector failure row offers Load text only once, disabled while a load runs, and the text-only row says so', () => {
+  const glimmer = card({
+    key: 'glimmer:1', tag: 'glimmer', displayName: 'Glimmer', selectedEngine: 'llama-server', engineType: 'openai-compatible',
+    loadFailure: { cause: 'other', message: 'llama_server_model_unsupported:custom:projector', context: null, at: '', engine: 'openai-compatible', model: 'glimmer', managed: 'llama-server' },
+  });
+  const actions = ['use', 'tune', 'menu', 'retry', 'textOnce', 'copyDetails'];
+  const row = fragment(view.buildLibraryRow(glimmer, { actions }));
+  const button = row.querySelector('[data-model-card-action="textOnce"]');
+  assert.equal(button.textContent.trim(), 'Load text only once');
+  assert.equal(button.getAttribute('aria-label'), 'Load text only once Glimmer');
+  assert.equal(button.disabled, false);
+  assert.deepEqual([...row.querySelectorAll('.mrow-actions [data-model-card-action]')].map((b) => b.dataset.modelCardAction).slice(0, 3), ['retry', 'textOnce', 'copyDetails']);
+  const running = fragment(view.buildLibraryRow(glimmer, { actions, activation: { status: 'running', key: 'glimmer:1' } }));
+  assert.equal(running.querySelector('[data-model-card-action="textOnce"]').disabled, true, 'a double click starts one load');
+  const plain = fragment(view.buildLibraryRow({ ...glimmer, loadFailure: { ...glimmer.loadFailure, message: 'child_exited_before_ready' } }, { actions }));
+  assert.equal(plain.querySelector('[data-model-card-action="textOnce"]'), null, 'only a projector failure');
+  const textOnly = fragment(view.buildLibraryRow({ ...glimmer, loadFailure: null, active: true, serving: true, servingPort: 8133, textOnly: true }, { actions: ['use', 'unload', 'tune', 'menu'] }));
+  assert.deepEqual([...textOnly.querySelectorAll('.mrow-flag')].map((f) => f.textContent), ['Serving on :8133', 'Text only for this load']);
+  assert.equal(textOnly.querySelectorAll('.mrow-flag')[1].getAttribute('title'), 'Images are off until you unload or restart this model.');
 });

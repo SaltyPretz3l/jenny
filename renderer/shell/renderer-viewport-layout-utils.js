@@ -39,8 +39,9 @@
       pendingResizeFrame: 0,
       viewportHeight: 0,
       safeOffset: 0,
-      appliedSafeOffset: null, // what the three custom properties on #chatView hold now (null: never written)
+      appliedSafeOffset: null, // what the custom properties on #chatView hold now (null: never written)
       appliedStageHeight: 0,
+      appliedDockRoom: 0,
       pendingNoiseWrite: null,
       chatSurfaceEffectLeftWidth: 0,
       chatSurfaceEffectRightWidth: 0,
@@ -192,6 +193,10 @@
         return null;
       }
       layoutRuntime.measuredStageHeight = Math.round(stageRect.height);
+      // The dock's own room: thread top to message box. Opening the dock shrinks the stage, never this, so a
+      // card sized from it does not resize itself.
+      const dockRoom = Math.round(composerRect.top - stageRect.top);
+      layoutRuntime.measuredDockRoom = dockRoom > 0 ? dockRoom : layoutRuntime.measuredStageHeight;
       const stageBottom = Number.isFinite(stageRect.bottom) ? stageRect.bottom : (stageRect.top + stageRect.height);
       // Row 206 C11: an open permission dock is a row between the stage and the message box, not a gap to pad.
       const dock = composerWrap.previousElementSibling;
@@ -201,15 +206,17 @@
       return Math.max(stageToComposerGap + SAFE_OFFSET_MINIMUM_PX, SAFE_OFFSET_MINIMUM_PX);
     }
 
-    // The three custom properties inherit into the whole chat subtree: writing a new value restyles every
+    // The custom properties inherit into the whole chat subtree: writing a new value restyles every
     // descendant (25-60 ms on a long chat), so a one-pixel change waits until the frame that paints is done.
     function writeSafeOffsetProperties() {
       layoutRuntime.appliedSafeOffset = layoutRuntime.safeOffset;
       layoutRuntime.appliedStageHeight = layoutRuntime.stageHeight;
+      layoutRuntime.appliedDockRoom = layoutRuntime.dockRoom;
       chatView.style.setProperty('--composer-safe-offset', `${layoutRuntime.safeOffset}px`);
       chatView.style.setProperty('--empty-hero-stage-bottom', `${layoutRuntime.safeOffset}px`);
       // Row 101 live box: the reasoning box fills the visible thread height.
       chatView.style.setProperty('--chat-thread-viewport-h', `${layoutRuntime.stageHeight}px`);
+      chatView.style.setProperty('--chat-dock-room-h', `${layoutRuntime.dockRoom}px`);
     }
 
     function cancelNoiseWrite() {
@@ -226,13 +233,15 @@
         applied !== null
         && layoutRuntime.safeOffset === applied
         && layoutRuntime.stageHeight === layoutRuntime.appliedStageHeight
+        && layoutRuntime.dockRoom === layoutRuntime.appliedDockRoom
       ) {
         cancelNoiseWrite();
         return;
       }
       const noise = applied !== null
         && Math.abs(layoutRuntime.safeOffset - applied) <= SAFE_OFFSET_NOISE_PX
-        && Math.abs(layoutRuntime.stageHeight - layoutRuntime.appliedStageHeight) <= SAFE_OFFSET_NOISE_PX;
+        && Math.abs(layoutRuntime.stageHeight - layoutRuntime.appliedStageHeight) <= SAFE_OFFSET_NOISE_PX
+        && Math.abs(layoutRuntime.dockRoom - layoutRuntime.appliedDockRoom) <= SAFE_OFFSET_NOISE_PX;
       if (!noise) {
         cancelNoiseWrite();
         writeSafeOffsetProperties();
@@ -275,8 +284,10 @@
         return;
       }
       const safeOffsetChanged = layoutRuntime.safeOffset !== nextSafeOffset;
-      const stageHeightChanged = layoutRuntime.stageHeight !== layoutRuntime.measuredStageHeight;
+      const stageHeightChanged = layoutRuntime.stageHeight !== layoutRuntime.measuredStageHeight
+        || layoutRuntime.dockRoom !== layoutRuntime.measuredDockRoom;
       layoutRuntime.stageHeight = layoutRuntime.measuredStageHeight;
+      layoutRuntime.dockRoom = layoutRuntime.measuredDockRoom;
       if (!safeOffsetChanged && !stageHeightChanged && !viewportHeightChanged && !chatSurfaceEffectWidthsChanged && !options.force) {
         return;
       }

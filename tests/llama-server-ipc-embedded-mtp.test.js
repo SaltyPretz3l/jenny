@@ -45,6 +45,7 @@ function createFakeIpcMain() {
 async function listEntries(root, options) {
   const ipc = createFakeIpcMain();
   registerLlamaServerIpcHandlers(ipc, {
+    authorization: { authorize: () => true },
     getManager: () => null,
     userDataPath: path.join(root, 'user-data'),
     repoRoot: path.resolve(__dirname, '..'),
@@ -183,4 +184,22 @@ test('scan entries name the drafter of their own model in a shared folder', asyn
     'gemma4:31b': 'mtp-gemma-4-31B-it.gguf',
     'qwen3.8:27b': 'mtp-Qwen3.8-27B-Q4_0.gguf',
   });
+});
+
+test('JB-335: forced scans during a scan share one follow-up instead of stacking', async () => {
+  const { createCoalescedScan } = require('../services/main/gguf-embedded-mtp-cache');
+  const runs = [];
+  let forced = 0;
+  const scan = createCoalescedScan(() => new Promise((resolve) => runs.push(resolve)), () => { forced += 1; });
+  const first = scan();
+  const clicks = [scan({ force: true }), scan({ force: true }), scan({ force: true })];
+  assert.equal(runs.length, 1, 'nothing starts beside the running scan');
+  runs[0]('old');
+  assert.equal(await first, 'old');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual([runs.length, forced], [2, 1]);
+  runs[1]('new');
+  assert.deepEqual(await Promise.all(clicks), ['new', 'new', 'new']);
+  void scan({ force: true });
+  assert.equal(runs.length, 3, 'an idle forced scan starts at once');
 });

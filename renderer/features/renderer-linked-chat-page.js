@@ -5,23 +5,22 @@
    steps, and ends in a message box that sends through the durable path (sessionRuntime.submit). Everything but the
    status words comes from chatWorkspace.getLinkedChatDetail: read when the page opens and again every 1500 ms while the
    chat's turn runs (one read at a time, one more when it settles, slower after a refused read, up to 10 s), never while
-   the pane or the document is hidden. A refused read keeps the last good detail on screen. Every re-read patches parts of the page in place (the owner's `swap`), and
+   the pane or the document is hidden. The read loop is the shared detail poller (renderer-subagent-session-detail.js). A refused read keeps the last good detail on screen. Every re-read patches parts of the page in place (the owner's `swap`), and
    the message field is never rebuilt, so the draft, scroll and focus survive. Stop cancels a turn that runs
    (`stopSession`) and queued or paused work (sessionRuntime.cancel with the work's revision). All of the detail is
    another chat's text: it is drawn escaped, and the draft is only ever set by property. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('../../shared/string-utils'), require('../inventory/action-button'), require('../inventory/text-field'));
+    module.exports = factory(require('../../shared/string-utils'), require('../inventory/action-button'), require('../inventory/text-field'), require('../chat/renderer-subagent-session-detail'));
     return;
   }
-  root.rendererLinkedChatPage = factory(root.stringUtils, root.inventoryActionButton, root.inventoryTextField);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (stringUtils, actionButton, textField) {
+  root.rendererLinkedChatPage = factory(root.stringUtils, root.inventoryActionButton, root.inventoryTextField, root.rendererSubagentSessionDetail);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (stringUtils, actionButton, textField, sessionDetail) {
   'use strict';
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, params); };
   const esc = stringUtils.escapeHtml;
-  const POLL_MS = 1500;
-  const MAX_POLL_MS = 10000;
+  const POLL_MS = sessionDetail.POLL_MS;
   const CLAMP_CHARS = 240;
   const CLAMP_LINES = 3;
   const STOPPABLE_WORK = ['pending', 'paused'];
@@ -42,7 +41,6 @@
     const doc = win.document;
     let detail = null; // the last good read of the open chat, null until one answers
     let epoch = 0, active = false, disposed = false; // epoch changes when the page is left: older answers are dropped
-    let timer = null, reading = false, again = false, wasWanting = false, misses = 0; // misses: refused reads in a row
     let expanded = false, stopNote = '', failed = false, sending = false;
 
     const api = () => win.jennyShell?.chatWorkspace || null;
@@ -202,8 +200,7 @@
     }
 
     // ── Reading ──
-    const stopTimer = () => { if (timer) clearT(timer); timer = null; };
-    const wants = () => { const task = active && !disposed ? getTask() : null; return Boolean(task?.kind === 'chat' && visible() && working(task)); };
+    const wants = () => { const task = active && !disposed ? getTask() : null; return Boolean(task?.kind === 'chat' && working(task)); };
 
     function apply(task) {
       for (const [selector, markup] of parts(task)) swap(selector, markup);
@@ -211,35 +208,29 @@
       tick();
     }
 
-    function schedule() {
-      if (!wants()) return stopTimer();
-      if (!timer && !reading) timer = setT(() => { timer = null; if (wants()) void read(); }, Math.min(POLL_MS * 2 ** misses, MAX_POLL_MS));
-    }
-
-    async function read() {
-      const task = active && !disposed ? getTask() : null;
-      if (task?.kind !== 'chat') return;
-      if (reading) { again = true; return; }
-      reading = true;
-      const [my, owner, id] = [epoch, sid(), task.sessionId];
-      let result;
-      try { result = await api()?.getLinkedChatDetail?.({ schema_version: 1, session_id: owner, linked_session_id: id }); } catch (_error) { result = null; }
-      if (my !== epoch || disposed) return;
-      reading = false;
-      const good = result?.ok === true && result.linked_session_id === id;
-      if (good) detail = result; // a refused read keeps the last good one
-      misses = good ? 0 : Math.min(misses + 1, 3);
-      try { const now = getTask(); if (now) apply(now); } finally { // a throw while patching never ends the poll
-        if (again) { again = false; void read(); } else schedule();
-      }
-    }
+    // One read at a time, one more when the chat settles, slower after a refused read; a refused read keeps the last good detail.
+    const poller = sessionDetail.createDetailPoller({
+      wants, visible, setT, clearT,
+      read: async () => {
+        const task = active && !disposed ? getTask() : null;
+        if (task?.kind !== 'chat') return null;
+        const result = await api()?.getLinkedChatDetail?.({ schema_version: 1, session_id: sid(), linked_session_id: task.sessionId });
+        return result?.ok === true && result.linked_session_id === task.sessionId ? result : { ok: false };
+      },
+      onResult: (result, good) => {
+        if (disposed) return;
+        if (good) detail = result;
+        const now = getTask();
+        if (now) apply(now);
+      },
+    });
+    const read = () => (active && !disposed && getTask()?.kind === 'chat' ? poller.readNow() : undefined);
 
     // ── The owner's hooks ──
     function start(task) { // a fresh page was painted
       active = true;
       for (const [selector, markup] of parts(task)) mark(selector, markup);
-      wasWanting = wants();
-      void read();
+      if (task.kind === 'chat') poller.start();
     }
 
     function patch(task) { // the page is there; the task (its phase, clock) may have changed
@@ -248,17 +239,14 @@
     }
 
     function sync() { // a task or visibility change: start or stop the poll, and read once more when the chat settles
-      const now = wants();
-      if (!now && wasWanting && active && visible()) void read();
-      wasWanting = now;
-      schedule();
+      if (active && !disposed) poller.sync();
     }
 
     function leave() { // Back, close, a session switch: nothing of the page is kept
       epoch += 1;
-      [active, reading, again, wasWanting, misses] = [false, false, false, false, 0];
+      active = false;
       [detail, expanded, stopNote, failed, sending] = [null, false, '', false, false];
-      stopTimer();
+      poller.stop();
     }
 
     function click(event) {
@@ -288,7 +276,7 @@
     function dispose() {
       disposed = true;
       epoch += 1;
-      stopTimer();
+      poller.stop();
     }
 
     return { html, start, patch, sync, leave, click, keydown, dispose };

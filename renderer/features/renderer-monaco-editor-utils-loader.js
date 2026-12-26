@@ -94,6 +94,20 @@
       && typeof window.require.config === 'function';
   }
 
+  // Renderer modules reach a lazy sibling with `global || (typeof require === 'function' ? require('./x') : null)`,
+  // where require is meant for Node (tests). Monaco's loader makes require exist in the page and throws for a path it
+  // never defined (CMP-RENDER-0001). Jenny defines no relative AMD module, so a relative path answers null here, as if
+  // the page had no require; every other call is Monaco's own.
+  function answerRelativeRequires() {
+    const amdRequire = window.require;
+    if (amdRequire.jennyRelativeSafe) return;
+    const pageRequire = function pageRequire(...args) {
+      if (args.length === 1 && typeof args[0] === 'string' && /^\.\.?\//.test(args[0])) return null;
+      return amdRequire.apply(this, args);
+    };
+    window.require = Object.assign(pageRequire, amdRequire, { jennyRelativeSafe: true });
+  }
+
   // Lazy-load the Monaco AMD loader (node_modules/.../vs/loader.js) on first
   // editor use. The loader defines window.require/define.amd and ~50 KB of
   // machinery; deferring it keeps those globals (and the cost) out of cold
@@ -101,17 +115,20 @@
   // already present (injected earlier, or a test stub), this is a no-op.
   async function ensureMonacoLoader(log) {
     if (isMonacoLoaderReady()) {
+      answerRelativeRequires();
       return true;
     }
     const loader = resolveScriptLoader();
     if (!loader || typeof loader.ensureScript !== 'function') {
       return false;
     }
-    return loader.ensureScript({
+    const ready = await loader.ensureScript({
       src: getLoaderScriptUrl(),
       isReady: isMonacoLoaderReady,
       log,
     });
+    if (ready && isMonacoLoaderReady()) answerRelativeRequires();
+    return ready;
   }
 
   // The resolved AMD base rides into the worker as ?vs=..., the worker label

@@ -15,6 +15,7 @@ from sidecar.ai.context.token_budget import (
 )
 from sidecar.ai.engines.vision_input import (
     MAX_VISION_AGGREGATE_BYTES,
+    MAX_VISION_ATTACHMENTS,
     VisionImage,
     VisionInputError,
     vision_image_from_bytes,
@@ -23,10 +24,12 @@ from sidecar.ai.routing.iteration_limits import (
     BROWSER_USE_TOOL_ID,
     COMPUTER_USE_TOOL_ID,
     RUN_VIEW_LOOK_TOOL_ID,
+    VIEW_PICTURE_TOOL_ID,
 )
 from sidecar.ai.routing.vision_turn import (
     current_turn_anchor_index,
     engine_supports_vision,
+    image_token_limit,
     vision_token_surcharge,
 )
 from sidecar.ai.tools.catalog import BUILTIN_MCP_SERVER_NAME
@@ -35,19 +38,19 @@ from sidecar.runtime.diagnostics import log_event
 
 logger = logging.getLogger("sidecar.ai.routing.preview_vision")
 
-# Turn-live tool screenshots are decoupled from the 4-image composer upload cap
-# (MAX_VISION_ATTACHMENTS) so multi-screenshot browser/preview turns stay append-only
+# Turn-live tool screenshots have room of their own past the person's attached pictures
+# (MAX_VISION_ATTACHMENTS), so multi-screenshot browser/preview turns stay append-only
 # instead of breaking the prompt cache on screenshot #5. Still bounded by aggregate
 # decoded bytes (20 MB) and the active context window.
-MAX_TURN_VISION_IMAGES = 16
+MAX_TURN_VISION_IMAGES = MAX_VISION_ATTACHMENTS + 12
 # When a batch eviction fires, retain the newest already-supplied screenshot alongside
 # newly queued capture(s) when it still fits, so visual before/after comparison works
 # without paying per-step cache breaks.
 PREVIEW_BATCH_EVICT_KEEP = 1
-# Desktop computer-use keeps a tight 4-frame batch cap (matching Row 196 P2) and
-# batch-flushes earlier supplied frames down to 0 on the 5th capture, so steps 1..4
-# stay append-only while coordinate drift across long desktop runs stays bounded.
-MAX_COMPUTER_PREVIEW_IMAGES = 4
+# Desktop computer-use keeps an 8-frame batch cap (halving KV-cache prefix breaks on
+# multi-step local desktop runs while still bounded by the 25% token share and 20 MB
+# aggregate byte cap) and batch-flushes earlier supplied frames down to 0 on the 9th capture.
+MAX_COMPUTER_PREVIEW_IMAGES = 8
 COMPUTER_BATCH_EVICT_KEEP = 0
 # Mirror browser_outline_budget_chars (compaction_micro.py): live screenshots may hold
 # up to 25% of auto_compact_threshold (floor 4,096; 16,384 when no budget is wired)
@@ -138,7 +141,7 @@ def _log_eviction(
 # The tools whose bounded PNG may reach a vision chat model (the bridge checks the same list).
 _PICTURE_TOOL_IDS = frozenset({
     "preview_test", "image_generate", BROWSER_USE_TOOL_ID, RUN_VIEW_LOOK_TOOL_ID,
-    COMPUTER_USE_TOOL_ID,
+    COMPUTER_USE_TOOL_ID, VIEW_PICTURE_TOOL_ID,
 })
 # A computer step's result says "Picture:" when it carried the window's picture
 # (services/computer-use/result-format.js).
@@ -184,7 +187,7 @@ def admit_preview(
         )
     return "queued", (
         "Image queued for the next model request."
-        if generated
+        if generated or call.tool_id == VIEW_PICTURE_TOOL_ID
         else "Screenshot queued for the next model request; visual review is not yet complete."
     )
 
@@ -319,7 +322,8 @@ def prune_previews(runtime: Any, messages: list[Any]) -> None:
 
 def preview_token_cost(runtime: Any) -> int:
     return vision_token_surcharge(
-        [entry.image for entry in getattr(runtime, "preview_images", {}).values()]
+        [entry.image for entry in getattr(runtime, "preview_images", {}).values()],
+        image_token_limit(runtime),
     )
 
 
@@ -360,7 +364,8 @@ def trim_preview_images(
         for key, entry in cache.items()
         if not entry.supplied or key in kept_set
     ]
-    if not evict_keys or vision_token_surcharge(remaining_images) > limit:
+    left = vision_token_surcharge(remaining_images, image_token_limit(runtime))
+    if not evict_keys or left > limit:
         evict_keys = list(supplied_keys)
     for key in evict_keys:
         del cache[key]
@@ -450,7 +455,7 @@ def _with_observations(
                     "images": [cache[key].image],
                 }
             )
-        elif row.get("name") == "preview_test" or (
+        elif row.get("name") in ("preview_test", RUN_VIEW_LOOK_TOOL_ID, VIEW_PICTURE_TOOL_ID) or (
             row.get("name") == BROWSER_USE_TOOL_ID and key in browser_shots
         ) or (
             row.get("name") == COMPUTER_USE_TOOL_ID
@@ -490,6 +495,9 @@ def prepare_preview_messages(  # noqa: PLR0913 - explicit generation boundary.
     """
     prune_previews(runtime, messages)
     cache = getattr(runtime, "preview_images", {})
+    picture_limit = image_token_limit(kernel._engine)
+    if cache:
+        runtime.image_token_limit = picture_limit
     anchor_text = str(anchor_text or "")
     if not cache:
         return _with_observations(messages, {}, anchor_text), max_tokens
@@ -504,7 +512,8 @@ def prepare_preview_messages(  # noqa: PLR0913 - explicit generation boundary.
     while True:
         output = _with_observations(messages, cache, anchor_text, generated - cache.keys())
         images = [image for row in output for image in row.get("images", [])]
-        used = estimate_messages_tokens(output) + vision_token_surcharge(images) + overhead
+        pictures = vision_token_surcharge(images, picture_limit)
+        used = estimate_messages_tokens(output) + pictures + overhead
         if used + max_tokens <= window or not cache:
             break
         supplied_keys = [key for key, entry in cache.items() if entry.supplied]

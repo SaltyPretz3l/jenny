@@ -7,17 +7,40 @@
 // attachment and its kind on the replayed row, so the model can say it cannot
 // see the file again instead of denying it exists. Kind-agnostic on purpose:
 // any later attachment kind is named from its metadata with no change here.
+// An attached image also carries its id: image_generate accepts it as
+// source_artifact_id, so "clean up this picture" can edit what the user pasted.
 
-const MAX_NAMED_ATTACHMENTS = 8;
+const MAX_NAMED_ATTACHMENTS = 20; // services/attachment-service.js MAX_ATTACHMENTS
 const MAX_NAME_CHARS = 80;
+
+const { IMAGE_ATTACHMENT_ID } = require('../attachment-asset-store');
+const { isImageAttachment } = require('../attachment-metadata');
 
 const KIND_LABELS = Object.freeze({ text: 'text file' });
 
-function attachmentLabel(entry) {
+function shortName(entry) {
   const name = String(entry?.displayName || '').replace(/\s+/g, ' ').trim() || 'attachment';
-  const shortName = name.length > MAX_NAME_CHARS ? `${name.slice(0, MAX_NAME_CHARS - 1)}…` : name;
+  return name.length > MAX_NAME_CHARS ? `${name.slice(0, MAX_NAME_CHARS - 1)}…` : name;
+}
+
+function imageId(entry) {
+  const id = String(entry?.id || '').trim();
+  // Only an id the attachment store minted is named to the model.
+  return isImageAttachment(entry) && IMAGE_ATTACHMENT_ID.test(id) ? id : '';
+}
+
+function attachmentLabel(entry) {
   const kind = String(entry?.kind || 'text').trim().toLowerCase() || 'text';
-  return `${shortName} (${KIND_LABELS[kind] || kind})`;
+  const id = imageId(entry);
+  return `${shortName(entry)} (${KIND_LABELS[kind] || kind}${id ? `, id ${id}` : ''})`;
+}
+
+// The current turn's images go to the model as pictures with no name: this line
+// gives each its id, in the order they are sent.
+function currentImageIdNote(images) {
+  const named = (Array.isArray(images) ? images : []).filter((entry) => imageId(entry))
+    .slice(0, MAX_NAMED_ATTACHMENTS).map((entry) => `${shortName(entry)} (id ${imageId(entry)})`);
+  return named.length ? `[Images attached to this message: ${named.join(', ')}]` : '';
 }
 
 function attachmentHistoryNote(attachments) {
@@ -26,7 +49,7 @@ function attachmentHistoryNote(attachments) {
   const named = list.slice(0, MAX_NAMED_ATTACHMENTS).map(attachmentLabel);
   const more = list.length - named.length;
   const names = more > 0 ? `${named.join(', ')} and ${more} more` : named.join(', ');
-  return `[Attached to this message earlier, not shown again: ${names}]`;
+  return `[Attached to this message earlier, not shown again and not a project file: ${names}]`;
 }
 
 // Plain user rows only: kinded rows (recaps, session mail) and assistant rows
@@ -40,4 +63,4 @@ function projectUserAttachmentNote(message, content) {
   return content ? `${content}\n\n${note}` : note;
 }
 
-module.exports = { attachmentHistoryNote, projectUserAttachmentNote };
+module.exports = { attachmentHistoryNote, currentImageIdNote, projectUserAttachmentNote };

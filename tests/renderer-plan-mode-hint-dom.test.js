@@ -241,3 +241,15 @@ test('a failed plan-mode disable does not clear the still-active hint', async (t
   assert.equal(h.calls.clears.length, 0);
   assert.deepEqual(h.calls.errors, ['save failed']);
 });
+
+test('the hint belongs to the pane whose mode changed, and another pane leaving Plan keeps it', async (t) => {
+  const h = buildHarness(t, { preferredModel: 'gemma4-e4b-it-q6_k:latest' });
+  h.control.togglePlanMode({ sessionId: 'session-right' });
+  await flush();
+  assert.equal(h.calls.notices[0].options.sessionId, 'session-right');
+
+  h.state.ui.composerStatusNoticeSessionId = 'session-right';
+  h.control.togglePlanMode({ sessionId: 'session-left' });
+  await flush();
+  assert.equal(h.calls.clears.length, 0, 'the left pane leaving Plan does not drop the right pane hint');
+});

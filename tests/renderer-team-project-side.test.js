@@ -313,7 +313,7 @@ test('Changes is enabled when the host has project files: picking it opens the p
 });
 
 // The column alone: openChanges is the approval card's "Open in Changes" (a later slice) and the restored tab.
-function bareSide(t, { filesOk = true, turns = false, prepare = null, dir = '' } = {}) {
+function bareSide(t, { filesOk = true, rawOk = true, turns = false, prepare = null, dir = '' } = {}) {
   const dom = new JSDOM('<!doctype html><body' + (dir ? ' dir="' + dir + '"' : '') + '><div class="team-conv"><div id="host"></div></div></body>', { pretendToBeVisual: true });
   if (prepare) prepare(dom.window);
   const saved = globalThis.inventory;
@@ -326,7 +326,7 @@ function bareSide(t, { filesOk = true, turns = false, prepare = null, dir = '' }
   let side = null;
   side = createSide({ s, ch, popper: () => ({ isOpen: () => false, close() {}, focus() {} }), host, root: host.parentElement, scroller: host, board: null, draw: () => side.paint(ch.view()), renders: {},
     memoryKey: 'bare:' + Math.random(), teamId: OTHER, projectId: P1, sessionId: S1, projectName: () => 'jenny-site', call: async (method, payload) => { calls.push({ method, payload }); return listed(payload); },
-    listen: () => () => {}, filesOk: () => filesOk, field: () => null, redraw() {}, focusBox() {}, threads });
+    listen: () => () => {}, filesOk: () => filesOk, rawOk: () => rawOk, field: () => null, redraw() {}, focusBox() {}, threads });
   t.after(() => { side.dispose(); if (saved === undefined) delete globalThis.inventory; else globalThis.inventory = saved; });
   side.paint(ch.view());
   return { side, host, calls, s, win: dom.window, pane: (name) => host.querySelector(`[data-col-pane="${name}"]`) };
@@ -349,6 +349,24 @@ test('openChanges opens the Changes tab at once: the project list, or one change
   const off = bareSide(t, { filesOk: false });
   assert.equal(off.side.openChanges({}), false);
   assert.deepEqual([off.host.hidden, off.calls], [true, []]);
+});
+
+// Row 271. An older host answers whole files to nobody: the tab is greyed with its reason, never hidden.
+test('the Live tab is second and opens on Watch live; without whole-file reads it is greyed with its reason', async (t) => {
+  const m = bareSide(t);
+  assert.equal(m.side.mayWatch(), true);
+  m.side.act('live-open', m.win.document.createElement('button'));
+  await flush();
+  const live = () => m.host.querySelector('.team-col__tabs [data-value="live"]');
+  assert.deepEqual([m.pane('live').hidden, m.pane('work').hidden, live().getAttribute('aria-checked')], [false, true, 'true']);
+  assert.deepEqual([...m.host.querySelectorAll('.team-col__tabs .inv-segmented-option')].map((b) => b.dataset.value), ['work', 'live', 'changes', 'files', 'thread']);
+  const old = bareSide(t, { rawOk: false });
+  assert.deepEqual([old.side.mayWatch(), old.side.openLive('')], [false, false]);
+  old.side.openChanges({ scope: 'project' });
+  const greyed = old.host.querySelector('.team-col__tabs [data-value="live"]');
+  assert.deepEqual([greyed.disabled, greyed.title], [true, 'This team’s host needs an update before Jenny can show files live']);
+  const none = bareSide(t, { filesOk: false });
+  assert.equal(none.side.openLive('site/index.html'), false);
 });
 
 test('an approval card\'s Open in Changes opens the project list at that file', async (t) => {
@@ -383,7 +401,7 @@ test('Show in chat tints the row (data-jumped) for 2.4 s, focuses it, and moves 
 // JSDOM has no layout, so a stand-in gives the strip a width and each option a place; the strip's own scroll offset moves the
 // options the way a browser does (left to right, and mirrored for right-to-left, where the offset runs from 0 to a negative).
 const GAP = 104; // an option is 100 wide, 4 apart
-function layout(win, { view = 220, count = 4 } = {}) {
+function layout(win, { view = 324, count = 5 } = {}) {
   const state = { view };
   const place = (el) => {
     const tabs = el.closest('.team-col__tabs');
@@ -413,12 +431,13 @@ const arrowTo = (m, value) => {
   optionOf(m, value).focus({ preventScroll: true });
   tabs.dispatchEvent(new m.win.CustomEvent('inv-segmented-change', { bubbles: true, detail: { id: tabs.dataset.invSegmented, value } }));
 };
-const German = { 'team.column.work': 'Arbeitsschritte', 'team.column.changes': 'Änderungen', 'team.column.files': 'Dateien', 'team.column.thread': 'Unterhaltungsfaden' };
+const German = { 'team.column.work': 'Arbeitsschritte', 'team.column.live': 'Direktansicht', 'team.column.changes': 'Änderungen', 'team.column.files': 'Dateien', 'team.column.thread': 'Unterhaltungsfaden' };
 function german(t) {
   const saved = globalThis.jennyI18n;
   globalThis.jennyI18n = { t: (key, text, params) => (German[key] || String(text).replace(/\{(\w+)\}/g, (all, name) => (params && name in params ? params[name] : all))) };
-  delete require.cache[require.resolve('../renderer/team/renderer-team-project-side')];
-  t.after(() => { if (saved === undefined) delete globalThis.jennyI18n; else globalThis.jennyI18n = saved; delete require.cache[require.resolve('../renderer/team/renderer-team-project-side')]; });
+  const forget = () => { for (const name of ['side', 'side-strip']) delete require.cache[require.resolve(`../renderer/team/renderer-team-project-${name}`)]; };
+  forget();
+  t.after(() => { if (saved === undefined) delete globalThis.jennyI18n; else globalThis.jennyI18n = saved; forget(); });
   return require('../renderer/team/renderer-team-project-side');
 }
 
@@ -427,7 +446,7 @@ test('S2: the strip brings the chosen option into view, through the arrow keys a
   const m = bareSide(t, { turns: true, prepare: (win) => { stand = layout(win); } });
   assert.equal(optionOf(m, 'work').textContent.trim(), 'Work');
   assert.equal(tabsOf(m).scrollLeft, 0);
-  assert.equal(m.side.openChanges({ scope: 'project' }), true, 'programmatic selection of the second option');
+  assert.equal(m.side.openChanges({ scope: 'project' }), true, 'programmatic selection of the third option');
   await flush();
   assert.equal(inView(m, 'changes'), true);
   arrowTo(m, 'files');
@@ -441,12 +460,12 @@ test('S2: the strip brings the chosen option into view, through the arrow keys a
   arrowTo(m, 'files');
   await flush();
   assert.equal(tabsOf(m).scrollLeft, was, 'the strip is drawn again for the new choice and keeps where it was while the option is in view');
-  assert.equal(stand.state.view, 220);
+  assert.equal(stand.state.view, 324);
 });
 
 test('S2: the active option is brought back into view when the open strip is resized, and the page around the strip stays where it was', async (t) => {
   let stand;
-  const m = bareSide(t, { turns: true, prepare: (win) => { stand = layout(win, { view: 440 }); } });
+  const m = bareSide(t, { turns: true, prepare: (win) => { stand = layout(win, { view: 544 }); } });
   m.side.openChanges({ scope: 'project' });
   await flush();
   arrowTo(m, 'thread');
@@ -454,7 +473,7 @@ test('S2: the active option is brought back into view when the open strip is res
   assert.equal(tabsOf(m).scrollLeft, 0, 'everything fits: no scrolling');
   stand.resize(150);
   assert.equal(inView(m, 'thread'), true, 'a resize of the open strip reveals the active option');
-  stand.resize(440);
+  stand.resize(544);
   assert.equal(inView(m, 'thread'), true);
   const outer = m.win.document.scrollingElement || m.win.document.documentElement;
   assert.equal(outer.scrollTop, 0, 'the page around the strip never moved');
@@ -473,7 +492,7 @@ test('S2: a scroll cue marks the edge that has more behind it, and clears when n
   tabsOf(m).scrollLeft = 60;
   tabsOf(m).dispatchEvent(new m.win.Event('scroll'));
   assert.deepEqual(cue(), [true, true], 'a scroll by hand updates it');
-  stand.resize(440);
+  stand.resize(544);
   assert.deepEqual(cue(), [false, false], 'wide enough: no cue');
 });
 
@@ -488,7 +507,7 @@ test('S2: in a right-to-left strip the same options are revealed from the other 
   assert.deepEqual([tabsOf(m).hasAttribute('data-more-left'), tabsOf(m).hasAttribute('data-more-right')], [false, true], 'the hidden options are to the right now');
 });
 
-test('S2: with German labels the strip draws all four options and the last one is reachable', async (t) => {
+test('S2: with German labels the strip draws all five options and the last one is reachable', async (t) => {
   const side = german(t);
   const dom = new JSDOM('<!doctype html><body><div class="team-conv"><div id="host"></div></div></body>', { pretendToBeVisual: true });
   layout(dom.window);
@@ -505,7 +524,7 @@ test('S2: with German labels the strip draws all four options and the last one i
   made.openChanges({ scope: 'project' });
   await flush();
   const tabs = () => host.querySelector('.team-col__tabs');
-  assert.deepEqual([...tabs().querySelectorAll('.inv-segmented-option')].map((b) => b.textContent.trim()), ['Arbeitsschritte', 'Änderungen', 'Dateien', 'Unterhaltungsfaden']);
+  assert.deepEqual([...tabs().querySelectorAll('.inv-segmented-option')].map((b) => b.textContent.trim()), ['Arbeitsschritte', 'Direktansicht', 'Änderungen', 'Dateien', 'Unterhaltungsfaden']);
   tabs().querySelector('[data-value="thread"]').focus({ preventScroll: true });
   tabs().dispatchEvent(new dom.window.CustomEvent('inv-segmented-change', { bubbles: true, detail: { id: tabs().dataset.invSegmented, value: 'thread' } }));
   await flush();

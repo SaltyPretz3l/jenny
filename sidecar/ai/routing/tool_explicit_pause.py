@@ -31,6 +31,8 @@ def probe_explicit_pause(loop_run: Any, ordered_calls: Sequence[Any], iteration:
         approved_plan=getattr(context, "approved_plan", None),
         turn_id=str(getattr(runtime, "logical_turn_id", "") or runtime.request_id),
         execution_context=getattr(context, "execution_context", None),
+        request_context=context,  # as the call itself and an approval freeze it (JB-495)
+        request_outcomes=tuple(getattr(loop_run, "outcomes", None) or ()),
     )
     prepared = PreparedToolDeferral.freeze(
         wait=None, call_id=call.call_id, tool_id=call.tool_id, frozen_inputs=frozen,
@@ -55,15 +57,6 @@ def prepare_first_batch_pause(
     )
     if eligible:
         probe_explicit_pause(loop_run, ordered_calls, current_iteration)
-    return eligible
-
-
-def prepare_tool_continuation(loop_run: Any, **boundary: Any) -> bool:
-    """Probe supported boundaries after policy filtering, before any dispatch."""
-    from sidecar.ai.routing.tool_dependency_wait import probe_dependency_wait
-
-    eligible = prepare_first_batch_pause(loop_run, **boundary)
-    probe_dependency_wait(loop_run, **boundary)
     return eligible
 
 

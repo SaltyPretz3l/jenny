@@ -55,9 +55,10 @@
     showFits: true,
     diagnostics: true,
     copyDetails: true,
+    textOnce: true,
   };
   // Row 38 item 1 (B): the recovery that matches a classified load failure.
-  var RECOVERY_ACTIONS = { retry: true, loadSmaller: true, showFits: true, diagnostics: true, copyDetails: true };
+  var RECOVERY_ACTIONS = { retry: true, loadSmaller: true, showFits: true, diagnostics: true, copyDetails: true, textOnce: true };
 
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
     || (typeof require === 'function' ? require('../../../shared/string-utils') : null)).escapeHtml;
@@ -164,7 +165,7 @@
     var state = objectOrEmpty(activation);
     var pending = state.status === 'running' && state.key === card.key;
     var disabled = state.status === 'running'
-      && (action === 'use' || action === 'unload'
+      && (action === 'use' || action === 'unload' || action === 'textOnce'
         || (pending && (action === 'tune' || action === 'remove' || action === 'menu')));
     var name = String(card.displayName || card.tag || 'model');
     var config = {
@@ -185,14 +186,19 @@
       showFits: { label: jt('models.library.showModelsThatFit', 'Show models that fit'), variant: 'secondary' },
       diagnostics: { label: jt('models.library.openDiagnostics', 'Open Diagnostics'), variant: 'secondary' },
       copyDetails: { label: jt('models.library.copyDetails', 'Copy details'), variant: 'ghost' },
+      textOnce: { label: jt('models.library.loadTextOnce', 'Load text only once'), variant: 'secondary' },
     }[action];
     var pendingUse = pending && action === 'use';
+    var waitReason = disabled && action === 'use' && !pending && state.unloading !== true
+      ? jt('models.library.waitForLoad', 'Wait for the current model to finish loading.') : '';
     return {
       id: action,
       label: pendingUse ? jt('models.library.starting', 'Starting…') : config.label,
       variant: config.variant,
       size: 'sm',
       disabled: disabled,
+      title: waitReason,
+      ariaDescription: waitReason,
       ariaLabel: config.ariaLabel || (pendingUse ? 'Starting' : config.label) + ' ' + name,
       className: 'model-card-action model-card-action--' + action
         + (pendingUse ? ' model-card-action--pending' : ''),
@@ -327,16 +333,21 @@
   }
 
   // Plain words for a classified load failure (the engine's own message rides as the title), then an activation error.
+  // One failure is told once: an unclassified cause ('other') only echoes the engine's code, so the activation
+  // message (which names a fix when it knows one) replaces it; a classified cause keeps its sentence and drops
+  // the activation text, which carries the same raw code. The activation's actions stay either way. A stored
+  // failure stamped before this attempt began (activation.startedAt) is an older problem: the newer outcome wins.
   function renderRowNotes(loadFailure, activation, activationMatches) {
+    var activationText = activation.status === 'idle' && activationMatches ? String(activation.message || '').trim() : '';
+    if (loadFailure && activationText && Date.parse(loadFailure.at) < Date.parse(activation.startedAt)) loadFailure = null;
+    else if (loadFailure && activationText && loadFailure.cause === 'other' && !loadFailure.liveRun) loadFailure = null;
+    else if (loadFailure && activationText) activationText = '';
     var failureHtml = loadFailure && loadFailureUtils
       ? '<div class="model-card-note model-card-note--failed" title="' + escapeHtml(loadFailure.message || '') + '">'
         + escapeHtml(loadFailureUtils.causeSentence(loadFailure)) + '</div>'
       : '';
-    var noteHtml = activation.status === 'idle' && activationMatches
-      && String(activation.message || '').trim()
-      ? '<div class="model-card-note model-card-note--error">'
-        + escapeHtml(activation.message) + '</div>' + String(activation.actionsHtml || '')
-      : '';
+    var noteHtml = (activationText ? '<div class="model-card-note model-card-note--error">' + escapeHtml(activationText) + '</div>' : '')
+      + (activation.status === 'idle' && activationMatches ? String(activation.actionsHtml || '') : '');
     // Row 142: "Using build N for this model · starting…" while the switched Use runs.
     var startingHtml = activation.status === 'running' && activationMatches && activation.pendingNote
       ? '<div class="model-card-note">' + escapeHtml(activation.pendingNote) + '</div>' : '';
@@ -490,7 +501,10 @@
 
   // A model on its own llama-server build names it; the bundled build is implied.
   function libraryEngineName(card) {
-    if (isHostedCard(card)) return String(card.engineType);
+    if (isHostedCard(card)) {
+      var names = globalThis.jennyModelLoadFailure || require('../../shared/model-load-failure');
+      return names.cloudEngineName(card.engineType, card.tag || card.key) || String(card.engineType);
+    }
     return (ENGINE_NAMES[card.selectedEngine] || ENGINE_NAMES.ollama)
       + (card.selectedEngine === 'llama-server' && card.customBuild > 0
         ? jt('models.library.buildSuffix', ' · build {build}', { build: card.customBuild }) : '');
@@ -575,8 +589,11 @@
     } else if (model.accelerationEligible === true && model.mtpRunnable !== false) {
       flags.push(libraryFlag(jt('models.library.mtpReady', 'MTP ready'), jt('settings.models.library.flag.mtpReadyTip', 'Can use multi-token prediction on llama-server')));
     }
-    if (model.serving === true) flags.push(libraryFlag(jt('settings.models.library.flag.serving', 'Serving on :{port}', { port: model.servingPort }), jt('settings.models.library.flag.servingTip', 'Loaded on llama-server and holding GPU memory')));
-    else if (model.servingPaused === true) flags.push(libraryFlag(jt('models.library.pausedForImageRender', 'Paused for an image render')));
+    if (model.serving === true) {
+      flags.push(libraryFlag(jt('settings.models.library.flag.serving', 'Serving on :{port}', { port: model.servingPort }), jt('settings.models.library.flag.servingTip', 'Loaded on llama-server and holding GPU memory')));
+      // Row 262 E: loaded without its vision projector for this one load.
+      if (model.textOnly === true) flags.push(libraryFlag(jt('models.library.flag.textOnly', 'Text only for this load'), jt('models.library.flag.textOnlyTip', 'Images are off until you unload or restart this model.')));
+    } else if (model.servingPaused === true) flags.push(libraryFlag(jt('models.library.pausedForImageRender', 'Paused for an image render')));
     else if (model.active === true) flags.push(libraryFlag(jt('activity.state.running', 'Running')));
     if (model.preferredLocal === true) flags.push(libraryFlag(jt('settings.models.library.flag.default', 'Default'), jt('settings.models.library.flag.defaultTip', 'New chats set to Default use this model')));
     if (loadFailure) flags.push(libraryFlag(jt('models.library.didNotLoad', "Didn't load"), '', true));
@@ -762,8 +779,10 @@
       model.catalog.forEach(addRow);
     }
     items.push.apply(items, buildTeamModelItems(merged, opts));
-    if (!items.length) {
-      var raw = String(opts.query == null ? '' : opts.query).trim();
+    var raw = String(opts.query == null ? '' : opts.query).trim();
+    if (!items.length && !raw && opts.pending === true) {
+      items.push({ key: ':reading', html: '<p class="model-library-empty mp-empty" data-item="empty">' + escapeHtml(jt('models.library.reading', 'Reading your models…')) + '</p>' });
+    } else if (!items.length) {
       items.push({ key: ':empty', html: raw
         ? '<p class="model-library-empty mp-empty" data-item="empty">' + escapeHtml(jt('settings.models.library.nothingOnPc', 'Nothing on this PC matches “{query}”. To get it, paste its Ollama tag or its Hugging Face address here.', { query: raw }))
           + (opts.canAddGguf === true ? ' ' + escapeHtml(jt('settings.models.library.alreadyHaveFile', 'Already have the file?')) + ' ' + libraryLink(jt('settings.models.library.addGguf', 'Add GGUF file…'), 'add-gguf') + ' ·' : '')

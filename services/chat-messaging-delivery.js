@@ -29,7 +29,8 @@ const TRANSIENT_REASONS = new Set(['io_failed']);
 
 function createMessageDelivery({
   mailStore, getSessionSummary = () => null, isContinuable = () => true, now = () => new Date(),
-  createId, changed = () => {}, log = () => {}, isRuleLive = () => false,
+  createId, changed = () => {}, log = () => {}, isRuleLive = () => false, ownHelper = () => false,
+  helperPeer = () => false,
 }) {
   const stamp = () => now().toISOString();
   const findOp = (mail, operationId) => mail.outbox.find((record) => record.operation_id === operationId) || null;
@@ -95,7 +96,11 @@ function createMessageDelivery({
       if (session.session_incarnation !== envelope.destination_session_incarnation
         || session.project_id !== envelope.destination_project_id) return { abort: { reason: 'stale_operation' } };
       if (session.archived) return { abort: { reason: 'recipient_archived' } };
-      if (!continuable(getSessionSummary(session.id))) return { abort: { reason: 'recipient_ineligible' } };
+      // Row 257 1D: a helper session takes mail only from its own parent chat while its turn has not ended.
+      const summary = getSessionSummary(session.id);
+      // Wave 6: or from another helper of its run, while both work.
+      if (!continuable(summary) && ownHelper(summary, envelope.source_session_id) !== true
+        && helperPeer(envelope.source_session_id, session.id) !== true) return { abort: { reason: 'recipient_ineligible' } };
       const next = pruneMail(mail, { now: now() });
       if (inboxCapacity(next, envelope).full) return { abort: { reason: 'recipient_backpressure' } };
       next.inbox.push({

@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from sidecar.ai import engine_liveness
 from sidecar.ai.config import FallbackModelConfig, RuntimeConfig, ToolPolicySnapshot
 from sidecar.ai.context.builder import ContextBuilder, RuntimeToolStatus
 from sidecar.ai.context.compaction import CompactionResult
@@ -316,6 +317,26 @@ def test_router_generates_text_when_model_returns_terminal_response() -> None:
     assert decision.thinking_text is not None
     assert decision.thinking_kind == CHAT_THINKING_KIND_STATUS
     assert decision.persist_thinking is False
+
+
+@pytest.mark.parametrize(("finish_reason", "stop"), [("length", "output_length"), ("stop", None)])
+def test_router_names_a_reply_cut_off_at_the_output_limit(finish_reason: str, stop: str | None) -> None:
+    engine = _StubEngine(
+        plans=[_ToolPlan(result=GenerationResult(content="and the ones", finish_reason=finish_reason))]
+    )
+    router = _build_router(
+        config=RuntimeConfig(engine_type="ollama", model="llama3.2"),
+        engine=engine,
+        mcp_client=_StubMCPClient({}),
+    )
+    decision = router.build_chat_decision(
+        request_id="req_cut",
+        messages=[{"role": "user", "content": "hello"}],
+        latest_user_content="hello",
+        mode="chat",
+        approvals_pre_granted=True,
+    )
+    assert (decision.response_text, decision.resumable_stop) == ("and the ones", stop)
 
 
 def test_router_emits_one_personality_overlay_carrying_the_agent_name() -> None:
@@ -772,7 +793,11 @@ def test_router_streaming_suppresses_post_response_analysis() -> None:
     assert "<channel|>" not in combined
 
 
-def test_router_streaming_runtime_times_out_when_next_chunk_blocks() -> None:
+def test_router_streaming_runtime_times_out_when_next_chunk_blocks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # An earlier test in this process may have stamped engine activity, which defers a stall.
+    monkeypatch.setattr(engine_liveness._state, "last_activity_monotonic", None)
     # Block far longer than the watchdog + reader-reclaim grace: stall
     # detection fires at ~model_load_grace (0.05s) and _close_stream_reader
     # then joins the blocked reader for at most 0.5s (H10 bounded reclaim), so
@@ -4759,6 +4784,14 @@ class TestShouldNudgeToolUse:
             )
             is True
         )
+
+    @pytest.mark.parametrize("end", ["<|eot|>", "<|im_end|>\n", "<|eot_id|><|eot_id|>"])
+    def test_end_marker_after_an_answer_is_no_tool_attempt(self, end: str) -> None:
+        """A finished answer that prints its own end marker is not retried."""
+        nudge = AgentKernel._should_nudge_tool_use
+        assert nudge("Done.", f"Done.{end}", self.TOOL_PAYLOAD) is False
+        assert nudge("", end, self.TOOL_PAYLOAD) is True
+        assert nudge("OK", f"OK<|tool_response>junk{end}", self.TOOL_PAYLOAD) is True
 
     def test_prose_tool_mention_triggers_nudge(self) -> None:
         """Model describes tool usage instead of calling it."""

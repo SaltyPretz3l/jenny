@@ -67,6 +67,7 @@
       state.ui.activeView = viewId;
       persistActiveView(viewId);
       if (previousViewId === 'settings' && viewId !== 'settings') {
+        globalThis.inventoryDrawer?.closeAll?.(); // a settings drawer does not follow onto another tab
         fwd.syncUsageVisibility();
         // Off-view, renderSettings skips the page pass and only releases the
         // Appearance effect preview (renderAll no longer paints it here).

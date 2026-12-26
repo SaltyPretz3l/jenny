@@ -3,11 +3,12 @@
 This module exports ``ORNITH15_PROFILE`` only.  It does **not** self-register;
 the registry bootstrap in ``sidecar.ai.app_profiles`` owns registration.
 
-The profile exists for one load-bearing reason: without it, Ollama thinking
-requests fall back to the unprofiled ``repeat_penalty=1.15`` /
-``repeat_last_n=256`` guard in ``ollama_generation._build_options``, and at
-that strength the newline token — the most-repeated token in formatted text —
-is suppressed within a few hundred tokens of thinking. Live evidence
+The profile exists for one load-bearing reason. Until 2026-12-21 an
+unprofiled Ollama thinking request got a forced ``repeat_penalty=1.15`` /
+``repeat_last_n=256`` (``ollama_generation._build_options`` now leaves an
+unprofiled model on its own Modelfile defaults), and at that strength the
+newline token — the most-repeated token in formatted text — is suppressed
+within a few hundred tokens of thinking. Live evidence
 (sess_1788049580063, ornith15:9b-q6-256k): 19/19 reasoning entries with zero
 newlines across multi-KB thoughts, sentence periods glued to the next word,
 and code fences emitted inline. 1.05 keeps a light anti-loop guard while

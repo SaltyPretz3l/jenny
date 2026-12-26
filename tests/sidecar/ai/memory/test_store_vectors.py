@@ -51,9 +51,8 @@ def _schema_names(store: MemoryStore, kind: str) -> set[str]:
     }
 
 
-def test_fresh_store_is_v10_with_the_vector_table_and_its_triggers(store: MemoryStore) -> None:
-    assert SCHEMA_VERSION == 10
-    assert store._connection.execute("PRAGMA user_version").fetchone() == (10,)
+def test_fresh_store_has_the_vector_table_and_its_triggers(store: MemoryStore) -> None:
+    assert store._connection.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,)
     assert "memory_vectors" in _schema_names(store, "table")
     assert {"memory_vectors_invalidate", "memory_vectors_delete"} <= _schema_names(
         store, "trigger"

@@ -72,7 +72,7 @@
   const section = (name, heading, body, count = '') => '<section data-team-project-section="' + name + '"><h3>' + escapeHtml(heading)
     + (count ? ' <span class="team-set-count">' + escapeHtml(count) + '</span>' : '') + '</h3>' + body + '</section>';
 
-  function createHome({ teamId, projectId, store, ctx, reader, call, role, name, onChange, onShow, openAt, open = openIntent }) {
+  function createHome({ teamId, projectId, store, ctx, reader, call, role, name, people = () => 0, onChange, onShow, openAt, open = openIntent }) {
     const ids = { team_id: teamId, project_id: projectId };
     const live = { brain: null, brainOff: false, rev: null, changes: null, boards: null, readingBoards: false, readingChanges: false, againChanges: false, readingBrain: false, againBrain: false,
       busy: new Set(), note: '', boardNote: '', rowKey: '', places: '', disposed: false, plan: null, link: null, update: null, ended: '', status: null, statusReading: false, statusAgain: false };
@@ -86,7 +86,7 @@
       const s = state();
       return Boolean(!live.disposed && row() && s && writes() && s.filesSupported && !s.deleting.has(projectId));
     };
-    const { leftAlone, previewSpec, linkHtml, transferLine } = transferModule.createTransferMarkup({ projectId, live, ctx, state, project, writes, filesWhy, downloadWhy, note, number });
+    const { importChoice, leftAlone, previewSpec, linkHtml, togglePlan, transferLine } = transferModule.createTransferMarkup({ projectId, live, people, ctx, state, project, writes, filesWhy, downloadWhy, note, number });
     const modal = transferModule.createPreviewModal({
       docOf: () => (win && win.document) || globalThis.document || null, live, onClick,
       onAction(id) {
@@ -182,18 +182,17 @@
       if (live.disposed) return;
       live.busy.delete('upload');
       if (!answer.ok) live.note = ctx().errorText(answer.error);
-      else if (typeof answer.token === 'string' && answer.on && answer.off) live.plan = { ...answer, leaveOut: answer.on.ok === true || answer.off.ok !== true };
+      else if (typeof answer.token === 'string' && answer.on && answer.off) live.plan = { ...answer, leaveOut: answer.on.files > 0 || !answer.off.files, skip: new Set(), shown: false };
       changed();
     }
     async function importStart() {
       const plan = live.plan;
       if (!plan || live.busy.has('upload') || live.disposed) return;
       if (!canPreview()) { live.plan = null; changed(); return; }
-      const choice = plan.leaveOut ? plan.on : plan.off;
-      if (!choice || !choice.ok) return;
+      if (!importChoice(plan).ok) return;
       live.busy.add('upload');
       changed();
-      const answer = await store.call('importStart', { ...ids, token: plan.token, leave_out: plan.leaveOut });
+      const answer = await store.call('importStart', { ...ids, token: plan.token, leave_out: plan.leaveOut, skip: [...plan.skip] });
       if (live.disposed) return;
       live.busy.delete('upload');
       live.plan = null;
@@ -531,7 +530,7 @@
         case 'conv-new': onShow({ newConversation: projectId }); return true;
         case 'upload-menu': uploadMenu(target); return true;
         case 'upload-cancel': void run('cancel', 'uploadCancel'); return true;
-        case 'import-leave': if (live.plan) { live.plan.leaveOut = !live.plan.leaveOut; changed(); } return true;
+        case 'import-leave': case 'import-part': case 'import-shown': if (live.plan) { togglePlan(target); changed(); } return true;
         case 'link-update': void updatePick(); return true;
         case 'link-unlink': void unlink(); return true;
         case 'link-menu': linkMenu(target); return true;

@@ -224,7 +224,9 @@ const listingMethods = {
           files.push(relPath);
           return true;
         },
-        shouldSkipDirectory: ignorePolicy.shouldSkipDirectory,
+        // A caller in this process may leave folders out before they are entered.
+        shouldSkipDirectory: (name, relPath) => ignorePolicy.shouldSkipDirectory(name, relPath)
+          || (typeof payload.skip === 'function' && payload.skip(relPath, { directory: true })),
         shouldSkipError: (error) => (
           error?.code === WORKSPACE_FS_ERROR_CODES.NOT_FOUND
           || error?.code === 'ENOENT'

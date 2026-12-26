@@ -32,6 +32,7 @@ module.exports = Object.freeze({
   // never name a path (see JENNY_PRELOAD_INTERNAL_DESCRIPTORS).
   'attachments.prepareDroppedFiles': localMethod('prepareDroppedFiles'),
   'attachments.saveImageAsset': invokeMethod('attachments:save-image-asset'),
+  'attachments.makePictureSmaller': invokeMethod('attachments:make-picture-smaller'),
   'attachments.releaseAssets': invokeMethod('attachments:release-assets'),
   // spellcheck.*: composer spellcheck bridge (services/main/spellcheck-menu-bridge.js).
   // `params.misspelledWord` / `params.dictionarySuggestions` are reachable only
@@ -68,7 +69,32 @@ module.exports = Object.freeze({
   // Row 257 Wave 0: desktop-only per-attempt helper Stop and live messaging.
   'subagentControl.listLive': invokeMethod('subagent-control:list-live'),
   'subagentControl.stop': invokeMethod('subagent-control:stop'),
+  // The wait line's "Stop helper": stops the helper session a chat waits behind, named by its session id only.
+  'subagentControl.stopHelper': invokeMethod('subagent-control:stop-helper'),
   'subagentControl.sendMessage': invokeMethod('subagent-control:send-message'),
   'subagentControl.listMessages': invokeMethod('subagent-control:list-messages'),
+  // Row 257 1E: a chat's background helpers, bulk Stop with per-helper outcomes, promotion of a running
+  // foreground helper, and the completion-notice shown/dismissed marks.
+  'subagentControl.listBackground': invokeMethod('subagent-control:list-background'),
+  'subagentControl.stopBackground': invokeMethod('subagent-control:stop-background'),
+  'subagentControl.promote': invokeMethod('subagent-control:promote'),
+  'subagentControl.markNotified': invokeMethod('subagent-control:mark-notified'),
+  'subagentControl.dismissNotice': invokeMethod('subagent-control:dismiss-notice'),
+  // Row 257 2A: a chat's helpers (settled ones too) listed, read in detail and messaged by helper session.
+  'subagentControl.listHelpers': invokeMethod('subagent-control:list-helpers'),
+  'subagentControl.getHelperDetail': invokeMethod('subagent-control:get-helper-detail'),
+  'subagentControl.messageHelper': invokeMethod('subagent-control:message-helper'),
+  // Row 257 2G: the owner starts a read-only background helper of a chat directly (no model involved).
+  'subagentControl.launchHelper': invokeMethod('subagent-control:launch-helper'),
+  // Row 257 2F: "Open as full chat" -> { ok: true, chatSessionId } or { ok: false, reason }.
+  'subagentControl.openAsChat': invokeMethod('subagent-control:open-as-chat'),
+  // Row 257 Wave 3: Follow up -> { ok, helperSessionId, attempt, mode } or { ok: false, reason, ... }.
+  'subagentControl.previewResume': invokeMethod('subagent-control:preview-resume'),
+  'subagentControl.resumeHelper': invokeMethod('subagent-control:resume-helper'),
+  // Row 257 Wave 4: a writing helper's worktree: { sessionId, helperSessionId } (discard also `confirmed: true`).
+  'subagentControl.reviewHelperEdits': invokeMethod('subagent-control:review-helper-edits'),
+  'subagentControl.mergeHelperEdits': invokeMethod('subagent-control:merge-helper-edits'),
+  'subagentControl.keepHelperEdits': invokeMethod('subagent-control:keep-helper-edits'),
+  'subagentControl.discardHelperEdits': invokeMethod('subagent-control:discard-helper-edits'),
   'subagentControl.onChanged': subscribeMethod('subagent-control:changed'),
 });

@@ -128,7 +128,7 @@ async function streamThreeToolTurn(send, document, window) {
   await settle(document, window, streamId, replay, tools.map((tool) => tool.callId));
 }
 
-test('Answers folds a settled run into one summary row; Thinking shows it as a run line under the heading', async (t) => {
+test('Answers folds a settled run into one summary row; Thinking says it once, in the heading', async (t) => {
   const { window, document, send } = await loadApp(t);
   await streamThreeToolTurn(send, document, window);
   const timeline = timelineOf(document);
@@ -136,7 +136,7 @@ test('Answers folds a settled run into one summary row; Thinking shows it as a r
   // C15: the default view emits the run line as a heading member, in view after the turn's opening note.
   assert.equal(runRows(timeline).length, 1);
   assert.equal(runRows(timeline)[0].getAttribute('data-ledger-member'), 'run');
-  assert.equal(runRows(timeline)[0].getAttribute('data-ledger-show'), 'true');
+  assert.equal(runRows(timeline)[0].getAttribute('data-ledger-show'), null, 'the only group: the heading says it once');
   assert.equal(runRows(timeline)[0].querySelector('.tool-run-summary').textContent, 'Read 3 files');
 
   await switchView(window, document, 'answers');

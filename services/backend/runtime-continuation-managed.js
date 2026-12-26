@@ -1,7 +1,7 @@
 'use strict';
 
 const { completedEffectRefs } = require('../session-runtime/continuation-effect-refs');
-const { assertPredecessorWaitOrder } = require('../session-runtime/dependency-mixed-proof');
+const { assertPredecessorWaitOrder } = require('../session-runtime/continuation-predecessor');
 const { createRuntimeDecisionControl } = require('./runtime-decision-control');
 const { proveDecisionPrefix, readDecisionPredecessor, assertDecisionProgress } = require('./runtime-decision-proof');
 const { hasDurableProof } = require('./conversation-store-port');
@@ -47,10 +47,7 @@ function createManagedContinuationBoundary({ context, checkpointStore, conversat
     params, work: getCurrentWork(), runtime: { ...dependencyRuntime, checkpointStore, conversationStore },
     events: collector.capturedEvents, resourceOperations: gateway.tools });
   const coordinator = new RuntimeContinuationCoordinator({ context: captured, checkpointStore,
-    conversationStore, getCurrentWork, assertCurrent, validateDecision, validateResource,
-    validateDependency: ({ proposal, wait, completedSpawnRefs, dependencyProgress, position, eligibility }) => Boolean(gateway.children?.validateWait(
-      wait.operation_id, proposal.tool_calls?.[0]?.tool_id, proposal.frozen_input?.visible_tool_arguments,
-      completedSpawnRefs, collector.capturedEvents, dependencyProgress ? { ...dependencyProgress, position, eligibility, tool_calls: proposal.tool_calls, frozen_input: proposal.frozen_input } : null)) });
+    conversationStore, getCurrentWork, assertCurrent, validateDecision, validateResource });
   let prefix = null;
   let published = null;
   let waitResources = null;
@@ -58,10 +55,10 @@ function createManagedContinuationBoundary({ context, checkpointStore, conversat
   let settled = null;
   const handle = createRuntimeContinuationOperationHandler({ context: captured, sessionId, traceId, onPublicationFailure,
     coordinator, resourceOperations: gateway.tools, historySelector, assertCurrent, getCurrentWork,
-    validateDecision, validateResource, dependencyOperations: gateway.children, getCanonicalEvents: () => collector.capturedEvents,
-    persistCanonicalPrefix: (validateDependency, pendingCalls, decisionParams) => {
+    validateDecision, validateResource,
+    persistCanonicalPrefix: (pendingCalls, decisionParams) => {
       prefix = persistRuntimeContinuationPrefix({ collector, conversationStore, sessionId,
-        turnId: captured.turn_id, streamId: captured.source_attempt.stream_id, assertCurrent, validateDependency, pendingCalls,
+        turnId: captured.turn_id, streamId: captured.source_attempt.stream_id, assertCurrent, pendingCalls,
         decision: decisionParams?.decision, validateDecision: decisionParams ? () => (decisionParams.phase === 'resource_checkpoint' ? validateResource(decisionParams) : validateDecision(decisionParams))?.valid === true : null });
       capturedEvents = stableJson(collector.capturedEvents);
       return prefix;
@@ -72,9 +69,7 @@ function createManagedContinuationBoundary({ context, checkpointStore, conversat
     const result = await handle(params);
     if (result.status === 'checkpointed') {
       published = normalizeCheckpointRef(result.checkpoint_ref);
-      waitResources = params.phase === 'dependency_checkpoint'
-        ? [{ type: 'dependency', work_id: params.frozen_input.visible_tool_arguments.child_work_id }]
-        : ['pause_probe', 'decision_checkpoint'].includes(params.phase) ? null
+      waitResources = ['pause_probe', 'decision_checkpoint'].includes(params.phase) ? null
         : gateway.tools?.getWaitResources?.(result.operation_id) || null;
       if (params.phase === 'resource_checkpoint') approvedCallGrants?.park({
         streamId: captured.source_attempt.stream_id, call: params.tool_calls[0],

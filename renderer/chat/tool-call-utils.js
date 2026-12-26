@@ -119,8 +119,14 @@
   function getToolDisplayName(toolName, catalogDisplayName) {
     const normalizedName = normalizeString(toolName);
     // User-facing names for implementation names: the todo list is the checklist, report_findings a code review.
+    if (normalizedName === 'run_command') return jt('chat.toolCall.runCommand', 'Run command');
     if (normalizedName === 'todo_write') return jt('chat.toolCall.checklistName', 'Checklist');
     if (normalizedName === 'report_findings') return jt('chat.toolCall.codeReviewName', 'Code review');
+    if (normalizedName === 'message_helper') return jt('chat.toolCall.messageHelper', 'Message helper');
+    if (normalizedName === 'list_dir') return jt('chat.toolCall.listFolder', 'List folder');
+    // A connected (MCP) tool reads "tool (server)", not its id title-cased.
+    const mcp = /^mcp__(.+?)__(.+)$/.exec(normalizedName);
+    if (mcp) return jt('chat.toolCall.mcpToolName', '{tool} ({server})', { tool: mcp[2], server: mcp[1] });
     const normalizedKind = normalizeToolKind(toolName);
     if (!normalizedKind) {
       return 'Tool';
@@ -152,7 +158,8 @@
   });
 
   // Row 215: a scheduled-check transcript row reads "Scheduled checks"; its approval card keeps the tool name.
-  function getToolRowDisplayName(toolName, catalogDisplayName) {
+  function getToolRowDisplayName(toolName, catalogDisplayName, isRunning) {
+    if (normalizeString(toolName) === 'list_dir') return isRunning ? jt('chat.toolCall.listing', 'Listing') : jt('chat.toolCall.listed', 'Listed');
     return /^schedule_(change|list)$/.test(normalizeString(toolName)) ? jt('chat.toolCall.scheduledChecks', 'Scheduled checks') : getToolDisplayName(toolName, catalogDisplayName);
   }
 
@@ -168,7 +175,7 @@
   function formatToolCallSummary(toolName, input, resultMeta) {
     const normalizedToolName = normalizeToolKind(toolName);
     if (!input || typeof input !== 'object') {
-      return getToolDisplayName(toolName);
+      return normalizedToolName === 'list_dir' ? '' : getToolDisplayName(toolName);
     }
     const meta = resultMeta && resultMeta.metadata ? resultMeta.metadata : {};
     switch (normalizedToolName) {
@@ -202,9 +209,15 @@
         const cmd = normalizeString(input.command);
         const desc = input.description ? normalizeString(input.description) : '';
         let label = desc || (cmd ? 'Run ' + clipLabel(_toolApprovalFacts.showInvisible(cmd)) : jt('chat.toolCall.runCommand', 'Run command'));
+        const shell = normalizeString(meta?.shell);
+        if (['cmd.exe', '/bin/sh', 'bash', 'pwsh', 'powershell.exe'].includes(shell)) label = shell + ' · ' + label;
         const exitCode = readToolExitCode(meta);
         if (exitCode != null) label += ' (exit ' + exitCode + ')';
         return label;
+      }
+      case 'list_dir': { // the row's name is the verb; a running step's live line says it with the folder
+        const folder = getToolPrimaryPath(toolName, input) || jt('chat.toolCall.projectFolder', 'the project folder');
+        return resultMeta?.live ? jt('chat.toolCall.listing', 'Listing') + ' ' + folder : folder;
       }
       case 'monitor': {
         const desc = normalizeString(input.description);
@@ -292,7 +305,8 @@
         output_limit: jt('chat.toolCall.sandboxOutputLimit', 'Output limit reached'),
       };
       const parts = [jt('chat.toolCall.dockerSandbox', 'Docker sandbox')];
-      if (statusLabels[status]) parts.push(statusLabels[status]);
+      // A command that never started has no job; its row already says Denied or Cancelled.
+      if (statusLabels[status] && !(status === 'cancelled' && !execution.job_id)) parts.push(statusLabels[status]);
       const exitCode = Number(execution.exit_code ?? execution.exitCode);
       if (Number.isInteger(exitCode)) {
         parts.push(jt('chat.toolCall.sandboxExitCode', 'exit {code}', { code: exitCode }));

@@ -165,7 +165,7 @@ def test_granted_read_carries_its_external_read_grant_for_that_call_only(tmp_pat
     context = _context(tmp_path.resolve())
     outside = str((tmp_path.parent / "reference.md").resolve())
     for tool_name, kind in (("read_file", "file"), ("read_file", "folder"), ("grep_search", "folder")):
-        grant = {"version": 1, "kind": kind, "path": outside}
+        grant = {"version": 2, "kind": kind, "path": outside, "excluded": []}
         callback = _granted_callback(context, {"external_read": grant})
         envelope = callback(operation_id="call_7", tool_name=tool_name, arguments={"path": outside})
         assert envelope["external_read"] == grant
@@ -173,14 +173,15 @@ def test_granted_read_carries_its_external_read_grant_for_that_call_only(tmp_pat
 
 
 @pytest.mark.parametrize(("tool_name", "grant"), [
-    ("write_file", {"version": 1, "kind": "file", "path": "/elsewhere/a.md"}),
-    ("edit_file", {"version": 1, "kind": "folder", "path": "/elsewhere"}),
+    ("write_file", {"version": 2, "kind": "file", "path": "/elsewhere/a.md", "excluded": []}),
+    ("edit_file", {"version": 2, "kind": "folder", "path": "/elsewhere", "excluded": []}),
     # A listing or a search rides only on a folder grant.
-    ("list_dir", {"version": 1, "kind": "file", "path": "/elsewhere/a.md"}),
+    ("list_dir", {"version": 2, "kind": "file", "path": "/elsewhere/a.md", "excluded": []}),
+    ("read_file", {"version": 1, "kind": "file", "path": "/elsewhere/a.md", "excluded": []}),
     ("read_file", {"version": 2, "kind": "file", "path": "/elsewhere/a.md"}),
-    ("read_file", {"version": 1, "path": "/elsewhere/a.md"}),
-    ("read_file", {"version": 1, "kind": "file", "path": "relative/a.md"}),
-    ("read_file", {"version": 1, "kind": "file", "path": "/elsewhere/a.md", "extra": True}),
+    ("read_file", {"version": 2, "path": "/elsewhere/a.md", "excluded": []}),
+    ("read_file", {"version": 2, "kind": "file", "path": "relative/a.md", "excluded": []}),
+    ("read_file", {"version": 2, "kind": "file", "path": "/elsewhere/a.md", "excluded": [], "extra": True}),
 ])
 def test_external_read_grant_on_another_tool_or_malformed_refuses_the_call(
     tmp_path: Path, tool_name: str, grant: dict[str, Any],
@@ -190,3 +191,52 @@ def test_external_read_grant_on_another_tool_or_malformed_refuses_the_call(
     callback = _granted_callback(_context(tmp_path.resolve()), {"external_read": grant})
     with pytest.raises(MCPError, match="malformed"):
         callback(operation_id="call_7", tool_name=tool_name, arguments={"path": "a.md"})
+
+
+def _batch_callback(context: Any, sent: list[dict[str, Any]]) -> Any:
+    def factory(rpc_id: int, **_kwargs: Any) -> _Reader:
+        class _DynamicReader(_Reader):
+            def __call__(self, _timeout: float) -> dict[str, Any]:
+                return {"id": rpc_id, "result": {
+                    "schema_version": 1, "status": "ok",
+                    "operation_id": sent[-1]["params"]["operation_id"],
+                    "helper_batch": {"child_work_id": "w1", "session_id": "s1", "turn_id": "t1"},
+                }}
+
+        return _DynamicReader({})
+
+    return build_operation_admission_callback(
+        request_id="request_1", session_id="session_1", execution_context=context,
+        write_message=sent.append, response_reader_factory=factory, cancel_handle=None,
+    )
+
+
+_SPAWN_FIELDS = {"call_id": "call_7", "ordinal": 1, "count": 1, "task": "look"}
+
+
+def test_admission_exposes_helper_batch_with_the_request_identity(tmp_path: Path) -> None:
+    sent: list[dict[str, Any]] = []
+    callback = _batch_callback(_context(tmp_path.resolve()), sent)
+
+    receipt = callback.helper_batch(action="spawn", operation_id="op_3", **_SPAWN_FIELDS)
+
+    assert receipt.child_work_id == "w1"
+    params = sent[0]["params"]
+    assert (params["request_id"], params["session_id"], params["authority_revision"]) == (
+        "request_1", "session_1", "rev_1",
+    )
+    assert (params["kind"], params["operation_id"], params["action"]) == (
+        "helper_batch", "op_3", "spawn",
+    )
+
+
+def test_the_fenced_wrapper_copies_helper_batch(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from sidecar.runtime.subagent_control_dispatch import wrap_fenced_operation_admission
+
+    callback = _batch_callback(_context(tmp_path.resolve()), [])
+    fenced = wrap_fenced_operation_admission(callback, SimpleNamespace(is_fenced=lambda: False))
+
+    assert fenced.helper_batch is callback.helper_batch
+    assert fenced.helper_worktree is callback.helper_worktree

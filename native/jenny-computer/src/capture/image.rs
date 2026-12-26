@@ -43,6 +43,15 @@ pub struct Fitted {
     pub picture: Rgba,
 }
 
+/// A point in picture pixels where `draw_crosshair` places the last-click marker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Mark {
+    pub x: u32,
+    pub y: u32,
+    /// The size of the picture the point was chosen on, when the caller said.
+    pub frame: Option<(u32, u32)>,
+}
+
 /// Smallest long edge `fit_png` will shrink to before answering `too_large`.
 pub const MIN_LONG_EDGE: u32 = 64;
 /// Each retry multiplies the long edge by this (4 / 5).
@@ -229,6 +238,68 @@ pub fn fit_png(src: &Rgba, max_long_edge: u32, max_bytes: usize) -> Result<Fitte
         edge = (u64::from(edge) * SHRINK_NUM / SHRINK_DEN) as u32;
         if edge < MIN_LONG_EDGE {
             return Err(FitError::TooLarge);
+        }
+    }
+}
+
+/// Draw a high-contrast crosshair centered at `mark` on a copy of the final picture so the model
+/// can see where its last pointer action landed. Out-of-bounds points are a no-op.
+pub fn draw_crosshair(picture: &mut Rgba, mark: Mark) {
+    if mark.x >= picture.width || mark.y >= picture.height {
+        return;
+    }
+    const ARM: i64 = 12;
+    const GAP: i64 = 3;
+    const RING_R: i64 = 5;
+    const OUTLINE: [u8; 4] = [0, 0, 0, 255];
+    const FILL: [u8; 4] = [255, 45, 85, 255];
+    let w = i64::from(picture.width);
+    let h = i64::from(picture.height);
+    let cx = i64::from(mark.x);
+    let cy = i64::from(mark.y);
+
+    let mut plot = |px: i64, py: i64, color: [u8; 4]| {
+        if px < 0 || py < 0 || px >= w || py >= h {
+            return;
+        }
+        let idx = ((py * w + px) as usize) * 4;
+        if let Some(slot) = picture.data.get_mut(idx..idx + 4) {
+            slot.copy_from_slice(&color);
+        }
+    };
+
+    // Outline pass for arms and ring (readable over both dark and light UIs).
+    for d in -ARM..=ARM {
+        if d.abs() < GAP {
+            continue;
+        }
+        for o in [-1i64, 1] {
+            plot(cx + d, cy + o, OUTLINE);
+            plot(cx + o, cy + d, OUTLINE);
+        }
+    }
+    for dy in -(RING_R + 1)..=(RING_R + 1) {
+        for dx in -(RING_R + 1)..=(RING_R + 1) {
+            let r2 = dx * dx + dy * dy;
+            if ((RING_R - 1) * (RING_R - 1)..=(RING_R + 1) * (RING_R + 1)).contains(&r2) {
+                plot(cx + dx, cy + dy, OUTLINE);
+            }
+        }
+    }
+    // Bright fill pass on top.
+    for d in -ARM..=ARM {
+        if d.abs() < GAP {
+            continue;
+        }
+        plot(cx + d, cy, FILL);
+        plot(cx, cy + d, FILL);
+    }
+    for dy in -RING_R..=RING_R {
+        for dx in -RING_R..=RING_R {
+            let r2 = dx * dx + dy * dy;
+            if (RING_R * RING_R - RING_R..=RING_R * RING_R + RING_R).contains(&r2) {
+                plot(cx + dx, cy + dy, FILL);
+            }
         }
     }
 }
@@ -472,5 +543,46 @@ mod tests {
     fn an_impossible_cap_is_too_large() {
         let frame = noise(300, 300, 9);
         assert_eq!(fit_png(&frame, 300, 100).unwrap_err(), FitError::TooLarge);
+    }
+
+    #[test]
+    fn draw_crosshair_marks_arms_leaves_center_and_ignores_oob() {
+        let mut pic = flat(40, 40, [20, 30, 40, 255]);
+        draw_crosshair(
+            &mut pic,
+            Mark {
+                x: 20,
+                y: 20,
+                frame: None,
+            },
+        );
+        let px = |x: u32, y: u32| -> [u8; 4] {
+            let i = ((y * pic.width + x) as usize) * 4;
+            [
+                pic.data[i],
+                pic.data[i + 1],
+                pic.data[i + 2],
+                pic.data[i + 3],
+            ]
+        };
+        // Exact center stays untouched so the clicked pixel remains visible.
+        assert_eq!(px(20, 20), [20, 30, 40, 255]);
+        // Arm pixels carry the bright crosshair color.
+        assert_eq!(px(28, 20), [255, 45, 85, 255]);
+        assert_eq!(px(20, 12), [255, 45, 85, 255]);
+        // Far pixels stay untouched.
+        assert_eq!(px(0, 0), [20, 30, 40, 255]);
+        // Out-of-bounds is a no-op.
+        let mut oob = flat(10, 10, [1, 2, 3, 255]);
+        let before = oob.data.clone();
+        draw_crosshair(
+            &mut oob,
+            Mark {
+                x: 10,
+                y: 5,
+                frame: None,
+            },
+        );
+        assert_eq!(oob.data, before);
     }
 }

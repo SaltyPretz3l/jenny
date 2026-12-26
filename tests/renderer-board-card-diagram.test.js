@@ -377,6 +377,7 @@ test('"Edit source" opens the source by hand; a press on the button neither sele
   assert.ok(button, 'offered while the board can be edited');
   assert.equal(button.textContent.trim(), 'Edit source');
   assert.ok(button.title, 'it has a tooltip');
+  assert.ok(button.closest('.board-diagram__tools')?.querySelector('[data-board-diagram-break]'), 'in one row with "Break apart"');
   button.dispatchEvent(new h.window.MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, clientX: 5, clientY: 5 }));
   assert.deepEqual(h.editor.getSelection(), [], 'the press did not reach the canvas');
   button.click();

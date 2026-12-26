@@ -269,6 +269,18 @@ test('restartRequired adds the row to the restart list after a saved change and 
   assert.equal(foundation.restartList.has(flag.id), false);
 });
 
+test('a put back from another page clears the tag on the setting\'s own row', async (t) => {
+  const { mode } = fresh({ mode: { restartRequired: true } });
+  const h = row193([mode]);
+  t.after(() => { h.dispose(); foundation.restartList.clear(); });
+  foundation.restartList.clear();
+  h.change(mode, 'b');
+  await flush();
+  assert.equal(h.row(mode).querySelector('.settings-field-tag').textContent, 'Restart to apply');
+  foundation.restartList.remove(mode.id);
+  assert.equal(h.row(mode).querySelector('.settings-field-tag'), null);
+});
+
 test('one tag at most, in the order Managed, then Restart to apply, then Modified', async (t) => {
   const { mode } = fresh({ mode: { restartRequired: true, managedBy: 'Set elsewhere.' } });
   const h = row193([mode], { mode: 'b' });

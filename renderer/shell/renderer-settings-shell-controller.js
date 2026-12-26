@@ -451,6 +451,7 @@
       // a deep link (Team tab > Open Team settings) would resolve a flagged page as hidden. Apply the flags first.
       settingsNavUtils.syncFeatureFlaggedSettings?.(globalDocument, state.features?.featureFlags);
       if ((settingsNavController?.resolveSectionId?.(normalizedSectionId) ?? normalizedSectionId) !== normalizedSectionId) return false;
+      const openedFrom = globalDocument?.activeElement; // the link that was pressed
       setActiveView('settings');
       if (settingsNavController?.setActiveSection?.(normalizedSectionId) === false) return false;
       if (options.refresh === true && previousSectionId === normalizedSectionId) {
@@ -463,17 +464,44 @@
       whenSettingsPageReady(() => {
         // A link to a retired page (Dictation, Offline) shows the group that holds its rows on the host page.
         const retiredId = /^[A-Za-z]+$/.test(String(sectionId)) && String(sectionId) !== normalizedSectionId ? String(sectionId) : '';
-        const target = options.focusId ? globalDocument?.getElementById?.(String(options.focusId))
-          : (retiredId ? globalDocument?.querySelector?.(`[data-settings-merged-section="${retiredId}"]`) : null);
-        if (target) {
+        const show = (target) => {
           globalWindow?.requestAnimationFrame?.(() => {
             const focusable = 'button, input, select, textarea, [href], [tabindex]';
             const control = [...target.querySelectorAll(focusable), target]
               .find((el) => el.matches(focusable) && !el.disabled && el.getAttribute('tabindex') !== '-1' && !el.closest('[hidden]'));
             control?.focus({ preventScroll: true });
-            target.scrollIntoView?.({ block: 'start' });
+            // On Models, 'start' leaves the row under the sticky Running now panel.
+            target.scrollIntoView?.({ block: normalizedSectionId === 'models' ? 'center' : 'start' });
           });
-        }
+        };
+        // The focus is then held for about two seconds: the control can start disabled (Model roles waits for the
+        // Jenny chat), be repainted, or lose the focus to the page heading. Any key, press or wheel ends the hold.
+        const hold = (focusId) => {
+          let moved = false;
+          const stop = () => { moved = true; };
+          const events = ['pointerdown', 'keydown', 'wheel'];
+          events.forEach((type) => globalDocument?.addEventListener?.(type, stop, true));
+          const tick = (left) => setTimeout(() => {
+            const target = globalDocument?.getElementById?.(focusId);
+            const active = globalDocument?.activeElement;
+            const idle = active && (active === globalDocument.body || active === openedFrom || /^H[1-6]$/.test(active.tagName));
+            const holding = !moved && state.ui.activeSettingsSection === normalizedSectionId;
+            if (holding && idle && target && !target.disabled) target.focus?.({ preventScroll: true });
+            if (holding && left > 1) tick(left - 1);
+            else events.forEach((type) => globalDocument?.removeEventListener?.(type, stop, true));
+          }, 50);
+          tick(40);
+        };
+        // A block that loads on the page's first visit (Model roles) is not there yet: wait for it, up to about two seconds.
+        const find = (left) => {
+          const target = options.focusId ? globalDocument?.getElementById?.(String(options.focusId))
+            : (retiredId ? globalDocument?.querySelector?.(`[data-settings-merged-section="${retiredId}"]`) : null);
+          if (target) {
+            show(target);
+            if (options.focusId) hold(String(options.focusId));
+          } else if (options.focusId && left > 0 && state.ui.activeSettingsSection === normalizedSectionId) setTimeout(() => find(left - 1), 50);
+        };
+        find(40);
       });
       return true;
     }
@@ -537,7 +565,7 @@
         composerModelSelectEl: dom.composerModelSelect,
       },
       callbacks: {
-        getCurrentRuntimePreferences, getRuntimePreferencesFromSession, appendClientLog,
+        getCurrentRuntimePreferences, getRuntimePreferencesFromSession, appendClientLog, showToastMessage,
         normalizeAppearancePreferences,
         getPalettePresets,
         previewAppearancePalette,
@@ -588,6 +616,7 @@
         state, documentRef: globalDocument, windowRef: globalWindow, renderSettings,
         revealSetting: (id) => settingsNavController?.revealSetting?.(id),
         openSection: (id) => navigateSettingsSection(id),
+        refreshSkills: refreshSkillsState,
       }) || null;
       return changedSettings;
     }

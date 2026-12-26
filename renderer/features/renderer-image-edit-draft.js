@@ -6,6 +6,8 @@
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || ((key, fallback) => fallback);
   const KEY = 'jenny.image-edit-drafts.v1';
   const ID = /^[a-zA-Z0-9_-]{1,240}$/;
+  // A drawn picture reads as PNG data; one the person attached is shown from its file.
+  const SHOWABLE = /^(?:data:image\/png;base64,|file:\/\/\/)/;
   const clone = (x) => JSON.parse(JSON.stringify(x));
   function valid(record) {
     return record && ID.test(record.sessionId || '') && ID.test(record.artifactId || '')
@@ -62,7 +64,7 @@
         if (!host) continue;
         const record = records.get(binding.sessionId);
         if (!record) { removeCard(host); continue; }
-        if (cards.get(host)?.revision === record.revision) continue;
+        if (cards.get(host)?.revision === record.revision && !cards.get(host).retry) continue;
         removeCard(host);
         const view = inventory.createCard(doc, { remove: jt('imageEdit.remove', 'Remove image edit'), preview: jt('imageEdit.preview', 'Image selected for editing') });
         view.revision = record.revision; cards.set(host, view); host.prepend(view.root);
@@ -72,10 +74,14 @@
         Promise.resolve(readArtifact(record.sessionId, record.artifactId)).then(result => {
           if (disposed || cards.get(host) !== view || !getBindings().some(b => b.sessionId === record.sessionId && (b.input?.closest('.composer') || b.input?.parentElement) === host)) return;
           const src = result?.asset_data_url;
-          if (typeof src !== 'string' || !/^data:image\/png;base64,/.test(src)) throw new Error('unavailable');
+          if (typeof src !== 'string' || !SHOWABLE.test(src)) throw new Error('unavailable');
           view.image.onload = () => { if (cards.get(host) === view) selectionUtils.draw(view.canvas, record.region, record.width, record.height, 0.12); };
           view.image.src = src;
-        }).catch(() => { if (cards.get(host) === view) view.text.textContent = jt('chat.artifactFigure.unavailable', 'Image unavailable'); });
+        }).catch(() => {
+          if (cards.get(host) !== view) return;
+          view.text.textContent = jt('chat.artifactFigure.unavailable', 'Image unavailable');
+          view.retry = record.artifactId.startsWith('image_'); // an attached picture is looked up in the chat, which may load after its draft
+        });
       }
     }
     function restore(record) {
@@ -88,7 +94,7 @@
       if (disposed || !valid(record) || !getBindings().some(b => b.sessionId === record.sessionId)) return false;
       const read = await readArtifact(record.sessionId, record.artifactId);
       const binding = getBindings().find(b => b.sessionId === record.sessionId);
-      if (disposed || !binding || !read?.asset_data_url?.startsWith('data:image/png;base64,')) return false;
+      if (disposed || !binding || !SHOWABLE.test(read?.asset_data_url || '')) return false;
       const item = { ...normalize(record), title: String(read.artifact?.title || '').slice(0, 100), revision: Date.now().toString(36) + Math.random().toString(36).slice(2) };
       records.delete(item.sessionId); records.set(item.sessionId, item);
       while (records.size > 16) records.delete(records.keys().next().value);

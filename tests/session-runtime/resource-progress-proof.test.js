@@ -34,7 +34,7 @@ test('resource prefix proves only completed results and the exact unstarted suff
 });
 
 test('resource predecessor consumes only an ordered prefix before executing a later call', () => {
-  const { assertPredecessorWaitOrder } = require('../../services/session-runtime/dependency-mixed-proof');
+  const { assertPredecessorWaitOrder } = require('../../services/session-runtime/continuation-predecessor');
   const previous = { kind: 'before_tool_dispatch', position: { ordered_call_ids: ['a', 'b'] }, completed_effect_refs: [] };
   const next = ids => ({ position: { ordered_call_ids: ids }, source_attempt: { stream_id: 'new' },
     completed_effect_refs: ['a', 'b'].filter(id => !ids.includes(id)).map(call_id => ({ call_id })) });
@@ -45,4 +45,31 @@ test('resource predecessor consumes only an ordered prefix before executing a la
   assert.throws(() => assertPredecessorWaitOrder(previous, next([]), [event('a', 'tool_executing', 1), event('b', 'tool_executing', 2), event('a', 'tool_result', 3), event('b', 'tool_result', 4)]));
   const unstarted = next(['a', 'b']); unstarted.completed_effect_refs.push({ call_id: 'new_call' });
   assert.throws(() => assertPredecessorWaitOrder(previous, unstarted, [event('new_call', 'tool_result', 1)]));
+});
+
+test('decision progress refuses missing prior pending outcomes, reordered calls and replenished budgets', () => {
+  const { assertDecisionProgress } = require('../../services/backend/runtime-decision-proof');
+  const savedCalls = ['approved', 'dropped'].map(call_id => ({ call_id, tool_id: 'read_file' }));
+  const position = { tool_call_limit: 20, tool_calls_consumed: 3, current_iteration: 2,
+    completed_iterations: 2, remaining_iterations: 6, active_budget_ms_remaining: 5000 };
+  const previous = { kind: 'before_decision_wait', position, completed_effect_refs: [] };
+  const current = { prior_effect_count: 0, position: { ...position, tool_calls_consumed: 4 },
+    completed_effect_refs: savedCalls.map(call => ({ ...call, success: call.call_id === 'approved' })) };
+  const next = [{ call_id: 'next_1', tool_id: 'read_file' }];
+  assert.doesNotThrow(() => assertDecisionProgress(previous, current, savedCalls, next));
+  assert.throws(() => assertDecisionProgress(previous, { ...current, completed_effect_refs: current.completed_effect_refs.slice(0, 1) }, savedCalls, next), /pending_progress/);
+  for (const patch of [{ tool_call_limit: 21 }, { tool_calls_consumed: 3 },
+    { remaining_iterations: 7 }, { active_budget_ms_remaining: 5001 }]) {
+    assert.throws(() => assertDecisionProgress(previous, { ...current, position: { ...current.position, ...patch } }, savedCalls, next));
+  }
+  assert.throws(() => assertDecisionProgress(previous, { ...current, completed_effect_refs: [] }, savedCalls, [...savedCalls].reverse()), /pending_order/);
+});
+
+test('completed effect refs accept a ceiling-sized turn and refuse one event more', () => {
+  const { completedEffectRefs } = require('../../services/session-runtime/continuation-effect-refs');
+  const { MAX_CONTINUATION_TURN_EVENTS } = require('../../services/session-runtime/continuation-events');
+  const reasoning = { kind: 'reasoning_phase', payload: { text: 'r' } };
+  assert.deepEqual(completedEffectRefs(Array(MAX_CONTINUATION_TURN_EVENTS).fill(reasoning)), []);
+  assert.throws(() => completedEffectRefs(Array(MAX_CONTINUATION_TURN_EVENTS + 1).fill(reasoning)),
+    /runtime_continuation_effects_unproven/);
 });

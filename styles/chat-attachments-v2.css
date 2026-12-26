@@ -105,7 +105,8 @@
   outline-offset: 2px;
 }
 
-/* Sent files under the marks: text files as the composer-tray tile (no remove), images and audio as they were. */
+/* Sent files under the marks. Row 275: a text file, a sound and a video are one tile, a lead area then the name and
+ * what Jenny got of it. */
 .message-files {
   display: flex;
   flex-wrap: wrap;
@@ -116,15 +117,136 @@
 }
 
 .message-file {
+  position: relative;
   display: inline-grid;
-  grid-template-columns: 26px minmax(0, 1fr);
+  grid-template-columns: 64px minmax(0, 1fr);
   align-items: center;
-  column-gap: 9px;
-  height: 48px;
-  max-width: min(232px, 100%);
-  padding: 0 var(--space-6) 0 var(--space-5);
+  column-gap: var(--space-5);
+  inline-size: min(300px, 100%);
+  height: 60px;
+  padding-inline-end: var(--space-5);
   border-radius: 10px;
+  overflow: hidden;
   background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+}
+
+.message-file-lead {
+  position: relative;
+  display: grid;
+  place-items: center;
+  block-size: 60px;
+  padding: 0;
+  border: 0;
+  background: color-mix(in srgb, var(--text-primary) 7%, transparent);
+  color: var(--text-primary);
+}
+
+.message-file-lead--open,
+.message-picture {
+  cursor: zoom-in;
+}
+
+.message-file-lead--open:focus-visible,
+.message-picture:focus-visible,
+.message-pictures-more:focus-visible {
+  outline: 2px solid var(--focus-outline);
+  outline-offset: -2px;
+}
+
+.message-media-image {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+}
+
+.message-file-lead > .message-media-image {
+  position: absolute;
+  inset: 0;
+}
+
+[data-unavailable] > .message-media-image {
+  visibility: hidden;
+}
+
+.message-media-play {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--bg-base) 78%, transparent);
+  color: var(--text-primary);
+}
+
+button.message-media-play {
+  cursor: pointer;
+}
+
+button.message-media-play:hover {
+  background: var(--bg-base);
+}
+
+.message-media-play svg {
+  width: 14px;
+  height: 14px;
+  fill: currentColor;
+}
+
+/* Two or more sent pictures: one block, four shown, "+4" over the last until it is pressed. */
+.message-pictures {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 168px));
+  grid-auto-rows: 118px;
+  gap: var(--space-2);
+  max-width: 100%;
+  margin-top: var(--space-4);
+  margin-inline-start: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.message-pictures[data-count="3"] > :first-child {
+  grid-column: 1 / -1;
+}
+
+.message-pictures[data-expanded="true"] {
+  grid-template-columns: repeat(4, minmax(0, 124px));
+  grid-auto-rows: 88px;
+}
+
+.message-pictures[data-expanded="false"] > .message-pictures-more ~ .message-picture {
+  display: none;
+}
+
+.message-picture {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: var(--bg-surface-2);
+}
+
+.message-pictures-more {
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline-end: 0;
+  inline-size: calc(50% - 2px);
+  block-size: 118px;
+  border: 0;
+  background: rgb(0 0 0 / 0.55);
+  color: #fff;
+  font-size: var(--font-size-title);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.message-pictures-more:hover {
+  background: rgb(0 0 0 / 0.65);
 }
 
 .message-file-icon {
@@ -276,10 +398,26 @@
   font-variant-numeric: tabular-nums;
 }
 
+.composer-pictures {
+  display: flex;
+  flex: 1 0 100%;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: 3px;
+  margin: -3px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.composer-attachment--image {
+  width: 88px;
+  height: 72px;
+}
+
 .composer-attachment-thumb {
   display: block;
-  width: 56px;
-  height: 56px;
+  width: 100%;
+  height: 100%;
   padding: 0;
   border: 0;
   border-radius: var(--radius-md);
@@ -336,38 +474,27 @@
   background: color-mix(in srgb, var(--text-primary) 10%, transparent);
 }
 
-/* A thumbnail's remove is a small disc on its corner, shown on hover or keyboard focus. */
+/* A picture's remove is a small disc inside its corner, always there. */
 .composer-attachment--image .composer-attachment-remove {
   position: absolute;
-  inset-block-start: -6px;
-  inset-inline-end: -6px;
-  width: 20px;
-  height: 20px;
-  background: var(--bg-base);
+  inset-block-start: var(--space-2);
+  inset-inline-end: var(--space-2);
+  background: color-mix(in srgb, var(--bg-base) 82%, transparent);
   color: var(--text-primary);
-  box-shadow: 0 0 0 1px var(--border-default);
-  opacity: 0;
-}
-
-.composer-attachment--image:hover .composer-attachment-remove,
-.composer-attachment--image:focus-within .composer-attachment-remove,
-.composer-attachment--over .composer-attachment-remove {
   opacity: 1;
 }
 
 .composer-attachment--image .composer-attachment-remove:hover {
-  background: var(--bg-surface-2);
+  background: var(--bg-base);
 }
 
-/* Past the per-message image limit; the reason is the composer status line. */
+/* No room for this picture; the line below says why. */
 .composer-attachment--over .composer-attachment-thumb {
-  opacity: 0.4;
-  box-shadow: inset 0 0 0 2px var(--state-warning);
+  opacity: 0.35;
 }
 
 .composer-attachment--pending.composer-attachment--image {
   justify-content: center;
-  width: 56px;
   background: color-mix(in srgb, var(--text-primary) 4%, transparent);
 }
 
@@ -383,6 +510,35 @@
   align-items: center;
   align-self: center;
   gap: var(--space-2);
+}
+
+.composer-picture-line {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-footnote);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The words shorten their line before the dot or the buttons leave it. */
+.composer-picture-line > :not(.status-dot, .composer-picture-line-end) {
+  flex: 1 1 180px;
+}
+
+.composer-picture-line b {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.composer-picture-line-end {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-inline-start: auto;
 }
 
 .composer-attachment-count {
@@ -430,8 +586,7 @@
 
 /* Row 143 S4: a name keeps its extension; only the stem shortens. Markup: two spans inside the name span. */
 .composer-attachment-name,
-.message-file-name,
-.inv-artifact-figure--video .inv-artifact-figure-title {
+.message-file-name {
   display: flex;
   min-width: 0;
 }
@@ -448,10 +603,15 @@
   white-space: nowrap;
 }
 
+/* What Jenny gets of a sound or a video is on its tile, so the tile is wide enough to say it. */
+.composer-attachment--audio,
+.composer-attachment--video {
+  max-width: min(320px, 100%);
+}
+
 /* A video in the message box: its first still in place of the page icon. */
 .composer-attachment--video {
   grid-template-columns: 48px minmax(0, 1fr) 22px;
-  max-width: min(260px, 100%);
   padding-inline: 6px;
 }
 
@@ -484,52 +644,21 @@
   opacity: 0.4;
 }
 
-/* A sent audio clip: the sent-file tile with a play button in the icon slot and a seek line along its floor. */
-.message-audio {
-  position: relative;
-  grid-template-columns: 30px minmax(0, 1fr);
-  min-width: 220px;
-}
-
-.message-audio-play {
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--text-primary) 10%, transparent);
-  color: var(--text-primary);
-  cursor: pointer;
-  transition: background-color var(--transition-fast);
-}
-
-.message-audio-play:hover {
-  background: color-mix(in srgb, var(--text-primary) 16%, transparent);
-}
-
-.message-audio-play svg {
-  width: 14px;
-  height: 14px;
-  fill: currentColor;
-}
-
-.message-audio-play:focus-visible,
+/* A sent sound: a seek line along the tile's floor. */
+.message-media-play:focus-visible,
 .message-audio-track:focus-visible {
   outline: 2px solid var(--focus-outline);
   outline-offset: 2px;
 }
 
-.message-audio .message-file-meta,
-.inv-artifact-figure--video .inv-artifact-figure-meta {
+.message-file-meta {
   font-variant-numeric: tabular-nums;
 }
 
 .message-audio-track {
   position: absolute;
-  inset-inline: var(--space-5) var(--space-6);
-  inset-block-end: 6px;
+  inset-inline: calc(64px + var(--space-5)) var(--space-5);
+  inset-block-end: 5px;
   height: 3px;
   border-radius: 2px;
   background: color-mix(in srgb, var(--text-primary) 10%, transparent);
@@ -552,30 +681,9 @@
   background: var(--text-secondary);
 }
 
-/* A sent video: the sent-image figure with the name and "0:08 · 8 stills, no sound" under it. */
-.inv-artifact-figure--video .inv-artifact-figure-caption {
-  display: grid;
-  min-width: 0;
-}
-
-.inv-artifact-figure--video .inv-artifact-figure-meta {
-  color: var(--text-muted);
-  font-size: var(--font-size-caption);
-}
-
 @media (max-width: 700px) {
-  .composer-attachment--file,
-  .composer-attachment--audio {
+  .composer-attachment--file {
     max-width: min(180px, 100%);
-  }
-
-  .composer-attachment--video {
-    max-width: min(200px, 100%);
-  }
-
-  .message-audio {
-    min-width: 0;
-    max-width: min(260px, 100%);
   }
 }
 

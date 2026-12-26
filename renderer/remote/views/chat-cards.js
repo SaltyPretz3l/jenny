@@ -1,142 +1,93 @@
 'use strict';
 
-// Chat room v1.1 cards & read-only sheets: Next-Step inline band (D1 A), read-only proposal previews
-// (Git/Command/Session — "Open on desktop"), photo thumbnails + tap-to-zoom lightbox, voice duration pills,
-// and the read-only Changes / Edited-files bottom sheet.
-const { el, clear, button, rowButton, sheet } = require('../remote-dom');
+// Chat room cards: the approval cards under the chat, the Next-Step inline band (D1 A), read-only proposal previews
+// (Git/Command/Session — "Open on desktop"), photo thumbnails + tap-to-zoom lightbox, voice duration pills, and the chat
+// header with its way into the project's files.
+const { oneAtATime } = require('../remote-state');
+const { el, button, rowButton } = require('../remote-dom');
+const { openLayer } = require('../remote-overlay');
 const { icon } = require('../remote-icons');
+const { animate, enter } = require('../remote-motion');
+const { reconcileList } = require('../remote-list');
+const { answerButtons, markAnswering, receiptFor } = require('./answer-card');
+const {
+  describeItem, itemKey, answerRequest, sendAnswer, noticeText, refusalText,
+} = require('./inbox-view');
+const { createChatActions } = require('./chat-actions');
+const { openChatHow } = require('./chat-how');
+const { openChatWork } = require('./chat-work');
 
-const BAD_STATUS = new Set(['denied', 'cancelled', 'timeout', 'error']);
-
-function stepsText(count, jt) {
-  return count === 1 ? jt('remote.pwa.chat.oneStep', '1 step') : jt('remote.pwa.chat.steps', '{count} steps', { count });
+function approvalRow(doc, { item, info }, { jt, onOpenItem, onAnswer }) {
+  const row = rowButton(doc, { title: info.what, fact: info.fact, tone: 'waiting', trailing: icon(doc, 'chevRight') });
+  row.addEventListener('click', () => onOpenItem(info));
+  const parts = [row];
+  if (info.canAnswerInline) {
+    const why = item.can_allow === false ? jt('remote.pwa.inbox.allowOnPc', 'This one can only be allowed on your PC.') : '';
+    parts.push(answerButtons(doc, jt, { why, onDecide: (decision) => onAnswer(item, info, decision) }));
+    if (why) parts.push(el(doc, 'p', { className: 'rp-note rp-tray__why', data: { role: 'allow-on-pc' }, text: why }));
+  }
+  return el(doc, 'li', { data: { 'item-key': info.key } }, parts);
 }
 
-function stepLabel(step, toolWords) {
-  const parts = [step.summary || toolWords(step.tool_name)];
-  if (BAD_STATUS.has(step.status)) parts.push(step.status);
-  return parts.join(' · ');
-}
-
-function renderWorkLine(doc, {
-  steps,
-  current,
-  thinking = '',
-  open = false,
-  elapsedSec = 0,
-  hasLiveText = false,
-  hasLiveThinking = false,
-  pauseDisabled = false,
-  pauseAriaDesc = '',
-  jt,
-  toolWords,
-  renderDiff,
-  onToggle,
-  onPause,
+// This chat's cards under the messages. A card keeps its node until what it asks changes; the one being answered stays
+// put until the reply says how it went, and an answered one says so and closes.
+function createApprovalTray(doc, host, {
+  jt, state, transport, nav, sessionId, wanted,
 }) {
-  const parts = [];
-  if (current === 'paused') {
-    parts.push(jt('remote.pwa.chat.paused', 'Paused'));
-    if (steps.length) parts.push(stepsText(steps.length, jt));
-  } else if (current === 'working') {
-    const latest = steps.filter((step) => step.status === 'running' || step.status === 'pending_approval').at(-1) || steps.at(-1);
-    if (latest) {
-      parts.push(jt('remote.pwa.chat.working', 'Working'));
-      if (steps.length) parts.push(stepsText(steps.length, jt));
-      parts.push(stepLabel(latest, toolWords));
-    } else if (hasLiveText) {
-      parts.push(jt('remote.pwa.chat.writing', 'Writing'));
-    } else if (hasLiveThinking) {
-      parts.push(jt('remote.pwa.chat.thinking', 'Thinking'));
-    } else {
-      parts.push(jt('remote.pwa.chat.working', 'Working'));
+  const list = el(doc, 'ul', { className: 'rp-list' });
+  const note = el(doc, 'p', { className: 'rp-note rp-notice', attrs: { role: 'status' } });
+  host.appendChild(el(doc, 'div', { className: 'rp-tray' }, [list]));
+  host.appendChild(note);
+  const answering = new Map();
+  const decided = new Map();
+  let cardNote = '';
+  let shown = null;
+
+  function cardItems() {
+    const items = state.get().inbox.filter((item) => item.session_id === sessionId);
+    for (const [key, flight] of answering) {
+      if (!items.some((item) => itemKey(item) === key)) items.splice(flight.at, 0, flight.item);
     }
-    if (elapsedSec >= 1) parts.push(`${elapsedSec}s`);
-  } else if (steps.length) {
-    parts.push(stepsText(steps.length, jt));
-  } else if (thinking) {
-    parts.push(jt('remote.pwa.chat.thought', 'Thought'));
+    return items;
   }
 
-  const toggle = button(doc, {
-    id: 'work-toggle',
-    plain: true,
-    className: 'rp-work',
-    ariaExpanded: open,
-    children: [
-      current ? el(doc, 'span', { className: 'rp-dot', data: { tone: current === 'paused' ? 'waiting' : 'running' } }) : null,
-      el(doc, 'span', { className: 'rp-work__label', text: parts.join(' · ') }),
-      icon(doc, open ? 'chevDown' : 'chevRight'),
-    ],
-  });
-  toggle.addEventListener('click', onToggle);
-  const rowParts = [toggle];
-  if (current === 'working') {
-    const pause = button(doc, {
-      id: 'pause',
-      plain: true,
-      className: 'rp-work__act',
-      label: jt('remote.pwa.chat.pause', 'Pause'),
-      disabled: pauseDisabled,
-      ariaDescription: pauseAriaDesc,
+  async function answer(item, info, decision) {
+    if (answering.has(info.key)) return;
+    answering.set(info.key, { decision, item, at: cardItems().findIndex((other) => itemKey(other) === info.key) });
+    cardNote = '';
+    render();
+    const outcome = await sendAnswer({ state, transport }, item, answerRequest(item, decision));
+    answering.delete(info.key);
+    if (!wanted()) return;
+    if (outcome.ok) decided.set(info.key, decision);
+    if (outcome.stale) cardNote = noticeText('answered', jt);
+    else if (!outcome.ok) cardNote = refusalText(outcome.reason, jt);
+    else nav.refresh(['inbox', 'sessions']);
+    render();
+  }
+
+  const handlers = {
+    jt,
+    onOpenItem: (info) => nav.go(info.route, { key: info.key }),
+    onAnswer: (item, info, decision) => { void answer(item, info, decision); },
+  };
+
+  function render() {
+    shown = state.get().inbox;
+    const rows = cardItems().map((item) => ({ item, info: describeItem(item, jt) }));
+    reconcileList(list, rows, {
+      key: ({ info }) => info.key,
+      // The whole item: its ids and input digest are what a tap sends.
+      signature: ({ item, info }) => JSON.stringify([item, info.what, info.fact, info.canAnswerInline]),
+      build: (row) => approvalRow(doc, row, handlers),
+      onLeave: (node, key) => receiptFor(node, decided.get(key), jt),
     });
-    pause.addEventListener('click', onPause);
-    rowParts.push(pause);
+    for (const node of list.children) markAnswering(node, answering.get(node.getAttribute('data-item-key'))?.decision);
+    note.textContent = cardNote;
   }
-  const wrap = el(doc, 'div', { className: 'rp-workwrap', data: { role: 'work' } }, [el(doc, 'div', { className: 'rp-workrow' }, rowParts)]);
-  if (open) {
-    const drawerItems = [];
-    if (thinking) drawerItems.push(el(doc, 'p', { className: 'rp-thought', data: { role: 'thinking' }, text: thinking }));
-    for (const step of steps) {
-      drawerItems.push(el(doc, 'div', { data: { role: 'step' } }, [
-        el(doc, 'p', { className: 'rp-step', text: stepLabel(step, toolWords) }),
-        step.diff ? renderDiff(doc, step.diff, jt, { allowWrap: true }) : null,
-      ]));
-    }
-    if (!drawerItems.length && current === 'working') {
-      drawerItems.push(el(doc, 'p', { className: 'rp-thought', text: jt('remote.pwa.chat.waitingModel', 'Waiting for model output…') }));
-    }
-    wrap.appendChild(el(doc, 'div', { data: { role: 'steps' } }, drawerItems));
-  }
-  return wrap;
-}
 
-function renderApprovalTray(doc, host, {
-  items, answering, cardNote, jt, describeItem, onOpenItem, onAnswer,
-}) {
-  clear(host);
-  if (items.length) {
-    host.appendChild(el(doc, 'div', { className: 'rp-tray' }, [el(doc, 'ul', { className: 'rp-list' }, items.map((item) => {
-      const info = describeItem(item, jt);
-      const row = rowButton(doc, { title: info.what, fact: info.fact, tone: 'waiting', trailing: icon(doc, 'chevRight') });
-      row.addEventListener('click', () => onOpenItem(info));
-      const parts = [row];
-      if (info.canAnswerInline) {
-        const busy = answering.has(info.key);
-        const deny = button(doc, { id: 'deny', label: jt('remote.pwa.inbox.deny', 'Deny'), size: 'sm', disabled: busy });
-        const allow = button(doc, {
-          id: 'allow-once',
-          label: jt('remote.pwa.inbox.allowOnce', 'Allow once'),
-          variant: 'primary',
-          size: 'sm',
-          disabled: busy || item.can_allow === false,
-          ariaDescription: item.can_allow === false ? jt('remote.pwa.inbox.allowOnPc', 'This one can only be allowed on your PC.') : '',
-        });
-        deny.addEventListener('click', () => onAnswer(item, info, 'deny'));
-        allow.addEventListener('click', () => onAnswer(item, info, 'approve_once'));
-        parts.push(el(doc, 'div', { className: 'rp-tray__acts' }, [deny, allow]));
-        if (item.can_allow === false) {
-          parts.push(el(doc, 'p', {
-            className: 'rp-note rp-tray__why',
-            data: { role: 'allow-on-pc' },
-            text: jt('remote.pwa.inbox.allowOnPc', 'This one can only be allowed on your PC.'),
-          }));
-        }
-      }
-      return el(doc, 'li', { data: { 'item-key': info.key } }, parts);
-    }))]));
-  }
-  if (cardNote) host.appendChild(el(doc, 'p', { className: 'rp-note rp-notice', attrs: { role: 'status' }, text: cardNote }));
+  // Draws again only when the inbox is another one than the one on screen.
+  return Object.freeze({ render, follow: (inbox) => { if (inbox !== shown) render(); } });
 }
 
 function formatDuration(ms) {
@@ -252,12 +203,47 @@ function renderAttachments(doc, attachments, { sessionId, role, jt, assetUrl, on
   return out;
 }
 
+const DRAG_CLOSE_FRACTION = 0.25;
+
+// The photo follows a finger down while the page behind shows through; far enough closes it, else it springs back.
+function dragToClose(doc, overlay, img, close) {
+  let startY = null;
+  let offset = 0;
+  const reset = () => {
+    img.style.transform = '';
+    overlay.style.removeProperty('--rp-scrim');
+  };
+  overlay.addEventListener('touchstart', (event) => {
+    startY = event.touches.length === 1 ? event.touches[0].clientY : null;
+    offset = 0;
+  }, { passive: true });
+  overlay.addEventListener('touchmove', (event) => {
+    if (startY === null || event.touches.length !== 1) return;
+    offset = Math.max(0, event.touches[0].clientY - startY);
+    if (offset && event.cancelable) event.preventDefault();
+    img.style.transform = offset ? `translateY(${offset}px)` : '';
+    overlay.style.setProperty('--rp-scrim', String(Math.max(0, 1 - offset / Math.max(1, doc.defaultView.innerHeight))));
+  }, { passive: false });
+  const end = () => {
+    if (startY === null) return;
+    startY = null;
+    if (offset > doc.defaultView.innerHeight * DRAG_CLOSE_FRACTION) { close(); return; }
+    const from = offset;
+    offset = 0;
+    reset();
+    if (from) animate(img, [{ transform: `translateY(${from}px)` }, { transform: 'none' }], {});
+  };
+  overlay.addEventListener('touchend', end);
+  overlay.addEventListener('touchcancel', () => { startY = null; offset = 0; reset(); });
+}
+
 function openLightbox(doc, host, { src, name, jt }) {
   const img = doc.createElement('img');
   img.setAttribute('data-remote-thumb', '1');
   img.setAttribute('alt', name || '');
   img.src = src;
-  const close = () => { if (overlay.parentNode) overlay.remove(); };
+  let layer = null;
+  const close = () => layer.close();
   const closeBtn = button(doc, { id: 'close-lightbox', variant: 'ghost', size: 'sm', label: jt('remote.pwa.chat.close', 'Close') });
   closeBtn.addEventListener('click', close);
   const overlay = el(doc, 'div', { className: 'rp-lightbox', data: { role: 'lightbox' }, attrs: { role: 'dialog' }, aria: { modal: 'true' } }, [
@@ -266,50 +252,10 @@ function openLightbox(doc, host, { src, name, jt }) {
     closeBtn,
   ]);
   overlay.addEventListener('click', (event) => { if (event.target === overlay) close(); });
-  host.appendChild(overlay);
-  return close;
-}
-
-function openChangesSheet(doc, host, changes, { jt, renderDiff }) {
-  let node = null;
-  const close = () => { if (node && node.parentNode) node.remove(); node = null; };
-  const list = Array.isArray(changes) ? changes : [];
-
-  function showList() {
-    close();
-    const rows = list.map((item) => {
-      const counts = jt('remote.pwa.inbox.counts', '+{added} −{removed}', { added: item.added || 0, removed: item.removed || 0 });
-      const fact = item.edits > 1
-        ? `${counts} · ${jt('remote.pwa.changes.edits', '{count} edits', { count: item.edits })}`
-        : counts;
-      const row = rowButton(doc, { title: item.path_label, fact, trailing: icon(doc, 'chevRight'), data: { 'change-path': item.path_label } });
-      row.addEventListener('click', () => showDiff(item));
-      return el(doc, 'li', {}, [row]);
-    });
-    node = sheet(doc, {
-      title: jt('remote.pwa.changes.title', 'Edited in this chat'),
-      children: [
-        el(doc, 'ul', { className: 'rp-list', data: { role: 'changes-list' } }, rows),
-        el(doc, 'p', { className: 'rp-note rp-note--block', text: jt('remote.pwa.changes.readOnly', 'Read-only preview. Revert stays on Desktop.') }),
-      ],
-      onDismiss: close,
-    });
-    host.appendChild(node);
-  }
-
-  function showDiff(item) {
-    close();
-    const backBtn = button(doc, { id: 'changes-back', variant: 'ghost', size: 'sm', label: jt('remote.pwa.changes.all', 'All edited files') });
-    backBtn.addEventListener('click', showList);
-    node = sheet(doc, {
-      title: item.path_label,
-      children: [el(doc, 'div', { className: 'rp-sheet__body' }, [renderDiff(doc, item.diff, jt, { allowWrap: true }), backBtn])],
-      onDismiss: close,
-    });
-    host.appendChild(node);
-  }
-
-  showList();
+  layer = openLayer({ doc, host, node: overlay, focus: closeBtn });
+  dragToClose(doc, overlay, img, close);
+  enter(overlay, 'fade', { duration: 'fast', ease: 'standard' });
+  enter(img, 'pop');
   return close;
 }
 
@@ -318,6 +264,13 @@ function chatProblemText(error, refusalText, jt) {
   const detail = (error && error.detail) || '';
   if (reason === 'session_busy') return jt('remote.pwa.chat.busy', 'Jenny is already working on this chat.');
   if (reason === 'payload_too_large') return jt('remote.pwa.chat.tooLong', 'That message is too long.');
+  if (detail === 'steer_images_only') return jt('remote.pwa.chat.steerPictures', 'Only pictures can go with a change of course. Send it when she is done.');
+  if (detail === 'too_many_audio') return jt('remote.pwa.chat.tooManyVoice', 'Too many voice notes for one message.');
+  if (detail === 'queue_full') return jt('remote.pwa.queue.full', '20 messages are waiting already.');
+  if (detail === 'cannot_edit') return jt('remote.pwa.message.cannotEdit', 'This message cannot be edited.');
+  if (detail === 'cannot_regenerate') return jt('remote.pwa.message.cannotRegenerate', 'There is no reply to do again.');
+  if (detail === 'cannot_branch') return jt('remote.pwa.message.cannotBranch', 'A new chat cannot start from here.');
+  if (reason === 'desktop_only') return jt('remote.pwa.pc.needsFull', 'Needs Full control, which you turn on at your PC.');
   if (reason === 'stale_approval' && detail === 'no_live_turn') return jt('remote.pwa.chat.finished', 'Jenny had already finished.');
   if (reason === 'stale_approval') return jt('remote.pwa.chat.changed', 'That changed on your PC. Try again.');
   if (reason === 'invalid_request' && detail === 'steer_unavailable') return jt('remote.pwa.chat.noSteer', 'Jenny cannot take a change of course on this turn.');
@@ -325,80 +278,132 @@ function chatProblemText(error, refusalText, jt) {
   return refusalText(reason, jt);
 }
 
-function renderQuickSteerBar(doc, host, { active, disabled, jt, onSteer }) {
-  clear(host);
-  if (!active) return;
-  const labels = [
-    jt('remote.pwa.chat.qSteerSummarize', 'Summarize so far'),
-    jt('remote.pwa.chat.qSteerPauseEdit', 'Pause before editing'),
-    jt('remote.pwa.chat.qSteerWrap', 'Wrap up'),
-  ];
-  for (const label of labels) {
-    const chip = button(doc, {
-      id: 'quick-steer',
-      plain: true,
-      className: 'rp-qsteer__chip',
-      label,
-      disabled,
+// The chat's way into its project's files (row 229). The PC is asked what changed after the chat has loaded and after
+// a turn finishes, one question at a time and never while a turn runs. `beforeOpen` keeps the reader's place.
+function createFilesEntry({
+  state, transport, nav, sessionId, wanted, busy, onAnswer, beforeOpen,
+}) {
+  let answer = null;
+  let due = true;
+  const filesOn = () => state.get().bootstrap?.capabilities?.files === true;
+  const read = oneAtATime(async () => {
+    // A turn that started meanwhile: asked again once it ends.
+    if (busy()) { due = true; return; }
+    try {
+      const data = await transport.command('files.changes', { session_id: sessionId });
+      const files = Array.isArray(data && data.files) ? data.files : [];
+      answer = data?.folder === false ? { noFolder: true } : { count: files.length, truncated: data?.truncated === true };
+    } catch (error) {
+      if (!error || error.detail !== 'files_off') return;
+      answer = { off: true };
+    }
+    if (wanted()) onAnswer();
+  }, wanted);
+  function open(session, own, tab) {
+    const project = (state.get().bootstrap?.projects || []).find((item) => item.project_id === session?.project_id);
+    beforeOpen();
+    nav.go('files', {
+      session_id: sessionId, tab, name: project?.name || '', own, backTo: { route: 'chat', params: { session_id: sessionId } },
     });
-    chip.addEventListener('click', () => onSteer(label));
-    host.appendChild(chip);
   }
+
+  return Object.freeze({
+    // What buildChatHeader needs to draw the button and open the screen.
+    header: (session, own) => ({ filesOn: filesOn(), changed: answer, onOpenFiles: (tab) => open(session, own, tab) }),
+    turnFinished: () => { due = true; },
+    ask: () => {
+      if (!due || busy() || !filesOn()) return;
+      due = false;
+      void read();
+    },
+  });
 }
 
+// "Changes" with how many files changed once the PC has said, "Files" for a chat that edited nothing, and nothing for
+// a chat with no folder. With the switch off on the PC only the chat's own edits are left to open.
+function filesButton(doc, {
+  jt, filesOn, changed, edited, onOpen,
+}) {
+  const off = !filesOn || Boolean(changed && changed.off);
+  if (off ? !edited : (changed ? changed.noFolder : !edited)) return null;
+  let count = '';
+  if (off) count = String(edited);
+  else if (changed) count = changed.truncated ? `${changed.count}+` : String(changed.count);
+  let name = jt('remote.pwa.files.button', 'Files');
+  if (edited) {
+    if (count === '1') name = jt('remote.pwa.changes.buttonOne', 'Changes, 1 file');
+    else if (count) name = jt('remote.pwa.changes.buttonMany', 'Changes, {count} files', { count });
+    else name = jt('remote.pwa.changes.button', 'Changes');
+  }
+  const trailing = button(doc, {
+    id: edited ? 'open-changes' : 'open-files',
+    plain: true,
+    className: 'rp-roundbtn',
+    ariaLabel: name,
+    children: [icon(doc, edited ? 'diff' : 'folder'), edited && count ? el(doc, 'span', { className: 'rp-count rp-count--quiet', text: count }) : null],
+  });
+  trailing.addEventListener('click', () => onOpen(edited ? 'changes' : 'all'));
+  return trailing;
+}
+
+// The header's More button (row 277, Wave 2) and what it leads to: the chat's sheet, how Jenny works here, and the
+// chat's helpers and jobs. One of them is open at a time.
+function createChatMenu(doc, {
+  jt, state, transport, nav, sessionId, host, env, beforeOpen, getSession, getPreferences, onPreferences, busy,
+}) {
+  const actions = createChatActions({
+    state, transport, nav, jt, setTimer: env.setTimer, clearTimer: env.clearTimer,
+  });
+  let closeNext = null;
+  function close() {
+    actions.close();
+    if (closeNext) closeNext();
+    closeNext = null;
+  }
+  const then = (openSheetOf, options) => () => {
+    close();
+    closeNext = openSheetOf(doc, host, { transport, jt, sessionId, ...options });
+  };
+  const more = button(doc, {
+    id: 'chat-options', plain: true, className: 'rp-roundbtn', ariaHaspopup: 'dialog', ariaLabel: jt('remote.pwa.chat.options', 'Chat options'), children: [icon(doc, 'more')],
+  });
+  more.addEventListener('click', () => {
+    beforeOpen();
+    actions.open(doc, host, getSession(), {
+      how: then(openChatHow, { getPreferences, onPreferences, busy }),
+      work: then(openChatWork, {}),
+    });
+  });
+  return Object.freeze({ node: more, close });
+}
+
+// The title, under it the project's name (nothing for the general project), and the way into the project's files.
 function buildChatHeader(doc, {
-  session, sessionId, sessions, bootstrap, prefs, loaded, sessionChanges,
-  jt, modelLabel, modeLabel, onOpenModelMode, onOpenChanges,
+  session, sessionId, sessions, bootstrap, loaded, sessionChanges, jt, filesOn, changed, onOpenFiles, more,
 }) {
   const row = sessions.find((item) => item.session_id === sessionId);
   const title = session && session.is_primary_jenny
     ? jt('remote.pwa.chat.jenny', 'Jenny')
     : ((session && session.title) || (row && row.title) || jt('remote.pwa.chat.chat', 'Chat'));
-  let sub = '';
-  if (loaded) {
-    const models = (bootstrap && bootstrap.models) || [];
-    const projects = (bootstrap && bootstrap.projects) || [];
-    const pid = (session && session.project_id) || '';
-    const proj = pid && pid !== 'project_general' ? projects.find((p) => p.project_id === pid) : null;
-    const parts = [];
-    if (proj && proj.name) parts.push(proj.name);
-    parts.push(modelLabel(prefs.model, models, jt));
-    parts.push(modeLabel(prefs.run_mode, jt));
-    sub = parts.join(' · ');
-  }
-  let trailing = null;
-  if (loaded && sessionChanges.length > 0) {
-    trailing = button(doc, {
-      id: 'open-changes',
-      plain: true,
-      className: 'rp-headpill',
-      ariaLabel: jt('remote.pwa.changes.openLabel', 'View {count} edited files', { count: sessionChanges.length }),
-      children: [
-        icon(doc, 'diff'),
-        el(doc, 'span', { text: jt('remote.pwa.changes.button', 'Changes') }),
-        el(doc, 'span', { className: 'rp-headpill__n', text: String(sessionChanges.length) }),
-      ],
-    });
-    trailing.addEventListener('click', onOpenChanges);
-  }
-  return {
-    title,
-    sub,
-    ...(loaded ? { onSub: onOpenModelMode } : {}),
-    ...(trailing ? { trailing } : {}),
-  };
+  const pid = (loaded && session && session.project_id) || '';
+  const project = pid && pid !== 'project_general'
+    ? ((bootstrap && bootstrap.projects) || []).find((item) => item.project_id === pid) : null;
+  const filesEntry = loaded ? filesButton(doc, {
+    jt, filesOn, changed, edited: sessionChanges.length, onOpen: onOpenFiles,
+  }) : null;
+  const options = loaded ? more : null;
+  const trailing = filesEntry && options ? el(doc, 'span', { className: 'rp-pair' }, [filesEntry, options]) : filesEntry || options;
+  return { title, sub: (project && project.name) || '', ...(trailing ? { trailing } : {}) };
 }
 
 module.exports = {
   renderNextStepCard,
   renderProposalPreview,
   renderAttachments,
-  renderWorkLine,
-  renderApprovalTray,
+  createApprovalTray,
   openLightbox,
-  openChangesSheet,
+  createFilesEntry,
   chatProblemText,
-  renderQuickSteerBar,
+  createChatMenu,
   buildChatHeader,
-  formatDuration,
 };

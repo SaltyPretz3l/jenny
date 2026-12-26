@@ -222,3 +222,56 @@ test('a column of view stacks the solver folds as one unit shows a strip for eac
     assert.equal(rig.stackEl(rig.stackOf(id)).getAttribute('data-axis'), 'row', 'it folds along the row the column sits in');
   });
 });
+
+/* A window with no room for a side stack beside the centre (owner, 2026-12-22): asked for, it covers the page. */
+function narrow(width = 560) {
+  const rig = setup({ layout: model.revealView(model.createDefaultLayout(), 'chat'), render: false });
+  sized(rig, width);
+  rig.wb.render();
+  assert.deepEqual([...rig.state.rendered.at(-1).solved.folded].sort(), ['stack-1', 'stack-3'], 'precondition: both sides fold');
+  const cellOf = (el) => el.closest('.wb-cell');
+  return Object.assign(rig, {
+    editorShown: () => { for (let at = cellOf(rig.mainEl); at; at = cellOf(at.parentElement)) if (at.hidden) return false; return true; },
+    width: (next) => { sized(rig, next); rig.wb.render(); },
+  });
+}
+
+test('a side stack with no room covers the page when asked for, and its button closes it again', () => {
+  const rig = narrow();
+  rig.click(rig.strip('explorer'));
+  assert.equal(rig.wb.isViewVisible('explorer'), true);
+  assert.equal(rig.editorShown(), false, 'the editor makes way');
+  assert.equal(rig.wb.hostFor('explorer').closest('.wb-cell').classList.contains('wb-cell--flex'), true, 'Files takes the room');
+  assert.ok(rig.strip('chat'), 'the chat keeps its strip');
+  assert.equal(rig.state.commits.length, 0, 'the layout itself did not change');
+  rig.click(rig.strip('chat'));
+  assert.deepEqual([rig.wb.isViewVisible('chat'), rig.wb.isViewVisible('explorer'), rig.editorShown()], [true, false, false], 'one covers at a time');
+  rig.click(rig.tab('chat'));
+  assert.deepEqual([rig.wb.isViewVisible('chat'), rig.editorShown()], [false, true]);
+  assert.equal(model.findView(rig.state.layout, 'chat').collapsed, false, 'it stays open for a wider window');
+  rig.wb.toggleViewStack('chat');
+  assert.equal(rig.wb.isViewVisible('chat'), true, 'the shortcut opens it');
+  rig.wb.toggleViewStack('chat');
+  assert.deepEqual([rig.wb.isViewVisible('chat'), rig.editorShown()], [false, true], 'and closes it');
+});
+
+test('a covering stack gives way to a file, to a view of the centre, and to a wider window', () => {
+  const rig = narrow();
+  rig.wb.revealView('explorer');
+  rig.wb.showEditor();
+  assert.deepEqual([rig.wb.isViewVisible('explorer'), rig.editorShown()], [false, true], 'opening a file brings the editor back');
+  rig.wb.revealView('explorer');
+  rig.wb.revealView('terminal');
+  assert.deepEqual([rig.wb.isViewVisible('terminal'), rig.wb.isViewVisible('explorer'), rig.editorShown()], [true, false, true]);
+  rig.wb.revealView('explorer');
+  rig.width(1400);
+  assert.deepEqual([rig.wb.isViewVisible('explorer'), rig.wb.isViewVisible('chat'), rig.editorShown()], [true, true, true], 'ordinary sides again');
+  rig.width(560);
+  assert.equal(rig.editorShown(), true, 'narrowing the window folds; only a request covers');
+});
+
+test('a view the app shows by itself never covers the page', () => {
+  const rig = narrow();
+  rig.wb.revealView('chat', { quiet: true });
+  assert.deepEqual([rig.wb.isViewVisible('chat'), rig.editorShown()], [false, true]);
+});

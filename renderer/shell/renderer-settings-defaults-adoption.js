@@ -20,6 +20,9 @@
       }) : d;
     };
 
+  const jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn)
+    || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, params); };
+
   const escapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null))?.escapeHtml
     || ((s) => String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
 
@@ -59,7 +62,7 @@
         + '<span class="settings-adoption-copy">'
         + '<span class="settings-adoption-title"><strong>' + escapeHtml(item.title) + '</strong>' + autonomyBadge + '</span>'
         + '<span class="settings-adoption-diff">'
-        + escapeHtml(jt('settings.defaultsAdoption.beforeAfter', 'Now: {before} -> New default: {after}', { before: item.before, after: item.after }))
+        + escapeHtml(jt('settings.defaultsAdoption.nowThen', 'Now: {before} \u2192 New: {after}', { before: item.before, after: item.after }))
         + '</span>'
         + (item.note ? '<span class="settings-adoption-note">' + escapeHtml(item.note) + '</span>' : '')
         + '</span></label>';
@@ -89,44 +92,85 @@
       ? '<p class="settings-adoption-error" role="alert">' + escapeHtml(errorMsg) + '</p>'
       : '';
 
-    return '<section class="settings-card settings-defaults-adoption" data-defaults-adoption-card>'
-      + '<div class="settings-card-header">'
-      + '<h3>' + escapeHtml(jt('settings.defaultsAdoption.title', 'Review updated desktop defaults')) + '</h3>'
-      + '<p class="settings-card-subtitle">'
-      + escapeHtml(jt('settings.defaultsAdoption.subtitle', 'Your existing settings were preserved. Choose any new defaults you want to adopt, or keep your current setup.'))
-      + '</p></div>'
+    // A group of the Readiness page, never a `settings-card`: that class is a whole page, hidden unless it is the open one.
+    return '<section class="settings-group settings-defaults-adoption" data-defaults-adoption-card aria-labelledby="settingsDefaultsAdoptionHeading">'
+      + '<h4 class="settings-group-heading" id="settingsDefaultsAdoptionHeading">' + escapeHtml(jt('settings.defaultsAdoption.newDefaults', 'New defaults')) + '</h4>'
+      + '<p class="settings-note">'
+      + escapeHtml(jt('settings.defaultsAdoption.kept', 'Jenny\'s defaults have changed. Yours were kept. Tick any you want to take.'))
+      + '</p>'
       + '<div class="settings-adoption-list">' + rowsHtml + '</div>'
       + errorHtml
       + '<div class="settings-actions">' + applyBtn + dismissBtn + '</div>'
       + '</section>';
   }
 
+  // A failed preview read is tried again on a later mount, at most this often (JB-260).
+  const LOAD_RETRY_MS = 30 * 1000;
+
+  // Which control has focus, by what identifies it across a repaint: a row's key or a button's action.
+  const rowKeyOf = (el) => (el?.name === 'defaultsAdoptionItem' ? String(el.dataset?.adoptionKey || el.value || '') : '');
+  function focusedControl(host) {
+    const active = host.ownerDocument?.activeElement;
+    if (!active || active === host || !host.contains(active)) return null;
+    if (rowKeyOf(active)) return { key: rowKeyOf(active) };
+    if (active.dataset?.adoptionAction) return { action: active.dataset.adoptionAction };
+    return null;
+  }
+
+  function findControl(host, control) {
+    const controls = Array.from(host.querySelectorAll('input[name="defaultsAdoptionItem"], [data-adoption-action]'));
+    const same = controls.find((el) => (control.key ? rowKeyOf(el) === control.key
+      : el.dataset.adoptionAction === control.action));
+    // Apply can be disabled once nothing is selected: the first control still enabled takes focus instead.
+    return same && !same.disabled ? same : controls.find((el) => !el.disabled) || null;
+  }
+
   function createDefaultsAdoptionController(deps = {}) {
     const windowRef = deps.windowRef || globalThis;
     const onApplied = typeof deps.onApplied === 'function' ? deps.onApplied : () => {};
+    const now = typeof deps.now === 'function' ? deps.now : Date.now;
     let preview = null;
     let loaded = false;
     let loading = false;
+    let retryAt = 0;
     let busy = false;
     let errorMessage = '';
+    let appliedCount = 0; // the last Apply's result, said until the next choice
     const selectedKeys = new Set();
     let hostEl = null;
+    // The control focused before a repaint whose controls were all disabled (busy), focused again after it.
+    let heldFocus = null;
 
     function featuresApi() {
       return windowRef?.jennyShell?.features || null;
     }
 
+    // The card is rebuilt from markup, so a keyboard or screen-reader user's focus is put back on the same
+    // control after each toggle, Apply or Dismiss instead of falling to the page body (JB-260).
     function paint() {
       if (!hostEl) return;
+      const appliedHtml = appliedCount
+        ? '<p class="settings-note" role="status">' + escapeHtml(jtn('settings.defaultsAdoption.applied', appliedCount,
+          { count: appliedCount }, 'Applied {count} setting', 'Applied {count} settings')) + '</p>'
+        : '';
       const html = renderAdoptionCardMarkup(preview, selectedKeys, {
         busy,
         errorMessage,
         actionButton: deps.actionButton,
         radioGroup: deps.radioGroup,
         badge: deps.badge,
-      });
+      }) + appliedHtml;
+      // A held focus comes back only if the user has not moved focus elsewhere meanwhile.
+      const active = hostEl.ownerDocument?.activeElement;
+      const focusFree = !active || active === hostEl.ownerDocument?.body || hostEl.contains(active);
+      const focus = focusedControl(hostEl) || (focusFree ? heldFocus : null);
       if (hostEl.innerHTML !== html) hostEl.innerHTML = html;
       hostEl.hidden = !html;
+      if (!focus || !html) { heldFocus = null; return; }
+      if (busy) { heldFocus = focus; return; }
+      heldFocus = null;
+      const target = findControl(hostEl, focus);
+      if (target && hostEl.ownerDocument?.activeElement !== target) target.focus({ preventScroll: true });
     }
 
     function applyPreview(nextPreview) {
@@ -144,10 +188,17 @@
       loading = true;
       try {
         const res = await api.getDefaultsAdoptionPreview();
+        if (!res || res.ok !== true) {
+          // A preview that answers ok:false is a failed read too (JB-278/JB-260): try again on a later mount.
+          retryAt = now() + LOAD_RETRY_MS;
+          applyPreview(null);
+          return;
+        }
         loaded = true;
-        applyPreview(res && res.ok ? res.preview : null);
+        applyPreview(res.preview);
       } catch (_error) {
-        loaded = true;
+        // Not loaded: a later mount reads it again, so one failed read does not hide the card until restart.
+        retryAt = now() + LOAD_RETRY_MS;
       } finally {
         loading = false;
       }
@@ -162,6 +213,7 @@
       if (action === 'dismiss' && typeof api.dismissDefaultsAdoption === 'function') {
         busy = true;
         errorMessage = '';
+        appliedCount = 0;
         paint();
         try {
           const res = await api.dismissDefaultsAdoption();
@@ -177,6 +229,7 @@
         if (selectedKeys.size === 0) return;
         busy = true;
         errorMessage = '';
+        appliedCount = 0;
         paint();
         try {
           const keys = Array.from(selectedKeys);
@@ -184,6 +237,7 @@
           const res = await api.applyDefaultsAdoption({ keys, dismiss: remaining.length === 0 });
           if (res && res.ok) {
             selectedKeys.clear();
+            appliedCount = keys.length;
             applyPreview(res.preview);
             onApplied(res);
           } else {
@@ -206,6 +260,7 @@
       if (input.checked) selectedKeys.add(key);
       else selectedKeys.delete(key);
       errorMessage = '';
+      appliedCount = 0;
       paint();
     }
 
@@ -220,7 +275,7 @@
         hostEl.addEventListener('click', handleClick);
         hostEl.addEventListener('change', handleChange);
       }
-      if (!loaded) void refresh();
+      if (!loaded && now() >= retryAt) void refresh();
       else paint();
     }
 
@@ -237,12 +292,15 @@
 
   function mountInSettings({ state, setupSettingsActions, renderSettings }) {
     if (!state || !setupSettingsActions?.parentElement) return;
-    let adoptionHost = setupSettingsActions.parentElement.querySelector?.('[data-defaults-adoption-host]');
+    const page = setupSettingsActions.closest?.('[data-settings-section]') || setupSettingsActions.parentElement;
+    let adoptionHost = page.querySelector?.('[data-defaults-adoption-host]');
     if (!adoptionHost && setupSettingsActions.ownerDocument?.createElement) {
       adoptionHost = setupSettingsActions.ownerDocument.createElement('div');
       adoptionHost.dataset.defaultsAdoptionHost = 'true';
       adoptionHost.hidden = true;
-      setupSettingsActions.parentElement.insertBefore(adoptionHost, setupSettingsActions.parentElement.firstChild);
+      const group = setupSettingsActions.closest?.('.settings-group');
+      if (group?.parentElement) group.parentElement.insertBefore(adoptionHost, group);
+      else setupSettingsActions.parentElement.insertBefore(adoptionHost, setupSettingsActions.parentElement.firstChild);
     }
     if (!adoptionHost) return;
     if (!state.__defaultsAdoptionController) {

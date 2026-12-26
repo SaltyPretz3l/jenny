@@ -36,7 +36,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (paneVisibilityUtils, paneDrafts) {
   'use strict';
 
-  const ATTACHMENT_CAP = 8;
+  const ATTACHMENT_CAP = 20; // services/attachment-service.js MAX_ATTACHMENTS
 
   function normalizeSessionId(sessionId) {
     return String(sessionId || '').trim();
@@ -136,7 +136,11 @@
   function setDraftIfEmpty(state, sessionId, text) { // JB-024: text back to a chat whose composer is not live
     const record = ensureQueueRecord(state, sessionId), value = String(text || '');
     if (!record || !value || String(record.text || '').trim()) return false; // the session's own draft wins
-    Object.assign(record, { text: value, selectionStart: value.length, selectionEnd: value.length, sendReceiptId: '',
+    return writeDraft(record, value);
+  }
+
+  function writeDraft(record, text) {
+    Object.assign(record, { text, selectionStart: text.length, selectionEnd: text.length, sendReceiptId: '',
       touchedAtMs: Date.now(), draftRevision: (Number(record.draftRevision) || 0) + 1 });
     return true;
   }
@@ -187,7 +191,7 @@
     return previous;
   }
 
-  // Shared cap-8 + identity-dedupe merge core (mirrors
+  // Shared cap + identity-dedupe merge core (mirrors
   // renderer-attachment-queue-utils.js's mergePreparedAttachments dedupe
   // rules) parameterized by target list so it can merge into either the live
   // queue or a backgrounded session's record.
@@ -240,6 +244,9 @@
     return true;
   }
 
+  const queueView = () => globalThis.rendererRuntimeQueueView
+    || (typeof require === 'function' ? require('./renderer-runtime-queue-view') : null);
+
   function createComposerSessionState(deps) {
     const state = deps && deps.state;
     const getChatInput = typeof deps?.getChatInput === 'function' ? deps.getChatInput : () => null;
@@ -271,7 +278,7 @@
     // session id after an async gap (or after the caller already flipped it)
     // would silently snapshot the WRONG session, exactly the bug this module
     // exists to fix.
-    // options.live (rebindLive): read the live composer although the layout already names another pane-0 session.
+    // options.live (rebindLive), or a composer that still holds this draft: read it although pane 0 already names another session.
     function captureActive(sessionId, reason, options) {
       const normalizedSessionId = normalizeSessionId(sessionId);
       if (!normalizedSessionId || !state) {
@@ -282,7 +289,7 @@
         return null;
       }
       const queueSessionId = getQueueSessionId(state);
-      if (options?.live !== true && (queueSessionId !== normalizedSessionId || liveBinding.heldForOther(normalizedSessionId, queueSessionId))) {
+      if (options?.live !== true && !liveBinding.holds(normalizedSessionId) && (queueSessionId !== normalizedSessionId || liveBinding.heldForOther(normalizedSessionId, queueSessionId))) {
         record.touchedAtMs = Date.now();
         log('DEBUG', 'composer.session_capture', {
           sessionId: normalizedSessionId.slice(0, 30),
@@ -313,6 +320,25 @@
         attachmentCount: record.attachments.length,
       });
       return record;
+    }
+
+    // The box that shows this chat's draft now: pane 0's when its live composer holds it, else the second pane's, else none.
+    function draftBox(sessionId) {
+      if ((liveBinding.get() || getQueueSessionId(state)) === sessionId) return getChatInput();
+      const side = globalThis.rendererAppPaneComposition?.getPaneComposition?.()?.getPane?.(1);
+      return side?.draftSessionId === sessionId ? side.dom.chatInput : null;
+    }
+
+    // Words going back to the chat they were sent in, ahead of its draft: in the box that shows the chat, else in its
+    // record, never in another chat's box (JB-507). `from`: the box they were asked back from, which takes the caret.
+    function returnDraft(sessionId, texts, from = null) {
+      const id = normalizeSessionId(sessionId);
+      if (!state || !id) return false;
+      const box = draftBox(id);
+      if (box) return queueView().putBackInComposer(box, texts, { focus: box === from });
+      const record = ensureQueueRecord(state, id);
+      const text = queueView().aheadOfTyped(texts, String(record?.text || ''));
+      return Boolean(text) && writeDraft(record, text);
     }
 
     function restoreForSession(sessionId) {
@@ -568,6 +594,7 @@
       removeQueuedAttachment: (sessionId, attachmentId) => removeQueuedAttachment(state, sessionId, attachmentId),
       clearQueuedAttachments: (sessionId) => clearQueuedAttachments(state, sessionId),
       has,
+      returnDraft,
       restoreForSession,
       liveBinding, // renderer-composer-pane-drafts.js rebindLive
       capturePaneDraft: (sessionId, input) => paneDrafts.captureInput(input && normalizeSessionId(sessionId) ? ensureQueueRecord(state, sessionId) : null, input, getMentionController()),

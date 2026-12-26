@@ -29,7 +29,7 @@ _ELECTRON_RESOURCE_START_TOOLS = frozenset({
     "propose_git_action", "propose_command", "propose_session",
     "session_message", "conversations_recent", "conversation_open", "conversations_search",
     "sessions_list", "session_status", "session_transcript", "session_stop", "session_prioritize",
-    "jenny_help",
+    "jenny_help", "view_picture",
     "settings_get", "settings_change", "chat_organize", "chat_configure",
     "project_create", "projects_list", "app_view",
     "session_export", "terminal_read", "terminal_run",
@@ -186,6 +186,7 @@ def dispatch_tool_call(  # noqa: PLR0913
     on_dispatch_ready: Callable[[], None] | None = None,
     decision_snapshot: Any = None,
     read_only_grant: Callable[[], str | None] | None = None,
+    after_result: Callable[[Any], Any] = lambda result: result,
 ) -> Any:
     if (
         call.tool_id == "run_command"
@@ -245,7 +246,7 @@ def dispatch_tool_call(  # noqa: PLR0913
         )
         if resource_start is None:
             _dispatch_ready(on_dispatch_ready)
-        return electron_executor(electron_request_type(
+        return after_result(electron_executor(electron_request_type(
             tool_name=call.tool_id, arguments=tool_arguments, request_id=request_id,
             trace_id=getattr(runtime, "trace_id", None), session_id=session_id,
             tool_call_id=str(call.call_id or "").strip(),
@@ -264,23 +265,23 @@ def dispatch_tool_call(  # noqa: PLR0913
                 getattr(request_context, "edited_plan", None)
                 if call.tool_id == "exit_plan_mode" else None
             ),
-        ))
+        )))
     if descriptor is None or getattr(descriptor, "server_name", "") != builtin_server_name:
         _dispatch_ready(on_dispatch_ready)
-        return kernel._mcp_client.execute_tool(
+        return after_result(kernel._mcp_client.execute_tool(
             call.tool_id, tool_arguments, timeout_seconds=timeout_seconds,
             cancel_handle=cancel_handle, **dispatch_kwargs,
-        )
+        ))
     # Row 34 S5: builtin scripted calls carry the run's user-only restore point
     # (after admission, so only the transport sees it).
     inject_restore_point(tool_arguments, call=call, descriptor=descriptor)
     if getattr(request_context, "execution_context", None) is None:
         _dispatch_ready(on_dispatch_ready)
         with bind_active_tool_call_id(str(call.call_id or "")):
-            return kernel._mcp_client.execute_tool(
+            return after_result(kernel._mcp_client.execute_tool(
                 call.tool_id, tool_arguments, timeout_seconds=timeout_seconds,
                 cancel_handle=cancel_handle, **dispatch_kwargs,
-            )
+            ))
     lease = _acquire_builtin_resource(
         runtime=runtime, call=call, arguments=admission_arguments,
         timeout_seconds=timeout_seconds,
@@ -341,6 +342,8 @@ def dispatch_tool_call(  # noqa: PLR0913
             logger=logger,
         )
         raise
+    # Row 244: the owner's post_tool hooks run while the call still holds its folder lease.
+    result = after_result(result)
     _settle_resource(
         lease,
         status="succeeded" if getattr(result, "success", False) else "failed",

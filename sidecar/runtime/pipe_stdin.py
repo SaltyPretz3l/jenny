@@ -11,6 +11,7 @@ Everything here is stdlib: it sits on the builtin server's bootstrap path.
 from __future__ import annotations
 
 import sys
+import threading
 import time
 from typing import Any, BinaryIO
 
@@ -54,13 +55,18 @@ def pipe_handle(stream: Any) -> int | None:
     return int(handle)
 
 
-def wait_for_pipe_bytes(handle: int) -> None:
+def wait_for_pipe_bytes(handle: int, stop: threading.Event | None = None) -> None:
     """Return once the pipe holds bytes or its writer is gone."""
     if sys.platform != "win32":
+        if stop is not None:
+            import select
+
+            while not stop.is_set() and not select.select([handle], [], [], 0.05)[0]:
+                pass
         return
     available = wintypes.DWORD()
     delay = _POLL_MIN_SECONDS
-    while True:
+    while stop is None or not stop.is_set():
         ok = _kernel32.PeekNamedPipe(handle, None, 0, None, ctypes.byref(available), None)
         if not ok or available.value:
             return
@@ -75,16 +81,22 @@ class GatedPipeReader:
     never carries a pending read while the process waits for its next message.
     """
 
-    def __init__(self, raw: BinaryIO, handle: int) -> None:
+    def __init__(self, raw: BinaryIO, handle: int, *, stop: threading.Event | None = None) -> None:
         self.raw = raw
         self._handle = handle
+        self._stop = stop
         self._buffer = bytearray()
         self._eof = False
 
     def _fill(self) -> bool:
         if self._eof:
             return False
-        wait_for_pipe_bytes(self._handle)
+        if self._stop is None:
+            wait_for_pipe_bytes(self._handle)
+        else:
+            wait_for_pipe_bytes(self._handle, self._stop)
+            if self._stop.is_set():
+                return False
         chunk = self.raw.read(_READ_CHUNK_BYTES)
         if not chunk:
             self._eof = True

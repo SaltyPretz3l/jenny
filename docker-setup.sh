@@ -7,7 +7,13 @@
 set -uo pipefail
 
 SCRIPT_PATH="${BASH_SOURCE[0]}"
-SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$SCRIPT_PATH")" && pwd -P)" || {
+# Parameter expansion, not dirname: nothing outside bash runs before the Docker
+# check, so a PATH without the usual tools still gets the Docker message.
+case "$SCRIPT_PATH" in
+  */*) SCRIPT_PARENT="${SCRIPT_PATH%/*}" ;;
+  *) SCRIPT_PARENT=. ;;
+esac
+SCRIPT_DIR="$(CDPATH= cd -- "${SCRIPT_PARENT:-/}" && pwd -P)" || {
   printf 'Could not resolve the launcher directory.\n' >&2
   exit 10
 }

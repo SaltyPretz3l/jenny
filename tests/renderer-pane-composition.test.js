@@ -241,6 +241,17 @@ test('focusComposer: with two panes a view activation focuses the focused pane c
 
 // W3 open item (sign-out misfire): only the sign-out reset (reason 'reset') skips the collapse; a
 // real close of the owning pane collapses even when the remaining pane 0 is blank.
+test('focusSession: a chat already in a pane takes the cursor there; any other chat is left to the caller', (t) => {
+  const rig = createRig(t);
+  assert.equal(rig.composition.focusSession('a'), false, 'one pane');
+  rig.layoutController.openBeside('b');
+  rig.layoutController.setFocusedPane(0);
+  assert.equal(rig.composition.focusSession('c'), false);
+  assert.equal(rig.composition.focusSession('b'), true);
+  assert.equal(rig.state.panes.focusedPaneId, 1);
+  assert.equal(rig.doc.activeElement, paneRoot(rig.chatView, 1).querySelector('textarea'));
+});
+
 test('side panel: closing the owning pane collapses it even beside a blank pane 0; the sign-out reset does not', (t) => {
   const rig = createRig(t, { sidePanel: true });
   rig.layoutController.openBeside('b');

@@ -10,6 +10,9 @@
  * One gate lives per chat; forCall() binds it to one tool call's approver and abort signal, as the
  * browser's consent gate does. */
 
+const fs = require('node:fs');
+
+const { programOriginalName } = require('./program-original-name');
 const { allowsInput, normalizeProgramPath, programKind } = require('./program-rules');
 const { askMidToolConsent } = require('../tools/mid-tool-consent');
 
@@ -41,9 +44,11 @@ function displayPath(programPath) {
  * @param {object} [deps]
  * @param {() => string[]} [deps.jennyPrograms] Jenny's own program files, read on every judgement
  * @param {string} [deps.windowsDir]
+ * @param {(file: string) => string} [deps.readOriginalName] the name a program file was built with
+ * @param {(file: string) => string} [deps.realPath] where a file really is
  * @param {() => number} [deps.now]
  */
-function createGrantGate({ jennyPrograms = () => [process.execPath], windowsDir, now = Date.now } = {}) {
+function createGrantGate({ jennyPrograms = () => [process.execPath], windowsDir, readOriginalName = programOriginalName, realPath = fs.realpathSync.native, now = Date.now } = {}) {
   // program file (normalised) -> { program, name, kind }
   const grants = new Map();
   // programs whose file dialog a person has allowed in this chat
@@ -58,8 +63,14 @@ function createGrantGate({ jennyPrograms = () => [process.execPath], windowsDir,
     }
   }
 
+  // A drive letter can stand for a network share, and a folder can be a link to one (JB-574).
+  function onShare(programPath) {
+    try { return normalizeProgramPath(realPath(programPath)).startsWith('\\\\'); } catch (_error) { return false; }
+  }
+
   function judge(programPath) {
-    return programKind(programPath, { windowsDir, jennyPrograms: readJennyPrograms() });
+    if (onShare(programPath)) return 'never';
+    return programKind(programPath, { windowsDir, jennyPrograms: readJennyPrograms(), readOriginalName });
   }
 
   function granted(programPath) {
@@ -176,7 +187,22 @@ function createGrantGate({ jennyPrograms = () => [process.execPath], windowsDir,
       return { allowed: true, reason: '', waitedMs: answer.waitedMs, grant };
     }
 
-    return { ensureGranted, allowOpen, allowFileDialog };
+    /** Bind a same-install-folder `grantable` helper window opened by an already-approved `open` call. */
+    function bindHelperGrant(helperProgram, { parentProgram, name } = {}) {
+      const parent = granted(parentProgram);
+      if (!parent || !allowsInput(parent.kind)) return { allowed: false, reason: 'never', waitedMs: 0 };
+      const kind = judge(helperProgram);
+      if (kind !== 'grantable') return { allowed: false, reason: kind === 'view_only' ? 'view_only' : 'never', waitedMs: 0 };
+      const existing = granted(helperProgram);
+      if (existing) return { allowed: true, reason: '', waitedMs: 0, grant: existing };
+      if (grants.size >= MAX_GRANTS) return { allowed: false, reason: 'too_many', waitedMs: 0 };
+      const label = cleanName(name, 'this program');
+      const grant = { program: String(helperProgram), name: label, kind };
+      grants.set(normalizeProgramPath(helperProgram), grant);
+      return { allowed: true, reason: '', waitedMs: 0, grant };
+    }
+
+    return { ensureGranted, allowOpen, allowFileDialog, bindHelperGrant };
   }
 
   return { check, list, revoke, clear, fileDialogAnswered, forCall, judge };

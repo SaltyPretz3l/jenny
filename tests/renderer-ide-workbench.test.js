@@ -73,7 +73,7 @@ test('default layout renders row split, flexible editor cell, nested col split, 
   assert.equal(strip.getAttribute('role'), 'toolbar');
   assert.equal(strip.getAttribute('aria-orientation'), 'vertical');
   assert.equal(strip.getAttribute('aria-label'), 'Chat views');
-  assert.equal(strip.querySelectorAll('.wb-strip-btn').length, 2);
+  assert.equal(strip.querySelectorAll('.wb-strip-btn').length, 3);
   assert.equal(rig.strip('chat').getAttribute('aria-label'), 'Chat');
   assert.ok(rig.strip('chat').querySelector('svg[data-icon="chat"]'));
   assert.equal(dock.querySelector('.wb-stack-header'), null);
@@ -200,7 +200,7 @@ test('pruneUnavailable: a missing view loses its tab; a vanished dock leaves the
   assert.equal(rig.stackEl('stack-2').querySelectorAll('[role="tab"]').length, 5);
   assert.equal(rig.state.layout.root.children[1].node.children[1].node.views.length, 6, 'persisted layout untouched');
 
-  const bare = setup({ unavailable: ['chat', 'changes'] });
+  const bare = setup({ unavailable: ['chat', 'changes', 'project'] });
   assert.equal(bare.stackEl('stack-3'), null);
   const cells = directCells(bare.q('[data-wb-split="split-1"]'));
   assert.equal(cells.length, 2);

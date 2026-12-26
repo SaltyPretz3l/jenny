@@ -19,7 +19,12 @@ from sidecar.ai.tools.builtins.filesystem_common import (
     sensitive_files_note,
     workspace_relative_path,
 )
-from sidecar.ai.tools.builtins.filesystem_external import external_scope, is_external_folder
+from sidecar.ai.tools.builtins.filesystem_external import (
+    external_scope,
+    is_external_folder,
+    left_out_items,
+    with_left_out_note,
+)
 from sidecar.ai.tools.contracts import ToolExecutionFailure, ToolHandlerResult
 from sidecar.ai.tools.hosted_file_io import (
     HostedEntry,
@@ -110,10 +115,12 @@ def _render_retained(scanned: list[HostedEntry]) -> list[ListedEntry | None]:
 
 
 def _without_sensitive(
-    resolved: Path, scanned: list[HostedEntry], root: Path | None,
+    resolved: Path, scanned: list[HostedEntry], workspace: WorkspaceGuard,
 ) -> tuple[list[HostedEntry], int]:
     """Row 252 checkpoint 2: a listing outside the project names no credentials file or folder."""
-    sensitive = SensitiveWalkFilter(root, external=True)
+    sensitive = SensitiveWalkFilter(
+        workspace.root, external=True, left_out=left_out_items(workspace),
+    )
     kept: list[HostedEntry] = []
     for entry in scanned:
         try:
@@ -134,7 +141,7 @@ def _scan_and_render(
         scanned = _scan_directory(resolved)
         hidden = 0
         if is_external_folder(workspace):
-            scanned, hidden = _without_sensitive(resolved, scanned, workspace.root)
+            scanned, hidden = _without_sensitive(resolved, scanned, workspace)
         return scanned, _render_retained(scanned), hidden
     # Enumerate through the pinned root so a concurrent
     # directory->symlink swap cannot redirect the scan outside the root.
@@ -212,6 +219,7 @@ def list_dir_tool(
         output = f"{output}\n...[{failed_entries} entries could not be inspected and were skipped]"
     if hidden:
         output = f"{output}\n{sensitive_files_note(hidden)}"
+    output = with_left_out_note(output, workspace)
     output = f"{_listing_header(resolved, workspace, len(formatted))}\n\n{output}"
     metadata: dict[str, object] = {
         # Truthful to what was actually returned: entries isolated by a failed

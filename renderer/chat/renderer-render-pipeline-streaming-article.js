@@ -106,7 +106,7 @@
         latestAssistantMessageId,
         latestReplyAssistantMessageId,
         followUpDisabledReason,
-        String(articleMessage.id || '') === latestReplyAssistantMessageId ? latestRegenerateRequest : null,
+        latestRegenerateRequest,
         projectionContext,
         // No prediction: the rewrite lays the turn out now, and a reservation
         // would cost a second row-list build.

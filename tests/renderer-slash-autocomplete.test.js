@@ -293,3 +293,16 @@ test('a skills request narrows the search menu to skills and Escape returns to t
   assert.equal(h.doc.querySelector('.slash-autocomplete-search').placeholder, 'Search commands and skills…');
   assert.equal(h.doc.querySelectorAll('[role="option"]').length, 3);
 });
+
+test('a specialist row is tagged Specialist, shows its name and is found by it; the skills menu leaves it out', (t) => {
+  const h = harness(t);
+  h.registry.register('/helper-docs', 'Writes the manual', () => {}, { action: 'insert', kind: 'specialist', label: 'Quartermaster <b>' });
+  h.button.click();
+  h.type('Quartermaster', h.doc.querySelector('.slash-autocomplete-search'));
+  const rows = [...h.doc.querySelectorAll('[role="option"]')];
+  assert.equal(rows.length, 1);
+  assert.deepEqual(['.slash-autocomplete-command', '.slash-autocomplete-copy', '.slash-autocomplete-tag'].map((selector) => rows[0].querySelector(selector).textContent),
+    ['/helper-docs', 'Quartermaster <b> — Writes the manual', 'Specialist']);
+  h.input.dispatchEvent(new h.dom.window.CustomEvent(autocompleteUtils.SLASH_MENU_EVENT, { cancelable: true, detail: { anchor: h.button, kind: 'skills' } }));
+  assert.deepEqual([...h.doc.querySelectorAll('[role="option"] .slash-autocomplete-command')].map((node) => node.textContent), ['/verify']);
+});

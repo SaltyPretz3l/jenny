@@ -41,18 +41,11 @@ function countOccurrences(haystack, needle) {
   }
 }
 
-function diffLineCounts(before, after) {
-  const beforeLines = lineCount(before);
-  const afterLines = lineCount(after);
-  const added = Math.max(0, afterLines - beforeLines);
-  const removed = Math.max(0, beforeLines - afterLines);
-  return { added, removed, changed: added === 0 && removed === 0 && before !== after ? 1 : 0 };
-}
-
-// The journal's view of a write: the changed-range counts plus where the new
-// lines start (indices into `after.split('\n')`, which is how the rail renders).
+// The size of a write: the changed-range counts (a changed line is one removed
+// and one added) plus where the new lines start (indices into `after.split('\n')`,
+// which is how the rail renders).
 function journalLines(before, after) {
-  // One trailing newline is not a line, as the rail's diffLines and diffLineCounts both read it.
+  // One trailing newline is not a line, as the rail's diffLines reads it.
   const split = (text) => { const body = text.replace(/\n$/u, ''); return body === '' ? [] : body.split('\n'); };
   const beforeLines = split(before);
   const afterLines = split(after);
@@ -323,13 +316,14 @@ class ProjectNotesService extends EventEmitter {
       const computed = compute(current.text);
       if (!computed.ok) return computed;
       if (computed.after.length > MAX_NOTE_CHARS) return { ok: false, reason: 'note_full' };
+      const lines = journalLines(current.text, computed.after);
       const record = this._store.write(id, {
         text: computed.after,
         updatedBy: 'assistant',
         journalEntry: {
           op,
           summary: typeof summary === 'string' && summary ? summary : op,
-          lines: journalLines(current.text, computed.after),
+          lines,
         },
       });
       const journalEntryId = record.journal[record.journal.length - 1].id;
@@ -338,7 +332,7 @@ class ProjectNotesService extends EventEmitter {
         ok: true,
         note: this._publicNote(record),
         journalEntryId,
-        lines: diffLineCounts(current.text, record.text),
+        lines: { added: lines.added, removed: lines.removed },
         headings: changedHeadings(current.text, record.text),
       };
     });

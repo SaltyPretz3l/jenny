@@ -295,6 +295,16 @@ function queueSplitLayoutMigration(self, indexRaw, observedVersion) {
   }
 }
 
+// The version in the chat's own file says which steps it still needs. The index's version does not: a chat written
+// while the migration is pending, or before a stop part way, is already current (JB-442). A file without a version
+// follows the index.
+function migrateSessionFileRecord(self, sessionId, raw) {
+  const record = sessionRecordOf(raw);
+  const version = raw.schema_version ?? self._pendingSplitMigration?.observedVersion ?? self._schemaVersion;
+  if (Number(version) >= self._schemaVersion) return record;
+  return self._migratePayload({ schema_version: version, sessions: { [sessionId]: record } }).sessions[sessionId];
+}
+
 async function runSplitLayoutMigrationAsync(self, { batchSize = SPLIT_MIGRATION_BATCH_SIZE } = {}) {
   const pending = self._pendingSplitMigration;
   if (!pending) {
@@ -311,6 +321,11 @@ async function runSplitLayoutMigrationAsync(self, { batchSize = SPLIT_MIGRATION_
       ? { ...pending.indexRaw.sessions }
       : {};
   const normalizedBatchSize = Math.max(1, Math.floor(Number(batchSize) || SPLIT_MIGRATION_BATCH_SIZE));
+  // Every chat file and the index stay as they are once the store is disposed: the index keeps the old version, so
+  // the next start queues the migration again.
+  const stopped = (sessionCount = 0) => completeSplitMigrationLog(self, {
+    observedVersion, sessionCount, success: false,
+  });
   let entries;
   try {
     entries = await fs.promises.readdir(self._rootDir, { withFileTypes: true });
@@ -332,9 +347,10 @@ async function runSplitLayoutMigrationAsync(self, { batchSize = SPLIT_MIGRATION_
     });
   }
 
-  const sourceSessions = {};
+  const sessionIds = new Set();
   let processed = 0;
   for (const entry of entries) {
+    if (self._disposed) return stopped();
     if (!entry.isFile() || entry.name === '_index.json' || !entry.name.endsWith('.json')) {
       continue;
     }
@@ -352,13 +368,10 @@ async function runSplitLayoutMigrationAsync(self, { batchSize = SPLIT_MIGRATION_
       }
       // Not a chat: skipped and left as it is (a later read quarantines it).
       if (!isSessionFileShape(raw)) continue;
-      const sessionRecord = sessionRecordOf(raw);
       const sessionId = String(
-        sessionRecord.id || path.basename(entry.name, '.json') || ''
+        sessionRecordOf(raw).id || path.basename(entry.name, '.json') || ''
       ).trim();
-      if (sessionId) {
-        sourceSessions[sessionId] = sessionRecord;
-      }
+      if (sessionId) sessionIds.add(sessionId);
     } catch (error) {
       logWriteFailed(
         self._logger,
@@ -372,6 +385,7 @@ async function runSplitLayoutMigrationAsync(self, { batchSize = SPLIT_MIGRATION_
       await yieldToEventLoop();
     }
   }
+  if (self._disposed) return stopped();
 
   if (self._newerSchemaVersion > 0) {
     // A newer on-disk schema was detected mid-migration: abort. Do not migrate
@@ -386,14 +400,10 @@ async function runSplitLayoutMigrationAsync(self, { batchSize = SPLIT_MIGRATION_
     });
   }
 
-  const migrated = self._migratePayload({
-    schema_version: observedVersion,
-    sessions: sourceSessions,
-  });
   const indexSessions = {};
   let writeFailed = false;
   let written = 0;
-  for (const [sessionId, session] of Object.entries(migrated.sessions || {})) {
+  for (const sessionId of sessionIds) {
     const liveIndexSessions =
       self._cachedIndex && self._cachedIndex.sessions && typeof self._cachedIndex.sessions === 'object'
         ? self._cachedIndex.sessions
@@ -404,13 +414,12 @@ async function runSplitLayoutMigrationAsync(self, { batchSize = SPLIT_MIGRATION_
     ) {
       continue;
     }
-    const loadedSession = self._loadedSessions.get(sessionId);
-    const sourceSession =
-      loadedSession && typeof loadedSession === 'object' && !Array.isArray(loadedSession)
-        ? loadedSession
-        : session;
-    const normalized = self._normalizeSession(sessionId, sourceSession);
+    let normalized;
     try {
+      // Read again in the tick of the write: the chat may have been edited, written and dropped from the cache since
+      // the pass above. A loaded chat is already current.
+      normalized = self._loadedSessions.get(sessionId) || self._readSessionFromDisk(sessionId);
+      if (!normalized) continue;
       self._getOrCreateSessionStore(sessionId).writeImmediate({
         schema_version: self._schemaVersion,
         session: normalized,
@@ -432,6 +441,7 @@ async function runSplitLayoutMigrationAsync(self, { batchSize = SPLIT_MIGRATION_
     written += 1;
     if (written % normalizedBatchSize === 0) {
       await yieldToEventLoop();
+      if (self._disposed) return stopped(written);
     }
   }
 
@@ -544,6 +554,7 @@ function completeSplitMigrationLog(self, { observedVersion, sessionCount, succes
 module.exports = {
   SPLIT_MIGRATION_BATCH_SIZE,
   migrateFromMonolithic,
+  migrateSessionFileRecord,
   queueSplitLayoutMigration,
   runSplitLayoutMigrationAsync,
 };

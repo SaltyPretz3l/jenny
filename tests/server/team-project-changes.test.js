@@ -14,6 +14,7 @@ const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const test = require('node:test');
 
+const { hostFailure } = require('../../server/api-contract');
 const { createProjectChanges } = require('../../server/team/project-changes');
 const { createProjectFileSingleRoute } = require('../../server/team/project-file-single-route');
 const { readState } = require('../../server/team/project-changes-track');
@@ -38,7 +39,7 @@ function manualTimers() {
   return timers;
 }
 
-function setup(t, { enabled = true, pending = new Map(), parked = [], audit = true, ports = {}, heldMaxBytes } = {}) {
+function setup(t, { enabled = true, pending = new Map(), parked = [], audit = true, ports = {}, heldMaxBytes, room = () => null } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-changes-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const root = path.join(dir, 'projects');
@@ -69,7 +70,7 @@ function setup(t, { enabled = true, pending = new Map(), parked = [], audit = tr
     review: { targetPathOf: (_p, tool, input) => (['write_file', 'edit_file'].includes(tool) && typeof input?.path === 'string' ? input.path : null) },
     folders: { readListed: folders.readListed, writeFile: folders.writeFile, removeFile: folders.removeFile, stageFile: folders.stageFile,
       dropStaged: folders.dropStaged, serialized, ...ports },
-    single: () => ({ gate: () => null, room: async () => null, wrote: (...args) => wrote.push(args) }),
+    single: () => ({ gate: () => null, room: async () => room(), wrote: (...args) => wrote.push(args) }),
     directory: { activeMemberIds: () => [], memberActor: () => null },
     authorize: (actor) => ({ ok: actor.device_id !== 'device_outsider' }),
     backend: () => backend, parkedTargets: () => parked, publish: (type, payload) => events.push([type, payload]),
@@ -79,7 +80,9 @@ function setup(t, { enabled = true, pending = new Map(), parked = [], audit = tr
   t.after(() => detach.forEach((stop) => stop()));
   const file = (rel) => path.join(root, P, ...rel.split('/'));
   const put = (rel, text) => { fs.mkdirSync(path.dirname(file(rel)), { recursive: true }); fs.writeFileSync(file(rel), text); };
-  const call = (member = DOT, device = 'device_dot') => ({ actor: { member_id: member, device_id: device } });
+  // The command's own check, asked again before a write: `access.refusal` is what it answers now.
+  const access = { refusal: null };
+  const call = (member = DOT, device = 'device_dot') => ({ actor: { member_id: member, device_id: device }, recheck: () => access.refusal });
   const run = (operation, params, who) => changes.dispatch({ operation }, { ...call(who), params });
   // One Jenny write through the ports: approved, written by "the sidecar", then its tool_result.
   async function jennyWrites(rel, text, { sessionId = S1, callId = 'call_1', approver = DOT, ruleSeq = null } = {}) {
@@ -90,7 +93,7 @@ function setup(t, { enabled = true, pending = new Map(), parked = [], audit = tr
     backend.emit('chat-stream', { type: 'tool_result', sessionId, callId, toolName: 'write_file', isError: false });
     await new Promise((resolve) => { setTimeout(resolve, 30); });
   }
-  return { changes, folders, backend, events, timers, audited, wrote, chain, root, file, put, run, jennyWrites, titles, advance: (ms) => { clock += ms; } };
+  return { access, changes, folders, backend, events, timers, audited, wrote, chain, root, file, put, run, jennyWrites, titles, advance: (ms) => { clock += ms; } };
 }
 
 test('a Jenny write is listed with who asked and who allowed, and its diff', async (t) => {
@@ -105,7 +108,7 @@ test('a Jenny write is listed with who asked and who allowed, and its diff', asy
     change.lines_added, change.lines_removed, change.session_title], ['src/tokens.css', 'modified', MAYA, DOT, false, null, 1, 0,
     'Release notes colours']);
   h.timers.fire();
-  assert.deepEqual(h.events.at(-1), ['team_project_changes_changed', { project_id: P, session_id: S1 }]);
+  assert.deepEqual([h.events.at(-1)[0], h.events.at(-1)[1].session_id, h.events.at(-1)[1].paths.length > 0], ['team_project_changes_changed', S1, true]);
   const one = await h.run('team.project.changes.list', { project_id: P, scope: 'project', snapshot_id: change.snapshot_id });
   assert.equal(one.change.revert, null);
   assert.equal(one.diff.additions, 1);
@@ -244,6 +247,7 @@ test('the card digest: an Allow finds the file changed since its card opened', a
   h.put('a.txt', 'two');
   assert.equal(await h.changes.targetChanged(ask), true);
   assert.equal(await h.changes.targetChanged({ ...ask, approvalId: 'approval_unknown' }), false);
+  assert.equal(await h.changes.targetChanged({ ...ask, input: { path: 'b.txt' } }), true, 'a target nobody read at card open is not allowed blind');
 });
 
 test('off: no copies, no collision, every operation answers team_changes_off', async (t) => {
@@ -280,14 +284,14 @@ function response() {
     once: EventEmitter.prototype.once });
   return res;
 }
-async function putFile(h, rel, body, { expected, sha256: digest = sha(body), length = String(body.length) } = {}) {
+async function putFile(h, rel, body, { expected, sha256: digest = sha(body), length = String(body.length), guard = () => ({ ok: true }) } = {}) {
   const route = createProjectFileSingleRoute({ single: () => ({ gate: () => null }), changes: () => h.changes, maxBytes: 1024 });
   const headers = { 'content-length': length, 'x-jenny-file-path': encodeURIComponent(rel), 'x-jenny-file-sha256': digest,
     ...(expected === undefined ? {} : { 'x-jenny-expected-sha256': expected }) };
   const res = response();
   const finished = new Promise((resolve) => { res.once('finish', resolve); });
   const handled = await route({ pathname: `/api/v1/projects/${P}/files/single`, request: request('PUT', '', headers, body), response: res,
-    authorized: true, guard: () => ({ ok: true }), actor: { member_id: DOT }, deviceId: 'device_dot' });
+    authorized: true, guard, actor: { member_id: DOT }, deviceId: 'device_dot' });
   assert.equal(handled, true);
   await finished;
   return { status: res.statusCode, body: JSON.parse(res.body || '{}') };
@@ -315,15 +319,60 @@ test('route: one file in, replaced in place with its copy kept, refused on bad i
 const tick = (ms = 30) => new Promise((resolve) => { setTimeout(resolve, ms); });
 const listed = async (h) => (await h.run('team.project.changes.list', { project_id: P, scope: 'project' })).changes;
 
+// JB-440: the role ended while the write was staged, waited for the chain or measured the project's room.
+test('a write, an upload and a revert whose member lost the right on the way write, audit and keep nothing', async (t) => {
+  const refusal = hostFailure('forbidden', 'role_forbidden');
+  let onRoom = () => {};
+  const h = setup(t, { room: () => { onRoom(); return null; } });
+  h.put('a.txt', 'one');
+  await h.jennyWrites('a.txt', 'two');
+  const [change] = await listed(h);
+  const before = h.audited.length;
+  onRoom = () => { h.access.refusal = refusal; };
+  const lost = async (name, run) => {
+    h.access.refusal = null;
+    assert.equal(reasonOf(await run()), 'role_forbidden', name);
+    h.access.refusal = null;
+    assert.equal(fs.readFileSync(h.file('a.txt'), 'utf8'), 'two', name);
+    assert.equal(fs.existsSync(h.file('new.txt')), false, name);
+    assert.equal(h.audited.length, before, `${name}: nothing audited`);
+    assert.deepEqual((await listed(h)).map((item) => item.snapshot_id), [change.snapshot_id], `${name}: no change kept`);
+    assert.deepEqual(fs.readdirSync(h.root).filter((entry) => entry.startsWith('.jenny-write-')), [], `${name}: the staged file is dropped`);
+  };
+  await lost('the editor', () => h.run('team.project.files.write', { project_id: P, path: 'new.txt', text: 'x', expected_sha256: null }));
+  await lost('a revert', () => h.run('team.project.changes.revert', { project_id: P, snapshot_id: change.snapshot_id }));
+  await lost('an upload', async () => (await putFile(h, 'a.txt', Buffer.from('mine'),
+    { guard: () => (h.access.refusal ?? { ok: true }) })).body);
+  onRoom = () => {};
+  assert.equal((await h.run('team.project.changes.revert', { project_id: P, snapshot_id: change.snapshot_id })).ok, true, 'a member who kept the right');
+});
+
+test('a write or a revert with no recheck is a programming error, not a pass (JB-440)', async (t) => {
+  const h = setup(t);
+  h.put('a.txt', 'one');
+  await h.jennyWrites('a.txt', 'two');
+  const [change] = await listed(h);
+  const actor = { member_id: DOT, device_id: 'device_dot' };
+  await assert.rejects(h.changes.writeOne({ projectId: P, path: 'b.txt', bytes: Buffer.from('x'), expected: null, memberId: DOT, source: 'upload',
+    audit: { kind: 'files_uploaded', detail: { bytes: 1 } } }), TypeError);
+  await assert.rejects(h.changes.dispatch({ operation: 'team.project.files.write' },
+    { actor, params: { project_id: P, path: 'b.txt', text: 'x', expected_sha256: null } }), TypeError);
+  await assert.rejects(h.changes.dispatch({ operation: 'team.project.changes.revert' },
+    { actor, params: { project_id: P, snapshot_id: change.snapshot_id } }), TypeError);
+  assert.deepEqual([fs.existsSync(h.file('b.txt')), fs.readFileSync(h.file('a.txt'), 'utf8'), h.audited], [false, 'two', []]);
+});
+
 test('a person write already running when a Jenny write is allowed is not credited to Jenny (L32)', async (t) => {
   let release;
   const gate = new Promise((resolve) => { release = resolve; });
+  let running;
+  const started = new Promise((resolve) => { running = resolve; });
   let folders;
-  const h = setup(t, { ports: { writeFile: async (...args) => { await gate; return folders.writeFile(...args); } } });
+  const h = setup(t, { ports: { writeFile: async (...args) => { running(); await gate; return folders.writeFile(...args); } } });
   folders = h.folders;
   h.put('a.txt', 'one');
   const person = h.run('team.project.files.write', { project_id: P, path: 'a.txt', text: 'mine', expected_sha256: sha('one') });
-  await tick();
+  await started;
   const held = h.backend.teamChanges.beforeWrite({ sessionId: S1, streamId: 'stream_1', callId: 'call_1', toolName: 'edit_file', input: { path: 'a.txt' } });
   await tick();
   release();
@@ -344,7 +393,8 @@ test('the bytes held for allowed writes stay within their bound when writes are 
   h.put('a.txt', 'changed a');
   h.put('b.txt', 'changed b');
   for (const callId of ['call_a', 'call_b']) h.backend.emit('chat-stream', { type: 'tool_result', sessionId: S1, callId, toolName: 'write_file', isError: false });
-  await tick(60);
+  // Both records are written after the event; a busy machine can take longer than any fixed wait.
+  for (let i = 0; i < 100 && (await listed(h)).length < 2; i += 1) await tick(20);
   assert.deepEqual((await listed(h)).map((change) => change.revert).sort(), ['not_kept', null].sort());
 });
 
@@ -439,21 +489,28 @@ test('a burst of changes makes one announce per project, a later change a second
   const h = setup(t);
   for (let n = 0; n < 10; n += 1) {
     const done = await h.changes.writeOne({ projectId: P, path: `burst/f${n}.txt`, bytes: Buffer.from(`v${n}`), expected: null,
-      memberId: MAYA, source: 'upload', audit: { kind: 'files_uploaded', detail: { bytes: 2 } } });
+      memberId: MAYA, source: 'upload', recheck: () => null, audit: { kind: 'files_uploaded', detail: { bytes: 2 } } });
     assert.equal(done.ok, true, JSON.stringify(done));
   }
   assert.deepEqual(h.events, [], 'nothing is sent while the window is open');
   assert.equal(h.timers.pending.size, 1, 'one wait for the project, not one per change');
   assert.ok(h.timers.windows[0] <= 250, 'a short window');
   h.timers.fire();
-  assert.deepEqual(h.events, [['team_project_changes_changed', { project_id: P, session_id: null }]]);
+  assert.deepEqual(h.events, [['team_project_changes_changed', { project_id: P, session_id: null,
+    paths: Array.from({ length: 10 }, (_v, n) => `burst/f${n}.txt`) }]], 'row 271: with what changed, newest last');
   const later = await h.changes.writeOne({ projectId: P, path: 'later.txt', bytes: Buffer.from('x'), expected: null,
-    memberId: MAYA, source: 'upload', audit: { kind: 'files_uploaded', detail: { bytes: 1 } } });
+    memberId: MAYA, source: 'upload', recheck: () => null, audit: { kind: 'files_uploaded', detail: { bytes: 1 } } });
   assert.equal(later.ok, true);
   h.timers.fire();
   assert.equal(h.events.length, 2, 'a change after the window announces again');
+  // Row 271: a folder upload's files are told and never kept as changes; the newest 16 are named, one named again moves last.
+  h.changes.placed(P, Array.from({ length: 20 }, (_v, n) => `site/p${n}.html`));
+  h.changes.placed(P, ['site/p10.html']);
+  h.timers.fire();
+  const told = h.events.pop()[1];
+  assert.deepEqual([told.paths.length, told.paths[0], told.paths.at(-1), told.session_id], [16, 'site/p4.html', 'site/p10.html', null]);
   await h.changes.writeOne({ projectId: P, path: 'last.txt', bytes: Buffer.from('y'), expected: null,
-    memberId: MAYA, source: 'upload', audit: { kind: 'files_uploaded', detail: { bytes: 1 } } });
+    memberId: MAYA, source: 'upload', recheck: () => null, audit: { kind: 'files_uploaded', detail: { bytes: 1 } } });
   assert.equal(h.timers.pending.size, 1);
   h.changes.dispose();
   assert.equal(h.timers.pending.size, 0, 'dispose clears the wait');

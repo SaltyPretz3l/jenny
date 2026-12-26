@@ -87,22 +87,25 @@ def _engine_host_source(config: Any | None, engine_type: str) -> object:
     return _value(config, "api_url")
 
 
+def connections_engine(config: Any | None) -> dict[str, str]:
+    """The engine a turn runs on, as each call hands it to ``connections_list``.
+
+    The tool server outlives a model switch and serves both stacks (row 212), so it cannot know.
+    """
+    engine_type = _clean_label(_value(config, "engine_type", "mock"), fallback="mock").lower()
+    return {"type": engine_type, "host": _safe_host(_engine_host_source(config, engine_type))}
+
+
 def _build_connections_output(
-    config: Any | None, *, session_offline_lockdown: bool = False
+    config: Any | None, *, engine: object = None, session_offline_lockdown: bool = False
 ) -> str:
     """Build a deterministic, secret-free view of the current runtime config."""
-    engine_type = _clean_label(
-        _value(config, "connections_engine_type", _value(config, "engine_type", "mock")),
-        fallback="mock",
-    ).lower()
+    if not isinstance(engine, dict):
+        known = _value(config, "connections_engine_type")
+        engine = {"type": known} if known else connections_engine(config)
+    engine_type = _clean_label(engine.get("type"), fallback="unknown").lower()
     engine_locality = "local" if engine_type in _LOCAL_ENGINES else "remote"
-    engine_host = _safe_host(
-        _value(
-            config,
-            "connections_engine_host",
-            _engine_host_source(config, engine_type),
-        )
-    )
+    engine_host = _safe_host(engine.get("host"))
     if engine_locality == "remote":
         engine_host = engine_host or (
             "chatgpt.com" if engine_type == "chatgpt" else "host unavailable"
@@ -151,7 +154,9 @@ def connections_list_tool(
     session_offline_lockdown = arguments.get("_jenny_session_offline_lockdown") is True
     del workspace
     return _build_connections_output(
-        config, session_offline_lockdown=session_offline_lockdown
+        config,
+        engine=arguments.get("_jenny_connections_engine"),
+        session_offline_lockdown=session_offline_lockdown,
     )
 
 

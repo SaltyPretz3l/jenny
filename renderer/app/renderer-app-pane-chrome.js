@@ -15,7 +15,7 @@
  *
  * deps: state, layoutController, options (the composition's injected options,
  * read late: attachment utils/callbacks, getComposerSessionState,
- * TOAST_SOURCE), root, doc, jt, actionButton, call, paneDrafts, panes (the
+ * getRuntimePreferences(sessionId), set/clearComposerStatusNotice, TOAST_SOURCE), root, doc, jt, actionButton, call, paneDrafts, panes (the
  * composition's Map), paneSessionId, pane0Root.
  */
 (function (root, factory) {
@@ -74,14 +74,16 @@
       var hasDraft = Boolean(String(pane.dom.chatInput.value || '').trim());
       // A queued attachment with an empty draft enables Send too (pane 0's rule,
       // renderer-render-pipeline-chrome.js hasComposerDraft): decided once, written once.
-      var hasFiles = Boolean(sessionId) && ((call('getQueuedAttachments', sessionId) || []).length > 0);
+      var files = (sessionId && call('getQueuedAttachments', sessionId)) || [];
+      var hasFiles = files.length > 0;
+      var gate = mediaGate(sessionId, files);
       var queued = Number(call('countQueuedSends', sessionId)) || 0;
       var lifecycle = normalizeId(call('getSendLifecycle', sessionId)) || 'idle';
       setProp(pane.dom.chatInput, 'disabled', offline || !authenticated); // row 206 C11: usable while an approval waits, as in pane 0; Send waits
       var v2 = composerV2Render();
       if (pane.sendButton) {
-        setProp(pane.sendButton, 'disabled', !authenticated || !usable || !(hasDraft || hasFiles) || approvalPending);
-        syncPaneSendButton(pane.sendButton, streaming, v2);
+        setProp(pane.sendButton, 'disabled', !authenticated || !usable || !(hasDraft || hasFiles) || approvalPending || gate.blocked);
+        syncPaneSendButton(pane.sendButton, streaming, v2, gate.sendReason);
       }
       if (pane.stopButton) {
         pane.stopButton.classList.toggle('hidden', !streaming);
@@ -91,22 +93,47 @@
         setProp(pane.queuedNotice, 'textContent', queued > 0 ? jt('chat.panes.queued', '{count} queued', { count: queued }) : '');
         setProp(pane.queuedNotice, 'hidden', queued === 0);
       }
+      var waitLine = globalThis.rendererAdmissionWaitLine
+        || (typeof require === 'function' ? require('../chat/renderer-admission-wait-line') : null);
+      if (waitLine && pane.dom.chatTimeline) {
+        var sends = state.runtimeSendController;
+        var rows = (sends && sends.listPending && sends.listPending(sessionId)) || [];
+        waitLine.syncPaneWaitLine({ timeline: pane.dom.chatTimeline, state: state, rows: rows });
+      }
+      if (globalThis.rendererPromptEnhanceLive) globalThis.rendererPromptEnhanceLive.sync(pane.dom.chatInput);
       setData(pane.dom.composerWrap, 'sendLifecycle', lifecycle);
       setData(pane.composer, 'sendLifecycle', lifecycle);
       if (pane.rail) pane.rail.sync({ offline: offline, authenticated: authenticated }); // W2-2a: model, effort, run mode
-      syncPaneAttachments(pane);
+      syncPaneAttachments(pane, gate);
+      var visionGate = visionGateApi();
+      if (visionGate && sessionId) {
+        visionGate.syncGateNotice({ state: state, gate: gate, paneSessionId: sessionId,
+          setComposerStatusNotice: function (message, noticeOptions) { call('setComposerStatusNotice', message, noticeOptions); },
+          clearComposerStatusNotice: function (noticeOptions) { call('clearComposerStatusNotice', noticeOptions); } });
+      }
       if (pane.notices.status) call('renderComposerStatusNotice', { node: pane.notices.status, sessionId: sessionId }); // W3-1
     }
 
+    /* JB-509: pane 0's own gate on what the chat's model takes and has room for, asked about this pane's chat and files. */
+    function visionGateApi() {
+      return globalThis.rendererComposerVisionGate || (typeof require === 'function' ? require('../chat/renderer-composer-vision-gate') : null);
+    }
+    function mediaGate(sessionId, queued) {
+      var api = visionGateApi();
+      var gate = api && sessionId ? api.evaluateComposerVisionGate({ state: state, sessionId: sessionId, queued: queued,
+        runtimePreferences: call('getRuntimePreferences', sessionId) }) : null;
+      return gate || { blocked: false, notice: '', sendReason: '', blockedKinds: [], blockedReasons: {} };
+    }
+
     // Row 192 C11: the pane's shorter Queue is Send's fixed-size round button with the queue icon.
-    function syncPaneSendButton(button, streaming, v2) {
+    function syncPaneSendButton(button, streaming, v2, blockedReason) {
       if (streaming && v2 && v2.QUEUE_ICON) {
         if (!button.querySelector(':scope > svg')) button.innerHTML = v2.QUEUE_ICON;
       } else {
         setProp(button, 'textContent', streaming ? jt('chat.panes.queue', 'Queue') : '↑');
       }
       setAttr(button, 'aria-label', streaming ? jt('chat.panes.queue', 'Queue') : jt('composer.send', 'Send'));
-      setAttr(button, 'title', streaming ? jt('chat.panes.queueTitle', 'Queue this message. It runs when this turn ends.') : jt('composer.sendTitle', 'Send message (Enter)'));
+      setAttr(button, 'title', blockedReason || (streaming ? jt('chat.panes.queueTitle', 'Queue this message. It runs when this turn ends.') : jt('composer.sendTitle', 'Send message (Enter)')));
       button.classList.toggle('composer-send-queue', streaming);
       button.classList.toggle('composer-send-queue--icon', streaming);
     }
@@ -114,11 +141,13 @@
     /* ── W2-2b: the pane's tray renders from its session's queue (the
        renderer rebuilds its markup only when the ids or the drag depth
        changed); syncPaneComposer counts the queue for Send ── */
-    function syncPaneAttachments(pane) {
+    function syncPaneAttachments(pane, knownGate) {
       if (!pane.dom.attachmentTray) return;
       var sessionId = paneSessionId(pane.paneId);
       var queued = (sessionId && call('getQueuedAttachments', sessionId)) || [];
-      call('renderAttachmentTray', { tray: pane.dom.attachmentTray, notice: null, chatView: pane.root, queued: queued, dragDepth: pane.dragDepth || 0, sessionId: sessionId });
+      var gate = knownGate || mediaGate(sessionId, queued);
+      call('renderAttachmentTray', { tray: pane.dom.attachmentTray, notice: null, chatView: pane.root, queued: queued, dragDepth: pane.dragDepth || 0, sessionId: sessionId,
+        mediaBlock: gate.blockedKinds.length ? { kinds: gate.blockedKinds, reasons: gate.blockedReasons } : null });
     }
 
     /* Paste on its textarea, drop on its root, its attach button and its tray,

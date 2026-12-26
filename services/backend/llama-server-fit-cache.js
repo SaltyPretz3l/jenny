@@ -25,11 +25,12 @@ const fs = require('fs');
 const path = require('path');
 
 const { FileJsonStore } = require('./file-json-store');
+const { draftModelPath } = require('./llama-server-memory-fit');
 const { TOLERANCE_MB } = require('./vram-load-preflight');
 
 const CACHE_VERSION = 1;
 // Bump when planLaunchMemory's margin/context math changes so old disk entries miss cleanly.
-const PLAN_FORMULA_VERSION = 2;
+const PLAN_FORMULA_VERSION = 3;
 const MAX_ENTRIES = 32;
 const CACHE_FILENAME = 'llama-server-fit-cache.json';
 const MAX_ARG_COUNT = 64;
@@ -188,7 +189,7 @@ function createLlamaServerFitCache({
           || !Number.isFinite(requestedContext) || !stringList(args) || !stringList(accelArgs)) {
           return '';
         }
-        const files = await statParts([modelPath, projectorPath, binaryPath]);
+        const files = await statParts([modelPath, projectorPath, binaryPath, draftModelPath(args, binaryPath)]);
         const normalizedSlots = Number.isInteger(slots) && slots >= 1 ? slots : 1;
         const normalizedKv = typeof kvCacheType === 'string' && kvCacheType.trim() ? kvCacheType.trim().toLowerCase() : 'q8_0';
         return crypto.createHash('sha256').update(JSON.stringify([

@@ -9,7 +9,9 @@ const PRIMARY = 'p1';
 const TARGET = 's1';
 const CHANGE_ID = /^sc_[0-9a-f]{32}$/;
 
-function harness({ sessions, flags = {}, busy = false, controls, projects } = {}) {
+const everyChat = () => () => true;
+
+function harness({ sessions, flags = {}, busy = false, controls, projects, visibleChat = everyChat } = {}) {
   const store = new Map(Object.entries(sessions || {
     [PRIMARY]: { id: PRIMARY, title: 'Jenny', session_role: 'primary', run_mode: 'ask', pinned: false, archived_at: null, project_id: 'general' },
     [TARGET]: { id: TARGET, title: 'Old title', run_mode: 'ask', plan_mode: false, pinned: false, archived_at: null,
@@ -61,6 +63,7 @@ function harness({ sessions, flags = {}, busy = false, controls, projects } = {}
     primarySessionId: () => PRIMARY,
     isSessionBusy: () => busy === true,
     resolveEffort: (effort) => (effort === 'xhigh' ? 'default' : effort),
+    visibleChat,
   });
   return { service, store, calls, emitted, recorded, undone, history };
 }
@@ -123,6 +126,7 @@ test('an unknown target is not_found and a missing project service is unavailabl
   assert.deepEqual(await h.service.configure(ask({ target_session_id: 'nope', action: 'set_model', value: 'm' })), { ok: false, reason: 'not_found' });
   const none = harness({ projects: null });
   const lacking = createPrimaryChatManageService({
+    visibleChat: everyChat,
     backendService: () => ({}), sessionStore: () => ({ getSessionSummary: () => ({ id: TARGET, project_id: 'general' }) }),
     primarySessionId: () => PRIMARY, featureFlags: () => ({}),
   });
@@ -201,6 +205,7 @@ test('set_run_mode is busy while the target has a turn, a question or a plan, an
   plan.store.get(TARGET).pending_plan_proposal = { id: 'pl' };
   assert.deepEqual(await plan.service.configure(ask({ action: 'set_run_mode', value: 'ask' })), { ok: false, reason: 'busy' });
   const unknownBusy = createPrimaryChatManageService({
+    visibleChat: everyChat,
     backendService: () => ({}), sessionStore: () => ({ getSessionSummary: () => ({ id: TARGET, run_mode: 'ask' }) }),
     primarySessionId: () => PRIMARY, featureFlags: () => ({}),
   });
@@ -228,12 +233,14 @@ test('the kill switch, a non-primary caller and an unreadable flag state are ref
 test('a write that does not land is unavailable and records nothing', async () => {
   const h = harness();
   const dead = createPrimaryChatManageService({
+    visibleChat: everyChat,
     backendService: () => ({ setSessionMeta: async () => ({ ok: false }) }),
     sessionStore: () => ({ getSessionSummary: () => ({ id: TARGET, pinned: false }) }),
     primarySessionId: () => PRIMARY, featureFlags: () => ({}), controls: () => h.history,
   });
   assert.deepEqual(await dead.organize(ask({ action: 'pin' })), { ok: false, reason: 'unavailable' });
   const throwing = createPrimaryChatManageService({
+    visibleChat: everyChat,
     backendService: () => ({ setSessionMeta: async () => { throw new Error('secret path'); } }),
     sessionStore: () => ({ getSessionSummary: () => ({ id: TARGET, pinned: false }) }),
     primarySessionId: () => PRIMARY, featureFlags: () => ({}),
@@ -248,6 +255,7 @@ test('a change stands without a change_id when history cannot record it, and a m
   assert.equal(answer.change_id, undefined);
   assert.equal(h.store.get(TARGET).pinned, true);
   const bare = createPrimaryChatManageService({
+    visibleChat: everyChat,
     backendService: () => ({ setSessionMeta: async (_id, meta) => ({ id: TARGET, ...meta }) }),
     sessionStore: (() => { let pinned = false; return () => ({ getSessionSummary: () => { const row = { id: TARGET, pinned }; pinned = true; return row; } }); })(),
     primarySessionId: () => PRIMARY, featureFlags: () => ({}),
@@ -301,6 +309,7 @@ test('undo of a run-mode or project change is busy while the chat is working, an
   const mode = await h.service.configure(ask({ action: 'set_run_mode', value: 'plan' }));
   const move = await h.service.configure(ask({ action: 'move_to_project', value: 'proj_a' }));
   const busy = createPrimaryChatManageService({
+    visibleChat: everyChat,
     backendService: () => ({}), sessionStore: () => ({ getSessionSummary: (id) => ({ ...h.store.get(id) }) }),
     controls: () => ({ findChatChange: (id) => h.history.get(id) || null }), featureFlags: () => ({}),
     isSessionBusy: () => true,
@@ -330,4 +339,52 @@ test('row 94 P2: Undo of a created project goes to the placement port and record
     controls: () => ({ findChatChange: () => ({ entry, undone: false }) }), featureFlags: () => ({}), primarySessionId: () => PRIMARY,
   });
   assert.deepEqual(await missing.undo({ change_id: PROJECT_CHANGE }), { ok: false, reason: 'unavailable' });
+});
+
+test('row 257: every organize and configure action on a helper session answers not_found like an unknown chat and writes nothing', async () => {
+  const h = harness({ sessions: {
+    [PRIMARY]: { id: PRIMARY, title: 'Jenny', session_role: 'primary', run_mode: 'ask', pinned: false, archived_at: null, project_id: 'general' },
+    [TARGET]: { id: TARGET, title: 'Old title', run_mode: 'ask', plan_mode: false, pinned: false, archived_at: null, project_id: 'general' },
+    helper_1: { id: 'helper_1', title: 'Helper', session_type: 'helper', run_mode: 'ask', plan_mode: false, pinned: false, archived_at: null, project_id: 'general' },
+  } });
+  const unknownAnswer = await h.service.organize({ target_session_id: 'never_existed', caller_session_id: PRIMARY, action: 'rename', value: 'x' });
+  assert.deepEqual(unknownAnswer, { ok: false, reason: 'not_found' });
+  const attempts = [
+    ['organize', 'rename', 'Renamed'], ['organize', 'pin'], ['organize', 'unpin'], ['organize', 'archive'], ['organize', 'unarchive'],
+    ['configure', 'move_to_project', 'project_x'], ['configure', 'set_model', 'qwen3.8'], ['configure', 'set_effort', 'default'],
+    ['configure', 'set_run_mode', 'plan'],
+  ];
+  for (const [method, action, value] of attempts) {
+    const answer = await h.service[method]({ target_session_id: 'helper_1', caller_session_id: PRIMARY, action, ...(value === undefined ? {} : { value }) });
+    assert.deepEqual(answer, unknownAnswer, `${action} on a helper reads as an unknown chat`);
+  }
+  assert.deepEqual(h.calls, [], 'nothing was written');
+  assert.equal(h.recorded.length, 0);
+  const ordinary = await h.service.organize(ask({ action: 'rename', value: 'Renamed' }));
+  assert.equal(ordinary.ok, true, 'the ordinary chat is still organized');
+});
+
+test('a chat Jenny may not see answers like an unknown one; the Jenny chat itself still works, and so does Undo in Activity (JB-445)', async () => {
+  for (const visibleChat of [() => (chat) => chat.lockdown !== true && chat.id !== PRIMARY, () => () => { throw new Error('unreadable'); }, null]) {
+    const h = harness({ visibleChat });
+    h.store.get(TARGET).lockdown = true;
+    for (const [method, action, value] of [['organize', 'rename', 'Renamed'], ['organize', 'archive'], ['configure', 'set_model', 'other']]) {
+      assert.deepEqual(await h.service[method](ask({ action, value })), { ok: false, reason: 'not_found' }, action);
+    }
+    assert.deepEqual(h.calls, []);
+    const own = await h.service.configure(ask({ target_session_id: PRIMARY, action: 'set_model', value: 'other' }));
+    assert.equal(own.ok, true);
+    assert.equal((await h.service.undo({ change_id: own.change_id })).ok, true);
+  }
+  const h = harness({ visibleChat: () => (chat) => chat.lockdown !== true });
+  const renamed = await h.service.organize(ask({ action: 'rename', value: 'Fresh' }));
+  h.store.get(TARGET).lockdown = true;
+  assert.equal((await h.service.undo({ change_id: renamed.change_id })).ok, true, 'the owner may put back a chat they locked since');
+});
+
+test('the Jenny chat may not take a team model for itself while Team is on (JB-445)', async () => {
+  const set = (flags, target) => harness({ flags }).service.configure(ask({ target_session_id: target, action: 'set_model', value: 'team/team_alpha1/alpha' }));
+  assert.deepEqual(await set({ team: true }, PRIMARY), { ok: false, reason: 'team_model_not_local' });
+  assert.equal((await set({ team: true }, TARGET)).ok, true, 'another chat may run on one');
+  assert.equal((await set({}, PRIMARY)).ok, true, 'with Team off the prefix is an ordinary name (E71)');
 });

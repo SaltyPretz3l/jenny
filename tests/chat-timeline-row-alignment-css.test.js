@@ -113,7 +113,7 @@ test('chat timeline rows align flush with composer edges across personal, IDE do
   assertDeclares(css, '.ide-chat-dock-body .chat-thread-scroll', { 'scrollbar-gutter': 'stable both-edges' }, { sheet: 'styles/ide-chat-dock.css' });
   assertDeclares(css, '.team-scroll', { 'scrollbar-gutter': 'stable both-edges' }, { sheet: 'styles/team-chat-timeline.css' });
   assertDeclares(css, '.team-conv--channel .team-conv__scroll', { 'scrollbar-gutter': 'stable both-edges' }, { sheet: 'styles/team-projects-conversation.css' });
-  assertDeclares(css, '.chat-thread-column', { '--_dot-offset': 'calc(var(--chat-sprite-rail-offset) / 2)' }, { sheet: 'styles/chat-thread.css' });
+  assertDeclares(css, '.chat-thread-column', { '--_dot-offset': 'max(8px, var(--chat-sprite-rail-offset) / 2)' }, { sheet: 'styles/chat-thread.css' });
 });
 
 test('primary Build it button and accent-filled badges keep --widget-button-primary-color across palettes', () => {
@@ -124,4 +124,32 @@ test('primary Build it button and accent-filled badges keep --widget-button-prim
   assertDeclares(css, '.ide-presentation-chip-show:hover', { color: 'var(--widget-button-primary-color)' }, { sheet: 'styles/ide-presentation.css' });
   assertDeclares(css, '.team-count[data-mention="true"]', { color: 'var(--widget-button-primary-color)' }, { sheet: 'styles/team-chat-shell.css' });
   assertDeclares(css, '.ide-tree-drag-ghost-count', { color: 'var(--widget-button-primary-color)' }, { sheet: 'styles/ide-explorer.css' });
+});
+
+test('no rule makes one new row restyle every row of a long turn (row 268)', () => {
+  // Measured on 1,978 rows: each rule below made an insert before the last row recompute the whole list (40 to 90 ms).
+  const parts = loadCascade().rules.flatMap((rule) => rule.selectors.map((selector) => ({ selector, sheet: rule.sheet })));
+  assert.ok(parts.length > 3000, 'the whole cascade is read');
+  // A step that names no class, id or attribute outside :not(): `*`, `summary`. As the left side of + or ~ it fits
+  // any new row, and Chromium then restyles whatever the right side does not name.
+  const bare = (step) => !/[.#[]/.test(step.replace(/:not\([^()]*(\([^()]*\))?[^()]*\)/g, '')) || /:is\([^)]*(^|[ ,(])[a-z*][\w-]*\s*[,)]/.test(step);
+  const bareSibling = parts.filter(({ selector }) => {
+    const steps = selector.replace(/\s*([>+~])\s*(?![^[]*\])/g, ' $1 ').split(/ (?![^()]*\))/);
+    return steps.some((step, index) => /^[+~]$/.test(step) && bare(steps[index - 1]) && !/^[a-z]/.test(steps[index + 1]) && bare(steps[index + 1]));
+  });
+  assert.deepEqual(bareSibling, []);
+  const fromHeading = parts.filter(({ selector }) => /:has\(~ \[data-row-kind="work_ledger"\]|data-ledger-expanded[^ ]* ~/.test(selector));
+  assert.deepEqual(fromHeading, [], 'a row carries data-ledger-lead or data-ledger-edge instead of looking for the heading');
+});
+
+test('a narrow tool row wraps its facts onto a second line instead of cutting them', () => {
+  const css = loadCascade();
+  const block = { sheet: 'styles/chat-tool-block-v2.css' };
+  assertDeclares(css, '.tool-call-row--minimal .tool-call-status-cluster', { flex: '0 1 auto', 'flex-wrap': 'wrap', 'min-width': '0' }, block);
+  assertDeclares(css, '.tool-call-row--minimal .tool-call-meta', { 'white-space': 'normal' }, block);
+});
+
+test('the reply ends above the jump pill while the pill shows', () => {
+  assertDeclares(loadCascade(), '.chat-thread-stage:has(> .chat-jump-latest[data-visible="true"]) .chat-thread-scroll',
+    { 'mask-image': 'linear-gradient(to top, transparent 44px, #000 60px)' }, { sheet: 'styles/chat-timeline-orientation-v2.css' });
 });

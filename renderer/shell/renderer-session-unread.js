@@ -101,7 +101,7 @@
    * Row 94: sessions.onChanged says an agent changed other chats (rename, pin, archive, move, model, mode).
    * A burst coalesces into one refresh(sessionIds); at most one runs at a time and events that land during
    * it earn one follow-up. A failed refresh is swallowed: the next push or summary refresh catches up.
-   * @param {object} options {bridge, refresh(sessionIds, {projectsChanged, messageSessionIds}), setTimeout?, clearTimeout?}
+   * @param {object} options {bridge, refresh(sessionIds, {projectsChanged, messageSessionIds, queueSessionIds}), setTimeout?, clearTimeout?}
    * @returns {function} dispose
    */
   function bindSessionsChangedSync(options) {
@@ -113,20 +113,23 @@
     const pending = new Set();
     // Chats whose stored rows changed (a turn started outside this window stored its prompt).
     const messageChanged = new Set();
+    // Chats whose waiting messages changed on another device (row 277 G8).
+    const queueChanged = new Set();
     let projectsChanged = false;
     let timer = null;
     let running = false;
     let disposed = false;
 
     function schedule() {
-      if (disposed || timer !== null || running || pending.size === 0) return;
+      if (disposed || timer !== null || running || (pending.size === 0 && !projectsChanged)) return;
       timer = setTimer(function () {
         timer = null;
         if (disposed) return;
         const ids = Array.from(pending);
-        const flags = { projectsChanged: projectsChanged, messageSessionIds: Array.from(messageChanged) };
+        const flags = { projectsChanged: projectsChanged, messageSessionIds: Array.from(messageChanged), queueSessionIds: Array.from(queueChanged) };
         pending.clear();
         messageChanged.clear();
+        queueChanged.clear();
         projectsChanged = false;
         running = true;
         Promise.resolve().then(function () { return o.refresh(ids, flags); }).catch(function () { /* the next push catches up */ }).then(function () {
@@ -142,6 +145,9 @@
       if (event && event.messages_changed === true) {
         ids.forEach(function (id) { if (typeof id === 'string' && id && messageChanged.size < 200) messageChanged.add(id); });
       }
+      if (event && event.queue_changed === true) {
+        ids.forEach(function (id) { if (typeof id === 'string' && id && queueChanged.size < 200) queueChanged.add(id); });
+      }
       if (event && event.projects_changed === true) projectsChanged = true;
       schedule();
     });
@@ -152,6 +158,7 @@
       timer = null;
       pending.clear();
       messageChanged.clear();
+      queueChanged.clear();
       if (typeof unsubscribe === 'function') { try { unsubscribe(); } catch (_error) { /* best effort */ } }
     };
   }

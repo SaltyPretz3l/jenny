@@ -137,6 +137,12 @@
   line-height: 1.4;
 }
 
+.board-list__foot--short {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .board-row .session-row__open {
   padding-inline-end: var(--space-4);
 }

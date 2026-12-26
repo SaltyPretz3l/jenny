@@ -71,6 +71,12 @@
     return raw.replace(/^\./, '').replace(/[^A-Za-z0-9]/g, '').slice(0, 4).toUpperCase();
   }
 
+  // A file's sheet with its type on it; a Team chat's file card (renderer-team-files.js) draws the same one.
+  function fileIconHtml(word) {
+    const type = String(word || '').replace(/[^A-Za-z0-9]/g, '');
+    return `<svg class="message-file-icon" viewBox="0 0 30 36" aria-hidden="true"><path class="message-file-icon-sheet" d="M4 1.5h15l7.5 7.5v24a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-29.5a2 2 0 0 1 2-2z"/><path class="message-file-icon-fold" d="M19 1.5V9h7.5"/>${type ? `<text x="14.5" y="27" text-anchor="middle" font-size="7.5">${type}</text>` : ''}</svg>`;
+  }
+
   // Row 143 S4: a file name as [stem, extension] so a tile can shorten the stem and keep ".mp4".
   // The extension is the last "." and 1 to 5 letters or digits; a name without one is all stem.
   function splitAttachmentName(name) {
@@ -83,6 +89,24 @@
   function formatClock(seconds) {
     const total = Math.max(Math.floor(Number(seconds) || 0), 0);
     return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+  }
+
+  const PICTURES_SHOWN = 4;
+  const EXPANDED_MAX = 200;
+  const expandedPictures = new Set(); // message ids whose picture block shows them all, across re-renders
+
+  // "+4" on a picture block: the rest appear in place and focus moves to the first of them.
+  function showMorePictures(button) {
+    const block = button.closest('.message-pictures');
+    const key = button.dataset.messagePicturesMore;
+    if (!block) return;
+    if (key) {
+      expandedPictures.add(key);
+      while (expandedPictures.size > EXPANDED_MAX) expandedPictures.delete(expandedPictures.values().next().value);
+    }
+    block.dataset.expanded = 'true';
+    button.remove();
+    block.querySelectorAll('.message-picture')[PICTURES_SHOWN]?.focus?.();
   }
 
   const PLAY_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 3.5v9l7-4.5z"/></svg>';
@@ -176,6 +200,8 @@
     function handleClick(event) {
       sweep();
       const target = event?.target;
+      const more = target?.closest?.('[data-message-pictures-more]');
+      if (more) { showMorePictures(more); return true; }
       const play = target?.closest?.('[data-message-audio-play]');
       const seek = play ? null : target?.closest?.('[data-message-audio-seek]');
       const tile = (play || seek)?.closest('.message-audio');
@@ -282,7 +308,7 @@
       const meta = [type, formatAttachmentSize(attachment?.sizeBytes)].filter(Boolean);
       if (attachment?.truncated) meta.push(jt('chat.attachments.firstPartOnly', 'first part only'));
       const metaText = meta.length ? meta.join(' · ') : jt('chat.attachments.textAttachment', 'text attachment');
-      return `<div class="message-file" title="${escapeHtml(name)}"><svg class="message-file-icon" viewBox="0 0 30 36" aria-hidden="true"><path class="message-file-icon-sheet" d="M4 1.5h15l7.5 7.5v24a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-29.5a2 2 0 0 1 2-2z"/><path class="message-file-icon-fold" d="M19 1.5V9h7.5"/>${type ? `<text x="14.5" y="27" text-anchor="middle" font-size="7.5">${escapeHtml(type)}</text>` : ''}</svg>`
+      return `<div class="message-file" title="${escapeHtml(name)}"><span class="message-file-lead">${fileIconHtml(type)}</span>`
         + `<span class="message-file-copy">${nameMarkup('message-file-name', name)}<span class="message-file-meta">${escapeHtml(metaText)}</span></span></div>`;
     }
 
@@ -301,33 +327,57 @@
         ? (attachment.transcriptStatus === 'complete' ? jt('chat.attachments.voiceTranscriptReady', 'voice attachment - transcript ready')
           : attachment.transcriptStatus === 'error' ? jt('chat.attachments.voiceTranscriptFailed', 'voice attachment - transcript failed')
             : jt('chat.attachments.voiceAttachment', 'voice attachment'))
-        : seconds ? jt('chat.attachments.audioMeta', 'Audio · {duration}', { duration }) : jt('chat.attachments.audioMetaNoDuration', 'Audio');
+        : seconds ? jt('chat.attachments.audioHeard', '{duration} · Jenny heard all of it', { duration }) : jt('chat.attachments.audioHeardNoDuration', 'Jenny heard all of it');
       return `<div class="message-file message-audio" data-audio-state="paused" title="${escapeHtml(jt('chat.attachments.audioTitle', '{name} · plays the copy Jenny sent to the model', { name }))}">`
-        + (actionButtonRef()?.({ plain: true, className: 'message-audio-play', dataset: { 'message-audio-play': '' },
-          ariaLabel: jt('chat.attachments.audioPlay', 'Play {name}', { name }), trustedHtml: PLAY_ICON }) || '')
+        + '<span class="message-file-lead">' + (actionButtonRef()?.({ plain: true, className: 'message-media-play', dataset: { 'message-audio-play': '' },
+          ariaLabel: jt('chat.attachments.audioPlay', 'Play {name}', { name }), trustedHtml: PLAY_ICON }) || '') + '</span>'
         + `<span class="message-file-copy">${nameMarkup('message-file-name', name)}<span class="message-file-meta" data-message-audio-meta>${escapeHtml(meta)}</span></span>`
         + `<span class="message-audio-track" role="slider" tabindex="0" aria-label="${escapeHtml(jt('chat.attachments.audioPosition', 'Position'))}" aria-valuemin="0" aria-valuemax="${seconds}" aria-valuenow="0"`
         + ` aria-valuetext="${escapeHtml(positionText(0, seconds))}" data-message-audio-seek><span class="message-audio-fill"></span></span>`
         + `<audio class="message-audio-media" preload="metadata" src="${escapeHtml(mediaUrl)}" hidden></audio></div>`;
     }
 
-    // D1 A: a sent video is its first still in the sent-image frame; a click opens the viewer on its stills.
+    // Row 275: a sent video is the same tile, its first still in the icon's place; a click opens the viewer on its stills.
     function renderVideo(attachment, mediaUrl) {
       const name = String(attachment.displayName || '').trim() || jt('chat.attachments.attachment', 'Attachment');
       const count = Number.isInteger(attachment.stillCount) && attachment.stillCount > 0 ? attachment.stillCount : 8;
       const seconds = Math.max(Math.round(Number(attachment.durationMs || 0) / 1000), 0);
       const meta = seconds
-        ? jt('chat.attachments.videoMetaNoSound', '{duration} · {count} stills, no sound', { duration: formatClock(seconds), count })
-        : jt('chat.attachments.videoMetaNoSoundNoDuration', '{count} stills, no sound', { count });
-      return inventoryArtifactFigure.renderSourceFigure({
-        kind: 'attachment', viewerKind: 'video', id: String(attachment.id || '').trim(), sessionId: '', src: mediaUrl, alt: name, caption: name,
-        captionParts: splitAttachmentName(name), meta, actions: [], className: 'inv-artifact-figure--video',
-        labels: {
-          viewAria: jt('chat.attachments.videoViewAria', 'View the {count} stills from {name}', { count, name }),
-          viewTitle: jt('chat.attachments.videoViewTitle', 'View the {count} stills', { count }),
-          unavailable: jt('chat.attachments.videoUnavailable', 'Video unavailable'),
-        },
+        ? jt('chat.attachments.videoSeen', '{duration} · Jenny saw {count} stills, no sound', { duration: formatClock(seconds), count })
+        : jt('chat.attachments.videoSeenNoDuration', 'Jenny saw {count} stills, no sound', { count });
+      const id = String(attachment.id || '').trim();
+      const still = mediaImage(mediaUrl, name) + `<span class="message-media-play" aria-hidden="true">${PLAY_ICON}</span>`;
+      const lead = id && actionButtonRef() ? actionButtonRef()({ plain: true, className: 'message-file-lead message-file-lead--open',
+        title: jt('chat.attachments.videoViewTitle', 'View the {count} stills', { count }), ariaLabel: jt('chat.attachments.videoViewAria', 'View the {count} stills from {name}', { count, name }),
+        dataset: { 'image-viewer-open': 'video', 'image-id': id, 'session-id': '' }, trustedHtml: still }) : `<span class="message-file-lead">${still}</span>`;
+      return `<div class="message-file message-video" title="${escapeHtml(name)}">${lead}`
+        + `<span class="message-file-copy">${nameMarkup('message-file-name', name)}<span class="message-file-meta">${escapeHtml(meta)}</span></span></div>`;
+    }
+
+    // Its button is marked data-unavailable when the file is gone (the transcript's error listener).
+    function mediaImage(src, alt) {
+      return `<img class="message-media-image" src="${escapeHtml(src)}" alt="${escapeHtml(alt)}" decoding="async">`;
+    }
+
+    // Row 275: two or more pictures as one block, four shown and "+4" on the last; that one shows the rest in place,
+    // every other opens the viewer. One picture keeps the image frame.
+    function renderPictures(message, pictures) {
+      const makeButton = actionButtonRef();
+      const key = String(message?.id || '');
+      const expanded = key !== '' && expandedPictures.has(key);
+      const more = pictures.length - PICTURES_SHOWN;
+      const tiles = pictures.map((attachment, index) => {
+        const name = attachment.displayName || jt('artifacts.image.attachment', 'Image attachment');
+        const image = mediaImage(toFileAssetUrl(attachment.assetPath), name);
+        const id = String(attachment.id || '').trim();
+        const covers = more > 0 && !expanded && index === PICTURES_SHOWN - 1;
+        const open = id ? makeButton({ plain: true, className: 'message-picture', title: name, ariaLabel: jt('chat.artifactFigure.viewAria', 'View {title}', { title: name }),
+          dataset: { 'image-viewer-open': 'attachment', 'image-id': id, 'session-id': '' }, trustedHtml: image }) : `<span class="message-picture">${image}</span>`;
+        return covers ? open + makeButton({ plain: true, className: 'message-pictures-more', dataset: { 'message-pictures-more': key },
+          label: jt('chat.attachments.morePictures', '+{count}', { count: more }), ariaLabel: jt('chat.attachments.morePicturesAria', 'Show {count} more pictures', { count: more }) }) : open;
       });
+      return `<div class="message-pictures" data-count="${pictures.length}"${more > 0 ? ` data-expanded="${expanded}"` : ''} role="group"`
+        + ` aria-label="${escapeHtml(jt('chat.attachments.picturesAria', '{count} pictures', { count: pictures.length }))}">${tiles.join('')}</div>`;
     }
 
     function renderFile(attachment) {
@@ -369,8 +419,11 @@
       if (!attachments.length && !marks) {
         return '';
       }
-      const files = attachments.length ? `<div class="message-files">${attachments.map(renderFile).join('')}</div>` : '';
-      return `<div class="message-attachments">${marks}${files}</div>`;
+      const pictures = actionButtonRef() ? attachments.filter((entry) => String(entry?.kind || '').trim() === 'image' && toFileAssetUrl(entry.assetPath)) : [];
+      const block = pictures.length > 1 ? renderPictures(message, pictures) : '';
+      const rest = block ? attachments.filter((entry) => !pictures.includes(entry)) : attachments;
+      const files = rest.length ? `<div class="message-files">${rest.map(renderFile).join('')}</div>` : '';
+      return `<div class="message-attachments">${marks}${block}${files}</div>`;
     }
 
     return {
@@ -381,6 +434,8 @@
   return {
     createTranscriptAttachmentsRenderer,
     toFileAssetUrl,
+    attachmentTypeLabel,
+    fileIconHtml,
     splitAttachmentName,
     createMessageAudioController,
   };

@@ -47,7 +47,7 @@ function memoryStorage(seed = {}) {
 function settle() { return new Promise((resolve) => { setTimeout(resolve, 5); }); }
 
 function world({
-  authed = true, hash = '', transport = 'loopback_https', commands = {}, pairAnswer = null, storageSeed = {}, userAgent = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0)',
+  authed = true, hash = '', transport = 'loopback_https', commands = {}, pairAnswer = null, storageSeed = {}, userAgent = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0)', setTimer,
 } = {}) {
   const dom = new JSDOM('<!doctype html><html><body><main id="app"></main></body></html>');
   const order = [];
@@ -82,7 +82,13 @@ function world({
   };
   const storage = memoryStorage(storageSeed);
   FakeEventSource.last = null;
+  // The chat room has its own tests; here it only says which chat it was opened on.
+  const chat = () => ({
+    mount(host, params) { const node = dom.window.document.createElement('p'); node.setAttribute('data-opened', params.session_id); host.appendChild(node); },
+    unmount() {},
+  });
   const app = createApp({
+    views: { chat },
     document: dom.window.document,
     location,
     history,
@@ -91,6 +97,7 @@ function world({
     storage,
     navigator: { userAgent },
     env: {},
+    setTimer,
   });
   const doc = dom.window.document;
   return {
@@ -116,7 +123,7 @@ test('a #pair= fragment leaves the address bar before the first request and is e
   const pairCall = w.calls.find((call) => call.url === `${API}/pair`);
   assert.deepEqual(pairCall.body, { token: TOKEN, device_label: 'iPhone' });
   assert.equal(w.calls.some((call) => call.url === `${API}/session`), false);
-  assert.ok(w.q('.rp-tabs'), 'the shell is shown after pairing');
+  assert.ok(w.q('.rp-shell'), 'the shell is shown after pairing');
 });
 
 test('no session shows the pairing screen and sends nothing but the session check', async () => {
@@ -126,7 +133,7 @@ test('no session shows the pairing screen and sends nothing but the session chec
   assert.match(w.text(), /On your PC, open Settings, Remote Control, and press Add a phone\./);
   assert.match(w.text(), /The code works once, for three minutes\./);
   assert.deepEqual(w.calls.map((call) => call.url), [`${API}/session`]);
-  assert.equal(w.q('.rp-tabs'), null);
+  assert.equal(w.q('.rp-shell'), null);
 });
 
 test('a typed code is upper-cased as typed and sent as the code proof', async () => {
@@ -138,7 +145,7 @@ test('a typed code is upper-cased as typed and sent as the code proof', async ()
   await settle();
   const pairCall = w.calls.find((call) => call.url === `${API}/pair`);
   assert.deepEqual(pairCall.body, { code: 'ABCD2345', device_label: 'iPhone' });
-  assert.ok(w.q('.rp-tabs'));
+  assert.ok(w.q('.rp-shell'));
 });
 
 test('a wrong code and a closed window each get their own wording', async () => {
@@ -155,7 +162,28 @@ test('a wrong code and a closed window each get their own wording', async () => 
   w.q('[data-action="connect"]').click();
   await settle();
   assert.equal(w.q('[data-role="pair-error"]').textContent, 'That code has expired. Press Add a phone again on your PC.');
-  assert.equal(w.q('.rp-tabs'), null);
+  assert.equal(w.q('.rp-shell'), null);
+});
+
+test('a wrong code keeps the field focused with what was typed selected', async () => {
+  let answer;
+  const w = world({ authed: false, pairAnswer: () => new Promise((resolve) => { answer = resolve; }) });
+  await w.app.start();
+  const input = w.type('AAAAAAAA');
+  assert.equal(input.getAttribute('enterkeyhint'), 'go');
+  w.q('[data-action="connect"]').focus();
+  w.q('[data-action="connect"]').click();
+  await settle();
+  assert.equal(w.q('[data-action="connect"]').getAttribute('aria-busy'), 'true');
+  const moved = [];
+  w.window.Element.prototype.animate = function play(frames) { moved.push({ node: this, frames }); return { cancel() {} }; };
+  answer(reply(403, { ok: false, reason: 'pairing_closed', detail: 'bad_proof' }));
+  await settle();
+  assert.equal(w.doc.activeElement, input);
+  assert.equal(input.value, 'AAAAAAAA');
+  assert.deepEqual([input.selectionStart, input.selectionEnd], [0, 8]);
+  assert.deepEqual(moved.map((run) => run.node), [input.closest('label')], 'the field alone shakes');
+  assert.ok(moved[0].frames.every((frame) => Object.keys(frame).join() === 'transform'));
 });
 
 test('a refused fragment token lands on the pairing screen with the expired wording', async () => {
@@ -185,7 +213,7 @@ test('the device label is short and comes from the user agent', () => {
 
 test('the opening stop follows the setting and falls back to Chats when a stop is missing', () => {
   const both = ['chats', 'team', 'settings'];
-  const noTeam = ['chats', 'settings'];
+  const noTeam = ['chats', 'project-files', 'settings'];
   assert.equal(openingStop({ openOn: 'last', lastStop: 'settings', available: noTeam }), 'settings');
   assert.equal(openingStop({ openOn: 'last', lastStop: 'team', available: both }), 'team');
   assert.equal(openingStop({ openOn: 'last', lastStop: 'team', available: noTeam }), 'chats');
@@ -217,32 +245,61 @@ test('the state stores exactly the two preferences and refuses anything else', (
 test('where the person left off is the default opening stop, and Settings is remembered', async () => {
   const w = world({ storageSeed: { [PREF_LAST_STOP]: 'settings' } });
   await w.app.start();
-  assert.equal(w.q('.rp-tabs [aria-current="page"]').getAttribute('data-stop'), 'settings');
+  assert.equal(w.q('.rp-pcpill').hidden, true, 'on Settings');
   const chosen = world({ storageSeed: { [PREF_LAST_STOP]: 'settings', [PREF_OPEN_ON]: 'chats' } });
   await chosen.app.start();
-  assert.equal(chosen.q('.rp-tabs [aria-current="page"]').getAttribute('data-stop'), 'chats');
+  assert.equal(chosen.q('.rp-pcpill').hidden, false, 'on the chat list');
 });
 
-test('the switcher has Chats and Settings, hides Team without a team, and counts what waits on Chats', async () => {
+// The places behind the PC-name pill, and the one the page is on.
+const openPlaces = (w) => { w.q('[data-action="places"]').click(); return w.all('.rp-sheet [data-stop]'); };
+const placeOf = (node) => node.getAttribute('data-stop');
+
+test('the pill names the PC and opens the other places, without Team when there is no team', async () => {
   const item = { kind: 'approval', session_id: 's1', session_title: 'Tax notes', approval_id: 'a1', stream_id: 'st', call_id: 'c1', decision_revision: 'dec_aaaaaaaaaaaaaaaaaa', input_digest: 'f'.repeat(64), tool_name: 'run_command', summary: 'npm test', can_allow: true, is_plan: false, diff: null };
   const w = world({ commands: { 'inbox.list': () => ({ items: [item, { ...item, approval_id: 'a2', call_id: 'c2' }] }) } });
   await w.app.start();
-  assert.deepEqual(w.all('.rp-tabs [data-stop]').map((node) => node.getAttribute('data-stop')), ['chats', 'settings']);
-  assert.equal(w.q('.rp-tabs [data-stop="chats"] .rp-count').textContent, '2');
-  assert.equal(w.q('.rp-tabs [data-stop="settings"] .rp-count'), null);
+  assert.equal(w.q('.rp-pcpill__name').textContent, 'pc');
+  const places = openPlaces(w);
+  assert.deepEqual(places.map(placeOf), ['chats', 'home', 'project-files', 'boards', 'settings']);
+  for (const place of places.slice(1, 4)) {
+    assert.equal(place.disabled, true, 'without Full control the row stays, grey, with the reason');
+    assert.match(place.textContent, /Needs Full control/);
+  }
+  assert.equal(places[0].getAttribute('aria-current'), 'page');
+  assert.equal(places[0].querySelector('.rp-set__v').textContent, '2');
+  assert.equal(places[4].querySelector('.rp-set__v').textContent, '');
   const withTeam = world({ commands: { 'remote.bootstrap': () => ({ boot_epoch: 'boot1', cursor: 1, projects: [], models: [], teams_summary: [{ team_id: 't1', name: 'Home team' }] }) } });
   await withTeam.app.start();
-  assert.deepEqual(withTeam.all('.rp-tabs [data-stop]').map((node) => node.getAttribute('data-stop')), ['chats', 'team', 'settings']);
+  assert.deepEqual(openPlaces(withTeam).map(placeOf), ['chats', 'team', 'home', 'project-files', 'boards', 'settings']);
 });
 
-test('the switcher moves between stops and remembers the last one', async () => {
+test('a place is one tap past the pill, Settings is also in the header, and Back returns to the chats', async () => {
   const w = world();
   await w.app.start();
-  w.q('.rp-tabs [data-stop="settings"]').click();
+  w.q('.rp-pcpill').focus();
+  openPlaces(w)[4].click();
   await settle();
-  assert.equal(w.q('.rp-tabs [aria-current="page"]').getAttribute('data-stop'), 'settings');
+  assert.equal(w.q('.rp-sheet'), null, 'the sheet has gone');
   assert.equal(w.q('.rp-head [data-role="title"]').textContent, 'Settings');
+  assert.equal(w.q('.rp-pcpill').hidden, true);
   assert.ok(w.storage.writes.includes(PREF_LAST_STOP));
+  // The keyboard and a screen reader go along: the control that was used is not on the new screen.
+  assert.equal(w.doc.activeElement, w.q('.rp-col--list [data-action="back"]'));
+  w.doc.activeElement.click();
+  assert.equal(w.q('.rp-pcpill').hidden, false);
+  assert.equal(w.doc.activeElement, w.q('.rp-pcpill'));
+  w.q('[data-action="open-settings"]').click();
+  assert.equal(w.q('.rp-head [data-role="title"]').textContent, 'Settings');
+});
+
+test('Back says in words how much waits for the person', async () => {
+  const w = world({ commands: { 'inbox.list': () => ({ items: [{ kind: 'plan', session_id: 's1' }, { kind: 'plan', session_id: 's2' }] }) } });
+  await w.app.start();
+  await settle();
+  assert.equal(w.q('.rp-pcpill').getAttribute('aria-label'), 'pc');
+  w.q('[data-action="open-settings"]').click();
+  assert.equal(w.q('.rp-col--list [data-action="back"]').getAttribute('aria-label'), 'Back, 2 waiting for you');
 });
 
 test('the sub-line says Reconnecting while the stream is down and goes back when it is up', async () => {
@@ -252,6 +309,7 @@ test('the sub-line says Reconnecting while the stream is down and goes back when
   FakeEventSource.last.open();
   FakeEventSource.last.fail(0);
   assert.equal(w.q('.rp-col--list [data-role="sub"]').textContent, 'Reconnecting…');
+  assert.equal(w.q('.rp-pcpill__name').textContent, 'Reconnecting…');
   FakeEventSource.last.open();
   assert.match(w.q('.rp-col--list [data-role="sub"]').textContent, /^Connected to /);
 });
@@ -266,13 +324,13 @@ test('on home Wi-Fi every screen carries the Not encrypted badge; over Tailscale
   assert.equal(secure.all('[data-role="open-badge"]').length, 0);
 });
 
-test('a chat row opens route chat with the session id and shows the placeholder, with no chat view registered', async () => {
+test('a chat row opens route chat with the session id and mounts the chat view on it', async () => {
   const row = { session_id: 's1', project_id: 'p1', title: 'Tax notes', updated_at: '2026-12-08T10:00:00Z', run_mode: 'ask', plan_mode: false, model: '', is_running: false, waiting_count: 0, is_primary_jenny: false };
   const w = world({ commands: { 'sessions.list': () => ({ sessions: [row], next_cursor: null }) } });
   await w.app.start();
   w.q('[data-session-id="s1"]').click();
   await settle();
-  assert.match(w.text(), /Opening chats on the phone comes next\./);
+  assert.equal(w.q('.rp-col--detail [data-opened]').getAttribute('data-opened'), 's1');
 });
 
 test('session_gone drops the chat from the list, closes it, and says so once on the list', async () => {
@@ -291,6 +349,87 @@ test('session_gone drops the chat from the list, closes it, and says so once on 
   assert.ok(w.q('[data-session-id="s2"]'));
   assert.equal(w.q('[data-role="notice"]').textContent, 'That chat is no longer available on this phone.');
   assert.doesNotMatch(w.q('.rp-col--detail').textContent, /Opening chats/);
+  w.q('[data-action="open-settings"]').click();
+  w.q('.rp-col--list [data-action="back"]').click();
+  assert.equal(w.q('[data-role="notice"]'), null, 'said once');
+});
+
+test('a refresh keeps the earlier chats that were loaded, in their place, and pages on from the last one there', async () => {
+  const row = (id) => ({ session_id: id, title: id, updated_at: '2026-12-01T00:00:00Z' });
+  let first = [row('a'), row('b')];
+  const pages = { b: [row('c'), row('d')], d: [row('e')] };
+  const w = world({
+    commands: { 'sessions.list': ({ cursor }) => (cursor ? { sessions: pages[cursor], next_cursor: cursor === 'b' ? 'd' : null } : { sessions: first, next_cursor: first.at(-1).session_id }) },
+  });
+  const ids = () => w.app.state.get().sessions.map((item) => item.session_id);
+  await w.app.start();
+  w.q('[data-action="load-more-chats"]').click();
+  await settle();
+  assert.deepEqual(ids(), ['a', 'b', 'c', 'd']);
+  // One of the earlier chats moved to the top, which pushes "b" to the second page.
+  first = [row('c'), row('a')];
+  await w.app.refresh(['sessions']);
+  assert.deepEqual(ids(), ['c', 'a', 'b', 'd']);
+  assert.equal(w.app.state.get().sessionsNextCursor, 'd');
+  FakeEventSource.last.open();
+  FakeEventSource.last.frame({ event_type: 'session_gone', session_id: 'd' }, 'boot1:2');
+  assert.equal(w.app.state.get().sessionsNextCursor, 'b', 'never pages from a chat that is gone');
+  await w.app.refresh(['sessions']);
+  assert.deepEqual(ids(), ['c', 'a', 'b']);
+  // After a gap a chat may have gone unheard: the list starts over.
+  FakeEventSource.last.frame({ event_type: 'resync_required' }, 'boot1:3');
+  await settle();
+  assert.deepEqual(ids(), ['c', 'a']);
+});
+
+test('a next page that starts from a chat that is gone starts the list over', async () => {
+  const row = (id) => ({ session_id: id, title: id, updated_at: '2026-12-01T00:00:00Z' });
+  let first = [row('a'), row('b')];
+  const w = world({
+    commands: { 'sessions.list': ({ cursor }) => { if (cursor === 'b') throw { reason: 'invalid_request', status: 400 }; return { sessions: first, next_cursor: first.at(-1).session_id }; } },
+  });
+  await w.app.start();
+  first = [row('a'), row('c')];
+  w.q('[data-action="load-more-chats"]').click();
+  await settle();
+  assert.deepEqual(w.app.state.get().sessions.map((item) => item.session_id), ['a', 'c']);
+});
+
+test('a first chat list that does not arrive is asked for again until it does', async () => {
+  const timers = [];
+  let up = false;
+  const w = world({
+    setTimer: (fn, ms) => timers.push({ fn, ms }),
+    commands: { 'sessions.list': () => { if (!up) throw { reason: 'not_reachable', status: 503 }; return { sessions: [], next_cursor: null }; } },
+  });
+  await w.app.start();
+  assert.ok(w.q('.rp-skel'), 'still the loading shape');
+  const retries = () => timers.filter((timer) => timer.ms === 4000);
+  assert.equal(retries().length, 1);
+  retries()[0].fn();
+  await settle();
+  assert.equal(retries().length, 2);
+  up = true;
+  retries()[1].fn();
+  await settle();
+  assert.equal(retries().length, 2);
+  assert.equal(w.q('.rp-skel'), null);
+});
+
+test('unsent chat text goes with the sign-out, and with a chat that is gone', async () => {
+  const drafts = require('../../renderer/remote/views/chat-drafts');
+  const w = world({ commands: { 'device.sign_out': () => ({}) } });
+  await w.app.start();
+  drafts.keepChatDraft('s1', 'half a thought');
+  drafts.keepChatDraft('s2', 'another');
+  FakeEventSource.last.open();
+  FakeEventSource.last.frame({ event_type: 'session_gone', session_id: 's1' }, 'boot1:2');
+  assert.equal(drafts.readChatDraft('s1'), '');
+  assert.equal(drafts.readChatDraft('s2'), 'another');
+  w.app.go('settings');
+  w.q('[data-action="sign-out"]').click();
+  await settle();
+  assert.equal(drafts.readChatDraft('s2'), '');
 });
 
 test('an empty chat list says so and offers New chat with General and the projects', async () => {
@@ -313,7 +452,7 @@ test('creating a chat sends sessions.create with the project and opens the chat 
   await settle();
   const call = w.calls.find((entry) => entry.body && entry.body.operation === 'sessions.create');
   assert.deepEqual(call.body.params, { project_id: 'p1' });
-  assert.match(w.text(), /Opening chats on the phone comes next\./);
+  assert.equal(w.q('.rp-col--detail [data-opened]').getAttribute('data-opened'), 'snew');
 });
 
 test('an unauthorized answer anywhere returns to the pairing screen', async () => {
@@ -321,14 +460,14 @@ test('an unauthorized answer anywhere returns to the pairing screen', async () =
   await w.app.start();
   await settle();
   assert.equal(w.q('h1').textContent, 'Connect to your Jenny');
-  assert.equal(w.q('.rp-tabs'), null);
+  assert.equal(w.q('.rp-shell'), null);
 });
 
 test('v1.1: theme and text size preferences validate values and apply Chalk/Slate palette and text size attributes', () => {
   const dom = new JSDOM('<!doctype html><html><body></body></html>');
   const storage = memoryStorage();
   const state = createRemoteState({ storage });
-  assert.equal(state.theme(), 'system');
+  assert.equal(state.theme(), 'pc');
   assert.equal(state.textSize(), 'default');
   state.setTheme('light');
   state.setTextSize('large');
@@ -345,7 +484,7 @@ test('v1.1: theme and text size preferences validate values and apply Chalk/Slat
   assert.equal(dom.window.document.documentElement.getAttribute('data-rp-size'), null);
 });
 
-test('v1.1: Chats hub shows Project filters, Active now group, previews, and Load earlier chats pagination', async () => {
+test('v1.1: the chat list groups by Project, shows one Project on request, and loads earlier chats', async () => {
   const page1 = [
     { session_id: 's_run', project_id: 'p1', title: 'Live deploy', updated_at: '2026-12-09T10:00:00Z', run_mode: 'ask', model: '', is_running: true, waiting_count: 0, is_primary_jenny: false, last_message_preview: 'Running checks' },
     { session_id: 's_gen', project_id: 'project_general', title: 'Quick chat', updated_at: '2026-12-09T09:00:00Z', run_mode: 'ask', model: '', is_running: false, waiting_count: 0, is_primary_jenny: false, last_message_preview: 'Here is the recipe' },
@@ -362,12 +501,12 @@ test('v1.1: Chats hub shows Project filters, Active now group, previews, and Loa
   });
   await w.app.start();
   await settle();
-  assert.ok(w.q('[data-role="active-chats"] [data-session-id="s_run"]'), 'running chat grouped under Active now');
-  assert.match(w.q('[data-session-id="s_gen"]').textContent, /Here is the recipe/);
-  assert.match(w.q('[data-session-id="s_run"]').textContent, /Tax notes/);
+  assert.equal(w.q('[data-group-id="p1"] .rp-group__name').textContent, 'Tax notes');
+  assert.ok(w.q('[data-session-id="s_run"] [data-activity="tool"]'), 'a running chat carries the sprite');
 
   // Filter by project p1 (in-memory only, zero extra storage writes).
   const writesBefore = w.storage.writes.length;
+  w.q('[data-action="filter"]').click();
   w.q('[data-filter-project="p1"]').click();
   assert.equal(w.q('[data-session-id="s_gen"]'), null);
   assert.ok(w.q('[data-session-id="s_run"]'));

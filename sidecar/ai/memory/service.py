@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Any, Callable, Sequence, cast
+from functools import cached_property
+from typing import TYPE_CHECKING, Any, Callable, Sequence, cast
 
 from sidecar.ai.error_codes import (
     CMP_MEMORY_CAPACITY_EXCEEDED,
@@ -28,6 +29,9 @@ from sidecar.ai.memory.store import (
 )
 from sidecar.ai.memory.unavailable import UnavailableMemoryStore
 from sidecar.exceptions import MemoryStoreError
+
+if TYPE_CHECKING:
+    from sidecar.ai.memory.specialist_memory import SpecialistMemoryService
 
 logger = logging.getLogger(__name__)
 
@@ -253,6 +257,16 @@ class MemoryService:
         # Process memory: the highest policy epoch each Electron process reported.
         self.policy_epochs = PolicyEpochFence()
 
+    @cached_property
+    def specialists(self) -> SpecialistMemoryService | None:
+        """Specialists' own notes, apart from Jenny's (row 257 Wave 5). Loaded on first use."""
+
+        if isinstance(self._store, UnavailableMemoryStore):
+            return None
+        from sidecar.ai.memory.specialist_memory import SpecialistMemoryService
+
+        return SpecialistMemoryService(self._store, self.hybrid)
+
     @property
     def available(self) -> bool:
         return not isinstance(self._store, UnavailableMemoryStore)
@@ -302,7 +316,7 @@ class MemoryService:
 
         if self.hybrid.enabled and self.approved is None:
             raise MemoryStoreError(CMP_MEMORY_FAILED, "memory is unavailable")
-        return self.hybrid.embed_step(self._store, **kwargs)
+        return self.hybrid.embed_step(self._store, specialists=self.specialists, **kwargs)
 
     def recall_for_prompt(  # noqa: PLR0913 - mirrors the store recall contract.
         self,

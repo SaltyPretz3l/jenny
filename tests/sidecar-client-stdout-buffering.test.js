@@ -195,6 +195,15 @@ test('malformed JSON emits parse-error and fails the transport before the follow
   assert.equal(client.connected, false);
 });
 
+test('valid frames that together pass the frame limit are all delivered (JB-448)', () => {
+  const { client, proc, notifications } = createHarness();
+  const padding = 'x'.repeat(6 * 1024 * 1024);
+  feed(proc, Buffer.concat([buildFrame('first', { padding }), buildFrame('second', { padding })]));
+
+  assert.deepEqual(sequences(notifications), ['first', 'second']);
+  assert.equal(client.connected, true);
+});
+
 const failureCases = [
   {
     name: 'header without a separator exceeds the limit',
@@ -207,14 +216,6 @@ const failureCases = [
     chunks: () => [Buffer.concat([
       Buffer.alloc(MAX_HEADER_BYTES + 1, 0x78),
       FRAME_SEPARATOR,
-    ])],
-  },
-  {
-    name: 'buffered frame exceeds the frame limit',
-    expected: 'Sidecar transport exceeded the maximum buffered frame size.',
-    chunks: () => [Buffer.concat([
-      Buffer.from(`Content-Length: ${MAX_FRAME_BYTES}\r\n\r\n`, 'utf8'),
-      Buffer.alloc(MAX_FRAME_BYTES + 1, 0x61),
     ])],
   },
   {

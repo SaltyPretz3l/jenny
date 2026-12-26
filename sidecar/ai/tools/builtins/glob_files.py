@@ -17,7 +17,12 @@ from sidecar.ai.tools.builtins.filesystem_common import (
     sensitive_files_note,
     workspace_relative_path,
 )
-from sidecar.ai.tools.builtins.filesystem_external import external_scope, is_external_folder
+from sidecar.ai.tools.builtins.filesystem_external import (
+    external_scope,
+    is_external_folder,
+    left_out_items,
+    with_left_out_note,
+)
 from sidecar.ai.tools.builtins.grep_search_file import (
     MAX_BRACE_EXPANSIONS,
     BraceExpansionLimitError,
@@ -32,6 +37,7 @@ from sidecar.ai.tools.builtins.search_ignore import (
     load_search_ignore_filter,
 )
 from sidecar.ai.tools.contracts import ToolExecutionFailure, ToolHandlerResult
+from sidecar.ai.tools.external_read_grant import is_left_out
 from sidecar.runtime.diagnostics import log_event
 
 if TYPE_CHECKING:
@@ -59,9 +65,10 @@ def glob_files_tool(arguments: dict[str, object], workspace: WorkspaceGuard) -> 
     plans = _resolve_search_plans(pattern, base_root, workspace)
     if not plans:
         return ToolHandlerResult(
-            output=(
+            output=with_left_out_note(
                 f"path: {display_root} ({header_note})\n\n"
-                f"{_format_output(pattern, [], truncation_reason=None, scan_complete=True)}"
+                f"{_format_output(pattern, [], truncation_reason=None, scan_complete=True)}",
+                workspace,
             ),
             metadata=_metadata(0, None, 0, True, None),
         )
@@ -74,7 +81,10 @@ def glob_files_tool(arguments: dict[str, object], workspace: WorkspaceGuard) -> 
     ignore_filter = load_search_ignore_filter(base_root)
     roots = _walk_roots(plans, ignore_filter)
     budget = _ScanBudget(started_at=monotonic())
-    sensitive = SensitiveWalkFilter(workspace.root, external=is_external_folder(workspace))
+    sensitive = SensitiveWalkFilter(
+        workspace.root, external=is_external_folder(workspace),
+        left_out=left_out_items(workspace),
+    )
     try:
         for candidate in _iter_search_files(
             roots, workspace, budget=budget, ignore_filter=ignore_filter
@@ -110,7 +120,7 @@ def glob_files_tool(arguments: dict[str, object], workspace: WorkspaceGuard) -> 
         output = f"{output}\n{ignored_directories_note(ignored_directories)}"
     if sensitive.omitted:
         output = f"{output}\n{sensitive_files_note(sensitive.omitted)}"
-    output = f"path: {display_root} ({header_note})\n\n{output}"
+    output = with_left_out_note(f"path: {display_root} ({header_note})\n\n{output}", workspace)
     metadata = _metadata(
         len(ordered_matches),
         budget,
@@ -311,6 +321,7 @@ def _iter_search_files(
     pending = list(reversed(roots))
     # Backstop against any link shape the entry check misses.
     seen = {os.path.normcase(str(root)) for root in roots}
+    left_out = left_out_items(workspace)
     while pending:
         current_path = pending.pop()
         budget.enter_directory()
@@ -320,6 +331,9 @@ def _iter_search_files(
                 for entry in entries:
                     budget.check_time()
                     candidate = current_path / entry.name
+                    # Left out by the owner (row 252): not entered, counted or asked of git.
+                    if is_left_out(str(candidate), left_out):
+                        continue
                     try:
                         # Junctions count as links: Python 3.11 does not report them.
                         is_link = is_link_entry(entry)

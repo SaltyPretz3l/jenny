@@ -1,12 +1,13 @@
 'use strict';
 
 // Row 252: the Settings side of file access rules (services/tools/file-access-rules.js).
-// Only these four renderer calls change a rule, and only from the trusted desktop window (the
+// Only these renderer calls change a rule or what it leaves out, and only from the trusted desktop window (the
 // shared IPC authorizer). The picker runs here, in main, and Save takes only a path main itself
-// offered, of the kind it was offered as: the file or folder just picked, or a rule just removed
-// (for Undo). Save then re-checks the target from disk. Answers never throw for a refusal: they resolve `{ ok: false, error: { code, message } }`.
+// offered, of the kind and for the use it was offered as: the file or folder just picked, or a rule or
+// left-out item just removed (for Undo, which brings a folder back with everything it left out). Save then re-checks the target from disk. Answers never throw for a refusal: they resolve `{ ok: false, error: { code, message } }`.
 
 const { FileAccessRuleError } = require('../../tools/file-access-rules');
+const { ProjectToolRuleError } = require('../../tools/project-tool-rules');
 const { evaluatePolicy } = require('../../tools/tool-policy-evaluator');
 const { manifestEntry } = require('../../tools/tool-manifest-index');
 
@@ -17,7 +18,7 @@ function refusal(code, message) {
 }
 
 function fromError(error) {
-  if (error instanceof FileAccessRuleError) {
+  if (error instanceof FileAccessRuleError || error instanceof ProjectToolRuleError) {
     return { ...refusal(error.code, error.message), ...(error.rule ? { rule: error.rule } : {}) };
   }
   // Never a raw message: it can name the app's data folder.
@@ -55,11 +56,14 @@ function fileAccessHandlers({ toolPermissionStore, backendService, pickFile }) {
   };
   const unavailable = () => refusal('unavailable', 'File access rules are unavailable in this window.');
   // Targets main offered to the renderer and that Save may take: the latest pick, recent removals.
-  // Each is `<project>:<kind>:<path>`, so a path picked as a file is never saved as a folder rule.
-  const offered = [];
-  const offer = (projectId, kind, target) => {
-    const key = `${projectId}:${kind}:${target}`;
-    offered.splice(0, offered.length, ...offered.filter((entry) => entry !== key).slice(-15), key);
+  // Each key is `<project>:<rule it is left out of, or empty>:<kind>:<path>`, so a path picked as a file is
+  // never saved as a folder rule, and one picked to be left out is never allowed.
+  const offered = new Map();
+  const offerKey = (projectId, ruleId, kind, target) => `${projectId}:${ruleId}:${kind}:${target}`;
+  const offer = (key, exclusions = []) => {
+    offered.delete(key);
+    offered.set(key, exclusions);
+    if (offered.size > 16) offered.delete(offered.keys().next().value);
   };
   const kindOf = (request) => (request?.kind === 'folder' ? 'folder' : 'file');
   return {
@@ -86,10 +90,12 @@ function fileAccessHandlers({ toolPermissionStore, backendService, pickFile }) {
       try {
         const projectId = trimmedId(request?.projectId);
         captureProject(projectId);
-        const picked = await pickFile({ properties: [kind === 'folder' ? 'openDirectory' : 'openFile', 'dontAddToRecent'] });
+        const ruleId = trimmedId(request?.ruleId);
+        const folder = ruleId ? rules().folderPath(projectId, ruleId) : '';
+        const picked = await pickFile({ ...(folder ? { defaultPath: folder } : {}), properties: [kind === 'folder' ? 'openDirectory' : 'openFile', 'dontAddToRecent'] });
         const chosen = Array.isArray(picked?.filePaths) ? picked.filePaths[0] : '';
         if (picked?.canceled || typeof chosen !== 'string' || !chosen) return { ok: false, cancelled: true };
-        offer(projectId, kind, chosen);
+        offer(offerKey(projectId, ruleId, kind, chosen));
         return { ok: true, kind, path: chosen, name: require('node:path').basename(chosen) || chosen };
       } catch (error) {
         return fromError(error);
@@ -100,8 +106,8 @@ function fileAccessHandlers({ toolPermissionStore, backendService, pickFile }) {
       if (!store) return unavailable();
       const kind = kindOf(request);
       const projectId = trimmedId(request?.projectId);
-      const index = typeof request?.path === 'string' ? offered.indexOf(`${projectId}:${kind}:${request.path}`) : -1;
-      if (index < 0) {
+      const key = offerKey(projectId, '', kind, request?.path);
+      if (typeof request?.path !== 'string' || !offered.has(key)) {
         return refusal('not_offered', 'Choose it with Add… first.');
       }
       try {
@@ -110,8 +116,9 @@ function fileAccessHandlers({ toolPermissionStore, backendService, pickFile }) {
           targetPath: request?.path,
           kind,
           expectedRevision: request?.expectedRevision,
+          exclusions: offered.get(key),
         });
-        offered.splice(index, 1);
+        offered.delete(key);
         return { ok: true, revision: store.revision, rule };
       } catch (error) {
         return fromError(error);
@@ -122,8 +129,40 @@ function fileAccessHandlers({ toolPermissionStore, backendService, pickFile }) {
       if (!store) return unavailable();
       try {
         const rule = store.remove({ id: trimmedId(request?.id), expectedRevision: request?.expectedRevision });
-        offer(rule.project_id, rule.kind, rule.path);
+        offer(offerKey(rule.project_id, '', rule.kind, rule.path), rule.exclusions);
         return { ok: true, revision: store.revision, removed: true, rule };
+      } catch (error) {
+        return fromError(error);
+      }
+    },
+    'tools.saveFileAccessExclusion': (_, request) => {
+      const store = rules();
+      if (!store) return unavailable();
+      const kind = kindOf(request);
+      const projectId = trimmedId(request?.projectId);
+      const ruleId = trimmedId(request?.ruleId);
+      const key = offerKey(projectId, ruleId, kind, request?.path);
+      if (!ruleId || typeof request?.path !== 'string' || !offered.has(key)) {
+        return refusal('not_offered', 'Choose it with Leave out… first.');
+      }
+      try {
+        const rule = store.saveExclusion({ projectId, ruleId, targetPath: request.path, kind,
+          expectedRevision: request?.expectedRevision });
+        offered.delete(key);
+        return { ok: true, revision: store.revision, rule };
+      } catch (error) {
+        return fromError(error);
+      }
+    },
+    'tools.removeFileAccessExclusion': (_, request) => {
+      const store = rules();
+      if (!store) return unavailable();
+      try {
+        const ruleId = trimmedId(request?.ruleId);
+        const { exclusion, projectId } = store.removeExclusion({ ruleId, id: trimmedId(request?.id),
+          expectedRevision: request?.expectedRevision });
+        offer(offerKey(projectId, ruleId, exclusion.kind, exclusion.path));
+        return { ok: true, revision: store.revision, exclusion };
       } catch (error) {
         return fromError(error);
       }
@@ -131,4 +170,4 @@ function fileAccessHandlers({ toolPermissionStore, backendService, pickFile }) {
   };
 }
 
-module.exports = { defaultDecisions, fileAccessHandlers };
+module.exports = { defaultDecisions, fileAccessHandlers, fromError, refusal };

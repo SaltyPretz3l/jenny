@@ -7,7 +7,7 @@ import io
 import json
 import sys
 import warnings
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -68,10 +68,10 @@ def read_media_file(
     path: Path,
     *,
     relative_path: str,
-    pages_argument: object | None = None,
-    cursor_argument: object | None = None,
+    arguments: Mapping[str, object] | None = None,
     authorized_root: Path | None = None,
 ) -> ToolHandlerResult:
+    arguments = arguments or {}
     if path.stat().st_size > MAX_MEDIA_FILE_BYTES:
         raise ToolExecutionFailure(
             code=CMP_TOOL_IO_FAILED,
@@ -83,17 +83,16 @@ def read_media_file(
         return _read_pdf_file(
             path,
             relative_path=relative_path,
-            pages_argument=pages_argument,
-            cursor_argument=cursor_argument,
+            arguments=arguments,
             authorized_root=root,
         )
-    if pages_argument is not None:
+    if arguments.get("pages") is not None:
         raise ToolExecutionFailure(
             code=CMP_TOOL_EXECUTION_FAILED,
             message="tool argument 'pages' is only supported for PDF files",
             retryable=False,
         )
-    if cursor_argument is not None:
+    if arguments.get("cursor") is not None:
         raise ToolExecutionFailure(
             code=CMP_TOOL_EXECUTION_FAILED,
             message="tool argument 'cursor' is only supported for PDF files",
@@ -432,8 +431,7 @@ def _read_pdf_file(
     path: Path,
     *,
     relative_path: str,
-    pages_argument: object | None,
-    cursor_argument: object | None = None,
+    arguments: Mapping[str, object],
     authorized_root: Path | None = None,
 ) -> ToolHandlerResult:
     fitz = _load_pymupdf()
@@ -453,8 +451,8 @@ def _read_pdf_file(
         with fitz.open(stream=raw_pdf, filetype="pdf") as document:
             page_count = int(document.page_count)
             selected_pages, starts, cursor, unread_pages = pdf_text.resolve_selection(
-                cursor_argument=cursor_argument,
-                pages_argument=pages_argument,
+                cursor_argument=arguments.get("cursor"),
+                pages_argument=arguments.get("pages"),
                 digest=digest,
                 page_count=page_count,
             )
@@ -466,7 +464,9 @@ def _read_pdf_file(
             # sidecar.server import graph until a PDF is actually read.
             from sidecar.ai.tools.builtins import pdf_ocr
 
-            ocr_session = pdf_ocr.PdfOcrSession()
+            ocr_session = pdf_ocr.PdfOcrSession(
+                allow_tessdata_download=arguments.get("_jenny_downloads_blocked") is not True
+            )
             text_less_pages: list[int] = []
             cached_pages: list[int] = []
             for page_number in selected_pages:

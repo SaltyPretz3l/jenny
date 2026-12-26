@@ -135,10 +135,26 @@
     };
   }
 
+  // A download that stopped was never a load: the setup row's own sentence for the reason, and Retry reopens that row.
+  // The sentence comes with the setup scripts, which load on first use; without them, Retry is where the reason is.
+  function downloadFailedCopy(failure, model) {
+    const helpers = globalThis.rendererFirstRunRouteBuiltinHelpers
+      || (typeof require === 'function' ? require('../features/setup-scenes/first-run-route-builtin-helpers') : null);
+    return {
+      title: jt('hero.failed.downloadTitle', "{model} didn't download", { model }),
+      subtitle: helpers?.refusalMessage({ reason: failure.message }, model, formatSize)
+        || jt('hero.failed.downloadStopped', 'The download stopped. Retry opens setup, which shows why.'),
+      actionsHtml: button('primary', jt('models.library.retry', 'Retry'), 'retry', model),
+      hint: '',
+      composerLine: '',
+    };
+  }
+
   // The failed hero reuses item 1's cause-matched recovery, two actions at most.
   function failedCopy(view) {
     const failure = view.failure || {};
     const model = String(failure.model || view.model || '');
+    if (failure.kind === 'hf_download_failed') return downloadFailedCopy(failure, model);
     const actions = loadFailure ? loadFailure.recoveryActions(failure).slice(0, 2) : ['retry'];
     const labels = {
       retry: jt('models.library.retry', 'Retry'),
@@ -165,7 +181,9 @@
     const name = String(view.project?.name || '').trim();
     const path = name ? String(view.project.path || '').trim() : '';
     const facts = [];
-    if (path) facts.push(path);
+    // The chat's worktree folder stays in the main process, so its line never names the project's own folder.
+    if (view.project?.worktree === true && name) facts.push(jt('hero.ready.worktree', 'In a separate worktree'));
+    else if (path) facts.push(path);
     if (view.loaded !== true && model) facts.push(jt('hero.ready.hint', '{model} loads with your first message', { model }));
     return {
       title: name ? jt('hero.ready.titleInProject', 'New chat in {project}', { project: name }) : jt('hero.ready.title', 'New chat'),
@@ -178,7 +196,7 @@
 
   // view: { kind, model, loaded, recommended: {tag, downloadSizeMb}|null,
   //         pull: {tag, percent, completedBytes, totalBytes, startedAt}|null,
-  //         failure: <classified failure>|null, now, project: {name, path}|null }
+  //         failure: <classified failure>|null, now, project: {name, path, worktree?}|null }
   function heroCopy(view) {
     const safe = view && typeof view === 'object' ? view : {};
     const copy = { noModel: noModelCopy, downloading: downloadingCopy, failed: failedCopy }[safe.kind] || readyCopy;
@@ -200,9 +218,11 @@
     return { cause: 'other', message: '', context: null, at: '', engine: String(backend.model_lifecycle?.engine || '').trim(), model };
   }
 
+  const runningPull = (s) => Object.values(s?.modelPulls || {}).find((pull) => pull?.status === 'running');
+
   function deriveHeroView(state, deps = {}) {
     const s = state || {};
-    const running = Object.values(s.modelPulls || {}).find((pull) => pull.status === 'running');
+    const running = runningPull(s);
     const hfRunning = s.hfDownload && s.hfDownload.state === 'running' ? s.hfDownload : null;
     const hfFailed = !running && !hfRunning && s.hfDownload && s.hfDownload.state === 'failed'
       ? {
@@ -263,7 +283,9 @@
       try {
         if (action === 'setup') return d.windowRef?.jennySetupResume?.();
         if (action === 'cancel-download') {
-          if (d.state?.hfDownload?.state === 'running' && d.windowRef?.jennyShell?.llamaServer?.cancelHfGgufDownload) {
+          // The hero shows a running Ollama pull ahead of a Hugging Face download (deriveHeroView): Cancel stops the
+          // one it shows (JB-259).
+          if (!runningPull(d.state) && d.state?.hfDownload?.state === 'running' && d.windowRef?.jennyShell?.llamaServer?.cancelHfGgufDownload) {
             return await d.windowRef.jennyShell.llamaServer.cancelHfGgufDownload();
           }
           return await d.cancelPull?.(tag);
@@ -321,7 +343,7 @@
       if (!switcher) { if (!requested && d.getProjectSwitcher) request(); return null; }
       const project = switcher.projectById?.(id);
       const name = String(project?.name || '').trim();
-      return name ? { name, path: String(project.rootPath || '').trim() } : null;
+      return name ? { name, path: String(project.rootPath || '').trim(), ...(session.worktree_active === true ? { worktree: true } : {}) } : null;
     }
     d.registerCleanup?.(() => { disposed = true; listeners.clear(); unsubscribe?.(); switcher = null; });
     return {

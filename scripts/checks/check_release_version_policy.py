@@ -34,13 +34,11 @@ PRELOAD_BUILD_MARKERS = (
     "npm run release:windows",
 )
 
-# The sketch-block drawing bundle (sketch-frame.bundle.js) is gitignored like the preload
-# bundle and ships through the same root glob, so each packaging job builds it first.
-SKETCH_BUILD_MARKERS = (
-    "npm run build:sketch",
-    "npm run pack:",
-    "npm run release:windows",
-)
+# The sketch-block and 3D viewer bundles are gitignored like the preload bundle and ship
+# through the same root glob, so each packaging job builds them first.
+_PACK_COMMANDS = ("npm run pack:", "npm run release:windows")
+SKETCH_BUILD_MARKERS = ("npm run build:sketch", *_PACK_COMMANDS)
+LIVE_3D_BUILD_MARKERS = ("npm run build:live-3d", *_PACK_COMMANDS)
 
 # The team bridge binary ships as resources/sidecar/jenny-team-bridge on every OS, so
 # each job that runs electron-builder builds it first (the pack:/release: scripts embed it).
@@ -88,8 +86,8 @@ from scripts.checks.release_contract_versions import validate_contract_versions 
 
 def _package_command(target: str, *, force: bool = True) -> str:
     suffix = ":force" if force else ""
-    scripts = [f"build:preload{suffix}", f"build:sketch{suffix}", "check:python-runtime-bundle",
-               "check:media-site", "build:sidecar"]
+    scripts = [f"build:preload{suffix}", f"build:sketch{suffix}", f"build:live-3d{suffix}",
+               "check:python-runtime-bundle", "check:media-site", "build:sidecar"]
     if target != "--linux":
         scripts.append("build:launcher")
     scripts.extend(["build:team-bridge", "build:computer-helper", "build:toolchain"])
@@ -110,6 +108,8 @@ REQUIRED_SCRIPTS = {
     "build:file-access": "python scripts/packaging/build_file_access.py",
     "build:sketch": "node scripts/build/build-sketch.js",
     "build:sketch:force": "node scripts/build/build-sketch.js --force",
+    "build:live-3d": "node scripts/build/build-live-3d.js",
+    "build:live-3d:force": "node scripts/build/build-live-3d.js --force",
     "pack:dir": _package_command("--dir", force=False),
     "pack:release": _package_command(""),
     "pack:linux": _package_command("--linux"),
@@ -443,6 +443,7 @@ def _build_order_requirements() -> tuple[tuple[tuple[str, ...], str], ...]:
         (MEDIA_SITE_CHECK_MARKERS, f"{p} sidecar media site check ('python scripts/checks/check_media_site.py')"),  # noqa: E501
         (REMOTE_PWA_BUILD_MARKERS, f"{r} 'npm run build:remote-pwa' command"),
         (SKETCH_BUILD_MARKERS, f"{r} 'npm run build:sketch' command"),
+        (LIVE_3D_BUILD_MARKERS, f"{r} 'npm run build:live-3d' command"),
         (PRELOAD_BUILD_MARKERS, f"{r} 'npm run build:preload' command"),
     )
 

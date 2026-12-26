@@ -35,6 +35,7 @@ function createShellConfigService(label) {
 function registerEngineHandlers(shellConfigService, processRef = { env: {} }) {
   const handlers = new Map();
   registerAuxiliaryIpcHandlers({
+    ipcAuthorization: { authorize: () => true },
     ipcMainLike: {
       handle(channel, handler) {
         handlers.set(channel, handler);

@@ -46,7 +46,7 @@ Answers are composed from these existing facts. There is no background summarize
 
 Other chats get the session listing, status, transcript and stop tools only when they have linked relatives (a chat that started them, or a chat they started). There the tools are scoped to that chat's own project plus its linked relatives.
 
-When the Jenny chat is in Auto mode, you can also arm Full auto from the run-mode chip so every tool call except exit_plan_mode and computer runs without a card (unless Paranoid safety mode is on). See run-modes-and-approvals.
+When the Jenny chat is in Auto mode, you can also arm Full auto from the run-mode chip so every tool call except exit_plan_mode, computer and a message one of your rules says to ask about runs without a card (unless Paranoid safety mode is on). See run-modes-and-approvals.
 
 ## Pause, Reset and Forget
 

@@ -30,7 +30,7 @@ Choose how much of the machinery shows: Answers (replies only; thinking and tool
 - The run-mode chip: Ask, Auto, Plan or Propose. Shift+Tab cycles; Alt+P toggles Plan. See run-modes-and-approvals.
 - The model pill: choose the model and the reasoning effort for this chat.
 - The context ring: shows how close the chat is to automatic summarization. 100 percent is the auto-compact point, after which Jenny summarizes older messages. Its popover shows the breakdown and a Compact now action.
-- Attachments appear as a tray above the composer; a model that cannot see images says so before you send.
+- Attachments appear in the message box. A message takes up to 20 files. From two pictures, a line says about how many tokens they use; when they do not all fit the model, it says how many do, and you can make them smaller or remove the rest. A sound or video tile says what Jenny gets of it. A model that cannot see images says so before you send.
 - The composer can show a failed-send notice, a queue, background jobs and a turn timer.
 
 ### Split view
@@ -47,6 +47,7 @@ Press ? outside a text field to open the shortcuts overlay for the Chat view.
 - Selection: Shift+Click enters selection mode. Ctrl+A selects all in selection mode. Delete removes the selected messages and everything after. Esc cancels.
 - Composer: Enter sends, Shift+Enter inserts a new line, Shift+Tab cycles the run mode, Alt+P toggles Plan mode.
 - Dictation: hold Ctrl+Space anywhere in Jenny (outside other text fields) and speak; release to insert the words at the cursor. A quick press starts hands-free listening: Enter inserts, Esc discards. The mic beside Send works the same way. Dictation never sends; the speech model (673 MB, runs on the CPU, European languages) downloads from Settings > App > Chat > Dictation or the mic on first use, and audio never leaves the computer.
+- Enhance prompt: the button beside the mic rewrites the draft in the message box more clearly, with the model that is loaded. It reads only the draft, adds nothing, and never sends. Undo or Ctrl+Z puts your own words back; Esc or typing stops it. It is greyed while Jenny is answering in that chat. Turn it off in Settings > App > Chat > Layout.
 - Zoom: Ctrl+ plus and Ctrl+ minus zoom; Ctrl+0 resets. Text size in Settings is a separate, persistent scale.
 - App: Ctrl+1 to Ctrl+5 switch views (Home, Chat, Workspace, Diagnostics, Settings), Ctrl+6 opens Team and Ctrl+7 opens Board when available, Ctrl+Alt+1 to Ctrl+Alt+7 switch views from anywhere (including inside Workspace where Ctrl+1 to Ctrl+5 switch editor groups), Ctrl+N new chat, Ctrl+B toggle the active view's side panel, Ctrl+K command palette, Ctrl+Shift+\ split view, Ctrl+Alt+W toggle Wide chat width, Ctrl+\ close the open side panel or hide the Session rail in Chat, Ctrl+` toggle the chat Terminal panel in Chat or the bottom panel in Workspace, Ctrl+Alt+B toggle the Board's chat column, Ctrl+Shift+Space quick-capture a note on Home while Jenny has focus.
 - Workspace: Ctrl+G go to line, Ctrl+` toggle the bottom panel, Ctrl+Shift+B build active target, F5 debug active C/C++/Rust target, Ctrl+F4 close the tab, Alt+Z word wrap, Ctrl+Alt+K bookmark, F3 and Shift+F3 next and previous find match in a PDF, F4 PDF sidebar, Alt+Enter accept a suggested change.

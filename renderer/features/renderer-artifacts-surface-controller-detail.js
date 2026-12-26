@@ -102,7 +102,7 @@
         writeDetailTitle(surface, '');
         if (surface.detailPath) surface.detailPath.textContent = '';
         if (surface.detailStatus) surface.detailStatus.textContent = '';
-        if (surface.detailMeta) surface.detailMeta.innerHTML = '';
+        if (surface.detailMeta) surface.detailMeta.replaceChildren();
         if (surface.dirtyBadge) surface.dirtyBadge.classList.add('hidden');
         renderProvenanceTimeline(surface.provenanceTimeline, null);
         setDetailNote(surface, '');

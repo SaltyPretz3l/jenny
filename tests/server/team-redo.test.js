@@ -12,6 +12,7 @@ const test = require('node:test');
 const { createRedoHandlers } = require('../../server/command-router-redo');
 const { command, createFixture, createSession } = require('../helpers/command-router-fixture');
 const { BOUNDED, assertNoNames, reasonOf, setup } = require('./helpers/team-approvals-fixture');
+const { buildSessionSnapshot } = require('../../server/session-snapshots');
 require('./helpers/no-disk-flush').stubForFile();
 
 const OPS = ['team.project.regenerate', 'team.project.edit_resend', 'team.project.branch', 'team.project.ask'];
@@ -27,8 +28,10 @@ function seedTurn(s, sessionId, author, id = 'message_q') {
 // The backend's regenerate, recorded: it starts a turn on the anchor as the real one does.
 function stubRegenerate(s) {
   const calls = [];
-  s.h.backend.editAndRegenerate = async (payload) => {
+  calls.members = [];
+  s.h.backend.editAndRegenerate = async (payload, options) => {
     calls.push(payload);
+    calls.members.push(options?.author?.member_id);
     const streamId = `stream_redo_${calls.length}`;
     const now = new Date().toISOString();
     s.h.backend.sessionStore.setActiveTurn(payload.sessionId, { request_id: streamId, stream_id: streamId,
@@ -63,6 +66,7 @@ test('prompter regenerates the latest turn: a new turn on the same prompt as the
   assert.equal(calls.length, 1);
   assert.deepEqual([calls[0].sessionId, calls[0].editedMessageId, calls[0].prompt, calls[0].approvalMode],
     [s.sP, 'message_q', 'secret prompt', 'prompt']);
+  assert.deepEqual(calls.members, [s.member('carl')], 'the pool leases for the member who asked');
   // Row 223 C4: there is no driver seat to take, and the answer names none.
   assert.equal(s.h.leases, undefined);
   assert.equal(Object.hasOwn(answer, 'control_generation'), false);
@@ -85,6 +89,7 @@ test('D7: a writer who did not ask the latest turn is refused; a project admin m
   const admin = await s.send('alice', 'team.project.regenerate', { project_id: s.P, session_id: s.sP2, message_id: 'message_q' });
   assert.equal(admin.ok, true, JSON.stringify(admin));
   assert.equal(calls.length, 1);
+  assert.deepEqual(calls.members, [s.member('alice')], "an admin's redo is the admin's turn");
   // An edit stays with its author: the admin's words would sit under Carl's name.
   seedTurn(s, s.sP2, 'carl', 'message_q2');
   assert.equal(reasonOf(await s.send('alice', 'team.project.edit_resend', { project_id: s.P, session_id: s.sP2,
@@ -204,6 +209,7 @@ test('edit and resend replaces the latest prompt; an older message or a running 
   assert.equal(calls.length, 0);
   const answer = await edit('carl', 'message_q');
   assert.equal(answer.ok, true, JSON.stringify(answer));
+  assert.deepEqual(calls.members, [s.member('carl')]);
   assert.deepEqual([calls[0].editedMessageId, calls[0].prompt, calls[0].visiblePrompt],
     ['message_q', 'new secret prompt', 'new secret prompt']);
 });
@@ -333,6 +339,21 @@ test('H3: a branch queued behind a redo is checked again: its member revoked mea
   assert.equal((await regenerating).ok, true);
   assert.equal(reasonOf(await branching), 'member_revoked');
   assert.equal(s.h.backend.sessionStore.getSessionIds().length, before, 'nothing was forked');
+});
+
+test('a redo the model has no free place for says so: another chat holds it; any other start failure keeps its word', BOUNDED, async (t) => {
+  const s = await setup(t);
+  seedTurn(s, s.sP, 'carl');
+  // What runtime startImmediate throws (session-runtime/service.js immediateBusy).
+  const failWith = (reason) => {
+    s.h.backend.editAndRegenerate = async () => { throw Object.assign(new Error('busy'), { code: 'session_busy', reason }); };
+  };
+  for (const reason of ['lane_capacity', 'downstream_capacity']) {
+    failWith(reason);
+    assert.equal(reasonOf(await regen(s, 'carl')), 'team_redo_model_busy', reason);
+  }
+  failWith('admission_unavailable');
+  assert.equal(reasonOf(await regen(s, 'carl')), 'runtime_submission_refused');
 });
 
 // ---- Row 223 Phase 5: the ask's note and the reviewer tag (command-router-redo.js) -------------------------------
@@ -468,4 +489,24 @@ test('through the real team router: the note rides on the event; a tag needs the
     'a host without the review wiring tags nothing');
   assert.equal(events.filter((e) => e.type === 'teammate_asked').length, 1, 'no refusal published an event');
   assert.equal(events.some((e) => e.type === 'session_changed' && e.payload.reason === 'review'), false);
+});
+
+test('only an edit that changed the words marks the prompt, the mark reaches the snapshot and a regenerate keeps it', BOUNDED, async (t) => {
+  const s = await setup(t);
+  seedTurn(s, s.sP, 'carl');
+  stubRegenerate(s);
+  const prompt = () => buildSessionSnapshot({ backend: s.h.backend, sessionId: s.sP }).messages.find((m) => m.id === 'message_q');
+  const redo = async (operation, extra = {}) => {
+    const answer = await s.send('carl', operation, { project_id: s.P, session_id: s.sP, message_id: 'message_q', ...extra });
+    assert.equal(answer.ok, true, JSON.stringify(answer));
+    endTurn(s, s.sP);
+  };
+  await redo('team.project.regenerate');
+  await redo('team.project.edit_resend', { prompt: 'secret prompt' });
+  assert.equal(Object.hasOwn(prompt(), 'prompt_edited_at'), false);
+  await redo('team.project.edit_resend', { prompt: 'new words' });
+  const at = prompt().prompt_edited_at;
+  assert.ok(Number.isFinite(Date.parse(at)), String(at));
+  await redo('team.project.regenerate');
+  assert.equal(prompt().prompt_edited_at, at);
 });

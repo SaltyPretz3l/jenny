@@ -510,6 +510,7 @@ module.exports = {
   applyWebSearchSecret,
   buildEffectiveFeatureFlags,
   buildFeatureStatePayload,
+  buildSubagentModelCatalogs,
   buildWebSearchSecretStatus,
   isAwaitedFeatureSettingsCommit,
   registerFeatureIpcHandlers,

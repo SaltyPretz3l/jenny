@@ -474,7 +474,7 @@ test('a Local GGUF card menu leads with Remove from library, which drops only th
 });
 
 test('Remove from library is disabled while the model is serving or running; the running model keeps its row', async (t) => {
-  const active = sectionHarness(t, { activeModel: OWNER_TAG });
+  const active = sectionHarness(t, { activeModel: OWNER_TAG, status: { state: 'starting', alias: '', port: 0 } });
   const serving = sectionHarness(t, { status: { state: 'ready', alias: OWNER_TAG, port: 8093 } });
   active.controller.bind();
   serving.controller.bind();

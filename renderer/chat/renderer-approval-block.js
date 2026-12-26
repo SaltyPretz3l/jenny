@@ -303,11 +303,13 @@
         : `<div class="tool-approval-block"${rowIdentity} data-approval-status="inactive">${receipt}</div>`;
     }
     const promptTag = mode === 'inline' ? 'p' : 'div';
+    const helperName = boundedText(source.helperName, 120); // row 257 Wave 4: a helper asked, not this chat's turn
     const editDiff = editDiffModule();
     const layout = editDiff ? cardLayoutModule() : null;
     const kickerLabel = cardState === 'paused'
       ? jt('approval.block.paused', 'Paused')
-      : (cardState === 'parked' ? jt('approval.block.waiting', 'Waiting for you') : jt('approval.block.needed', 'Approval needed'));
+      : (cardState !== 'parked' ? jt('approval.block.needed', 'Approval needed')
+        : helperName ? jt('approval.block.helper.waiting', 'Helper “{title}” is waiting for you', { title: helperName }) : jt('approval.block.waiting', 'Waiting for you'));
     // In the one layout the title is the question, so only a card that is not being waited on says its state.
     const kickerMarkup = mode === 'inline' && (!layout || cardState !== 'live')
       ? `<div class="tool-approval-kicker"><span class="tool-approval-kicker-dot" aria-hidden="true"></span>${escapeHtml(kickerLabel)}</div>`
@@ -324,7 +326,8 @@
       ? `<span class="tool-approval-intent-source">${escapeHtml(jt('approval.block.jennySays', 'Jenny says'))}</span> ` : '';
     // Row 206 D5 A: the first line is the app's own question, never the model's words; Jenny's stated
     // reason is the second line, marked as hers. `ask` says what the exact fields are: a command, an edit, a write.
-    const ask = layout && exactApproval && !exactUnavailable ? editDiff.describeExactApproval(exactApproval, toolName) : null;
+    const exactAsk = layout && exactApproval && !exactUnavailable ? editDiff.describeExactApproval(exactApproval, toolName) : null;
+    const ask = changesSchedule ? { kind: 'schedule' } : exactAsk;
     const title = layout ? ownCopy?.prompt || layout.approvalTitle(ask, boundedText(displayToolName, 80)) : headline;
     const promptMarkup = layout
       ? layout.headMarkup(title, promptTag, escapeHtml) + layout.jennyMarkup(purpose, escapeHtml)
@@ -405,8 +408,8 @@
     } else if (sendsMessage) {
       commandMarkup = `<p class="tool-approval-message-note" data-approval-session-message-unavailable>`
         + `${escapeHtml(jt('approval.block.sessionMessageUnavailable', "The full message can't be shown, so it can't be approved. Deny it."))}</p>`;
-    } else if (exactUnavailable) {
-      commandMarkup = renderExactUnavailable(exactUnavailable, escapeHtml);
+    } else if (exactUnavailable) { // a paused card has no Deny to point at; its request comes back with Resume
+      commandMarkup = cardState === 'paused' ? '' : renderExactUnavailable(exactUnavailable, escapeHtml);
     } else if (exactApproval) {
       // Row 206 C13: one box with every exact field whole (a command, a before and after, a new file).
       commandMarkup = (layout ? editDiff.renderExactPayload(exactApproval, toolName, escapeHtml) : renderExactApproval(exactApproval, escapeHtml))
@@ -520,7 +523,8 @@
       + (parkedButton && parkedId ? parkedButton({
         id: 'deny-parked', variant: 'secondary', size: 'sm', className: 'tool-deny-btn', disabled: parkedAnswered,
         label: jt('approval.block.deny', 'Deny'),
-        title: jt('approval.block.waitingDenyTitle', 'Deny this tool call. The turn ends.'),
+        title: helperName ? jt('approval.block.helper.denyTitle', 'Deny this tool call. The helper goes on without it.')
+          : jt('approval.block.waitingDenyTitle', 'Deny this tool call. The turn ends.'),
         ariaLabel: jt('approval.block.denyAriaLabel', 'Deny {tool}', { tool: displayToolName }),
         dataset: { 'parked-id': parkedId },
       }) : '')

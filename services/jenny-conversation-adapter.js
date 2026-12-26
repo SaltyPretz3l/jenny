@@ -1,23 +1,29 @@
 'use strict';
 
 const { exportSession, importSession } = require('./backend/session-export-import');
+const { isHelperSession } = require('./backend/session-type'); // row 257: a helper is never listed or copied
 const { redactExportSecretsInValue } = require('./backend/transcript-export-redaction');
 const { fail } = require('./conversation-transfer-contract');
 const { imageMime, writeAssets } = require('./conversation-transfer-assets');
 
 class JennyConversationAdapter {
-  constructor({ sessionStore, attachmentAssetStore, transferAssetRoot, isBusy = () => false } = {}) {
-    Object.assign(this, { sessionStore, attachmentAssetStore, transferAssetRoot, isBusy });
+  constructor({ sessionStore, attachmentAssetStore, transferAssetRoot, isBusy = () => false, isLocked = () => false } = {}) {
+    Object.assign(this, { sessionStore, attachmentAssetStore, transferAssetRoot, isBusy, isLocked });
+  }
+  // A chat under Offline lockdown is never copied to where a cloud model can go on with it (JB-561).
+  assertMayLeave(id) {
+    if (this.isLocked(this.sessionStore.getSession(id))) fail('source_locked', 'This chat is under Offline lockdown, so it cannot be copied to Codex.');
   }
   async list() {
-    return this.sessionStore.listSessions().slice(0, 500).map((row) => ({
+    return this.sessionStore.listSessions().filter((row) => !isHelperSession(row)).slice(0, 500).map((row) => ({
       id: row.id, title: row.title, archived: Boolean(row.archived_at), busy: this.isBusy(row.id),
     }));
   }
   async snapshot(id) {
+    this.assertMayLeave(id);
     if (this.isBusy(id)) fail('source_busy', 'Wait for this conversation to settle before copying.');
     const source = this.sessionStore.getSession(id);
-    if (!source) fail('source_missing', 'This conversation no longer exists.');
+    if (!source || isHelperSession(source)) fail('source_missing', 'This conversation no longer exists.');
     const exported = JSON.parse(exportSession(this.sessionStore, id, this.attachmentAssetStore));
     const warnings = [];
     const messages = [];

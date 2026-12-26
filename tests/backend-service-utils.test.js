@@ -333,6 +333,7 @@ test('normalizeManagedToolPreferences ignores unknown keys and non-boolean value
 /* ── summarizeToolPayload ── */
 
 test('summarizeToolPayload includes command when present', () => {
+  assert.equal(summarizeToolPayload('run_command', { command: 'dir' }), 'Run dir');
   assert.equal(summarizeToolPayload('shell', { command: 'ls -la' }), 'shell ls -la');
 });
 

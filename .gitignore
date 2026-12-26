@@ -50,6 +50,11 @@ sketch-frame.bundle.js
 sketch-core.bundle.cjs
 .sketch-build-stamp.json
 
+# Generated 3D viewer bundle for the Team Live tab (scripts/build/build-live-3d.js, from three.js);
+# built on dev launch and before packaging, ships in the app.
+live-3d.bundle.js
+.live-3d-build-stamp.json
+
 # Workspace-local state
 .claude/
 .jenny/
@@ -111,6 +116,7 @@ archive/
 !docs/archive/
 docs/archive/*
 !docs/archive/HARDENING_HISTORY.md
+!docs/archive/NEXT_STEPS_PRE_COMPACT_ARCHIVED_2026-12-22.md
 !docs/archive/manifest-*-pre-compaction-2026-10-17.md
 !docs/archive/JENNY_UNINSTALL_AND_DATA_PORTABILITY.md
 !docs/archive/PLUGIN_STAGE7_SANDBOXED_UI_AND_PROVIDER_RETROFIT.md

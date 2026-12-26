@@ -19,6 +19,7 @@ const { buildExactApprovalPresentation } = require('./chat-stream-exact-approval
 const { rebuildHiddenExactApproval } = require('../tools/sensitive-write-input');
 const { applicationTurnEventFields, isUnattendedApplicationTurn } = require('./application-turns');
 const { peekToolLookupMessages } = require('./chat-stream-tool-payload-utils');
+const { helperCardOwner, helperDenyGuidance } = require('./helper-approval-gate');
 
 const DECISION_CHECKPOINT_KIND = 'before_decision_wait';
 const PAUSE_REASON = 'approval_parked';
@@ -100,6 +101,22 @@ function decisionCheckpoint(service, work) {
 
 const pausedOn = (work, record) => work?.status === 'paused'
   && Boolean(record.checkpoint_id) && work.checkpoint_ref?.checkpoint_id === record.checkpoint_id;
+
+/**
+ * Whether a turn is paused on a request that is still stored. It has not ended: an answer carries it on or ends
+ * it. False when the store cannot be read: nobody can answer the request then.
+ */
+function turnAwaitsApproval(service, sessionId, turnId) {
+  try {
+    const records = service?.parkedDecisions?.list({ session_id: sessionId, statuses: PARKED_STATUSES }) || [];
+    return records.some((record) => {
+      if (record.turn_id !== turnId) return false;
+      const work = readWork(service, record.work_id);
+      // No checkpoint id yet: the app stopped between the pause and the record's confirmation; the sweep decides.
+      return record.checkpoint_id ? pausedOn(work, record) : work?.status === 'paused';
+    });
+  } catch (_error) { return false; }
+}
 
 function drop(service, record) {
   try { service.parkedDecisions.remove(record.parked_id); } catch (_error) { /* the sweep deletes what is left */ }
@@ -240,6 +257,21 @@ function listedView(service, record, rowsBySession) {
   return { ...view, exact_approval: exact };
 }
 
+// Row 257 Wave 4: a helper's own chat is hidden, so its card names the helper, the chat it works for and why it asks.
+function withHelper(service, record, view, withReason = false) {
+  const helper = helperCardOwner(service, record.session_id);
+  if (!helper) return view;
+  let reason = '';
+  if (withReason) {
+    // The stored tool row keeps no reason once its turn is paused; the request's own event does.
+    try {
+      const events = service.sessionStore.peekSession?.(record.session_id)?.turn_events || [];
+      reason = String(events.findLast(event => event.kind === 'tool_use' && event.tool_call_id === record.call_id && event.payload?.reason)?.payload.reason || '');
+    } catch (_error) { /* no reason shown */ }
+  }
+  return { ...view, helper: { ...helper, reason } };
+}
+
 // Lists what waits (`parked`) and what the owner has allowed but the turn has not picked up yet (`approved`),
 // so an answered card stays an answered card until its turn carries on.
 function listParkedApprovals(service, { session_id: sessionId, exact = true } = {}) {
@@ -250,7 +282,8 @@ function listParkedApprovals(service, { session_id: sessionId, exact = true } = 
     return { ok: true, parked: service.parkedDecisions.list({ statuses: ['parked', 'approved'],
       ...(sessionId === undefined ? {} : { session_id: sessionId }) })
       // `exact: false` is for a count: no stored step is read.
-      .map(record => (exact === false ? toParkedView(record) : listedView(service, record, rowsBySession))) };
+      .map(record => (exact === false ? withHelper(service, record, toParkedView(record))
+        : withHelper(service, record, listedView(service, record, rowsBySession), true))) };
   } catch (_error) {
     return failure('unavailable');
   }
@@ -261,7 +294,8 @@ function parkedApprovalCounts(service) {
   const counts = new Map();
   const listed = listParkedApprovals(service, { exact: false });
   for (const view of listed.ok ? listed.parked : []) {
-    if (view.status === 'parked') counts.set(view.session_id, (counts.get(view.session_id) || 0) + 1);
+    const waits = view.helper?.parent_session_id || view.session_id;
+    if (view.status === 'parked') counts.set(waits, (counts.get(waits) || 0) + 1);
   }
   return counts;
 }
@@ -364,6 +398,21 @@ async function closeParked(service, record, closingAs, now = Date.now) {
   return { ok: true, status: outcome === 'closed' ? OUTCOMES[closingAs] : (outcome === 'void' ? 'void' : 'closing'), work_id: closing.work_id };
 }
 
+/**
+ * Regenerate or an edit took a waiting turn out of its chat: its request leaves the list with it, and the turn is
+ * cancelled once the chat is idle. A team host keeps its own cards (server/team/team-parked.js).
+ */
+function closeReplacedRequests(service, sessionId) {
+  const store = service?.parkedDecisions;
+  if (typeof store?.list !== 'function' || service.hostMode === 'server') return;
+  const waiting = store.list({ session_id: sessionId, statuses: ['parked'] });
+  if (!waiting.length) return;
+  const turns = new Set((service.sessionStore.getSessionMessages(sessionId) || []).map(message => message.turn_id));
+  for (const record of waiting) {
+    if (!turns.has(record.turn_id)) closeParked(service, record, 'changed').catch(() => { /* the sweep tries again */ });
+  }
+}
+
 // Guidance as the caller labelled it (who wrote it, from where), kept to plain text within the record's bound.
 function cleanGuidance(value) {
   if (value === undefined || value === null) return '';
@@ -379,7 +428,7 @@ function cleanGuidance(value) {
  */
 async function answerParkedApproval(service, { parked_id: parkedId, decision, guidance: rawGuidance } = {}, deps = {}) {
   const { now = Date.now } = deps;
-  const guidance = cleanGuidance(rawGuidance);
+  let guidance = cleanGuidance(rawGuidance);
   if (typeof parkedId !== 'string' || !parkedId || (decision !== 'approve' && decision !== 'deny')
     || guidance === null || (guidance && decision !== 'deny')) return failure('invalid_request');
   if (!parkedApprovalsEnabled(service)) return failure('unavailable');
@@ -397,6 +446,8 @@ async function answerParkedApproval(service, { parked_id: parkedId, decision, gu
     notify(service, [record.session_id]);
     return failure('stale');
   }
+  // Row 257 Wave 4: a Deny of a helper's request refuses that call only; the helper goes on.
+  if (decision === 'deny' && !guidance) guidance = helperDenyGuidance(service, record.session_id);
   const guided = decision === 'deny' && guidance !== '' && guidedDenyTool(record.tool_name);
   if (decision === 'deny' && !guided) return closeParked(service, record, 'denied');
   let approved;
@@ -583,6 +634,7 @@ module.exports = {
   answerParkedApproval,
   attachParkedApprovals,
   closeParked,
+  closeReplacedRequests,
   requestParkedSweep,
   listParkedApprovals,
   noteParkedWorkChange,
@@ -590,4 +642,5 @@ module.exports = {
   parkWaitingCardsForStream,
   parkedApprovalCounts,
   sweepParkedApprovals,
+  turnAwaitsApproval,
 };

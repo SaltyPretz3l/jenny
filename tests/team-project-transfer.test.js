@@ -397,13 +397,14 @@ test('row 225: an import previews both choices, then lands in parts as one folde
   const before = f.seen.length;
   const plan = await f.writer.call('importPlan', f.ids);
   assert.deepEqual({ ...plan, token: typeof plan.token }, { ok: true, started: false, token: 'string', folder: 'site', git: false,
-    on: { files: 2004, bytes: 6, ok: true }, off: { files: 2005, bytes: 25, ok: true }, left_out: ['.git'], links_skipped: 0, unreadable: 0,
+    on: { files: 2004, bytes: 6, ok: true, parts: [{ name: 'src', files: 2003, bytes: 0 }, { name: '', files: 1, bytes: 6 }], more: null },
+    off: { files: 2005, bytes: 25, ok: true, parts: [{ name: 'node_modules', files: 1, bytes: 19 }, { name: 'src', files: 2003, bytes: 0 }, { name: '', files: 1, bytes: 6 }], more: null }, left_out: ['.git'], links_skipped: 0, unreadable: 0,
     caps: { files: 10_000, bytes: 2 * 1024 ** 3 } }); // the host's own standard preset, from its projects list (wave 3)
   assert.deepEqual(f.seen.slice(before).filter((c) => c.operation.startsWith('team.project.upload')), [], 'a preview sends nothing');
   assert.equal(JSON.stringify(plan).includes(base), false, 'no local path in the preview');
 
-  assert.equal((await f.writer.call('importStart', { ...f.ids, token: 'f'.repeat(32), leave_out: true })).error.reason, 'team_import_expired');
-  const started = await f.writer.call('importStart', { ...f.ids, token: plan.token, leave_out: true });
+  assert.equal((await f.writer.call('importStart', { ...f.ids, token: 'f'.repeat(32), leave_out: true, skip: [] })).error.reason, 'team_import_expired');
+  const started = await f.writer.call('importStart', { ...f.ids, token: plan.token, leave_out: true, skip: [] });
   assert.deepEqual(started, { ok: true, started: true, folder: 'site', files: 2004, bytes: 6, left_out: ['.git'] });
   const done = await ended(f.writer, 'upload');
   assert.deepEqual([done.state, done.files, done.bytes, done.parts, done.imported], ['done', 2004, 6, 2, true], JSON.stringify(done));
@@ -414,16 +415,45 @@ test('row 225: an import previews both choices, then lands in parts as one folde
   assert.equal(fs.readFileSync(path.join(landed, 'README.md'), 'utf8'), '# site');
   assert.equal(fs.existsSync(path.join(landed, 'node_modules')), false);
   assert.equal(fs.existsSync(path.join(landed, '.git')), false);
-  assert.equal((await f.writer.call('importStart', { ...f.ids, token: plan.token, leave_out: true })).error.reason, 'team_import_expired', 'a token starts once');
+  assert.equal((await f.writer.call('importStart', { ...f.ids, token: plan.token, leave_out: true, skip: [] })).error.reason, 'team_import_expired', 'a token starts once');
 
   // The same folder again: the first part names a folder that is there, so nothing is replaced.
   f.picks.push(root);
   const again = await f.writer.call('importPlan', f.ids);
   f.writer.pushes.length = 0;
-  assert.equal((await f.writer.call('importStart', { ...f.ids, token: again.token, leave_out: false })).started, true);
+  assert.equal((await f.writer.call('importStart', { ...f.ids, token: again.token, leave_out: false, skip: [] })).started, true);
   const refused = await ended(f.writer, 'upload');
-  assert.deepEqual([refused.state, refused.reason], ['failed', 'team_upload_target_exists']);
+  assert.deepEqual([refused.state, refused.reason, refused.arrived], ['failed', 'team_upload_target_exists', false]);
   assert.deepEqual(f.writer.service.projectResources().transfers, 0);
+});
+
+// Row 273: the top folders unticked in the preview stay here, for good: neither the import nor a later update sends them.
+test('row 273: an import leaves out the unticked top folders, and so does every update of that folder', async (t) => {
+  const moved = { ms: 0 };
+  const f = await transferTeam(t, { clock: () => Date.now() + moved.ms });
+  const root = path.join(tempProfile(t, 'jenny-skip-src-'), 'site');
+  const write = (name, text) => { fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true }); fs.writeFileSync(path.join(root, name), text); };
+  write('src/a.txt', 'a'); write('old/b.txt', 'b'); write('top.txt', 't');
+  f.picks.push(root);
+  const plan = await f.writer.call('importPlan', f.ids);
+  const ask = (skip) => f.writer.call('importStart', { ...f.ids, token: plan.token, leave_out: true, skip });
+  for (const bad of [undefined, 'old', ['a/b'], ['old', 'old'], [7]]) assert.equal((await ask(bad)).ok, false, JSON.stringify(bad));
+  assert.equal((await ask(['src', 'old', ''])).error.reason, 'team_upload_empty', 'nothing ticked sends nothing, and the plan can be tried again');
+  assert.deepEqual(await ask(['old', '']), { ok: true, started: true, folder: 'site', files: 1, bytes: 1, left_out: [] });
+  const done = await ended(f.writer, 'upload');
+  assert.deepEqual([done.state, done.files], ['done', 1], JSON.stringify(done));
+  const landed = path.join(f.parts.projectsRoot, f.projectId, 'site');
+  assert.deepEqual(fs.readdirSync(landed), ['src']);
+  assert.equal((await f.writer.call('projectLinkStatus', f.ids)).here, 0, 'what was left out is not a change');
+  write('old/c.txt', 'c'); write('src/d.txt', 'd');
+  const update = await f.writer.call('updatePlan', f.ids);
+  assert.deepEqual([update.add_paths, update.skip], [['src/d.txt'], ['old', '']]);
+  f.writer.pushes.length = 0;
+  await f.writer.call('updateStart', { ...f.ids, token: update.token });
+  assert.equal((await ended(f.writer, 'upload')).state, 'done');
+  moved.ms += 61_000; // the host builds one listing a minute
+  const next = await f.writer.call('updatePlan', f.ids);
+  assert.deepEqual([next.add, next.replace], [0, 0], 'the update kept what the import left out');
 });
 
 // Row 225 wave 2: the folder is remembered on this PC, and Update from my folder sends only what changed here.
@@ -440,7 +470,7 @@ test('row 225: after an import the folder is linked; an update adds new files, r
   assert.equal((await f.writer.call('updatePlan', f.ids)).error.reason, 'team_link_missing');
   f.picks.push(root);
   const plan = await f.writer.call('importPlan', f.ids);
-  await f.writer.call('importStart', { ...f.ids, token: plan.token, leave_out: true });
+  await f.writer.call('importStart', { ...f.ids, token: plan.token, leave_out: true, skip: [] });
   const imported = await ended(f.writer, 'upload');
   assert.deepEqual([imported.state, imported.linked], ['done', true], JSON.stringify(imported));
   const link = await f.writer.call('projectLink', f.ids);
@@ -502,6 +532,17 @@ test('row 225: after an import the folder is linked; an update adds new files, r
   moved.ms += 61_000;
   const after = await f.writer.call('updatePlan', f.ids);
   assert.deepEqual([after.add, after.replace, after.team_changed, after.conflict, after.gone, after.same], [0, 0, 2, 1, 1, 2], JSON.stringify(after));
+
+  // One that fails once its new file landed says that something arrived.
+  write('later.txt', 'later');
+  write('a.txt', 'third a.txt');
+  f.parts.singleHook = async (ctx) => { ctx.request.resume(); json(ctx.response, 409, hostFailure('invalid', 'team_file_too_large')); return true; };
+  moved.ms += 61_000;
+  const half = await f.writer.call('updatePlan', f.ids);
+  f.writer.pushes.length = 0;
+  await f.writer.call('updateStart', { ...f.ids, token: half.token });
+  const broke = await ended(f.writer, 'upload');
+  assert.deepEqual([broke.state, broke.arrived, read('later.txt')], ['failed', true, 'later'], JSON.stringify(broke));
 
   assert.deepEqual(await f.writer.call('projectUnlink', f.ids), { ok: true, linked: false });
   assert.deepEqual(await f.writer.call('projectLink', f.ids), { ok: true, linked: false });

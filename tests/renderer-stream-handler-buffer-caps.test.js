@@ -272,3 +272,21 @@ test('a terminal arriving after degradation replaces the marker terminal so repl
   assert.equal(degradation?.terminalPayload?.type, 'complete');
   assert.equal(degradation?.terminalPayload?.message?.id, 'm_late');
 });
+
+test('an approval toast goes once its chat comes on screen', () => {
+  const { createTimelineVisibilityTracker } = require('../renderer/chat/renderer-timeline-visibility-utils');
+  const tracker = createTimelineVisibilityTracker();
+  const dismissed = [];
+  let onScreen = false;
+  const { helpers } = createHelpersHarness({
+    timelineVisibilityTracker: tracker, isVisibleChatSession: () => onScreen,
+    showToastMessage: () => 'toast-1', dismissToast: (id) => dismissed.push(id),
+  });
+  helpers.showApprovalToast('session-asks');
+  tracker.noteSessionShown('session-asks');
+  assert.deepEqual(dismissed, [], 'a render for a surface that is not live keeps it');
+  onScreen = true;
+  tracker.noteSessionShown('session-other');
+  tracker.noteSessionShown('session-asks');
+  assert.deepEqual(dismissed, ['toast-1']);
+});

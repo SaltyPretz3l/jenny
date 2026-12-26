@@ -1,0 +1,1480 @@
+{
+  "payloads": [
+    {
+      "type": "started",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>"
+    },
+    {
+      "type": "thinking_status",
+      "text": "Starting iteration 1/100000...",
+      "thinkingId": "think_<stream-1>_iter1",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 1,
+      "sequenceEnd": 1,
+      "channel": "control",
+      "channelSequence": 1,
+      "channelSequenceEnd": 1,
+      "phase": {
+        "thinkingId": "think_<stream-1>_iter1"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "phase_started",
+      "phaseId": "phase_text_<stream-1>_iter1_1",
+      "phaseKind": "text",
+      "iteration": 1,
+      "thinkingId": "",
+      "toolCallId": "",
+      "toolName": "",
+      "summary": "Writing response",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 2,
+      "sequenceEnd": 2,
+      "channel": "phase",
+      "channelSequence": 1,
+      "channelSequenceEnd": 1,
+      "phase": {
+        "phaseId": "phase_text_<stream-1>_iter1_1",
+        "phaseKind": "text",
+        "iteration": 1,
+        "summary": "Writing response"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "delta",
+      "content": "I will add the file.",
+      "aggregate": "I will add the file.",
+      "aggregateLength": 20,
+      "tokenSequence": 2,
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 4,
+      "sequenceEnd": 4,
+      "channel": "response",
+      "channelSequence": 2,
+      "channelSequenceEnd": 2,
+      "phase": {
+        "phaseId": "phase_text_<stream-1>_iter1_1",
+        "phaseKind": "text",
+        "iteration": 1,
+        "summary": "Writing response"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "phase_completed",
+      "phaseId": "phase_text_<stream-1>_iter1_1",
+      "phaseKind": "text",
+      "iteration": 1,
+      "thinkingId": "",
+      "toolCallId": "",
+      "toolName": "",
+      "summary": "Writing response",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 5,
+      "sequenceEnd": 5,
+      "channel": "phase",
+      "channelSequence": 2,
+      "channelSequenceEnd": 2,
+      "phase": {
+        "phaseId": "phase_text_<stream-1>_iter1_1",
+        "phaseKind": "text",
+        "iteration": 1,
+        "summary": "Writing response"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "phase_started",
+      "phaseId": "phase_approval_wait_<stream-1>_call_write",
+      "phaseKind": "approval_wait",
+      "iteration": 0,
+      "thinkingId": "",
+      "toolCallId": "call_write",
+      "toolName": "write_file",
+      "summary": "Tool policy requires approval: built-in default for write_file",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 6,
+      "sequenceEnd": 6,
+      "channel": "phase",
+      "channelSequence": 3,
+      "channelSequenceEnd": 3,
+      "phase": {
+        "phaseId": "phase_approval_wait_<stream-1>_call_write",
+        "phaseKind": "approval_wait",
+        "iteration": 0,
+        "toolCallId": "call_write",
+        "toolName": "write_file",
+        "summary": "Tool policy requires approval: built-in default for write_file"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "tool_use",
+      "streamId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "callId": "call_write",
+      "approvalId": "approval_<session-1>_<stream-1>_call_write",
+      "policyDecisionId": "policy_call_write",
+      "reason": "Tool policy requires approval: built-in default for write_file",
+      "policyScope": "Workspace files",
+      "toolName": "write_file",
+      "input": {
+        "path": "notes/new.txt",
+        "content": "A new line.\n"
+      },
+      "summary": "Write notes/new.txt",
+      "status": "pending_approval",
+      "exact_approval": {
+        "schema_version": 1,
+        "fields": [
+          {
+            "name": "path",
+            "text": "notes/new.txt"
+          },
+          {
+            "name": "content",
+            "text": "A new line.\n"
+          }
+        ],
+        "bytes": 36,
+        "sha256": "50fbc7fd2fb03a6550982ba661ee971913b2f42370a9e396cc47466dcb6da6d3"
+      }
+    },
+    {
+      "type": "tool_approval_needed",
+      "streamId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "callId": "call_write",
+      "approvalId": "approval_<session-1>_<stream-1>_call_write",
+      "policyDecisionId": "policy_call_write",
+      "reason": "Tool policy requires approval: built-in default for write_file",
+      "policyScope": "Workspace files",
+      "toolName": "write_file",
+      "input": {
+        "path": "notes/new.txt",
+        "content": "A new line.\n"
+      },
+      "summary": "Write notes/new.txt",
+      "policy": "ask",
+      "exact_approval": {
+        "schema_version": 1,
+        "fields": [
+          {
+            "name": "path",
+            "text": "notes/new.txt"
+          },
+          {
+            "name": "content",
+            "text": "A new line.\n"
+          }
+        ],
+        "bytes": 36,
+        "sha256": "50fbc7fd2fb03a6550982ba661ee971913b2f42370a9e396cc47466dcb6da6d3"
+      }
+    },
+    {
+      "type": "tool_use",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "turnId": "<turn-1>",
+      "callId": "call_write",
+      "approvalId": "approval_<session-1>_<stream-1>_call_write",
+      "policyDecisionId": "policy_call_write",
+      "toolName": "write_file",
+      "input": {
+        "path": "notes/new.txt",
+        "content": "A new line.\n"
+      },
+      "summary": "Write notes/new.txt",
+      "status": "denied"
+    },
+    {
+      "type": "tool_result",
+      "streamId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "callId": "call_write",
+      "policyDecisionId": "policy_call_write",
+      "toolName": "write_file",
+      "input": {
+        "path": "notes/new.txt",
+        "content": "A new line.\n"
+      },
+      "content": "Tool \"write_file\" was denied by the user.",
+      "summary": "write_file denied",
+      "isError": true,
+      "approvalState": "denied",
+      "durationMs": "<duration>",
+      "generatedArtifacts": [],
+      "errorCode": "CMP-TOOL-0001",
+      "metadata": {
+        "recovery": "approval_resolved",
+        "terminal_state": "denied"
+      }
+    },
+    {
+      "type": "phase_completed",
+      "phaseId": "phase_approval_wait_<stream-1>_call_write",
+      "phaseKind": "approval_wait",
+      "iteration": 0,
+      "thinkingId": "",
+      "toolCallId": "call_write",
+      "toolName": "write_file",
+      "summary": "Approval resolved",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 7,
+      "sequenceEnd": 7,
+      "channel": "phase",
+      "channelSequence": 4,
+      "channelSequenceEnd": 4,
+      "phase": {
+        "phaseId": "phase_approval_wait_<stream-1>_call_write",
+        "phaseKind": "approval_wait",
+        "iteration": 0,
+        "toolCallId": "call_write",
+        "toolName": "write_file",
+        "summary": "Approval resolved"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "thinking_status",
+      "text": "",
+      "thinkingId": "",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 8,
+      "sequenceEnd": 8,
+      "channel": "control",
+      "channelSequence": 2,
+      "channelSequenceEnd": 2,
+      "phase": {
+        "phaseId": "phase_approval_wait_<stream-1>_call_write",
+        "phaseKind": "approval_wait",
+        "iteration": 0,
+        "toolCallId": "call_write",
+        "toolName": "write_file",
+        "summary": "Approval resolved"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "error",
+      "message": "User rejected approval for write_file",
+      "error_code": "CMP-APPROVAL-REJECTED",
+      "retryable": false,
+      "category": "denied",
+      "status": "denied",
+      "recovery_class": "denied",
+      "recovery_title": "Tool denied",
+      "recovery_hint": "The requested tool did not run because approval was denied.",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "canonicalTurnEvents": [
+        {
+          "event_id": "<turn-1>:user_prompt:0",
+          "turn_id": "<turn-1>",
+          "kind": "user_prompt",
+          "status": "",
+          "primary_message_id": "user_<stream-1>",
+          "source_message_ids": [
+            "user_<stream-1>"
+          ],
+          "target_message_id": "",
+          "tool_call_id": "",
+          "segment_group_index": null,
+          "phase_id": "",
+          "started_at": "<time>",
+          "completed_at": "<time>",
+          "payload": {
+            "content": "Add the file.",
+            "attachments": []
+          }
+        },
+        {
+          "event_id": "<stream-1>:assistant_text_segment:live:0",
+          "turn_id": "<turn-1>",
+          "kind": "assistant_text_segment",
+          "status": "completed",
+          "primary_message_id": "assistant_<stream-1>_seg0",
+          "source_message_ids": [
+            "assistant_<stream-1>_seg0"
+          ],
+          "target_message_id": "",
+          "tool_call_id": "",
+          "segment_group_index": 0,
+          "phase_id": "phase_text_<stream-1>_iter1_1",
+          "started_at": "<time>",
+          "completed_at": "<time>",
+          "payload": {
+            "segment_id": "segment_<stream-1>_1",
+            "phase_id": "phase_text_<stream-1>_iter1_1",
+            "text": "I will add the file.",
+            "segment_index": 0,
+            "assistant_phase": "commentary"
+          }
+        },
+        {
+          "event_id": "<turn-1>:tool_use:0:<stream-1>",
+          "turn_id": "<turn-1>",
+          "kind": "tool_use",
+          "status": "pending_approval",
+          "primary_message_id": "tool_use_<stream-1>_call_write",
+          "source_message_ids": [
+            "tool_use_<stream-1>_call_write"
+          ],
+          "target_message_id": "",
+          "tool_call_id": "call_write",
+          "segment_group_index": 0,
+          "phase_id": "",
+          "started_at": "<time>",
+          "completed_at": "<time>",
+          "payload": {
+            "approval_id": "approval_<session-1>_<stream-1>_call_write",
+            "policy_decision_id": "policy_call_write",
+            "reason": "Tool policy requires approval: built-in default for write_file",
+            "policy_scope": "Workspace files",
+            "tool_name": "write_file",
+            "input": {
+              "path": "notes/new.txt",
+              "content": "A new line.\n"
+            },
+            "summary": "Write notes/new.txt",
+            "parent_stream_id": "<stream-1>"
+          }
+        },
+        {
+          "event_id": "<stream-1>:canonical:7",
+          "turn_id": "<turn-1>",
+          "kind": "approval_requested",
+          "status": "approval_pending",
+          "primary_message_id": "tool_use_<stream-1>_call_write",
+          "source_message_ids": [
+            "tool_use_<stream-1>_call_write"
+          ],
+          "target_message_id": "",
+          "tool_call_id": "call_write",
+          "segment_group_index": 0,
+          "phase_id": "",
+          "started_at": "<time>",
+          "completed_at": "<time>",
+          "payload": {
+            "approval_state": "pending",
+            "tool_name": "write_file",
+            "summary": "Tool policy requires approval: built-in default for write_file",
+            "trace_id": "<stream-1>",
+            "approval_id": "approval_<session-1>_<stream-1>_call_write",
+            "canonical_event_type": "tool_approval_requested",
+            "canonical_part_id": "<turn-1>:tool_part:7",
+            "canonical_seq": 7
+          }
+        },
+        {
+          "event_id": "<stream-1>:approval:requested:call_write",
+          "turn_id": "<turn-1>",
+          "kind": "approval_requested",
+          "status": "approval_pending",
+          "primary_message_id": "tool_use_<stream-1>_call_write",
+          "source_message_ids": [
+            "tool_use_<stream-1>_call_write"
+          ],
+          "target_message_id": "",
+          "tool_call_id": "call_write",
+          "segment_group_index": 0,
+          "phase_id": "",
+          "started_at": "<time>",
+          "completed_at": "<time>",
+          "payload": {
+            "approval_id": "approval_<session-1>_<stream-1>_call_write",
+            "approval_state": "pending",
+            "policy_decision_id": "policy_call_write",
+            "reason": "Tool policy requires approval: built-in default for write_file",
+            "policy_scope": "Workspace files",
+            "tool_name": "write_file",
+            "summary": "Write notes/new.txt",
+            "canonical_event_type": "tool_approval_requested",
+            "canonical_part_id": "<stream-1>:tool_part:1",
+            "canonical_seq": 1
+          }
+        },
+        {
+          "event_id": "<stream-1>:approval:resolved:call_write",
+          "turn_id": "<turn-1>",
+          "kind": "approval_resolved",
+          "status": "completed",
+          "primary_message_id": "tool_use_<stream-1>_call_write",
+          "source_message_ids": [
+            "tool_use_<stream-1>_call_write"
+          ],
+          "target_message_id": "",
+          "tool_call_id": "call_write",
+          "segment_group_index": 0,
+          "phase_id": "",
+          "started_at": "<time>",
+          "completed_at": "<time>",
+          "payload": {
+            "approval_id": "approval_<session-1>_<stream-1>_call_write",
+            "approval_state": "denied",
+            "approved": false,
+            "policy_decision_id": "policy_call_write",
+            "tool_name": "write_file",
+            "canonical_event_type": "tool_approval_resolved",
+            "canonical_part_id": "<stream-1>:tool_part:1",
+            "canonical_seq": 1
+          }
+        },
+        {
+          "event_id": "<stream-1>:canonical:9",
+          "turn_id": "<turn-1>",
+          "kind": "approval_resolved",
+          "status": "completed",
+          "primary_message_id": "tool_use_<stream-1>_call_write",
+          "source_message_ids": [
+            "tool_use_<stream-1>_call_write"
+          ],
+          "target_message_id": "",
+          "tool_call_id": "call_write",
+          "segment_group_index": 0,
+          "phase_id": "",
+          "started_at": "<time>",
+          "completed_at": "<time>",
+          "payload": {
+            "approval_state": "denied",
+            "approved": false,
+            "tool_name": "write_file",
+            "trace_id": "<stream-1>",
+            "approval_id": "approval_<session-1>_<stream-1>_call_write",
+            "canonical_event_type": "tool_approval_resolved",
+            "canonical_part_id": "<turn-1>:tool_part:9",
+            "canonical_seq": 9
+          }
+        },
+        {
+          "event_id": "<turn-1>:tool_result:0:<stream-1>",
+          "turn_id": "<turn-1>",
+          "kind": "tool_result",
+          "status": "denied",
+          "primary_message_id": "tool_result_<stream-1>_call_write",
+          "source_message_ids": [
+            "tool_result_<stream-1>_call_write"
+          ],
+          "target_message_id": "",
+          "tool_call_id": "call_write",
+          "segment_group_index": 0,
+          "phase_id": "",
+          "started_at": "<time>",
+          "completed_at": "<time>",
+          "payload": {
+            "tool_name": "write_file",
+            "output_text": "Tool \"write_file\" was denied by the user.",
+            "summary": "write_file denied",
+            "is_error": true,
+            "error_code": "CMP-TOOL-0001",
+            "approval_state": "denied",
+            "parent_stream_id": "<stream-1>",
+            "generated_artifacts": [],
+            "metadata": {
+              "recovery": "approval_resolved",
+              "terminal_state": "denied"
+            }
+          }
+        }
+      ],
+      "terminalStatus": "denied",
+      "durability": {
+        "state": "saved",
+        "reason": null,
+        "repairDurable": null,
+        "artifactId": null
+      }
+    }
+  ],
+  "checkpoints": [
+    {
+      "after": "started",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "row",
+          "row_id": "row:<receipt-2>:user_prompt:0",
+          "turn_id": "<receipt-2>",
+          "message_id": "user_<receipt-2>",
+          "text": "Add the file."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "thinking_status",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Add the file."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "phase_started",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Add the file."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "phase_completed",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Add the file."
+        },
+        {
+          "kind": "assistant_text",
+          "drawn_from": "row",
+          "row_id": "row:assistant_text:<turn-1>:0",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "assistant_phase": "final_answer",
+          "segment": 0,
+          "text": "I will add the file."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "phase_started",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Add the file."
+        },
+        {
+          "kind": "assistant_text",
+          "drawn_from": "row",
+          "row_id": "row:assistant_text:<turn-1>:0",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "assistant_phase": "final_answer",
+          "segment": 0,
+          "text": "I will add the file."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "tool_use",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Add the file."
+        },
+        {
+          "kind": "assistant_text",
+          "drawn_from": "row",
+          "row_id": "row:assistant_text:<turn-1>:0",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "assistant_phase": "commentary",
+          "segment": 0,
+          "text": "I will add the file."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_write",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_write",
+          "tool_call_id": "call_write",
+          "status": "awaiting_approval",
+          "tool_name": "write_file",
+          "duplicate_tool_use_count": 0,
+          "input": "{\"path\":\"notes/new.txt\",\"content\":\"A new line.\\n\"}",
+          "approval_requests": [
+            {
+              "status": "pending_approval",
+              "approval_state": "pending",
+              "approval_id": "approval_<session-1>_<stream-1>_call_write"
+            }
+          ]
+        },
+        {
+          "kind": "approval_gap",
+          "drawn_from": "row",
+          "row_id": "row:approval_gap:<turn-1>:call_write",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_write",
+          "tool_call_id": "call_write",
+          "status": "awaiting_approval",
+          "tool_name": "write_file",
+          "policy_scope": "Workspace files",
+          "reason": "Tool policy requires approval: built-in default for write_file",
+          "approval_id": "approval_<session-1>_<stream-1>_call_write",
+          "input": "{\"path\":\"notes/new.txt\",\"content\":\"A new line.\\n\"}"
+        }
+      ],
+      "decisions": [
+        {
+          "kind": "decision",
+          "tool_call_id": "call_write",
+          "tool_name": "write_file",
+          "status": "awaiting_approval",
+          "card": "live"
+        }
+      ]
+    },
+    {
+      "after": "tool_approval_needed",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Add the file."
+        },
+        {
+          "kind": "assistant_text",
+          "drawn_from": "row",
+          "row_id": "row:assistant_text:<turn-1>:0",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "assistant_phase": "commentary",
+          "segment": 0,
+          "text": "I will add the file."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_write",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_write",
+          "tool_call_id": "call_write",
+          "status": "awaiting_approval",
+          "tool_name": "write_file",
+          "duplicate_tool_use_count": 0,
+          "input": "{\"path\":\"notes/new.txt\",\"content\":\"A new line.\\n\"}",
+          "approval_requests": [
+            {
+              "status": "pending_approval",
+              "approval_state": "pending",
+              "approval_id": "approval_<session-1>_<stream-1>_call_write"
+            },
+            {
+              "status": "pending_approval",
+              "approval_state": "pending",
+              "prompt": "Write notes/new.txt",
+              "approval_id": "approval_<session-1>_<stream-1>_call_write"
+            }
+          ]
+        },
+        {
+          "kind": "approval_gap",
+          "drawn_from": "row",
+          "row_id": "row:approval_gap:<turn-1>:call_write",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_write",
+          "tool_call_id": "call_write",
+          "status": "awaiting_approval",
+          "tool_name": "write_file",
+          "policy_scope": "Workspace files",
+          "reason": "Tool policy requires approval: built-in default for write_file",
+          "approval_id": "approval_<session-1>_<stream-1>_call_write",
+          "input": "{\"path\":\"notes/new.txt\",\"content\":\"A new line.\\n\"}"
+        }
+      ],
+      "decisions": [
+        {
+          "kind": "decision",
+          "tool_call_id": "call_write",
+          "tool_name": "write_file",
+          "status": "awaiting_approval",
+          "card": "live",
+          "exact": "{\"schema_version\":1,\"fields\":[{\"name\":\"path\",\"text\":\"notes/new.txt\"},{\"name\":\"content\",\"text\":\"A new line.\\n\"}],\"bytes\":36,\"sha256\":\"50fbc7fd2fb03a6550982ba661ee971913b2f42370a9e396cc47466dcb6da6d3\"}"
+        }
+      ]
+    },
+    {
+      "after": "tool_use",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Add the file."
+        },
+        {
+          "kind": "assistant_text",
+          "drawn_from": "row",
+          "row_id": "row:assistant_text:<turn-1>:0",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "assistant_phase": "commentary",
+          "segment": 0,
+          "text": "I will add the file."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_write",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_write",
+          "tool_call_id": "call_write",
+          "status": "denied",
+          "tool_name": "write_file",
+          "duplicate_tool_use_count": 1,
+          "input": "{\"path\":\"notes/new.txt\",\"content\":\"A new line.\\n\"}",
+          "approval_requests": [
+            {
+              "status": "pending_approval",
+              "approval_state": "pending",
+              "approval_id": "approval_<session-1>_<stream-1>_call_write"
+            },
+            {
+              "status": "pending_approval",
+              "approval_state": "pending",
+              "prompt": "Write notes/new.txt",
+              "approval_id": "approval_<session-1>_<stream-1>_call_write"
+            }
+          ],
+          "approval_resolutions": [
+            {
+              "status": "denied",
+              "approval_state": "denied",
+              "approval_id": "approval_<session-1>_<stream-1>_call_write"
+            }
+          ]
+        },
+        {
+          "kind": "approval_gap",
+          "drawn_from": "row",
+          "row_id": "row:approval_gap:<turn-1>:call_write",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_write",
+          "tool_call_id": "call_write",
+          "status": "resolved",
+          "tool_name": "write_file",
+          "decision": "denied",
+          "policy_scope": "Workspace files",
+          "reason": "Tool policy requires approval: built-in default for write_file",
+          "approval_id": "approval_<session-1>_<stream-1>_call_write",
+          "input": "{\"path\":\"notes/new.txt\",\"content\":\"A new line.\\n\"}"
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "tool_result",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Add the file."
+        },
+        {
+          "kind": "assistant_text",
+          "drawn_from": "row",
+          "row_id": "row:assistant_text:<turn-1>:0",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "assistant_phase": "commentary",
+          "segment": 0,
+          "text": "I will add the file."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_write",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_write",
+          "tool_call_id": "call_write",
+          "status": "denied",
+          "tool_name": "write_file",
+          "error_code": "CMP-TOOL-0001",
+          "result_is_error": true,
+          "duplicate_tool_use_count": 1,
+          "input": "{\"path\":\"notes/new.txt\",\"content\":\"A new line.\\n\"}",
+          "text": "Tool \"write_file\" was denied by the user.",
+          "approval_requests": [
+            {
+              "status": "pending_approval",
+              "approval_state": "pending",
+              "approval_id": "approval_<session-1>_<stream-1>_call_write"
+            },
+            {
+              "status": "pending_approval",
+              "approval_state": "pending",
+              "prompt": "Write notes/new.txt",
+              "approval_id": "approval_<session-1>_<stream-1>_call_write"
+            }
+          ],
+          "approval_resolutions": [
+            {
+              "status": "denied",
+              "approval_state": "denied",
+              "approval_id": "approval_<session-1>_<stream-1>_call_write"
+            }
+          ]
+        },
+        {
+          "kind": "approval_gap",
+          "drawn_from": "row",
+          "row_id": "row:approval_gap:<turn-1>:call_write",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_write",
+          "tool_call_id": "call_write",
+          "status": "resolved",
+          "tool_name": "write_file",
+          "decision": "denied",
+          "policy_scope": "Workspace files",
+          "reason": "Tool policy requires approval: built-in default for write_file",
+          "approval_id": "approval_<session-1>_<stream-1>_call_write",
+          "input": "{\"path\":\"notes/new.txt\",\"content\":\"A new line.\\n\"}"
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "phase_completed",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Add the file."
+        },
+        {
+          "kind": "assistant_text",
+          "drawn_from": "row",
+          "row_id": "row:assistant_text:<turn-1>:0",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "assistant_phase": "commentary",
+          "segment": 0,
+          "text": "I will add the file."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_write",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_write",
+          "tool_call_id": "call_write",
+          "status": "denied",
+          "tool_name": "write_file",
+          "error_code": "CMP-TOOL-0001",
+          "result_is_error": true,
+          "duplicate_tool_use_count": 1,
+          "input": "{\"path\":\"notes/new.txt\",\"content\":\"A new line.\\n\"}",
+          "text": "Tool \"write_file\" was denied by the user.",
+          "approval_requests": [
+            {
+              "status": "pending_approval",
+              "approval_state": "pending",
+              "approval_id": "approval_<session-1>_<stream-1>_call_write"
+            },
+            {
+              "status": "pending_approval",
+              "approval_state": "pending",
+              "prompt": "Write notes/new.txt",
+              "approval_id": "approval_<session-1>_<stream-1>_call_write"
+            }
+          ],
+          "approval_resolutions": [
+            {
+              "status": "denied",
+              "approval_state": "denied",
+              "approval_id": "approval_<session-1>_<stream-1>_call_write"
+            }
+          ]
+        },
+        {
+          "kind": "approval_gap",
+          "drawn_from": "row",
+          "row_id": "row:approval_gap:<turn-1>:call_write",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_write",
+          "tool_call_id": "call_write",
+          "status": "resolved",
+          "tool_name": "write_file",
+          "decision": "denied",
+          "policy_scope": "Workspace files",
+          "reason": "Tool policy requires approval: built-in default for write_file",
+          "approval_id": "approval_<session-1>_<stream-1>_call_write",
+          "input": "{\"path\":\"notes/new.txt\",\"content\":\"A new line.\\n\"}"
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "thinking_status",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Add the file."
+        },
+        {
+          "kind": "assistant_text",
+          "drawn_from": "row",
+          "row_id": "row:assistant_text:<turn-1>:0",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "assistant_phase": "commentary",
+          "segment": 0,
+          "text": "I will add the file."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_write",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_write",
+          "tool_call_id": "call_write",
+          "status": "denied",
+          "tool_name": "write_file",
+          "error_code": "CMP-TOOL-0001",
+          "result_is_error": true,
+          "duplicate_tool_use_count": 1,
+          "input": "{\"path\":\"notes/new.txt\",\"content\":\"A new line.\\n\"}",
+          "text": "Tool \"write_file\" was denied by the user.",
+          "approval_requests": [
+            {
+              "status": "pending_approval",
+              "approval_state": "pending",
+              "approval_id": "approval_<session-1>_<stream-1>_call_write"
+            },
+            {
+              "status": "pending_approval",
+              "approval_state": "pending",
+              "prompt": "Write notes/new.txt",
+              "approval_id": "approval_<session-1>_<stream-1>_call_write"
+            }
+          ],
+          "approval_resolutions": [
+            {
+              "status": "denied",
+              "approval_state": "denied",
+              "approval_id": "approval_<session-1>_<stream-1>_call_write"
+            }
+          ]
+        },
+        {
+          "kind": "approval_gap",
+          "drawn_from": "row",
+          "row_id": "row:approval_gap:<turn-1>:call_write",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_write",
+          "tool_call_id": "call_write",
+          "status": "resolved",
+          "tool_name": "write_file",
+          "decision": "denied",
+          "policy_scope": "Workspace files",
+          "reason": "Tool policy requires approval: built-in default for write_file",
+          "approval_id": "approval_<session-1>_<stream-1>_call_write",
+          "input": "{\"path\":\"notes/new.txt\",\"content\":\"A new line.\\n\"}"
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "error",
+      "phase": "ending",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "row",
+          "row_id": "row:<turn-1>:user_prompt:0",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "text": "Add the file."
+        },
+        {
+          "kind": "assistant_text",
+          "drawn_from": "row",
+          "row_id": "row:assistant_text:<turn-1>:0",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>_seg0",
+          "assistant_phase": "commentary",
+          "segment": 0,
+          "text": "I will add the file."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_write",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_write",
+          "tool_call_id": "call_write",
+          "status": "denied",
+          "tool_name": "write_file",
+          "error_code": "CMP-TOOL-0001",
+          "raw_terminal": "denied",
+          "result_is_error": true,
+          "duplicate_tool_use_count": 0,
+          "input": "{\"path\":\"notes/new.txt\",\"content\":\"A new line.\\n\"}",
+          "text": "Tool \"write_file\" was denied by the user.",
+          "approval_requests": [
+            {
+              "status": "approval_pending",
+              "approval_state": "pending",
+              "prompt": "Tool policy requires approval: built-in default for write_file",
+              "approval_id": "approval_<session-1>_<stream-1>_call_write"
+            },
+            {
+              "status": "approval_pending",
+              "approval_state": "pending",
+              "prompt": "Write notes/new.txt",
+              "approval_id": "approval_<session-1>_<stream-1>_call_write"
+            }
+          ],
+          "approval_resolutions": [
+            {
+              "status": "completed",
+              "approval_state": "denied",
+              "approval_id": "approval_<session-1>_<stream-1>_call_write"
+            },
+            {
+              "status": "completed",
+              "approval_state": "denied",
+              "approval_id": "approval_<session-1>_<stream-1>_call_write"
+            }
+          ]
+        },
+        {
+          "kind": "approval_gap",
+          "drawn_from": "row",
+          "row_id": "row:approval_gap:<turn-1>:call_write",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_write",
+          "tool_call_id": "call_write",
+          "status": "resolved",
+          "tool_name": "write_file",
+          "decision": "denied",
+          "policy_scope": "Workspace files",
+          "reason": "Tool policy requires approval: built-in default for write_file",
+          "approval_id": "approval_<session-1>_<stream-1>_call_write",
+          "input": "{\"path\":\"notes/new.txt\",\"content\":\"A new line.\\n\"}"
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "settled",
+      "phase": "terminal",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "row",
+          "row_id": "row:<turn-1>:user_prompt:0",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "text": "Add the file."
+        },
+        {
+          "kind": "assistant_text",
+          "drawn_from": "row",
+          "row_id": "row:assistant_text:<turn-1>:0",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>_seg0",
+          "assistant_phase": "commentary",
+          "segment": 0,
+          "text": "I will add the file."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_write",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_write",
+          "tool_call_id": "call_write",
+          "status": "denied",
+          "tool_name": "write_file",
+          "error_code": "CMP-TOOL-0001",
+          "raw_terminal": "denied",
+          "result_is_error": true,
+          "duplicate_tool_use_count": 0,
+          "input": "{\"path\":\"notes/new.txt\",\"content\":\"A new line.\\n\"}",
+          "text": "Tool \"write_file\" was denied by the user.",
+          "approval_requests": [
+            {
+              "status": "approval_pending",
+              "approval_state": "pending",
+              "prompt": "Tool policy requires approval: built-in default for write_file",
+              "approval_id": "approval_<session-1>_<stream-1>_call_write"
+            },
+            {
+              "status": "approval_pending",
+              "approval_state": "pending",
+              "prompt": "Write notes/new.txt",
+              "approval_id": "approval_<session-1>_<stream-1>_call_write"
+            }
+          ],
+          "approval_resolutions": [
+            {
+              "status": "completed",
+              "approval_state": "denied",
+              "approval_id": "approval_<session-1>_<stream-1>_call_write"
+            },
+            {
+              "status": "completed",
+              "approval_state": "denied",
+              "approval_id": "approval_<session-1>_<stream-1>_call_write"
+            }
+          ]
+        },
+        {
+          "kind": "approval_gap",
+          "drawn_from": "row",
+          "row_id": "row:approval_gap:<turn-1>:call_write",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_write",
+          "tool_call_id": "call_write",
+          "status": "resolved",
+          "tool_name": "write_file",
+          "decision": "denied",
+          "policy_scope": "Workspace files",
+          "reason": "Tool policy requires approval: built-in default for write_file",
+          "approval_id": "approval_<session-1>_<stream-1>_call_write",
+          "input": "{\"path\":\"notes/new.txt\",\"content\":\"A new line.\\n\"}"
+        }
+      ],
+      "decisions": []
+    }
+  ],
+  "stored": {
+    "rows": [
+      {
+        "kind": "user_bubble",
+        "drawn_from": "row",
+        "row_id": "row:<turn-1>:user_prompt:0",
+        "turn_id": "<turn-1>",
+        "message_id": "user_<stream-1>",
+        "text": "Add the file."
+      },
+      {
+        "kind": "assistant_text",
+        "drawn_from": "row",
+        "row_id": "row:assistant_text:<turn-1>:0",
+        "turn_id": "<turn-1>",
+        "message_id": "assistant_<stream-1>_seg0",
+        "assistant_phase": "commentary",
+        "segment": 0,
+        "text": "I will add the file."
+      },
+      {
+        "kind": "tool_call",
+        "drawn_from": "row",
+        "row_id": "row:tool_call:<turn-1>:call_write",
+        "turn_id": "<turn-1>",
+        "message_id": "tool_use_<stream-1>_call_write",
+        "tool_call_id": "call_write",
+        "status": "denied",
+        "tool_name": "write_file",
+        "error_code": "CMP-TOOL-0001",
+        "raw_terminal": "denied",
+        "result_is_error": true,
+        "duplicate_tool_use_count": 0,
+        "input": "{\"path\":\"notes/new.txt\",\"content\":\"A new line.\\n\"}",
+        "text": "Tool \"write_file\" was denied by the user.",
+        "approval_requests": [
+          {
+            "status": "approval_pending",
+            "approval_state": "pending",
+            "prompt": "Tool policy requires approval: built-in default for write_file",
+            "approval_id": "approval_<session-1>_<stream-1>_call_write"
+          },
+          {
+            "status": "approval_pending",
+            "approval_state": "pending",
+            "prompt": "Write notes/new.txt",
+            "approval_id": "approval_<session-1>_<stream-1>_call_write"
+          }
+        ],
+        "approval_resolutions": [
+          {
+            "status": "completed",
+            "approval_state": "denied",
+            "approval_id": "approval_<session-1>_<stream-1>_call_write"
+          },
+          {
+            "status": "completed",
+            "approval_state": "denied",
+            "approval_id": "approval_<session-1>_<stream-1>_call_write"
+          }
+        ]
+      },
+      {
+        "kind": "approval_gap",
+        "drawn_from": "row",
+        "row_id": "row:approval_gap:<turn-1>:call_write",
+        "turn_id": "<turn-1>",
+        "message_id": "tool_use_<stream-1>_call_write",
+        "tool_call_id": "call_write",
+        "status": "resolved",
+        "tool_name": "write_file",
+        "decision": "denied",
+        "policy_scope": "Workspace files",
+        "reason": "Tool policy requires approval: built-in default for write_file",
+        "approval_id": "approval_<session-1>_<stream-1>_call_write",
+        "input": "{\"path\":\"notes/new.txt\",\"content\":\"A new line.\\n\"}"
+      }
+    ]
+  },
+  "reopened": {
+    "rows": [
+      {
+        "kind": "user_bubble",
+        "drawn_from": "row",
+        "row_id": "row:<turn-1>:user_prompt:0",
+        "turn_id": "<turn-1>",
+        "message_id": "user_<stream-1>",
+        "text": "Add the file."
+      },
+      {
+        "kind": "assistant_text",
+        "drawn_from": "row",
+        "row_id": "row:assistant_text:<turn-1>:0",
+        "turn_id": "<turn-1>",
+        "message_id": "assistant_<stream-1>_seg0",
+        "assistant_phase": "commentary",
+        "segment": 0,
+        "text": "I will add the file."
+      },
+      {
+        "kind": "tool_call",
+        "drawn_from": "row",
+        "row_id": "row:tool_call:<turn-1>:call_write",
+        "turn_id": "<turn-1>",
+        "message_id": "tool_use_<stream-1>_call_write",
+        "tool_call_id": "call_write",
+        "status": "denied",
+        "tool_name": "write_file",
+        "error_code": "CMP-TOOL-0001",
+        "raw_terminal": "denied",
+        "result_is_error": true,
+        "duplicate_tool_use_count": 0,
+        "input": "{\"path\":\"notes/new.txt\",\"content\":\"A new line.\\n\"}",
+        "text": "Tool \"write_file\" was denied by the user.",
+        "approval_requests": [
+          {
+            "status": "approval_pending",
+            "approval_state": "pending",
+            "prompt": "Tool policy requires approval: built-in default for write_file",
+            "approval_id": "approval_<session-1>_<stream-1>_call_write"
+          },
+          {
+            "status": "approval_pending",
+            "approval_state": "pending",
+            "prompt": "Write notes/new.txt",
+            "approval_id": "approval_<session-1>_<stream-1>_call_write"
+          }
+        ],
+        "approval_resolutions": [
+          {
+            "status": "completed",
+            "approval_state": "denied",
+            "approval_id": "approval_<session-1>_<stream-1>_call_write"
+          },
+          {
+            "status": "completed",
+            "approval_state": "denied",
+            "approval_id": "approval_<session-1>_<stream-1>_call_write"
+          }
+        ]
+      },
+      {
+        "kind": "approval_gap",
+        "drawn_from": "row",
+        "row_id": "row:approval_gap:<turn-1>:call_write",
+        "turn_id": "<turn-1>",
+        "message_id": "tool_use_<stream-1>_call_write",
+        "tool_call_id": "call_write",
+        "status": "resolved",
+        "tool_name": "write_file",
+        "decision": "denied",
+        "policy_scope": "Workspace files",
+        "reason": "Tool policy requires approval: built-in default for write_file",
+        "approval_id": "approval_<session-1>_<stream-1>_call_write",
+        "input": "{\"path\":\"notes/new.txt\",\"content\":\"A new line.\\n\"}"
+      }
+    ],
+    "decisions": []
+  }
+}

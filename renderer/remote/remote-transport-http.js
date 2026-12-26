@@ -9,7 +9,7 @@ const EVENT_NAME = 'jenny';
 const CLOSED = 2;
 const RETRY_BASE_MS = 1000;
 const RETRY_MAX_MS = 30000;
-const REMOTE_TRANSPORT_METHODS = Object.freeze(['pair', 'session', 'command', 'upload', 'openEvents', 'onSignedOut']);
+const REMOTE_TRANSPORT_METHODS = Object.freeze(['pair', 'session', 'command', 'upload', 'asset', 'openEvents', 'onSignedOut']);
 
 // A refusal or a failure to reach the PC. `reason` is the server's stable word (unauthorized, stale_approval,
 // pairing_closed, rate_limited, ...) or `network` when nothing answered.
@@ -28,6 +28,8 @@ function createHttpTransport({
   fetchImpl = typeof fetch === 'function' ? fetch.bind(globalThis) : null,
   EventSourceImpl = typeof EventSource === 'function' ? EventSource : null,
   baseUrl = '',
+  // Full control's two headers for a command, or nothing (remote-full.js holds them).
+  secretHeaders = () => ({}),
   cryptoImpl = globalThis.crypto,
   setTimer = (fn, ms) => setTimeout(fn, ms),
   clearTimer = (id) => clearTimeout(id),
@@ -47,13 +49,19 @@ function createHttpTransport({
     } catch {
       throw new RemoteTransportError('network');
     }
-    let body;
-    try { body = await response.json(); } catch { body = null; }
+    const body = await jsonOf(response);
     if (response.ok && body && body.ok !== false) return body;
-    const reason = body && typeof body.reason === 'string' ? body.reason : (response.status === 401 ? 'unauthorized' : 'not_reachable');
+    throw refused(response, body);
+  }
+
+  const jsonOf = async (response) => { try { return await response.json(); } catch { return null; } };
+
+  // The PC's refusal as an error. A signed-out phone is told of, whatever it was asking for (JB-487).
+  function refused(response, body, fallback = 'not_reachable') {
+    const reason = body && typeof body.reason === 'string' ? body.reason : (response.status === 401 ? 'unauthorized' : fallback);
     const error = new RemoteTransportError(reason, { status: response.status, detail: body && body.detail, errorCode: body && body.error_code });
     if (reason === 'unauthorized') for (const listener of [...signedOutListeners]) listener();
-    throw error;
+    return error;
   }
 
   function takeSession(body) {
@@ -84,7 +92,7 @@ function createHttpTransport({
   async function command(operation, params = {}) {
     const body = await send(`${API}/command`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', [CSRF_HEADER]: csrfToken },
+      headers: { 'content-type': 'application/json', [CSRF_HEADER]: csrfToken, ...secretHeaders() },
       body: JSON.stringify({ v: 1, request_id: newRequestId(), operation, params }),
     });
     return body.data === undefined ? {} : body.data;
@@ -96,6 +104,7 @@ function createHttpTransport({
       headers: {
         'content-type': 'application/octet-stream',
         [CSRF_HEADER]: csrfToken,
+        ...secretHeaders(),
         'x-jenny-asset-kind': kind,
         'x-jenny-asset-name': encodeURIComponent(String(name || '')),
         'x-jenny-asset-scope': scope,
@@ -108,6 +117,20 @@ function createHttpTransport({
 
   function sessionAssetUrl(sessionId, attachmentId) {
     return `${baseUrl}${API}/sessions/${encodeURIComponent(String(sessionId || ''))}/assets/${encodeURIComponent(String(attachmentId || ''))}`;
+  }
+
+  // A file the PC put aside for this phone, by the id a command answered. It can be read once.
+  const assetUrl = (assetId) => `${baseUrl}${API}/assets/${encodeURIComponent(String(assetId || ''))}`;
+
+  async function asset(assetId) {
+    let response;
+    try {
+      response = await fetchImpl(assetUrl(assetId), { credentials: 'same-origin', method: 'GET' });
+      if (response.ok) return await response.blob();
+    } catch {
+      throw new RemoteTransportError('network');
+    }
+    throw refused(response, await jsonOf(response), response.status === 404 ? 'not_found' : 'not_reachable');
   }
 
   function parseFrame(message) {
@@ -174,6 +197,22 @@ function createHttpTransport({
     connect();
     return Object.freeze({
       lastEventId: () => lastId,
+      // The page is in front again. A retry that was waiting happens now; a stream that may have died unnoticed while
+      // the phone slept (`stale`) is replaced, which ends in a resync like any other new stream.
+      wake({ stale = false } = {}) {
+        if (closed) return;
+        if (timer !== null) {
+          clearTimer(timer);
+          timer = null;
+        } else if (stale && source) {
+          try { source.close(); } catch { /* already closed */ }
+          gap = true;
+        } else {
+          return;
+        }
+        attempts = 0;
+        connect();
+      },
       close() {
         closed = true;
         if (timer !== null) clearTimer(timer);
@@ -188,7 +227,7 @@ function createHttpTransport({
     return () => { signedOutListeners.delete(listener); };
   }
 
-  return Object.freeze({ pair, session, command, upload, sessionAssetUrl, openEvents, onSignedOut });
+  return Object.freeze({ pair, session, command, upload, sessionAssetUrl, asset, assetUrl, openEvents, onSignedOut });
 }
 
 module.exports = {

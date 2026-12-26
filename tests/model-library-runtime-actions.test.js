@@ -238,6 +238,8 @@ test('a load that fails after the soft notice runs the failure path', async (t) 
 
   assert.equal(h.actions.activationState().status, 'idle');
   assert.equal(h.actions.activationState().message, 'engine exploded');
+  // JB-298: the failed attempt keeps its start, so the view can tell an older stored failure from this one.
+  assert.ok(Number.isFinite(Date.parse(h.actions.activationState().startedAt)));
   assert.ok(h.logs.includes('model_library.activate_failed'));
   assert.deepEqual(h.toasts, []);
   assert.equal(h.clock.pending(), 0);

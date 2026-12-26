@@ -215,11 +215,6 @@
   overflow: hidden;
 }
 
-.artifact-detail-actions button:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
 .provenance-entry {
   position: relative;
   display: grid;

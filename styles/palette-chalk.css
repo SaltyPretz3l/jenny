@@ -144,7 +144,6 @@
   --surface-composer-inner:
     #ffffff;
   --surface-composer-signal-background: #f8fafb;
-  --surface-composer-mode-background: #f8fafb;
 
   --surface-auth-overlay: rgba(232, 236, 240, 0.82);
 
@@ -216,7 +215,7 @@
   --widget-approve-color: #ffffff;
 
   /* Composer — send uses the reserved slate-blue accent */
-  --widget-placeholder-color: #67717d;
+  --widget-placeholder-color: #5f6873;
   --widget-placeholder-focus-color: #56606c;
   --widget-composer-mode-active-bg: rgba(31, 111, 168, 0.12);
   --widget-send-bg: #1f6fa8;
@@ -229,7 +228,7 @@
   --widget-select-hover-color: #15181c;
   --widget-select-option-bg: var(--bg-surface);
   --widget-select-option-color: #283039;
-  --widget-composer-meta-color: #67717d;
+  --widget-composer-meta-color: #5f6873;
   --widget-token-pill-bg: rgba(21, 24, 28, 0.06);
   --widget-token-pill-color: #47505b;
 
@@ -277,7 +276,6 @@
   --widget-attachment-color: #283039;
   --widget-attachment-meta-color: #616b77;
   --widget-attachment-remove-color: #47505b;
-  --widget-attachment-clear-color: #616b77;
 
   /* Popover badge & stop */
   --widget-stop-bg: rgba(179, 38, 30, 0.10);

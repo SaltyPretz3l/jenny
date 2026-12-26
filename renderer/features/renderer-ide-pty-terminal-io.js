@@ -122,7 +122,7 @@
         const command = typeof commandOrBuilder === 'function'
           ? commandOrBuilder(ctx.getSessionShell(), ctx.getSessionCwd())
           : commandOrBuilder;
-        const data = `${String(command || '')}\r\n`;
+        const data = `${String(command || '')}\r`; // the Enter key; an added \n is a second key, which PowerShell answers with a stray >>
         const dataBytes = new TextEncoder().encode(data).length;
         if (dataBytes > SEND_COMMAND_MAX_BYTES) {
           appendClientLog('WARN', 'ide.pty_send_command_refused', { code: 'too_long' });

@@ -24,6 +24,8 @@
   const MAX_EXPRESSION_CHARS = 10000;
   const MAX_AUTO_SCOPES = 3;
   const STATES = new Set(['idle', 'starting', 'running', 'paused', 'stopping']);
+  // The answer to a request that began in another project.
+  const STALE = Object.freeze({ ok: false, code: 'stale' });
 
   const fallbackJt = (key, text, params) => (params
     ? String(text).replace(/\{(\w+)\}/g, (match, name) => (Object.hasOwn(params, name) ? String(params[name]) : match))
@@ -48,6 +50,10 @@
     let run = emptyRun();
     // Bumped whenever the program moves on: answers for an older generation are dropped.
     let generation = 0;
+    // Bumped by a project switch: nothing that began before it may change what is shown after (JB-510).
+    let rootEpoch = 0;
+    // The project of the newest launch that began a session.
+    let liveEpoch = 0;
     let watches = [];
     let nextWatchId = 1;
     let consoleLines = [];
@@ -230,6 +236,7 @@
     }
 
     async function launch(method, payload) {
+      const epoch = rootEpoch;
       lastError = null;
       if (state !== 'idle') return fail({ ok: false, code: 'busy' });
       clearConsole();
@@ -237,21 +244,33 @@
       state = 'starting';
       emit('state');
       const answer = await call(method, payload);
+      if (epoch !== rootEpoch) return abandon(answer, epoch);
       if (!answer.ok) {
         if (state === 'starting') state = 'idle';
         emit('state');
         return fail(answer);
       }
-      kind = (await call('status'))?.kind || kind;
+      liveEpoch = epoch;
+      const status = await call('status');
+      if (epoch !== rootEpoch) return abandon(answer, epoch);
+      kind = status?.kind || kind;
       if (state === 'starting') state = String(answer.state || 'running');
       emit('state');
       return answer;
     }
 
+    // A launch answered after a project switch: its program must not run on unseen. A session
+    // the new project has started since is left alone.
+    async function abandon(answer, epoch) {
+      if (answer.ok && liveEpoch <= epoch) await call('stop', {});
+      return STALE;
+    }
+
     const control = (method) => async (payload) => {
+      const epoch = rootEpoch;
       lastError = null;
       const answer = await call(method, payload || {});
-      return answer.ok ? answer : fail(answer);
+      return answer.ok || epoch !== rootEpoch ? answer : fail(answer);
     };
     const stepper = (method) => async () => {
       if (state !== 'paused') return { ok: false, code: 'not_paused' };
@@ -302,7 +321,9 @@
         appendConsole('error', jt('ide.debug.console.noSession', 'Nothing is being debugged.'));
         return { ok: false, code: 'no_session' };
       }
+      const epoch = rootEpoch;
       const answer = await call('evaluate', { expression: text, frameId: state === 'paused' ? run.selectedFrameId ?? undefined : undefined });
+      if (epoch !== rootEpoch) return STALE;
       appendConsole(answer.ok ? 'result' : 'error', answer.ok ? String(answer.result ?? '') : String(answer.message || answer.code || 'failed'));
       return answer;
     }
@@ -311,7 +332,9 @@
 
     /** Reads the active project's breakpoints from main (after a project switch too). */
     async function loadBreakpoints() {
+      const epoch = rootEpoch;
       const answer = await call('breakpoints');
+      if (epoch !== rootEpoch) return;
       breakpoints = new Map();
       if (answer.ok && answer.files && typeof answer.files === 'object') {
         for (const [path, list] of Object.entries(answer.files)) {
@@ -334,8 +357,12 @@
       else breakpoints.delete(file);
       emit('breakpoints');
       const previous = breakpointChains.get(file) || Promise.resolve();
+      const epoch = rootEpoch;
       const next = previous.then(async () => {
+        // Main writes to whichever project is open: a change for the old one is not sent.
+        if (epoch !== rootEpoch) return STALE;
         const answer = await call('setBreakpoints', { path: file, breakpoints: sorted.map(({ line, condition }) => (condition ? { line, condition } : { line })) });
+        if (epoch !== rootEpoch) return STALE;
         if (!answer.ok) return fail(answer);
         // A newer change to this file wins over this answer.
         if (breakpointChains.get(file) !== next) return answer;
@@ -366,8 +393,9 @@
       if (offEvent || disposed) return;
       const target = api();
       if (typeof target?.onEvent === 'function') offEvent = target.onEvent(onEvent) || null;
+      const epoch = rootEpoch;
       void call('status').then((answer) => {
-        if (answer.ok && STATES.has(answer.state)) {
+        if (epoch === rootEpoch && answer.ok && STATES.has(answer.state)) {
           state = answer.state;
           kind = answer.kind || null;
           emit('state');
@@ -378,6 +406,9 @@
 
     /** A project switch: the old project's session was stopped in main; its views go. */
     function resetForRoot() {
+      rootEpoch += 1;
+      breakpoints = new Map();
+      breakpointChains.clear();
       moveOn();
       state = 'idle';
       kind = null;
@@ -385,6 +416,7 @@
       lastError = null;
       watches = [];
       clearConsole();
+      emit('breakpoints');
       emit('state');
       void loadBreakpoints();
     }

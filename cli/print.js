@@ -19,6 +19,7 @@ const { hostLaunchOptions, lockOptions, resolveCliRuntime } = require('../servic
 const { createHeadlessDecider } = require('../services/cli-host/decisions-headless');
 const { createEventProjector } = require('../services/cli-host/event-projection');
 const { createResultAggregator } = require('../services/cli-host/result-aggregator');
+const { isHelperSession } = require('../services/backend/session-type');
 const { AI_ERROR_CODES, CLI_ERROR_CODES, HOST_ERROR_CODES } = require('../services/backend/error-codes');
 const { API_VERSION } = require('../services/backend/sidecar-client');
 const { CLI_CONTRACT, CLI_VERSION, EXIT_CODES } = require('./exit-codes');
@@ -99,13 +100,13 @@ function pickSession(backend, host, settings) {
   const { project_id: projectId } = host.workspaceProject('cli_session_pick');
   if (settings.sessionId) {
     const session = backend.sessionStore.getSession(settings.sessionId);
-    if (!session) throw usageFailure(`Session ${settings.sessionId} does not exist in this profile.`);
+    if (!session || isHelperSession(session)) throw usageFailure(`Session ${settings.sessionId} does not exist in this profile.`);
     if (session.project_id !== projectId) {
       throw usageFailure(`Session ${settings.sessionId} belongs to another workspace; run from that workspace or start a new session.`);
     }
     return settings.sessionId;
   }
-  const sessions = (backend.sessionStore.listSessions() || []).filter((session) => session && session.id && session.project_id === projectId);
+  const sessions = (backend.sessionStore.listSessions() || []).filter((session) => session && session.id && session.project_id === projectId && !isHelperSession(session));
   const stamp = (session) => Date.parse(session.updated_at || session.updatedAt || session.created_at || session.createdAt || 0) || 0;
   const latest = sessions.sort((a, b) => stamp(b) - stamp(a))[0];
   if (!latest) throw usageFailure('There is no session to continue in this workspace.');

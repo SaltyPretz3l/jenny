@@ -11,7 +11,7 @@ const {
 const { normalizeText } = require('./shared/normalize');
 const { boundInferencePerformance } = require('./performance/performance-contract');
 const { createUsageRollupStore, localDateKey } = require('./usage-rollup');
-const { CACHE_COUNTER_FIELDS, estimateTurnCostUsd } = require('./backend/api-provider-spend');
+const { CACHE_COUNTER_FIELDS, LONG_PROMPT_FIELDS, estimateTurnCostUsd } = require('./backend/api-provider-spend');
 
 // 3 (row 166 P2c) adds the prompt-cache counters and the 'estimated' cost source.
 // A version-2 file loads with the counters at 0 and its stored cost fields kept, and
@@ -134,9 +134,9 @@ function buildRecordId(_sessionId, streamId, requestId) {
 }
 
 // rebuildChatDoneUsage (chat-stream-usage.js) lifts these to the usage's top level.
-function cacheCounters(source) {
+function cacheCounters(source, fields = CACHE_COUNTER_FIELDS) {
   const counters = {};
-  for (const field of CACHE_COUNTER_FIELDS) counters[field] = nonNegativeInt(source[field]);
+  for (const field of fields) counters[field] = nonNegativeInt(source[field]);
   return counters;
 }
 
@@ -165,7 +165,7 @@ function normalizeTurnRow(value, { nowIso = '', requireTimestamp = true, priceCo
   const cost = resolveCost(
     source,
     provider,
-    priceCost ? () => priceCost({ model, input_tokens: inputTokens, output_tokens: outputTokens, ...cache }) : null
+    priceCost ? () => priceCost({ model, input_tokens: inputTokens, output_tokens: outputTokens, ...cache, ...cacheCounters(source, LONG_PROMPT_FIELDS) }) : null
   );
   return {
     record_id: recordId,

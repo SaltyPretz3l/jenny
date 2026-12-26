@@ -116,29 +116,26 @@ test('two sends while the dialog is open share it', async () => {
   assert.equal(dialogs.length, 1);
 });
 
-// The send boundary (startPromptSend) drives the real controller against recording stand-ins for the two gates.
+// The send boundary (startPromptSend) drives the real controller against a recording stand-in for the notice.
 const PROVIDER_MODEL = 'api-provider/openrouter/openai/gpt-6-luna';
-function sendBoundary(t, { auto = true, notice = true, busy = false } = {}) {
+function sendBoundary(t, { notice = true, busy = false } = {}) {
   const order = [];
-  const saved = { run: globalThis.rendererRunModeControl, notice: globalThis.rendererApiProviderNotice };
-  globalThis.rendererRunModeControl = { confirmAutoSend: (sessionId) => { order.push(`auto:${sessionId}`); return auto; } };
+  const saved = globalThis.rendererApiProviderNotice;
   globalThis.rendererApiProviderNotice = { confirmFirstSend: (model) => { order.push(`notice:${model}`); return notice; } };
   const harness = createControllerHarness([], { runtimePreferences: { preferredModel: PROVIDER_MODEL } });
   if (busy) harness.multiStreamController.registerStream('session-1', 'stream-active');
   t.after(() => {
     harness.restore();
-    for (const [key, name] of [['run', 'rendererRunModeControl'], ['notice', 'rendererApiProviderNotice']]) {
-      if (saved[key] === undefined) delete globalThis[name]; else globalThis[name] = saved[key];
-    }
+    if (saved === undefined) delete globalThis.rendererApiProviderNotice; else globalThis.rendererApiProviderNotice = saved;
   });
   const send = () => harness.controller.startPromptSend('hello', { sessionIdOverride: 'session-1' });
   return { harness, order, send, queued: () => harness.state.queuedSendBySession.get('session-1') };
 }
 
-test('the send boundary asks the notice right after the Auto-run gate and a declined notice stops the send', async (t) => {
+test('the send boundary asks the notice, and a declined notice stops the send', async (t) => {
   const open = sendBoundary(t);
   await open.send();
-  assert.deepEqual(open.order, ['auto:session-1', `notice:${PROVIDER_MODEL}`]);
+  assert.deepEqual(open.order, [`notice:${PROVIDER_MODEL}`]);
   assert.equal(open.harness.calls.startStream.length, 1);
 
   for (const [answer, name] of [[false, 'a synchronous no'], [Promise.resolve(false), 'a dialog Cancel']]) {
@@ -149,10 +146,6 @@ test('the send boundary asks the notice right after the Auto-run gate and a decl
   const confirmed = sendBoundary(t, { notice: Promise.resolve(true) });
   await confirmed.send();
   assert.equal(confirmed.harness.calls.startStream.length, 1, 'the dialog Send lets it through');
-
-  const autoDeclined = sendBoundary(t, { auto: false });
-  assert.equal(await autoDeclined.send(), null);
-  assert.deepEqual(autoDeclined.order, ['auto:session-1'], 'a declined Auto-run gate never reaches the notice');
 });
 
 test('a send queued behind a busy session is held back by the notice before the outbox captures it', async (t) => {

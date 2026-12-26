@@ -17,7 +17,7 @@ Boards are saved on this computer in Jenny's own data folder, not in the project
 The toolbar above the board adds cards:
 
 - Note: text you write, up to 4,000 characters. A note shows a little formatting: `**bold**`, `*italics*`, `` `code` ``, lines that start with `- ` or `1. ` as a list (two spaces of indent for a level), and web links: a label in square brackets followed by the address in round brackets, or the bare address. An address must start with http or https. Click a link to open it in your browser; hover to see where it goes. Nothing else is read as formatting, and a note never shows pictures or HTML. The Outline, find and exports show the note as you typed it.
-- Link: a web address. Nothing is fetched unless you ask. "Fetch title" on a link card reads that one page's title.
+- Link: a web address. Nothing is fetched unless you ask. "Fetch title" on a link card reads that one page's title, except while Force local inference is on.
 - File: a file from the project's folder. Click the card to open the file in the Workspace. Only files inside the project's folder can be added. A card whose file is gone is marked as missing.
 - Picture: a picture from a file. You can also paste or drop one. A picture can be up to 10 MB.
 - Chat: a chat from this project. The card opens that chat.

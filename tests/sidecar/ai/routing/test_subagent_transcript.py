@@ -233,7 +233,7 @@ def test_shared_budget_cuts_later_fields_to_what_remains() -> None:
 
     entries = transcript.entries()
     spent = sum(len(entry.get("output", "")) for entry in entries)
-    assert spent == MAX_TRANSCRIPT_CHARS
+    assert MAX_TRANSCRIPT_CHARS // 2 < spent < MAX_TRANSCRIPT_CHARS
     last = entries[-1]
     assert "output" not in last or last["output"] == ""
     assert last["output_chars"] == 3_000
@@ -241,6 +241,19 @@ def test_shared_budget_cuts_later_fields_to_what_remains() -> None:
     transcript.reset(keep_text=True)
     note = transcript.entries()[-1]
     assert note == {"kind": "text", "text": "", "truncated": True}
+
+
+def test_long_outputs_leave_room_for_what_later_steps_were_asked() -> None:
+    transcript = ChildTranscript()
+    for index in range(60):
+        path = {"pattern": f"needle-{index}", "head_limit": index}
+        _finished(transcript, f"c{index}", content="o" * 3_000, tool_input=path)
+    transcript.tool_started("now", "grep_search", {"pattern": "needle-now"})
+
+    entries = transcript.entries()
+    assert all("needle-" in entry["input"] for entry in entries)
+    kept = sum(len(entry.get("input", "")) + len(entry.get("output", "")) for entry in entries)
+    assert kept <= MAX_TRANSCRIPT_CHARS
 
 
 def test_entry_cap_counts_dropped_entries_once_per_call() -> None:

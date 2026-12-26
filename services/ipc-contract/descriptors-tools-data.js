@@ -21,6 +21,13 @@ module.exports = Object.freeze({
   'tools.pickFileAccessTarget': invokeMethod('tools:pick-file-access-target'),
   'tools.saveFileAccessRule': invokeMethod('tools:save-file-access-rule'),
   'tools.removeFileAccessRule': invokeMethod('tools:remove-file-access-rule'),
+  'tools.saveFileAccessExclusion': invokeMethod('tools:save-file-access-exclusion'),
+  'tools.removeFileAccessExclusion': invokeMethod('tools:remove-file-access-exclusion'),
+  'tools.listProjectToolRules': invokeMethod('tools:list-project-tool-rules'),
+  'tools.previewProjectToolRule': invokeMethod('tools:preview-project-tool-rule'),
+  'tools.saveProjectToolRule': invokeMethod('tools:save-project-tool-rule'),
+  'tools.removeProjectToolRule': invokeMethod('tools:remove-project-tool-rule'),
+  'tools.restoreProjectToolRule': invokeMethod('tools:restore-project-tool-rule'),
   // Row 186: approval requests that wait for the owner. Answered by their own id, never through tools.approve.
   'tools.listParked': invokeMethod('tools:list-parked'),
   'tools.answerParked': invokeMethod('tools:answer-parked'),

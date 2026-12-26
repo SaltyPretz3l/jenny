@@ -7,8 +7,8 @@
 
 use std::cell::RefCell;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, AtomicU8, Ordering};
-use std::sync::{mpsc, Arc, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, Mutex, OnceLock, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
@@ -50,10 +50,44 @@ static RUNNING: AtomicBool = AtomicBool::new(false);
 static LATCHED: AtomicBool = AtomicBool::new(false);
 /// One plus the time of the last real input in ms since [`EPOCH`]; 0 when none since `watch.start`.
 static LAST_REAL: AtomicU64 = AtomicU64::new(0);
-static MOVE_PX: AtomicU32 = AtomicU32::new(18);
+static MOVE_PX: AtomicU32 = AtomicU32::new(48);
 static MOVE_MS: AtomicU32 = AtomicU32::new(200);
-/// The kind that set the latch, for the notifier; 0 when there is nothing to report.
-static PENDING: AtomicU8 = AtomicU8::new(0);
+/// Packed pending owner-input event (kind + optional screen point) in one atomic so the notifier
+/// never reads torn coordinates if `watch.resume` runs concurrently:
+/// bits 0..3 = kind (0 none, 1 key, 2 button, 3 move), bit 3 = has_pt,
+/// bits 4..34 = signed 30-bit x, bits 34..64 = signed 30-bit y.
+static PENDING: AtomicU64 = AtomicU64::new(0);
+const PENDING_HAS_PT_BIT: u64 = 1 << 3;
+const PENDING_COORD_MASK: u64 = 0x3fff_ffff;
+const PENDING_COORD_MIN: i32 = -(1 << 29);
+const PENDING_COORD_MAX: i32 = (1 << 29) - 1;
+
+fn pack_pending(kind: u8, pt: Option<(i32, i32)>) -> u64 {
+    let base = u64::from(kind & 0x7);
+    match pt {
+        Some((x, y))
+            if (PENDING_COORD_MIN..=PENDING_COORD_MAX).contains(&x)
+                && (PENDING_COORD_MIN..=PENDING_COORD_MAX).contains(&y) =>
+        {
+            base | PENDING_HAS_PT_BIT
+                | ((u64::from(x as u32) & PENDING_COORD_MASK) << 4)
+                | ((u64::from(y as u32) & PENDING_COORD_MASK) << 34)
+        }
+        _ => base,
+    }
+}
+
+fn unpack_pending(packed: u64) -> (u8, Option<(i32, i32)>) {
+    let kind = (packed & 0x7) as u8;
+    if kind == 0 || (packed & PENDING_HAS_PT_BIT) == 0 {
+        return (kind, None);
+    }
+    let raw_x = ((packed >> 4) & PENDING_COORD_MASK) as i32;
+    let raw_y = ((packed >> 34) & PENDING_COORD_MASK) as i32;
+    (kind, Some(((raw_x << 2) >> 2, (raw_y << 2) >> 2)))
+}
+/// Held while a report is taken and written, and by `resume`.
+static REPORTING: Mutex<()> = Mutex::new(());
 /// Stop chord presses the notifier has not reported yet.
 static CHORDS: AtomicU32 = AtomicU32::new(0);
 /// The notifier's wake-up event; null when no watch is running.
@@ -81,8 +115,14 @@ pub fn gate() -> Gate {
     }
 }
 
-/// `watch.resume`: input is allowed again.
+/// `watch.resume`: input is allowed again. A report not yet written is older than this resume and is
+/// dropped, so nothing from before it arrives after the reply (JB-489). A Stop chord is always reported.
 pub fn resume() {
+    let _reporting = REPORTING.lock().unwrap_or_else(PoisonError::into_inner);
+    // Dropped before the latch clears: a new latch after that stores its own report.
+    if PENDING.swap(0, Ordering::AcqRel) != 0 {
+        inject::release_all();
+    }
     LATCHED.store(false, Ordering::Release);
 }
 
@@ -102,12 +142,12 @@ fn wake() {
     }
 }
 
-fn latch(kind: u8) {
+fn latch_at(kind: u8, pt: Option<(i32, i32)>) {
     if LATCHED
         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
         .is_ok()
     {
-        PENDING.store(kind, Ordering::Release);
+        PENDING.store(pack_pending(kind, pt), Ordering::Release);
         wake();
     }
 }
@@ -125,7 +165,7 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
             stamp();
             let message = wparam as u32;
             if message == WM_KEYDOWN || message == WM_SYSKEYDOWN {
-                latch(KIND_KEY);
+                latch_at(KIND_KEY, None);
             }
         }
     }
@@ -150,7 +190,7 @@ unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) 
                 // A real wheel turn is the owner taking over too; it reports as a button.
                 WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN
                 | WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
-                    latch(KIND_BUTTON);
+                    latch_at(KIND_BUTTON, Some((info.pt.x, info.pt.y)));
                 }
                 WM_MOUSEMOVE => {
                     let px = MOVE_PX.load(Ordering::Relaxed);
@@ -164,7 +204,7 @@ unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) 
                         })
                         .unwrap_or(false);
                     if far {
-                        latch(KIND_MOVE);
+                        latch_at(KIND_MOVE, Some((info.pt.x, info.pt.y)));
                     }
                 }
                 _ => {}
@@ -238,12 +278,38 @@ fn hook_thread(ready: mpsc::Sender<Result<(u32, bool), ()>>, mods: u32, vk: u32)
     }
 }
 
-fn event(emitter: &Emitter, name: &str, kind: Option<&str>) {
+fn event(emitter: &Emitter, name: &str, kind: Option<&str>, pt: Option<(i32, i32)>) {
     let mut fields = Map::new();
     if let Some(kind) = kind {
         fields.insert("kind".to_owned(), Value::String(kind.to_owned()));
     }
+    if let Some((x, y)) = pt {
+        fields.insert("x".to_owned(), Value::from(x));
+        fields.insert("y".to_owned(), Value::from(y));
+    }
     let _ = emitter.event(name, fields);
+}
+
+/// Report what the hooks and the Stop chord latched since the last time.
+fn deliver(mut report: impl FnMut(&str, Option<&str>, Option<(i32, i32)>)) {
+    let _reporting = REPORTING.lock().unwrap_or_else(PoisonError::into_inner);
+    let (kind, pt) = unpack_pending(PENDING.swap(0, Ordering::AcqRel));
+    let chords = CHORDS.swap(0, Ordering::AcqRel);
+    if kind != 0 || chords != 0 {
+        inject::release_all();
+    }
+    let name = match kind {
+        KIND_KEY => Some("key"),
+        KIND_BUTTON => Some("button"),
+        KIND_MOVE => Some("move"),
+        _ => None,
+    };
+    if name.is_some() {
+        report("watch.owner_input", name, pt);
+    }
+    for _ in 0..chords {
+        report("watch.stop_chord", None, None);
+    }
 }
 
 /// The notifier: lets go of held input and reports, each time the hooks or the Stop chord signal.
@@ -251,23 +317,7 @@ fn notifier(wake_event: usize, stop: Arc<AtomicBool>, emitter: Emitter) {
     loop {
         // SAFETY: the event stays open until this thread has been joined.
         unsafe { WaitForSingleObject(wake_event as HANDLE, INFINITE) };
-        let kind = PENDING.swap(0, Ordering::AcqRel);
-        let chords = CHORDS.swap(0, Ordering::AcqRel);
-        if kind != 0 || chords != 0 {
-            inject::release_all();
-        }
-        let name = match kind {
-            KIND_KEY => Some("key"),
-            KIND_BUTTON => Some("button"),
-            KIND_MOVE => Some("move"),
-            _ => None,
-        };
-        if name.is_some() {
-            event(&emitter, "watch.owner_input", name);
-        }
-        for _ in 0..chords {
-            event(&emitter, "watch.stop_chord", None);
-        }
+        deliver(|name, kind, pt| event(&emitter, name, kind, pt));
         if stop.load(Ordering::Acquire) {
             break;
         }
@@ -385,5 +435,59 @@ impl Drop for Watch {
             unsafe { CloseHandle(self.wake_event as HANDLE) };
         }
         CLAIMED.store(false, Ordering::Release);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    static EMIT_PROBE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// JB-489: after `resume` answers, input from before it is never reported.
+    #[test]
+    fn resume_drops_the_report_that_was_not_sent_yet() {
+        let _one = EMIT_PROBE.lock();
+        latch_at(KIND_BUTTON, Some((1, 2)));
+        resume();
+        let mut seen = 0;
+        deliver(|_, _, _| seen += 1);
+        assert_eq!(seen, 0);
+        // The next input still latches and is reported.
+        latch_at(KIND_KEY, None);
+        deliver(|name, _, _| {
+            assert_eq!(name, "watch.owner_input");
+            seen += 1;
+        });
+        assert_eq!(seen, 1);
+        resume();
+    }
+
+    /// JB-489: `resume` cannot answer between the notifier taking a report and writing it.
+    #[test]
+    fn resume_waits_for_a_report_that_is_being_written() {
+        let _one = EMIT_PROBE.lock();
+        latch_at(KIND_KEY, None);
+        let mut held = false;
+        deliver(|_, _, _| held = REPORTING.try_lock().is_err());
+        assert!(held);
+        resume();
+    }
+
+    #[test]
+    fn pack_pending_roundtrips_positive_negative_and_missing_points() {
+        assert_eq!(unpack_pending(0), (0, None));
+        assert_eq!(
+            unpack_pending(pack_pending(KIND_KEY, None)),
+            (KIND_KEY, None)
+        );
+        assert_eq!(
+            unpack_pending(pack_pending(KIND_BUTTON, Some((-1920, -1080)))),
+            (KIND_BUTTON, Some((-1920, -1080)))
+        );
+        assert_eq!(
+            unpack_pending(pack_pending(KIND_MOVE, Some((7680, 4320)))),
+            (KIND_MOVE, Some((7680, 4320)))
+        );
     }
 }

@@ -5,7 +5,7 @@ const { JSDOM } = require('jsdom');
 const actionButton = require('../renderer/inventory/action-button');
 const segmentedControl = require('../renderer/inventory/segmented-control');
 const { createUsageController } = require('../renderer/shell/renderer-usage-controller');
-const { buildCsv } = require('../renderer/shell/renderer-usage-markup-utils');
+const { buildCsv, formatTimestamp } = require('../renderer/shell/renderer-usage-markup-utils');
 
 test('CSV export neutralizes formula-leading model and provider text before quoting', () => {
   const csv = buildCsv([{
@@ -527,6 +527,7 @@ test('By model gains an Est. spend column with a reason on each dash', async () 
   const cellOf = (model) => ctx.document.querySelector(`[data-usage-model="${model}"] .usage-col-spend`);
   assert.equal(cellOf(CLOUD_MODEL).textContent, '$4.17');
   assert.equal(cellOf(CLOUD_MODEL).title, '');
+  assert.equal(cellOf(CLOUD_MODEL).closest('tr').querySelector('th').textContent, 'claude-sonnet-5-5', 'the full id is in the title');
   assert.equal(cellOf('gemma').textContent, '—');
   assert.equal(cellOf('gemma').title, 'Runs on this PC');
   assert.equal(cellOf('gpt-5').textContent, '—');
@@ -565,11 +566,11 @@ test('footnotes say what the spend is, what it leaves out, and never a false zer
     return text;
   };
   const priced = await notes(spendSnapshot());
-  assert.ok(priced.includes('Spend is estimated from each model\u2019s list price, cache savings included. It is not your invoice.'));
-  assert.equal(priced.some((line) => /no list price/.test(line)), false, 'the second sentence needs unpriced cloud turns');
+  assert.ok(priced.includes('Spend is estimated from each model\u2019s list price, cache savings included. It is not your invoice. Helper calls and chat summaries are not counted yet.'));
+  assert.equal(priced.some((line) => /no list price/.test(line)), false, 'only unpriced cloud turns are named as such');
 
   const unpriced = await notes(spendSnapshot({ unpriced: 3 }));
-  assert.ok(unpriced.includes('3 cloud turns have no list price, so they are not in the estimate. Helper calls are not counted yet.'));
+  assert.ok(unpriced.includes('3 cloud turns have no list price, so they are not in the estimate.'));
   for (const line of [...priced, ...unpriced]) assert.doesNotMatch(line, /\$0\.00 across|not reported/);
 
   const local = await notes(makeSnapshot(makeRows(31)));
@@ -588,4 +589,12 @@ test('footnotes say what the spend is, what it leaves out, and never a false zer
   limited.dom.usageScope.dispatchEvent(new limited.jsdom.window.CustomEvent('inv-segmented-change', { detail: { id: 'usage-scope', value: 'session' } }));
   assert.ok(lines().includes('Older turns of this chat are no longer kept, so this total may be low.'));
   limited.controller.dispose();
+});
+
+test('row 261: with the 24-hour setting off the request time follows the system format', (t) => {
+  const previous = globalThis.jennyI18n;
+  t.after(() => { globalThis.jennyI18n = previous; });
+  globalThis.jennyI18n = { timeOptions: () => ({}) };
+  const format = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  assert.equal(formatTimestamp('2026-01-05T13:05:00.000Z'), format.format(new Date('2026-01-05T13:05:00.000Z')));
 });

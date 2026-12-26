@@ -256,6 +256,35 @@ test('wide-036: unobservable PTY wiring failure is bounded and retains ownership
   assert.equal(service.hasSession(), true, 'the service retains an unconfirmed native handle');
 });
 
+test('JB-371: a shell that Windows never creates frees its terminal instead of waiting for ever', async () => {
+  const deadlines = [];
+  const pty = createFakePty();
+  let closed = 0;
+  pty.kill = () => { throw new Error('node-pty queues this until a first output'); };
+  pty._agent = { _pendingPtyInfo: {}, _completePtyConnection() {}, kill() { closed += 1; } };
+  const { service } = createFixture({
+    ptyModuleLoader: () => ({ spawn: () => pty }),
+    setTimeoutImpl: (callback, ms) => { deadlines.push({ callback, ms }); return deadlines.length; },
+    clearTimeoutImpl: () => {},
+  });
+  const pending = service.spawn({ cols: 80, rows: 24 });
+  await new Promise(setImmediate);
+  const start = deadlines.find(({ ms }) => ms === 20_000);
+  assert.ok(start, 'the start has a deadline');
+  start.callback();
+  const result = await pending;
+  assert.deepEqual([result.ok, result.code, closed, service.hasSession()], [false, TERMINAL_ERROR_CODES.SPAWN_FAILED, 1, false]);
+});
+
+test('JB-371: node-pty still has the two private names that tell a late start', {
+  skip: process.platform === 'win32' ? false : 'Windows only: the ConPTY agent',
+}, () => {
+  // Without them watchLateStart answers null: a folder Windows refuses would end the app again.
+  const { WindowsPtyAgent } = require(path.join(path.dirname(require.resolve('@lydell/node-pty-win32-x64')), 'windowsPtyAgent.js'));
+  assert.equal(typeof WindowsPtyAgent.prototype._completePtyConnection, 'function');
+  assert.match(String(WindowsPtyAgent), /this\._pendingPtyInfo = \{/);
+});
+
 test('wide-036: dispose latches shutdown and refuses a later PTY spawn', async () => {
   const { service, spawns } = createFixture();
   assert.deepEqual(await service.dispose(), { disposed: true, terminationConfirmed: true });
@@ -495,4 +524,24 @@ test('exec context: in a dev container the CLI starts in the project and the she
   assert.equal(spawns[0].shell, 'node.exe');
   assert.equal(spawns[0].opts.cwd, 'C:/project');
   assert.equal(result.shell, 'sh');
+});
+
+// A shell that cannot start says why in plain words: the tab prints this line.
+const failingLoader = (message) => () => ({ spawn: () => { throw new Error(message); } });
+
+test('spawn failure names a missing start folder instead of the system error code', async () => {
+  const root = path.join(os.tmpdir(), 'jenny-pty-no-such-folder-7f3a');
+  const { service } = createFixture({ root, ptyModuleLoader: failingLoader('Cannot create process, error code: 267') });
+  const result = await service.spawn({ cols: 80, rows: 24 });
+  assert.equal(result.code, TERMINAL_ERROR_CODES.SPAWN_FAILED);
+  assert.equal(result.message, `The start folder is missing: ${root}`);
+});
+
+test('spawn failure in a folder that exists: error 267 names the folder, another cause keeps its reason', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-pty-267-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const refused = createFixture({ root, ptyModuleLoader: failingLoader('Cannot create process, error code: 267') });
+  assert.equal((await refused.service.spawn({ cols: 80, rows: 24 })).message, `The shell cannot start in this folder: ${root}`);
+  const other = createFixture({ root, ptyModuleLoader: failingLoader('no shell') });
+  assert.equal((await other.service.spawn({ cols: 80, rows: 24 })).message, 'Could not start the terminal shell: no shell');
 });

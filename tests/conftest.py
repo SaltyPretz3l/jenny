@@ -48,6 +48,10 @@ def _fresh_pdf_page_cache() -> None:
     rapid = sys.modules.get("sidecar.ai.tools.builtins.pdf_ocr_rapid")
     if rapid is not None:
         rapid.reset_shared_engine()
+    # And the rows kept from a chat's last turn: tests reuse session ids.
+    retained = sys.modules.get("sidecar.ai.context.retained_rows")
+    if retained is not None:
+        retained.forget_added_rows()
 
 
 @pytest.fixture

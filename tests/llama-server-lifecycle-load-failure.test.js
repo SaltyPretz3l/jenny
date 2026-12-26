@@ -37,6 +37,7 @@ async function launch({
   runtimeSource = 'bundled',
   runtimeLabel = 'bundled',
   binaryPath: binaryPathOverride = '',
+  projectorPath: projectorName = '',
 } = {}) {
   const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-llama-load-failure-'));
   trackDirectory(userDataPath);
@@ -53,7 +54,7 @@ async function launch({
     runtimeLabel,
     runtimeSource,
     modelPath: path.join(userDataPath, 'Ternary-Bonsai-2-27B-PQ2_0.gguf'),
-    projectorPath: '',
+    projectorPath: projectorName ? path.join(userDataPath, projectorName) : '',
     userDataPath,
     port: await getClosedPort(),
     readinessTimeoutMs: 5000,
@@ -94,6 +95,13 @@ test('the bundled build failing on a quant type it lacks is named as the bundled
   assert.equal(JSON.stringify(unsupportedLogs(logs)).includes(path.basename(path.dirname(binaryPath))), false);
 });
 
+test('an argument the build does not know is named, and is not a temporary failure', async () => {
+  const { error } = await launch({ stderr: ['error: invalid argument: --jenny-no-such-flag'] });
+  assert.equal(error.message, 'llama_server_bad_argument:--jenny-no-such-flag');
+  const { llamaServerFailureText } = require('../renderer/shell/renderer-model-library-format-utils');
+  assert.match(llamaServerFailureText(error.message, 'm'), /does not know --jenny-no-such-flag\. Change Extra arguments in Tune\.$/);
+});
+
 test('a saved or env build failing the same way is named as a custom build', async () => {
   const saved = await launch({ stderr: [TYPE_142], runtimeSource: 'saved', runtimeLabel: 'build 10683' });
   assert.equal(saved.error?.message, 'llama_server_model_unsupported:custom');
@@ -111,6 +119,24 @@ test('a tokenizer the build predates is the same failure', async () => {
   // The phrase inside a metadata value is not the loader's error.
   const quoted = await launch({ stderr: ["I llama_model_loader: - kv 2: general.name str = unknown pre-tokenizer type: 'x'"] });
   assert.notEqual(quoted.error?.message, 'llama_server_model_unsupported:bundled');
+});
+
+// Muse Glimmer 1.5 Uncensored on b10749 (2026-12-20): the weights loaded, then the build's Jinja parser
+// refused the file's chat template (`is not sameas false`). A newer build reads it.
+test('a chat template the build cannot parse is the same failure, with a chat_template tail', async () => {
+  for (const line of [
+    '0.21.105.220 E common_chat_templates_init: failed to initialize chat template',
+    '0.21.106.144 E srv          init: init: chat template parsing error: parser: Parser Error: Expected %} (Got false)',
+  ]) {
+    const { error, logs } = await launch({ stderr: [line, LOAD_EXIT] });
+    assert.equal(error?.message, 'llama_server_model_unsupported:bundled:chat_template', line);
+    assert.deepEqual(unsupportedLogs(logs)[0].details, { runtime: 'bundled', part: 'chat_template' });
+  }
+  const saved = await launch({ stderr: ['E common_chat_templates_init: failed to initialize chat template'], runtimeSource: 'saved', runtimeLabel: 'build 10683' });
+  assert.equal(saved.error?.message, 'llama_server_model_unsupported:custom:chat_template');
+  // The hint lines alone are not the failure.
+  const hint = await launch({ stderr: ['E srv init: init: please consider disabling jinja via --no-jinja', LOAD_EXIT] });
+  assert.equal(hint.error?.message, 'child_exited_before_ready');
 });
 
 test('an unknown architecture is the same failure, with or without an upstream wrapper', async () => {
@@ -176,6 +202,69 @@ test('an out-of-memory exit is flagged and keeps child_exited_before_ready', asy
   assert.equal(other.error?.loadFailure, undefined, 'an unsupported model is not an out-of-memory exit');
   const plain = await launch({ stderr: [LOAD_EXIT] });
   assert.equal(plain.error?.loadFailure, undefined);
+});
+
+// Row 262: Muse Glimmer 1.5 Uncensored Q5_K_M with its BF16 projector on bundled b10749 (2026-12-21,
+// isolated Desktop profile). The memory estimate fails first and names no cause; the weights load; then
+// clip_init names the projector type the build cannot read. Paths are the profile log's redaction.
+const PROJECTOR = 'mmproj-Muse-Glimmer-1.5-30B-BF16.gguf';
+const GLIMMER_STDERR = [
+  '0.00.108.140 E mtmd_get_memory_usage: error: Failed to load CLIP model from [redacted:path]',
+  '0.00.108.145 E srv    load_model: [mtmd] failed to get memory usage of mmproj',
+  "0.01.203.219 W load: setting token '<|message|>' (200023) attribute to USER_DEFINED (16), old attributes: 8",
+  '0.10.369.591 I cmn          init: llama threadpool init, n_threads = 24',
+  "0.10.166.972 E clip_init: failed to load model '[redacted:path]': load_hparams: unknown projector type: muse-glimmer-1.5",
+  '0.10.167.043 E mtmd_init_from_file: error: Failed to load CLIP model from [redacted:path]',
+  "0.10.167.046 E srv    load_model: failed to load multimodal model, '[redacted:path]'",
+  '0.10.167.050 I srv    operator(): operator(): cleaning up before exit...',
+  '0.10.168.325 E srv  llama_server: exiting due to model loading error',
+];
+
+test('a projector type the build cannot read is its own unsupported-model failure', async () => {
+  const { error, logs, binaryPath } = await launch({ stderr: GLIMMER_STDERR, projectorPath: PROJECTOR });
+  assert.equal(error?.message, 'llama_server_model_unsupported:bundled:projector');
+  assert.equal(error?.projectorType, 'muse-glimmer-1.5');
+  assert.equal(error?.cleanupUnconfirmed, undefined);
+  assert.equal(error?.loadFailure, undefined);
+  assert.deepEqual(unsupportedLogs(logs).map((entry) => [entry.level, entry.details]),
+    [['WARN', { runtime: 'bundled', part: 'projector', projectorType: 'muse-glimmer-1.5' }]]);
+  assert.equal(JSON.stringify(unsupportedLogs(logs)).includes(path.basename(path.dirname(binaryPath))), false);
+  const saved = await launch({ stderr: GLIMMER_STDERR, projectorPath: PROJECTOR, runtimeSource: 'saved', runtimeLabel: 'build 10683' });
+  assert.equal(saved.error?.message, 'llama_server_model_unsupported:custom:projector');
+  assert.deepEqual(unsupportedLogs(saved.logs)[0].details, { runtime: 'build 10683', part: 'projector', projectorType: 'muse-glimmer-1.5' });
+  // A real path in the quoted file name, even one holding a quote, and colour codes still classify.
+  const real = "\u001b[31m0.10.166.972 E clip_init: failed to load model 'G:\\models\\it's here\\mmproj.gguf': load_hparams: unknown projector type: muse-glimmer-1.5\u001b[0m";
+  assert.equal((await launch({ stderr: [real], projectorPath: PROJECTOR })).error?.message, 'llama_server_model_unsupported:bundled:projector');
+});
+
+test('the projector line still counts when it arrives after the exit', async () => {
+  const { error } = await launch({ stderr: GLIMMER_STDERR.slice(0, 4), late: GLIMMER_STDERR.slice(4), projectorPath: PROJECTOR });
+  assert.equal(error?.message, 'llama_server_model_unsupported:bundled:projector');
+});
+
+test('without a projector, a generic CLIP failure, or a type it cannot bound, the projector cause is not claimed', async () => {
+  const noProjector = await launch({ stderr: GLIMMER_STDERR });
+  assert.equal(noProjector.error?.message, 'child_exited_before_ready');
+  assert.equal(unsupportedLogs(noProjector.logs).length, 0);
+  const generic = await launch({ stderr: [...GLIMMER_STDERR.slice(0, 4), ...GLIMMER_STDERR.slice(5)], projectorPath: PROJECTOR });
+  assert.equal(generic.error?.message, 'child_exited_before_ready');
+  // The phrase inside a metadata value is not the loader's error.
+  const quoted = await launch({ stderr: ["I clip_model_loader: - kv 3: general.name str = clip_init: failed to load model 'x': load_hparams: unknown projector type: y", LOAD_EXIT], projectorPath: PROJECTOR });
+  assert.equal(quoted.error?.message, 'child_exited_before_ready');
+  // The cause stands; a type too long or oddly shaped never reaches the log or the error.
+  const odd = await launch({ stderr: [`E clip_init: failed to load model 'x': load_hparams: unknown projector type: ${'q'.repeat(60)}`], projectorPath: PROJECTOR });
+  assert.equal(odd.error?.message, 'llama_server_model_unsupported:bundled:projector');
+  assert.equal(odd.error?.projectorType, undefined);
+  assert.deepEqual(unsupportedLogs(odd.logs)[0].details, { runtime: 'bundled', part: 'projector' });
+});
+
+test('a first out-of-memory or architecture cause is kept over a later projector line', async () => {
+  const projectorLine = GLIMMER_STDERR[4];
+  const oom = await launch({ stderr: ['E graph_reserve: failed to allocate compute buffers', projectorLine], projectorPath: PROJECTOR });
+  assert.equal(oom.error?.message, 'child_exited_before_ready');
+  assert.equal(oom.error?.loadFailure, 'out_of_memory');
+  const arch = await launch({ stderr: [ARCH, projectorLine], projectorPath: PROJECTOR });
+  assert.equal(arch.error?.message, 'llama_server_model_unsupported:bundled');
 });
 
 test('stdout is not inspected', async () => {

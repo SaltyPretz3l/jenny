@@ -31,6 +31,7 @@ const { formatDateKey } = require('../personality-workspace-service');
 const { SchedulerService } = require('../scheduler-service');
 const { isTurnSettledEvent } = require('../chat-messaging-wake');
 const { attachBackendDiagnosticLogging } = require('../host/host-composition-utils');
+const { localOnlyReader } = require('../ollama-local-only-gate');
 
 function createBackendServiceWithDeps({
   app,
@@ -120,6 +121,7 @@ function createBackendServiceWithDeps({
       platform: chromiumSandbox.platform,
     });
   }
+  const isLocalOnly = localOnlyReader(() => shellConfigService); // every downloader
   // The optional PDF reading add-on (PyMuPDF, AGPL-3.0; never bundled). Built
   // before the backend so the first sidecar spawn already carries its directory.
   const { PdfAddonService } = require('../pdf-addon-service');
@@ -132,10 +134,10 @@ function createBackendServiceWithDeps({
       const owner = getMainWindow();
       return owner ? dialog.showOpenDialog(owner, options) : dialog.showOpenDialog(options);
     },
-    logger: log,
+    logger: log, isLocalOnly,
   });
   const { ImageEngineService } = require('../image-engine-service');
-  const imageEngine = new ImageEngineService({ userDataPath: getStorageRoot(app), platform: processRef.platform, logger: log });
+  const imageEngine = new ImageEngineService({ userDataPath: getStorageRoot(app), platform: processRef.platform, logger: log, isLocalOnly });
   const backendService = new BackendService({
     appVersion: app.getVersion(),
     // Source setup forwards this process-only choice through start.js.
@@ -204,7 +206,7 @@ function createBackendServiceWithDeps({
     backendService._appendLateEventAudit(sessionId, callId, lateEvent);
   });
   pdfAddon.on('changed', (state) => sendBridgeEvent('pdfAddon.onChanged', state));
-  require('../dictation-model-service').wireDictation({ backendService, userDataPath: getStorageRoot(app), sendBridgeEvent, log }); // row 84
+  require('../dictation-model-service').wireDictation({ backendService, userDataPath: getStorageRoot(app), sendBridgeEvent, log, isLocalOnly }); // row 84
   const { ExclusiveGpuCoordinator } = require('../backend/exclusive-gpu-coordinator');
   const { createChatGpuHandoff } = require('../backend/chat-gpu-handoff');
   const { reconcileRenderRecord, killRenderRecordSync, clearRenderRecordUnproven,
@@ -230,10 +232,10 @@ function createBackendServiceWithDeps({
   // Managed NInfer runtime (row 54): eligibility, installer, artifact downloader; runtime-shutdown.js reads them.
   const { createNinferRuntime } = require('./ninfer-runtime-wiring');
   backendService.ninferRuntime = createNinferRuntime({
-    userDataPath: getStorageRoot(app), flags: initialFeatureFlags, platform: processRef.platform, log,
+    userDataPath: getStorageRoot(app), flags: initialFeatureFlags, platform: processRef.platform, log, isLocalOnly,
   });
   // Renderers refetch ninfer.getState() on any change (it also changes the composer's model list).
-  backendService.ninferRuntime.on('changed', (state) => { require('../backend/backend-model-list').clearModelListCaches(backendService); sendBridgeEvent('ninfer.onChanged', { source: 'runtime', ...state }); });
+  backendService.ninferRuntime.on('changed', (state) => { require('../backend/backend-model-list').clearModelListCaches(backendService); require('../backend/local-subagent-engine').repaintHelperModels(backendService); sendBridgeEvent('ninfer.onChanged', { source: 'runtime', ...state }); });
   // Managed Strata runtime (row 200): install discovery, pack check, engine config.
   require('./strata-runtime-wiring').attachStrataRuntime(backendService, { userDataPath: () => app.getPath('userData'), flags: initialFeatureFlags, platform: processRef.platform, getShellConfigService: () => shellConfigService, log, sendBridgeEvent });
   const { DesktopSandboxService } = require('../execution/desktop-sandbox-service');
@@ -261,7 +263,7 @@ function createBackendServiceWithDeps({
   const modelCatalogService = new ModelCatalogService({
     cachePath: path.join(app.getPath('userData'), 'model-recommendation-catalog.json'),
     remoteUrl: String(processRef.env.JENNY_MODEL_CATALOG_URL || '').trim() || undefined,
-    logger: log,
+    logger: log, isLocalOnly,
   });
   // Wave 4 "record on first load, then self-catalog": the store persists
   // measured Ollama footprints across restarts; the observer watches
@@ -422,7 +424,9 @@ function createBackendServiceWithDeps({
   // call). Poll timer is unref'd — no shutdown threading needed.
   // Each job carries its turn's execution root from registration; there is
   // no global-root fallback (a project-bound job would be polled elsewhere).
-  const backgroundJobTracker = createBackgroundJobTracker({ sendBridgeEvent, log });
+  const backgroundJobTracker = createBackgroundJobTracker({
+    sendBridgeEvent, log, record: require('./background-job-record').createBackgroundJobRecord({ userDataPath: app.getPath('userData'), log }),
+  });
   require('./foreground-command-tracker').wireForegroundCommandTracker(backendService, backgroundJobTracker, { log });
   backendService.backgroundJobTracker = backgroundJobTracker;
   backendService.on('background-job-started', (info) => backgroundJobTracker.registerJob(info || {}));
@@ -454,8 +458,10 @@ function createBackendServiceWithDeps({
     backendService, emit: (event) => sendBridgeEvent('chatMessages.onChanged', event), log,
   });
   backendService.emitSessionsChanged = (event) => { try { const payload = require('../primary-chat-contract').sessionsChangedPayload(event); if (payload) sendBridgeEvent('sessions.onChanged', payload); } catch (_error) { /* row 94: best-effort invalidation */ } };
+  // Jenny's own data and install folders, which neither the Jenny chat nor a phone may give a project.
+  backendService.protectedFolderPaths = () => [app.getPath('userData'), ...(hasSeparateStorageRoot() ? [getStorageRoot(app)] : []), ...(app.isPackaged ? [processRef.resourcesPath, path.dirname(app.getPath('exe'))] : [])];
   // Row 76: the primary chat's controls (pause, launch permissions, history) and its activity log.
-  require('./primary-chat-wiring').attachPrimaryChat(backendService, { configService: () => shellConfigService, emit: (event) => sendBridgeEvent('primaryChat.onChanged', event), sendBridgeEvent, log, getMainWindow, getDownloadsDir: () => app.getPath('downloads'), protectedPaths: () => [app.getPath('userData'), ...(hasSeparateStorageRoot() ? [getStorageRoot(app)] : []), ...(app.isPackaged ? [processRef.resourcesPath, path.dirname(app.getPath('exe'))] : [])] });
+  require('./primary-chat-wiring').attachPrimaryChat(backendService, { configService: () => shellConfigService, emit: (event) => sendBridgeEvent('primaryChat.onChanged', event), sendBridgeEvent, log, getMainWindow, getDownloadsDir: () => app.getPath('downloads'), protectedPaths: () => backendService.protectedFolderPaths() });
   require('./settings-change-broadcast').createSettingsChangeBroadcast({ shellConfigService, sendBridgeEvent, getWindow: getMainWindow, log }); // row 88 D6: repaint on any chatUi / windowUi / IDE-preferences commit
   // Live inference metrics and GPU-pressure warnings (row 59 checkpoint 6): the intake the
   // notification router feeds, the shared GPU sampler and the bridge service. Desktop only.

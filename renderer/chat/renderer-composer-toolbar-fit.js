@@ -32,6 +32,8 @@
   'use strict';
 
   var TOLERANCE_PX = 1;
+  // The sprite gutter compact mode gives back is under 130px; a wider gain in that one frame is the window being resized.
+  var MAX_RECLAIMED_PX = 160;
 
   function createToolbarFit(options) {
     var opts = options || {};
@@ -87,9 +89,12 @@
       if (expandedAvailable !== null) {
         // Compact mode may reclaim the sprite gutter and widen this toolbar.
         // That gained space disappears on expansion, so it cannot prove a fit.
-        remembered += Math.max(0, available - expandedAvailable);
+        var gained = Math.max(0, available - expandedAvailable);
         expandedAvailable = null;
-        return;
+        if (gained <= MAX_RECLAIMED_PX) {
+          remembered += gained;
+          return;
+        }
       }
       if (available + TOLERANCE_PX >= remembered) {
         setCompact(false);

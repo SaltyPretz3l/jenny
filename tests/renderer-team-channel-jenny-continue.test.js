@@ -59,11 +59,22 @@ test('when the list already holds the new Project Chat it opens the same way', a
   assert.equal(notifyOf().shownFrame().channelId, 'conv:' + NEW_SESSION);
 });
 
-test('a toast or link for a chat the list does not hold still says it is no longer here (only Continue opens a chat ahead of the list)', async (t) => {
+test('a toast or link for a chat the list does not hold still says it is no longer here (only Continue and a new branch open a chat ahead of the list)', async (t) => {
   await openContinue(t);
   notifyOf().request({ kind: 'conversation', teamId: OTHER, sessionId: NEW_SESSION });
   await flush();
   assert.notEqual(notifyOf().shownFrame().channelId, 'conv:' + NEW_SESSION);
+});
+
+test('a branch just made opens although the list does not hold it yet; one of an unknown project still says it is gone', async (t) => {
+  await openContinue(t);
+  const branch = (projectId) => notifyOf().request({ kind: 'conversation', teamId: OTHER, sessionId: NEW_SESSION, projectId, fresh: true });
+  branch('project_nowhere');
+  await flush();
+  assert.notEqual(notifyOf().shownFrame().channelId, 'conv:' + NEW_SESSION);
+  branch(P1);
+  await flush();
+  assert.equal(notifyOf().shownFrame().channelId, 'conv:' + NEW_SESSION);
 });
 
 test('Continue in Project Chat modal closes when the thread is disposed or role drops to reader', async (t) => {

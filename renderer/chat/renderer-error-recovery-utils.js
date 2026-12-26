@@ -129,6 +129,14 @@
     user_explicit: true,
   };
 
+  /* A Stop the user asked for draws no card: the reply's "Stopped" footer says it. */
+  function isUserStop(message) {
+    var m = message && typeof message === 'object' ? message : {};
+    var recoveryClass = normalizeToken(m.recoveryClass || m.recovery_class);
+    return USER_STOP_SUBCODES[normalizeToken(m.terminalSubcode || m.terminal_subcode)] === true
+      && (!recoveryClass || recoveryClass === 'cancelled');
+  }
+
   /**
    * Resolve the card severity for a message-shaped error.
    * 'calm' covers user-initiated terminations (cancelled / denied /
@@ -154,7 +162,7 @@
     var recoveryClass = normalizeToken(m.recoveryClass || m.recovery_class);
     if (recoveryClass === 'cancelled' || recoveryClass === 'denied'
       || recoveryClass === 'run_mode_changed' || recoveryClass === 'input_changed' || recoveryClass === 'approval_preempted'
-      || recoveryClass === 'app_restart' || recoveryClass === 'app_restart_rerun'
+      || recoveryClass === 'approval_expired' || recoveryClass === 'app_restart' || recoveryClass === 'app_restart_rerun'
       || CALM_RUNTIME_WAIT_CLASSES[recoveryClass] === true) return 'calm';
     var status = normalizeToken(m.terminalStatus || m.terminal_status || m.status);
     if (status === 'cancelled' || status === 'aborted' || status === 'denied') return 'calm';
@@ -208,7 +216,7 @@
     runtime: 'loop',
     run_mode_changed: 'loop',
     input_changed: 'loop',
-    approval_preempted: 'loop',
+    approval_preempted: 'loop', approval_expired: 'loop',
     /* Runtime waits derive their buttons from the loop taxonomy, matching the
      * classId renderer-runtime-refusals.js reports for the same reasons. */
     session_busy: 'loop',
@@ -505,24 +513,13 @@
       message = LOCKDOWN_REFUSAL_MESSAGE;
     }
     if (errorClass === 'credit_balance_low') message = CREDIT_LOW_MESSAGE;
-    var serverHint = normalizeActionText(o.recoveryHint) || normalizeActionText(o.recovery_hint);
+    var refusal = (globalThis.rendererModelLibraryFormatUtils || require('../shell/renderer-model-library-format-utils')).badArgumentSentence(message), serverHint = refusal || normalizeActionText(o.recoveryHint) || normalizeActionText(o.recovery_hint);
     var hint = severity === 'calm'
       ? serverHint
       : (serverHint || getRecoveryHint(errorClass, decisionMessage));
-    /* A user Stop is one turn-level note. The backend title, transport
-     * message ("Stream cancelled.") and hint all restate it, so they collapse
-     * to one localized title that reads the same live (no recovery fields
-     * yet) and after the persisted row replaces the live bubble. The code
-     * stays on the head chip and data-error-code. */
-    if (severity === 'calm' && !isLockdownRefusal
-      && USER_STOP_SUBCODES[terminalSubcode] === true
-      && (!backendRecoveryClass || backendRecoveryClass === 'cancelled')) {
-      title = jt('chat.terminalState.cancelledAriaLabel', 'Turn cancelled');
-      message = '';
-      hint = '';
-    }
-    /* The changed stop's message is the sidecar's reason token; the title and hint say it in words. */
-    if (backendRecoveryClass === 'input_changed' || backendRecoveryClass === 'approval_preempted') message = '';
+    if (severity === 'calm' && !isLockdownRefusal && isUserStop(o)) return '';
+    /* These stops' message is the sidecar's reason token or raw status; the title and hint say it in words. */
+    if (['input_changed', 'approval_preempted', 'approval_expired'].includes(backendRecoveryClass) || (serverHint && /\bllama_server_bad_argument:/.test(message))) message = ''; // the hint says it plainly
     var nextActionLabel = normalizeActionText(o.nextActionLabel) || normalizeActionText(o.next_action_label);
     var nextAction = normalizeActionText(o.nextAction) || normalizeActionText(o.next_action);
     /* Retryability follows the SAME source as errorClass: a backend-classified
@@ -779,7 +776,9 @@
         + '</details>';
     }
 
-    var showMessage = message && message.toLowerCase() !== title.toLowerCase();
+    /* A calm card's own sentence says why; an engine line that ends in a reason word ("...: run_mode_changed") adds nothing. */
+    var showMessage = message && message.toLowerCase() !== title.toLowerCase()
+      && !(severity === 'calm' && hint && /: [a-z]+(_[a-z]+)+$/.test(message));
     /* Persisted scrollback entry, not a live toast: render as a static
      * labelled region so screen readers don't re-announce the card on
      * every timeline re-render. Fresh-error announcement is the toast
@@ -886,6 +885,7 @@
     classifyError: classifyError,
     isRetryable: isRetryable,
     resolveErrorSeverity: resolveErrorSeverity,
+    isUserStop: isUserStop,
     renderErrorRecovery: renderErrorRecovery,
     renderTimelineErrorCard: renderTimelineErrorCard,
     renderEnhancedFailureNotice: renderEnhancedFailureNotice,

@@ -76,6 +76,36 @@ test('manual compaction uses fresh captured inference authority and persists whi
   assert.equal(setup.lanes.snapshot().active_leases, 0);
 });
 
+test('row 212: a cloud chat is compacted by its own model, beside the loaded local one', async () => {
+  const setup = fixture();
+  const { service, session, client } = setup;
+  Object.assign(service, { currentEngineType: 'ollama', currentModel: 'local-a', featureFlags: { two_model_streaming: true },
+    options: { userDataPath: require('node:os').tmpdir() },
+    _resolveModel: async () => assert.fail('the loaded model was switched'),
+    chatgptAuthService: { hasCredential: () => true, getCredentialEpoch: () => 1, getAccessToken: async () => 't', getCachedAccessToken: () => 't' } });
+  Object.assign(session, { preferred_model: 'gpt-5.6' });
+  service.sidecarManager.process = client.process;
+  let loads = 0;
+  Object.assign(client, { connected: true, modelsUnload: async () => ({}),
+    initializeSecondStack: async ({ config }) => { loads += 1; return { active_engine: config.engine_type, active_model: config.model }; } });
+  assert.equal((await setup.compact()).snapshot_persisted, true);
+  const { params } = setup.calls[0];
+  assert.deepEqual([loads, params.stack_slot, params.inference_context.engine_type], [1, 'second', 'chatgpt']);
+  assert.equal(service.currentModel, 'local-a');
+  const token = beginRuntimeInferenceInitialization(client); // the local model reloads: this request is not on it
+  assert.equal((await setup.compact()).snapshot_persisted, true);
+  completeRuntimeInferenceInitialization(client, token, { runtime_inference_admission_version: 1 });
+  const request = client.request;
+  client.request = async () => { throw Object.assign(new Error('empty'), { rpc: { data: { reason: 'stack_slot_not_ready' } } }); };
+  assert.notEqual((await setup.compact()).snapshot_persisted, true);
+  client.request = request;
+  assert.equal((await setup.compact()).snapshot_persisted, true, 'the emptied stack is loaded again on the next try');
+  assert.deepEqual([loads, setup.calls.length], [2, 3]);
+  service.activeStreams.set('other', { stackSlot: 'second', turnView: { currentModel: 'gpt-other' } });
+  assert.equal((await setup.compact()).reason, 'session_busy', 'another cloud model is answering there');
+  assert.equal(setup.calls.length, 3);
+});
+
 test('root changes and recreated sessions refuse the returned compaction snapshot', async () => {
   for (const change of ['root', 'session']) {
     const setup = fixture();

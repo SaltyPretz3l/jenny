@@ -66,13 +66,14 @@
     }
   }
 
-  /** The app's own question (D5 A). `ask` is { kind, fileName } from the exact fields. */
+  /** The app's own question (D5 A). `ask` is { kind, fileName } from the exact fields; kind `schedule` is a scheduled-check card. */
   function approvalTitle(ask, displayToolName) {
     const kind = ask && ask.kind;
     const file = ask && ask.fileName;
     if (kind === 'command') return jt('approval.title.command', 'Run this command?');
     if (kind === 'edit') return file ? jt('approval.title.edit', 'Edit {file}?', { file }) : jt('approval.title.editUnnamed', 'Edit this file?');
     if (kind === 'write') return file ? jt('approval.title.write', 'Write {file}?', { file }) : jt('approval.title.writeUnnamed', 'Write this file?');
+    if (kind === 'schedule') return jt('approval.title.schedule', 'Change scheduled checks?');
     return jt('approval.title.tool', 'Allow {tool}?', { tool: displayToolName });
   }
 

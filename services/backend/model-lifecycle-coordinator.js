@@ -19,6 +19,7 @@
 
 const { AI_ERROR_CODES, SIDECAR_ERROR_CODES } = require('./error-codes');
 const { t } = require('../i18n-main');
+const { countPrimaryStreams } = require('./turn-stack-slot');
 
 function createSupersededError(label) {
   return Object.assign(new Error(`${label || 'The model change'} was replaced by a newer request.`), {
@@ -39,8 +40,8 @@ function createBusyError(message, extra = {}) {
 }
 
 function activeStreamCount(service) {
-  const streams = service?.activeStreams;
-  return streams && typeof streams.size === 'number' ? streams.size : 0;
+  // A reply on the second stack (a cloud model, row 212) uses no engine this could take away.
+  return countPrimaryStreams(service?.activeStreams);
 }
 
 // Throws the refusal for an unload or a direct engine action; returns nothing.
@@ -71,6 +72,7 @@ function createModelLifecycleCoordinator({ service } = {}) {
   let intent = 0; // bumped by every request that states what the user wants now
   let closed = false;
   let pending = 0; // requests queued or running
+  let asked = 0; // bumped by every request, a load still being checked included
 
   function log(level, event, details) {
     try {
@@ -85,6 +87,7 @@ function createModelLifecycleCoordinator({ service } = {}) {
     if (closed) return Promise.reject(createSupersededError(label));
     if (preempts) {
       intent += 1;
+      asked += 1;
       if (active && active.preemptible && !active.controller.signal.aborted) {
         log('INFO', 'backend.model_transition_superseded', { superseded: active.kind, by: kind });
         active.controller.abort(createSupersededError(active.label));
@@ -120,10 +123,12 @@ function createModelLifecycleCoordinator({ service } = {}) {
 
   // loadModel. `admit` runs synchronously before anything is disturbed and
   // throws the load's own refusal (active stream, GPU lease, missing key).
+  // `check` (async) finds what `admit` cannot without a read, such as a missing build: with another load in
+  // flight it runs first, so a model that cannot start leaves that load running.
   // `auto` is the boot's default-model load: it never replaces what the user asked for (it
   // is dropped when a request is queued or running, or arrived since `intentToken` was
   // read), and any explicit request replaces it.
-  function loadModel({ key = '', label = 'The model load', admit = null, auto = false, intentToken } = {}, task) {
+  function loadModel({ key = '', label = 'The model load', admit = null, check = null, auto = false, intentToken } = {}, task) {
     if (auto && (pending > 0 || (intentToken !== undefined && intentToken !== intent))) {
       return Promise.reject(createSupersededError(label));
     }
@@ -132,7 +137,14 @@ function createModelLifecycleCoordinator({ service } = {}) {
     if (key && active && active.kind === 'load' && active.key === key && !active.controller.signal.aborted) {
       return active.promise;
     }
-    return enqueue({ kind: 'load', key, label, preempts: !auto, preemptible: true }, task);
+    const start = () => enqueue({ kind: 'load', key, label, preempts: !auto, preemptible: true }, task);
+    if (auto || typeof check !== 'function' || !active?.preemptible || active.controller.signal.aborted) return start();
+    asked += 1;
+    const mine = asked;
+    return Promise.resolve().then(check).then(() => {
+      if (mine !== asked) throw createSupersededError(label); // something newer was asked meanwhile
+      return start();
+    });
   }
 
   function unloadModel({ forceDuringStream = false } = {}, task) {

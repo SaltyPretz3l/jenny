@@ -390,7 +390,10 @@
       return [sessionId, getContextMeterMessages(sessionId).length, session?.updated_at || '',
         getActiveComposerModel(sessionId), session?.run_mode || '', JSON.stringify(session?.context_preferences || null),
         // A saved compaction or a moved trim mark changes the next send (row 230 audit L4).
-        session?.compaction_context?.created_at || '', session?.context_usage?.tool_trim_mark || ''].join('\u001f');
+        session?.compaction_context?.created_at || '', session?.context_usage?.tool_trim_mark || '',
+        // A finished turn's reading corrects the count; a loaded model brings its own window and picture cost.
+        session?.context_usage?.updated_at || '', state.status?.local_runtime?.model?.loaded === true,
+        state.status?.effective_context_length || ''].join('\u001f');
     }
 
     function getComposerDraftText() {

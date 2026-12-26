@@ -201,6 +201,9 @@ def test_native_only_template_never_receives_none() -> None:
     payload = _wire_payload("none", model="acme-effort-20b", control=_NATIVE)
     assert payload["reasoning_effort"] == "low"
     assert "chat_template_kwargs" not in payload
+    # Gate 2.11: it still thinks at that level, so the answer keeps its own budget (a chat name has 32 tokens).
+    kept = _wire_payload("low", model="acme-effort-20b", control=_NATIVE)["max_tokens"]
+    assert payload["max_tokens"] == kept + 1_024
 
 
 def test_thinking_control_reads_the_captured_ornith_props() -> None:

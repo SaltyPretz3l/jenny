@@ -61,6 +61,8 @@
   function inv() { return globalThis.inventory || {}; }
   // The @Jenny module (resolved when used: it loads before the rows and after the writes).
   function jenny() { return globalThis.rendererTeamChannelJenny || (typeof require === 'function' ? require('./renderer-team-channel-jenny') : null); }
+  // Row 271: which rows arrived live (renderer-team-motion.js, resolved when used).
+  function motion() { return globalThis.rendererTeamMotion || (typeof require === 'function' ? require('./renderer-team-motion') : null); }
   // Row 223 Phase 4: Catch me up (renderer-team-catch-up.js, resolved when used).
   function catchUps() { return globalThis.rendererTeamCatchUp || (typeof require === 'function' ? require('./renderer-team-catch-up') : null); }
   // Row 226: the channel's Tools chip, model pill and Catch me up's model reason (renderer-team-channel-controls.js, resolved when used).
@@ -85,11 +87,15 @@
         el.querySelector('[data-team-region="thread-composer"]').before(made);
         return made;
       } });
+    // Row 271: the column slides in only where none was open (another thread takes its place without moving).
+    const opening = shell.dataset.thread !== 'side' && shell.dataset.preview !== 'side';
     el.innerHTML = headHtml(ctx()) + '<p class="team-thread__note" role="status" hidden></p>'
       + '<div class="team-thread__log"><div class="team-scroll team-thread__scroll" role="log" aria-live="polite" tabindex="-1" aria-label="' + escapeHtml(jt('team.thread.logLabel', 'Replies')) + '"></div>'
       + inv().actionButton({ label: jt('team.chat.jump', 'Jump to latest'), size: 'sm', className: 'team-jump', dataset: { 'team-thread-action': 'jump' } }) + '</div>'
       + '<div class="team-composer-root" data-team-region="thread-composer"></div>';
     shell.appendChild(el);
+    if (opening) motion().mark(el);
+    const arrivals = motion().createArrivals();
     const scroll = el.querySelector('.team-thread__scroll');
     const jump = el.querySelector('.team-jump');
     jump.hidden = true;
@@ -112,7 +118,7 @@
     composer = composers.createComposer({ root: composerRoot, chat, teamId, channelId, ctx, writes, threadRootId: rootId, onEditLast: () => acts.editLast(),
       pool: () => channelControls().poolRead(teamId) });
     let stickLive = false;
-    const herPart = jenny().createThreadJenny({ scroll, chat, teamId, channelId, rootId, ctx, writes, rootText: () => (data.state.root ? data.state.root.text : ''), redraw: () => draw(),
+    const herPart = jenny().createThreadJenny({ scroll, chat, teamId, channelId, rootId, ctx, writes, rootText: () => (data.state.root ? data.state.root.text : ''), redraw: () => draw(), messageById: (id) => shown().find((m) => m.id === id),
       onLivePatch: () => { if (stickLive) scroll.scrollTop = scroll.scrollHeight; syncJump(); } });
 
     function headHtml(c) {
@@ -174,8 +180,8 @@
         const part = acts.parts(message, related.get(message.id) || [], c);
         const block = files.row(message, c);
         const her = herPart.after(message, c);
-        items.push({ key: 'msg:' + message.id, kind: 'msg', message, first, inThread: true, edit: part.edit, chips: part.chips, facts: part.facts, foot: part.foot, acts: part.acts, after: (part.after || '') + (her.html || ''), versionsOpen: part.versionsOpen,
-          body: message.deleted ? '' : body(message.id, rows.bodyKey(message), names, message.text, ids, c), files: block.html,
+        items.push({ key: 'msg:' + message.id, kind: 'msg', message, first, inThread: true, edit: part.edit, chips: part.chips, pin: part.pin, facts: part.facts, foot: part.foot, acts: part.acts, after: (part.after || '') + (her.html || ''), versionsOpen: part.versionsOpen,
+          body: message.deleted ? '' : body(message.id, rows.bodyKey(message), names, rows.spokenText(message), ids, c), files: block.html,
           sig: part.sig === 'edit' ? 'edit' : [message.rev, first, author.name, author.former, author.avatarKey || '', deletedBy, message.edited_at, names, part.sig, block.sig, her.sig].join('|') });
         prev = message;
       };
@@ -242,12 +248,24 @@
       if (jump.hidden === show) jump.hidden = !show;
     }
 
+    // Row 271: marks what arrived. Her live row and a waiting reply hand their place to the message they become.
+    function arrive(items, pinned) {
+      const me = ctx().me;
+      const whose = (m) => (m.author && m.author.kind === 'jenny' ? 'jenny' : rows.isOwnMessage(m, me) ? 'own' : '');
+      const list = items.filter((item) => item.kind === 'msg' || item.kind === 'jenny').map((item) => (item.kind === 'jenny'
+        ? { key: item.key, el: nodes.get(item.key), own: false, as: 'jenny', temp: true }
+        : { key: item.key, el: nodes.get(item.key), own: rows.isOwnMessage(item.message, me), as: whose(item.message), temp: Boolean(item.pending) }));
+      motion().paint(arrivals, rootId, list, { ready: data.state.loaded && !data.state.error, pinned });
+    }
+
     // One pass: the log brought to what it should hold (renderer-team-message-row.js `patchRows`), the bell.
     function draw() {
       if (disposed) return;
       const stick = atBottom();
-      rows.patchRows(scroll, nodes, wanted(chat.pending(teamId)), fill, (key) => bodies.delete(key.startsWith('msg:') ? key.slice(4) : key));
+      const items = wanted(chat.pending(teamId));
+      rows.patchRows(scroll, nodes, items, fill, (key) => bodies.delete(key.startsWith('msg:') ? key.slice(4) : key));
       if (stick) scroll.scrollTop = scroll.scrollHeight;
+      arrive(items, stick);
       files.scan();
       syncBell();
       syncJump();

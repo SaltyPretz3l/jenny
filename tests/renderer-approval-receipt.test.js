@@ -24,6 +24,9 @@ const { createTurnRowToolRenderUtils } = require('../renderer/chat/renderer-turn
 const { waitForToolApproval } = require('../services/backend/chat-stream-tool-handling');
 const { CanonicalTurnEventCollector } = require('../services/backend/canonical-turn-event-collector');
 
+const { normalizeMessageFields } = require('../services/backend/message-normalization');
+const { projectTurnTree } = require('../shared/renderer-turn-tree-projector');
+
 const DETERMINISTIC = Object.freeze({ deterministicRowId: true });
 
 test('deriveApprovalReceipt names the decision from the call record', () => {
@@ -36,6 +39,18 @@ test('deriveApprovalReceipt names the decision from the call record', () => {
   assert.deepEqual(deriveApprovalReceipt(approved('full_auto')), { decision: 'allowed', scope: 'full_auto' });
   assert.deepEqual(deriveApprovalReceipt(approved('chat_python')), { decision: 'allowed', scope: 'chat_python' });
   assert.deepEqual(deriveApprovalReceipt(approved('')), { decision: 'allowed' }, 'a chat saved before scopes were recorded');
+  // One answer is saved twice: by the waiter with its scope, then by the sidecar without one.
+  const answers = (...list) => ({ tool_name: 'run_command', state: 'completed', approval_resolutions: list });
+  const once = { approval_state: 'approved', approval_scope: 'once' };
+  const always = { approval_state: 'approved', approval_scope: 'always', always_allow_prefix: 'npm test' };
+  const plain = { approval_state: 'approved' };
+  assert.deepEqual(deriveApprovalReceipt(answers(once, plain)), { decision: 'allowed', scope: 'once' });
+  assert.deepEqual(deriveApprovalReceipt(answers(always, plain)), { decision: 'allowed', scope: 'always', alwaysAllowPrefix: 'npm test' });
+  assert.deepEqual(deriveApprovalReceipt(answers(once, { approval_state: 'denied' })), { decision: 'denied' });
+  assert.deepEqual(deriveApprovalReceipt(answers(once, { approval_state: 'denied' }, plain)), { decision: 'allowed' }, 'an answer never borrows the scope from before a denial');
+  const asked = (answer, id) => ({ ...answer, approval_id: id });
+  assert.deepEqual(deriveApprovalReceipt(answers(asked(always, 'a'), asked(plain, 'a'))), { decision: 'allowed', scope: 'always', alwaysAllowPrefix: 'npm test' });
+  assert.deepEqual(deriveApprovalReceipt(answers(asked(always, 'a'), asked(plain, 'b'))), { decision: 'allowed' }, 'JB-356: the scope of another ask is not this one\'s');
   assert.deepEqual(deriveApprovalReceipt({ tool_name: 'run_command', state: 'denied' }), { decision: 'denied' });
   // The reader's answer outranks the call's own outcome (Astra, 2026-10-05).
   assert.deepEqual(deriveApprovalReceipt({ ...approved('once'), state: 'timed_out' }), { decision: 'allowed', scope: 'once' });
@@ -86,6 +101,9 @@ test('a resolved approval renders one receipt line with no actions', () => {
   assert.equal(denied.querySelector('.tool-approval-receipt-label').textContent, 'Denied');
   assert.equal(denied.querySelector('code').textContent, '<b>git push</b>', 'the command is escaped');
   assert.equal(denied.querySelector('.tool-approval-receipt-mark').textContent, '✕');
+
+  const json = receiptDom({ mode: 'inline', decision: 'denied', commandText: '{\n  "value": 1\n}' });
+  assert.equal(json.querySelector('.sr-only').textContent, 'Denied · Run command', 'a JSON input names the tool, not its brace');
 
   const noCommand = receiptDom({ decision: 'bogus' });
   assert.equal(noCommand.getAttribute('data-approval-decision'), 'closed', 'an unknown decision reads as closed');
@@ -311,6 +329,51 @@ test('a denial records no scope', async () => {
   assert.equal(await resultPromise, false);
   const resolved = collector.capturedEvents.find((event) => event.kind === 'approval_resolved');
   assert.equal('approval_scope' in resolved.payload, false);
+});
+
+function storedApprovalService() {
+  const messages = [];
+  const emitted = [];
+  const byId = (id) => messages.findIndex((message) => message.id === id);
+  return {
+    messages, emitted,
+    sessionStore: {
+      getSessionMessages: () => messages,
+      appendMessage(_sessionId, message) { messages.push(normalizeMessageFields(message)); },
+      updateMessage(_sessionId, id, patch) { messages[byId(id)] = normalizeMessageFields({ ...messages[byId(id)], ...patch }); },
+    },
+    emit(_event, payload) { emitted.push(payload); },
+    pendingToolApprovals: new Map(),
+    currentModel: 'test-model',
+  };
+}
+
+test('a chat reopened while an approval waits still says why Jenny asks', async () => {
+  const service = storedApprovalService();
+  const answer = waitForToolApproval(service, 'stream-wait', 'session-wait', 'req-wait', {
+    tool_name: 'write_file', tool_call_id: 'call-wait', tool_input: { path: 'notes.md' },
+    reason: 'Tool policy requires approval', policy_scope: 'Workspace files', policy_consequence: 'May change data in this scope.', one_off_only: true,
+  }, new AbortController(), new CanonicalTurnEventCollector({ turnId: 'turn-wait', sessionId: 'session-wait' }));
+  const pending = [...service.pendingToolApprovals.values()][0];
+  const [turn] = projectTurnTree({ messages: service.messages }).turns;
+  const gap = projectTurnRows(turn.events, 'session-wait', DETERMINISTIC).find((row) => row.kind === 'approval_gap');
+  assert.equal(gap.payload.reason, 'Tool policy requires approval');
+  assert.equal(gap.payload.policy_scope, 'Workspace files');
+  assert.equal(gap.payload.policy_consequence, 'May change data in this scope.');
+  assert.equal(gap.payload.approval_id, pending.approvalId);
+  assert.equal(service.messages[0].tool_call.one_off_only, true);
+  pending.resolve(false, 'denied');
+  await answer;
+});
+
+test('a denied call\'s live result belongs to its own turn', async () => {
+  const service = storedApprovalService();
+  const answer = waitForToolApproval(service, 'stream-turn', 'session-turn', 'req-turn', {
+    tool_name: 'write_file', tool_call_id: 'call-turn', tool_input: { path: 'notes.md' },
+  }, new AbortController(), new CanonicalTurnEventCollector({ turnId: 'turn-own', sessionId: 'session-turn' }));
+  [...service.pendingToolApprovals.values()][0].resolve(false, 'denied');
+  await answer;
+  assert.equal(service.emitted.find((payload) => payload.type === 'tool_result').turnId, 'turn-own');
 });
 
 /* ---- consumers that read an approval row as an unresolved gate ---- */

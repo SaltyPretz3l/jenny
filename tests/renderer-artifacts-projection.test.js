@@ -516,3 +516,20 @@ test('a create_artifact revision (same display_path, fresh id) projects one card
   const generated = artifacts.filter((artifact) => artifact.artifactType === 'generated_file');
   assert.deepEqual(generated.map((artifact) => artifact.id).sort(), ['artifact_other', 'artifact_two']);
 });
+
+test('row 239 F5: a plain tool result is examined once, until its text or tool changes', () => {
+  let examined = 0;
+  const result = { call_id: 'call-plain', tool_name: 'read_file', output_text: 'plain text', is_error: false,
+    get summary() { examined += 1; return 'Read a file'; } };
+  const build = () => buildArtifactsFromMessages([{ id: 'plain', role: 'tool', kind: 'tool_result', tool_result: result }], { sessionId: 's' });
+  assert.deepEqual(build(), []);
+  const first = examined;
+  assert.ok(first > 0);
+  assert.deepEqual(build(), []);
+  assert.equal(examined, first, 'the second build skips the result');
+  result.output_text = 'flowchart TD\n  A --> B';
+  assert.equal(build().length, 1, 'a changed text is examined again');
+  result.output_text = 'plain text';
+  result.tool_name = 'mermaid';
+  assert.equal(build().length, 1, 'a changed tool is examined again');
+});

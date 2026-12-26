@@ -99,13 +99,18 @@ function codexSnapshot(thread, codexHome) {
 
 class CodexConversationAdapter {
   constructor({ env = process.env, codexHome = env.CODEX_HOME || path.join(os.homedir(), '.codex'),
-    clientFactory = (options) => new CodexAppServerClient(options), receiptStore } = {}) {
-    Object.assign(this, { env, codexHome, clientFactory, receiptStore });
+    clientFactory = (options) => new CodexAppServerClient(options), receiptStore, forcedLocal = () => false } = {}) {
+    Object.assign(this, { env, codexHome, clientFactory, receiptStore, forcedLocal });
     this.clients = new Set();
     this.disposed = false;
   }
+  // Codex answers from OpenAI: under Force local it is neither started nor handed a chat (JB-561).
+  assertAvailable() {
+    if (this.forcedLocal()) fail('force_local', 'Force local inference is on, so Codex is not used.');
+  }
   async withClient(task, discoveryHome) {
     if (this.disposed) fail('disposed', 'Conversation transfer is closed.');
+    this.assertAvailable();
     const env = { ...this.env, CODEX_HOME: this.codexHome };
     if (discoveryHome) Object.assign(env, { HOME: discoveryHome, USERPROFILE: discoveryHome,
       CLAUDE_CONFIG_DIR: path.join(discoveryHome, '.claude') });

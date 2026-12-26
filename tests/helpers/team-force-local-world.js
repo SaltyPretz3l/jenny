@@ -96,7 +96,7 @@ function world(t, { mode = 'disabled', teams = 2, sharingOn = true, reader = tru
     handle: async () => ({ ok: true }), stop: async () => {} };
   const createManager = (options) => { events.push(`manager:${options.record.team_id}`); return managers.createManager(options); };
   const handlers = new Map();
-  const registered = registerTeam({ handle: (channel, fn) => handlers.set(channel, fn) }, {
+  const registered = registerTeam({ handle: (channel, fn) => handlers.set(channel, fn) }, { authorization: { authorize: () => true },
     featureFlags: { team: true }, backendService: backend, userDataPath: profile, getSecureStore: () => secureStore,
     getMainLifecycle: () => ({ registerShutdownTask: (task) => shutdown.push(task) }),
     ...(reader ? { readOfflineMode: () => { if (state.mode instanceof Error) throw state.mode; return state.mode; } } : {}),

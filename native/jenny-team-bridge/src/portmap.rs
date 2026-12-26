@@ -91,7 +91,7 @@ impl Mapper for Router {
         let external = self.0.watch_external_address();
         let mapped = external.borrow().is_some();
         // A local port of `None`: the service drops the mapping and sends the router a delete
-        // (`portmapper-0.19.3/src/lib.rs:235-244`, `:593-622`).
+        // (`portmapper-0.20.3/src/lib.rs:235-244`, `:593-622`).
         self.0.deactivate();
         // The service handles its messages one at a time, in order, and awaits the router's
         // release inside the deactivate (`lib.rs:489-496`, `:581-587`): a probe sent after it is
@@ -120,8 +120,12 @@ async fn released(
     }
 }
 
-/// The one place the real client is built, with the crate's defaults
-/// (`portmapper-0.19.3/src/lib.rs:130-140`): each request goes to the protocol the last probe
+/// The one place the real client is built. A bridge that is killed sends no delete, and the crate
+/// cannot drop a mapping it did not make itself, but none lasts: it asks for two hours over UPnP
+/// and NAT-PMP and one over PCP, and a router that only gives permanent UPnP leases is refused
+/// (JB-583). Built with the crate's defaults
+/// (`portmapper-0.20.3/src/lib.rs:130-140`), whose UPnP search skips a router address that is not the
+/// one that answered, or is this PC (JB-584): each request goes to the protocol the last probe
 /// found (PCP, then NAT-PMP, then UPnP, `lib.rs:640-664`), so the task probes first.
 pub fn router() -> Arc<dyn Mapper> {
     Arc::new(Router(portmapper::Client::new(

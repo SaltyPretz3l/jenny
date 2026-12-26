@@ -504,6 +504,8 @@ def _parse_function_call(item: Any) -> ToolCallRequest | None:
         arguments=arguments,
         call_id=call_id,
         coerced=coerced,
+        # Refused and counted like any unreadable call, never run with ``{}`` (JB-497).
+        malformed_arguments=coerced,
     )
 
 
@@ -589,12 +591,18 @@ def _parse_usage(response: Any, *, model: str) -> GenerationUsage | None:
     input_tokens = _token_count("input_tokens")
     output_tokens = _token_count("output_tokens")
     total_tokens = _token_count("total_tokens") or (input_tokens + output_tokens)
+    details = usage.get("input_tokens_details")
+    cached = details.get("cached_tokens") if isinstance(details, dict) else None
     return GenerationUsage(
         input_tokens=input_tokens,
         output_tokens=output_tokens,
         total_tokens=total_tokens,
         provider="chatgpt",
         model=model,
+        raw_usage=(
+            {"cache_read_input_tokens": max(0, int(cached))}
+            if isinstance(cached, (int, float)) else {}
+        ),
         last_request_input_tokens=input_tokens,
     )
 

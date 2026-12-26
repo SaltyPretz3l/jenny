@@ -62,9 +62,9 @@ const noAllowedNode = () => poolError('limit', 'allowed_nodes_unavailable', {
 
 const forbidden = () => poolError('forbidden', 'role_forbidden');
 
-// Row 123 (team host file tools): with project files on, no node whose member may read the conversation is connected.
+// JB-234 (row 123): no node whose member may read the conversation is connected (the rule holds with project files on or off).
 const noReaderNode = () => poolError('limit', 'file_tools_no_reader_node', {
-  message: 'Project files are on, so only a PC whose member can read this conversation may answer it, and none is connected. Send again when one is.',
+  message: 'Only a PC whose member can read this conversation may answer it, and none is connected. Send again when one is.',
 });
 
 // Row 223 Phase 3 (channel-jenny.js): no connected PC belongs to a member of the channel's audience.
@@ -119,7 +119,7 @@ function lowerOnly(value, max, name) {
 
 function createPoolComposition({
   contextLength, clock = monotonicClock, randomBytes = crypto.randomBytes, logger, limits = {}, mayUsePool,
-  nodesMustRead = false, mayReadConversation = null, teamModel = () => null, createScheduler = createPoolScheduler, createGateway = createPoolGateway,
+  nodesMustRead: mustRead = false, mayReadConversation = null, teamModel = () => null, createScheduler = createPoolScheduler, createGateway = createPoolGateway,
 } = {}) {
   if (!Number.isSafeInteger(contextLength) || contextLength < TEAM_POOL_CONTEXT_MIN || contextLength > TEAM_POOL_CONTEXT_MAX) {
     throw new TypeError(`Pool composition requires a context length from ${TEAM_POOL_CONTEXT_MIN} to ${TEAM_POOL_CONTEXT_MAX}.`);
@@ -127,9 +127,12 @@ function createPoolComposition({
   // Never "missing means allowed".
   if (typeof mayUsePool !== 'function') throw new TypeError('Pool composition requires a pool access function.');
   if (typeof teamModel !== 'function') throw new TypeError('Pool composition requires a team model reader.');
-  if (nodesMustRead === true && typeof mayReadConversation !== 'function') {
+  // JB-234: a conversation's turn is served only by a node whose member may read it, with project file tools on or off:
+  // the rule is on whenever the read check is given, and `nodesMustRead: true` without one is refused.
+  if (mustRead === true && typeof mayReadConversation !== 'function') {
     throw new TypeError('Pool composition requires a conversation read check when nodes must read.');
   }
+  const nodesMustRead = typeof mayReadConversation === 'function';
   const queueWaitMs = lowerOnly(limits.queueWaitMs, QUEUE_WAIT_MS, 'queue wait');
   const sweepIntervalMs = lowerOnly(limits.sweepIntervalMs, SWEEP_INTERVAL_MS, 'sweep interval');
   const say = safeLogger(logger);
@@ -227,7 +230,8 @@ function createPoolComposition({
         intervalMs: sweepIntervalMs, immediate: false, warn: (event) => say('WARN', event) });
       state = 'started';
       say('INFO', 'team.pool.started', { context_length: contextLength });
-      return { modelEndpoint: { engine: 'openai-compatible', model: POOL_MODEL_ALIAS, apiUrl: `http://127.0.0.1:${port}/v1` } };
+      // `pool`: this process's own gateway, on a new port at every start (session-runtime-provider-route.js).
+      return { modelEndpoint: { engine: 'openai-compatible', model: POOL_MODEL_ALIAS, apiUrl: `http://127.0.0.1:${port}/v1`, pool: true } };
     } catch (error) {
       say('ERROR', 'team.pool.start_failed');
       await stop();
@@ -324,9 +328,9 @@ function createPoolComposition({
     try { return mayUsePool(memberId, sessionId) === true; } catch (_error) { return false; }
   }
 
-  // Row 123 (team host file tools, review finding 1): with project files on, a tool result can carry a project file
-  // back to the node in the next model request, and reads ask no one. So a conversation's turn is served only by a
-  // node whose member may read that conversation (and so its project's files); the saved list narrows it further.
+  // Row 123 (review finding 1) and JB-234: the whole prompt (transcript, Project Brief, Decisions) goes to the node, and with
+  // project files on a tool result can carry a file back. So a conversation's turn is served only by a node whose member
+  // may read that conversation (and so its project); the saved list narrows it further.
   function readersOnly(savedList, sessionId) {
     if (nodesMustRead !== true || (savedList !== undefined && savedList !== null && !Array.isArray(savedList))) return savedList;
     const readers = scheduler.listNodes().filter((node) => mayRead(node.member_id, sessionId)).map((node) => node.node_id);
@@ -396,14 +400,13 @@ function createPoolComposition({
     const allowedNodes = allowedNodesFor(audience ? channelNodes(audience, node, idleOnly)
       : sessionId === null ? savedList : readersOnly(savedList, sessionId));
     if (signal?.aborted) throw poolError('conflict', 'cancelled');
-    const requested = scheduler.requestLease({ conversationKey: conversationKey(), memberId, model: leaseModelId,
-      wantsVision: wantsVision === true, allowedNodes });
+    const want = { conversationKey: conversationKey(), memberId, model: leaseModelId, wantsVision: wantsVision === true, allowedNodes };
+    let requested = scheduler.requestLease(want);
+    // A PC that failed this conversation is passed over for a while. With no other to serve it, a person asking again is the retry.
+    if (wait && requested.error?.reason === 'no_eligible_node') requested = scheduler.requestLease({ ...want, retryAnyway: true });
     if (!requested.ok) throw fromRefusal(requested);
-    const leaseId = requested.lease.lease_id;
-    leaseSessions.set(leaseId, { sessionId, allowedNodes, ...(audience ? { audience } : {}) });
-    if (requested.lease.state !== 'active') {
-      await waitQueued(requested.lease, { memberId, sessionId, signal, timeoutMs, onQueued, wait });
-    }
+    const leaseId = requested.lease.lease_id; leaseSessions.set(leaseId, { sessionId, allowedNodes, ...(audience ? { audience } : {}) });
+    if (requested.lease.state !== 'active') await waitQueued(requested.lease, { memberId, sessionId, signal, timeoutMs, onQueued, wait });
     return leaseId;
   }
 

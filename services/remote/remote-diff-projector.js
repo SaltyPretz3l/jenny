@@ -203,4 +203,4 @@ function projectToolDiff(toolName, toolInput, options = {}) {
   return diff;
 }
 
-module.exports = { projectToolDiff, LCS_LINE_CAP };
+module.exports = { projectToolDiff, pathLabel, renderUnified, LCS_LINE_CAP };

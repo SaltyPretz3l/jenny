@@ -333,8 +333,9 @@ test('row 250: one pair of find colours for chat, the code panel, Team results a
   const { loadCascade, assertDeclares } = require('./helpers/css-cascade');
   const css = loadCascade({ sheets: ['styles/foundation.css', 'styles/chat-search-v2.css', 'styles/artifact-panel-text.css', 'styles/team-chat-shell.css', 'styles/ide-view.css'] });
   assertDeclares(css, ':root', { '--find-match-bg': 'color-mix(in srgb, #f2b33d 20%, transparent)', '--find-current-bg': '#f2b33d', '--find-current-fg': '#1b1404' });
-  for (const selector of ['::highlight(chat-search-match)', '::highlight(chat-search-match-1)', '::highlight(panel-code-find)']) {
-    assertDeclares(css, selector, { 'background-color': 'var(--find-match-bg)', color: 'inherit' });
+  // In a chat the match can sit on faded text, so it takes the reading colour; code keeps its own.
+  for (const [selector, color] of [['chat-search-match', 'var(--text-primary)'], ['chat-search-match-1', 'var(--text-primary)'], ['panel-code-find', 'inherit']]) {
+    assertDeclares(css, `::highlight(${selector})`, { 'background-color': 'var(--find-match-bg)', color });
   }
   for (const selector of ['::highlight(chat-search-current)', '::highlight(chat-search-current-1)', '::highlight(panel-code-find-current)']) {
     assertDeclares(css, selector, { 'background-color': 'var(--find-current-bg)', color: 'var(--find-current-fg)' });

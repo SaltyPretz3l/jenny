@@ -67,6 +67,10 @@
     const pins = teamModule('rendererTeamPin', './renderer-team-pin').createPin({ teamId: d.teamId, call: (method, payload) => d.call(method, payload), errorText: d.errorText, timers: d.timers,
       host: () => d.root.querySelector('.team-conv__stage') || d.root });
 
+    // Row 272: tickets made from this chat's rows, the ticket it is about, and Jenny's drafts (renderer-team-ticket-links.js).
+    const tickets = teamModule('rendererTeamTicketLinks', './renderer-team-ticket-links').createConversation({ root: d.root, teamId: d.teamId, where: { session_id: d.sessionId }, project: () => ({ id: d.projectId, name: d.projectName() }),
+      ctx: () => ({ me: d.me(), online: d.online(), canWrite: d.role() !== 'reader', nameOf: d.nameOf, textName: d.nameOf }), errorText: d.errorText, redraw: () => d.redraw(), say: (text) => toast(text) });
+
     const writeBlock = () => (!d.online() ? jt('team.actions.offline', 'Available when the team is online.') : d.role() === 'reader' ? jt('team.actions.reader', 'Only writers and admins can do this here.') : '');
     const latestPrompt = () => d.messages().findLast((m) => m && m.role === 'user' && m.kind !== TEAM) || null;
     function redoBlock(t, edit) {
@@ -142,7 +146,8 @@
       if (t.deleted) return [];
       const project = { id: d.projectId, name: d.projectName() };
       return [decisions.menuItem({ project, writer: d.role() !== 'reader', unsaved, open: () => decisions.open({ key: rowKey(t.row), project, text: t.text, nameOf: (id) => d.nameOf(id),
-        ref: { kind: 'turn', session_id: d.sessionId, message_id: t.messageId } }) })];
+        ref: { kind: 'turn', session_id: d.sessionId, message_id: t.messageId } }) }),
+        tickets.menuItem({ source: { kind: 'turn', session_id: d.sessionId, message_id: t.messageId }, text: t.text, unsaved })];
     }
     function mountDecision() {
       const old = d.root.querySelector('[data-decision-form]');
@@ -250,7 +255,7 @@
       if (answer && !answer.ok) { const msg = d.errorText(answer.error); toast(msg); if (fail) fail(msg); } else if (answer) ok(answer);
       return Boolean(answer && answer.ok);
     }
-    const branch = (id) => act('projectBranch', { message_id: id }, (a) => { if (d.onOpenConversation && d.onOpenConversation(a.session_id) === true) return; const n = globalThis.rendererTeamNotify; if (n && n.request) n.request({ kind: 'conversation', teamId: d.teamId, sessionId: a.session_id, projectId: d.projectId }); });
+    const branch = (id) => act('projectBranch', { message_id: id }, (a) => { if (d.onOpenConversation && d.onOpenConversation(a.session_id) === true) return; const n = globalThis.rendererTeamNotify; if (n && n.request) n.request({ kind: 'conversation', teamId: d.teamId, sessionId: a.session_id, projectId: d.projectId, fresh: true }); });
     const ask = (id, approvalId, extra = {}, fail) => act('projectAskTeammate', { member_id: id, ...(approvalId ? { approval_id: approvalId } : {}), ...extra }, () => toast(jt('team.actions.asked', 'Asked {name}', { name: d.nameOf(id) })), fail);
     const askButton = (approvalId) => [...d.root.querySelectorAll('.approval-dock [data-conv-act="ask"], .team-conv-ask [data-conv-act="ask"]')].find((b) => b.dataset.approvalId === approvalId) || null;
     const askModal = review ? review.createAskModal({ modal, isDisposed: () => live.disposed, canAsk: () => d.role() !== 'reader', snapshot: d.snapshot, root: d.root, nameOf: d.nameOf, send: ask, askButton }) : null;
@@ -417,8 +422,9 @@
         live.key = live.placeable.map((r) => [r.seq, r.outcome, r.call_id || '', r.approval_id || ''].join(':')).join('|');
         live.calls = null;
       }
-      // The approvals whose receipt `under` draws: those whose tool call is in a saved message.
-      const messages = snap && Array.isArray(snap.messages) ? snap.messages : [];
+      // The approvals whose receipt `under` draws: those whose tool call is in a held message, older pages included
+      // (a long running turn pushes earlier turns out of the newest page).
+      const messages = d.messages();
       if (live.calls !== messages) {
         live.calls = messages;
         const calls = callIdsOf({ messages });
@@ -441,10 +447,10 @@
       if (r.outcome === 'answered') return resolved('allowed', jt('team.actions.answeredBy', 'Answered by {name} · {time}', { name, time }));
       if (r.outcome === 'expired') return resolved('withdrawn', jt('team.actions.expired', 'Expired at {time}: nobody answered in time.', { time }));
       const prompter = r.prompter_member_id && r.prompter_member_id !== id ? d.nameOf(r.prompter_member_id) : '';
-      // Which call this answered: the host's tool name and the saved call's path, cleaned as the turn's line words it.
+      // Which call this answered: the host's tool in words and the saved call's path, cleaned as the turn's line words it.
       const call = (item.messages || []).find((m) => m && m.tool_call && belongs(r, [m.tool_call.call_id]));
-      const tl = teamModule('rendererTeamProjectTimeline', './renderer-team-project-timeline');
-      const what = tl ? tl.toolWhat(r.tool_name || (call ? call.tool_call.tool_name : ''), call) : '';
+      const tl = teamModule('rendererTeamProjectTimeline', './renderer-team-project-timeline'), rules = teamModule('rendererTeamProjectRules', './renderer-team-project-rules');
+      const what = tl && rules ? tl.toolWhat(rules.toolHead(r.tool_name || (call ? call.tool_call.tool_name : '')), call) : '';
       return d.receiptHtml({ outcome: r.outcome, approver: name, prompter, time, asked: '', rule: '', failed: '', what });
     }
     // Row 221 C6: a member's Allow or Deny is a note on its step, "Allowed by Dot \u00b7 2:07 PM": Map(call id -> the
@@ -464,10 +470,25 @@
       }
       return map;
     }
+    // A call answered while it waited, that never ran, has no result: its saved status waits for ever. `messages` with that
+    // status as the host's receipt says it ended (the same array when there is nothing to settle).
+    const UNRUN = { declined: 'denied', changed: 'cancelled', expired: 'timed_out' };
+    function settledMessages(item) {
+      const list = item.kind === 'turn' && item.status !== 'running' ? receipts().filter((r) => UNRUN[r.outcome]) : [];
+      if (!list.length) return item.messages;
+      const ran = new Set((item.messages || []).map((m) => m?.tool_result?.call_id).filter(Boolean));
+      const endOf = (m) => { const id = m?.tool_call?.call_id; const r = id && !ran.has(id) ? list.find((x) => belongs(x, [id])) : null; return r ? UNRUN[r.outcome] : ''; };
+      if (!(item.messages || []).some(endOf)) return item.messages;
+      return item.messages.map((m) => { const status = endOf(m); return status ? { ...m, tool_call: { ...m.tool_call, status } } : m; });
+    }
     // What has no step to stand on stays a quiet line under the turn: an answered question, an approval nobody answered,
     // and an answer whose step is not drawn (`noted`: the call ids whose note a step carries).
     function under(item, noted = null) {
-      if (!item || item.kind !== 'turn') return '';
+      if (!item || (item.kind !== 'turn' && !item.message)) return '';
+      if (item.kind !== 'turn') return item.message.deleted ? '' : tickets.partFor([item.message.id]).html;
+      return receiptsUnder(item, noted) + tickets.partFor([item.id, ...(item.messages || []).map((m) => m.id)], item.text, true).html;
+    }
+    function receiptsUnder(item, noted) {
       const list = receipts();
       const calls = list.length ? callIdsOf(item) : [];
       const onStep = (r) => Boolean(noted && NOTED[r.outcome]) && calls.some((id) => noted.has(id) && belongs(r, [id]));
@@ -541,14 +562,16 @@
 
     loadMembers();
     return {
-      headHtml, askHtml, under, stepNotes,
+      headHtml, askHtml, under, stepNotes, settledMessages,
       versionsOpen: (id) => live.openVersions.has(id),
       // The project role's word of a member ('' until the members are read).
       roleOf: (id) => { const m = live.members && live.members.find((one) => one.member_id === id); return m ? roleWord(m.role) : ''; },
       // The @ list's people (row 223 C7): Jenny, then the project's members but this one.
       mentionable: () => [{ id: 'jenny', name: jt('team.conv.jenny', 'Jenny') }].concat((live.members || []).filter((m) => m.member_id !== d.me())
         .map((m) => ({ id: m.member_id, name: d.nameOf(m.member_id) })).filter((p) => p.name)),
-      underKey: () => { receipts(); return live.key; },
+      underKey: () => { receipts(); return live.key + '|' + tickets.version(); },
+      ticketHtml: () => (d.board ? '' : tickets.headHtml()),
+      ticketHint: () => (d.board || !tickets.ticket() || d.messages().some((m) => m && m.role === 'assistant') ? '' : jt('team.tickets.chatHint', 'Say what you want done, then Ask Jenny. She has read the ticket.')),
       // A decision drawn under its turn: the client's copy is not drawn below.
       placed: (approvalId) => { receipts(); return live.placed.has(approvalId); },
       mark(el) {
@@ -564,6 +587,7 @@
         askModal?.drop();
         modal.dispose();
         decisions.dispose();
+        tickets.dispose();
         pins.dispose();
         for (const [type, handler] of listeners) d.root.removeEventListener(type, handler);
         if (live.menu) menuApi()?.hide?.({ restoreFocus: false });

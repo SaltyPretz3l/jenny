@@ -1,7 +1,5 @@
-/* Background tasks panel (row 138, renderer-background-tasks-panel.js): the `background_tasks` mode of the
-   artifact review panel. Rows, dots, the fold, the filter and the output block are the session rail's and the
-   inventory's own classes; this file holds the owner-approved mockup's new rules and the panel hosting the
-   Tasks and Notes rails also carry (the shared 36px header keeps its title and Close). */
+/* Background tasks panel (row 138, renderer-background-tasks-panel.js): the side panel's `background_tasks` mode.
+   Rows, dots, the fold and the output block are the session rail's and the inventory's own classes. */
 .artifact-review-panel[data-artifact-review-mode="background_tasks"] .artifact-panel-controls,
 .artifact-review-panel[data-artifact-review-mode="background_tasks"] .artifact-panel-status,
 .artifact-review-panel[data-artifact-review-mode="background_tasks"] > .artifact-review-header {
@@ -76,6 +74,8 @@
   overflow-y: auto;
 }
 
+.background-tasks-list :focus-visible:focus-visible { outline-offset: -2px; }
+
 .background-tasks-fold {
   display: flex;
   align-items: center;
@@ -86,7 +86,19 @@
   flex: 1;
 }
 
-/* The Running heading and the Finished fold row share one heading look: muted caption, a rule after it. */
+.background-tasks-fold .background-tasks-group { flex: 1; margin: 0; }
+
+.session-rail-job[data-job-state="interrupted"] {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--space-4);
+}
+
+.session-rail-job[data-job-state="interrupted"] > .background-tasks-open { grid-column: 1 / -1; }
+
+.background-tasks-link:disabled { cursor: default; opacity: 0.5; }
+
+/* One heading look: muted caption, a rule after it. */
 .background-tasks-group,
 .background-tasks-fold .session-rail-divider {
   color: var(--text-muted);
@@ -109,7 +121,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* After Clear: what it did and the way back. Muted footnote text, no box, no border. */
+/* After Clear: what it did and the way back. */
 .background-tasks-undo {
   flex: none;
   display: flex;
@@ -132,7 +144,7 @@
   cursor: pointer;
 }
 
-.background-tasks-link:hover {
+.background-tasks-link:hover:not(:disabled) {
   color: var(--text-primary);
 }
 
@@ -153,7 +165,7 @@
   color: var(--text-muted);
 }
 
-/* The open task: what it is, where it stands, then its output using the room that is left. */
+/* The open task: what it is, where it stands, then its output. */
 .background-tasks-detail {
   flex: 1;
   min-height: 0;

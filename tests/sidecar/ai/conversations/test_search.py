@@ -324,3 +324,86 @@ def test_one_excluded_chat_inside_the_margin_keeps_the_sql_window(
 
     assert _seeded_hits(db, query, **scope) == expected
     assert [read[3] for read in reads] == [()], "scored from the truncated cached window"
+
+
+def test_as_typed_matches_the_last_word_as_a_prefix(db: ConversationStore) -> None:
+    db.replace_session(session("s1", ["the deposit cleared on monday"]))
+    db.replace_session(session("s2", ["lunch was tasty"]))
+
+    assert _search(db, "depos")["hits"] == []
+    assert [hit["session_id"] for hit in _search(db, "depos", as_typed=True)["hits"]] == ["s1"]
+
+
+def test_as_typed_leaves_earlier_words_whole(db: ConversationStore) -> None:
+    db.replace_session(session("whole", ["bank statement"]))
+    db.replace_session(session("part", ["bankruptcy filing"]))
+    db.replace_session(session("last", ["the statements arrived"]))
+
+    hits = _search(db, "bank stateme", as_typed=True)["hits"]
+
+    # "bank" does not reach "bankruptcy"; "stateme" reaches "statement" and "statements".
+    assert sorted(hit["session_id"] for hit in hits) == ["last", "whole"]
+
+
+def test_as_typed_never_embeds(db: ConversationStore) -> None:
+    provider = SynonymProvider()
+    db.replace_session(session("s1", ["car trouble"]))
+    embed_step(db, handle(provider), budget_seconds=2.0, batch=8)
+    calls = len(provider.calls)
+
+    result = _search(db, "automobile", embedder=handle(provider), as_typed=True)
+
+    assert result == {"ok": True, "mode": "lexical", "hits": []}
+    assert len(provider.calls) == calls
+
+
+def test_as_typed_takes_a_lone_stopword_as_the_start_of_a_word(db: ConversationStore) -> None:
+    db.replace_session(session("s1", ["music theory notes"]))
+    db.replace_session(session("s2", ["invoice for march"]))
+
+    assert [hit["session_id"] for hit in _search(db, "the", as_typed=True)["hits"]] == ["s1"]
+    # After a real word the stopword is noise again: "for" alone does not pull a chat in.
+    assert _search(db, "budget for", as_typed=True)["hits"] == []
+    assert _search(db, "the")["hits"] == []
+
+
+def test_as_typed_keeps_the_prefix_past_the_word_cap(db: ConversationStore) -> None:
+    db.replace_session(session("s1", ["the deposit cleared"]))
+    words = " ".join(f"word{index}" for index in range(search_module.MAX_QUERY_TOKENS + 4))
+
+    assert [hit["session_id"] for hit in _search(db, f"{words} depos", as_typed=True)["hits"]] == [
+        "s1"]
+
+
+@pytest.mark.parametrize("query", [
+    '"', 'a" OR b', "foo*", "(", "-x", "NEAR(a b)", "col:umn", "dep OR", "^dep", '""*',
+    "\U0001f600", "\u00b2\u00b3 \u2160", "x" * 200, "depos " * 33, "   ",
+])
+def test_as_typed_treats_query_syntax_as_plain_text(db: ConversationStore, query: str) -> None:
+    db.replace_session(session("s1", ["the deposit cleared near foo"]))
+
+    result = _search(db, query, as_typed=True)
+
+    assert result["ok"] is True and result["mode"] == "lexical"
+    assert all(hit["session_id"] == "s1" for hit in result["hits"])
+
+
+@pytest.mark.parametrize("query", ['"', "(", "-x", "*", "a b c", "\U0001f600", "   "])
+def test_as_typed_without_a_searchable_word_finds_nothing(
+    db: ConversationStore, query: str
+) -> None:
+    db.replace_session(session("s1", ["a b c x marks the spot"]))
+
+    assert _search(db, query, as_typed=True)["hits"] == []
+
+
+def test_as_typed_keeps_scope_and_bounds(db: ConversationStore) -> None:
+    db.replace_session(session("mine", ["deposit one", "deposit two", "deposit three"],
+                               project_id="p1"))
+    db.replace_session(session("other", ["deposit four"], project_id="p2"))
+    db.replace_session(session("hidden", ["deposit five"], project_id="p1"))
+
+    hits = _search(db, "depos", project_id="p1", exclude_session_ids=["hidden"],
+                   as_typed=True, limit=10)["hits"]
+
+    assert [hit["session_id"] for hit in hits] == ["mine", "mine"]

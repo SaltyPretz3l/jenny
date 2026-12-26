@@ -380,3 +380,34 @@ test('cancel retries with new request ids are accepted without repeating backend
   assert.equal(cancelCalls, 1);
 });
 
+
+test('row 257: a helper session is absent from sessions.list and reads as an unknown session on every by-id path', async (t) => {
+  const fixture = createFixture();
+  t.after(() => fixture.close());
+  const sessionId = await createSession(fixture);
+  const helperRow = { id: 'helper_1', title: 'Secret helper title', session_type: 'helper', updated_at: '2026-12-20T00:00:00.000Z', messages: [] };
+  const store = fixture.backend.sessionStore;
+  const realList = fixture.backend.listSessions.bind(fixture.backend);
+  fixture.backend.listSessions = async () => { const listed = await realList(); return { ...listed, data: [...listed.data, helperRow] }; };
+  const realGet = store.getSession.bind(store);
+  store.getSession = (id) => (id === 'helper_1' ? { ...helperRow } : realGet(id));
+  const realPeek = store.peekSessionSummary.bind(store);
+  store.peekSessionSummary = (id) => (id === 'helper_1' ? { ...helperRow } : realPeek(id));
+
+  const listed = await fixture.router.dispatch(command(fixture.a, 'sessions.list'), fixture.contextA);
+  assert.equal(listed.ok, true);
+  assert.deepEqual(listed.sessions.map((session) => session.session_id), [sessionId], 'the ordinary chat stays, the helper is gone');
+  assert.equal(JSON.stringify(listed).includes('Secret helper title'), false);
+
+  assert.equal(fixture.router.snapshot('helper_1'), fixture.router.snapshot('never_existed'), 'a snapshot of a helper reads as an unknown session');
+  const refused = async (operation, id) => {
+    const answer = await fixture.router.dispatch(command(fixture.a, operation, { title: 'x' }, { session_id: id }), fixture.contextA);
+    return { ok: answer.ok, error: answer.error && { ...answer.error, request_id: undefined } };
+  };
+  for (const operation of ['sessions.rename', 'sessions.snapshot']) {
+    const unknown = await refused(operation, 'never_existed');
+    assert.equal(unknown.ok, false, operation);
+    assert.deepEqual(await refused(operation, 'helper_1'), unknown, `${operation} on a helper answers as on an unknown session`);
+  }
+  assert.equal((await fixture.router.dispatch(command(fixture.a, 'sessions.snapshot', {}, { session_id: sessionId }), fixture.contextA)).ok, true);
+});

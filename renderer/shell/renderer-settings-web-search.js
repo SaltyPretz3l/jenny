@@ -94,8 +94,8 @@
       // The row carries its descriptor's id, so a refused save lands in its alert slot.
       id: 'webSearchProviderSelect',
       variant: 'row',
-      // Provider names run long ("Google Programmable Search"): the wide dropdown.
-      className: 'settings-field--sub settings-field--wide-control',
+      // Provider names run long ("Google Programmable Search"): at least the wide dropdown, wider when the name needs it.
+      className: 'settings-field--sub settings-field--wide-control settings-field--fit-select',
       dataset,
       label: jt('settings.tools.webSearch.providerLabel', 'Search provider'),
       labelFor: 'webSearchProviderSelect',

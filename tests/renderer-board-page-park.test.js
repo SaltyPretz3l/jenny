@@ -138,7 +138,7 @@ function pageHarness(t, { team = false, state = null, extra = '' } = {}) {
   const observers = [];
   window.ResizeObserver = class {
     constructor(callback) { this.callback = callback; this.live = false; observers.push(this); }
-    observe() { this.live = true; }
+    observe(target) { this.target = target; this.live = true; }
     disconnect() { this.live = false; }
   };
   const boards = makeSource();
@@ -171,7 +171,7 @@ test('while parked a size callback or a source change reads and renders nothing;
   await h.page.openBoard(two.id);
   h.runFrames();
   const workbench = h.doc.querySelector('[data-board-workbench]');
-  const [observer] = h.observers;
+  const observer = h.observers.find((entry) => entry.target === workbench); // the toolbar watches its own width too
   assert.equal(observer.live, true);
 
   h.page.park();
@@ -321,4 +321,22 @@ test('park gives the dock element back to where it was; resume docks the chat ag
   await flush();
   assert.equal(aside().parentNode, host, 'resumed: the chat is docked in the Board column again');
   assert.equal(state.ui.boardChatDockOpen, true);
+});
+
+test('a new board opens its name box though its own `created` event starts a newer list read', async (t) => {
+  const h = pageHarness(t);
+  const { source } = h.boards;
+  const { create, list } = source;
+  const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+  source.list = async (request) => { const answer = await list(request); await wait(5); return answer; };
+  source.create = async (request) => {
+    const made = await create(request);
+    setTimeout(() => source.rename({ boardId: made.board.id, name: `${made.board.name}!` }), 2);
+    return made;
+  };
+  await h.start();
+  await wait(20);
+  h.doc.querySelector('[data-board-action="new"], [data-wb-action="view:new-board"]').click();
+  await wait(60);
+  assert.equal(h.doc.querySelectorAll('[data-board-id] input').length, 1);
 });

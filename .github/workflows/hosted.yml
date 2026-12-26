@@ -1,98 +1,8 @@
 name: Hosted qualification
+# Started only by hand (owner, 2026-12-20): hosted qualification never runs on its own on GitHub
+# Actions. This file is the owner's step list for running it locally (docs/operations/HOSTED_JENNY.md).
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    paths:
-      - 'server/**'
-      - 'services/**'
-      - 'shared/**'
-      - 'shared/reasoning-effort-profiles.js'
-      - 'config/**'
-      - 'renderer/browser/**'
-      - 'renderer/shared/**'
-      - 'renderer/chat/**'
-      - 'renderer/inventory/**'
-      - 'renderer/shell/renderer-orchestration-controller.js'
-      - 'renderer/shell/renderer-runs-view.js'
-      - 'renderer/shell/renderer-runtime-limits-view.js'
-      - 'renderer/features/renderer-plan-document.js'
-      - 'renderer/features/renderer-memory-chat-entry.js'
-      - 'locales/**'
-      - 'sidecar/**'
-      - 'tests/server/**'
-      - 'tests/worker/**'
-      - 'tests/host-sandbox-bridge.test.js'
-      - 'tests/sidecar/test_host*.py'
-      - 'scripts/build-browser.js'
-      - 'scripts/packaging/**'
-      - 'native/Cargo.toml'
-      - 'native/Cargo.lock'
-      - 'native/.cargo/**'
-      - 'native/jenny-file-access/**'
-      - 'native/jenny-team-bridge/**'
-      - 'native/jenny-computer/**'
-      - 'tests/file-access-rules.test.js'
-      - 'tests/storage-roots.test.js'
-      - 'tests/attachment-asset-store.test.js'
-      - 'tests/sidecar/ai/tools/builtins/test_read_file_external.py'
-      - 'native/jenny-toolchain/**'
-      - 'native/jenny-win-proc/**'
-      - 'native/jenny-ndjson/**'
-      - 'package*.json'
-      - 'Dockerfile'
-      - 'Dockerfile.team'
-      - 'compose.host*.yml'
-      - 'compose.team.yml'
-      - 'docker-setup.*'
-      - '.dockerignore'
-      - '.github/workflows/hosted.yml'
-  pull_request:
-    paths:
-      - 'server/**'
-      - 'services/**'
-      - 'shared/**'
-      - 'shared/reasoning-effort-profiles.js'
-      - 'config/**'
-      - 'renderer/browser/**'
-      - 'renderer/shared/**'
-      - 'renderer/chat/**'
-      - 'renderer/inventory/**'
-      - 'renderer/shell/renderer-orchestration-controller.js'
-      - 'renderer/shell/renderer-runs-view.js'
-      - 'renderer/shell/renderer-runtime-limits-view.js'
-      - 'renderer/features/renderer-plan-document.js'
-      - 'renderer/features/renderer-memory-chat-entry.js'
-      - 'locales/**'
-      - 'sidecar/**'
-      - 'tests/server/**'
-      - 'tests/worker/**'
-      - 'tests/host-sandbox-bridge.test.js'
-      - 'tests/sidecar/test_host*.py'
-      - 'scripts/build-browser.js'
-      - 'scripts/packaging/**'
-      - 'native/Cargo.toml'
-      - 'native/Cargo.lock'
-      - 'native/.cargo/**'
-      - 'native/jenny-file-access/**'
-      - 'native/jenny-team-bridge/**'
-      - 'native/jenny-computer/**'
-      - 'tests/file-access-rules.test.js'
-      - 'tests/storage-roots.test.js'
-      - 'tests/attachment-asset-store.test.js'
-      - 'tests/sidecar/ai/tools/builtins/test_read_file_external.py'
-      - 'native/jenny-toolchain/**'
-      - 'native/jenny-win-proc/**'
-      - 'native/jenny-ndjson/**'
-      - 'package*.json'
-      - 'Dockerfile'
-      - 'Dockerfile.team'
-      - 'compose.host*.yml'
-      - 'compose.team.yml'
-      - 'docker-setup.*'
-      - '.dockerignore'
-      - '.github/workflows/hosted.yml'
 permissions:
   contents: read
 jobs:
@@ -144,15 +54,15 @@ jobs:
           cargo test --locked
       # The toolchain helper (row 224) ships on every OS: fmt, clippy and tests on the pinned
       # toolchain, then the built binary against the JS client's method allowlist.
-      - name: Toolchain helper crate gates
+      - name: Rust workspace crate gates
         shell: bash
         working-directory: native
         run: |
           export PATH="$HOME/.cargo/bin:$PATH"
           rustup component add clippy rustfmt --toolchain 1.99.1
           cargo fmt --all --check
-          cargo clippy -p jenny-toolchain -p jenny-ndjson -p jenny-win-proc -p jenny-computer -p jenny-team-bridge --release --all-targets --locked -- -D warnings
-          cargo test -p jenny-toolchain -p jenny-ndjson -p jenny-win-proc -p jenny-computer -p jenny-team-bridge --release --locked
+          cargo clippy --workspace --exclude jenny-launch --all-features --release --all-targets --locked -- -D warnings
+          cargo test --workspace --exclude jenny-launch --all-features --release --locked
       - name: Team bridge loopback with the built binary
         env:
           JENNY_REQUIRE_TEAM_BRIDGE: '1'
@@ -206,7 +116,8 @@ jobs:
         with:
           name: hosted-image-evidence
           path: hosted-evidence/
-          if-no-files-found: error
+          # A missing file fails a green job; after an earlier red step it only warns, so one failure reads as one.
+          if-no-files-found: ${{ job.status == 'success' && 'error' || 'warn' }}
           retention-days: 30
   windows-host:
     # The file tools of a Windows team host: the Rust crate native/jenny-file-access on a clean
@@ -287,13 +198,13 @@ jobs:
         run: |
           cargo clippy --release --all-targets --locked --features test-seams --target-dir target/seams -- -D warnings
           cargo test --release --locked --features test-seams --target-dir target/seams
-      - name: Toolchain helper crate gates
+      - name: Rust workspace crate gates
         shell: bash
         working-directory: native
         run: |
           cargo fmt --all --check
-          cargo clippy -p jenny-toolchain -p jenny-ndjson -p jenny-win-proc -p jenny-computer -p jenny-team-bridge --release --all-targets --locked -- -D warnings
-          cargo test -p jenny-toolchain -p jenny-ndjson -p jenny-win-proc -p jenny-computer -p jenny-team-bridge --release --locked
+          cargo clippy --workspace --all-features --release --all-targets --locked -- -D warnings
+          cargo test --workspace --all-features --release --locked
       - name: Team bridge loopback with the built binary
         env:
           JENNY_REQUIRE_TEAM_BRIDGE: '1'

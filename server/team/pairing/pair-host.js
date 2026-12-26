@@ -34,7 +34,11 @@ const REFUSED_POST_MS = 1000;
 const REQUEST_MAX_BYTES = 16;
 const REQUEST_TIMEOUT_MS = 5000;
 const MARKER_FILE = 'team-pairing-invite.json';
+// All of these reach the bridge child: createBridge (host-bridge.js) sends maxHandshakesPerSource and
+// refusedCooldownMs on its start line as max_handshakes_per_source and refused_cooldown_ms, which the
+// bridge child's admission table enforces per source.
 const PAIR_LIMITS = Object.freeze({
+  maxHandshakesPerSource: 2, refusedCooldownMs: 60_000,
   maxConnections: 2, maxStreamsPerConnection: 1, maxStreamsTotal: 2, maxHandshakes: 4, maxWaiting: 4,
 });
 const ROLES = Object.freeze(['member', 'read_only']);
@@ -157,7 +161,10 @@ function createPairHost({
     return (keyBytes) => {
       const bytes = Buffer.from(keyBytes);
       const same = bytes.length === joinerKey.length && crypto.timingSafeEqual(bytes, joinerKey);
-      if (same) return pairing.claimed || pairing.ended ? null : 'device';
+      // The joiner's key is admitted until the hand-over, even with the claim held: the stream claim
+      // (onSocketFor) refuses a second stream, and a null here would put the key in the bridge's 60 s
+      // cooldown, so a redial after the claim is given back would fail for a minute (JB-256).
+      if (same) return pairing.ended || pairing.handedOver ? null : 'device';
       pairing.refused += 1;
       if (!pairing.ended && !pairing.refusedTimer) postRefused(pairing);
       return null;
@@ -210,8 +217,11 @@ function createPairHost({
         timers.clearTimeout(timer);
         if (!newline || seen > REQUEST_MAX_BYTES) { socket.destroy(); return; }
         handed = true;
+        pairing.handedOver = true;
         const revealed = invites.reveal(pairing.inviteId);
-        if (!revealed.ok) { socket.destroy(); end(pairing, 'cancelled').catch(() => {}); return; }
+        const recorded = revealed.ok && audit({ kind: 'pair_handed_over', actorMemberId: ownerMemberId(),
+          detail: `pair_id=${pairing.pairId},invite_id=${pairing.inviteId}` });
+        if (recorded !== true) { socket.destroy(); end(pairing, 'cancelled').catch(() => {}); return; }
         socket.end(`${JSON.stringify({ v: 1, invite: revealed.invite })}\n`);
         say('INFO', 'team.pair.handed_over', {});
         post(stateMessage(pairing, 'handed_over'));
@@ -243,7 +253,7 @@ function createPairHost({
     const bootSecret = randomBytes(32);
     const pairing = {
       pairId: `pair_${randomBytes(8).toString('hex')}`, hostIp, code, pattern: patternOf(keys.hostPublicKey),
-      joinerPublicKey: keys.joinerPublicKey, inviteId: null, refused: 0, claimed: false, ended: false,
+      joinerPublicKey: keys.joinerPublicKey, inviteId: null, refused: 0, claimed: false, handedOver: false, ended: false,
       expiresAt: clock() + WINDOW_MS, bridge: null, listener: null, windowTimer: null, graceTimer: null, watchTimer: null,
     };
     const wipe = () => { keys.hostSeed.fill(0); keys.joinerSeed.fill(0); bootSecret.fill(0); };

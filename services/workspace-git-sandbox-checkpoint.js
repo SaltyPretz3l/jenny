@@ -15,6 +15,8 @@
  *    its stored pointer).
  *  - Refs live under refs/jenny/sandbox/<session>/<n> with their own
  *    retention, so they never prune turn checkpoints (or the reverse).
+ *  - An untracked credential file (`.env`, a key) stays out of the checkpoint, as it stays out of the
+ *    sandbox: write-back never touches it, and Git's store is no place for it (gate 2026-12-23).
  *  - One process-wide queue per root serializes every sandbox checkpoint
  *    operation on that root (restore point and Undo alike).
  */
@@ -25,6 +27,7 @@ const fsPromises = require('fs/promises');
 const nodePath = require('path');
 
 const { ToolPathPolicy } = require('./tools/tool-path-policy');
+const { checkpointOmissions, sandboxOmitSensitive } = require('./execution/desktop-workspace-snapshot');
 const { WORKSPACE_GIT_ERROR_CODES, workspaceGitError } = require('./workspace-git-errors');
 const { classifyExpectedOutcome, runWorkspaceGit } = require('./workspace-git-executor');
 const { createCheckpointTransactionRunner, createWorkspaceGitCheckpointApi } = require('./workspace-git-checkpoint');
@@ -99,6 +102,7 @@ function createSandboxCheckpointApi({
   log = () => {},
   retention = {},
   untrackedLimits = {},
+  omitSensitive = sandboxOmitSensitive(),
 } = {}) {
   const gitExec = createSandboxGitExec(exec);
   const fsImpl = fs || fsPromises;
@@ -138,6 +142,7 @@ function createSandboxCheckpointApi({
     log,
     retention,
     untrackedLimits,
+    leaveOutOf: (folder, paths) => checkpointOmissions(folder, paths, omitSensitive),
     ...(fs ? { fs } : {}),
     resolveInsideRoot,
     trashItem,

@@ -140,6 +140,46 @@ describe('classifyBrowserUrl / Windows file URL handling', () => {
   });
 });
 
+describe('classifyBrowserUrl / remote and UNC file URLs (JB-243)', () => {
+  const options = { allowedFileRoots: ['C:/ws'] };
+
+  test('a file URL naming a host is denied even when its path sits under an allowed root', () => {
+    for (const url of [
+      'file://attacker.example/C:/ws/x.html',
+      'file://203.0.113.7/C:/ws/x.html',
+      'file://ATTACKER/C:/ws/x.html',
+    ]) {
+      const result = classifyBrowserUrl(url, options);
+      assert.equal(result.decision, 'deny', url);
+      assert.equal(result.reason, 'file_url_remote_host', url);
+      assert.equal(result.allowed_without_approval, false, url);
+    }
+  });
+
+  test('UNC and device path forms are denied', () => {
+    for (const url of [
+      'file:////attacker.example/C:/ws/x.html',
+      'file:///%5C%5Cattacker.example/C:/ws/x.html',
+      'file:///\\\\attacker.example/C:/ws/x.html',
+      'file:////%3F/C:/ws/x.html',
+    ]) {
+      assert.equal(classifyBrowserUrl(url, options).decision, 'deny', url);
+    }
+  });
+
+  test('the realpath-checked entry points keep the host refusal', async () => {
+    const url = 'file://attacker.example/C:/ws/x.html';
+    assert.equal((await classifyBrowserUrlForOpen(url, options)).decision, 'deny');
+    assert.equal(classifyBrowserUrlWithRealpathSync(url, options).decision, 'deny');
+  });
+
+  test('host-less and localhost file URLs under a root still classify as before', () => {
+    assert.equal(classifyBrowserUrl('file:///C:/ws/x.html', options).decision, 'allow');
+    assert.equal(classifyBrowserUrl('file://localhost/C:/ws/x.html', options).decision, 'allow');
+    assert.equal(classifyBrowserUrl('file://LOCALHOST/C:/ws/x.html', options).decision, 'allow');
+  });
+});
+
 describe('classifyBrowserUrlForOpen / realpath file containment', () => {
   test('allows existing file URLs whose real path stays inside the allowed root', async () => {
     const workspaceRoot = createTrackedTempDir('jenny-browser-url-policy-');

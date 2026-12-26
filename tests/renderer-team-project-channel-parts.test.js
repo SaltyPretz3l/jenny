@@ -99,3 +99,21 @@ test('a live card the host parks stays in the dock as a parked card, with no wit
   assert.equal(approvals.rowsHtml(), '');
   assert.equal(approvals.receiptsHtml(), 'RECEIPT:withdrawn', 'a withdrawal with nothing parked keeps its receipt');
 });
+
+test('a turn whose card waits durably says it waits, not Done; a resumed turn that ended is announced (2026-12-25)', () => {
+  const { createChannel } = require('../renderer/team/renderer-team-project-channel');
+  let calls = new Set(['call_w']);
+  const held = [{ id: 'u1', role: 'user', content: 'Write it', turn_id: 'turn_1', event_seq: 1 },
+    { id: 't1', role: 'tool_use', content: '', turn_id: 'turn_1', event_seq: 2, tool_call: { call_id: 'call_w', tool_name: 'write_file', input: {} } }];
+  const s = { snapshot: {}, stream: null, liveTurn: '', popTurn: 'turn_1', announced: '', thought: new Map(), steps: new Map(), error: '', closed: false };
+  const channel = createChannel({ s, history: { messages: () => held, topHtml: () => '', more: () => false },
+    approvals: { pending: () => [], waitingCalls: () => calls, rowsHtml: () => '', receiptsHtml: () => '' }, queue: { entries: () => [] },
+    rows: { html: () => '', keep() {} }, clock: () => 0, me: () => 'me', nameOf: () => '', role: () => 'writer', mayWrite: () => true, canStop: () => true,
+    running: () => false, streamId: () => '', asking: () => [], projectName: () => 'P', modelName: () => '', liveText: () => '', notes: () => [] });
+  const label = () => { const v = channel.view(); return channel.chipOf(v.turns[0], v).label; };
+  assert.equal(label(), 'Waiting for approval');
+  calls = new Set();
+  assert.match(label(), /^Done/);
+  assert.match(channel.announce(channel.view(), 'turn_resumed|live').text, /^Done/, 'the hidden line does not stay on "Jenny is working"');
+  assert.equal(channel.announce(channel.view(), 'turn_1|done'), null, 'said once');
+});

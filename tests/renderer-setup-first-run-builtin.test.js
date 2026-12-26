@@ -62,7 +62,7 @@ function createHarness(options = {}) {
     jennyShell: {
       llamaServer,
       engines,
-      models: { list: async () => (options.modelList || { data: [{ id: 'llama3.2:3b', engine_type: 'ollama', available: true }] }) },
+      models: { list: async () => (typeof options.modelList === 'function' ? options.modelList() : options.modelList || { data: [{ id: 'llama3.2:3b', engine_type: 'ollama', available: true }] }) },
     },
     setInterval: (fn) => { timers.push({ fn, active: true }); return timers.length; },
     clearInterval: (id) => { if (timers[id - 1]) timers[id - 1].active = false; },
@@ -532,7 +532,7 @@ test('refusal reasons surface exact space needed/free and duplicate/integrity me
   assert.match(noSpace, /4 GB/);
   const dup = helpers.refusalMessage({ reason: 'exists' }, 'Gemma 4', fmt);
   assert.match(dup, /already in your library/i);
-  const integrity = helpers.refusalMessage({ reason: 'hash_mismatch' }, 'Gemma 4', fmt);
+  const integrity = helpers.refusalMessage({ reason: 'sha256_mismatch' }, 'Gemma 4', fmt);
   assert.match(integrity, /verification/i);
 });
 
@@ -548,4 +548,46 @@ test('first-run model ranking prefers strongest fitting chat model and excludes 
   assert.equal(ranked[0]._firstRunRecommended, true);
   const embed = ranked.find((r) => r.tag === 'nomic-embed-text:latest');
   assert.equal(embed._chatUsable, false);
+});
+
+const engineModel = (id, gb) => ({ id, managed: 'llama-server', available: true, size: gb * GB });
+
+test('a download that failed while the sheet was closed shows its reason, keeps the installed model ready, and retries itself', async () => {
+  const harness = createHarness({
+    status: { ok: true, state: 'failed', repo: 'org/Other-GGUF', versionId: 'Q8_0', reason: 'save_failed', totalBytes: 5 * GB },
+    listing: { ok: true, versions: [{ id: 'Q8_0', downloadBytes: 5 * GB }] },
+    modelList: { data: [engineModel('my-model', 4)] },
+  });
+  await harness.mount();
+  assert.equal(badgeText(harness), 'Download stopped');
+  assert.match(textOf(harness), /could not add it to your library/);
+  assert.equal(harness.route.view().startTarget, 'my-model', 'the model already here can still start the chat');
+  harness.route.handleAction('builtin.download', null, {});
+  await settle();
+  assert.deepEqual(harness.called('startHfGgufDownload').at(-1)[1], { repo: 'org/Other-GGUF', versionId: 'Q8_0' });
+});
+
+test('installed models are ranked again once the offer brings the card memory, and helper models never count', async () => {
+  const offerGate = deferred();
+  const harness = createHarness({ offerGate, offer: { ok: true, available: true, pick: pick({ vramBytes: 24 * GB }) }, modelList: { data: [engineModel('qwen3-8b', 5), engineModel('gemma-4-27b', 17), engineModel('nomic-embed-text', 1)] } });
+  await harness.mount();
+  assert.equal(harness.route.view().startTarget, 'qwen3-8b', 'unknown card: the moderate model');
+  offerGate.resolve();
+  await settle();
+  assert.equal(harness.route.view().startTarget, 'gemma-4-27b', '24 GB card');
+  const onlyHelper = createHarness({ modelList: { data: [engineModel('nomic-embed-text', 1)] } });
+  await onlyHelper.mount();
+  assert.equal(onlyHelper.route.presence(), 'absent');
+});
+
+test('a model list that cannot be read is unknown, offers the download, and is read again', async () => {
+  let failing = true;
+  const harness = createHarness({ modelList: () => { if (failing) throw new Error('down'); return { data: [engineModel('my-model', 4)] }; } });
+  await harness.mount();
+  assert.equal(harness.route.presence(), 'unknown');
+  assert.equal(button(harness, 'builtin.download').disabled, false);
+  failing = false;
+  harness.route.refresh();
+  await settle();
+  assert.equal(harness.route.presence(), 'ready');
 });

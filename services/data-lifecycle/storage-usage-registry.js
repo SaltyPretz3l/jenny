@@ -22,7 +22,7 @@
 const path = require('node:path');
 const { DERIVED_INDEX_CHILDREN } = require('./derived-indexes');
 const { KNOWN_USER_DATA_CHILDREN, KNOWN_RUNTIME_CHILDREN } = require('./cleanup-service');
-const { STORAGE_ROOT_CHILDREN } = require('./storage-root-paths');
+const { STORAGE_ROOT_CHILDREN, isWithinOrEqual } = require('./storage-root-paths');
 
 const CATEGORY_IDS = Object.freeze(['chats', 'artifacts', 'jenny_other', 'logs', 'caches', 'leftovers', 'engines', 'personal']);
 const CLEARABLE_IDS = Object.freeze(['chats', 'artifacts', 'logs', 'caches', 'leftovers']);
@@ -62,12 +62,12 @@ const CHATS_CHILDREN = Object.freeze([
 ]);
 const LOGS_CHILDREN = Object.freeze(['logs', 'diagnostics']);
 // Chromium-owned directories are cleared through the session API, never removed.
-const BROWSER_CACHE_CHILDREN = Object.freeze([
-  'Cache', 'Code Cache', 'GPUCache', 'DawnGraphiteCache', 'DawnWebGPUCache', 'GrShaderCache',
-]);
+const BROWSER_CACHE_CHILDREN = Object.freeze(['Cache', 'Code Cache']);
+// The GPU process holds these open: the session API does not empty them while Jenny runs.
+const GRAPHICS_CACHE_CHILDREN = Object.freeze(['GPUCache', 'DawnGraphiteCache', 'DawnWebGPUCache', 'GrShaderCache']);
 const COMPILE_CACHE_CHILD = 'compile-cache';
 const IMAGE_SCRATCH_CHILD = 'image-engine-scratch';
-const CACHES_CHILDREN = Object.freeze([...BROWSER_CACHE_CHILDREN, COMPILE_CACHE_CHILD, IMAGE_SCRATCH_CHILD]);
+const CACHES_CHILDREN = Object.freeze([...BROWSER_CACHE_CHILDREN, ...GRAPHICS_CACHE_CHILDREN, COMPILE_CACHE_CHILD, IMAGE_SCRATCH_CHILD]);
 const LEFTOVERS_CHILDREN = Object.freeze(['exports']);
 const ENGINES_CHILDREN = Object.freeze(['engines', 'image-models.json', 'image-models.json.part']);
 
@@ -92,7 +92,7 @@ function categoryForUserDataChild(name) {
   return CLAIMED_BY_NAME.get(String(name || '').toLowerCase()) || 'personal';
 }
 
-// The Chromium cache directories under the profile, as measure roots.
+// The Chromium cache directories a clear empties, as measure roots.
 function browserCacheRoots(userDataPath) {
   return BROWSER_CACHE_CHILDREN.map((name) => ({ path: path.join(userDataPath, name) }));
 }
@@ -134,6 +134,12 @@ function userDataRootsFor(categoryId, ctx) {
     .map((name) => ({ path: join(name), exclude: [] }));
   if (categoryId === 'engines' && ctx.storageRoot) {
     for (const name of STORAGE_ROOT_CHILDREN) roots.push({ path: path.join(ctx.storageRoot, name), exclude: [] });
+  }
+  // The folder model downloads go to when it is apart from both (a new profile's `Jenny Models`): counted, never
+  // removed. One that holds either (a home folder) is left out, or that one's files would count twice.
+  if (categoryId === 'engines' && ctx.modelsDir && ![userDataPath, ctx.storageRoot].some((base) => base
+    && (isWithinOrEqual(base, ctx.modelsDir) || isWithinOrEqual(ctx.modelsDir, base)))) {
+    roots.push({ path: ctx.modelsDir, exclude: [] });
   }
   if (categoryId === 'chats') roots.push({ path: path.join(userDataPath, BACKGROUND_MEMORY_CHILD, IPC_PAYLOADS_CHILD), exclude: [] });
   if (categoryId === 'leftovers') {

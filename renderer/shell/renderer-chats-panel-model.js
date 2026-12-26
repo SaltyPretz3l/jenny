@@ -163,6 +163,12 @@
     return id === GENERAL_PROJECT_ID ? jt('projects.switcher.generalName', 'General') : jt('projects.filter.project', 'Project');
   }
 
+  // A new profile starts with every project but the active one closed; a stored open or close always wins.
+  function isProjectCollapsed(stored, id, freshProfile, currentId) {
+    var choice = stored && stored[id];
+    return typeof choice === 'boolean' ? choice : Boolean(freshProfile) && id !== currentId;
+  }
+
   /** Newest chat per project; only needed to order projects the switcher has not listed (first paint). */
   function newestByProject(sessions) {
     var newest = new Map();
@@ -214,7 +220,7 @@
 
   function projectGroup(id, bucket, tree, ctx) {
     var roots = bucket.roots;
-    var collapsed = !ctx.query && Boolean(ctx.collapsedProjects && ctx.collapsedProjects[id] === true);
+    var collapsed = !ctx.query && isProjectCollapsed(ctx.collapsedProjects, id, ctx.freshProfile, ctx.current);
     var wanted = collapsed ? 0 : Math.min(projectLimitOf(ctx, id), roots.length);
     // Every open project shows its first page; pages past it share one MAX_VISIBLE budget across
     // projects, so expanding many projects cannot mount the whole history. Search is already bounded.
@@ -266,6 +272,7 @@
       current: current,
       keyPrefix: scope === 'archived' ? 'archived_' : 'recent_',
       collapsedProjects: o.collapsedProjects,
+      freshProfile: o.freshProfile === true,
       projectLimits: o.projectLimits,
       labels: labels,
       projectName: typeof o.projectName === 'function' ? o.projectName : defaultProjectName,
@@ -327,6 +334,7 @@
     GENERAL_PROJECT_ID: GENERAL_PROJECT_ID,
     toneOf: toneOf,
     defaultProjectName: defaultProjectName,
+    isProjectCollapsed: isProjectCollapsed,
     buildChatsViewModel: buildChatsViewModel,
     projectPlacement: projectPlacement,
   };

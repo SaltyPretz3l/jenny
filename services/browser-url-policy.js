@@ -27,6 +27,7 @@
 const fs = require('fs/promises');
 const fsSync = require('fs');
 const path = require('path');
+const { isRemoteFileUrl } = require('./remote-file-url');
 
 const ALLOWED_LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1']);
 const ALLOWED_HTTP_SCHEMES = new Set(['http:', 'https:']);
@@ -160,6 +161,10 @@ function classifyBrowserUrl(rawUrl, options = {}) {
     return _decision(parsed, displayUrl, 'allow', 'localhost_http');
   }
   if (scheme === 'file:') {
+    // A host (or UNC/device path) makes Chromium read over SMB: never a workspace file.
+    if (isRemoteFileUrl(parsed.toString())) {
+      return _decision(parsed, displayUrl, 'deny', 'file_url_remote_host');
+    }
     return _isWithinAllowedFileRoots(parsed, allowedRoots)
       ? _decision(parsed, displayUrl, 'allow', 'workspace_file_url')
       : _decision(parsed, displayUrl, 'deny', 'file_url_outside_allowed_roots');

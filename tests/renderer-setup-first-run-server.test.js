@@ -192,6 +192,8 @@ test('every failure code maps to its plain sentence, badge and a primary Check a
     { code: 'malformed_catalog', sentence: SENTENCES.notReached(address), badge: 'Not reached', tone: 'danger' },
     { code: 'catalog_too_large', sentence: SENTENCES.notReached(address), badge: 'Not reached', tone: 'danger' },
     { code: 'non_local_endpoint', sentence: SENTENCES.publicAddress, badge: 'Not reached', tone: 'danger' },
+    { code: 'ollama_address', sentence: 'Jenny can use Ollama only at http://127.0.0.1:11434.', badge: 'Not reached', tone: 'danger' },
+    { code: 'this_computer_only', sentence: 'This server type works only on this computer.', badge: 'Not reached', tone: 'danger' },
     { code: 'invalid_url', sentence: SENTENCES.publicAddress, badge: 'Not reached', tone: 'danger' },
     { code: 'model_loading', sentence: SENTENCES.loading, badge: 'Not reached', tone: 'warning' },
     { code: 'request_timeout', sentence: SENTENCES.timeout(address), badge: 'Not reached', tone: 'danger' },

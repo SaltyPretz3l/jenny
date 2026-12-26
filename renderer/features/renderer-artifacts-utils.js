@@ -118,8 +118,9 @@
             mermaidUtils.attachMermaidControls(host);
           }
         },
-        onFailure: () => {
-          if (!startIframeMermaidPreview(host, mermaidSource, renderId)) {
+        onFailure: (result) => {
+          // A diagram over the size limits is never drawn, in the iframe either: depth has no Mermaid-side cap.
+          if (result?.tooLarge === true || !startIframeMermaidPreview(host, mermaidSource, renderId)) {
             host.innerHTML = '<div class="artifacts-empty">' + jt('artifacts.mermaid.previewUnavailable', 'Preview unavailable. Mermaid source is shown below.') + '</div>';
           }
         },
@@ -536,7 +537,7 @@
     // syncs the V2-only chrome (footer meta, save/revert visibility, version
     // stepper, edit/copy state) from current state. No-op when V2 isn't
     // installed (flag-off or module unavailable).
-    // Panel-header "Open in IDE" (V3 chrome, renderer-artifact-panel-chrome-render.js).
+    // Panel-header "Open in Workspace" (V3 chrome, renderer-artifact-panel-chrome-render.js).
     // It is a FILE-PREVIEW affordance only: an artifact's displayPath points
     // inside the internal .jenny/artifacts/<session>/ sandbox rather than at a
     // user source file, so artifact mode has no dependable IDE target and the

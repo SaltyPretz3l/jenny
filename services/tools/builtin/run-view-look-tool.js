@@ -7,7 +7,8 @@
  * comes from the renderer) and this file maps it to a result. The picture goes to a model on this
  * computer only. Only the one text line is ever saved; the picture is forwarded as a preview image. */
 
-const { isLocalEngine, openAiCompatibleUrlFromService } = require('../../backend/session-lockdown-gate');
+const { loadedEngineIsLocal } = require('../../backend/session-lockdown-gate');
+const { turnView } = require('../../backend/turn-stack-slot');
 const { manifestSchema } = require('./tool-result');
 const { checkRunViewCall, failure, reasonWord } = require('./run-view-tool-support');
 
@@ -18,8 +19,7 @@ const LOCAL_ONLY = 'Pictures of the program are only sent to a model running on 
 
 function engineIsLocal(context) {
   try {
-    const service = context.backendService;
-    return isLocalEngine(service?.currentEngineType, openAiCompatibleUrlFromService(service));
+    return loadedEngineIsLocal(turnView(context.backendService, context.streamId));
   } catch (_error) {
     return false;
   }

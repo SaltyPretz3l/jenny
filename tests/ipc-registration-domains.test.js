@@ -73,7 +73,7 @@ const CASES = [
   [chatIpc.registerChatStreamIpcHandlers, 'ipcAuthorization', {},
     'chat.startStream chat.editAndRegenerate chat.retryUnsavedReply chat.discardUnsavedReply'
     + ' chat.getActiveTurnState chat.cancelStream chat.offerSteer chat.withdrawSteer chat.compactNow chat.firstSession handoff.generateNote attachments.pick'
-    + ' attachments:prepare-dropped-paths attachments.prepare attachments.saveImageAsset attachments.releaseAssets'],
+    + ' attachments:prepare-dropped-paths attachments.prepare attachments.saveImageAsset attachments.makePictureSmaller attachments.releaseAssets'],
   [workspaceIpc.registerWorkspaceStateIpcHandlers, 'workspaceAuthorization', {
     app: { getPath: () => USER_DATA }, backendService: {}, shellConfigService: {},
   },
@@ -100,7 +100,8 @@ const CASES = [
   [homeCompanionIpc.registerCompanionIpcHandlers, 'ipcAuthorization', {},
     'proactive.getState companion.getState companion.setMode companion.addFollowUp companion.updateFollowUp'
     + ' companion.deferFollowUp companion.activateFollowUp companion.resolveFollowUp companion.archiveFollowUp'
-    + ' companion.unarchiveFollowUp companion.deleteFollowUp suggestions.generate commit.generateMessage'],
+    + ' companion.unarchiveFollowUp companion.deleteFollowUp suggestions.generate commit.generateMessage'
+    + ' prompt.enhance prompt.cancelEnhance'],
   [homeCompanionIpc.registerProactiveIpcHandlers, 'ipcAuthorization', {},
     'proactive.chooseWorkspaceRoot proactive.clearWorkspaceRoot proactive.upsertReminder proactive.deleteReminder'],
   [appShellIpc.registerUiSettingsIpcHandlers, 'ipcAuthorization', {},
@@ -113,7 +114,9 @@ const CASES = [
   [toolsIpc.registerToolIpcHandlers, 'ipcAuthorization', {},
     'tools.list tools.approve tools.buildAcceptedPlan tools.deny tools.getPermissions tools.clearPermission'
     + ' tools.removePermissionRule tools.listParked tools.answerParked tools.listFileAccessRules'
-    + ' tools.pickFileAccessTarget tools.saveFileAccessRule tools.removeFileAccessRule'],
+    + ' tools.pickFileAccessTarget tools.saveFileAccessRule tools.removeFileAccessRule'
+    + ' tools.saveFileAccessExclusion tools.removeFileAccessExclusion tools.listProjectToolRules'
+    + ' tools.previewProjectToolRule tools.saveProjectToolRule tools.removeProjectToolRule tools.restoreProjectToolRule'],
 ];
 
 describe('ipc-registration domain modules', () => {

@@ -256,3 +256,72 @@ test('missing shell does not break guard wiring', () => {
   assert.doesNotThrow(() => webContents.emit('will-navigate', event, 'https://example.com'));
   assert.equal(event.prevented, true);
 });
+
+// JB-423: `will-navigate` is the main frame only, so a sandboxed preview could navigate itself to a web page.
+function createGuardedWindow(currentUrl = LAUNCH_URL) {
+  const webContents = createFakeWebContents(currentUrl);
+  const shell = createCaptureShell();
+  const logs = [];
+  attachMainWindowNavigationGuards({
+    windowRef: createFakeWindow(webContents),
+    shell,
+    log: (level, event, details) => logs.push({ level, event, details }),
+  });
+  // Electron passes one details event to will-frame-navigate, and the old positional arguments too to will-redirect.
+  const emit = (eventName, url, isMainFrame, ...legacy) => {
+    const event = Object.assign(createNavEvent(), { url, isMainFrame });
+    webContents.emit(eventName, event, ...legacy);
+    return event.prevented;
+  };
+  return { emit, shell, logs };
+}
+
+test('a frame inside the app window may only load the frame documents of the app', () => {
+  const { emit, shell, logs } = createGuardedWindow();
+  for (const url of [
+    'jenny-artifact://frame/1b4e28ba-2fa1-11d2-883f-0016d3cca427',
+    'jenny-sketch://frame/sketch-frame.html',
+    'file:///C:/Projects/jenny/mermaid-frame.html',
+    'about:blank',
+    'about:srcdoc',
+  ]) {
+    assert.equal(emit('will-frame-navigate', url, false), false, `allowed: ${url}`);
+  }
+  assert.deepEqual(logs, []);
+  for (const url of [
+    'https://example.com/?data=secret',
+    'http://127.0.0.1:11434/api/tags',
+    'data:text/html,hi',
+    'blob:null/1b4e28ba',
+    'file:///C:/Projects/jenny/index.html',
+    'file:///C:/Users/example/mermaid-frame.html',
+    'file:///C:/Projects/jenny/mermaid-frame.html?x=1',
+    'file://attacker.example/Projects/jenny/mermaid-frame.html',
+    'jenny-artifact://other/x',
+    'jenny-sketch://other/sketch-frame.html',
+    'about:config',
+    '',
+    'not a url',
+  ]) {
+    assert.equal(emit('will-frame-navigate', url, false), true, `blocked: ${url}`);
+  }
+  assert.deepEqual(shell.opened, [], 'a frame never opens the OS browser');
+  assert.ok(logs.every((entry) => entry.event === 'window.frame_navigation_blocked'));
+  assert.deepEqual(logs[0].details, { scheme: 'https' }, 'the scheme only');
+});
+
+test('a redirect inside a frame is stopped and never handed to the OS browser', () => {
+  const { emit, shell } = createGuardedWindow();
+  assert.equal(emit('will-redirect', 'https://example.com/landing', false), true);
+  assert.equal(emit('will-redirect', undefined, undefined, 'https://example.com/landing', false, false), true, 'the positional form');
+  assert.equal(emit('will-redirect', 'jenny-artifact://frame/x', false), false);
+  assert.deepEqual(shell.opened, []);
+});
+
+test('the main frame is judged once, by will-navigate', () => {
+  const { emit, shell } = createGuardedWindow();
+  assert.equal(emit('will-frame-navigate', 'https://example.com/a', true), false, 'left to will-navigate');
+  assert.deepEqual(shell.opened, []);
+  assert.equal(emit('will-navigate', undefined, undefined, 'https://example.com/a'), true);
+  assert.deepEqual(shell.opened, ['https://example.com/a']);
+});

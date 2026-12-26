@@ -35,6 +35,7 @@ module.exports = Object.freeze({
   'chatWorkspace.writeInstructionFile': invokeMethod('chat-workspace:write-instruction-file'),
   'chatWorkspace.listWorktrees': invokeMethod('chat-workspace:list-worktrees'),
   'chatWorkspace.selectWorktree': invokeMethod('chat-workspace:select-worktree'),
+  'chatWorkspace.deleteHelperWorktree': invokeMethod('chat-workspace:delete-helper-worktree'),
   'chatWorkspace.onChanged': subscribeMethod('chat-workspace:changed'),
   // changePictures.*: before and after pictures of the pages a change touched
   // (row 122). The request names a chat, a turn and that turn's change records;

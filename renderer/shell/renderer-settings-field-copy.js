@@ -530,7 +530,7 @@
     offlineLocalOnlyToggle: {
       label: jt('settings.fieldCopy.offlineLocalOnlyToggle.label', 'Force local inference'),
       description: jt('settings.fieldCopy.offlineLocalOnlyToggle.help', 'Blocks every cloud model.'),
-      detail: jt('settings.fieldCopy.offlineLocalOnlyToggle.detail', 'Governs model inference only. Tools, extensions, sign-in, updates and other services may still use the network. It needs an Ollama model as the local default.'),
+      detail: jt('settings.fieldCopy.offlineLocalOnlyToggle.detail', 'Also turns off web search, page fetch, the browser tool, remote MCP servers and downloads. Commands, local extensions, sign-in and update checks may still use the network. It needs an Ollama model as the local default.'),
       sectionId: 'offline',
       keywords: [jt('settings.fieldCopy.offlineLocalOnlyToggle.keywords.localInference', 'local inference'), jt('settings.fieldCopy.offlineLocalOnlyToggle.keywords.offlineInference', 'offline inference'), jt('settings.fieldCopy.offlineLocalOnlyToggle.keywords.noCloudInference', 'no cloud inference'), jt('settings.fieldCopy.offlineLocalOnlyToggle.keywords.onDeviceModel', 'on device model')],
     },

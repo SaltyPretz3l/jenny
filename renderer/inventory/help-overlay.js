@@ -410,7 +410,7 @@
           closeButtonEl.removeEventListener('click', handleCloseClick);
         }
         hostEl.hidden = true;
-        hostEl.innerHTML = '';
+        hostEl.replaceChildren();
       }
       currentBeforeClose = null;
       if (usingManager) {

@@ -71,7 +71,6 @@
   color: var(--text-primary);
   font-size: var(--tl-font-body);
   line-height: 1.55;
-  max-width: 68ch;
 }
 
 .plan-document__steps {
@@ -87,7 +86,6 @@
   position: relative;
   padding-inline-start: 30px;
   counter-increment: plan-step;
-  max-width: 76ch;
 }
 
 .plan-document__steps > li::before {
@@ -111,7 +109,6 @@
 
 .plan-document__step-lead {
   display: block;
-  padding-inline-end: 64px;
   color: var(--text-primary);
   font-size: var(--tl-font-body);
   font-weight: var(--tl-weight-label);
@@ -126,7 +123,6 @@
 
 .plan-document__step-flow {
   display: block;
-  padding-inline-end: 64px;
   color: var(--text-secondary);
   font-size: var(--tl-font-body);
 }
@@ -138,9 +134,16 @@
 
 .plan-document__step-plain {
   display: block;
-  padding-inline-end: 64px;
   color: var(--text-primary);
   font-size: var(--tl-font-body);
+}
+
+/* Step text fills the card to Build it; only its first line gives way to the hover controls. */
+.plan-document :is(.plan-document__step-lead, .plan-document__step-flow, .plan-document__step-plain)::before {
+  content: '';
+  float: inline-end;
+  width: 64px;
+  height: 1lh;
 }
 
 :is(.plan-document__summary, .plan-document__step-text, .plan-document__check) code {
@@ -197,10 +200,6 @@
 .plan-document__add-step {
   margin-top: calc(-1 * var(--space-3));
   padding-inline-start: 20px;
-}
-
-.plan-document__section {
-  max-width: 76ch;
 }
 
 .plan-document__section > summary {

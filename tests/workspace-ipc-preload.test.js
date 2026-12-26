@@ -311,7 +311,7 @@ test('guidance IPC handlers and preload helpers expose skills and no retired tip
     handle(channel, handler) {
       handlers.set(channel, handler);
     },
-  }, skillService);
+  }, skillService, { authorization: { authorize: () => true } });
 
   assert.deepEqual(await handlers.get('skills:get-state')(), {
     featureEnabled: true,
@@ -400,6 +400,7 @@ test('feature IPC handlers and preload helpers expose the consolidated feature s
       handlers.set(channel, handler);
     },
   }, {
+    authorization: { authorize: () => true },
     getState() {
       return payload;
     },
@@ -538,7 +539,7 @@ test('ipc contract invoke registration validates bridge paths and registers cano
   }, {
     'workspace.getState': () => ({ ok: true }),
     'workspace.updateState': (_, patch) => patch,
-  });
+  }, { authorize: () => true });
 
   assert.deepEqual(await handlers.get('workspace:get-state')(), { ok: true });
   assert.deepEqual(await handlers.get('workspace:update-state')(null, { activeSessionId: 'sess_10' }), {

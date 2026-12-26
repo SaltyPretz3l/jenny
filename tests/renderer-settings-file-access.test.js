@@ -109,13 +109,18 @@ test('the group sits before Saved rules and lists only projects with a folder, p
   assert.ok(group.nextElementSibling.querySelector('#permissionsRulesHeading'), 'inserted immediately before the Saved rules group');
   assert.equal(group.getAttribute('role'), 'group');
   assert.equal(group.getAttribute('aria-labelledby'), 'permissionsFileAccessHeading');
-  const options = [...group.querySelectorAll('#file-access-project option')];
+  const shared = h.q('#permissionsProjectRulesGroup');
+  assert.equal(shared.nextElementSibling, group, 'the shared project group is directly above File access');
+  assert.equal(shared.querySelector('h4').textContent, 'Rules for one project');
+  assert.match(shared.textContent, /The three lists below apply only in this project's chats\./);
+  assert.equal(group.querySelector('select'), null, 'one Project select for all the lists');
+  const options = [...shared.querySelectorAll('#file-access-project option')];
   assert.deepEqual(options.map((o) => o.textContent), ['Tax returns 2026 · D:\\Work\\tax', 'Garden · D:\\Work\\garden']);
-  assert.equal(group.querySelector('#file-access-project').value, 'p2');
+  assert.equal(shared.querySelector('#file-access-project').value, 'p2');
   assert.deepEqual(h.api.calls.filter((c) => c[0] === 'list').map((c) => c[1].projectId), ['p2']);
-  const scope = group.querySelector('.file-access-scope');
+  const scope = shared.querySelector('.file-access-scope');
   assert.equal(scope.textContent, 'This computer');
-  assert.ok(scope.compareDocumentPosition(group.querySelector('#file-access-project')) & 4, 'the scope line is above the select');
+  assert.ok(scope.compareDocumentPosition(shared.querySelector('#file-access-project')) & 4, 'the scope line is above the select');
   const heading = group.querySelector('.file-access-heading-row');
   assert.ok(heading.querySelector('#permissionsFileAccessHeading') && heading.querySelector('[data-action="file-access-add"]'));
 });
@@ -163,7 +168,7 @@ test('loading, empty, load-failed, read-only and no-project states', async () =>
   assert.equal(none.q('#file-access-project').disabled, true);
   assert.equal(none.q('#file-access-project option').textContent, 'No project has a folder yet');
   assert.equal(none.q('[data-action="file-access-add"]').disabled, true);
-  assert.match(none.group().textContent, /A rule belongs to one project\. Create a project with a folder in Settings › Projects first\./);
+  assert.match(none.q('#permissionsProjectRulesGroup').textContent, /A rule belongs to one project\. Create a project with a folder in Settings › Projects first\./);
   assert.equal(none.api.calls.length, 0, 'rules are not fetched without a project');
 });
 
@@ -359,6 +364,29 @@ test('Remove acts at once, raises an Undo toast and moves focus; Undo saves the 
   assert.equal(h.api.calls.filter((c) => c[0] === 'save').length, 1, 'Undo runs once');
 });
 
+test('Undo after a project switch restores in its own project with its revision, and a refusal is said in a toast (JB-541)', async () => {
+  const undoFromOtherProject = async (options) => {
+    const h = mount({ rules: { p1: [rule('r1', 'a.txt')], p2: [] }, ...options });
+    await h.render();
+    h.click(h.q('[data-action="file-access-remove"]'));
+    await settle();
+    h.q('#file-access-project').value = 'p2';
+    h.q('#file-access-project').dispatchEvent(new h.dom.window.Event('change', { bubbles: true }));
+    await settle();
+    h.api.store.revision = 20; // changed elsewhere since p2 was read
+    h.toasts[0].actions[0].onClick();
+    await settle();
+    return h;
+  };
+  const h = await undoFromOtherProject();
+  assert.deepEqual(h.api.calls.find((c) => c[0] === 'save')[1], { projectId: 'p1', path: 'D:\\Docs\\a.txt', kind: 'file', expectedRevision: 20 });
+
+  fileAccess.resetFileAccessCache();
+  const failing = await undoFromOtherProject({ saveResult: () => ({ ok: false, error: { code: 'x', message: 'That file is gone.' } }) });
+  assert.match(failing.toasts[1].message, /That file is gone\./);
+  assert.doesNotMatch(failing.group().textContent, /That file is gone/);
+});
+
 test('removing the last rule moves focus to Add; a failed remove leaves the row and says why', async () => {
   const h = mount({ rules: { p1: [rule('r1', 'a.txt')], p2: [] } });
   await h.render();
@@ -445,4 +473,125 @@ test('a refused outside read offers Manage file access; other failures do not', 
   await controller.handleErrorRecoveryAction({ action: 'open_file_access_settings' });
   assert.deepEqual(opened, [['permissions', { source: 'file_access_tool_row', focusId: 'permissionsFileAccessGroup' }]]);
   dom.window.close();
+});
+
+// --- leave out (row 252) ------------------------------------------------------
+
+const except = (id, name, over = {}) => ({ id, kind: 'folder', path: `D:\\Reference\\${name}`, name, status: 'ok', ...over });
+const folderRule = (exclusions = []) => rule('r1', 'Reference', { kind: 'folder', path: 'D:\\Reference', exclusions });
+
+function leaveOutApi(options = {}) {
+  const api = fakeApi({ rules: { p1: [folderRule(options.exclusions), rule('r2', 'a.txt')], p2: [] },
+    pick: options.pick || { ok: true, path: 'D:\\Reference\\<img src=x>', name: '<img src=x>' }, removeResult: options.removeResult });
+  const find = (id) => Object.values(api.store.rules).flat().find((entry) => entry.id === id);
+  api.saveFileAccessExclusion = async (args) => {
+    api.calls.push(['leaveOut', args]);
+    if (options.saveError) return { ok: false, error: { code: options.saveError, message: 'x' } };
+    api.store.revision += 1;
+    const target = find(args.ruleId);
+    target.exclusions = [...target.exclusions, except(`e${api.store.revision}`, args.path.split('\\').pop(), { kind: args.kind, path: args.path })];
+    return { ok: true, revision: api.store.revision, rule: { ...target } };
+  };
+  api.removeFileAccessExclusion = async (args) => {
+    api.calls.push(['takeBack', args]);
+    api.store.revision += 1;
+    const target = find(args.ruleId);
+    const exclusion = target.exclusions.find((entry) => entry.id === args.id);
+    target.exclusions = target.exclusions.filter((entry) => entry.id !== args.id);
+    return { ok: true, revision: api.store.revision, exclusion };
+  };
+  return api;
+}
+
+const leaveOut = (h) => h.q('[data-rule-id="r1"] [data-action="file-access-leave-out"]');
+
+test('Leave out… is on folder rows only; the confirm names the real folder and project, and saving lists it as text', async () => {
+  let release;
+  const api = leaveOutApi();
+  const answer = api.pickFileAccessTarget.bind(api);
+  api.pickFileAccessTarget = (args) => new Promise((resolve) => { release = () => resolve(answer(args)); });
+  const h = mount({ api, menuChoice: 1 });
+  await h.render();
+  assert.equal(h.q('[data-rule-id="r2"] [data-action="file-access-leave-out"]'), null);
+  h.click(leaveOut(h));
+  await settle();
+  assert.deepEqual(h.menus[0].items.map((item) => item.label), ['File…', 'Folder…']);
+  assert.equal(leaveOut(h).disabled, true, 'disabled while the picker is open');
+  release();
+  await settle();
+  assert.deepEqual(api.calls.find((c) => c[0] === 'pick')[1], { projectId: 'p1', kind: 'folder', ruleId: 'r1' });
+  assert.equal(leaveOut(h).disabled, true, 'disabled while the confirm is open');
+  assert.equal(h.q('.file-access-confirm p').textContent, 'Jenny will not open, list or search <img src=x> in Tax returns 2026 chats, even though Reference is allowed. It does not cover commands Jenny runs or MCP servers, which have their own access. Earlier replies stay as they are.');
+  assert.equal(h.group().querySelector('img'), null);
+  h.click(h.q('[data-action="file-access-save"]'));
+  await settle();
+  assert.deepEqual(api.calls.find((c) => c[0] === 'leaveOut')[1], { projectId: 'p1', ruleId: 'r1', kind: 'folder', path: 'D:\\Reference\\<img src=x>', expectedRevision: 7 });
+  const row = h.q('.file-access-except-text');
+  assert.equal(row.textContent, 'Except folder <img src=x>');
+  assert.equal(row.getAttribute('title'), 'D:\\Reference\\<img src=x>');
+  assert.equal(h.q('img'), null);
+  assert.equal(h.active(), leaveOut(h));
+});
+
+test('Cancel returns focus to Leave out…; a pick outside the folder or already left out is said plainly', async () => {
+  const cancel = mount({ api: leaveOutApi() });
+  await cancel.render();
+  cancel.click(leaveOut(cancel));
+  await settle();
+  cancel.keydown(cancel.q('[data-action="file-access-cancel"]'), 'Escape');
+  assert.equal(cancel.q('.file-access-confirm'), null);
+  assert.equal(cancel.active(), leaveOut(cancel));
+  for (const [saveError, text] of [['not_in_folder', /is not inside this folder/], ['already_left_out', /Already left out\./]]) {
+    fileAccess.resetFileAccessCache();
+    const h = mount({ api: leaveOutApi({ saveError }) });
+    await h.render();
+    h.click(leaveOut(h));
+    await settle();
+    h.click(h.q('[data-action="file-access-save"]'));
+    await settle();
+    assert.match(h.group().textContent, text);
+  }
+});
+
+test('a missing exclusion warns; Remove is at once, focuses Add, and Undo leaves it out again', async () => {
+  const api = leaveOutApi({ exclusions: [except('e1', 'payslips', { status: 'missing' })] });
+  const h = mount({ api });
+  await h.render();
+  const item = h.q('.file-access-except');
+  assert.ok(item.querySelector('.status-dot--warn'));
+  assert.match(item.textContent, /Not found\. If you moved it, leave it out again\./);
+  h.click(item.querySelector('[data-action="file-access-exclusion-remove"]'));
+  await settle();
+  assert.deepEqual(api.calls.find((c) => c[0] === 'takeBack')[1], { ruleId: 'r1', id: 'e1', expectedRevision: 7 });
+  assert.equal(h.q('.file-access-except'), null);
+  assert.equal(h.active(), h.q('[data-action="file-access-add"]'));
+  h.toasts[0].actions[0].onClick();
+  await settle();
+  assert.deepEqual(api.calls.find((c) => c[0] === 'leaveOut')[1], { projectId: 'p1', ruleId: 'r1', kind: 'folder', path: 'D:\\Reference\\payslips', expectedRevision: 8 });
+  assert.ok(h.q('.file-access-except'));
+});
+
+test('removing a folder with something left out says Undo brings both back', async () => {
+  const h = mount({ api: leaveOutApi({ exclusions: [except('e1', 'payslips')] }) });
+  await h.render();
+  h.click(h.q('[data-rule-id="r1"] [data-action="file-access-remove"]'));
+  await settle();
+  assert.equal(h.toasts[0].message, 'Removed. Jenny can no longer read Reference. What she already read stays in earlier replies. Undo brings back the folder and what you left out.');
+});
+
+test('a list answer for a project no longer selected is dropped', async () => {
+  const api = fakeApi({ rules: { p1: [rule('r1', 'a.txt')], p2: [rule('r2', 'garden.txt')] } });
+  const list = api.listFileAccessRules.bind(api);
+  let release;
+  api.listFileAccessRules = (args) => (args.projectId === 'p1' ? new Promise((resolve) => { release = () => resolve(list(args)); }) : list(args));
+  const h = mount({ api });
+  void h.render();
+  await settle();
+  h.q('#file-access-project').value = 'p2';
+  h.q('#file-access-project').dispatchEvent(new h.dom.window.Event('change', { bubbles: true }));
+  await settle();
+  release();
+  await settle();
+  assert.ok(h.q('[data-rule-id="r2"]'));
+  assert.equal(h.q('[data-rule-id="r1"]'), null);
 });

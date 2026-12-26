@@ -1,6 +1,6 @@
 'use strict';
 
-const { CACHE_COUNTER_FIELDS } = require('./api-provider-spend');
+const { CACHE_COUNTER_FIELDS, LONG_PROMPT_FIELDS } = require('./api-provider-spend');
 const { normalizeContextCalibration, normalizeToolTrimMark } = require('./session-context-usage');
 
 const POSITIVE_TELEMETRY_FIELDS = Object.freeze([
@@ -22,7 +22,7 @@ function positiveTelemetry(usage) {
 
 // Row 166 P2c: the sidecar sums the Anthropic prompt-cache counters over the turn into
 // `raw_usage`. That dict is not forwarded, so the counters the usage history prices from
-// ride as top-level non-negative integers (0 when absent).
+// ride as top-level non-negative integers (0 when absent; the long-prompt ones only when there are any).
 
 function cacheCounters(usage) {
   const raw = usage?.raw_usage && typeof usage.raw_usage === 'object' && !Array.isArray(usage.raw_usage)
@@ -34,6 +34,10 @@ function cacheCounters(usage) {
     const nested = Number(raw[field]);
     const value = Number.isFinite(top) && top > 0 ? top : nested;
     counters[field] = Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0;
+  }
+  for (const field of LONG_PROMPT_FIELDS) {
+    const value = Number(usage?.[field] ?? raw[field]);
+    if (Number.isFinite(value) && value > 0) counters[field] = Math.trunc(value);
   }
   return counters;
 }

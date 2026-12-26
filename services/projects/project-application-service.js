@@ -13,8 +13,14 @@ const { ensureWorkspaceProject } = require('./workspace-project-provisioner');
 const { workspaceRootId } = require('../workspace-root-identity');
 const { assignSessionProjectDurably } = require('./session-project-assignment');
 const { PRIMARY_PROTECTED, isPrimaryRole } = require('../backend/primary-session');
+const { isHelperSession } = require('../backend/session-type');
 
 const REVIEW_DECISIONS = new Set(['auto', 'ask', 'deny', 'dismiss']);
+// A bulk scratch export (JB-261): at most this many chats, each id in the scratch service's own safe form, which
+// also names its subfolder.
+const MAX_SCRATCH_EXPORT_SESSIONS = 200;
+const { SAFE_SESSION_ID_RE } = require('./general-scratch-service');
+const isScratchSessionId = (id) => typeof id === 'string' && SAFE_SESSION_ID_RE.test(id) && !id.includes('..');
 
 const { isRecord: isPlainRecord } = require('../value-utils');
 
@@ -407,6 +413,8 @@ class ProjectApplicationService {
     let busyCount = 0;
     for (const record of records) {
       if (record?.project_id !== projectId) continue;
+      // Row 257 1E: a helper does not hold the folder: the change cancels its work instead.
+      if (isHelperSession(record)) continue;
       let busy = true;
       try {
         busy = this._isSessionBusy(record.id) !== false;
@@ -561,11 +569,11 @@ class ProjectApplicationService {
   }
 
   // Row 261 (Section 3): General per-chat scratch inspection, promotion, export, and cleanup.
-  listGeneralScratch(payload) {
+  async listGeneralScratch(payload) {
     if (!hasExactKeys(payload, ['session_id'])) return projectFailure('invalid_project_request');
     if (!this._generalScratch) return { ok: true, exists: false, files: [], totalBytes: 0 };
     try {
-      return { ok: true, ...this._generalScratch.listScratchFiles(payload.session_id) };
+      return { ok: true, ...await this._generalScratch.listScratchFiles(payload.session_id) };
     } catch (error) {
       return flatFailure(projectFailure(error?.code || 'invalid_project_request'));
     }
@@ -601,12 +609,35 @@ class ProjectApplicationService {
     };
   }
 
+  // One chat (`session_id`), or several (`session_ids`, JB-261): the bulk delete asks for one folder, and each
+  // chat's files go into their own subfolder named by its id, with a result per chat.
   async exportGeneralScratch(payload, { pickFolder } = {}) {
-    if (!hasExactKeys(payload, ['session_id'])) return flatFailure(projectFailure('invalid_project_request'));
+    const bulk = hasExactKeys(payload, ['session_ids']);
+    if (!bulk && !hasExactKeys(payload, ['session_id'])) return flatFailure(projectFailure('invalid_project_request'));
+    const ids = bulk ? payload.session_ids : null;
+    if (bulk && !(Array.isArray(ids) && ids.length >= 1 && ids.length <= MAX_SCRATCH_EXPORT_SESSIONS
+      && ids.every(isScratchSessionId) && new Set(ids).size === ids.length)) {
+      return flatFailure(projectFailure('invalid_project_request'));
+    }
     if (!this._generalScratch) return flatFailure(projectFailure('project_update_failed'));
     const picked = await this._pickFolderOnce(pickFolder, {});
     if (!picked.ok) return picked;
-    return this._generalScratch.exportScratchFiles(payload.session_id, picked.path);
+    if (!bulk) return this._generalScratch.exportScratchFiles(payload.session_id, picked.path);
+    const results = [];
+    let exportedCount = 0;
+    for (const id of ids) {
+      let result;
+      try {
+        result = await this._generalScratch.exportScratchFiles(id, path.join(picked.path, id));
+      } catch (error) {
+        result = { ok: false, reason: error?.code || 'export_failed' };
+      }
+      const ok = result?.ok === true;
+      const count = ok ? result.exportedCount || 0 : 0;
+      exportedCount += count;
+      results.push(ok ? { session_id: id, ok, exportedCount: count } : { session_id: id, ok, reason: result?.reason || 'export_failed' });
+    }
+    return { ok: true, exportedCount, exportDir: picked.path, results };
   }
 
   async deleteGeneralScratch(payload) {

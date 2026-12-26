@@ -503,3 +503,66 @@ test('row 251: a read-only project store refuses before the picker opens', async
   assert.equal(result.reason, 'project_store_read_only');
   assert.equal(opened, false);
 });
+
+// JB-261: a bulk delete's Save files asks for one folder; each chat's files go into their own subfolder, and every
+// chat reports its own result so only those saved are offered for deletion.
+test('bulk scratch export picks one folder and exports each chat into its own subfolder', async () => {
+  const fixture = createFixture();
+  const exports = [];
+  const generalScratchService = {
+    exportScratchFiles(sessionId, dir) {
+      exports.push([sessionId, dir]);
+      return sessionId === 'sess_bad' ? { ok: false, reason: 'unsafe_source' } : { ok: true, exportedCount: 2, exportDir: dir };
+    },
+  };
+  const application = fixture.createApplication({ generalScratchService });
+  let picks = 0;
+  const pickFolder = async () => { picks += 1; return { path: fixture.root }; };
+  const result = await application.exportGeneralScratch({ session_ids: ['sess_one', 'sess_bad', 'sess_two'] }, { pickFolder });
+  assert.equal(picks, 1);
+  assert.deepEqual(exports, [
+    ['sess_one', path.join(fixture.root, 'sess_one')],
+    ['sess_bad', path.join(fixture.root, 'sess_bad')],
+    ['sess_two', path.join(fixture.root, 'sess_two')],
+  ]);
+  assert.deepEqual(result, {
+    ok: true, exportedCount: 4, exportDir: fixture.root,
+    results: [
+      { session_id: 'sess_one', ok: true, exportedCount: 2 },
+      { session_id: 'sess_bad', ok: false, reason: 'unsafe_source' },
+      { session_id: 'sess_two', ok: true, exportedCount: 2 },
+    ],
+  });
+  for (const session_ids of [[], ['../up'], ['a', 'a'], 'sess_one', [7]]) {
+    const refused = await application.exportGeneralScratch({ session_ids }, { pickFolder });
+    assert.equal(refused.reason, 'invalid_project_request', JSON.stringify(session_ids));
+  }
+  assert.equal((await application.exportGeneralScratch({ session_ids: ['x1'], session_id: 'x1' }, { pickFolder })).reason,
+    'invalid_project_request');
+  assert.equal(picks, 1, 'a refused payload opens no picker');
+  assert.equal((await application.exportGeneralScratch({ session_ids: ['sess_one'] }, { pickFolder: async () => ({ canceled: true }) })).reason,
+    'canceled');
+});
+
+// Row 257 1E: a project's helpers do not hold its folder; the change ends their work (through the hook) instead.
+test('a busy helper no longer refuses a root change, an ordinary busy chat still does, and the change reaches the hook', () => {
+  const fixture = createFixture();
+  const changed = [];
+  const application = fixture.createApplication({ isSessionBusy: () => true, onProjectRootChanged: (id) => changed.push(id) });
+  const project = application.createProject({ name: 'Helpers' }).project;
+  const first = createTrackedTempDir('jenny-helper-root-a-');
+  const second = createTrackedTempDir('jenny-helper-root-b-');
+  const hex = 'a'.repeat(64);
+  const helper = fixture.sessionStore.createSessionWithId(`sess_child_${hex}`, { title: 'Helper', projectId: project.id, sessionType: 'helper',
+    helperMeta: { schema_version: 1, helper_id: `childwork_${hex}`, parent_session_id: 'parent', root_run_id: `rootrun_${hex}`, depth: 1,
+      specialist_ref: null, promoted_from: null } });
+  assert.equal(fixture.sessionStore.getSessionSummary(helper.id).project_id, project.id);
+  const bind = (root, revision) => application.bindProjectRoot({ project_id: project.id, root_path: root, expected_root_revision: revision });
+  const bound = bind(first, 0);
+  assert.equal(bound.ok, true, JSON.stringify(bound));
+  assert.deepEqual(changed, [project.id]);
+  fixture.sessionStore.createSession({ title: 'Chat', projectId: project.id });
+  const refused = bind(second, bound.project.root_revision);
+  assert.equal(refused.error.reason, 'session_busy', 'an ordinary busy chat of the project still holds the folder');
+  assert.equal(refused.error.busy_count, 1, 'the helper is not counted');
+});

@@ -48,6 +48,67 @@
       .replace(/'/g, '&#39;');
   }
 
+  /*
+   * Markup writes (row 263). scripts/checks/check_raw_html_writes.py counts every
+   * innerHTML / outerHTML / insertAdjacentHTML write in renderer/ that is not a clear
+   * or a string literal, against a down-only baseline. New code writes through these.
+   */
+
+  /** Remove every child of `element` (the same result as `innerHTML = ''`). */
+  function clearHtml(element) {
+    if (!element) return;
+    if (typeof element.replaceChildren === 'function') {
+      element.replaceChildren();
+    } else {
+      element.textContent = '';
+    }
+  }
+
+  /**
+   * Set markup that is a constant in the source. The check accepts a call only when
+   * `markup` is written as a string literal, so nothing runtime-supplied reaches here.
+   */
+  function setStaticHtml(element, markup) {
+    if (!element) return;
+    if (typeof markup !== 'string') {
+      throw new TypeError('setStaticHtml takes a string literal');
+    }
+    element.innerHTML = markup;
+  }
+
+  /* The page's DOMPurify carries the Markdown hook (shared/safe-markdown.js), which strips classes and every input
+     but a checkbox. App markup needs a DOMPurify of its own: one per window, with no hooks. */
+  var ownPurifiers = new WeakMap();
+  function ownPurifier(element) {
+    var page = typeof globalThis !== 'undefined' ? globalThis.DOMPurify : null;
+    var view = element.ownerDocument && element.ownerDocument.defaultView;
+    if (typeof page !== 'function' || !view) return page;
+    if (!ownPurifiers.has(view)) ownPurifiers.set(view, page(view));
+    return ownPurifiers.get(view);
+  }
+
+  /**
+   * Set app markup that carries runtime text, through DOMPurify (`options.purifier`, else
+   * one of its own; `options.config` is its sanitize config). With no purifier
+   * the markup is shown as text: fail closed, never raw.
+   */
+  function setSanitizedHtml(element, markup, options) {
+    if (!element) return;
+    var opts = options || {};
+    var purifier = opts.purifier || ownPurifier(element);
+    var source = String(markup == null ? '' : markup);
+    if (!purifier || typeof purifier.sanitize !== 'function') {
+      element.textContent = source;
+      return;
+    }
+    var clean = purifier.sanitize(source, Object.assign({}, opts.config || {}, {
+      RETURN_DOM: false,
+      RETURN_DOM_FRAGMENT: false,
+      RETURN_TRUSTED_TYPE: false,
+    }));
+    element.innerHTML = String(clean);
+  }
+
   /**
    * Escape regex metacharacters so a runtime string can be embedded as
    * a literal in `new RegExp(...)`.
@@ -259,6 +320,9 @@
     normalizeString,
     normalizeId,
     escapeHtml,
+    clearHtml,
+    setStaticHtml,
+    setSanitizedHtml,
     escapeRegExp,
     sanitizeToken,
     stripInlineMarkdownLabel,

@@ -83,6 +83,8 @@ async function cloneSessionArtifactsForBranch(
   let targetInitiallyAbsent = false;
   try {
     sourceScope = service._captureSessionScope(sourceId, admittedAuthority);
+    // A General chat's scratch folder is its own: a branch never gets artifacts written there.
+    if (sourceScope.generalScratch) return { cloned: false, reason: 'workspace_root_unavailable' };
     if (sourceScope.kind === 'project') {
       try {
         targetScope = service._captureSessionScope(targetId, null);

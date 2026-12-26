@@ -23,7 +23,7 @@ const {
   createProjectCommandDispatcher,
 } = require('../services/host/project-commands');
 const { isRecord } = require('../services/value-utils');
-
+const { isHelperSession } = require('../services/backend/session-type'); // row 257: helpers never reach a host client
 const { RUNTIME_LEASE_OPERATIONS, RUNTIME_GLOBAL_MUTATIONS, RUNTIME_OPERATIONS,
   createRuntimeCommandDispatcher, submissionKey } = require('../services/host/runtime-commands');
 const { SUGGESTED_MUTATIONS, SUGGESTED_OPERATIONS,
@@ -47,7 +47,7 @@ function validId(value) {
 }
 
 function safeSession(value) {
-  if (!isRecord(value)) return null;
+  if (!isRecord(value) || isHelperSession(value)) return null;
   const id = text(value.id || value.session_id, 128);
   if (!id) return null;
   const result = { session_id: id, title: text(value.title, 240) };
@@ -155,8 +155,8 @@ function createCommandRouter({
   }
 
   function hasSession(sessionId) {
-    return Boolean(backend.sessionStore?.getSession?.(sessionId)
-      || backend.getSession?.(sessionId));
+    const found = backend.sessionStore?.getSession?.(sessionId) || backend.getSession?.(sessionId);
+    return Boolean(found) && !isHelperSession(found); // a helper reads as an unknown session
   }
 
   function bumpRevision(sessionId) {
@@ -295,8 +295,8 @@ function createCommandRouter({
   const listSessions = createSessionList({ backend, identity, allows, safeSession, safeBackendError, waitingCounts: teamHost });
   const control = teamHost ? null : createControlHandlers({ leases, identity, hasSession, publish });
   // Slice 3-6b. The existence check of the decisions and `session.view` is cache-neutral (no transcript load).
-  const sessionExists = (id) => (typeof backend.sessionStore?.peekSessionSummary === 'function'
-    ? backend.sessionStore.peekSessionSummary(id) != null : hasSession(id));
+  const visibleRow = (row) => row != null && !isHelperSession(row);
+  const sessionExists = (id) => (typeof backend.sessionStore?.peekSessionSummary === 'function' ? visibleRow(backend.sessionStore.peekSessionSummary(id)) : hasSession(id));
   const decisions = createDecisionHandlers({ decisionAdapter, identity, teamHost, approvals, trustedAuthor, mutationGuard,
     runReceipt, assertMutationAuthority, assertPostAwaitAuthority, sessionExists, bumpRevision, publish });
   // A team host's snapshot names each pending decision's prompter (the running turn's starter).
@@ -312,7 +312,7 @@ function createCommandRouter({
   }
 
   async function snapshot(command, options = {}, context) {
-    const value = buildSessionSnapshot({
+    const value = isHelperSession(backend.sessionStore?.peekSessionSummary?.(command.session_id)) ? null : buildSessionSnapshot({
       backend, eventStream, decisionAdapter, sessionId: command.session_id, reviewOf: teamHost ? approvals?.review?.snapshotOf : undefined,
       revision: currentRevision(command.session_id),
       options: { ...options, boot_epoch: bootEpoch }, prompterOf, teamFields, receiptsOf: receiptsReader(teamHost, approvals),
@@ -388,6 +388,8 @@ function createCommandRouter({
   const promote = teamHost && teamCollab?.chat ? require('./team/channel-promote').createChannelPromote({ // row 223 Phase 3
     chat: teamCollab.chat, hostPost: teamCollab.hostPost, speakers: teamCollab.speakers, newSession, authorize, runReceipt,
     backend, publish, currentRevision }) : null;
+  const ticketWork = teamHost && teamCollab?.ticketWork ? require('./team/tickets/ticket-work').createTicketWork({ // row 272: Work on this
+    tickets: teamCollab.ticketWork, newSession, authorize, runReceipt }) : null;
   // Every conversation delete (also the team project delete, which holds no lease): null during a turn;
   // the scope is taken before the delete; `afterDelete` (the caller's post-await check) runs before the
   // revision entry is dropped and `session_changed` goes to that scope.
@@ -542,7 +544,7 @@ function createCommandRouter({
     const authFailure = identity(command, context);
     if (authFailure) return authFailure;
     try {
-      const family = [redo, messages, lifecycle, threads, turnQueue, promote].find((one) => one?.handles(command.operation));
+      const family = [redo, messages, lifecycle, threads, turnQueue, promote, ticketWork].find((one) => one?.handles(command.operation));
       if (family) return await family.dispatch(command, context);
       if (teamCommands && command.operation.startsWith('team.') && command.operation !== 'team.project.approval.resume') {
         return await teamCommands.dispatch(command, context, { runReceipt, canAdmit, publish });
@@ -590,7 +592,7 @@ function createCommandRouter({
   }
 
   function getSnapshot(sessionId, options = {}) {
-    const value = buildSessionSnapshot({ backend, eventStream, decisionAdapter, sessionId,
+    const value = isHelperSession(backend.sessionStore?.peekSessionSummary?.(sessionId)) ? null : buildSessionSnapshot({ backend, eventStream, decisionAdapter, sessionId,
       revision: currentRevision(sessionId), options: { ...options, boot_epoch: bootEpoch }, prompterOf, teamFields,
       receiptsOf: receiptsReader(teamHost, approvals), reviewOf: teamHost ? approvals?.review?.snapshotOf : undefined });
     if (!value) return null;

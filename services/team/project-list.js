@@ -18,7 +18,7 @@
 // caller waits for a read whose rows were taken (F1: an overtaken answer once served `projects: null` as ok).
 //
 // The counts come from the team's live events (`chat_stream` started and ended, `tool_approval_needed`,
-// `decision_changed`, `approval_unattended`) for every conversation this member may read, open or not. Only the
+// `question_batch`, `decision_changed`, `approval_unattended`) for every conversation this member may read, open or not. Only the
 // fields a count needs are read (project-answers.js `countedEvent`); a stream event of any other kind is not copied.
 // A count change pushes that conversation's entry alone (`kind: 'activity'`). The counts are cleared on a resync and a
 // reconnect (an end missed meanwhile would otherwise read running for ever); the conversations read that follows seeds
@@ -27,7 +27,8 @@
 // Row 175 F9: each `sessions.list` row of a current host carries `waiting: { approvals, questions }` (the host's pending
 // counts at its read). Every conversations read seeds from it: a conversation whose approvals no live event has named
 // yet takes the host's approval count as a placeholder (`seeded`), and every conversation takes its question count
-// (questions are counted from the list only; a `decision_changed` that names a question takes one off). The first live
+// (a live `question_batch` counts at once, and a list read older than it does not take it away; a `decision_changed`
+// that names a question takes one off; the turn's start and end clear them). The first live
 // approval event of that conversation (opened, unattended, decided, its run's end) drops the placeholder and the live
 // ids count from there, so a second approval opening while a seeded one still waits reads one until the next read (a
 // known limit: the row names no approval id). The approvals waiting for a writer or admin of the project are seeded the
@@ -99,12 +100,14 @@ function createProjectList({ manager, teamId, push = () => {}, log = () => {}, i
   isViewing = () => false }) {
   let projects = null; // [{ id, name, root_revision, role }] once read
   let filesSupported = false;
+  let fileRaw = false; // row 271: this host reads a whole file (`raw`)
   let fileCaps = null; // row 225: { files, bytes } a project may hold on this host, once a list said
+  let tickets = null; // row 272: whether this host has tickets on; null while it said neither (an older host)
   let conversations = []; // [{ session_id, title, project_id, updated_at? ... }] of known projects only
   let truncated = false;
   let projectsTruncated = false;
   let fresh = { projects: false, conversations: false };
-  const activity = new Map(); // session id -> { approvals: Set<approval id>, running }
+  const activity = new Map(); // session id -> { approvals: Set<approval id>, running, seeded, questions, asked: a live question waits, listed: the host's list counted a wait }
   const titles = new Map(); // session id -> { first: title as first listed (null while unlisted), reads }
   let events = 0;
   const reads = { projects: null, conversations: null };
@@ -129,8 +132,8 @@ function createProjectList({ manager, teamId, push = () => {}, log = () => {}, i
         counts[sessionId] = { approvals, running: entry.running, ...(entry.questions > 0 ? { questions: entry.questions } : {}) };
       }
     }
-    return { team_id: teamId, projects: projects ? projects.map((row) => ({ ...row })) : null, files_supported: filesSupported,
-      ...(fileCaps ? { file_caps: { ...fileCaps } } : {}),
+    return { team_id: teamId, projects: projects ? projects.map((row) => ({ ...row })) : null, files_supported: filesSupported, file_raw: fileRaw,
+      ...(fileCaps ? { file_caps: { ...fileCaps } } : {}), ...(tickets === null ? {} : { tickets }),
       projects_truncated: projectsTruncated, conversations: conversations.map((row) => ({ ...row })), conversations_truncated: truncated, activity: counts };
   }
 
@@ -204,7 +207,9 @@ function createProjectList({ manager, teamId, push = () => {}, log = () => {}, i
         projectsTruncated = answer.truncated === true;
         if (projectsTruncated) say('WARN', 'team.projects.projects_truncated', { kept: projects.length });
         filesSupported = answer.files_supported;
+        fileRaw = answer.file_raw === true;
         fileCaps = answer.file_caps ?? null;
+        tickets = answer.tickets ?? null;
         conversations = keepConversations(conversations);
       } else {
         conversations = keepConversations(answer.sessions);
@@ -247,7 +252,7 @@ function createProjectList({ manager, teamId, push = () => {}, log = () => {}, i
     let entry = activity.get(sessionId);
     if (!entry && create) {
       if (activity.size >= MAX_ACTIVITY) activity.delete(activity.keys().next().value);
-      entry = { approvals: new Set(), running: false, seeded: 0, questions: 0 };
+      entry = { approvals: new Set(), running: false, seeded: 0, questions: 0, asked: false, listed: false };
       activity.set(sessionId, entry);
     }
     return entry || null;
@@ -265,7 +270,9 @@ function createProjectList({ manager, teamId, push = () => {}, log = () => {}, i
     if (!entry && (counted.approvals > 0 || counted.questions > 0)) entry = activityOf(row.session_id, true);
     if (!entry) return;
     if (entry.approvals.size === 0) entry.seeded = counted.approvals;
-    entry.questions = counted.questions;
+    entry.listed = counted.approvals > 0;
+    // A read sent before the live question arrived does not know it yet.
+    entry.questions = entry.asked ? Math.max(counted.questions, 1) : counted.questions;
     settle(row.session_id, entry);
   }
 
@@ -288,6 +295,7 @@ function createProjectList({ manager, teamId, push = () => {}, log = () => {}, i
     const entry = activityOf(event.session_id, false);
     if (!entry || entry.questions === 0) return;
     entry.questions -= 1;
+    entry.asked = false;
     settle(event.session_id, entry);
     tellActivity(event.session_id);
   }
@@ -297,14 +305,23 @@ function createProjectList({ manager, teamId, push = () => {}, log = () => {}, i
   function countEvent(event) {
     if (!event) return false;
     const { kind } = event;
-    if (RUN_START.has(kind)) { activityOf(event.session_id, true).running = true; return true; }
+    // A new turn has asked nothing yet (a turn that ended on its questions sent no end).
+    if (RUN_START.has(kind)) { Object.assign(activityOf(event.session_id, true), { running: true, questions: 0, asked: false }); return true; }
+    if (kind === 'question_batch') {
+      const entry = activityOf(event.session_id, true);
+      // One wait at a time in a turn: counted once, whether the list or this event told it first.
+      Object.assign(entry, { questions: Math.max(entry.questions, 1), asked: true });
+      return true;
+    }
     if (RUN_END.has(kind)) {
       const entry = activityOf(event.session_id, false);
       if (!entry) return false;
       entry.running = false;
       entry.approvals.clear();
-      entry.seeded = 0;
       entry.questions = 0;
+      entry.asked = false;
+      // A listed wait can outlive this turn (a card that waits durably): it stays counted until the host's list says.
+      if (entry.listed) { events += 1; fresh.conversations = false; void read('conversations'); }
       settle(event.session_id, entry);
       return true;
     }
@@ -318,10 +335,12 @@ function createProjectList({ manager, teamId, push = () => {}, log = () => {}, i
     if (kind === 'decision_changed' || kind === 'tool_use') {
       const entry = activityOf(event.session_id, false);
       if (!entry) return false;
+      const stopped = event.withdrawn === true && entry.running;
+      if (stopped) entry.running = false;
       // A live id goes; otherwise the decision answers one of the approvals the list read counted.
       if (!entry.approvals.delete(event.approval_id)) {
-        if (entry.seeded === 0) return false;
-        entry.seeded -= 1;
+        if (entry.seeded > 0) entry.seeded -= 1;
+        else if (!stopped) return false;
       }
       settle(event.session_id, entry);
       return true;
@@ -480,7 +499,7 @@ function createProjectList({ manager, teamId, push = () => {}, log = () => {}, i
       notice(f.sessionId, 'unattended', 'approval:' + f.sessionId + ':' + f.approvalId);
       return;
     }
-    if (RUN_END.has(f.kind)) dropWaiting(f.sessionId);
+    if (RUN_END.has(f.kind) && waiting.delete(f.sessionId)) tellWaiting(f.sessionId); // a listed count: countEvent reads it again
     ownTurn(f);
   }
 

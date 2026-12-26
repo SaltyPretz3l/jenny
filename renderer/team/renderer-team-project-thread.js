@@ -36,6 +36,8 @@
     || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
   let nodeButton;
   const actionButton = (o) => ((globalThis.inventory || 0).actionButton || nodeButton || (nodeButton = require('../inventory/action-button')))(o);
+  // Row 271: which replies arrived live (renderer-team-motion.js, resolved when used).
+  const motion = () => globalThis.rendererTeamMotion || (typeof require === 'function' ? require('./renderer-team-motion') : null);
   const menuApi = () => (globalThis.inventory && globalThis.inventory.contextMenu) || globalThis.inventoryContextMenu || null;
 
   const TEXT_MAX = 16_000; // a reply, in code points (the host's rule)
@@ -104,6 +106,7 @@
       restoreFocus: (id) => rowEl(id) || q('.team-msg[tabindex="0"], .team-msg') || el });
     const names = new Map(); // root id -> { shown "@Name" -> wire token } of the mentions picked in that draft
     const bodies = new Map(); // reply id -> { text, html }
+    const arrivals = motion().createArrivals();
     let reactions = null;
     // Row 223 L73: the reply box's files (the Project Chat box's staging, 4 a reply); none when the conversation gave no stage.
     const replyFiles = o.stage ? parts.createReplyFiles({ stage: o.stage, redraw: () => { if (!st.disposed) draw(); } }) : null;
@@ -164,7 +167,7 @@
       const editing = st.editing && st.editing.id === r.id;
       const made = { message: m, first, inThread: true, body: bodyOf(m), edit: editing ? parts.editHtml(st.editing.note) : '',
         after: st.versions.has(r.id) && m.edited_at && !editing ? parts.versionsHtml(r, o.timeText, (text) => o.markdown(text, m.mentions)) : '',
-        foot: footHtml(r) + (mark ? mark.note || '' : ''), acts: actsHtml(r, mark), ...(mark ? { chips: mark.chips, facts: mark.facts } : {}) };
+        foot: footHtml(r) + (mark ? mark.note || '' : ''), acts: actsHtml(r, mark), ...(mark ? { chips: mark.chips, pin: mark.pin } : {}) };
       const sent = o.files && !m.deleted ? o.files.html('reply:' + r.id, r.attachments) : ''; // row 223 L74.2: the reply's files, under its text
       if (sent) made.files = sent;
       const who = author(m.author);
@@ -239,6 +242,12 @@
       const stop = list.find((r) => r.dataset.messageId === st.active) || list[list.length - 1];
       for (const r of list) r.tabIndex = r === stop ? 0 : -1;
     }
+    // Row 271: marks the replies and chips that arrived. `pinned`: the log was at its end (or is drawn for the first time).
+    function arrive(pinned) {
+      const list = [...el.querySelectorAll('.team-msg[data-message-id]')].map((node) => ({ key: node.dataset.messageId, el: node, own: own(replyOf(node.dataset.messageId)) }));
+      motion().paint(arrivals, st.root ? st.root.id : '', list, { ready: Boolean(st.root && st.phase === 'ready'), pinned });
+    }
+
     // The same view drawn again keeps its scroll (at the end it stays at the end, so a new reply shows).
     let drawnFor = null;
     // While an IME composition is under way in a box nothing is drawn (replacing the box ends the composition and loses its text): the redraw waits for the end.
@@ -266,6 +275,7 @@
       }
       const scNow = kept && q('.team-col-thread__scroll');
       if (scNow) scNow.scrollTop = kept.end ? scNow.scrollHeight : kept.top;
+      arrive(kept ? kept.end : true);
       const box = q('.team-composer__input');
       if (box && st.root && box.value !== drafts.get(st.root.id)) box.value = drafts.get(st.root.id);
       const edit = q('.team-edit__input');

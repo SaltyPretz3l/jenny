@@ -92,3 +92,32 @@ describe('BrowserSessionService / blocked scripts the page waits on', () => {
     await service.dispose();
   });
 });
+
+describe('BrowserSessionService / remote file URLs (JB-243)', () => {
+  test('a file URL naming a host is cancelled even when its path is inside the workspace root', async () => {
+    const fs = require('node:fs');
+    const os = require('node:os');
+    const path = require('node:path');
+    const { pathToFileURL } = require('node:url');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-remote-file-'));
+    try {
+      fs.writeFileSync(path.join(root, 'page.html'), '<p>x</p>');
+      const factory = createFakeBrowserWindowFactory();
+      const service = new BrowserSessionService({ browserWindowFactory: factory });
+      await service.open({
+        sessionId: 'remote_file',
+        streamId: 'stream_1',
+        url: pathToFileURL(path.join(root, 'page.html')).toString(),
+        allowedFileRoots: [root],
+        strictWorkspaceOnly: true,
+      });
+      const local = pathToFileURL(path.join(root, 'page.html')).toString();
+      const remote = local.replace('file:///', 'file://attacker.example/');
+      assert.notDeepEqual(ask(factory, local), { cancel: true }, 'the workspace file itself still loads');
+      assert.deepEqual(ask(factory, remote), { cancel: true });
+      await service.dispose();
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

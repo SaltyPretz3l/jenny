@@ -27,6 +27,7 @@ const { CanonicalTurnEventCollector } = require('./canonical-turn-event-collecto
 const {
   finishManagedRuntimeCompletion,
   reportManagedContinuationAttention,
+  restartSidecarAtTurnEnd,
 } = require('./managed-sidecar-terminal-cleanup');
 const { settleHostedExecution } = require('./hosted-execution-settlement');
 const {
@@ -35,6 +36,9 @@ const {
 const { releaseImageBridgeExecutions } = require('./electron-tool-bridge');
 const { withRunViewEngineGate } = require('./run-view-tool-gate');
 const { withComputerEngineGate } = require('./computer-use-tool-gate');
+const { withPictureEngineGate } = require('./chat-picture-tool-gate');
+const { createTurnStack } = require('./second-model-stack');
+const { turnProtocolClient } = require('./turn-stack-slot');
 const {
   admitTurnContextRows, managedToolPreferenceInput, wireContextKinds,
   buildLeanContextPreferences,
@@ -84,7 +88,7 @@ async function startManagedSidecarChatStream(service, {
   failureRetry,
   turnLease = null,
   runtimeExecutionAuthority = null, runtimeOperationGateway = null,
-  runtimeRoute = null, runtimeAssertCurrent = null, runtimeOnInferenceSettlement = null,
+  runtimeRoute = null, runtimeStackSlot = '', runtimeAssertCurrent = null, runtimeOnInferenceSettlement = null,
   runtimeContinuation = null, runtimeAdmission = null, safetyPolicy = null,
   sessionHandoffPreparation = null, sessionHandoff = null, applicationTurn = '', remoteControl = false,
 }) {
@@ -92,7 +96,7 @@ async function startManagedSidecarChatStream(service, {
     audioAttachments, videoAttachments, exchangeTitle, existingSession, imageAttachments, normalizedAttachments,
     requestedSessionId, resolvedSessionId, sessionStartDate, textAttachments, transcriptPrompt,
   } = prepareManagedSession(service, {
-    sessionId, prompt, visiblePrompt, attachments, normalizedInteractiveResponse, normalizedPreferences,
+    sessionId, prompt, visiblePrompt, attachments, normalizedInteractiveResponse, normalizedPreferences, applicationTurn,
   });
   const normalizedDebugOptions = normalizeDebugOptions(debugOptions);
   const normalizedClientTiming = normalizePhaseClientTiming(clientTiming);
@@ -116,6 +120,10 @@ async function startManagedSidecarChatStream(service, {
   const requestTraceId = String(traceId || '').trim() || streamId;
   const controller = new AbortController();
   controller.traceId = requestTraceId;
+  // Row 212: what this turn sends or labels is judged by its own model (`turnStack.view`), which is
+  // the app's loaded model unless the turn runs on the second stack.
+  const turnStack = createTurnStack(service, controller, { stackSlot: runtimeStackSlot, engineType: runtimePreferredEngineType,
+    model: runtimePreferredModel || normalizedPreferences.preferred_model, ids: { sessionId: resolvedSessionId, streamId, traceId: requestTraceId } });
   if (!actorRegistry.attachController(activeTurnLease, controller)) {
     throw createCancellationError(CANCEL_REASON_SESSION_DELETE, 'Session deleted before the stream could start.');
   }
@@ -225,6 +233,7 @@ async function startManagedSidecarChatStream(service, {
     const streamWatchdog = createChatStreamWatchdog({
       isAborted: () => controller.signal.aborted,
       onTimeout: abortStreamForTimeout,
+      applicationTurn,
       localMaxLoopWallSeconds: resolveConfiguredLocalMaxLoopWallSeconds(service),
     });
     streamWatchdog.armAbsolute();
@@ -260,8 +269,8 @@ async function startManagedSidecarChatStream(service, {
       // normalized snapshot safely serves every post-persist history consumer.
       const sessionSummary = service.sessionStore.getSession(resolvedSessionId);
       const sessionMessages = [...(sessionSummary?.messages || [])];
-      const checkpointHistory = prepareManagedCheckpointHistory(service, runtimeContinuation, {
-        speakers: teamSpeakersFor(service, sessionSummary?.project_id) });
+      const checkpointHistory = prepareManagedCheckpointHistory(service, runtimeContinuation, { turnService: turnStack.view,
+        speakers: teamSpeakersFor(service, sessionSummary?.project_id), sessionSummary });
       let canonicalSessionMessages = checkpointHistory?.canonicalHistoryMessages || sessionMessages
         .filter((message) => String(message?.id || '').trim() !== userMessageId);
       const transcriptQueryMessages = canonicalSessionMessages;
@@ -314,28 +323,31 @@ async function startManagedSidecarChatStream(service, {
       ensureNotAborted();
       const requestedModel = String(runtimePreferredModel || normalizedPreferences.preferred_model || '').trim();
       const requestedEngine = String(runtimePreferredEngineType || '').trim().toLowerCase();
-      const lockdownRequest = resolveSessionLockdownRequest(service, sessionSummary,
+      const lockdownRequest = resolveSessionLockdownRequest(turnStack.view, sessionSummary,
         { requestedEngine, requestedModel }, managedToolPreferenceInput(toolPreferences, { service, sessionId: resolvedSessionId,
           session: sessionSummary, catalog: service.currentStatus?.tools_status, handoffPreparation: sessionHandoffPreparation, applicationTurn }));
       let requestToolPreferences = lockdownRequest.toolPreferences;
       const modelTimingStartedAt = Date.now();
       runtimeAssertCurrent?.();
       // streamId: this turn is already in activeStreams (attachController, above), so the engine-switch guard must not count it as somebody else's live response.
-      model = await service._resolveModel(requestedModel, requestedEngine, streamId, { signal: controller.signal });
+      if (requestedModel) runtime.setModel(requestedModel); // a load that fails still names the model it was for
+      const resumeWatchdog = turnStack.second ? streamWatchdog.pauseForModelWait() : null; // it may wait out a local model's load
+      model = await turnStack.resolve(requestedModel, requestedEngine, streamId, { signal: controller.signal });
+      resumeWatchdog?.();
       lockdownRequest.assertResolvedEngine(); // catalog hints / engine pins can switch engines during resolution
-      // The Live tab's look and the computer tool (row 196) go only to a local engine: decided now that the resolver has picked it (only adds denials).
-      requestToolPreferences = withComputerEngineGate(service, withRunViewEngineGate(service, requestToolPreferences));
+      // The Live tab's look, the computer tool (row 196) and an earlier picture go only to a local engine: decided now that the resolver has picked it (only adds denials).
+      requestToolPreferences = withPictureEngineGate(turnStack.view, withComputerEngineGate(turnStack.view, withRunViewEngineGate(turnStack.view, requestToolPreferences)));
       runtime.setModel(model);
       recordTiming('chat.model_resolved', modelTimingStartedAt, 'model_resolved', {
         model,
       });
       ensureNotAborted();
       // A local GGUF tag is indistinguishable from an Ollama tag by name alone, so ask the running engine.
-      const engineType = requestedEngine || String(service?.currentEngineType || '').trim().toLowerCase() || inferEngineTypeFromModel(model);
+      const engineType = requestedEngine || String(turnStack.view.currentEngineType || '').trim().toLowerCase() || inferEngineTypeFromModel(model);
       const liveStream = service.activeStreams?.get?.(streamId);
       if (liveStream) liveStream.engineType = engineType; // row 194: the stats cadence reads the card only for a stream on a local engine
       if (runtimeRoute && (engineType !== runtimeRoute.engine_type
-        || String(service.currentEngineType || '').trim().toLowerCase() !== runtimeRoute.engine_type)) {
+        || String(turnStack.view.currentEngineType || '').trim().toLowerCase() !== runtimeRoute.engine_type)) {
         throw Object.assign(new Error('The captured provider is no longer selected for this turn.'), {
           code: 'runtime_provider_retargeted', retryable: false,
         });
@@ -375,10 +387,10 @@ async function startManagedSidecarChatStream(service, {
         : (normalizedDebugOptions?.lean_context ? 'fresh' : null);
 
       const turnHistoryInput = {
-        sessionId: resolvedSessionId, userMessageId, sessionSummary, checkpointHistory, prompt, textAttachments, skillInvocation,
-        imagePromptPin, narrowedHistory,
+        sessionId: resolvedSessionId, userMessageId, sessionSummary, checkpointHistory, prompt, textAttachments, imageAttachments,
+        skillInvocation, imagePromptPin, narrowedHistory, turnService: turnStack.view,
       };
-      let wireKinds = wireContextKinds(service.sidecarClient);
+      let wireKinds = wireContextKinds(turnProtocolClient(service, turnStack.view));
       let { compactedHistory, preparedHistoryMessages, preparedMessages } = deriveManagedTurnHistory(service, {
         ...turnHistoryInput, sessionMessages, wireKinds,
       });
@@ -396,7 +408,7 @@ async function startManagedSidecarChatStream(service, {
       // Server before sidecar: a sidecar initialized against a dead endpoint
       // falls back and throws, so the restart below would never be reached.
       await ensureManagedEnginesReadyForChat(service, {
-        engineType, sessionId: resolvedSessionId, streamId, traceId: requestTraceId,
+        engineType, sessionId: resolvedSessionId, streamId, traceId: requestTraceId, second: turnStack.second,
       });
 
       // The first turn's handoff row (fail-closed) joins only a brand-new model turn; queued mail also joins a failure
@@ -405,6 +417,7 @@ async function startManagedSidecarChatStream(service, {
         sessionHandoff, brandNew: userRowPersisted && !checkpointHistory && !editedAnchorMessageId && !failureRetry,
         mailRetry: userRowPersisted && !checkpointHistory && failureRetry === true,
         sessionId: resolvedSessionId, turnId, userMessageId, preparedMessages, lease: activeTurnLease, previousKinds: wireKinds,
+        model, turnService: turnStack.view,
       });
       if (contextAdmission.rebuild) {
         wireKinds = contextAdmission.kinds;
@@ -443,7 +456,7 @@ async function startManagedSidecarChatStream(service, {
         logTiming,
         activeFileContext,
         mentionContents,
-        executionAuthority, boardId, skillInvocation, remoteControl: remoteControl === true,
+        executionAuthority, boardId, skillInvocation, remoteControl: remoteControl === true, signal: controller.signal,
       });
       Object.assign(promptContributions, assembledPromptContributions || {});
       turnDiagnosticState.promptContributions = promptContributions;
@@ -496,15 +509,15 @@ async function startManagedSidecarChatStream(service, {
         sessionStartDate, effectiveMode, normalizedInteractiveResponse, preparedMessages, canonicalSessionMessages,
         exchangeTitle, requestedModel, requestedEngine, imageAttachments, audioAttachments, videoAttachments, memoryPolicy, contextBlocks,
         requestToolPreferences, sessionHandoffPreparation, requestApprovalMode, engineType, normalizedDebugOptions,
-        skillInvocation, executionAuthority,
+        skillInvocation, executionAuthority, turnStack,
       });
       const { result, boundedChatSendParams, continuationBoundary } = await sendManagedChatTurnRequest(service, {
         controller, runtime, runtimeContinuation, runtimeOperationGateway, runtimeBudgetRequired,
         runtimeAssertCurrent, runtimeOnInferenceSettlement, turnEventCollector, chatSendParams,
         executionAuthority, checkpointHistory, canonicalSessionMessages, compactedHistory, preparedHistoryMessages,
-        narrowedHistory, sessionSummary, prompt, textAttachments, skillInvocation, imagePromptPin, wireKinds,
+        narrowedHistory, sessionSummary, prompt, textAttachments, imageAttachments, skillInvocation, imagePromptPin, wireKinds,
         resolvedSessionId, streamId, requestId, requestTraceId, userMessageId, toolContext, normalizedPreferences,
-        streamWatchdog, activeTurnLease, engineType, author,
+        streamWatchdog, activeTurnLease, engineType, author, turnStack,
       });
       recordTiming('chat.sidecar_request_settled', sidecarRequestStartedAt, 'sidecar_request_settled', {
         status: String(result?.status || ''),
@@ -518,6 +531,8 @@ async function startManagedSidecarChatStream(service, {
         if (!continuationBoundary) throw new Error('runtime_continuation_pause_unexpected');
         runtimeCompletion = continuationBoundary.settlePause(result, { actorRegistry, lease: activeTurnLease, pendingToolApprovals: service.pendingToolApprovals,
           pendingUserQuestions: service.pendingUserQuestions });
+        // It resumes on a new stream once someone answers, so this stream ends here. A reply that waits for other work keeps its waiting line.
+        if (!runtimeCompletion.waitResources) service.emit('chat-stream', { type: 'runtime_paused', ...runtime.getEventBase() });
         return;
       }
       noteToolObservationPayload(result?.tool_observations);
@@ -579,6 +594,7 @@ async function startManagedSidecarChatStream(service, {
         deferredQuestionBatchEvent, runtimeOperationGateway, terminalSettledAt: turnState.terminalSettledAt,
         managedSidecarRestartReason: turnState.restartReason, requestTraceId,
       });
+      else if (runtimeCompletion) await restartSidecarAtTurnEnd(service, { sessionId: resolvedSessionId, streamId, requestTraceId });
     }
   })();
   controller._pendingPromise = pendingRun;

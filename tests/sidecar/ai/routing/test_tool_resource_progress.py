@@ -72,22 +72,6 @@ def test_settled_effects_rejects_changed_predecessor_effects(predecessor: dict) 
         progress.settled_effects(_loop([_outcome("call_1")], {}, set()), quota_state_json=None)
 
 
-def test_mixed_dependency_raises_when_settled_effects_are_unsettled(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from sidecar.ai.routing import tool_mixed_dependency_wait as mixed
-
-    monkeypatch.setattr(mixed, "settled_effects", lambda *_a, **_k: None)
-    monkeypatch.setattr(mixed, "_freeze_loop_quota", lambda _loop: None)
-    loop = SimpleNamespace(
-        request_context=SimpleNamespace(runtime_continuation_resume=None),
-        runtime=SimpleNamespace(dependency_resume=None),
-        outcomes=[_outcome("call_1", "session_wait")],
-    )
-    with pytest.raises(ValueError, match="mixed_dependency_execution_unsettled"):
-        mixed.mixed_dependency_state(loop)
-
-
 def test_suspend_logs_a_skipped_capture(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

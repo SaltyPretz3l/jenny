@@ -7,7 +7,9 @@
 // project conversation stays live for PARK_GRACE_MS (the waiter's grace timer), or until the last writer stops viewing
 // it (team-approvals.js `onUnattended`), then row 186 pauses its turn: the turn's send ends, so its GPU lease goes back.
 // `onParked` then writes this host's record (team-parked-store.js): the prompter, the project, the target path and
-// the SHA-256 of the file as it is now, who was asked to review, the review mode, and the project's wait limit.
+// the SHA-256 of the file as it was when the live card opened (`cardDigest`: a teammate's edit while the card was live
+// is a changed file, JB-441; with none, no record is written), who was asked to review, the review mode, and the
+// project's wait limit.
 //
 // Answer. `answer` takes `approval.resolve` for a waiting card (decision-revision = row 186's parked id). The review
 // checks run against the answering member's live role (the router's authorize and approval-review.js `check`). A Deny
@@ -44,12 +46,13 @@ const iso = (ms) => new Date(ms).toISOString();
 
 /**
  * userDataPath: the host profile. review: approval-review.js. approvals: team-approvals.js (prompterFor, projectOf,
- * append, log). isWriter(projectId, memberId): active now with at least the writer role (a stored Allow). folders: { readListed } (the confined project read). pool(), backend(): lazily. publish(type, payload):
+ * append, log). isWriter(projectId, memberId): active now with at least the writer role (a stored Allow). folders: { readListed } (the confined project read).
+ * cardDigest(approvalId): what the live card took of its file (project-changes-track.js). pool(), backend(): lazily. publish(type, payload):
  * the host's events. service: the row 186 functions (a test seam).
  */
 function createTeamParked({
   userDataPath, review, approvals, isWriter = () => false, folders = null, pool = () => null, backend = () => null, publish = () => {},
-  clock = Date.now, logger = null, enabled = true, timers = { setInterval, clearInterval }, onAllowed = () => {},
+  clock = Date.now, logger = null, enabled = true, timers = { setInterval, clearInterval }, onAllowed = () => {}, cardDigest = () => null,
   service = require('../../services/backend/parked-approval-service'),
   createStore = (options) => createTeamParkedStore(options),
 }) {
@@ -95,13 +98,13 @@ function createTeamParked({
     const prompter = attempt(() => approvals.prompterFor(sessionId, approvalId), null);
     if (typeof projectId !== 'string' || !prompter) return false;
     const targetPath = isRuleTool(parked.tool_name) ? review.targetPathOf(projectId, parked.tool_name, toolInput) : null;
-    const target = await digestOf(projectId, targetPath);
-    if (target.unverifiable) return false; // no record: the sweep closes the wait (fail closed)
+    const target = targetPath === null ? { existed: null, sha256: null } : await cardDigest(approvalId);
+    if (targetPath !== null && (target?.ok !== true || target.path !== targetPath)) return false; // no record: the sweep closes the wait (fail closed)
     const policy = review.policy(projectId);
     const ttl = Number.isSafeInteger(policy.approval_ttl_ms) ? policy.approval_ttl_ms : LIMITS.APPROVAL_TTL_DEFAULT_MS;
     return store.put({ approval_id: approvalId, parked_id: parked.parked_id, session_id: sessionId, stream_id: streamId,
       call_id: parked.call_id, project_id: projectId, prompter_member_id: prompter, tool_name: parked.tool_name,
-      target_path: targetPath, target_sha256: target.sha256, target_existed: targetPath === null ? null : target.existed,
+      target_path: targetPath, target_sha256: target.sha256, target_existed: target.existed,
       requested_reviewer: review.reviewerOf(approvalId, sessionId), review_mode: policy.review_mode === 'second_eyes'
         ? 'second_eyes' : 'any_writer', state: 'parked', decision: null, parked_at: iso(parked.parked_at),
       expires_at: iso(Math.min(parked.expires_at, parked.parked_at + ttl)) });
@@ -148,6 +151,10 @@ function createTeamParked({
     return meta;
   }
 
+  const reviewOf = (meta, decider) => review.check({ projectId: meta.project_id, memberId: decider, prompter: meta.prompter_member_id,
+    toolName: meta.tool_name, input: meta.target_path === null ? null : { path: meta.target_path }, approved: true });
+  const allowStands = (meta) => isWriter(meta.project_id, meta.decision.by) && !reviewOf(meta, meta.decision.by);
+
   // The pre-resume checks, in order; null when the turn may resume now. `decider` is the member whose Allow it is.
   // Whether a team GPU could run the conversation now (the pool's read-only probe; no lease is taken). No pool: true.
   function gpuReady(meta) {
@@ -160,14 +167,16 @@ function createTeamParked({
   }
 
   // `gpuFirst` (Resume now): no GPU answers before the file is read, since nothing can run anyway; the digest still runs
-  // before any lease. An Allow reads the file first, so a changed file ends the wait without asking the pool.
+  // before any lease. An Allow reads the file first, so a changed file ends the wait without asking the pool. After the
+  // read the caller, the decider's role and the review checks are asked again (JB-441): `team_approval_not_ready` says
+  // the decider is no writer any more.
   async function preResume(meta, decider, recheck, { gpuFirst = false } = {}) {
-    const refused = review.check({ projectId: meta.project_id, memberId: decider, prompter: meta.prompter_member_id,
-      toolName: meta.tool_name, input: meta.target_path === null ? null : { path: meta.target_path }, approved: true });
+    const reviewRefusal = () => reviewOf(meta, decider);
+    const refused = reviewRefusal();
     if (refused) return refused;
     if (gpuFirst && !gpuReady(meta)) return hostFailure('conflict', 'team_approval_waiting_gpu');
     const now = await digestOf(meta.project_id, meta.target_path);
-    const again = recheck();
+    const again = recheck() || (isWriter(meta.project_id, decider) ? null : hostFailure('conflict', 'team_approval_not_ready')) || reviewRefusal();
     if (again) return again;
     if (meta.target_path !== null && !sameTarget(meta, now)) return hostFailure('conflict', 'team_approval_target_changed');
     return gpuReady(meta) ? null : hostFailure('conflict', 'team_approval_waiting_gpu');
@@ -186,6 +195,8 @@ function createTeamParked({
   // Row 223 Phase 6: `by` allowed it (the Changes tab's approver), noted before the turn can write.
   async function resumeTurn(meta, by) {
     attempt(() => onAllowed({ sessionId: meta.session_id, callId: meta.call_id, memberId: by }), null);
+    // The resumed turn is still the recorded prompter's, not the message author's (JB-498).
+    attempt(() => host.sessionTurnActors?.seedResumeCaller(meta.session_id, meta.prompter_member_id), null);
     const resumed = await service.answerParkedApproval(host, { parked_id: meta.parked_id, decision: 'approve' }).catch(() => null);
     if (resumed?.ok !== true) return hostFailure('conflict', 'decision_stale');
     store.remove(meta.approval_id);
@@ -220,7 +231,10 @@ function createTeamParked({
       return hostFailure('invalid', 'invalid_command_parameters');
     }
     // An Allow kept for a GPU is resumed with Resume now; it can still be denied (a stale or mistaken Allow is withdrawn).
-    if (meta.state === 'ready_waiting_gpu' && params.approved === true) return hostFailure('conflict', 'team_approval_not_waiting');
+    // Unless the policy or the giver's role now forbids that Allow: it can never run, so a peer may answer (JB-526).
+    if (meta.state === 'ready_waiting_gpu' && params.approved === true && allowStands(meta)) {
+      return hostFailure('conflict', 'team_approval_not_waiting');
+    }
     return serial(meta.approval_id, () => decideWaiting(meta, params, memberId, recheck));
   }
 
@@ -250,8 +264,11 @@ function createTeamParked({
     const first = approvals.append(entry);
     if (first?.ok !== true) return hostFailure('unavailable', 'team_audit_unavailable');
     if (refused) {
-      // Kept, never dropped and never asked again: Resume now picks it up.
-      if (!store.put({ ...meta, state: 'ready_waiting_gpu', decision: { verdict: 'allow', by: memberId, at: iso(clock()), guidance_present: false } })) {
+      // Kept, never dropped and never asked again: Resume now picks it up. The record as it is now: a reviewer may have
+      // been asked, or the wait ended, during the read.
+      const held = store.get(meta.approval_id);
+      if (!held) { notApplied(first, entry); return hostFailure('conflict', 'decision_stale'); }
+      if (!store.put({ ...held, state: 'ready_waiting_gpu', decision: { verdict: 'allow', by: memberId, at: iso(clock()), guidance_present: false } })) {
         notApplied(first, entry);
         return hostFailure('unavailable', 'team_audit_unavailable');
       }
@@ -274,14 +291,19 @@ function createTeamParked({
   async function resumeWaiting(meta, memberId, recheck) {
     if (row186(meta.parked_id)?.status !== 'parked') { store.remove(meta.approval_id); return hostFailure('conflict', 'team_approval_not_ready'); }
     // The Allow is only as good as its giver's role now: one who left or is no longer a writer sends it back to waiting.
-    if (!isWriter(meta.project_id, meta.decision.by)) {
-      store.put({ ...meta, state: 'parked', decision: null });
+    const backToWaiting = () => {
+      const held = store.get(meta.approval_id); // as it is now: a reviewer may have been asked during a read
+      if (held) store.put({ ...held, state: 'parked', decision: null });
       changed(meta.session_id);
       return hostFailure('conflict', 'team_approval_not_ready');
-    }
+    };
+    if (!isWriter(meta.project_id, meta.decision.by)) return backToWaiting();
     if (clock() >= Date.parse(meta.expires_at)) { auditExpired(meta); await close(meta, 'expired'); return hostFailure('conflict', 'team_approval_not_ready'); }
     const refused = await preResume(meta, meta.decision.by, recheck, { gpuFirst: true });
     if (refused?.error?.reason === 'team_approval_target_changed') return targetChanged(meta, memberId);
+    if (refused?.error?.reason === 'team_approval_not_ready') return backToWaiting();
+    // Second Eyes turned on since the Allow: it can never run, so the card waits for a peer again (JB-526).
+    if (refused?.error?.reason?.startsWith('team_second_eyes')) backToWaiting();
     if (refused) return refused;
     return resumeTurn(meta, meta.decision.by);
   }

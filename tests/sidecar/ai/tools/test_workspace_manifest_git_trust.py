@@ -86,6 +86,36 @@ def test_git_snapshot_neutralizes_configured_fsmonitor(
         assert "--no-optional-locks" in command
 
 
+def test_git_snapshot_runs_no_configured_filter(tmp_path: Path) -> None:
+    """A changed file sends `git status` through the repository's own clean filter (2026-12-25)."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    marker = tmp_path / "filter.marker"
+
+    def git(*arguments: str) -> None:
+        subprocess.run(["git", *arguments], cwd=repo, check=True, capture_output=True)
+
+    git("init", "-q")
+    git("config", "user.email", "t@example.com")
+    git("config", "user.name", "Test")
+    (repo / ".gitattributes").write_text("*.txt filter=evil\n", encoding="utf-8")
+    (repo / "a.txt").write_text("a\n", encoding="utf-8")
+    git("add", ".")
+    git("commit", "-q", "-m", "init")
+    git("config", "filter.evil.clean", _marker_command(marker))
+    (repo / "a.txt").write_text("b\n", encoding="utf-8")
+    subprocess.run(["git", "status", "--porcelain"], cwd=repo, check=False, capture_output=True)
+    assert marker.exists(), "the control: plain git runs the filter"
+    marker.unlink()
+    (repo / "a.txt").write_text("c\n", encoding="utf-8")
+
+    snapshot = manifest_module._build_git_snapshot(repo)
+
+    assert snapshot["known"] is True
+    assert snapshot["dirty_count"] == 1
+    assert not marker.exists()
+
+
 def test_git_inventory_argv_neutralizes_repo_config(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

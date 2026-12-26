@@ -54,6 +54,7 @@
   // `syncRemoteSettingsSection`), never with the group below. The strings come first, the page file last.
   const remoteSection = Object.freeze([
     Object.freeze(['renderer/shell/renderer-settings-remote-strings.js', 'rendererSettingsRemoteStrings']),
+    Object.freeze(['renderer/shell/renderer-settings-remote-full.js', 'rendererSettingsRemoteFull']),
     Object.freeze(['renderer/shell/renderer-settings-remote-view.js', 'rendererSettingsRemoteView']),
     Object.freeze(['renderer/shell/renderer-settings-remote-pairing.js', 'rendererSettingsRemotePairing']),
     Object.freeze(['renderer/shell/renderer-settings-remote-section.js', 'rendererSettingsRemoteSection']),
@@ -71,6 +72,7 @@
     Object.freeze(['renderer/team/renderer-team-gpus.js', 'rendererTeamGpus']), // slice 4e: the GPUs section
     Object.freeze(['renderer/team/renderer-team-chat-writes.js', 'rendererTeamChatWrites']),
     Object.freeze(['renderer/team/renderer-team-link.js', 'rendererTeamLink']),
+    Object.freeze(['renderer/team/renderer-team-set-rows.js', 'rendererTeamSetRows']), // row 273: the settings line of the project page and the Daily summary, before both
     Object.freeze(['renderer/team/renderer-team-common.js', 'rendererTeamCommon']), // row 223 L56: the helpers @Jenny, Catch me up, Save as decision and find shared as copies, before the first of them
     Object.freeze(['renderer/team/renderer-team-stream-markdown.js', 'rendererTeamStreamMarkdown']), // incremental unit Markdown streaming for Team Project Chats and @Jenny channel replies
     Object.freeze(['renderer/team/renderer-team-channel-jenny.js', 'rendererTeamChannelJenny']), // row 223 Phase 3: @Jenny's scope, live and reply lines, Continue, milestone rows
@@ -81,6 +83,7 @@
     Object.freeze(['renderer/team/renderer-team-ref-chips.js', 'rendererTeamRefChips']), // row 223 Phase 7: the chips under a sent message; after refs
     Object.freeze(['renderer/team/renderer-team-composer-refs.js', 'rendererTeamComposerRefs']), // row 223 Phase 7: the # list, staged chips and sent chips in the channel box and rows; after refs and ref-chips, before the message row and the composers
     Object.freeze(['renderer/team/renderer-team-catch-up.js', 'rendererTeamCatchUp']), // row 223 Phase 4: Catch me up, before the headers that hold it
+    Object.freeze(['renderer/team/renderer-team-motion.js', 'rendererTeamMotion']), // row 271: which rows arrived live, before every log that marks them
     Object.freeze(['renderer/team/renderer-team-message-row.js', 'rendererTeamMessageRow']),
     // Slice 2b-2: reactions, pins, earlier versions and "Seen by" load with the tab, the header's button before the tab view.
     Object.freeze(['renderer/team/renderer-team-pop.js', 'rendererTeamPop']),
@@ -94,9 +97,19 @@
     Object.freeze(['renderer/team/renderer-team-list-rail.js', 'rendererTeamListRail']), // row 221: Hide and Show the list, and the drag edges
     Object.freeze(['renderer/team/renderer-team-project-lifecycle.js', 'rendererTeamProjectLifecycle']), // row 223 Phase 7: the chat list's order, marks and status menu, before the column
     Object.freeze(['renderer/team/renderer-team-project-column.js', 'rendererTeamProjectColumn']),
+    Object.freeze(['renderer/team/renderer-team-project-at-work.js', 'rendererTeamProjectAtWork']), // row 271: Jenny at work, before the tab view
+    // Row 272: project tickets, after the message row and the avatars and before the tab view (its My tickets row) and the project page.
+    Object.freeze(['renderer/team/renderer-team-tickets-data.js', 'rendererTeamTicketsData']),
+    Object.freeze(['renderer/team/renderer-team-ticket-suggest.js', 'rendererTeamTicketSuggest']),
+    Object.freeze(['renderer/team/renderer-team-ticket-form.js', 'rendererTeamTicketForm']),
+    Object.freeze(['renderer/team/renderer-team-ticket-links.js', 'rendererTeamTicketLinks']), // the form and the drafts above
+    Object.freeze(['renderer/team/renderer-team-ticket.js', 'rendererTeamTicket']), // the links and the suggestion above
+    Object.freeze(['renderer/team/renderer-team-tickets.js', 'rendererTeamTickets']),
+    Object.freeze(['renderer/team/renderer-team-tickets-mine.js', 'rendererTeamTicketsMine']),
     Object.freeze(['renderer/team/renderer-team-tab-view.js', 'rendererTeamTabView']),
     Object.freeze(['renderer/team/renderer-team-message-actions.js', 'rendererTeamMessageActions']),
     Object.freeze(['renderer/team/renderer-team-files.js', 'rendererTeamFiles']),
+    Object.freeze(['renderer/team/renderer-team-log-view.js', 'rendererTeamLogView']), // team chat polish: what both logs share, before the timeline and the conversation
     Object.freeze(['renderer/team/renderer-team-timeline.js', 'rendererTeamTimeline']),
     Object.freeze(['renderer/team/renderer-team-attach-chip.js', 'rendererTeamAttachChip']),
     Object.freeze(['renderer/team/renderer-team-attach.js', 'rendererTeamAttach']),
@@ -123,7 +136,7 @@
     Object.freeze(['renderer/team/renderer-team-project-commands.js', 'rendererTeamProjectCommands']), // row 145 C4: the project page's Commands and Dependencies, before the page
     Object.freeze(['renderer/team/renderer-team-project-home-transfer.js', 'rendererTeamProjectHomeTransfer']), // row 236 W4.2: the import and update previews and the transfer line, before Home
     Object.freeze(['renderer/team/renderer-team-project-home.js', 'rendererTeamProjectHome']), // row 223 Phase 7: the page's Home view and the Commands switch, before the page
-    Object.freeze(['renderer/team/renderer-team-project-groups.js', 'rendererTeamProjectGroups']), // row 231: the Settings groups and their strip, before the page
+    Object.freeze(['renderer/team/renderer-team-project-groups.js', 'rendererTeamProjectGroups']), // rows 231 and 273: the Settings groups and their lines, before the page
     Object.freeze(['renderer/team/renderer-team-project-page.js', 'rendererTeamProjectPage']),
     Object.freeze(['renderer/team/renderer-team-approval-review.js', 'rendererTeamApprovalReview']), // row 223 Phase 5: the dock's guidance, ask, review and wait parts, before the box
     Object.freeze(['renderer/team/renderer-team-project-send-state.js', 'rendererTeamProjectSendState']),
@@ -154,9 +167,16 @@
     Object.freeze(['renderer/team/renderer-team-project-drafts.js', 'rendererTeamProjectDrafts']), // row 175 (F6): the box text kept on this PC
     Object.freeze(['renderer/team/renderer-team-project-changes.js', 'rendererTeamProjectChanges']), // row 223 Phase 6: the Changes tab, before the column
     Object.freeze(['renderer/team/renderer-team-project-landing.js', 'rendererTeamProjectLanding']), // row 223 Phase 7: landing on a message (load back, scroll, tint), before the column and the conversation
+    Object.freeze(['renderer/features/renderer-ide-preview-assets.js', 'rendererIdePreviewAssets']), // row 271: the IDE Preview's linked-file inliner, shared by the Live tab
+    Object.freeze(['renderer/team/renderer-team-project-live-source.js', 'rendererTeamProjectLiveSource']), // row 271: the Live tab: which file, its bytes, before the pane
+    Object.freeze(['renderer/team/renderer-team-project-live-stage.js', 'rendererTeamProjectLiveStage']), // row 271: how each kind is drawn, before the pane
+    Object.freeze(['renderer/team/renderer-team-project-live-point.js', 'rendererTeamProjectLivePoint']), // row 271: Point and ask, before the pane
+    Object.freeze(['renderer/team/renderer-team-project-live.js', 'rendererTeamProjectLive']), // row 271: the Live tab's pane, before the column
+    Object.freeze(['renderer/team/renderer-team-project-side-strip.js', 'rendererTeamProjectSideStrip']), // row 271: the column's tab strip, before the column
     Object.freeze(['renderer/team/renderer-team-project-side.js', 'rendererTeamProjectSide']), // row 223 Phase 2: the conversation's right-hand column (Work, Files, Thread)
     Object.freeze(['renderer/team/renderer-team-project-refs.js', 'rendererTeamProjectRefs']), // row 223 Phase 7: links and the Board chip in a Project Chat; after refs, ref-chips and composer-refs, before the conversation
     Object.freeze(['renderer/team/renderer-team-exec-live.js', 'rendererTeamExecLive']), // row 145 C6, C7: a running command's live output, before the conversation
+    Object.freeze(['renderer/team/renderer-team-project-outbox.js', 'rendererTeamProjectOutbox']), // team chat polish: your own message on its way, before the conversation
     Object.freeze(['renderer/team/renderer-team-project-conversation-intake.js', 'rendererTeamProjectConversationIntake']), // row 236 W4.2: what a conversation takes in, before the view
     Object.freeze(['renderer/team/renderer-team-project-conversation.js', 'rendererTeamProjectConversation']),
     Object.freeze(['renderer/team/renderer-team-project-tab.js', 'rendererTeamProjectTab']),
@@ -206,7 +226,15 @@
     Object.freeze(['renderer/shell/renderer-settings-control-tower-utils.js', 'rendererSettingsControlTowerUtils']),
     Object.freeze(['renderer/shell/renderer-settings-core-renderers.js', 'rendererSettingsCoreRenderers']),
     Object.freeze(['renderer/shell/renderer-settings-defaults-adoption.js', 'rendererSettingsDefaultsAdoption']), // row 261 CP2: selective defaults adoption preview card
+    // row 252: Permissions > the project picker, command and MCP rules, then File access, which renders them all.
+    Object.freeze(['renderer/shell/renderer-settings-project-rules-scope.js', 'rendererSettingsProjectRulesScope']),
+    Object.freeze(['renderer/shell/renderer-settings-project-rules-form.js', 'rendererSettingsProjectRulesForm']),
+    Object.freeze(['renderer/shell/renderer-settings-project-rules.js', 'rendererSettingsProjectRules']),
     Object.freeze(['renderer/shell/renderer-settings-file-access.js', 'rendererSettingsFileAccess']), // row 252: Permissions > File access, before the page that calls it
+    Object.freeze(['renderer/shell/renderer-settings-project-hooks.js', 'rendererSettingsProjectHooks']), // row 244: Permissions > Project hooks, before the page that calls it
+    Object.freeze(['renderer/shell/renderer-settings-specialist-editor.js', 'rendererSettingsSpecialistEditor']), // row 257 Wave 5: the editor and import preview of the page below
+    Object.freeze(['renderer/shell/renderer-settings-specialists.js', 'rendererSettingsSpecialists']), // row 257 Wave 5: Extensions > Specialists
+    Object.freeze(['renderer/features/renderer-specialist-notes.js', 'rendererSpecialistNotes']), // row 257 Wave 5: Memory > what specialists noted
     Object.freeze(['renderer/inventory/palette-picker.js', 'inventoryPalettePicker']), // row 260 D3 A: Settings > Appearance grouped mini-theme palette picker primitive
     Object.freeze(['renderer/shell/renderer-settings-appearance-picker.js', 'rendererSettingsAppearancePicker']), // row 260 D3 A: Settings > Appearance palette picker controller
     Object.freeze(['renderer/shell/renderer-settings-lazy-renderers.js', 'rendererSettingsLazyRenderers']),

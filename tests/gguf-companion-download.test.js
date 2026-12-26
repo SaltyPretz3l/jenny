@@ -8,6 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { createGgufCompanionService, PARTIAL_SUFFIX } = require('../services/gguf-companion-download');
+const { linkDirectory } = require('./helpers/platform-skips');
 const { registerGgufCompanionIpcHandlers } = require('../services/main/gguf-companion-ipc-handlers');
 
 const DRAFTER_BODY = Buffer.from('drafter-bytes-0123456789');
@@ -87,6 +88,8 @@ function service(dir, overrides = {}) {
     ...(overrides.fsImpl ? { fsImpl: overrides.fsImpl } : {}),
     ...(overrides.lookupFiles ? { lookupFiles: overrides.lookupFiles } : {}),
     ...(overrides.now ? { now: overrides.now } : {}),
+    ...(overrides.retryDelaysMs ? { retryDelaysMs: overrides.retryDelaysMs } : {}),
+    ...(overrides.logger ? { logger: overrides.logger } : {}),
   });
 }
 
@@ -292,17 +295,15 @@ test('a folder swapped for a link mid-download is refused before placement', asy
   } });
   await svc.install({ ...TAG, kind: 'drafter' });
   fs.renameSync(dir, moved);
-  try {
-    fs.symlinkSync(moved, dir, process.platform === 'win32' ? 'junction' : 'dir');
-  } catch (error) {
-    release();
-    await svc.whenIdle();
-    t.skip(`cannot create a link here: ${error.code}`);
-    return;
-  }
+  linkDirectory(moved, dir);
   release();
   await svc.whenIdle();
   assert.equal(fs.existsSync(path.join(moved, 'mtp-Qwen3.8-27B-Q4_0.gguf')), false);
+  // With the real folder back, the row still names why that download failed.
+  fs.unlinkSync(dir);
+  fs.renameSync(moved, dir);
+  const { drafter } = await svc.status(TAG);
+  assert.deepEqual([drafter.state, drafter.reason], ['failed', 'folder_rejected']);
 });
 
 test('the model is resolved from the scan, never from the renderer path', async (t) => {
@@ -386,6 +387,96 @@ test('a cancel that lands after the last byte keeps the checked partial and plac
   assert.equal(fs.existsSync(finalPath), false);
   assert.deepEqual(fs.readFileSync(finalPath + PARTIAL_SUFFIX), DRAFTER_BODY, 'the next try resumes from it');
   assert.equal((await svc.status(TAG)).drafter.state, 'available', 'a cancel records no failure');
+});
+
+// Fails with `reason` for the first `failures` calls (a stalled transfer leaves a short partial), then writes the body.
+function stallingDownload(calls, { reason, failures }) {
+  const inner = fakeDownload({ calls });
+  let left = failures;
+  return async (options) => {
+    if (left <= 0) return inner(options);
+    left -= 1;
+    calls.push(options);
+    fs.writeFileSync(options.partialPath, Buffer.alloc(3, 1));
+    return { ok: false, reason };
+  };
+}
+
+const FAST = [0, 0];
+
+test('a stalled companion download is retried once and then installs', async (t) => {
+  const { dir } = fixture(t);
+  const calls = [];
+  const lines = [];
+  const svc = service(dir, {
+    download: stallingDownload(calls, { reason: 'download_inactivity', failures: 1 }), retryDelaysMs: FAST,
+    logger: { info: (event, fields) => lines.push([event, fields]) },
+  });
+  assert.equal((await svc.install({ ...TAG, kind: 'drafter' })).ok, true);
+  assert.deepEqual(await svc.whenIdle(), { ok: true });
+  assert.equal(calls.length, 2, 'one stall, one retry');
+  assert.deepEqual(fs.readFileSync(path.join(dir, 'mtp-Qwen3.8-27B-Q4_0.gguf')), DRAFTER_BODY);
+  assert.deepEqual(lines.filter(([event]) => event === 'gguf_companion.retry').map(([, fields]) => fields),
+    [{ kind: 'drafter', reason: 'download_inactivity', attempt: 1 }]);
+});
+
+test('three transient failures end in the original reason; a dropped connection counts as transient', async (t) => {
+  const { dir } = fixture(t);
+  const calls = [];
+  const svc = service(dir, { download: stallingDownload(calls, { reason: 'response_timeout', failures: 9 }), retryDelaysMs: FAST });
+  await svc.install({ ...TAG, kind: 'drafter' });
+  assert.deepEqual(await svc.whenIdle(), { ok: false, reason: 'response_timeout' });
+  assert.equal(calls.length, 3);
+  const row = (await svc.status(TAG)).drafter;
+  assert.equal(row.state, 'failed');
+  assert.equal(row.reason, 'response_timeout');
+
+  const dropped = [];
+  const again = service(dir, { download: stallingDownload(dropped, { reason: 'download_failed', failures: 2 }), retryDelaysMs: FAST });
+  await again.install({ ...TAG, kind: 'drafter' });
+  assert.deepEqual(await again.whenIdle(), { ok: true });
+  assert.equal(dropped.length, 3);
+});
+
+test('a permanent refusal or a cancel is never retried', async (t) => {
+  const { dir } = fixture(t);
+  for (const reason of ['hf_gated', 'not_found', 'sha256_mismatch', 'insufficient_space', 'size_mismatch', 'cancelled']) {
+    const calls = [];
+    const svc = service(dir, { download: stallingDownload(calls, { reason, failures: 9 }), retryDelaysMs: FAST });
+    await svc.install({ ...TAG, kind: 'drafter' });
+    assert.deepEqual(await svc.whenIdle(), { ok: false, reason }, reason);
+    assert.equal(calls.length, 1, `${reason} is tried once`);
+  }
+});
+
+test('a cancel during the backoff wait ends the install at once and keeps the partial', async (t) => {
+  const { dir } = fixture(t);
+  const calls = [];
+  const svc = service(dir, {
+    download: stallingDownload(calls, { reason: 'download_inactivity', failures: 9 }), retryDelaysMs: [600_000, 600_000],
+  });
+  await svc.install({ ...TAG, kind: 'drafter' });
+  while (calls.length < 1) await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve)); // now in the backoff wait
+  svc.cancel();
+  assert.deepEqual(await svc.whenIdle(), { ok: false, reason: 'cancelled' });
+  assert.equal(calls.length, 1, 'no attempt after the cancel');
+  assert.equal(fs.statSync(path.join(dir, 'mtp-Qwen3.8-27B-Q4_0.gguf' + PARTIAL_SUFFIX)).size, 3);
+  assert.equal((await svc.status(TAG)).drafter.state, 'available', 'a cancel records no failure');
+});
+
+test('Local only turned on during the backoff wait stops the retry and reports local_only', async (t) => {
+  const { dir } = fixture(t);
+  const calls = [];
+  let local = false;
+  const svc = service(dir, {
+    download: stallingDownload(calls, { reason: 'download_inactivity', failures: 9 }), retryDelaysMs: FAST,
+    isLocalOnly: () => local,
+  });
+  await svc.install({ ...TAG, kind: 'drafter' });
+  local = true;
+  assert.deepEqual(await svc.whenIdle(), { ok: false, reason: 'local_only' });
+  assert.equal(calls.length, 1, 'no request to Hugging Face after Local only');
 });
 
 // ---- Step 5: the Hugging Face lookup for a model the catalog does not list ----

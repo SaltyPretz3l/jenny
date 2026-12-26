@@ -94,6 +94,13 @@ def test_the_restart_wait_is_not_cut_short_by_the_remaining_working_time() -> No
     assert tool_timeout_for_runtime(config, runtime, look) == 30
 
 
+def test_a_picture_attached_earlier_is_queued_the_same_way() -> None:
+    status, notice = _admit("view_picture")
+    assert (status, notice) == ("queued", "Image queued for the next model request.")
+    assert _admit("view_picture", vision=False)[0] == "unsupported"
+    assert _admit("view_picture", server_name="some_mcp") == ("", "")
+
+
 def test_a_look_picture_is_queued_for_a_vision_model_from_the_trusted_bridge_only() -> None:
     runtime = LoopRuntime(request_id="req-look")
     assert _admit("run_view_look", runtime=runtime)[0] == "queued"

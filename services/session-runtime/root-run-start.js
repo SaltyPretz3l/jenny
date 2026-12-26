@@ -3,7 +3,7 @@
 const { createHash } = require('node:crypto');
 const { stableJson, validId } = require('./contracts');
 const { createInferenceBudget } = require('./inference-budget');
-const { validLineageLimits } = require('./lineage-contracts');
+const { HELPER_DEPTH, validLineageLimits } = require('./lineage-contracts');
 const { validTerminalTombstone } = require('./terminal-retention-contract');
 const COUNTERS = ['inference_requests', 'input_tokens', 'output_tokens'];
 const ROOT_KEYS = ['allowed_provider_ids', 'authority_fingerprint', 'limits', 'root_run_id', 'schema_version'];
@@ -33,7 +33,7 @@ function captureRootStart(service, prepared, idempotencyKey, start, existingWork
     ? { ...existingWork, input: { ...existingWork.input, schema_version: 1, kind: 'root_chat' } } : existingWork) : null;
   const lane = service.sessionRuntime?.lanes?.snapshot().configured?.[prepared.route.resource_class];
   const orchestration = existing?.orchestration_limits || {
-    descendants: lane?.descendants, descendant_depth: lane?.descendant_depth,
+    descendants: lane?.descendants, descendant_depth: HELPER_DEPTH,
   };
   const legacy = existing?.schema_version === 1;
   if (!legacy && !validLineageLimits(orchestration)) throw new Error('runtime_start_orchestration_limits_unavailable');

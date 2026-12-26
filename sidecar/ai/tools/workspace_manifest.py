@@ -22,6 +22,7 @@ from typing import Callable, cast
 
 from sidecar.ai.tools.builtins import owned_process_observation as _owned_process_observation
 from sidecar.ai.tools.builtins.git_process import (
+    configured_git_keys,
     git_environment,
     neutralizing_config_arguments,
 )
@@ -63,7 +64,7 @@ HARNESS_TOP_DIR_LIMIT = 3
 MAX_GIT_COMMAND_SECONDS = 1.5
 MIN_GIT_COMMAND_SECONDS = 0.05
 
-# Fresh aggregate budget for the four-command snapshot (~3x the measured
+# Fresh aggregate budget for the five-command snapshot (~3x the measured
 # process-cold run). The margin is deliberately asymmetric: an under-sized
 # budget silently reports an unmeasured working tree, while an over-sized one
 # only costs a bounded wait when git is genuinely wedged.
@@ -449,6 +450,7 @@ def _build_git_snapshot(
         "status",
         "--porcelain=v1",
         "--branch",
+        "--ignore-submodules=dirty",
         deadline_monotonic=deadline_monotonic,
         clock=clock,
     )
@@ -499,6 +501,20 @@ def _run_git(
     timeout_seconds = _git_command_timeout(deadline_monotonic, clock=clock)
     if timeout_seconds is None:
         return None
+    configured_keys: list[str] = []
+    if args[0] == "status":
+        # The one read here that looks into files, so a configured filter would run too:
+        # its name is listed and switched off, or the status stays unknown.
+        try:
+            configured_keys = configured_git_keys(
+                cwd=root, timeout_seconds=timeout_seconds, env=git_environment(),
+                repo_root=root,
+            )
+        except (OSError, OwnedProcessError, ToolExecutionFailure):
+            return None
+        timeout_seconds = _git_command_timeout(deadline_monotonic, clock=clock)
+        if timeout_seconds is None:
+            return None
     try:
         # The workspace's own .git/config is untrusted: without these overrides
         # a core.fsmonitor / hooksPath command ran on every refresh (tool review
@@ -506,7 +522,7 @@ def _run_git(
         completed = get_owned_process_service().run(
             [
                 "git",
-                *neutralizing_config_arguments(()),
+                *neutralizing_config_arguments(configured_keys),
                 "--no-optional-locks",
                 "-C",
                 str(root),

@@ -508,15 +508,29 @@ async function digestPlainFile(filePath) {
   return hash.digest('hex');
 }
 
+// The path of a stored file, only when no folder between the archive's root and the file is a link or junction and
+// the file really is inside the archive (JB-452). Synchronous, so a read can follow in the same tick.
+function checkedStoredFile(root, entry) {
+  const storedPath = resolveArchiveChild(root, entry.stored_path);
+  let current = root;
+  let stat = null;
+  for (const segment of path.relative(root, storedPath).split(path.sep)) {
+    current = path.join(current, segment);
+    stat = fs.lstatSync(current);
+    if (stat.isSymbolicLink()) break;
+  }
+  if (!stat.isFile() || stat.size !== entry.size
+    || !isPathInside(fs.realpathSync.native(root), fs.realpathSync.native(storedPath))) {
+    throw archiveError(DATA_ERROR_CODES.ARCHIVE_CORRUPT, 'archive_corrupt', 'Archive payload entry is missing or unsafe.');
+  }
+  return storedPath;
+}
+
 async function verifyArchive(archivePath, { passphrase = '', onProgress = null } = {}) {
   const state = await readManifest(archivePath, { passphrase });
   let completedBytes = 0;
   for (const [index, entry] of state.manifest.entries.entries()) {
-    const storedPath = resolveArchiveChild(state.root, entry.stored_path);
-    const stat = await fs.promises.lstat(storedPath);
-    if (!stat.isFile() || stat.isSymbolicLink() || stat.size !== entry.size) {
-      throw archiveError(DATA_ERROR_CODES.ARCHIVE_CORRUPT, 'archive_corrupt', 'Archive payload entry is missing.');
-    }
+    const storedPath = checkedStoredFile(state.root, entry);
     const digest = state.envelope.encrypted
       ? await decryptFileToSink({
           sourcePath: storedPath,
@@ -556,11 +570,7 @@ async function extractArchive(archivePath, destinationRoot, { passphrase = '' } 
   const outputRoot = path.resolve(String(destinationRoot || ''));
   await fs.promises.mkdir(outputRoot, { recursive: true });
   for (const entry of state.manifest.entries) {
-    const sourcePath = resolveArchiveChild(state.root, entry.stored_path);
-    const sourceStat = await fs.promises.lstat(sourcePath);
-    if (!sourceStat.isFile() || sourceStat.isSymbolicLink() || sourceStat.size !== entry.size) {
-      throw archiveError(DATA_ERROR_CODES.ARCHIVE_CORRUPT, 'archive_corrupt', 'Archive payload entry is unsafe.');
-    }
+    const sourcePath = checkedStoredFile(state.root, entry);
     const destinationPath = resolveArchiveChild(outputRoot, entry.logical_path);
     let digest;
     if (state.envelope.encrypted) {

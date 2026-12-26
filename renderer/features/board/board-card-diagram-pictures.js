@@ -160,8 +160,16 @@
     function watchTheme() {
       const Observer = win.MutationObserver;
       if (observer || typeof Observer !== 'function' || !doc.documentElement) return;
-      observer = new Observer(() => onTheme());
+      observer = new Observer(() => onPalette());
       observer.observe(doc.documentElement, { attributes: true, attributeFilter: THEME_ATTRIBUTES });
+    }
+
+    // The palette's name can change before its sheet has loaded; the colours are read again once it has.
+    function onPalette() {
+      onTheme();
+      const sheets = win.stylesheetLoaderUtils;
+      const id = doc.documentElement.dataset.palette || '';
+      if (id && sheets && !sheets.isPaletteStylesheetReady(id)) sheets.ensurePaletteStylesheet(id).then(onTheme, () => {});
     }
 
     function onTheme() {

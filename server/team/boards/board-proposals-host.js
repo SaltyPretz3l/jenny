@@ -38,6 +38,7 @@ const model = require('../../../services/boards/board-model');
 const { channelProject } = require('../../../services/host/team-chat-schema');
 const { hostFailure } = require('../../api-contract');
 const { isId, isSessionId } = require('../ids');
+const { isOpenPath } = require('../path-segments');
 const { safeLogger } = require('../safe-logger');
 const { answers } = require('./board-host-load');
 
@@ -47,6 +48,15 @@ const PROPOSAL_ID_MAX = 500;
 const PROMPTER_ROOM = 256;
 
 const { isRecord: isObject } = require('../../../services/value-utils');
+// A team file line is a relative path with no hidden or sensitive folder and no short `~1` alias (it could name one),
+// refused before the disk is looked at, so a reply cannot learn what is there (JB-549). The reason word, or null.
+function teamPathRefusal(value) {
+  if (/^[\\/~]|^[A-Za-z]:/u.test(value)) return 'outside';
+  const relative = value.replace(/\\/gu, '/').replace(/^(\.\/)+/u, '');
+  if (relative.split('/').includes('..')) return 'outside';
+  return isOpenPath(relative) && !/~\d/u.test(relative) ? null : 'not_found';
+}
+
 const closed = () => hostFailure('conflict', 'team_board_proposal_closed');
 const auditUnavailable = () => hostFailure('unavailable', 'team_audit_unavailable');
 
@@ -176,7 +186,11 @@ function createHostProposals({ boards, audit, batchRefusal, announce = () => {},
         if (typeof root !== 'string' || !root) throw new Error('no_root');
         return { root_path: root, project_id: id };
       } });
-    const local = createBoardProposals({ service, store, getFiles: () => files, now: () => new Date(clock()), makeId });
+    const guarded = { ...files, resolveFile: async (args) => {
+      const why = typeof args?.path === 'string' ? teamPathRefusal(args.path) : null;
+      return why ? { ok: false, reason: why } : files.resolveFile(args);
+    } };
+    const local = createBoardProposals({ service, store, getFiles: () => guarded, now: () => new Date(clock()), makeId });
     const result = await work(local, () => next);
     if (hostRefusal) return { refusal: hostRefusal };
     if (!result || result.ok !== true) return { refusal: refusalFor(result?.reason) };

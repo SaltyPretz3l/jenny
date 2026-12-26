@@ -176,7 +176,7 @@
       tabSize: tabSizes().includes(Number(source.tabSize)) ? Number(source.tabSize) : 2,
       renderWhitespace: whitespaceValues().includes(source.renderWhitespace) ? source.renderWhitespace : 'selection',
       rulers: rulersToString(source.rulers),
-      wordWrap: source.wordWrap === 'on',
+      wordWrap: ['on', 'prose'].includes(source.wordWrap) ? source.wordWrap : 'off',
       minimap: source.minimap !== false,
       lineNumbers: source.lineNumbers !== 'off',
       // Save-time hygiene and auto-save (it writes files) are DEFAULT-OFF:
@@ -190,9 +190,9 @@
   function toSlice(key, value) {
     if (key === 'fontSize') return clampFontSize(value);
     if (key === 'tabSize') return Number(value);
-    if (key === 'renderWhitespace') return String(value);
+    if (key === 'renderWhitespace' || key === 'wordWrap') return String(value);
     if (key === 'rulers') return stringToRulers(value);
-    if (key === 'wordWrap' || key === 'lineNumbers') return value ? 'on' : 'off';
+    if (key === 'lineNumbers') return value ? 'on' : 'off';
     if (NORMALIZED_KEYS.includes(key)) return e1Prefs({ [key]: value })[key];
     if (languageServers().LSP_KEYS.includes(key)) return languageServers().lspProgramValue(value);
     if (debugAdapters().DEBUG_KEYS.includes(key)) return debugAdapters().debugAdapterValue(value);
@@ -217,6 +217,11 @@
       },
       editorTabSizes: () => tabSizes().map((n) => ({ value: n, label: jt('settings.editor.tabSizeOption', '{count} spaces', { count: n }) })),
       editorWhitespace: () => whitespaceValues().map((v) => ({ value: v, label: WHITESPACE_LABELS[v] || String(v) })),
+      editorWordWrap: () => [
+        { value: 'off', label: jt('common.off', 'Off') },
+        { value: 'prose', label: jt('settings.editor.wordWrap.prose', 'Text files only') },
+        { value: 'on', label: jt('settings.editor.wordWrap.all', 'All files') },
+      ],
       editorRulers: () => RULER_OPTIONS,
       terminalProfiles: () => terminalProfileOptions(form().terminalDefaultProfile),
     };
@@ -256,7 +261,7 @@
     return settingsField({
       id: descriptor.id, label: copy.label, help: copy.description, helpId: descriptor.controlId + 'Description', variant: 'row',
       labelFor: descriptor.controlId + 'Path', error: startFolderNotes.get(container) || '',
-      controlHtml: textField({ id: descriptor.controlId + 'Path', ariaLabel: copy.label, describedBy: descriptor.controlId + 'Description', readonly: true,
+      controlHtml: textField({ id: descriptor.controlId + 'Path', ariaLabel: copy.label, describedBy: descriptor.controlId + 'Description', readonly: true, dataset: value ? { tooltip: value } : {}, // a cut path reads in full on hover
         value: value || jt('settings.editor.terminalStartFolderDefault', 'Downloads folder (default)') }) + buttons.join(''),
       dataset: { 'setting-id': descriptor.id },
     });

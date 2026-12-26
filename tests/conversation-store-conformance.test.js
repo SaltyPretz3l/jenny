@@ -136,7 +136,7 @@ function terminalRequest(overrides = {}) {
       turnId: 'turn_1', streamId: 'stream_1', userMessageId: 'user_1',
     },
     messages: [{
-      id: 'assistant_1', role: 'assistant', content: 'finished',
+      id: 'assistant_1', role: 'assistant', content: 'finished', model_used: 'model-a',
       timestamp: '2026-07-14T10:00:02.000Z', status: 'complete',
     }],
     toolRepairs: [{
@@ -171,6 +171,9 @@ test('commitTerminal applies one epoch, exact-one terminal tool repairs, and cur
   assert.equal(session.active_turn, null);
   assert.equal(session.turn_event_log_version, TURN_EVENT_LOG_VERSION);
   assert.equal(session.messages.find((item) => item.id === 'tool_1').tool_call.status, 'complete');
+  // Row 257 Wave 3 live run: a turn with no tool step names its model only in this commit.
+  assert.equal(session.last_model_used, 'model-a');
+  assert.equal(store.getSessionSummary('sess_terminal').last_model_used, 'model-a');
 });
 
 test('commitTerminal rejects a nonterminal or ambiguous tool repair before mutation', () => {

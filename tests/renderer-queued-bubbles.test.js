@@ -50,6 +50,26 @@ test('an idle direct send, a running send, a detached paused reply and a bubble 
   assert.equal(doc.querySelectorAll('[data-queued-send]').length, 0);
 });
 
+test('a button drawn anew between press and release still takes the click, once; one that stayed is left to the browser', (t) => {
+  const { dom, doc, timeline } = setup(t);
+  let calls = 0;
+  const sync = () => queueView.syncQueuedBubbles({ timeline, rows: [row()], actions: { withdraw: () => { calls += 1; return true; } } });
+  const fire = (type) => article(doc, 'user_a').querySelector('button').dispatchEvent(new dom.window.MouseEvent(type, { bubbles: true, button: 0 }));
+  sync();
+  fire('pointerdown');
+  fire('mousedown');
+  fire('mouseup');
+  assert.equal(calls, 0, 'the browser sends this click itself');
+  fire('pointerdown');
+  article(doc, 'user_a').querySelector('[data-queued-send-meta]').remove(); // the pane's redraw, before mousedown
+  timeline.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true, button: 0 }));
+  sync();
+  fire('mouseup');
+  assert.equal(calls, 1);
+  fire('mouseup');
+  assert.equal(calls, 1, 'a release with no press does nothing');
+});
+
 test('Withdraw withdraws the send and puts its text back in the composer ahead of what is typed', async (t) => {
   const { doc, timeline, input } = setup(t);
   const withdrawn = [];
@@ -75,6 +95,23 @@ test('a refused withdrawal keeps the composer as it was', async (t) => {
   article(doc, 'user_a').querySelector('.queued-send-meta__action--withdraw').click();
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(input.value, '');
+});
+
+// JB-507: the words came back before the runtime had let go of the message, so one text could be both sent and drafted.
+test('a withdrawal confirmed later puts the text back then, once, and names the chat it was sent in', async (t) => {
+  const { doc, timeline } = setup(t);
+  let confirm = null;
+  const back = [];
+  const actions = {
+    withdraw: async (_row, onLate) => { confirm = onLate; return false; },
+    putDraft: (texts, sessionId) => back.push([sessionId, texts]),
+  };
+  queueView.syncQueuedBubbles({ timeline, rows: [row({ sessionId: 'chat-a' })], actions });
+  article(doc, 'user_a').querySelector('.queued-send-meta__action--withdraw').click();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(back, [], 'not while it is still being withdrawn');
+  confirm();
+  assert.deepEqual(back, [['chat-a', ['Say hello in five words.']]]);
 });
 
 test('the line follows the send: withdrawing, paused with Resume, stuck with Restart engine, then gone once it starts', (t) => {

@@ -31,10 +31,12 @@ TRANSPORT_ARGUMENT_KEYS: tuple[str, ...] = (
     "_jenny_change_set_id",
     "_jenny_restore_point",
     "_jenny_session_offline_lockdown",
+    "_jenny_connections_engine",
     "_jenny_read_only",
     "_jenny_approved_plan",
     "_jenny_live_suggestions",
     "_jenny_read_output_char_budget",
+    "_jenny_downloads_blocked",
     TRUSTED_EXECUTION_CONTEXT_KEY,
 )
 

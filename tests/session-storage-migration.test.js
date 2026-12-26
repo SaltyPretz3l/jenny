@@ -12,6 +12,7 @@ const {
   queueSplitLayoutMigration,
   runSplitLayoutMigrationAsync,
 } = require('../services/backend/session-storage-migration');
+const { recoveryIoMethods } = require('../services/backend/session-storage-backend-recovery-io');
 const {
   trackDirectory,
   cleanupTrackedResources,
@@ -51,6 +52,7 @@ function makeMigrationSelf(rootDir, overrides = {}) {
     },
     _migratePayload: (p) => p,
     _normalizeSession: (_id, s) => s,
+    _readSessionFromDisk: recoveryIoMethods._readSessionFromDisk,
     _summarizeSession: (s) => ({ id: s.id, title: s.title || null }),
     _touchSession: (id) => touched.push(id),
     _sessionFilePath: (id) => path.join(self._rootDir, `${id}.json`),
@@ -235,6 +237,7 @@ test('runSplitLayoutMigrationAsync happy path: migrates one session file and wri
       _rootDir: tmp,
       _indexPath: indexFilePath,
       _loadedSessions: loadedSessions,
+      _sessionStores: new Map(),
       _scanActiveTurns: new Map(),
       _trackActiveTurn: (id, session) => {
         self._scanActiveTurns.set(id, session?.active_turn || null);
@@ -242,6 +245,7 @@ test('runSplitLayoutMigrationAsync happy path: migrates one session file and wri
       _touchSession: (id) => touchedSessions.push(id),
       _migratePayload: (p) => p,
       _normalizeSession: (_id, s) => s,
+      _readSessionFromDisk: recoveryIoMethods._readSessionFromDisk,
       _summarizeSession: (s) => ({ id: s.id }),
       _sessionFilePath: (id) => path.join(tmp, `${id}.json`),
       _indexStore: {

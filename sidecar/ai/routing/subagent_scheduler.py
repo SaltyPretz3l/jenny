@@ -60,6 +60,8 @@ class ScheduledInvocation:
     provider: str | None = None
     model: str | None = None
     reasoning_effort: str | None = None
+    # Row 257: the helper session `delegate` can resume, for the parent model only.
+    resume_session_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -98,12 +100,9 @@ def schedule_delegate_tasks(  # noqa: PLR0913 - the scheduler boundary is explic
         mode=str(getattr(parent_context, "mode", "assist") or "assist"),
         agent_surface=AGENT_SURFACE_SUB_AGENT,
     )
+    wall_s = effective_max_loop_wall_seconds(getattr(router, "_config", None)) or 7_200.0
     effective_runtime_ms, reserve_ms, delegate_deadline = _effective_runtime_budget(
-        runtime=runtime,
-        fallback_ms=max(
-            1,
-            int((effective_max_loop_wall_seconds(getattr(router, "_config", None)) or 7_200.0) * 1_000),
-        ),
+        runtime=runtime, fallback_ms=max(1, int(wall_s * 1_000)),
     )
     if not valid_tasks:
         return DelegateSchedule(

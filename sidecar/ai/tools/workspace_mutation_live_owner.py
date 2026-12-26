@@ -94,17 +94,28 @@ def release_live_owner(path: Path, *, session_id: str, turn_id: str) -> None:
         logger.debug("workspace_mutation_live_owner_released", extra={"live_owners": len(_OWNERS)})
 
 
-def held_owner_path(version_root: Path, change_set_id: str, *,
-                    session_id: str, turn_id: str) -> Path | None:
-    """Find a held lease by its complete trusted scope, without filesystem reads."""
+def is_held_owner(path: Path, *, session_id: str, turn_id: str) -> bool:
+    """Whether this process still holds ``path`` under the exact identity."""
+    with _MUTEX:
+        owner = _OWNERS.get(_key(path))
+        return owner is not None and owner.identity == (session_id, turn_id)
+
+
+def held_owner_paths(version_root: Path, change_set_id: str, *,
+                     session_id: str, turn_id: str) -> tuple[Path, ...]:
+    """Find every held lease for one turn-wide change set, without filesystem reads.
+
+    A logical turn can hold one lock per workspace root it visited, so the
+    exact ``(session_id, turn_id, change_set_id)`` scope may match several
+    locks. Callers must settle each lock against its own workspace, never
+    pick one arbitrarily. Sorted by workspace id for deterministic handling.
+    """
     with _MUTEX:
         matches = [Path(owner.lock.lock_file) for owner in _OWNERS.values()
             if owner.identity == (session_id, turn_id)
             and Path(owner.lock.lock_file).name == f"{change_set_id}.live.lock"
             and _key(Path(owner.lock.lock_file).parent.parent.parent) == _key(version_root)]
-        if len(matches) > 1:
-            raise ValueError("mutation live owner scope is ambiguous")
-        return matches[0] if matches else None
+    return tuple(sorted(matches, key=lambda path: path.parent.parent.name))
 
 
 @contextmanager
@@ -125,12 +136,30 @@ def recovery_ownership(path: Path) -> Iterator[bool]:
         lock.release()
 
 
-def run_journal_owner(run: Any) -> tuple[WorkspaceMutationJournalStore, str] | None:
+def run_journal_store(run: Any) -> WorkspaceMutationJournalStore | None:
+    """Derive the journal store from the state root alone, without a workspace root.
+
+    Settlement must enumerate held locks independently of the run's current
+    workspace: the final root may be gone or never have had a journal.
+    """
     from sidecar.ai.tools.workspace_mutation_journal_store import WorkspaceMutationJournalStore
 
     kernel = getattr(run, "kernel", None) or getattr(run, "_jenny_mutation_kernel", None)
     config = getattr(kernel, "_config", None)
     state_root = str(getattr(config, "electron_state_root", "") or "").strip()
+    if not state_root:
+        return None
+    return WorkspaceMutationJournalStore.from_version_root(
+        Path(state_root) / "workspace-recovery" / "v1"
+    )
+
+
+def run_journal_owner(run: Any) -> tuple[WorkspaceMutationJournalStore, str] | None:
+    store = run_journal_store(run)
+    if store is None:
+        return None
+    kernel = getattr(run, "kernel", None) or getattr(run, "_jenny_mutation_kernel", None)
+    config = getattr(kernel, "_config", None)
     execution_context = getattr(getattr(run, "request_context", None), "execution_context", None)
     workspace_root = str(
         (
@@ -140,14 +169,9 @@ def run_journal_owner(run: Any) -> tuple[WorkspaceMutationJournalStore, str] | N
         )
         or ""
     ).strip()
-    if not state_root or not workspace_root:
+    if not workspace_root:
         return None
-    return (
-        WorkspaceMutationJournalStore.from_version_root(
-            Path(state_root) / "workspace-recovery" / "v1"
-        ),
-        workspace_root,
-    )
+    return store, workspace_root
 
 
 def acquire_run_owner(run: Any, change_set_id: str, session_id: str, turn_id: str) -> None:

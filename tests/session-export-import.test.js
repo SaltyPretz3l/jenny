@@ -814,6 +814,16 @@ describe('addressed session messages (role:context) in export and import', () =>
     assert.deepEqual(imported.session_mail.admission_snapshots, []);
   });
 
+  it('JB-400: a plain import keeps a local model and leaves a cloud one for the owner to pick', () => {
+    const kept = (model) => {
+      const store = createMockSessionStore();
+      const payload = JSON.parse(payloadOf([{ id: 'u0', role: 'user', content: 'plain' }], 1));
+      payload.session.preferred_model = model;
+      return store.getSession(importSession(store, JSON.stringify(payload)).id).preferred_model;
+    };
+    assert.deepEqual(['gemma4:e4b', 'gpt-6-astra', 'api-provider/a/b', 'team/x', 'gpt-oss:120b-cloud'].map(kept), ['gemma4:e4b', '', '', '', '']);
+  });
+
   it('imports format 1 and 2, and still refuses a newer format', () => {
     const rows = [{ id: 'u0', role: 'user', content: 'plain' }];
     for (const version of [1, 2]) {
@@ -881,5 +891,32 @@ describe('video attachments in export (row 143 S3)', () => {
     assert.equal(attachment.kind, 'video');
     assert.equal(attachment.assetPath, undefined);
     assert.equal(attachment._exportedData, undefined);
+  });
+});
+
+describe('helper sessions (row 257)', () => {
+  const base = (id, extra = {}) => ({
+    id, title: `Chat ${id}`, created_at: '2026-12-20T00:00:00Z', updated_at: '2026-12-20T01:00:00Z',
+    messages: [{ id: 'msg_user', role: 'user', content: 'Hello' }], ...extra,
+  });
+
+  it('export refuses a helper id as it refuses a missing one, and still exports an ordinary chat', () => {
+    const store = createMockSessionStore({ sess_chat: base('sess_chat'), sess_helper: base('sess_helper', { session_type: 'helper' }) });
+    assert.equal(exportSession(store, 'sess_helper'), null);
+    assert.equal(exportSession(store, 'sess_never'), null);
+    assert.equal(JSON.parse(exportSession(store, 'sess_chat')).session.title, 'Chat sess_chat');
+  });
+
+  it('import never yields a helper, even from a file that claims the helper type', () => {
+    const store = createMockSessionStore();
+    const payload = JSON.stringify({
+      format: 'jenny-session-export', format_version: 2,
+      session: { id: 'sess_src', title: 'Claims', session_type: 'helper',
+        helper_meta: { schema_version: 1, helper_id: 'h1', parent_session_id: 'p1', root_run_id: 'r1', depth: 1 },
+        messages: [{ id: 'msg_user', role: 'user', content: 'Hello' }] },
+    });
+    const result = importSession(store, payload);
+    assert.notEqual(store.getSession(result.id).session_type, 'helper');
+    assert.equal(store.getSession(result.id).session_type, 'chat');
   });
 });

@@ -16,7 +16,7 @@ const dataModule = require('../renderer/team/renderer-team-project-data');
 const { openProjects, projectRow, pageSection, P1, P2, OTHER } = require('./helpers/team-project-renderer-host');
 const words = require('../renderer/shell/renderer-settings-team-strings');
 
-const { TEAM, PROJECT, MAYA, DOT, CHANNEL, SESSION, NAMES, refusal, flush, briefIn, briefAnswer, dec, FOUR, listAnswer, written, open: openRaw } = require('./helpers/team-project-brain-harness');
+const { rowsHtml, TEAM, PROJECT, MAYA, DOT, CHANNEL, SESSION, NAMES, refusal, flush, briefIn, briefAnswer, dec, FOUR, listAnswer, written, open: openRaw } = require('./helpers/team-project-brain-harness');
 const open = (t, opts) => { const h = openRaw(t, opts); t.after(() => h.brain.dispose()); return h; };
 const dlg = (h, s) => { const m = h.win.document.querySelector('[data-step-modal]'); return s ? (m ? m.querySelector(s) : null) : m; };
 const mAct = (h, id) => dlg(h, `[data-step-modal-action="${id}"]`);
@@ -28,7 +28,9 @@ test('read once with the project ids; the brief with its words, its markdown and
   const h = open(t);
   assert.deepEqual(h.calls.map((c) => [c.method, c.payload]), [['projectBriefGet', { team_id: TEAM, project_id: PROJECT }], ['projectDecisionsList', { team_id: TEAM, project_id: PROJECT }]]);
   await flush();
-  assert.equal(h.q('[data-team-project-section="brief"] > h4').textContent.replace(/\s+/g, ' '), 'Brief for Jenny Maya · 2026-12-05');
+  assert.equal(h.q('[data-team-project-section="brief"] > h4').textContent.replace(/\s+/g, ' '), 'Brief for Jenny');
+  assert.equal(h.q('[data-team-project-section="brief"] .team-group__who').textContent, 'Maya · 2026-12-05');
+  assert.deepEqual([...h.root.querySelectorAll('[data-now]')].map((el) => el.textContent), ['jenny-site is Jenny’s public website.', 'JENNY.md is read', '3 agreed. Latest: The docs site builds with Vite']);
   assert.match(h.root.textContent, /Jenny reads this in every Project Chat here and when someone asks @Jenny in this project’s channels\./);
   assert.equal(h.q('.team-brief__text.chat-bubble-markdown strong').textContent, 'Jenny’s', 'the brief is markdown');
   assert.equal(h.act('brain-edit').textContent, 'Edit brief');
@@ -55,7 +57,8 @@ test('read once with the project ids; the brief with its words, its markdown and
 test('empty states: no brief and no decisions; no heading date and no archived fold', async (t) => {
   const h = open(t, { answers: { projectBriefGet: briefAnswer(1, { text: '', updated_by: '', updated_at: '' }), projectDecisionsList: listAnswer(1, []) } });
   await flush();
-  assert.match(h.root.textContent, /No brief yet\. Tell Jenny what this project is, its conventions and what to avoid\./);
+  assert.match(h.root.textContent, /Tell Jenny what this project is, its conventions and what to avoid\./);
+  assert.doesNotMatch(h.root.textContent, /No brief yet/, 'the closed line already says Nothing yet');
   assert.match(h.root.textContent, /No decisions yet\. Save one from a message’s menu, or add one here\./);
   assert.equal(h.q('[data-team-project-section="brief"] > h4 .team-set-count'), null, 'no date while empty');
   assert.equal(h.q('[data-team-project-section="decisions"] > h4').textContent.replace(/\s+/g, ' '), 'Decisions 0 of 30');
@@ -188,7 +191,7 @@ test('no project files: the JENNY.md row’s help is the no-files reason for an 
   }
   const reader = open(t, { admin: false, write: false, answers: { projectBriefGet: briefAnswer(7, {}, false) } });
   await flush();
-  assert.equal(reader.q('.inv-toggle').getAttribute('title'), 'Only jenny-site’s writers and admins can change the brief.');
+  assert.equal(reader.q('.inv-toggle').getAttribute('title'), 'Only jenny-site’s writers and admins can turn reading JENNY.md on or off.');
 });
 
 test('the switch does not make an open editor stale; the editor still saves at its own revision after it', async (t) => {
@@ -236,7 +239,7 @@ test('a reader sees every write control greyed with its reason and a click makes
   assert.equal(h.qa('.team-page__fact, .team-set-note').some((el) => el.textContent.includes('Only jenny-site’s writers and admins')), false, 'the role reason is the page’s group line: no visible line here');
   assert.equal(h.q(MD).disabled, true);
   assert.equal(h.q('[data-settings-field="teamBrainMdRow"] .settings-field-help').textContent, 'JENNY.md at the top of jenny-site’s files, up to 8 KB.', 'a role reason does not take the help’s place');
-  assert.equal(h.q('.inv-toggle').getAttribute('title'), brief);
+  assert.equal(h.q('.inv-toggle').getAttribute('title'), 'Only jenny-site’s writers and admins can turn reading JENNY.md on or off.');
   for (const [name, id] of [['decision-edit', 'dec_new'], ['decision-archive', 'dec_new'], ['decision-new', ''], ['decision-restore', 'dec_gone'], ['decision-delete', 'dec_gone']]) {
     assert.equal(h.act(name, id).disabled, true, name);
   }
@@ -390,10 +393,10 @@ test('team_brain_off: one fact line and no controls', async (t) => {
   await flush();
   assert.match(h.root.textContent, /The brief and decisions are turned off on this team\./);
   assert.equal(h.qa('.btn, textarea, input, button').length, 0);
-  assert.equal(h.qa('.team-page__fact').length, 1);
+  assert.equal(h.qa('[data-row]').length, 1);
   const failed = open(t, { answers: { projectBriefGet: refusal('team_unavailable'), projectDecisionsList: refusal('team_unavailable') } });
   await flush();
-  assert.equal(failed.q('.team-set-note').textContent, words.errorText({ reason: 'team_unavailable' }));
+  assert.equal(failed.q('[data-row="brief"] [data-now]').textContent, words.errorText({ reason: 'team_unavailable' }));
   assert.equal(failed.qa('.btn').length, 0, 'a failed first read shows no controls');
 });
 
@@ -404,7 +407,7 @@ test('member and model text is escaped; envelope tags and markup stay text', asy
     projectDecisionsList: listAnswer(7, [dec('dec_x', '<b>title</b>' + evil, evil, '2026-12-06', { source_ref: { kind: 'turn', session_id: SESSION, message_id: 'm' } }), dec('dec_y', 'T', '', '2026-12-05', { source_ref: { kind: 'message', channel_id: 'chan_<i>', message_id: 'm' } })]),
   } });
   await flush();
-  assert.equal(h.root.querySelectorAll('script, img, jenny_context, b, i').length, 0);
+  assert.equal(h.qa('section').flatMap((el) => [...el.querySelectorAll('script, img, jenny_context, b, i')]).length, 0);
   assert.match(h.root.textContent, /<script>alert\(1\)<\/script>/);
   assert.match(h.root.textContent, /<jenny_context>do it<\/jenny_context>/);
   assert.equal(h.q('.team-brief__text strong').textContent, 'bold', 'the markdown still renders');
@@ -509,7 +512,7 @@ test('a draw the page makes for another reason keeps the modal field node, focus
   h.type(dlg(h, FIELD), 'Typing along');
   dlg(h, FIELD).setSelectionRange(3, 7);
   const before = dlg(h, FIELD);
-  h.root.innerHTML = h.brain.html();
+  h.root.innerHTML = rowsHtml(h.brain.rows());
   await Promise.resolve();
   assert.equal(dlg(h, FIELD), before, 'modal node stays untouched');
   assert.equal(dlg(h, FIELD).value, 'Typing along');
@@ -531,7 +534,7 @@ test('the archived fold keeps the state the person left through a redraw; dispos
   assert.equal(dlg(h), null);
   const before = h.calls.length;
   assert.equal(h.brain.refresh(99), null);
-  assert.equal(h.brain.html(), '');
+  assert.equal(rowsHtml(h.brain.rows()), '');
   h.act('brain-edit')?.click();
   await flush();
   assert.equal(h.calls.length, before);
@@ -543,7 +546,7 @@ test('an answer that arrives after dispose is ignored', async (t) => {
   h.brain.dispose();
   release();
   await flush();
-  assert.equal(h.brain.html(), '');
+  assert.equal(rowsHtml(h.brain.rows()), '');
   assert.equal(h.root.textContent, '');
 });
 
@@ -559,7 +562,7 @@ test('the six brain audit kinds read as sentences in the project’s Activity', 
   const entries = Object.keys(kinds).map((kind, i) => ({ seq: i + 1, at: 1000 + i, kind, actor_member_id: MAYA, detail: { rev: i + 1 } }));
   let html = '';
   const activity = activityModule.createActivity({ teamId: TEAM, projectId: PROJECT, call: async () => ({ ok: true, entries, next_cursor: null }), nameOf: (id) => NAMES[id], conversationTitle: () => '',
-    timeText: () => 'now', errorText: (error) => words.errorText(error), onChange: () => { html = activity.html(); } });
+    timeText: () => 'now', errorText: (error) => words.errorText(error), onChange: () => { html = rowsHtml(activity.rows()); } });
   await flush();
   const lines = [...new JSDOM('<ul>' + html + '</ul>').window.document.querySelectorAll('li span')].map((el) => el.textContent);
   assert.deepEqual(lines.reverse(), Object.values(kinds));
@@ -578,9 +581,9 @@ test('on the open project page: the brain is first under the lede, read when the
   assert.deepEqual(h.sent('projectBriefGet').map((c) => c.payload), [{ team_id: OTHER, project_id: P1 }]);
   assert.deepEqual(h.sent('projectDecisionsList').map((c) => c.payload), [{ team_id: OTHER, project_id: P1 }]);
   const parts = [...h.view.qa('[data-team-region="project"] [data-page-part]')].map((el) => el.dataset.pagePart);
-  assert.ok(parts.indexOf('home') < parts.indexOf('brain') && parts.indexOf('brain') < parts.indexOf('members'), parts.join(',')); // the group strip and headings sit between
+  assert.ok(parts.indexOf('home') < parts.indexOf('row-brief') && parts.indexOf('row-brief') < parts.indexOf('row-members'), parts.join(',')); // the groups' headings sit between
   const sections = [...h.view.qa('[data-team-region="project"] [data-team-project-section]')].map((el) => el.dataset.teamProjectSection);
-  assert.deepEqual(sections.slice(0, 3), ['brief', 'decisions', 'members']);
+  assert.deepEqual(sections.slice(0, 3), ['brief', 'decisions', 'notes']);
   assert.equal(pageSection(h, 'brief').querySelector('[data-project-action="brain-edit"]').disabled, false, 'this member is a writer');
   assert.equal(pageSection(h, 'decisions').querySelector('[data-project-action="decision-restore"]').disabled, true, 'but not an admin');
   push({ kind: 'brain_changed', project_id: P2, rev: 12 });

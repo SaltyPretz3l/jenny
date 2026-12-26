@@ -108,7 +108,7 @@
       var timestamp = session.updated_at || session.created_at || '';
       var outcome = outcomeFor(session.id);
       var when = outcome && formatSessionTime(outcome[1]);
-      var outcomeLine = outcome ? '\n' + (outcome[0] === 'failed' ? jt('sidebar.chats.lastRunFailed', 'Last run failed · {when}', { when: when }) : jt('sidebar.chats.lastRunFinished', 'Finished · {when}', { when: when })) : '';
+      var outcomeLine = outcome ? '\n' + (outcome[0] === 'failed' ? jt('sidebar.chats.lastRunFailed', 'Last run failed · {when}', { when: when }) : outcome[0] === 'cancelled' ? jt('sidebar.chats.lastRunStopped', 'Stopped · {when}', { when: when }) : jt('sidebar.chats.lastRunFinished', 'Finished · {when}', { when: when })) : '';
       var outbox = state.sendOutboxBySession instanceof Map ? state.sendOutboxBySession.get(session.id) || [] : [];
       var failed = outbox.filter(function (item) { return item && (item.status === 'failed' || item.status === 'needs_review'); }).length;
       var outboxMarkup = outbox.length

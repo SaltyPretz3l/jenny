@@ -351,7 +351,7 @@ test('the accept drawer: every part, Show all and Show less, roots with free spa
   for (const part of ['Arjun offers you a model', 'Bonsai 12B', 'Arjun offered this today at', 'Bonsai-12B-Q8_0.gguf', 'The model.', 'Its vision file, which lets the model read images.',
     '2 files · 1.9 GB', 'Checksum (SHA-256)', 'Jenny checks every part against it as it arrives.', 'Save to', 'What Arjun says about it', '“The Q8 I mentioned.”',
     'Licence and source as Arjun described them. Jenny has not checked them.', 'Only accept models from people you trust.', 'This goes through Brendan’s computer',
-    'Nothing loads the model until you press Use.']) assert.ok(text.includes(part), part);
+    'Nothing loads the model until you press Load.']) assert.ok(text.includes(part), part);
   assert.equal(q('[data-mshare-hash]').textContent, HASH.slice(0, 16) + '…');
   await s.clickAct('hash-toggle', drawer);
   assert.equal(q('[data-mshare-hash]').textContent, HASH);
@@ -403,7 +403,7 @@ test('a received push: the arrived line with OK, then the flag stays', async (t)
   s.push({ kind: 'received', tag: DISC, root_index: 0 });
   await flush(); await flush();
   const note = s.row(CARD).querySelector('.mrow-share .model-card-note');
-  assert.equal(note.textContent, 'Arrived and checked: it is the file Arjun sent. Nothing loads the model until you press Use.');
+  assert.equal(note.textContent, 'Arrived and checked: it is the file Arjun sent. Nothing loads the model until you press Load.');
   await s.clickAct('arrived-ok');
   assert.equal(s.row(CARD).querySelector('.mrow-share'), null);
   assert.equal(s.row(CARD).querySelector('.mrow-flag[title^="Sent"]').textContent, 'From Arjun');

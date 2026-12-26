@@ -62,6 +62,19 @@ test('a mockup fence becomes a block with a frame host and the code hidden', (t)
   assert.equal(s.doc.querySelector('link[data-jenny-mockup-styles]').getAttribute('href'), 'styles/markdown-mockup.css');
 });
 
+test('the frame takes the chat\'s colour scheme and follows it, so a page with no background of its own shows no white sheet', async (t) => {
+  const s = setup(t);
+  s.doc.documentElement.dataset.scheme = 'dark';
+  s.mockup.render(s.reply, { isStreaming: false });
+  assert.equal(s.calls[0].options.colorScheme, 'dark');
+  s.doc.documentElement.dataset.scheme = 'light';
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual([s.calls.length, s.calls[0].disposed, s.calls[1]?.options.colorScheme], [2, true, 'light'], 'one frame, staged again for the new theme');
+  const { buildHtmlArtifactDocument } = require('../renderer/features/renderer-html-artifact-frame-utils');
+  assert.match(buildHtmlArtifactDocument('<p>x</p>', 'r', { colorScheme: 'dark' }), /:root \{ color-scheme: dark; \}/);
+  for (const bad of [undefined, 'normal; } body { x']) assert.equal(buildHtmlArtifactDocument('<p>x</p>', 'r', { colorScheme: bad }).includes('color-scheme'), false);
+});
+
 test('the toggle shows and hides the code and says so with aria-expanded', (t) => {
   const s = setup(t, [PAGE], { wrapper: false });
   s.mockup.render(s.reply, {});
@@ -101,6 +114,44 @@ test('a streaming message and a reasoning panel are skipped; the finished messag
   assert.equal(s.mockup.render(s.reply, { isStreaming: false }), 0, 'a bubble still streaming is left alone by a timeline-wide pass');
   live.className = '';
   assert.equal(s.mockup.render(s.reply, { isStreaming: false }), 1, 'and picked up once it settles');
+});
+
+test('finished text in a live turn shows its mockup when the caller marks its live text', (t) => {
+  const s = setup(t);
+  const live = s.doc.createElement('div');
+  live.setAttribute('data-streaming-row', 'true');
+  live.innerHTML = fence('<!doctype html><div>half a pa');
+  s.reply.appendChild(live);
+  assert.equal(s.mockup.render(s.reply, { isStreaming: true, liveTextMarked: true }), 1, 'a plan waits; its mockup is above it');
+  assert.equal(live.querySelector('.markdown-mockup-block'), null, 'the text still being written waits');
+});
+
+test('a frame reloaded by the chat moving to another room is staged again; one that keeps leaving ends as code', (t) => {
+  const s = setup(t);
+  s.mockup.render(s.reply, {});
+  s.calls[0].options.onNavigatedAway();
+  assert.equal(s.calls.length, 2);
+  assert.equal(s.calls[0].disposed, true);
+  assert.equal(s.blocks()[0].getAttribute('data-mockup-state'), 'live');
+  for (let i = 0; i < 5; i += 1) s.calls.at(-1).options.onNavigatedAway();
+  assert.equal(s.blocks()[0].getAttribute('data-mockup-state'), 'failed');
+  assert.equal(s.calls.length, 6);
+});
+
+test('a frame that times out while its room is hidden waits for the room instead of failing', (t) => {
+  const s = setup(t);
+  s.mockup.render(s.reply, {});
+  const [block] = s.blocks();
+  let watching = null;
+  globalThis.IntersectionObserver = class { constructor(fn) { watching = fn; } observe() {} unobserve() {} disconnect() {} };
+  block.checkVisibility = () => false;
+  s.calls[0].options.onFailure({ ok: false });
+  assert.equal(block.getAttribute('data-mockup-state'), 'pending');
+  block.checkVisibility = () => true;
+  watching([{ target: block, isIntersecting: true }]);
+  assert.equal(block.getAttribute('data-mockup-state'), 'live');
+  s.calls[1].options.onFailure({ ok: false });
+  assert.equal(block.getAttribute('data-mockup-state'), 'failed', 'on screen, a failure is a failure');
 });
 
 test('a second render call does not wrap the block twice', (t) => {

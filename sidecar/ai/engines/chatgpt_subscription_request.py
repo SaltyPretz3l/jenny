@@ -7,8 +7,11 @@ error classification to preserve the sibling import limit.
 from __future__ import annotations
 
 import json
-from typing import Any
+from collections import deque
+from collections.abc import Sequence
+from typing import Any, cast
 
+from sidecar.ai.context.compaction import is_compaction_summary_content
 from sidecar.ai.context.turn_context import is_turn_context_row
 from sidecar.ai.engines.base import (
     EMPTY_ASSISTANT_CONTENT_PLACEHOLDER,
@@ -114,22 +117,75 @@ def _function_call_items(raw_calls: Any) -> list[dict[str, Any]]:
     return items
 
 
-def _enforce_call_pairing(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    # The backend rejects a function_call without its matching output (and vice
-    # versa), so an item missing its pair is dropped rather than sent.
-    call_ids = {
-        item["call_id"] for item in items if item.get("type") == "function_call"
-    }
-    output_ids = {
-        item["call_id"] for item in items if item.get("type") == "function_call_output"
-    }
-    paired = call_ids & output_ids
-    return [
-        item
-        for item in items
-        if item.get("type") not in {"function_call", "function_call_output"}
-        or item.get("call_id") in paired
-    ]
+def _answered_calls(
+    messages: Sequence[EngineMessage],
+) -> dict[tuple[int, int], tuple[int, str]]:
+    """``(row, call index) -> (result row, call id)`` for every answered call.
+
+    A result answers only a call of the assistant rows right before it: local
+    engines reuse short ids, so a match anywhere in the history is not a pair.
+    """
+    answered: dict[tuple[int, int], tuple[int, str]] = {}
+    waiting: dict[str, deque[tuple[int, int]]] = {}
+    after_assistant = False
+    for row, message in enumerate(messages):
+        role = non_empty_string(message.get("role")).lower()
+        if role == "assistant":
+            if not after_assistant:
+                waiting = {}
+            for index, raw in enumerate(message.get("tool_calls") or []):
+                if not isinstance(raw, dict):
+                    continue
+                call_id = str(raw.get("call_id") or raw.get("id") or "").strip()
+                if call_id and str(raw.get("name") or raw.get("tool_id") or "").strip():
+                    waiting.setdefault(call_id, deque()).append((row, index))
+        elif role == "tool":
+            call_id = str(message.get("tool_call_id") or "").strip()
+            if queue := waiting.get(call_id):
+                answered[queue.popleft()] = (row, call_id)
+        after_assistant = role == "assistant"
+    return answered
+
+
+def pair_tool_rows(messages: Sequence[EngineMessage]) -> list[EngineMessage]:
+    """``messages`` with only answered calls and their results, each id used once (JB-496).
+
+    Both cloud wires reject an unpaired call or result, and Anthropic a repeated id.
+    A repeat gets a numbered suffix; the first use keeps its id, which the
+    thinking and reasoning replay look up.
+    """
+    used: set[str] = set()
+    calls_by_row: dict[int, dict[int, str]] = {}
+    result_ids: dict[int, str] = {}
+    for key, (result_row, call_id) in sorted(_answered_calls(messages).items()):
+        wire_id, number = call_id, 1
+        while wire_id in used:
+            number += 1
+            wire_id = f"{call_id}_{number}"
+        used.add(wire_id)
+        calls_by_row.setdefault(key[0], {})[key[1]] = wire_id
+        result_ids[result_row] = wire_id
+    paired: list[EngineMessage] = []
+    for row, message in enumerate(messages):
+        role = non_empty_string(message.get("role")).lower()
+        if role == "tool":
+            if row in result_ids:
+                paired.append(cast("EngineMessage", {**message, "tool_call_id": result_ids[row]}))
+            continue
+        calls = message.get("tool_calls") if role == "assistant" else None
+        if not calls:
+            paired.append(message)
+            continue
+        kept = calls_by_row.get(row, {})
+        entry: dict[str, Any] = {
+            **message,
+            "tool_calls": [{**calls[index], "call_id": kept[index]} for index in sorted(kept)],
+        }
+        # The placeholder only filled a bare tool-call row; without its calls it says nothing.
+        if not kept and entry.get("content") == EMPTY_ASSISTANT_CONTENT_PLACEHOLDER:
+            entry["content"] = ""
+        paired.append(cast("EngineMessage", entry))
+    return paired
 
 
 def _insert_reasoning_items(
@@ -168,7 +224,10 @@ def split_leading_system_run(
     for message in messages:
         if non_empty_string(message.get("role")).lower() != "system":
             break
-        if is_turn_context_row(message):
+        # A compaction summary is model text about tool output: never instructions (JB-494).
+        if is_turn_context_row(message) or is_compaction_summary_content(
+            message.get("content")
+        ):
             break
         leading_system_texts.append(_text_content(message.get("content")))
         cursor += 1
@@ -219,7 +278,7 @@ def build_input_items(
             items.append(_message_item("user", str(prompt)))
         return instructions, items
 
-    for message in remainder:
+    for message in pair_tool_rows(remainder):
         role = non_empty_string(message.get("role")).lower()
         content = _text_content(message.get("content"))
         if role == "system":
@@ -264,9 +323,7 @@ def build_input_items(
                     }
                 )
 
-    return instructions, _insert_reasoning_items(
-        _enforce_call_pairing(items), reasoning_by_call_id
-    )
+    return instructions, _insert_reasoning_items(items, reasoning_by_call_id)
 
 
 def build_function_tools(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -330,5 +387,6 @@ __all__ = [
     "build_responses_payload",
     "non_empty_string",
     "normalize_reasoning_effort",
+    "pair_tool_rows",
     "split_leading_system_run",
 ]

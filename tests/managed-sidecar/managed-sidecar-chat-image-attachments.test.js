@@ -24,7 +24,7 @@ const {
 const { AttachmentAssetStore } = require('../../services/attachment-asset-store');
 const { prepareManagedSession } = require('../../services/backend/managed-sidecar-session-preflight');
 
-const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+const { pngBytes } = require('../helpers/png-bytes');
 
 // A minimal valid 16 kHz mono PCM16 WAV (44-byte header).
 function wavBytes(label) {
@@ -48,12 +48,12 @@ function wavBytes(label) {
 
 function mediaStore() {
   const store = new AttachmentAssetStore({
-    rootDir: createTrackedTempDir('jenny-managed-media-'), nativeImage: null,
+    rootDir: createTrackedTempDir('jenny-managed-media-'),
   });
   return {
     store,
     image: (name) => store.saveImageBufferSync(
-      Buffer.concat([PNG_SIGNATURE, Buffer.from(`image-${name}`)]),
+      pngBytes(`image-${name}`),
       { displayName: `${name}.png`, mimeType: 'image/png', sourceKind: 'file' }
     ),
     audio: (name) => store.saveAudioBufferSync(wavBytes(name), {
@@ -340,4 +340,15 @@ test('a video reaches chat.send as its eight stills in order, without its soundt
   }]);
   const summary = service.serviceLogs.find((entry) => entry.event === 'chat.performance_turn_summary');
   assert.equal(summary.details.video_attachment_count, 1);
+});
+
+test('a turn Jenny started does not name a chat; the first typed message still does', () => {
+  const { store } = mediaStore();
+  const { service } = preflightService(store);
+  const titles = [];
+  service.sessionStore.createSessionWithId = (id, { title }) => { titles.push(title); return { id }; };
+  const send = (extra) => prepareManagedSession(service, { ...preflightArgs([]), sessionId: '', visiblePrompt: 'Woken by a report from Ferry', ...extra });
+  send({ applicationTurn: 'wake' });
+  send({ visiblePrompt: 'Plan the ferry trip' });
+  assert.deepEqual(titles, ['New Chat', 'Plan the ferry trip']);
 });

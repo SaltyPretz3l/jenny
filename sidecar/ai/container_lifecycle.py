@@ -91,8 +91,24 @@ class StackGenerationOwner:
         leased = self._leased_stack.get()
         if leased is not None:
             return leased
+        return self.published_stack
+
+    @property
+    def published_stack(self) -> Any | None:
+        """The current generation, whatever this context has leased."""
         with self._lock:
             return self._current.stack if self._current is not None else None
+
+    @property
+    def published_generation(self) -> int | None:
+        with self._lock:
+            return self._current.generation if self._current is not None else None
+
+    def generation_of(self, stack: Any) -> int | None:
+        """The generation of a stack that is current or leased; None once it was closed."""
+        with self._lock:
+            state = self._states.get(id(stack))
+            return state.generation if state is not None else None
 
     def publish(self, stack: Any) -> int:
         to_close: Any | None = None

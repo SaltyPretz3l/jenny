@@ -184,3 +184,26 @@ test('foreground command tracker clears on stream end and honors kill switch', (
   assert.equal(tracker.clearStream({ sessionId: 'sess_2', requestId: 'stream_2' }), 1);
   assert.equal(tracker.listPromoted('sess_2').length, 0);
 });
+
+test('JB-274: the Background Jobs output view shows a coded waiting notice as plain text', () => {
+  const fgTracker = createForegroundCommandTracker({
+    onChange: () => {},
+    cancelToolCall: () => true,
+    setTimeoutImpl: () => null,
+    clearTimeoutImpl: () => {},
+    promoteDelayMs: 0,
+    enabledImpl: () => true,
+  });
+  assert.equal(fgTracker.startCommand({
+    sessionId: 'sess_n', requestId: 'stream_n', toolCallId: 'call_n',
+    toolName: 'run_command', toolInput: { command: 'npm test' },
+  }), true);
+  fgTracker.appendOutput({
+    toolCallId: 'call_n',
+    lines: [],
+    partial: 'jenny-notice:' + JSON.stringify({ code: 'workspace_busy_waiting', params: { tool: 'run_command' } }),
+  });
+  const out = fgTracker.readOutput(`${FOREGROUND_JOB_PREFIX}call_n`);
+  assert.equal(out.ok, true);
+  assert.equal(out.text, 'Waiting for another chat to finish a command in this folder.');
+});

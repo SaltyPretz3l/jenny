@@ -102,6 +102,10 @@ test('endpoint validation rejects bind-all hosts and noncanonical provider paths
   assert.equal(customPath.code, 'invalid_url');
   assert.equal(bindAll.code, 'non_local_endpoint');
   assert.equal(loopbackLookalike.code, 'non_local_endpoint');
+  const code = async (engineType, apiUrl) => (await service.validate({ engineType, apiUrl })).code;
+  assert.equal(await code('ollama', 'http://127.0.0.1:9599'), 'ollama_address', 'this computer, but not the port Jenny uses');
+  assert.equal(await code('ollama', 'http://192.168.1.20:11434'), 'this_computer_only');
+  assert.equal(await code('vllm', 'http://192.168.1.20:8000/v1'), 'this_computer_only');
   assert.equal(fetchCalls, 0);
 });
 

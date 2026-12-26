@@ -57,14 +57,16 @@
   // the codes are the host's own (the scheduler's job reasons, the pool's refusals, the terminal subcodes and the CMP-AI/STREAM
   // registry). A code with no row here shows no reason: nothing of the error itself ever reaches the page.
   const REASON_CODES = Object.freeze({
-    timeout: ['timeout', 'turn', 'first_byte_timeout', 'job_timeout', 'stall_timeout', 'queue_timeout', 'wait_timeout', 'cmp-sidecar-0001'],
-    node_lost: ['node_lost', 'node_stopped', 'node_fail', 'stream_incomplete', 'cmp-stream-incomplete'],
+    timeout: ['engine_timeout', 'timeout', 'turn', 'first_byte_timeout', 'job_timeout', 'stall_timeout', 'queue_timeout', 'wait_timeout', 'cmp-sidecar-0001'],
+    node_lost: ['user_stopped_sharing', 'node_lost', 'node_stopped', 'node_fail'],
+    cut_off: ['stream_incomplete', 'cmp-stream-incomplete', 'cmp-loop-0003'], // the last: the turn's model call failed
+    no_pictures: ['model_lacks_vision'],
     pool_busy: ['pool_busy', 'no_eligible_node', 'cmp-ai-0003'],
-    unavailable: ['unavailable', 'team_pool_unavailable', 'model_unavailable', 'conversation_model_offline', 'allowed_nodes_unavailable',
+    unavailable: ['engine_unreachable', 'model_not_loaded', 'unavailable', 'team_pool_unavailable', 'model_unavailable', 'conversation_model_offline', 'allowed_nodes_unavailable',
       'model_not_in_pool', 'team_model_not_offered', 'host_unavailable', 'cmp-ai-0002'],
     cancelled: ['cancelled', 'canceled', 'lease_cancelled', 'service_stop', 'app_shutdown', 'dispose', 'handoff_deadline'],
     context_too_long: ['context_overflow', 'context_too_long', 'context_length_exceeded', 'job_request_too_large', 'size_bound'],
-    model_error: ['model_error', 'provider_error', 'cmp-stream-reasoning-only'],
+    model_error: ['engine_error', 'model_error', 'provider_error', 'cmp-stream-reasoning-only'],
   });
   const REASON_OF = new Map(Object.entries(REASON_CODES).flatMap(([group, codes]) => codes.map((code) => [code, group])));
   const REASON_PATTERN = /^[a-z0-9_.-]{1,64}$/;
@@ -73,6 +75,8 @@
   const REASON_COPY = Object.freeze({
     timeout: () => jt('team.turn.why.timeout', 'It took too long to answer.'),
     node_lost: () => jt('team.turn.why.nodeLost', 'The member sharing the model went offline.'),
+    cut_off: () => jt('team.turn.why.cutOff', 'The model stopped before the answer was finished.'),
+    no_pictures: () => jt('team.turn.why.noPictures', 'The shared model cannot see pictures.'),
     pool_busy: () => jt('team.turn.why.poolBusy', 'Every shared model was busy.'),
     unavailable: () => jt('team.turn.why.unavailable', 'No shared model was available.'),
     cancelled: () => jt('team.turn.why.cancelled', 'The host stopped this turn.'),
@@ -215,7 +219,7 @@
     const turn = obj(snap.active_turn);
     if (!snap.active_turn || ENDS.has(str(turn.status) || str(turn.state))) return null;
     const projection = obj(snap.live_projection);
-    const stream = startStream(projection.stream_id || turn.stream_id, now);
+    const stream = startStream(projection.stream_id || turn.stream_id, Math.min(now, toMs(turn.started_at) || now)); // the host's turn start: a reconnect goes on counting
     stream.text = str(projection.assistant_text).slice(0, LIMITS.live);
     stream.reasoning = applyReasoning([], projection.reasoning);
     // Row 249: the running step as the host last saw it. Its `status` is the last thinking_status text (server/backend-events.js),
@@ -414,6 +418,14 @@
     return str(saved) && tail ? str(saved) + SEGMENT_GAP + tail : tail || str(saved);
   }
 
+  // When a turn began: its first model output, as in a local chat, since a regenerated or edited turn keeps its old
+  // prompt's time; the prompt's time when no output says.
+  function startOf(prompt, messages) {
+    const asked = toMs(stamp(prompt || messages[0]));
+    const starts = messages.flatMap((m) => (Array.isArray(m.phases) ? m.phases : []).map((p) => toMs(obj(p).started_at))).filter((ms) => Number.isFinite(ms) && !(ms < asked));
+    return starts.length ? new Date(Math.min(...starts)).toISOString() : stamp(prompt || messages[0]);
+  }
+
   function turnItem(g, { running, headless }) {
     const ms = g.messages;
     const said = ms.filter((m) => m.role === 'assistant' && !TOOL_KINDS.has(m.kind));
@@ -425,7 +437,7 @@
     const end = obj(ms[ms.length - 1]).finalized_at;
     return { kind: 'turn', id: g.id, prompt: g.prompt || null, messages: ms.slice(), text, leadIn: segs.leadIn, finalText: segs.finalText, tools: ms.filter((m) => m.kind === 'tool_use').length, status,
       reason: status === 'failed' ? failureReason(last) : '', compactions: compactionCount(ms),
-      startedAt: stamp(g.prompt || ms[0]), finishedAt: typeof end === 'string' || typeof end === 'number' ? end : '', model: named ? named.model_used : '', headless };
+      startedAt: startOf(g.prompt, ms), finishedAt: typeof end === 'string' || typeof end === 'number' ? end : '', model: named ? named.model_used : '', headless };
   }
 
   // The held host messages, in order, as channel items: { kind: 'member', message } per user message, and one
@@ -511,31 +523,32 @@
     return tool && subject ? clean(jt('team.turn.tool', '{tool} · {subject}', { tool, subject }), 64) : tool;
   }
 
-  // A failed turn's line: the same words as ever, and the reason's sentence when its code is one we know.
+  // A failed turn's line: the same words as ever, and one reason's sentence: its code's when we know it, else the plain one.
   function failedChip(t) {
-    const reason = reasonText(t.reason);
-    return { state: 'failed', label: jt('team.turn.failed', 'Jenny could not finish this answer'), elapsed: '', ...(reason ? { reason } : {}) };
+    const reason = reasonText(t.reason) || jt('team.turn.why.unknown', 'Something went wrong on the host. Send again, or look at Details.');
+    return { state: 'failed', label: jt('team.turn.failed', 'Jenny could not finish this answer'), elapsed: '', reason };
   }
 
   // The working line's words: { state ('live' | 'asks' | 'done' | 'failed' | 'stopped'), label, elapsed }. `turn` is a
   // groupTurns item, `stream` the running turn (applyStream's), `thoughtMs` the client's memory of how long a finished
   // turn took when the host's times do not say.
-  // Row 145 C6: `execMode(call id)` is the mode a command's approval named ('copy' | 'synced' | ''); `stoppedBy` the name of who
-  // stopped the turn here ('' when this window did not).
-  function chipState({ turn, stream, question = false, approval = false, now = 0, thoughtMs, execMode, stoppedBy = '' } = {}) {
+  // Row 145 C6: `execMode(call id)`: the mode a command's approval named; `stoppedBy`: who stopped the turn here; `planWaits`: a plan waits.
+  function chipState({ turn, stream, question = false, approval = false, planWaits = false, now = 0, thoughtMs, execMode, stoppedBy = '' } = {}) {
     const t = obj(turn);
     if (t.status === 'running') {
       const s = obj(stream);
       const elapsed = typeof s.startedAt === 'number' && s.startedAt > 0 ? elapsedText(now - s.startedAt) : '';
       if (approval) return { state: 'asks', label: jt('team.conv.waitingApproval', 'Waiting for approval'), elapsed };
       if (question) return { state: 'asks', label: jt('team.conv.waitingAnswer', 'Waiting for an answer'), elapsed };
+      const waitingPlan = { state: 'live', label: jt('team.conv.waitingPlan', 'Waiting for a decision on the plan'), elapsed: '' }; // a plan's call blocks until a person decides it
+      if (planWaits) return waitingPlan; // a member who opened the chat late heard no tool start
       const tool = (Array.isArray(s.tools) ? s.tools : []).findLast((x) => obj(x).state === 'running');
       if (tool) {
         const call = str(tool.id) ? (Array.isArray(t.messages) ? t.messages : []).findLast((m) => obj(obj(m).tool_call).call_id === tool.id) : null;
         const command = call && (str(tool.name) || 'run_command') === 'run_command' ? commandOf(call) : '';
         if (command) return { state: 'live', label: runningWords(command, typeof execMode === 'function' ? str(execMode(str(tool.id))) : ''), elapsed, exec: { callId: str(tool.id), command } };
-        const label = toolWhat(str(tool.name) || obj(obj(call).tool_call).tool_name, call);
-        if (label) return { state: 'live', label, elapsed };
+        const name = str(tool.name) || obj(obj(call).tool_call).tool_name; if (name === 'exit_plan_mode') return waitingPlan;
+        const label = toolWhat(name, call); if (label) return { state: 'live', label, elapsed };
       }
       if (str(s.text)) return { state: 'live', label: jt('team.turn.writing', 'Writing…'), elapsed };
       const said = clean(s.status, LIMITS.status);
@@ -550,8 +563,8 @@
     }
     const span = toMs(t.finishedAt) - toMs(t.startedAt);
     const ms = span > 0 ? span : typeof thoughtMs === 'number' && thoughtMs > 0 ? thoughtMs : NaN;
-    const duration = Number.isFinite(ms) ? elapsedText(ms) : '';
     const tools = Number.isSafeInteger(t.tools) && t.tools > 0 ? t.tools : 0;
+    const duration = Number.isFinite(ms) && (ms >= 1000 || !tools) ? elapsedText(ms) : ''; // "Worked for 0s" says nothing
     let label;
     if (tools && duration) label = jtn('team.turn.worked', tools, { duration }, 'Worked for {duration} · {count} tool', 'Worked for {duration} · {count} tools');
     else if (tools) label = jtn('team.turn.doneTools', tools, {}, 'Done · {count} tool', 'Done · {count} tools');
@@ -563,8 +576,10 @@
   // Jenny's line under her words (row 221, D2 C): the heading of her steps (`head`, trusted markup:
   // renderer-team-turn-steps.js), or with no steps the words of a finished turn (`label`, text), then `tail` (trusted:
   // "Details"). A turn that runs, waits or failed says so on its own line under this one (the steps module's).
-  function turnLineHtml({ head = '', label = '', tail = '' } = {}) {
-    const said = !str(head) && str(label) ? '<span class="team-turn-state" dir="auto">' + escapeHtml(clean(label, LIMITS.status)) + '</span>' : '';
+  // `ran` ("Ran on Bo's PC") follows the words, or the heading.
+  function turnLineHtml({ head = '', label = '', ran = '', tail = '' } = {}) {
+    const words = [str(head) ? '' : clean(label, LIMITS.status), str(ran)].filter(Boolean).join(' \u00b7 ');
+    const said = words ? '<span class="team-turn-state" dir="auto">' + escapeHtml((str(head) ? '\u00b7 ' : '') + words) + '</span>' : '';
     return '<div class="team-turn-line">' + str(head) + said + str(tail) + '</div>';
   }
   // Send again, after a failure, for whoever asked; and a failed turn's reason (text, escaped).

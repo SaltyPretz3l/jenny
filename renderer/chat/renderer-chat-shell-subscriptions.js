@@ -100,6 +100,23 @@
       );
     }
 
+    // Chats are written to disk a moment after each change; when that write fails, this log line is the only signal.
+    function forwardChatSaveFailure(entry) {
+      if (!entry || entry.event !== 'store.debounced_write_failed' || typeof showToastMessage !== 'function') return;
+      const data = entry.details || entry.data || {};
+      if (!/[\\/]sessions[\\/]/.test(String(data.filePath || ''))) return;
+      showToastMessage(
+        jt('chat.events.chatSaveFailed', 'Your latest changes are only in memory and can be lost when Jenny closes. Check that the disk has free space and that Jenny may write to its data folder, then change the chat again.'),
+        {
+          title: jt('chat.events.chatSaveFailedTitle', 'Jenny could not save a chat to disk'),
+          tone: 'danger',
+          sticky: true,
+          source: 'shell.chat-save',
+          dedupeKey: 'chat-save-failed',
+        }
+      );
+    }
+
     function recoverInflightSendsForUnusableBackend(payload) {
       return backendRecoveryUtils.recoverInflightSendsForUnusableBackend({
         payload,
@@ -244,6 +261,7 @@
         pushIncomingLog(entry);
         forwardOllamaTrayConflictLogEntry(entry);
         forwardDeferredSettingsApplyFailure(entry);
+        forwardChatSaveFailure(entry);
         if (state.ui.activeView === 'logs') {
           scheduleLogRender();
         }

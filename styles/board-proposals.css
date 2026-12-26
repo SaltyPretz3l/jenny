@@ -138,13 +138,6 @@
   margin-inline-start: 0;
 }
 
-.board-change__target {
-  flex: none;
-  color: var(--text-muted);
-  font-family: var(--font-family-mono);
-  font-size: var(--font-size-caption);
-}
-
 /* An edit: the text it replaces struck through, then the text that would stand, line breaks kept. */
 .board-change__before,
 .board-change__after {

@@ -549,6 +549,7 @@
   .session-row.active {
     background: Highlight;
     color: HighlightText;
+    forced-color-adjust: none; /* else each text gets its own Canvas box, unreadable on Highlight */
     outline: 1px solid Highlight;
     outline-offset: -1px;
   }

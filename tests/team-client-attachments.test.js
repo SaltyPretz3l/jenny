@@ -24,6 +24,7 @@ const { createTeamSession } = require('../services/team/team-session');
 const { DOWNLOADS_AT_ONCE, createChatAttachments, saveName } = require('../services/team/chat-attachments');
 const { createTeamChats } = require('../services/team/team-chat');
 const { validatePayload } = require('../services/team/ipc-methods');
+const { subChannelId } = require('../services/host/team-chat-schema');
 const { createDeferred } = require('./helpers/deferred');
 
 const launchSecret = new Uint8Array(crypto.randomBytes(32));
@@ -106,6 +107,23 @@ test('the raw chat routes refuse anything off their shape before a socket opens'
   await assert.rejects(http.openStream(file), refused);
   await assert.rejects(http.putPart(up, PNG), refused);
   assert.equal(server.sockets.length, 0, 'no socket opened');
+});
+
+// JB-466: the client takes every channel id the host makes, and only those.
+test('a file goes to and comes from a project\'s own sub-channel; an id the host never makes opens no socket', async (t) => {
+  const server = await rawServer(t, (socket, record) => (Buffer.concat(record.chunks).includes('GET ')
+    ? reply(socket, 200, 'image/png', PNG) : reply(socket, 200, 'application/json', { ok: true, attachment: item() })));
+  const session = createTeamSession({ http: createTeamHttp({ port: server.port, launchSecret }), appVersion: '1.7.1' });
+  const channelId = subChannelId(`project_${'0a1b2c3d-'.repeat(4)}`, 'abcdefgh234567qr');
+  assert.deepEqual(await session.chatUpload(CLIENT, { channelId, name: 'a.png', type: 'image/png', bytes: PNG }), { ok: true, attachment: item() });
+  assert.deepEqual(await session.chatFile(CLIENT, { channelId, attachmentId: ATT }), { ok: true, bytes: PNG, type: 'image/png' });
+  const http = createTeamHttp({ port: server.port, launchSecret });
+  await assert.rejects(http.request('GET', `/api/v1/team/chat/attachments/${channelId}/${ATT}`), (error) => error.reason === 'team_request_invalid');
+  const opened = server.sockets.length;
+  for (const bad of [channelId.slice(0, -1), `${channelId.slice(0, -1)}1`, 'chan_psub_alpha_aaaaaaaaaaaaaaaa', `chan_psub_project_${'a'.repeat(140)}_aaaaaaaaaaaaaaaa`]) {
+    await assert.rejects(http.postChatUpload(`/api/v1/team/chat/uploads/${bad}`, PNG, { type: 'image/png' }), (error) => error.reason === 'team_request_invalid', bad);
+  }
+  assert.equal(server.sockets.length, opened);
 });
 
 test('a file comes back as raw bytes only with an image type or octet-stream; any other answer is read as JSON', async (t) => {

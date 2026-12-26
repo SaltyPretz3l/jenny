@@ -1,0 +1,334 @@
+{
+  "payloads": [
+    {
+      "type": "started",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>"
+    },
+    {
+      "type": "thinking_status",
+      "text": "Starting iteration 1/100000...",
+      "thinkingId": "think_<stream-1>_iter1",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 1,
+      "sequenceEnd": 1,
+      "channel": "control",
+      "channelSequence": 1,
+      "channelSequenceEnd": 1,
+      "phase": {
+        "thinkingId": "think_<stream-1>_iter1"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "phase_started",
+      "phaseId": "phase_tool_use_<stream-1>_call_question",
+      "phaseKind": "tool_use",
+      "iteration": 1,
+      "thinkingId": "",
+      "toolCallId": "call_question",
+      "toolName": "ask_user",
+      "summary": "Running ask_user",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 2,
+      "sequenceEnd": 2,
+      "channel": "phase",
+      "channelSequence": 1,
+      "channelSequenceEnd": 1,
+      "phase": {
+        "phaseId": "phase_tool_use_<stream-1>_call_question",
+        "phaseKind": "tool_use",
+        "iteration": 1,
+        "toolCallId": "call_question",
+        "toolName": "ask_user",
+        "summary": "Running ask_user"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "tool_use",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "next_assistant_message_id": "assistant_<stream-1>_seg0",
+      "callId": "call_question",
+      "toolName": "ask_user",
+      "input": {
+        "questions": [
+          {
+            "id": "colour",
+            "prompt": "Which colour should the page use?",
+            "options": [
+              "Blue",
+              "Green"
+            ]
+          }
+        ]
+      },
+      "summary": "ask_user",
+      "status": "running"
+    },
+    {
+      "type": "user_questions_requested",
+      "streamId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "callId": "call_question",
+      "questionId": "question_<uuid-1>",
+      "questionRef": "question_<session-1>_<stream-1>_call_question_question_<uuid-1>",
+      "toolName": "ask_user",
+      "questions": [
+        {
+          "id": "colour",
+          "prompt": "Which colour should the page use?",
+          "options": [
+            "Blue",
+            "Green"
+          ],
+          "allow_other": true,
+          "multi_select": false
+        }
+      ],
+      "input": {
+        "questions": [
+          {
+            "id": "colour",
+            "prompt": "Which colour should the page use?",
+            "options": [
+              "Blue",
+              "Green"
+            ],
+            "allow_other": true,
+            "multi_select": false
+          }
+        ]
+      },
+      "summary": "Ask user 1 question",
+      "status": "pending_user_input",
+      "resultKind": "user_questions"
+    }
+  ],
+  "checkpoints": [
+    {
+      "after": "started",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "row",
+          "row_id": "row:<receipt-2>:user_prompt:0",
+          "turn_id": "<receipt-2>",
+          "message_id": "user_<receipt-2>",
+          "text": "Pick a colour with me."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "thinking_status",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Pick a colour with me."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "phase_started",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Pick a colour with me."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "tool_use",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Pick a colour with me."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_question",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_question",
+          "tool_call_id": "call_question",
+          "status": "running",
+          "tool_name": "ask_user",
+          "duplicate_tool_use_count": 0,
+          "input": "{\"questions\":[{\"id\":\"colour\",\"prompt\":\"Which colour should the page use?\",\"options\":[\"Blue\",\"Green\"]}]}"
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "user_questions_requested",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Pick a colour with me."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_question",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_question",
+          "tool_call_id": "call_question",
+          "status": "pending_user_input",
+          "tool_name": "ask_user",
+          "duplicate_tool_use_count": 0,
+          "input": "{\"questions\":[{\"id\":\"colour\",\"prompt\":\"Which colour should the page use?\",\"options\":[\"Blue\",\"Green\"]}]}",
+          "user_questions": "[{\"id\":\"colour\",\"prompt\":\"Which colour should the page use?\",\"options\":[\"Blue\",\"Green\"],\"allow_other\":true,\"multi_select\":false}]"
+        }
+      ],
+      "decisions": [
+        {
+          "kind": "decision",
+          "tool_call_id": "call_question",
+          "tool_name": "ask_user",
+          "status": "pending_user_input",
+          "card": "question"
+        }
+      ]
+    }
+  ],
+  "stored": {
+    "rows": [
+      {
+        "kind": "user_bubble",
+        "drawn_from": "row",
+        "row_id": "row:<turn-1>:user_prompt:0",
+        "turn_id": "<turn-1>",
+        "message_id": "user_<stream-1>",
+        "text": "Pick a colour with me."
+      },
+      {
+        "kind": "tool_call",
+        "drawn_from": "row",
+        "row_id": "row:tool_call:<turn-1>:call_question",
+        "turn_id": "<turn-1>",
+        "message_id": "tool_use_<stream-1>_call_question",
+        "tool_call_id": "call_question",
+        "status": "interrupted",
+        "tool_name": "ask_user",
+        "raw_terminal": "interrupted",
+        "duplicate_tool_use_count": 0,
+        "input": "{\"questions\":[{\"id\":\"colour\",\"prompt\":\"Which colour should the page use?\",\"options\":[\"Blue\",\"Green\"]}]}"
+      }
+    ]
+  },
+  "reopened": {
+    "rows": [
+      {
+        "kind": "user_bubble",
+        "drawn_from": "row",
+        "row_id": "row:<turn-1>:user_prompt:0",
+        "turn_id": "<turn-1>",
+        "message_id": "user_<stream-1>",
+        "text": "Pick a colour with me."
+      },
+      {
+        "kind": "tool_call",
+        "drawn_from": "row",
+        "row_id": "row:tool_call:<turn-1>:call_question",
+        "turn_id": "<turn-1>",
+        "message_id": "tool_use_<stream-1>_call_question",
+        "tool_call_id": "call_question",
+        "status": "pending_user_input",
+        "tool_name": "ask_user",
+        "duplicate_tool_use_count": 0,
+        "input": "{\"questions\":[{\"id\":\"colour\",\"prompt\":\"Which colour should the page use?\",\"options\":[\"Blue\",\"Green\"]}]}",
+        "user_questions": "[{\"id\":\"colour\",\"prompt\":\"Which colour should the page use?\",\"options\":[\"Blue\",\"Green\"],\"allow_other\":true,\"multi_select\":false}]"
+      }
+    ],
+    "decisions": [
+      {
+        "kind": "decision",
+        "tool_call_id": "call_question",
+        "tool_name": "ask_user",
+        "status": "pending_user_input",
+        "card": "question"
+      }
+    ]
+  }
+}

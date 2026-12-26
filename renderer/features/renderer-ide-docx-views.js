@@ -394,14 +394,13 @@
         if (!bytes) throw new Error('document bytes are unavailable');
         const docx = await resolveDocxPreview();
         if (!active()) return;
-        const documentRef = paneEl.ownerDocument;
-        stage = documentRef.createElement('div');
-        stage.style.cssText = 'position:absolute;visibility:hidden;pointer-events:none;inset-inline-start:0;inset-block-start:0';
-        const styleEl = documentRef.createElement('div');
-        const bodyEl = documentRef.createElement('div');
+        // Drawn and cleaned in an inert document, which loads nothing; only the result is attached.
+        const inert = readSafety.createInertRender(paneEl.ownerDocument);
+        stage = inert.document.createElement('div');
+        const styleEl = inert.document.createElement('div');
+        const bodyEl = inert.document.createElement('div');
         stage.append(styleEl, bodyEl);
-        state.shadow.appendChild(stage);
-        await docx.renderAsync(bytes, bodyEl, styleEl, READ_OPTIONS);
+        await docx.renderAsync(bytes, bodyEl, styleEl, { ...READ_OPTIONS, h: inert.h });
         if (!active() || getVersion(path) !== version) {
           discardNode(stage);
           stage = null;
@@ -412,8 +411,8 @@
           return;
         }
         readSafety.neutralizeExternalResources(stage);
-        for (const child of [...state.shadow.childNodes]) if (child !== stage) discardNode(child);
-        stage.removeAttribute('style');
+        clearShadow(state);
+        state.shadow.appendChild(stage);
         state.readVersion = version;
         setStatus(readEl, '');
       } catch (error) {

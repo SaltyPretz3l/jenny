@@ -1,0 +1,415 @@
+/* styles/chat-subagent-helpers.css - row 257 Wave 2: the Helpers list and its launcher (2B, 2H) and the in-detail
+ * helper navigator (2D), and a writing helper's edits (Wave 4). Lazy (stylesheet group `helpers`): these classes are painted only by lazily loaded modules,
+ * so the sheet loads with them (renderer-subagent-rail.js, renderer-subagent-monitor-controller.js) and costs nothing
+ * at boot. It sits after boot-core-5.css, so it still follows the panel and monitor sheets whose rules it refines. */
+
+/* Helpers list and launcher (was background-tasks-panel.css) */
+/* ── Helpers list (row 257 2B, D18 A) ──
+   One row per logical helper in two lines: the title, then status · detail · model · elapsed. Needs you, Working and Finished are
+   separated by a hairline on --line (a border, so forced colours keep it); rows inside a group are unboxed. Both lines ellipsize. */
+.helpers-group--rule {
+  margin-block-start: var(--space-3);
+  padding-block-start: var(--space-2);
+  border-block-start: 1px solid var(--line);
+}
+
+.helpers-group-heading .helpers-stop-all {
+  margin-inline-start: auto;
+}
+
+.helpers-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.helpers-row-open {
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: start;
+  min-block-size: 34px;
+  padding-block: var(--space-2);
+}
+
+.helpers-row-open .session-rail-icon {
+  align-self: start;
+  margin-block-start: var(--space-1);
+}
+
+.helpers-row-text {
+  display: grid;
+  min-inline-size: 0;
+}
+
+.helpers-row-title {
+  color: var(--text-primary);
+}
+
+.helpers-row-meta {
+  display: flex;
+  min-inline-size: 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.helpers-row-elapsed {
+  flex: none;
+  white-space: pre;
+}
+
+.helpers-row-stop,
+.helpers-stop-all,
+.helpers-more {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--font-size-caption);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.helpers-more {
+  margin-inline-start: var(--space-2);
+  color: var(--text-muted);
+}
+
+.helpers-row-stop:hover:not(:disabled),
+.helpers-stop-all:hover:not(:disabled),
+.helpers-more:hover {
+  background: var(--rail-hover-bg);
+  color: var(--text-primary);
+}
+
+.helpers-row-stop:disabled,
+.helpers-stop-all:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.helpers-row-stop:focus-visible,
+.helpers-stop-all:focus-visible,
+.helpers-more:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+/* ── New helper (row 257 2H): the button ends the Helpers header; the page is one column of fields (label above control), capped
+   at a reading width, with the reason for a greyed control as visible help text under it. ── */
+.helpers-launch {
+  flex: 0 1 auto;
+  margin-inline-start: auto;
+  max-inline-size: 60%;
+  overflow: hidden;
+  border: 1px solid var(--border-default);
+  background: transparent;
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--font-size-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.helpers-launch:hover:not([aria-disabled="true"]) {
+  background: var(--rail-hover-bg);
+  color: var(--text-primary);
+}
+
+.helpers-launch:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.helpers-launch[aria-disabled="true"],
+.helpers-launch-page [aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.helpers-launch-page .inv-checkbox {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  color: var(--text-secondary);
+  font-size: var(--font-size-footnote);
+}
+
+.helpers-launch-page .helpers-launch-copy--off {
+  color: var(--text-muted);
+}
+
+.helpers-launch-page {
+  display: grid;
+  gap: var(--space-4);
+  min-inline-size: 0;
+  max-inline-size: 60ch;
+  padding: var(--space-4) var(--side-panel-gutter, 16px);
+}
+
+.helpers-launch-field,
+.helpers-launch-group {
+  display: grid;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
+.helpers-launch-note,
+.helpers-launch-error {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--text-muted);
+  font-size: var(--font-size-caption);
+}
+
+.helpers-launch-note--over,
+.helpers-launch-error {
+  color: var(--text-danger-emphasis);
+}
+
+.helpers-launch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+@media (forced-colors: active) {
+  .helpers-launch[aria-disabled="true"],
+  .helpers-launch-page [aria-disabled="true"] {
+    border-style: dashed;
+    color: GrayText;
+    opacity: 1;
+  }
+
+  .helpers-launch-page .helpers-launch-copy--off {
+    color: GrayText;
+  }
+}
+
+/* In-detail helper navigator (was chat-subagent-monitor.css) */
+/* ── The helper navigator beside an open helper detail (row 257 2D) ─────────────────────────────────────────────────────
+   One split under the header: the detail (body and footer, so the composer stays under the detail alone) and a quiet column. The
+   split is the size container: wide, the column is clamp(208px, 25cqi, 248px) and the detail keeps at least 480px; narrow, the
+   same list is an overlay at the right edge (up to 288px) over an inert detail. No accent bars, nested cards or row dividers: a
+   1px --line between the columns and between the groups, both borders so forced colours keep them. */
+.subagent-monitor-split {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  container-type: inline-size;
+}
+
+.subagent-monitor-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.subagent-monitor-body[data-subagent-page="detail"] > * {
+  max-inline-size: 76ch;
+}
+
+.subagent-nav {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 clamp(208px, 25cqi, 248px);
+  min-width: 0;
+  min-height: 0;
+  padding: var(--space-3) var(--space-2) var(--space-6);
+  border-inline-start: 1px solid var(--line);
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.subagent-monitor-split[data-subagent-nav-mode="narrow"] .subagent-nav {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  z-index: 2;
+  flex: none;
+  inline-size: min(288px, 100%);
+  background: var(--view-panel-bg, var(--bg-panel));
+}
+
+.subagent-nav-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+
+.subagent-nav-heading {
+  padding: var(--space-2) var(--space-3);
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--font-size-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.subagent-nav-group--rule {
+  margin-block-start: var(--space-3);
+  padding-block-start: var(--space-2);
+  border-block-start: 1px solid var(--line);
+}
+
+.subagent-nav-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  inline-size: 100%;
+  min-block-size: 34px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--font-size-footnote);
+  text-align: start;
+  cursor: pointer;
+}
+
+.subagent-nav-row:hover {
+  background: var(--rail-hover-bg);
+  color: var(--text-primary);
+}
+
+.subagent-nav-row[aria-current="true"] {
+  background: var(--rail-selected-bg);
+  color: var(--text-primary);
+}
+
+.subagent-nav-glyph {
+  display: inline-flex;
+  flex: 0 0 8px;
+  justify-content: center;
+}
+
+/* The name gives way before the state does: the state is reserved first, then the name ellipsizes. */
+.subagent-nav-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.subagent-nav-state {
+  flex: 0 0 auto;
+  color: var(--text-muted);
+  font-size: var(--font-size-caption);
+  white-space: nowrap;
+}
+
+.subagent-nav-widen,
+.subagent-nav-more {
+  align-self: flex-start;
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: var(--space-1) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--font-size-caption);
+  cursor: pointer;
+}
+
+.subagent-nav-widen:hover,
+.subagent-nav-more:hover {
+  background: var(--rail-hover-bg);
+  color: var(--text-primary);
+}
+
+.subagent-nav-toggle,
+.subagent-nav-widen--solo {
+  margin-inline-start: auto;
+}
+
+.subagent-nav-widen--solo {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  align-self: center;
+  min-height: 24px;
+}
+
+.subagent-nav-widen--solo > svg {
+  display: none;
+}
+
+@container subagent-header (max-width: 30rem) {
+  .subagent-nav-widen--solo > svg {
+    display: block;
+  }
+
+  .subagent-nav-widen-text {
+    display: none;
+  }
+}
+
+.subagent-nav-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.subagent-nav-row:focus-visible,
+.subagent-nav-widen:focus-visible,
+.subagent-nav-more:focus-visible,
+.subagent-nav-toggle:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+/* A writing helper's edits in its Diff tab (renderer-subagent-edits.js). */
+.helper-edits {
+  display: grid;
+  gap: var(--space-3);
+  margin-block-start: var(--space-3);
+}
+
+.helper-edits > .subagent-step-note {
+  margin: 0;
+}
+
+.helper-edits-lead,
+.helper-edits-warning {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--font-size-footnote);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.helper-edits-warning {
+  color: var(--state-warning, var(--text-secondary));
+}
+
+.helper-edits-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.helper-edits-files {
+  min-inline-size: 0;
+}
+
+@media (forced-colors: active) {
+  .subagent-nav-row[aria-current="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}

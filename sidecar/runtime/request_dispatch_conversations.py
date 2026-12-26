@@ -54,6 +54,8 @@ MAX_EXCLUDED_SESSIONS = 50
 MAX_PURGE_IDS = 500
 DEFAULT_SEARCH_LIMIT = 5
 MAX_SEARCH_LIMIT = 10
+# ``as_typed`` results are read by a person in a list, which takes more of them.
+MAX_AS_TYPED_LIMIT = 20
 DEFAULT_BUDGET_SECONDS = 1.5
 MIN_BUDGET_SECONDS = 0.1
 MAX_BUDGET_SECONDS = 5.0
@@ -160,12 +162,17 @@ def _search_call(params: dict[str, Any]) -> ConversationCall:
         raise ValueError("all_projects must be a boolean")
     exclude = _id_list(params.get("exclude_session_ids", []), field="exclude_session_ids",
                        maximum=MAX_EXCLUDED_SESSIONS)
+    # A query still being typed: words only, the last one also as a prefix.
+    as_typed = params.get("as_typed", False)
+    if as_typed is not True and as_typed is not False:
+        raise ValueError("as_typed must be a boolean")
     limit = _bounded_int(params.get("limit"), field="limit", default=DEFAULT_SEARCH_LIMIT,
-                         maximum=MAX_SEARCH_LIMIT)
+                         maximum=MAX_AS_TYPED_LIMIT if as_typed else MAX_SEARCH_LIMIT)
     return lambda store: conversation_search.search_conversations(
         store, query=query, project_id=None if all_projects else project_id,
         exclude_session_ids=exclude, limit=limit,
-        embedder=semantic_runtime.current_embedder(),
+        embedder=None if as_typed else semantic_runtime.current_embedder(),
+        as_typed=as_typed,
     )
 
 

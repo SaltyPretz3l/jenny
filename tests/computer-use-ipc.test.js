@@ -275,7 +275,7 @@ test('the pill answers only from its own window, for the chat it shows, and fits
   await handler(PILL_SIZE)({ sender: pillWindow.webContents }, { width: 99999, height: 'x' });
   assert.equal(pillWindow.bounds.width, 420, 'a bad size is ignored');
   await handler(PILL_SIZE)({ sender: pillWindow.webContents }, { width: 99999, height: 999 });
-  assert.deepEqual([pillWindow.bounds.width, pillWindow.bounds.height], [560, 64], 'clamped');
+  assert.deepEqual([pillWindow.bounds.width, pillWindow.bounds.height], [640, 64], 'clamped');
 });
 
 test('the pill remembers its spot per screen and moves with the window to another screen', async () => {
@@ -303,13 +303,18 @@ test('the pill remembers its spot per screen and moves with the window to anothe
 
 test('the pill words: each state, the program, and the Stop key hint', () => {
   const t = (_key, english, params) => english.replace(/\{(\w+)\}/g, (m, k) => params?.[k] ?? m);
-  assert.deepEqual(pillView({ state: 'thinking' }, true, t), { paused: false, dot: 'active', text: 'Thinking', keyHint: 'Ctrl+Alt+Shift+F12', resumeLabel: 'Resume', stopLabel: 'Stop' });
+  assert.deepEqual(pillView({ state: 'thinking' }, true, t), {
+    paused: false, approval: false, tooltip: '', dot: 'active', text: 'Thinking',
+    keyHint: 'Ctrl+Alt+Shift+F12', resumeLabel: 'Resume Jenny', stopLabel: 'End turn', allowLabel: 'Allow', denyLabel: 'Deny',
+  });
   assert.equal(pillView({ state: 'step', action: 'type', programName: 'Paint' }, null, t).text, 'Typing in Paint');
   assert.equal(pillView({ state: 'step', action: 'screenshot', programName: 'Paint' }, null, t).text, 'Looking at Paint');
   assert.equal(pillView({ state: 'step', action: 'open', programName: 'Paint' }, null, t).text, 'Opening Paint');
   assert.equal(pillView({ state: 'step', action: 'click', programName: '' }, null, t).text, 'Thinking');
   const paused = pillView({ state: 'paused', programName: 'Paint' }, false, t);
-  assert.deepEqual([paused.paused, paused.dot, paused.text, paused.keyHint], [true, 'warn', 'Paused: you have control', 'Stop key not available: use Stop']);
+  assert.deepEqual([paused.paused, paused.dot, paused.text, paused.keyHint], [true, 'warn', 'Paused: you have control', 'Stop key not available: use End turn']);
+  const approval = pillView({ state: 'approval', approval: { kind: 'grant', programName: 'Melvor', programPath: 'C:\\Games\\Melvor.exe', viewOnly: false } }, true, t);
+  assert.deepEqual([approval.approval, approval.dot, approval.text, approval.tooltip], [true, 'warn', 'Allow Melvor?', 'C:\\Games\\Melvor.exe']);
 });
 
 test('the pill page draws main\'s words and sends Resume and Stop', async () => {
@@ -333,6 +338,10 @@ test('the pill page draws main\'s words and sends Resume and Stop', async () => 
   push({ paused: false, dot: 'active', text: '<b>x</b>', keyHint: '', resumeLabel: 'Resume', stopLabel: 'Stop' });
   assert.equal(doc.getElementById('cuPillText').textContent, '<b>x</b>', 'text, never markup');
   assert.equal(doc.getElementById('cuPillResume').hidden, true);
+  // JB-529: a waiting approval keeps End turn on the pill.
+  push({ approval: true, dot: 'warn', text: 'Open Paint?', allowLabel: 'Allow', denyLabel: 'Deny', stopLabel: 'End turn' });
+  assert.equal(doc.getElementById('cuPillStop').hidden, false);
+  assert.equal(doc.getElementById('cuPillAllow').hidden, false);
 });
 
 test('the holder fans turn states out to the overlay and listeners, and its pill spots survive a bad file', async () => {
@@ -426,12 +435,15 @@ test('the pill preload exposes only Resume, Stop, its size and the state push, o
   }
   const { name, api } = captured.api;
   assert.equal(name, 'jennyComputerPill');
-  assert.deepEqual(Object.keys(api).sort(), ['onState', 'resume', 'size', 'stop']);
+  assert.deepEqual(Object.keys(api).sort(), ['approve', 'deny', 'onState', 'resume', 'size', 'stop']);
   assert.equal(Object.isFrozen(api), true);
   await api.resume('chat-from-the-page');
   await api.stop();
+  await api.approve();
+  await api.deny();
   await api.size('300', 40);
-  assert.deepEqual(captured.invokes, [[PILL_RESUME, []], [PILL_STOP, []], [PILL_SIZE, [{ width: 300, height: 40 }]]], 'no chat id leaves the page');
+  const { PILL_APPROVE, PILL_DENY } = require('../services/computer-use/turn-overlay');
+  assert.deepEqual(captured.invokes, [[PILL_RESUME, []], [PILL_STOP, []], [PILL_APPROVE, []], [PILL_DENY, []], [PILL_SIZE, [{ width: 300, height: 40 }]]], 'no chat id leaves the page');
   const seen = [];
   const off = api.onState((view) => seen.push(view));
   assert.equal(captured.listeners[0][0], PILL_STATE);
@@ -440,4 +452,102 @@ test('the pill preload exposes only Resume, Stop, its size and the state push, o
   off();
   assert.equal(captured.listeners[1][2], 'removed');
   assert.equal(typeof api.onState('not a function'), 'function');
+});
+
+test('the pill renders inline Allow / Deny during approval state and forwards decisions through its IPC handlers', async () => {
+  const { PILL_APPROVE, PILL_DENY } = require('../services/computer-use/turn-overlay');
+  const approved = [];
+  const denied = [];
+  const { electron, overlay } = overlaySetup();
+  // Create a fresh overlay with approval handlers to verify routing.
+  overlay.dispose();
+  const { createTurnOverlay } = require('../services/computer-use/turn-overlay');
+  const overlay2 = createTurnOverlay({
+    BrowserWindow: electron.BrowserWindow,
+    screen: electron.screen,
+    ipcMain: electron.ipcMain,
+    pillPage: 'pill.html',
+    framePage: 'frame.html',
+    preload: 'preload.js',
+    authorizeSender: (event, getWindow) => event.sender === getWindow()?.webContents,
+    onResume: () => ({ ok: true }),
+    onStop: () => ({ ok: true }),
+    onApprove: (sessionId, callId) => { approved.push([sessionId, callId]); return { ok: true }; },
+    onDeny: (sessionId, callId) => { denied.push([sessionId, callId]); return { ok: true }; },
+  });
+  overlay2.update({
+    sessionId: 'chat',
+    state: 'approval',
+    screenPoint: { x: 10, y: 10 },
+    approval: { callId: 'call-9', kind: 'grant', programName: 'Melvor', programPath: 'C:\\Games\\Melvor.exe', viewOnly: false },
+  });
+  const pillWindow = electron.windows.at(-1);
+  assert.deepEqual(await electron.ipcMain.handlers.get(PILL_APPROVE)({ sender: pillWindow.webContents }), { ok: true });
+  assert.deepEqual(await electron.ipcMain.handlers.get(PILL_DENY)({ sender: pillWindow.webContents }), { ok: true });
+  assert.deepEqual(approved, [['chat', 'call-9']]);
+  assert.deepEqual(denied, [['chat', 'call-9']]);
+  overlay2.dispose();
+
+  const { JSDOM } = require('jsdom');
+  const dom = new JSDOM('<div id="cuPill"><span id="cuPillDot"></span><span id="cuPillText"></span><span id="cuPillKey"></span></div><div id="cuFrame"></div>');
+  const doc = dom.window.document;
+  const calls = [];
+  let push = null;
+  pill.mount(doc, {
+    onState: (fn) => { push = fn; return () => {}; },
+    resume: async () => calls.push('resume'),
+    stop: async () => calls.push('stop'),
+    approve: async () => calls.push('approve'),
+    deny: async () => calls.push('deny'),
+    size: async () => {},
+  }, require('../renderer/inventory/action-button'));
+  push({
+    approval: true, paused: false, dot: 'warn', text: 'Allow Melvor?', tooltip: 'C:\\Games\\Melvor.exe',
+    keyHint: 'Ctrl+Alt+Shift+F12', allowLabel: 'Allow', denyLabel: 'Deny', resumeLabel: 'Resume Jenny', stopLabel: 'End turn',
+  });
+  assert.equal(doc.getElementById('cuPillAllow').hidden, false);
+  assert.equal(doc.getElementById('cuPillDeny').hidden, false);
+  assert.equal(doc.getElementById('cuPillResume').hidden, true);
+  assert.equal(doc.getElementById('cuPillStop').hidden, false, 'JB-529: End turn stays during an approval');
+  assert.equal(doc.getElementById('cuPill').title, 'C:\\Games\\Melvor.exe');
+  doc.getElementById('cuPillAllow').click();
+  doc.getElementById('cuPillDeny').click();
+  await flush();
+  assert.deepEqual(calls, ['approve', 'deny']);
+});
+
+test('composition pill approval resolves only matching pending computer approvals and fails closed otherwise', async () => {
+  const { createLazyComputerUse } = require('../services/main/computer-use-composition');
+  const { electron } = overlaySetup();
+  const approvedRefs = [];
+  const deniedRefs = [];
+  const pendingToolApprovals = new Map([
+    ['ap-bash', { approvalId: 'ap-bash', callId: 'call-bash', sessionId: 'chat-a', toolName: 'run_command' }],
+    ['ap-comp-1', { approvalId: 'ap-comp-1', callId: 'call-comp-1', sessionId: 'chat-a', toolName: 'computer' }],
+    ['ap-comp-2', { approvalId: 'ap-comp-2', callId: 'call-comp-2', sessionId: 'chat-b', toolName: 'computer' }],
+  ]);
+  const backend = {
+    pendingToolApprovals,
+    approveToolCall: (ref) => { approvedRefs.push(ref); return pendingToolApprovals.delete(ref); },
+    denyToolCall: (ref) => { deniedRefs.push(ref); return pendingToolApprovals.delete(ref); },
+  };
+  const lazy = createLazyComputerUse({
+    electron,
+    userDataPath: 'C:\\Temp',
+    getBackendService: () => backend,
+  });
+  // Empty callId, wrong session, and non-computer tools must all fail closed.
+  assert.deepEqual(lazy.answerComputerApproval('chat-a', '', true), { ok: false });
+  assert.deepEqual(lazy.answerComputerApproval('chat-a', 'call-bash', true), { ok: false });
+  assert.deepEqual(lazy.answerComputerApproval('chat-b', 'call-comp-1', true), { ok: false });
+  assert.deepEqual(approvedRefs, []);
+  assert.deepEqual(deniedRefs, []);
+
+  // Matching computer approval resolves once; second click (race with chat card) returns { ok: false }.
+  assert.deepEqual(lazy.answerComputerApproval('chat-a', 'call-comp-1', true), { ok: true });
+  assert.deepEqual(lazy.answerComputerApproval('chat-a', 'call-comp-1', true), { ok: false });
+  assert.deepEqual(lazy.answerComputerApproval('chat-b', 'call-comp-2', false), { ok: true });
+  assert.deepEqual(approvedRefs, ['ap-comp-1']);
+  assert.deepEqual(deniedRefs, ['ap-comp-2']);
+  await lazy.dispose();
 });

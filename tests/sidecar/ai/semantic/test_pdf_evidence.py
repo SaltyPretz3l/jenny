@@ -58,6 +58,8 @@ def test_mixed_and_unavailable_pdf_evidence_preserves_page_identity(pdfs):
 
 @pytest.mark.parametrize("budget", ["pages", "time", "text"])
 def test_pdf_budget_stop_never_claims_complete(pdfs, monkeypatch, budget):
+    # The bounds are patched here, so the parse runs here and not in the child.
+    monkeypatch.setattr(extract_module, "_extract_pdf", extract_module._parse_pdf)
     if budget == "pages":
         monkeypatch.setattr(extract_module, "MAX_PDF_PAGES", 1)
     elif budget == "time":
@@ -203,6 +205,27 @@ def test_embedding_failure_retains_pdf_completeness(pdfs, tmp_path):
         notices = {rel: json.loads(info) for _, rel, info in store.incomplete_sources([root])}
         assert notices["mixed.pdf"]["pages_without_text"] == [2]
         assert notices["mixed.pdf"]["source_hash"] == hashlib.sha256((pdfs / "mixed.pdf").read_bytes()).hexdigest()
+    finally:
+        catalog.close()
+
+
+@pytest.mark.parametrize(("reason", "retried"), [("pdf_worker_unavailable", 1), ("pdf_timeout", 0)])
+def test_a_pdf_whose_parser_never_started_is_retried_by_the_next_scan(
+    pdfs, tmp_path, reason, retried
+):
+    from sidecar.ai.semantic.store import ScanEntry
+
+    catalog = _catalog(pdfs, tmp_path)
+    store = catalog._store
+    try:
+        root = store.roots()[0].root_key
+        with store._lock:
+            doc_id, size, mtime = store._connection.execute(
+                "SELECT doc_id, size, mtime_ns FROM documents WHERE rel_path='mixed.pdf'"
+            ).fetchone()
+        store.mark_document(doc_id, "failed", reason)
+        store.apply_scan(root, [ScanEntry("mixed.pdf", size, mtime)])
+        assert len(store.pending_documents(5)) == retried
     finally:
         catalog.close()
 

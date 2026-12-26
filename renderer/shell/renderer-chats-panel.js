@@ -77,6 +77,7 @@
     var projectSwitcherPromise = null;
     // Chats grouped by project (row 74): project sections, their menus, the group-by control and the saved view.
     var projectsCtl = projectsUi.createProjectGroupsController({
+      state: state,
       documentRef: documentRef,
       windowRef: windowRef,
       actionButton: actionButton,

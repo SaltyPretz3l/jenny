@@ -13,6 +13,7 @@ const { EventEmitter } = require('node:events');
 const { pinnedDownloadError } = require('./pinned-download');
 const { loadNinferArtifactManifest, isHuggingFaceDownloadHost } = require('./ninfer-manifests');
 const { isLocalAbsolutePath } = require('./shell-config-engines');
+const { readLocalOnly, stopInstallOnLocalOnly } = require('./ollama-local-only-gate');
 const {
   PUBLISH_RENAME_DELAYS_MS,
   SHARING_LOCK_ERROR_CODES,
@@ -58,10 +59,11 @@ async function resolveHuggingFaceAssetUrl(url, { fetchImpl, abortController } = 
 class NinferArtifactDownloadService extends EventEmitter {
   constructor({ userDataPath, artifacts = loadNinferArtifactManifest().artifacts, fetchImpl = globalThis.fetch,
     fsImpl = fs, statfsImpl = fs.promises.statfs, now = Date.now, logger = null,
-    responseStartTimeoutMs = 30_000, inactivityMs = 60_000, platform = process.platform }) {
+    responseStartTimeoutMs = 30_000, inactivityMs = 60_000, platform = process.platform,
+    isLocalOnly = () => false }) {
     super();
     Object.assign(this, { artifacts, fetchImpl, fsImpl, statfsImpl, now, logger, responseStartTimeoutMs,
-      inactivityMs, platform });
+      inactivityMs, platform, isLocalOnly });
     this.userDataPath = path.resolve(userDataPath);
     this.modelsDir = path.join(this.userDataPath, 'engines', 'ninfer', 'models');
     this.operation = null;
@@ -98,6 +100,19 @@ class NinferArtifactDownloadService extends EventEmitter {
       return { ok: true, path: final, artifact };
     } catch (error) {
       return { ok: false, reason: typeof error?.reason === 'string' ? error.reason : 'ninfer_path_rejected' };
+    }
+  }
+
+  // A quick look for a list that cannot wait: a regular file of the pinned size is there. A launch still
+  // goes through resolveArtifactPath, which also checks the folders on the way.
+  hasPublishedFile(id) {
+    const artifact = this._artifact(id);
+    if (!artifact) return false;
+    try {
+      const stat = this.fsImpl.lstatSync(this._paths(artifact).final);
+      return stat.isFile() && stat.size === artifact.size_bytes;
+    } catch (_error) {
+      return false;
     }
   }
 
@@ -157,15 +172,15 @@ class NinferArtifactDownloadService extends EventEmitter {
     try {
       const result = await this._download(artifact, op);
       if (result.ok) { this.lastError = null; if (!result.already) this.progress = null; }
-      else this.lastError = result.reason;
+      else if (result.reason !== 'local_only') this.lastError = result.reason; // a refused start is no failed download
       return result;
     } catch (error) {
-      const reason = op.cancelled ? 'cancelled'
+      const reason = op.cancelled ? (op.localOnly ? 'local_only' : 'cancelled')
         : typeof error?.reason === 'string' && REASON.test(error.reason) ? error.reason
           : typeof error?.code === 'string' && REASON.test(error.code) ? error.code : 'download_failed';
       this.lastError = reason;
       // A cancel is the user's choice, not a failure for Diagnostics to flag.
-      if (reason === 'cancelled') this._log('info', 'download_cancelled', { phase: op.phase || 'download' });
+      if (reason === 'cancelled' || reason === 'local_only') this._log('info', 'download_cancelled', { phase: op.phase || 'download', reason });
       else this._log('warn', 'download_failed', { phase: op.phase || 'download', reason });
       return { ok: false, reason };
     } finally {
@@ -179,6 +194,8 @@ class NinferArtifactDownloadService extends EventEmitter {
     await this._assertRoot();
     if (await this._fileSize(final) === artifact.size_bytes) return { ok: true, already: true };
     let partialBytes = await this._fileSize(partial);
+    // A complete partial only needs verifying, which is not a download.
+    if (partialBytes !== artifact.size_bytes && readLocalOnly(this.isLocalOnly)) return { ok: false, reason: 'local_only' };
     if (partialBytes > artifact.size_bytes) {
       await this.fsImpl.promises.truncate(partial, 0);
       partialBytes = 0;
@@ -200,7 +217,7 @@ class NinferArtifactDownloadService extends EventEmitter {
       op.phase = 'resolve';
       const resolved = await this._withResponseTimeout(op, (controller) => resolveHuggingFaceAssetUrl(artifact.url,
         { fetchImpl: this.fetchImpl, abortController: controller }));
-      this._checkCancelled(op);
+      this._stopIfLocalOnly(op);
       if (!resolved.ok) throw downloadError(resolved.reason);
       op.phase = 'stream';
       this._log('info', 'download_started', { phase: op.phase, resumed: partialBytes > 0 });
@@ -235,6 +252,11 @@ class NinferArtifactDownloadService extends EventEmitter {
   }
 
   _checkCancelled(op) { if (op.cancelled) throw downloadError('cancelled'); }
+
+  _stopIfLocalOnly(op) {
+    stopInstallOnLocalOnly(this.isLocalOnly, op);
+    this._checkCancelled(op);
+  }
 
   // Validates the reply and returns the offset its body starts at.
   _responseStart(response, partialBytes, artifact) {
@@ -287,7 +309,7 @@ class NinferArtifactDownloadService extends EventEmitter {
     try {
       resetInactivity();
       for await (const chunk of response.body) {
-        this._checkCancelled(op);
+        this._stopIfLocalOnly(op);
         const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
         if (written + buffer.length > artifact.size_bytes) {
           controller.abort();

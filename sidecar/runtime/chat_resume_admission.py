@@ -24,6 +24,7 @@ def build_resume_admission(*, plan: Any, engine_type: str, write_message: Any,
         response_reader_factory=response_reader_factory,
         cancel_handle=cancel_handle,
         continuation_enabled=plan.request_context.continuation_context is not None,
+        tool_hooks=plan.request_context.tool_hooks,
     )
     inference_admission = build_inference_admission_callback(
         request_id=plan.request_id,

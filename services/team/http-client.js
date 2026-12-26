@@ -32,6 +32,7 @@ const { PassThrough, pipeline } = require('node:stream');
 
 const { isPort } = require('../../server/team/transport/bridge-util');
 const { encodeMemberPreamble } = require('../../server/team/transport/preamble');
+const { channelKind } = require('../host/team-chat-schema');
 const { createFrameParser } = require('./event-frames');
 const { TeamError } = require('./team-errors');
 
@@ -62,7 +63,9 @@ const singleFileTimeoutMs = (byteLength) => Math.min(SINGLE_FILE_TIMEOUT_MAX_MS,
 // Declarative table of raw-body routes (row 235 W3.4).
 // Each entry owns its path regex, allowed methods, byte/timeout caps, request
 // Content-Type rule, allowed binary response types, and optional bulk-port flag.
-const CHANNEL = '(?:chan_team|chan_project_[A-Za-z0-9_-]{1,128}|chan_dm_[a-f0-9]{64}|chan_c_[a-z2-7]{16})';
+// A `channel` group in a path must also be an id the host makes (`channelKind`, the host route's own check): every kind,
+// a project's sub-channels too (JB-466).
+const CHANNEL = '(?<channel>chan_[A-Za-z0-9_-]{1,155})';
 const PART_PATH = /^\/api\/v1\/projects\/project_[A-Za-z0-9_-]{1,128}\/(uploads|downloads)\/[A-Za-z0-9_-]{1,128}\/files\/(?:0|[1-9][0-9]{0,8})\/parts\/(?:0|[1-9][0-9]{0,8})$/u;
 const MAX_PART_BYTES = 4 * 1024 * 1024;
 const MAX_PART_ANSWER_BYTES = 64 * 1024;
@@ -143,7 +146,8 @@ const RAW_ROUTE_ENTRIES = Object.entries(RAW_ROUTES).filter(([, spec]) => spec.p
 function matchRawRoute(path) {
   if (typeof path !== 'string') return null;
   for (const [name, spec] of RAW_ROUTE_ENTRIES) {
-    if (spec.pattern.test(path)) return { name, spec };
+    const found = spec.pattern.exec(path);
+    if (found && (found.groups?.channel === undefined || channelKind(found.groups.channel) !== null)) return { name, spec };
   }
   const partMatch = PART_PATH.exec(path);
   return partMatch ? { name: partMatch[1], spec: RAW_ROUTES[partMatch[1]] } : null;

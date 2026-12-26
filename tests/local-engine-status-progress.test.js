@@ -376,7 +376,7 @@ test('a startup dead-port init with "Load model at startup" off reads ready with
   const idleLog = off.logs.find((entry) => entry.event === 'backend.startup_idle_by_choice');
   assert.equal(idleLog.level, 'INFO');
   assert.deepEqual(idleLog.details, { engine: 'openai-compatible', reason: 'startup_model_load_off' });
-  off._managedReadyOnce = true;
+  Object.assign(off, { _managedReadyOnce: true, pushed: collectStatuses(off) });
   assert.equal(observedStatus(off).phase, 'ready');
 
   // The setting on, or a later init with it off, is still a failure.
@@ -394,6 +394,7 @@ test('a startup dead-port init with "Load model at startup" off reads ready with
   await initializeManagedSidecarWithTimeout(off, { requestedEngineType: 'openai-compatible', reason: 'feature_settings', ...FLIGHT_BOUNDS });
   assert.equal(off._modelLifecycle.state, 'unloaded');
   assert.equal(off._startupIdleByChoice, true);
+  assert.equal(off.pushed.at(-1).phase, 'ready', 'the last word of a refresh is not "starting"');
   require('../services/backend/local-engine-status').setModelLifecycle(off, { state: 'loading', requested_model: 'gemma' });
   assert.equal(off._startupIdleByChoice, false);
   await run(off, 'feature_settings');

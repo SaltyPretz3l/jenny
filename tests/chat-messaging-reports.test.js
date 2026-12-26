@@ -297,6 +297,35 @@ test('startup repair reads a lifecycle cancel or a restart row as interrupted, n
   }
 });
 
+test('startup repair leaves a turn that waits for the owner\'s answer, and only while it is paused on that request', async (t) => {
+  const { f, child } = linked(t, { turnId: 'stream_w' });
+  f.store.appendMessage(child, { id: 'user_stream_w', role: 'user', content: 'Q', turn_id: 'stream_w' });
+  const record = { session_id: child, turn_id: 'stream_w', work_id: 'work_w', status: 'parked', checkpoint_id: 'cp_1' };
+  const work = { status: 'paused', checkpoint_ref: { checkpoint_id: 'cp_1' } };
+  f.backend.parkedDecisions = { list: ({ session_id: id }) => (id === child ? [record] : []) };
+  f.backend.sessionRuntime.store = { get: () => work };
+  f.service.reconcileOnStartup();
+  assert.equal(f.mail(child).report_reservations.length, 1, 'the slot is kept for the real answer');
+  assert.equal(f.mail(child).outbox.length, 0);
+  record.turn_id = 'stream_other';
+  f.service.reconcileOnStartup();
+  assert.equal(f.mail(child).outbox[0].envelope.body, 'The turn was interrupted before it could finish.', 'another turn\'s request keeps nothing');
+});
+
+test('startup repair reports a turn whose stored request no longer holds it, or cannot be read', async (t) => {
+  for (const list of [
+    (id) => [{ session_id: id, turn_id: 'stream_v', work_id: 'work_v', status: 'parked', checkpoint_id: 'cp_1' }],
+    () => { throw new Error('unavailable'); },
+  ]) {
+    const { f, child } = linked(t, { turnId: 'stream_v' });
+    f.store.appendMessage(child, { id: 'user_stream_v', role: 'user', content: 'Q', turn_id: 'stream_v' });
+    f.backend.parkedDecisions = { list: () => list(child) };
+    f.backend.sessionRuntime.store = { get: () => ({ status: 'cancelled', checkpoint_ref: { checkpoint_id: 'cp_1' } }) };
+    f.service.reconcileOnStartup();
+    assert.equal(f.mail(child).outbox[0].envelope.report.outcome, 'failed');
+  }
+});
+
 test('startup repair reads the outcome an anchor marker carries when no assistant row was written', async (t) => {
   const env = linked(t, { turnId: 'stream_a' });
   const reportId = env.messageId();

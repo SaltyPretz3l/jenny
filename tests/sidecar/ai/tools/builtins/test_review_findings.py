@@ -40,6 +40,34 @@ def _one(finding: dict[str, object], root: Path) -> dict[str, object]:
     return findings[0]
 
 
+def test_current_evidence_must_match_a_unique_line(tmp_path: Path) -> None:
+    (tmp_path / "exchange.js").write_text("wait(20000)\nretry(10000)\nwait(20000)\n", encoding="utf8")
+    entry = {
+        "title": "Retry expires", "severity": "medium", "classification": "confirmed",
+        "file": "exchange.js", "line": 2, "anchor": "retry(10000)", "trigger": "Retry a job",
+        "actual": "Expires in 10s", "expected": "Wait at least 20s", "impact": "Lost result",
+        "method": "inspection",
+    }
+    assert _one(entry, tmp_path)["classification"] == "confirmed"
+    for change in ({"line": 1}, {"end_line": 1}, {"end_line": 8}, {"impact": "x" * 181}, {"anchor": "stale"}, {"method": "guessed"},
+                   {"severity": "odd"}, {"classification": "unknown"}, {"trigger": ""},
+                   {"line": 1, "anchor": "wait(20000)"}, {"file": "../escape"}, {"revision": "HEAD"}):
+        assert _one({**entry, **change}, tmp_path)["classification"] == "potential"
+    assert _one({**entry, "classification": "recommendation"}, tmp_path)["classification"] == "recommendation"
+
+
+@pytest.mark.parametrize(
+    ("given", "kept"),
+    [("UI", "ui"), ("frontend", "ui"), ("api", "backend"), ("Database", "data"), ("test", "tests"),
+     ("documentation", "docs"), ("security", "security"), ("misc", ""), (None, ""), (3, "")],
+)
+def test_the_area_comes_from_the_fixed_list(tmp_path: Path, given: object, kept: str) -> None:
+    entry = {"severity": "low", "title": "x", "area": given, "fix": "  Do\n this. " + "y" * 400}
+    finding = _run({"findings": [entry]}, tmp_path)["findings"][0]
+    assert finding["area"] == kept
+    assert finding["fix"].startswith("Do this. y") and len(finding["fix"]) == 240
+
+
 def test_payload_shape_and_note(tmp_path: Path) -> None:
     _write_lines(tmp_path / "src" / "cart.js", 10)
     payload = _run(
@@ -68,8 +96,8 @@ def test_payload_shape_and_note(tmp_path: Path) -> None:
         "dropped",
         "note",
     }
-    assert payload["kind"] == "review_findings"
-    assert payload["version"] == 1
+    assert payload["kind"] == "review_findings_v2"
+    assert payload["version"] == 2
     assert payload["scope"] == "working tree vs HEAD"
     assert payload["summary"] == "One real bug."
     assert payload["counts"] == {"high": 1, "medium": 0, "low": 0}
@@ -80,9 +108,13 @@ def test_payload_shape_and_note(tmp_path: Path) -> None:
     assert payload["findings"] == [
         {
             "index": 1,
+            "classification": "potential",
+            "evidence": {},
             "severity": "high",
+            "area": "",
             "title": "Total drops tax",
             "body": "Add tax before rounding.",
+            "fix": "",
             "file": "src/cart.js",
             "line": 7,
             "end_line": 7,

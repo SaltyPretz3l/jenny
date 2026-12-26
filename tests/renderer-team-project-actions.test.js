@@ -38,7 +38,7 @@ test('message menu on a conversation row: right-click, the Menu key and Shift+F1
   await flush();
   rightClick(m, rowOf(m, 'messageId', 'm1').querySelector('.team-msg__text'));
   assert.equal(shown.length, 1, 'a right-click on a prompt row opens the menu');
-  assert.deepEqual(values(shown[0]), ['reply-project', 'reply-thread', 'save-decision', '-', 'copy', 'copy-markdown', 'work', 'copy-link', 'copy-source', '-', 'pin-board', 'branch', 'regenerate', 'edit'], 'Save as decision follows Reply in thread (Phase 4); Pin to board… opens the last group (Phase 7)');
+  assert.deepEqual(values(shown[0]), ['reply-project', 'reply-thread', 'save-decision', 'make-ticket', '-', 'copy', 'copy-markdown', 'work', 'copy-link', 'copy-source', '-', 'pin-board', 'branch', 'regenerate', 'edit'], 'Save as decision follows Reply in thread (Phase 4); Pin to board… opens the last group (Phase 7)');
   assert.equal(item(shown[0], 'branch').disabled, undefined, 'a writer may branch');
   assert.match(item(shown[0], 'regenerate').description, /who asked, or a project admin/, 'not the author: greyed with its reason');
   assert.match(item(shown[0], 'edit').description, /who asked can edit/);
@@ -174,7 +174,7 @@ test('Branch from here opens the new conversation', async (t) => {
   item(shown[0], 'branch').action();
   await flush();
   assert.deepEqual(m.sent('projectBranch'), [{ team_id: OTHER, project_id: P1, session_id: S1, message_id: 'm2' }]);
-  assert.deepEqual(asked, [{ kind: 'conversation', teamId: OTHER, sessionId: S2, projectId: P1 }]);
+  assert.deepEqual(asked, [{ kind: 'conversation', teamId: OTHER, sessionId: S2, projectId: P1, fresh: true }]);
 });
 
 test('Branch from here in Board stays there: onOpenConversation returning true skips the Team tab hand-off (H23.4)', async (t) => {
@@ -247,7 +247,7 @@ test('row 223 C9-C10: a teammate message is #team\'s row; its author edits and d
   assert.deepEqual(m.sent('conversationMessageReact'), [{ team_id: OTHER, project_id: P1, session_id: S1, message_id: 'tm1', key: '👍', on: true }]);
 
   rightClick(m, rowOf(m, 'messageId', 'tm1').querySelector('.team-msg__text'));
-  assert.deepEqual(values(shown[0]).slice(0, 9), ['reply-project', 'reply-thread', 'save-decision', '-', 'send-to-jenny', 'react', 'message-edit', 'message-delete', '-'], 'a writer may start a side-thread (row 223 Phase 2) and send a teammate message to Jenny (row 259 F13)');
+  assert.deepEqual(values(shown[0]).slice(0, 10), ['reply-project', 'reply-thread', 'save-decision', 'make-ticket', '-', 'send-to-jenny', 'react', 'message-edit', 'message-delete', '-'], 'a writer may start a side-thread (row 223 Phase 2) and send a teammate message to Jenny (row 259 F13)');
   item(shown[0], 'message-edit').action();
   const field = m.q('[data-conv-act-panel="message-edit"] textarea');
   assert.deepEqual([field.value, modal(m)], ['Ship it <@' + MAYA + '>', null], 'message edit stays inline');
@@ -288,7 +288,7 @@ test('row 223 C10: Reply in #channel comes first for a reader too and opens the 
   slot.addEventListener('team-restore', (event) => restored.push(event.detail.text));
   rightClick(m, rowOf(m, 'turnId', 'after:m1'));
   const reply = shown[0].items[0];
-  assert.deepEqual([reply.value, reply.label, reply.disabled, shown[0].items[2].separator], ['reply-project', 'Reply in #⁨jenny-site⁩', undefined, true]); // a reader's Save as decision (greyed) is the second item
+  assert.deepEqual([reply.value, reply.label, reply.disabled, shown[0].items[3].separator], ['reply-project', 'Reply in #⁨jenny-site⁩', undefined, true]); // a reader's Save as decision and Make a ticket (greyed) come before it
   reply.action();
   assert.deepEqual(asked, [{ kind: 'open', teamId: OTHER, channelId: 'chan_' + P1 }]);
   assert.deepEqual(restored, ['jenny-team:' + OTHER + '/conv/' + S1 + '/m2 '], 'the reference names the conversation (and its saved answer)');

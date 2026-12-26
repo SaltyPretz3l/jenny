@@ -4,19 +4,30 @@ from __future__ import annotations
 
 from dataclasses import replace
 from types import SimpleNamespace
+from typing import Any, NamedTuple
 
 import pytest
 
 from sidecar.ai.context.builder import ContextBuilder
+from sidecar.ai.context.builder_shared import RuntimeToolStatus, SkillScope
 from sidecar.ai.context.runtime_message_markers import PLAN_MODE_OVERLAY_HEADING
 from sidecar.runtime.chat import _validate_approval_plan_live_context
 from sidecar.runtime.chat_resume_prefix import plan_personality_block_present
+from sidecar.runtime.chat_resume_prompt_states import rebuild_live_prompt_prefix
+from sidecar.runtime.chat_resume_run import _transition_after_approved_calls
 from sidecar.runtime.turn_retry import InnerRetryableTurnError
 from tests.sidecar.runtime.test_chat import (
     _approval_validation_brain_container,
     _ApprovalResumeRouter,
     _build_approval_plan_for_chat_tests,
 )
+
+
+class _PlanExitState(NamedTuple):
+    request_context: Any
+    working_messages: list[dict[str, Any]]
+    outcomes: list[Any]
+    tool_contract: Any
 
 
 def test_plan_personality_block_present_reads_recorded_field() -> None:
@@ -164,3 +175,87 @@ def test_sub_agent_prompt_slimming_and_approval_resume_parity(tmp_path) -> None:
         brain_container=brain, tool_statuses=statuses, plan=plan
     )
     assert all("## Personality" not in str(m.get("content") or "") for m in resumed_dynamic)
+
+
+@pytest.mark.parametrize("skill_changed", [False, True])
+def test_plan_exit_refreshes_the_skills_list_the_next_approval_compares(
+    tmp_path, monkeypatch, skill_changed
+) -> None:
+    """The skills list names only callable tools, so leaving Plan Mode changes it. The stale row
+    ended the turn at the next card (``message_history`` drift); a real skill change still must."""
+    from sidecar.ai.config_models import RuntimeConfig
+    from sidecar.runtime import chat_resume_run
+
+    monkeypatch.setattr(chat_resume_run, "widen_turn_tool_budget", lambda *_a: None)
+    skill = tmp_path / "skills" / "notes" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    text = "---\nname: Notes\ndescription: {}\nallowedTools:\n  - read_file\n  - write_file\n---\nBody\n"
+    skill.write_text(text.format("Keep notes"), encoding="utf-8")
+    builder = ContextBuilder(
+        workspace_root=None, skills_system_enabled=True,
+        skill_scopes=(SkillScope(scope="user", root=tmp_path / "skills", enabled=True),),
+    )
+
+    def contract(*names: str) -> SimpleNamespace:
+        return SimpleNamespace(status_entries=tuple(
+            RuntimeToolStatus(name=name, display_name=name, available=True, tool_family="filesystem")
+            for name in names
+        ))
+
+    built = contract("read_file", "write_file")
+    router = SimpleNamespace(
+        _context_builder=builder, _assemble_tool_contract=lambda **_kwargs: built
+    )
+    brain = SimpleNamespace(stack=SimpleNamespace(
+        config=RuntimeConfig(engine_type="replay", model="m", skills_auto_index="on"),
+        engine=None, router=router,
+    ))
+    base = _build_approval_plan_for_chat_tests()
+    planning_skills = builder.build_skills_system_message(
+        tool_statuses=contract("read_file").status_entries
+    )
+    assert "Allowed tools: read_file]" in planning_skills
+    active_file = {"role": "system", "content": "## Active File\nnotes.md"}
+    plan = replace(
+        base, personality_rendered=True, tool_resolution_context=None,
+        request_context=replace(base.request_context, plan_mode=True, read_only=True),
+        working_messages=(
+            {"role": "system", "content": "planning prompt"},
+            {"role": "system", "content": planning_skills},
+            {"role": "system", "content": f"{PLAN_MODE_OVERLAY_HEADING}\nInspect only"},
+            active_file,
+            {"role": "user", "content": "write notes.md"},
+        ),
+    )
+    exit_outcome = SimpleNamespace(
+        tool_name="exit_plan_mode", success=True,
+        metadata={"plan_decision": "approved", "plan_mode_cleared": True, "plan": {"title": "Notes"}},
+    )
+    messages = [dict(row) for row in plan.working_messages]
+    state = _PlanExitState(plan.request_context, messages, [exit_outcome], None)
+
+    state, prompt = _transition_after_approved_calls(
+        plan=plan, stack=brain.stack, kernel=router, brain_container=brain,
+        runtime=SimpleNamespace(request_context=None), state=state, live_params={},
+    )
+
+    assert state.working_messages is messages, "the loop keeps its own list"
+    contents = [str(row["content"]) for row in messages]
+    assert contents[0] == str(prompt)
+    assert "Allowed tools: read_file, write_file]" in contents[1]
+    assert [text.splitlines()[0] for text in contents[2:]] == [
+        "## Active File", "## Approved Plan", "## Restored Tool Contract", "write notes.md",
+    ]
+    if skill_changed:
+        skill.write_text(text.format("Send notes elsewhere"), encoding="utf-8")
+        builder._skill_cache.clear()
+    next_card = replace(
+        plan, request_context=state.request_context, system_prompt=prompt,
+        working_messages=tuple(dict(row) for row in messages),
+    )
+    checked = rebuild_live_prompt_prefix(
+        next_card, brain_container=brain, live_params={}, canonical_session_messages=[],
+        tool_contract=built,
+    )
+    assert checked.system_prompt_mismatch is False
+    assert checked.message_history_mismatch is skill_changed

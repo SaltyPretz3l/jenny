@@ -144,6 +144,11 @@ function createWorkspaceDebugHandlers({ toolchain, getRoot, sendEvent = () => {}
       root, languageId, program, args, stopOnEntry: payload.stopOnEntry === true, breakpoints,
       ...(cwd ? { cwd } : {}),
     });
+    // The Workspace moved to another project while it started (keepRoot found nothing to stop yet): JB-510.
+    if (!sameRoot(root, activeRoot())) {
+      await dap.keepRoot(activeRoot());
+      return NO_ROOT;
+    }
     if (!result?.ok && dap.status().state === 'idle') sessionRoot = '';
     return result?.ok
       ? { ok: true, state: String(result.state || '') }
@@ -203,8 +208,10 @@ function createWorkspaceDebugHandlers({ toolchain, getRoot, sendEvent = () => {}
     stop: control(() => dap.stop()),
     restart: control(async () => {
       const last = lastStart;
+      const root = activeRoot();
       await dap.stop();
       if (!last) return NO_SESSION;
+      if (!sameRoot(root, activeRoot())) return NO_ROOT; // the kept start names the old project's file
       return start(last);
     }),
     continue: threadControl('continue'),

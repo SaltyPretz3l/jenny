@@ -20,7 +20,7 @@ test('data lifecycle startup owner handles an idle profile without side effects'
     const app = { getPath: (name) => name === 'userData' ? root : '' };
     new PortablePreferencesStore(root).sync({ appearance: { paletteId: 'paper' } });
     assert.deepEqual(readPortableAppearance(app), { paletteId: 'paper' });
-    assert.deepEqual(await promotePendingRestore(app, null), { ok: true, status: 'none' });
+    assert.deepEqual(await promotePendingRestore(app), { ok: true, status: 'none' });
     assert.equal(await finalizeSuccessfulRestoredBoot(app), false);
     assert.equal(startUninstallAssistant([], root), false);
     // The pre-window startup checks load neither graph (IPC registration loads restore-service later).
@@ -40,7 +40,6 @@ test('uninstall-mode startup converts an assistant rejection to the fixed helper
     BrowserWindow: {},
     dialog: {},
     ipcMain: {},
-    nativeImage: {},
   };
   assert.equal(startUninstallAssistant(['--uninstall-assistant'], process.cwd(), {
     electronLike,

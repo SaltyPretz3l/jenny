@@ -228,23 +228,6 @@
   block-size: 28px;
   margin-block-start: calc(var(--space-2) + (var(--changes-wt-name-line) - 28px) / 2);
 }
-.changes-detail-page .file-diff--stacked .file-diff-path {
-  display: grid;
-  grid-template-areas: "base" "dir";
-}
-.changes-detail-page .file-diff--stacked .file-diff-basename {
-  grid-area: base;
-  min-inline-size: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.changes-detail-page .file-diff--stacked .file-diff-directory {
-  grid-area: dir;
-  direction: ltr;
-  font-family: var(--font-family-body);
-  font-size: var(--font-size-caption);
-  line-height: 1.35;
-}
 .changes-detail-page .file-diff-body:has(> .changes-wt-note) {
   padding-block: 0;
   background: none;
@@ -324,7 +307,7 @@
 }
 .changes-detail-page[data-changes-scope="this_chat"] .changes-history-notices { padding-inline: 0; }
 .changes-detail-page[data-changes-scope="this_chat"] .changes-view-empty { margin: var(--space-3) 0; }
-.changes-detail-page[data-changes-scope="this_chat"] .changes-history-turn--undone .file-diff-basename { color: var(--text-muted); }
+.changes-detail-page[data-changes-scope="this_chat"] .changes-history-turn--undone :is(.changes-history-title, .file-diff-basename) { color: var(--text-muted); }
 
 .changes-edit-bar {
   display: flex;

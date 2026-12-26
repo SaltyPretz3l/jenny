@@ -23,6 +23,9 @@ _COUNT_TABLES = {
     "quarantined": "memory_quarantine",
     # Schema v10: derived embeddings for hybrid recall (row 58 W4).
     "vectors": "memory_vectors",
+    # Schema v11: what specialists remember (row 257 Wave 5).
+    "specialist_memories": "specialist_memories",
+    "specialist_vectors": "specialist_memory_vectors",
 }
 _MAX_IMPORT_ROWS = MAX_QUARANTINE_ROWS
 

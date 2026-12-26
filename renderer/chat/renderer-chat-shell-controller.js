@@ -85,7 +85,7 @@
       injectOutput: (...args) => slashCommandRegistry.injectOutput(...args),
     });
     const createNoteCommandHandler = factories.createNoteCommandHandler
-      || windowRef.rendererSlashNoteCommand?.createNoteCommandHandler
+      || windowRef.rendererSlashMemoryCommands?.createNoteCommandHandler
       || (() => () => toast(jt('chat.shell.scratchpadUnavailable', 'Scratchpad is unavailable.'), { title: jt('chat.shell.scratchpadTitle', 'Scratchpad'), tone: 'warning' }));
     const noteHandler = createNoteCommandHandler({
       captureToScratchpad: slashDependencies && slashDependencies.captureToScratchpad,

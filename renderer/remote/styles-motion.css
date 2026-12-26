@@ -1,0 +1,75 @@
+/* Motion and waiting for the phone page (row 229): how a press feels, how waiting looks, and nothing moving for a person
+ * who asked for no motion. Movement that depends on state is played from remote-motion.js. Durations and curves are the
+ * tokens in styles/foundation.css. Concatenated last by scripts/build-remote-pwa.js. */
+
+/* ---- Before the page has anything to show ---- */
+#app:empty { block-size: 100%; display: flex; align-items: center; justify-content: center; }
+#app:empty::before {
+  content: "";
+  inline-size: 12px;
+  block-size: 12px;
+  border-radius: 50%;
+  background: var(--accent-primary);
+  opacity: 0;
+  animation: rp-breathe var(--motion-duration-pulse) ease-in-out 250ms infinite;
+}
+
+/* ---- Press: the control gives a little under the finger and springs back ---- */
+.rp-app { -webkit-tap-highlight-color: transparent; }
+.rp-app :is(.btn, .rp-round, .rp-roundbtn, .rp-pcpill, .rp-newbtn, .rp-jump, .rp-nsbtn, .rp-qsteer__chip, .rp-thumb) {
+  transition:
+    transform var(--motion-duration-regular) var(--motion-ease-emphasis),
+    background-color var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast),
+    opacity var(--transition-fast);
+}
+.rp-app :is(.btn, .rp-jump, .rp-nsbtn, .rp-qsteer__chip, .rp-thumb, .rp-pcpill, .rp-newbtn):active:not(:disabled) { transform: scale(0.97); }
+.rp-app :is(.rp-round, .rp-roundbtn):active:not(:disabled) { transform: scale(0.9); }
+.rp-app .btn:active { padding-block: var(--btn-padding-block); }
+/* A heading that only takes the focus so it is read out (tabindex -1) shows no ring: it cannot be pressed. */
+.rp-app [tabindex="-1"]:focus-visible { outline: none; }
+.rp-app :is(button, a, [tabindex]:not([tabindex="-1"])):focus-visible { outline: var(--focus-ring-width) solid var(--focus-ring-color); outline-offset: 2px; }
+.rp-app :is(.rp-row, .rp-set, .rp-opt):focus-visible { outline-offset: -2px; }
+.rp-row { transition: background-color var(--transition-regular); }
+.rp-row:active { transition-duration: 0ms; }
+
+/* ---- Working: a dot that breathes ---- */
+@keyframes rp-breathe {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.42; transform: scale(0.84); }
+}
+
+/* ---- Loading: the shape of what is coming. It stays invisible for a moment, so a quick answer never flashes. ---- */
+.rp-skel { animation: rp-skel-in var(--motion-duration-regular) ease-out 180ms both; }
+.rp-skel__row { display: grid; gap: var(--space-4); min-block-size: 56px; align-content: center; padding: var(--space-4) var(--rp-gutter); }
+.rp-skel__msg { display: grid; gap: var(--space-4); margin-block-end: var(--space-10); }
+.rp-skel__bar { block-size: 11px; inline-size: 100%; border-radius: var(--radius-pill); background: var(--bg-surface-2); animation: rp-skel-pulse var(--motion-duration-pulse) ease-in-out infinite; }
+.rp-skel__bar[data-w="s"] { inline-size: 34%; }
+.rp-skel__bar[data-w="m"] { inline-size: 62%; }
+.rp-skel__bar[data-w="l"] { inline-size: 88%; }
+.rp-skel__bar[data-w="you"] { inline-size: 48%; block-size: 42px; margin-inline-start: auto; border-radius: var(--radius-lg); }
+@keyframes rp-skel-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes rp-skel-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+
+.rp-sr { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+@media (prefers-reduced-motion: reduce) {
+  .rp-app *, .rp-app *::before, .rp-app *::after, #app:empty::before {
+    animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
+  #app:empty::before { opacity: 1; animation: none; }
+}
+
+/* ---- The Models and Connections screens (row 277): the search over the models, a download's Cancel, a connection's
+ * screen-high sheet and its tool names. Sizes and places only. ---- */
+.rp-run-search { margin: 0 var(--rp-gutter) var(--space-4); }
+.rp-run-cancel { flex: none; min-block-size: 44px; }
+.rp-set__note:empty, .rp-opt__note:empty { display: none; }
+.rp-sheet.rp-sheet--tall { block-size: 92%; max-block-size: 92%; }
+.rp-run-tools { display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-6); margin: 0 var(--rp-gutter) var(--space-6); padding: 0; list-style: none; }
+.rp-run-wrap, .rp-run-tools li { min-inline-size: 0; overflow-wrap: anywhere; }

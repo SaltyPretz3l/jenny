@@ -25,6 +25,7 @@ if typing.TYPE_CHECKING:
     import argparse
 
 _GREP_SEARCH_WORKER_FLAG = "--grep-search-worker"
+_PDF_EXTRACT_WORKER_FLAG = "--pdf-extract-worker"
 # Mirrors `sidecar._owned_process_supervisor.SUPERVISOR_FLAG`; kept literal so
 # the Windows bootstrap path never imports the POSIX supervisor module.
 _OWNED_PROCESS_SUPERVISOR_FLAG = "--owned-process-supervisor"
@@ -131,6 +132,12 @@ def _run_grep_search_worker() -> int:
     from sidecar.ai.tools.builtins.grep_search_worker import grep_search_worker_main
 
     return grep_search_worker_main()
+
+
+def _run_pdf_extract_worker() -> int:
+    from sidecar.ai.semantic.pdf_worker import pdf_extract_worker_main
+
+    return pdf_extract_worker_main()
 
 
 def _run_workspace_test_helper() -> int:
@@ -247,8 +254,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         return ledger_main()
     if raw_args == [_WORKSPACE_TEST_HELPER_FLAG]:
         return _run_workspace_test_helper()
-    if raw_args == [_GREP_SEARCH_WORKER_FLAG]:
-        return _run_grep_search_worker()
+    file_workers = {
+        _GREP_SEARCH_WORKER_FLAG: _run_grep_search_worker,
+        _PDF_EXTRACT_WORKER_FLAG: _run_pdf_extract_worker,
+    }
+    if len(raw_args) == 1 and raw_args[0] in file_workers:
+        return file_workers[raw_args[0]]()
 
     import multiprocessing
 

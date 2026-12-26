@@ -27,6 +27,8 @@ const {
 const { fetchModelListing } = require('./api-provider-discovery');
 const { validateProviderEndpoint } = require('./api-provider-endpoint');
 const { limitsAreUnknown } = require('./api-provider-limits');
+const { releaseSecondStack } = require('./second-model-stack');
+const { isLoopbackHost } = require('../setup-endpoint-service');
 const {
   API_PROVIDER_PRESETS,
   API_PROVIDER_TRANSPORT_AUTH,
@@ -36,6 +38,7 @@ const {
 const {
   API_PROVIDER_ENGINE_TYPE,
   apiProvidersAvailable,
+  forcedLocalInference,
   resolveSelectionCost,
   resolveSelectionLimits,
 } = require('./api-provider-sidecar-config');
@@ -58,7 +61,7 @@ function listedModels(instance) {
   return [...listed.values()];
 }
 
-function publicInstance(instance, hasKey) {
+function publicInstance(instance, hasKey, discoveryBlocked) {
   const discoveredIds = new Set(instance.discovery.rows.map((row) => row.id));
   return {
     id: instance.id,
@@ -69,6 +72,7 @@ function publicInstance(instance, hasKey) {
     authProfile: instance.authProfile,
     tokenLimitField: instance.tokenLimitField,
     hasKey,
+    discoveryBlocked,
     noticeAcknowledgedAt: instance.noticeAcknowledgedAt,
     // Only the Messages transport has a cache lifetime to choose and priced turns to tally.
     cacheTtl: instance.cacheTtl,
@@ -108,6 +112,9 @@ function createApiProviderService({
   const service = () => backendService || { hostMode: shellConfigService?.hostMode, featureFlags: {} };
   const available = () => apiProvidersAvailable(service());
   const readConfig = () => normalizeApiProvidersConfig(shellConfigService?.getState?.()?.apiProviders);
+  const forcedLocal = () => forcedLocalInference(service());
+  // Under Force local only a server on this computer is asked for its models (JB-453).
+  const discoveryBlocked = (instance) => forcedLocal() && !isLoopbackHost(new URL(instance.endpoint).hostname);
 
   function hasKey(instance) {
     if (instance.authProfile === 'none') return false;
@@ -123,7 +130,7 @@ function createApiProviderService({
     const config = enabled ? readConfig() : { instances: [], lastSelected: null };
     return {
       enabled,
-      localOnly: shellConfigService?.getState?.()?.offlineIntelligence?.mode === 'local_only',
+      localOnly: forcedLocal(),
       presets: API_PROVIDER_PRESETS.map((preset) => ({
         id: preset.id,
         label: preset.label,
@@ -131,7 +138,7 @@ function createApiProviderService({
         recommendedModel: preset.recommendedModel,
       })),
       maxInstances: MAX_INSTANCES,
-      instances: config.instances.map((instance) => publicInstance(instance, hasKey(instance))),
+      instances: config.instances.map((instance) => publicInstance(instance, hasKey(instance), discoveryBlocked(instance))),
       lastSelected: config.lastSelected,
     };
   }
@@ -144,6 +151,8 @@ function createApiProviderService({
   // re-initialize so it picks up the change. Other edits never restart the running engine.
   function reinitIfActive(instanceId, reason, modelId = null) {
     const backend = backendService;
+    // Row 212: a chat's own provider model beside the loaded one holds the key it was loaded with.
+    if (modelId === null) releaseSecondStack(backend, { reason, engineType: API_PROVIDER_ENGINE_TYPE, instanceId });
     if (backend?.currentEngineType !== API_PROVIDER_ENGINE_TYPE) return;
     const active = parseNamespacedModelId(backend.currentModel);
     if (active?.instanceId !== instanceId) return;
@@ -192,10 +201,13 @@ function createApiProviderService({
     const transport = request.transport === undefined ? 'openai_chat_completions_v1' : request.transport;
     if (!API_PROVIDER_TRANSPORT_AUTH[transport]?.includes(request.authProfile)) return failure('invalid_request');
     let endpoint;
+    // Only a plain http name needs a DNS lookup. Force local allows none, so such a name is refused then.
+    let lookupRefused = false;
+    const refuseLookup = async () => { lookupRefused = true; return []; };
     try {
-      endpoint = await validateProviderEndpoint(request.endpoint, { lookup });
+      endpoint = await validateProviderEndpoint(request.endpoint, { lookup: forcedLocal() ? refuseLookup : lookup });
     } catch (_error) {
-      return failure('invalid_endpoint');
+      return failure(lookupRefused ? 'force_local' : 'invalid_endpoint');
     }
     return {
       id,
@@ -277,6 +289,7 @@ function createApiProviderService({
 
   function discover(instanceId) {
     return withInstance(instanceId, async (_config, instance) => {
+      if (discoveryBlocked(instance)) return failure('force_local');
       const apiKey = instance.authProfile === 'none' ? '' : String(secureStore?.getModelProviderApiKey?.(instanceId) || '');
       const result = await fetchModelListing({
         endpoint: instance.endpoint,
@@ -414,6 +427,7 @@ function createApiProviderService({
     discover,
     getState,
     purgeOrphanKeys,
+    pushState,
     recordTurn,
     removeInstance,
     renameInstance,

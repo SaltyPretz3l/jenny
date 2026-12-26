@@ -15,6 +15,9 @@ const { WORKSPACE_TEST_RUNNER_ERROR_CODES } = require('../services/backend/error
 const { createWorkspaceTestRunnerService } = require('../services/workspace-test-runner-service');
 const { createTestRunnerHistory } = require('../services/workspace-test-runner-history');
 
+// Handlers refuse a sender nobody authorized; these round-trips come from the app's own window.
+const register = (ipcMain, handlers) => registerIpcInvokeHandlers(ipcMain, handlers, { authorize: () => true });
+
 function fakeIpcMain() {
   const handlers = {};
   return {
@@ -57,7 +60,7 @@ test('s14: the workspaceTestRunner.abort descriptor maps to its kebab channel an
 
   const service = realService();
   const ipcMain = fakeIpcMain();
-  registerIpcInvokeHandlers(ipcMain, {
+  register(ipcMain, {
     'workspaceTestRunner.abort': () => service.abort(),
   });
   // No active run -> a clean structured no-op round-trips through the channel.
@@ -87,7 +90,7 @@ test('s18: the workspaceTestRunner.saveConfigs descriptor maps to its channel an
     makeRunId: () => 'r1',
   });
   const ipcMain = fakeIpcMain();
-  registerIpcInvokeHandlers(ipcMain, {
+  register(ipcMain, {
     'workspaceTestRunner.saveConfigs': (_event, configs) => service.saveConfigs(configs),
   });
   const res = await ipcMain.invoke('workspace-test-runner:save-configs', [{ id: 'unit', command: 'npm test' }, { id: 'bad' }]);
@@ -99,7 +102,7 @@ test('s9: handlers round-trip a structured run record and the CMP error envelope
   // RED-BECAUSE: the real service's run() throws NotImplementedError.
   const service = realService();
   const ipcMain = fakeIpcMain();
-  registerIpcInvokeHandlers(ipcMain, {
+  register(ipcMain, {
     'workspaceTestRunner.run': (_event, payload) => service.run(payload),
     'workspaceTestRunner.getState': () => service.getState(),
   });

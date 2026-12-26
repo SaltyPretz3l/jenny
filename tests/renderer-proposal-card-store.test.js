@@ -185,6 +185,30 @@ test('a sandbox state change re-reads only the command cards whose Run waited on
   assert.equal(sandbox.hasListener(), false);
 });
 
+test('the first sandbox state heard may be the mode switch, and a card read during it is read again', async () => {
+  const card = (revision, run) => ({ schema_version: 1, ok: true, proposal: projection({ kind: 'command', revision, display: { ...projection().display, backend: 'docker' }, actions: { run } }) });
+  const bridge = makeBridge([card(1, { available: true, reason: null }),
+    card(1, { available: false, reason: 'unsupported_capability' }), card(1, { available: false, reason: 'sandbox_mode_changed' })]);
+  const sandbox = makeBridge([]);
+  const store = createProposalCardStore({ getBridge: () => bridge, getSandboxBridge: () => sandbox });
+  store.lookup(SID, PID);
+  await flush();
+  sandbox.emit({ state: 'starting', mode: 'synced' });
+  await flush();
+  assert.equal(bridge.calls.length, 2);
+  sandbox.emit({ state: 'ready', mode: 'synced' });
+  await flush();
+  assert.equal(bridge.calls.length, 3);
+  assert.equal(store.lookup(SID, PID).proposal.actions.run.reason, 'sandbox_mode_changed');
+  sandbox.emit({ state: 'busy', mode: 'synced' });
+  await flush();
+  assert.equal(bridge.calls.length, 3, 'a run of its own reads nothing');
+  sandbox.emit({ state: 'disabled', mode: 'synced' });
+  await flush();
+  assert.equal(bridge.calls.length, 4, 'switched off: Run may be gone');
+  store.dispose();
+});
+
 // ---- session proposals (row 59 checkpoint 5a-2) ---------------------------------------
 
 const GID = `group_${'a'.repeat(64)}`;

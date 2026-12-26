@@ -22,29 +22,41 @@ const {
 const SIDECAR_CRASH_MESSAGE = 'Jenny lost contact with the managed sidecar before this turn could finish.';
 const APP_RESTART_MESSAGE = 'Jenny closed before this reply finished.';
 
-// The runtime work a restart paused for this turn (store.js
-// _pauseUnfinishedAfterRestart), if any. Its stale active turn is an app
-// close, not a sidecar crash, and Resume of that work is the one recovery
-// path: Retry would start a second copy of the turn (gate F9). The scheduler
-// resumes only work whose checkpoint belongs to its attempt (scheduler.js
-// resume); one killed before its first checkpoint can only be run again.
-function findRestartPausedWork(service, sessionId, streamId) {
+// The runtime work this turn's reply belongs to, or null.
+function findTurnWork(service, sessionId, streamId) {
   const store = service.sessionRuntime?.store;
   if (!store || typeof store.listSummaries !== 'function' || typeof store.get !== 'function') return null;
   try {
     let cursor = null;
     do {
-      const page = store.listSummaries({ cursor, limit: 100 });
+      const page = store.listSummaries({ cursor, limit: 100, sessionId });
       for (const summary of page?.items || []) {
-        if (summary?.session_id !== sessionId || summary.status !== 'paused') continue;
-        const work = store.get(summary.work_id);
-        if (work?.status === 'paused' && work.recovery?.kind === 'restart_paused'
-          && work.attempt?.stream_id === streamId) return work;
+        const work = summary?.session_id === sessionId ? store.get(summary.work_id) : null;
+        if (work?.attempt?.stream_id === streamId) return work;
       }
       cursor = page?.next_cursor || null;
     } while (cursor);
   } catch (_error) { /* Unknown runtime state keeps the crash row. */ }
   return null;
+}
+
+// The model the reply ran on: what its own work asked for, else the chat's own model. The loaded model is only a
+// guess: with two models at once (row 212) it may be another chat's.
+function turnModel(service, sessionId, work) {
+  const request = work?.input?.request;
+  const session = service.sessionStore.getSession(sessionId);
+  return String(request?.runtimePreferredModel || request?.normalizedPreferences?.preferred_model
+    || session?.preferred_model || service.currentModel || session?.last_model_used || '').trim();
+}
+
+// Whether a restart paused this turn's work (store.js
+// _pauseUnfinishedAfterRestart). Its stale active turn is then an app
+// close, not a sidecar crash, and Resume of that work is the one recovery
+// path: Retry would start a second copy of the turn (gate F9). The scheduler
+// resumes only work whose checkpoint belongs to its attempt (scheduler.js
+// resume); one killed before its first checkpoint can only be run again.
+function isRestartPaused(work) {
+  return work?.status === 'paused' && work.recovery?.kind === 'restart_paused';
 }
 
 function normalizeActiveTurn(value) {
@@ -98,9 +110,10 @@ function settleOrphanedManagedTurn(service, sessionId, activeTurn, { emitChatStr
     });
     return true;
   }
-  const pausedWork = findRestartPausedWork(service, normalizedSessionId, streamId);
-  const appRestart = Boolean(pausedWork);
-  const appRestartSubcode = pausedWork && sameAttempt(pausedWork.attempt, pausedWork.checkpoint_ref?.source_attempt)
+  const work = findTurnWork(service, normalizedSessionId, streamId);
+  const model = turnModel(service, normalizedSessionId, work);
+  const appRestart = isRestartPaused(work);
+  const appRestartSubcode = appRestart && sameAttempt(work.attempt, work.checkpoint_ref?.source_attempt)
     ? SIDECAR_TERMINAL_SUBCODES.APP_RESTART : SIDECAR_TERMINAL_SUBCODES.APP_RESTART_UNRESUMABLE;
   const persistResult = persistAssistantFailure(adapter, {
     messageId: `assistant_${streamId}`,
@@ -113,7 +126,7 @@ function settleOrphanedManagedTurn(service, sessionId, activeTurn, { emitChatStr
         retryable: true,
       },
     parentStreamId: streamId,
-    model: String(service.currentModel || service.sessionStore.getSession(normalizedSessionId)?.last_model_used || '').trim(),
+    model,
     terminalStatus: 'runtime_error',
     terminalSubcode: appRestart ? appRestartSubcode : SIDECAR_TERMINAL_SUBCODES.CRASH,
   });
@@ -140,7 +153,7 @@ function settleOrphanedManagedTurn(service, sessionId, activeTurn, { emitChatStr
       retryable: !appRestart,
       status: 'runtime_error',
       terminal_subcode: appRestart ? appRestartSubcode : SIDECAR_TERMINAL_SUBCODES.CRASH,
-      model: String(service.currentModel || '').trim(),
+      model,
     });
   }
   return true;

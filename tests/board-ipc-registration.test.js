@@ -105,6 +105,19 @@ test('fetchLinkTitle hands its raw request to the title fetcher and returns its 
   assert.deepEqual(await real.invoke(FETCH, undefined), { ok: false, reason: 'invalid' });
 });
 
+test('under Force local no title is fetched, and an unreadable mode counts as on (JB-454)', async () => {
+  let readMode = () => 'local_only';
+  let fetched = 0;
+  const { invoke } = register({ getService: () => ({}), backendService: { offlineIntelligenceService: { getMode: () => readMode() } },
+    fetchLinkTitle: () => { fetched += 1; return { ok: true, title: 'A page' }; } });
+  assert.deepEqual(await invoke(FETCH, { url: 'https://example.com/' }), { ok: false, reason: 'force_local' });
+  readMode = () => { throw new Error('unreadable'); };
+  assert.deepEqual(await invoke(FETCH, { url: 'https://example.com/' }), { ok: false, reason: 'force_local' });
+  assert.equal(fetched, 0);
+  readMode = () => 'disabled';
+  assert.deepEqual(await invoke(FETCH, { url: 'https://example.com/' }), { ok: true, title: 'A page' });
+});
+
 test('each channel hands its raw payload to the service method of the same name, and a throw becomes io', async () => {
   const calls = [];
   const service = new Proxy({}, { get: (_t, name) => async (raw) => { calls.push([name, raw]); return { ok: true, name }; } });

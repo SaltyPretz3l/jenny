@@ -23,7 +23,7 @@ const { cutUtf8, escapeAttribute } = require('./channel-jenny-context');
 const BRAIN_HEADING = '## Project Brief & Decisions';
 const DECISIONS_SHARE = 8 * 1024;
 const BRIEF_SHARE = 8 * 1024;
-const FORGED = /<(\/?)(project_brief|project_decisions|project_decision|jenny_md|message|teammate_message|channel_message|referenced_message|referenced_file)(?=[\s>/]|$)/giu;
+const FORGED = /<(\/?)(project_brief|project_decisions|project_decision|jenny_md|project_ticket|ticket_comment|message|teammate_message|channel_message|referenced_message|referenced_file)(?=[\s>/]|$)/giu;
 
 const bytes = (text) => Buffer.byteLength(text, 'utf8');
 const attribute = (value, fallback) => escapeAttribute(plainLabel(value, fallback));
@@ -98,4 +98,5 @@ function brainBlockText({ brain, jennyMd = null, nameOf = () => null }) {
   return `${INTRO}\n${parts.join('\n')}`;
 }
 
-module.exports = { BRAIN_HEADING, brainBlockText };
+// attribute, escapeTags and titleAttribute also serve the ticket sections (tickets/ticket-context.js).
+module.exports = { BRAIN_HEADING, attribute, brainBlockText, escapeTags, titleAttribute };

@@ -104,6 +104,24 @@ test('https, http, mailto and in-page link hrefs are unchanged', () => {
   }
 });
 
+test('a dropped relative link to a project file keeps the path as text for the path chips, and nothing else does', () => {
+  const { projectFileOfHref } = require('../shared/safe-markdown');
+  for (const [href, file] of [
+    ['docs/guide.md', 'docs/guide.md'], ['./src/a.js', 'src/a.js'], ['README.md', 'README.md'],
+    ['src/a.js:12', 'src/a.js:12'], ['src/a.js:12:4', 'src/a.js:12:4'], ['src/a.js#L12', 'src/a.js:12'], ['src/a.js#L12-L20', 'src/a.js:12'],
+    ['src/%2E%2E/%2E%2E/x.js', ''], ['../x.js', ''], ['/etc/x.conf', ''], ['//host/x.js', ''], ['C:/x/y.js', ''], ['file:///C:/x.js', ''],
+    ['index.html?jennyUiLanguage=ar', ''], ['?x', ''], ['docs', ''], ['a%ZZ.md', ''], ['my%20file.md', ''],
+  ]) assert.equal(projectFileOfHref(href), file, href);
+  const { JSDOM } = require('jsdom');
+  const { document } = new JSDOM('<body></body>').window;
+  const link = document.createElement('a');
+  link.setAttribute('href', 'docs/guide.md');
+  require('../shared/safe-markdown').hardenAttributes(link);
+  assert.equal(link.hasAttribute('href'), false);
+  assert.equal(link.getAttribute('data-md-file'), 'docs/guide.md');
+  for (const web of ['example.com', 'www.example.com/index.html', 'jenny.dev/guide.html']) assert.equal(projectFileOfHref(web), '', web);
+});
+
 // Team review R13-F01: a relative link resolves against the app's own file:// page, so a click
 // reloads or replaces the app window (`?jennyUiLanguage=...` even re-runs the boot scripts with
 // the link's query). Any href that resolves to a file: URL, other than an in-page `#` link,

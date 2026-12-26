@@ -12,6 +12,7 @@ memory_store is an opaque sentinel that must be threaded through unchanged.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,6 +21,7 @@ from typing import Any
 import pytest
 
 import sidecar.runtime.request_dispatch_memory as rdm
+from sidecar.ai.context import retained_rows
 from sidecar.ai.error_codes import CMP_MEMORY_INVALID_KIND, CMP_MEMORY_PROJECT_ARCHIVED
 from sidecar.ai.memory.service import MemoryWriteResult
 from sidecar.ai.memory.store import ApprovedMemory
@@ -870,3 +872,19 @@ def _assert_closed_container_answers_not_ready(container) -> None:
     assert after_close is not None
     assert "error" in after_close.response
     assert after_close.response["error"]["data"]["reason"] == "runtime_not_ready"
+
+
+@pytest.mark.parametrize("method, helper", HANDLERS)
+def test_only_a_withdrawn_memory_clears_the_rows_kept_from_earlier_turns(
+    monkeypatch: pytest.MonkeyPatch, method: str, helper: str
+) -> None:
+    cleared: list[str] = []
+    monkeypatch.setattr(retained_rows, "forget_added_rows", lambda: cleared.append(method))
+    monkeypatch.setitem(rdm._HANDLERS, method, lambda _params, _brain: {"status": "saved"})
+    monkeypatch.setattr(rdm, "leased_brain_view", contextlib.nullcontext)
+    run(method, 1, accept_params())
+    withdraws = {
+        MEMORY_UPDATE_METHOD, MEMORY_DELETE_METHOD, MEMORY_UNDO_METHOD,
+        MEMORY_ARCHIVE_PROJECT_METHOD, MEMORY_PURGE_SESSION_METHOD,
+    }
+    assert cleared == ([method] if method in withdraws else [])

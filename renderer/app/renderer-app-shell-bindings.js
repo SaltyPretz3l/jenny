@@ -279,7 +279,7 @@
             if (state.backend?.phase && !runtimeReady) return reasons.BACKEND_NOT_READY;
             const sessionForBatch = (state.sessions || []).find((s) => s && s.id === sessionId);
             if (sessionForBatch && sessionForBatch.pending_question_batch) return reasons.INTERACTIVE_PENDING;
-            const sessionBusy = Boolean(multiStreamController?.isStreamingForSession?.(sessionId))
+            const sessionBusy = Boolean(multiStreamController?.isSessionStreaming?.(sessionId))
               || Boolean(state.activeStreamSessionId && state.activeStreamSessionId === sessionId);
             if (sessionBusy) return reasons.STREAMING;
             const draft = String(dom.chatInput?.value || '').trim();
@@ -386,8 +386,13 @@
       callbacks: {
         openSession: (...a) => callbacks.activateWorkspaceSession?.(...a),
         setActiveView: (...a) => callbacks.setActiveView?.(...a),
+        showChatsPanel: () => { root.rendererChatWorkbenchController?.revealView?.('chats'); return root.rendererChatWorkbenchController?.isViewVisible?.('chats') === true; },
         appendClientLog: (...a) => callbacks.appendClientLog?.(...a),
         showComposerActionError: (...a) => callbacks.showComposerActionError?.(...a),
+        rereadChat: (id) => {
+          void state.runtimeSendController?.refreshSessionRows?.(id, { fresh: true });
+          void controllers.lifecycleController?.reloadSessionMessages?.(id, { idle: true });
+        },
         renderChat: () => callbacks.renderAll?.(), // a waiting request arrived, left or was answered (row 186)
       },
     }) || null;
@@ -506,6 +511,7 @@
           || (String(state.activeStreamSessionId || '').trim() ? [String(state.activeStreamSessionId).trim()] : []),
         confirmDialog: modelTuningConfirmDialog,
         onEngineSettingsChanged: (localEngines) => modelLibrarySectionController?.syncEngineSettings?.(localEngines),
+        onContextApplied: () => modelLibrarySectionController?.syncContext?.(),
       }) || null);
     const modelTuningDrawerController = {
       async open(...args) {

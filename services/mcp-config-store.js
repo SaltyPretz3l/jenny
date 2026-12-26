@@ -13,7 +13,7 @@ const TOP_LEVEL_KEYS = new Set(['mcp_config_schema_version', 'mcp_servers', 'mcp
 const SERVER_KEYS = new Set([
   'name', 'transport', 'command', 'args', 'url', 'init_timeout_seconds', 'auth',
   'env', 'memory_limit_mb', 'max_processes', 'inspect_timeout_seconds', 'request_timeout_seconds',
-  'read_only_auto_allow', 'enabled', 'trust', 'prompts',
+  'read_only_auto_allow', 'disabled_tools', 'enabled', 'trust', 'prompts',
 ]);
 // Schema v2 row extensions. Each is copied only when the input carries it (no
 // injected defaults), so a row without them keeps its v1 configuration digest.
@@ -25,6 +25,8 @@ const ROW_BOUNDS = {
   request_timeout_seconds: [1, 1800, 'timeout_invalid'],
 };
 const ENV_KEY_RE = /^[A-Z][A-Z0-9_]{1,63}$/;
+const MAX_DISABLED_TOOLS = 256;
+const MAX_TOOL_NAME_CHARS = 128;
 const MAX_ENV_ENTRIES = 16;
 const MAX_ENV_VALUE_CHARS = 1024;
 // Mirrors sidecar/ai/config_parsing.py: keys the stdio containment sets or passes
@@ -124,6 +126,17 @@ function normalizeEnv(value) {
   return { ok: true, value: env };
 }
 
+// The server's own tool names the owner switched off. Narrowing only: it never
+// widens what was reviewed, so it stays out of both digests (see configurationDigest).
+function normalizeDisabledTools(value) {
+  if (!Array.isArray(value) || value.length > MAX_DISABLED_TOOLS
+    || value.some((name) => typeof name !== 'string' || !name || name.length > MAX_TOOL_NAME_CHARS
+      || /\p{Cc}/u.test(name))) {
+    return { ok: false, reason: 'disabled_tools_invalid' };
+  }
+  return { ok: true, value: [...new Set(value)].sort() };
+}
+
 function normalizeRowExtensions(value, row) {
   for (const [key, [min, max, reason]] of Object.entries(ROW_BOUNDS)) {
     if (value[key] === undefined) continue;
@@ -139,6 +152,11 @@ function normalizeRowExtensions(value, row) {
   if (value.read_only_auto_allow !== undefined) {
     if (typeof value.read_only_auto_allow !== 'boolean') return { ok: false, reason: 'read_only_auto_allow_invalid' };
     row.read_only_auto_allow = value.read_only_auto_allow;
+  }
+  if (value.disabled_tools !== undefined) {
+    const disabled = normalizeDisabledTools(value.disabled_tools);
+    if (!disabled.ok) return disabled;
+    if (disabled.value.length) row.disabled_tools = disabled.value;
   }
   return { ok: true, value: row };
 }
@@ -212,7 +230,11 @@ function projectServerConfig(server) {
 
 function configurationDigest(server) {
   const normalized = normalizedServerConfig(server);
-  return normalized.ok ? sha256(normalized.value) : '';
+  if (!normalized.ok) return '';
+  // Narrowing never resets trust: the disabled list is not part of the reviewed configuration.
+  const reviewed = { ...normalized.value };
+  delete reviewed.disabled_tools;
+  return sha256(reviewed);
 }
 
 function pendingTrust(server, advertisedToolsDigest = '') {
@@ -310,13 +332,19 @@ function validateDocument(value, { legacy = false, includePrompts = true } = {})
   }
   const rows = [];
   const names = new Set();
+  const running = new Set();
   for (const raw of value.mcp_servers) {
     const normalized = legacy ? normalizedServerConfig(raw) : normalizeCurrentServer(raw, includePrompts);
     if (!normalized.ok || names.has(normalized.value?.name)) {
       return { ok: false, reason: normalized.reason || 'duplicate_server_identity' };
     }
     names.add(normalized.value.name);
-    rows.push(normalized.value);
+    // Two names one tool prefix stands for, from a restored or hand-edited file: only the first may run, or a rule or an
+    // approval of one connection would count for the other's tools (JB-569).
+    const prefix = mcpToolPrefix(normalized.value.name);
+    const clashes = normalized.value.enabled === true && running.has(prefix);
+    if (normalized.value.enabled === true) running.add(prefix);
+    rows.push(clashes ? { ...normalized.value, enabled: false } : normalized.value);
   }
   return { ok: true, value: {
     mcp_config_schema_version: MCP_CONFIG_SCHEMA_VERSION,
@@ -495,12 +523,23 @@ class McpConfigStore {
   }
 }
 
+// Mirrors normalize_mcp_name_component and namespace_mcp_tool_name in sidecar/ai/mcp/tool_namespace.py.
+function mcpNameComponent(value, fallback) {
+  return String(value || '').trim().toLowerCase().replace(/[^a-z0-9_]+/gu, '_').replace(/_+/gu, '_').replace(/^_|_$/gu, '') || fallback;
+}
+
+function mcpToolPrefix(serverName) {
+  return `mcp__${mcpNameComponent(serverName, 'server')}__`;
+}
+
 module.exports = {
   MCP_CONFIG_SCHEMA_VERSION,
   DEFAULT_CONFIG_FILENAME,
   McpConfigStore,
   configurationDigest,
   defaultDocument,
+  mcpNameComponent,
+  mcpToolPrefix,
   normalizedServerConfig,
   normalizeEnv,
   normalizePrompts,

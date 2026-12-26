@@ -62,11 +62,14 @@ test('boundedErrorMessage drops Electron\'s IPC wrapper; a wrapper with nothing 
   assert.equal(boundedErrorMessage(new Error('Plain failure'), 'fb'), 'Plain failure', 'no wrapper: unchanged');
 });
 
-test('llamaServerFailureText maps the three launch codes and passes everything else through', () => {
+test('llamaServerFailureText maps the launch codes and passes everything else through', () => {
   const { llamaServerFailureText } = formatUtils;
   assert.equal(typeof llamaServerFailureText, 'function');
   assert.equal(llamaServerFailureText('llama_server_runtime_missing:b10683', TAG), MISSING);
+  assert.match(llamaServerFailureText('Could not start: llama_server_model_file_missing', TAG), /its file was moved or deleted/);
   assert.equal(llamaServerFailureText('llama_server_runtime_missing:runtime', TAG), MISSING_UNNAMED, 'no build tag, no folder');
+  assert.equal(llamaServerFailureText('Could not start llama-server for "x": llama_server_binary_not_found', 'x'),
+    'Could not start x: no llama-server build was found. Choose a build in Tune.');
   assert.equal(llamaServerFailureText('llama_server_model_unsupported:bundled', TAG), BUNDLED_CANT_READ);
   assert.equal(llamaServerFailureText('llama_server_model_unsupported:custom', TAG), BUILD_CANT_READ);
   assert.equal(llamaServerFailureText('llama_server_runtime_missing:b123456789', 'gemma4:12b'),
@@ -77,6 +80,22 @@ test('llamaServerFailureText maps the three launch codes and passes everything e
   const wrapped = `Error invoking remote method 'models:load': Error: Could not start llama-server for "${TAG}": `;
   assert.equal(llamaServerFailureText(wrapped + 'llama_server_model_unsupported:bundled', TAG), BUNDLED_CANT_READ);
   assert.equal(llamaServerFailureText(wrapped + 'llama_server_runtime_missing:b10683', TAG), MISSING);
+  // A chat template the build cannot parse names the template, not the file format.
+  assert.equal(llamaServerFailureText(wrapped + 'llama_server_model_unsupported:bundled:chat_template', TAG),
+    `Could not start ${TAG}: the bundled llama-server can't read this model's chat template. Choose a newer build in Tune.`);
+  assert.equal(llamaServerFailureText('llama_server_model_unsupported:custom:chat_template', TAG),
+    `Could not start ${TAG}: its llama-server build can't read this model's chat template. Choose a newer build in Tune.`);
+  assert.equal(formatUtils.isBuildFailure('llama_server_model_unsupported:bundled:chat_template'), true);
+  // Row 262: a vision projector the build cannot read names the projector, never the file format, and no build.
+  const projectorBundled = `Could not start ${TAG}: the bundled llama-server can't read this model's vision projector. Choose a build that can in Tune.`;
+  const projectorCustom = `Could not start ${TAG}: its llama-server build can't read this model's vision projector. Choose a build that can in Tune.`;
+  assert.equal(llamaServerFailureText(wrapped + 'llama_server_model_unsupported:bundled:projector', TAG), projectorBundled);
+  assert.equal(llamaServerFailureText('llama_server_model_unsupported:bundled:projector', TAG), projectorBundled);
+  assert.equal(llamaServerFailureText('llama_server_model_unsupported:custom:projector', TAG), projectorCustom);
+  assert.equal(formatUtils.isBuildFailure(wrapped + 'llama_server_model_unsupported:bundled:projector'), true);
+  // A glued or foreign tail is not the projector code; the base code still reads as the file format.
+  assert.equal(llamaServerFailureText('llama_server_model_unsupported:bundled:projectorx', TAG), BUNDLED_CANT_READ);
+  assert.equal(llamaServerFailureText('llama_server_model_unsupported:other:projector', TAG), null);
   // Whatever trails the token never reaches the copy.
   for (const trailer of ['. Retry later', ' (C:\\Users\\me\\x)', '<img src=x>', '"; drop', '\nstack', '-cuda13.3']) {
     assert.equal(llamaServerFailureText('llama_server_runtime_missing:b10683' + trailer, TAG), MISSING, trailer);
@@ -86,7 +105,7 @@ test('llamaServerFailureText maps the three launch codes and passes everything e
     MISSING_UNNAMED, 'a second code is not a folder');
   const others = [
     'child_exited_before_ready', wrapped + 'child_exited_before_ready', 'llama_server_exited:1',
-    'llama_server_binary_not_found', 'llama_server_runtime_missing:', 'llama_server_runtime_missing:   ',
+    'llama_server_runtime_missing:', 'llama_server_runtime_missing:   ',
     // Only main's tokens: folder text (the old token), short/long/foreign tags and glued suffixes are not.
     'llama_server_runtime_missing:llama-prism-b10683-cuda13.3', 'llama_server_runtime_missing:llama-b10683',
     'llama_server_runtime_missing:b12', 'llama_server_runtime_missing:b1234567890', 'llama_server_runtime_missing:B10683',
@@ -142,6 +161,16 @@ test('a failed Use leads with the fix-it copy for a launch code and keeps the bo
   assert.equal(coded.actions.activationState().message, MISSING, 'the card note');
   assert.equal(coded.statuses.at(-1), MISSING, 'the section status line');
   assert.equal(coded.logs.find((entry) => entry.event === 'model_library.activate_failed')?.details.message, MISSING);
+
+  // Row 262: the projector code on a failed Use reaches the card and the status line.
+  const projector = runtimeHarness(t, new Error(
+    `Error invoking remote method 'models:load': Error: Could not start llama-server for "${TAG}": llama_server_model_unsupported:bundled:projector`
+  ));
+  projector.actions.handleUse(TAG);
+  await flush();
+  const projectorText = `Could not start ${TAG}: the bundled llama-server can't read this model's vision projector. Choose a build that can in Tune.`;
+  assert.equal(projector.actions.activationState().message, projectorText);
+  assert.equal(projector.statuses.at(-1), projectorText);
 
   const plain = runtimeHarness(t, new Error('Engine refused C:\\Users\\me\\model.gguf token=abc123'));
   plain.actions.handleUse(TAG);
@@ -419,4 +448,100 @@ test('an answer that arrives after the library closed changes nothing', async (t
   await settle();
   assert.equal(h.calls.render, renders);
   h.click(h.dom.window.document.body);
+});
+
+// ---- Row 262 D: a projector failure with a build reviewed to read it ----
+
+const PROJECTOR_FAILED = new Error(`Error invoking remote method 'models:load': Error: Could not start llama-server for "${TAG}": llama_server_model_unsupported:bundled:projector`);
+const PROJECTOR_TEXT = `Could not start ${TAG}: the bundled llama-server can't read this model's vision projector. Choose a build that can in Tune.`;
+const ATTEMPT = '0123456789abcdef';
+const VERIFIED = {
+  ok: true,
+  architecture: 'muse-glimmer',
+  projectorType: 'muse-glimmer-1.5',
+  current: { source: 'bundled', build: 10749, label: 'bundled', projector: 'rejects' },
+  candidates: [
+    { id: 'opt-v', build: 13514, label: 'b13514', reads: 'yes', projector: 'reads' },
+    { id: 'opt-u', build: 12977, label: 'b12977', reads: 'yes', projector: 'unknown' },
+  ],
+  download: null,
+  failure: { attempt: ATTEMPT, cause: 'projector', source: 'bundled', build: 10749, projectorType: 'muse-glimmer-1.5', exitCode: 1, at: '2026-12-21T13:51:15.000Z' },
+};
+const RECOMMEND = 'Jenny\'s bundled llama-server can\'t read this model\'s vision projector (muse-glimmer-1.5). Build 13514 supports it and is already installed. Jenny saves this build for this model.';
+
+test('a projector failure recommends the reviewed build, saves it once and retries once', async (t) => {
+  const second = gate();
+  const h = rowHarness(t, { loads: [PROJECTOR_FAILED, () => second.promise], answers: [VERIFIED], use: async () => ({ ok: true, build: 13514 }) });
+  h.actions.handleUse(TAG);
+  await settle();
+  assert.equal(h.note(), RECOMMEND);
+  assert.deepEqual(h.labels(), ['Use build 13514 and retry', 'Use build 12977 (untested)']);
+  const [primary] = h.button('use');
+  assert.equal(primary.tagName, 'BUTTON', 'a real button: keyboard reachable');
+  assert.ok(primary.classList.contains('btn--primary'));
+  h.click(primary);
+  h.click(primary);
+  await settle();
+  assert.deepEqual(h.calls.use, [{ modelTag: TAG, id: 'opt-v', attempt: ATTEMPT }], 'one save, bound to the failed launch');
+  assert.equal(h.calls.load.length, 2, 'one retry');
+  assert.equal(h.note(), 'Using build 13514 for this model · starting…');
+  second.release({});
+  await settle();
+  assert.equal(h.note(), '');
+  assert.equal(h.calls.load.length, 2, 'no further retry');
+});
+
+test('without a reviewed reader the diagnosis stays and every build is marked untested', async (t) => {
+  const unverified = { ...VERIFIED, candidates: [{ ...VERIFIED.candidates[1] }, { id: 'opt-b', build: 10749, label: 'bundled', reads: 'yes', projector: 'unknown' }] };
+  const h = rowHarness(t, { loads: [PROJECTOR_FAILED], answers: [unverified] });
+  h.actions.handleUse(TAG);
+  await settle();
+  assert.equal(h.note(), PROJECTOR_TEXT);
+  assert.deepEqual(h.labels(), ['Use build 12977 (untested)', 'Use bundled (untested)']);
+  assert.equal(h.rows.querySelector('.btn--primary'), null, 'no recommendation');
+});
+
+test('a stale failure, an env override or a pending cleanup never save, and keep the specific failure', async (t) => {
+  const stale = rowHarness(t, { loads: [PROJECTOR_FAILED], answers: [VERIFIED], use: async () => ({ ok: false, reason: 'stale_failure' }) });
+  stale.actions.handleUse(TAG);
+  await settle();
+  stale.click(stale.button('use')[0]);
+  await settle();
+  assert.equal(stale.note(), `${PROJECTOR_TEXT} This failure is out of date. Use the model again to see what to do.`);
+  assert.deepEqual(stale.labels(), []);
+  assert.equal(stale.calls.load.length, 1, 'nothing was retried');
+
+  const override = rowHarness(t, { loads: [PROJECTOR_FAILED], answers: [{ ...VERIFIED, override: true }] });
+  override.actions.handleUse(TAG);
+  await settle();
+  assert.equal(override.note(), `${PROJECTOR_TEXT} A llama-server override is set for this session, so a build chosen here would not be used.`);
+  assert.deepEqual(override.labels(), [], 'the ineffective action is left out');
+
+  const cleanup = rowHarness(t, { loads: [PROJECTOR_FAILED], answers: [VERIFIED], use: async () => ({ ok: false, reason: 'cleanup_pending' }) });
+  cleanup.actions.handleUse(TAG);
+  await settle();
+  cleanup.click(cleanup.button('use')[0]);
+  await settle();
+  assert.equal(cleanup.note(), `${RECOMMEND} Jenny is still closing the failed llama-server. Try again in a moment.`);
+  assert.deepEqual(cleanup.labels(), ['Use build 13514 and retry', 'Use build 12977 (untested)']);
+  assert.equal(cleanup.calls.load.length, 1);
+
+  const saveFailed = rowHarness(t, { loads: [PROJECTOR_FAILED], answers: [VERIFIED], use: async () => ({ ok: false, reason: 'not_saved' }) });
+  saveFailed.actions.handleUse(TAG);
+  await settle();
+  saveFailed.click(saveFailed.button('use')[0]);
+  await settle();
+  assert.equal(saveFailed.note(), `${RECOMMEND} Couldn't switch to build 13514.`);
+  assert.equal(saveFailed.calls.load.length, 1);
+});
+
+test('a failure record that is malformed is no binding and no recommendation', async (t) => {
+  const bad = { ...VERIFIED, failure: { ...VERIFIED.failure, attempt: 'not-an-attempt' } };
+  const h = rowHarness(t, { loads: [PROJECTOR_FAILED], answers: [bad] });
+  h.actions.handleUse(TAG);
+  await settle();
+  assert.equal(h.note(), PROJECTOR_TEXT);
+  h.click(h.button('use')[0]);
+  await settle();
+  assert.deepEqual(h.calls.use[0], { modelTag: TAG, id: 'opt-v' }, 'the ordinary picker');
 });

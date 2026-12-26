@@ -165,6 +165,18 @@ def test_git_show_path_offset_and_limit_select_a_window(tmp_path: Path) -> None:
     assert past_end == "path: long.py at HEAD\noffset 99 is past the end (50 lines)\n"
 
 
+def test_git_show_takes_a_limit_without_a_path(tmp_path: Path) -> None:
+    # Row 248: the live sample asked for the last commit with a limit in 3 of 7 runs and was refused.
+    _repo_with_long_file(tmp_path, 5)
+    guard = _guard(tmp_path)
+
+    whole = git_show_tool({"cwd": "repo"}, guard)
+
+    assert "long.py" in whole
+    assert git_show_tool({"cwd": "repo", "limit": 20}, guard) == whole
+    assert git_show_tool({"cwd": "repo", "limit": 20, "offset": 0}, guard) == whole
+
+
 @pytest.mark.parametrize(
     "arguments",
     [{"offset": 5}, {"path": "long.py", "offset": -1}, {"path": "long.py", "limit": 0},
@@ -812,14 +824,76 @@ def test_git_status_non_repo_workspace_root_omits_nonsense_remediation(
     assert str(tmp_path.resolve()) in message
 
 
+def test_comparison_refuses_a_path_retargeted_by_a_directory_link(tmp_path: Path) -> None:
+    from tests.sidecar._platform_skips import make_dir_link
+
+    target = tmp_path / "target"
+    target.mkdir()
+    make_dir_link(tmp_path / "original", target)
+    with pytest.raises(ToolExecutionFailure, match="Linked comparison path"):
+        git_ops_module._comparison_paths({"paths": ["original/a.js"]}, tmp_path, _guard(tmp_path))
+
+
+def test_review_comparison_is_pinned_filtered_and_pageable(tmp_path: Path) -> None:
+    def git(*args: str) -> str:
+        return subprocess.run(
+            ["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", *args],
+            cwd=tmp_path, check=True, capture_output=True, text=True,
+        ).stdout.strip()
+
+    git("init")
+    (tmp_path / "wait.js").write_text("wait(20000)\n", encoding="utf-8")
+    git("add", "wait.js")
+    git("commit", "-m", "1A")
+    base = git("rev-parse", "HEAD")
+    (tmp_path / "exchange.js").write_text("normal(30000)\nretry(10000)\n", encoding="utf-8")
+    (tmp_path / "wait.js").unlink()
+    (tmp_path / "extra").write_bytes(b"\x00binary")
+    git("add", "--", "wait.js", "exchange.js", "extra")
+    git("commit", "-m", "1B")
+    ref = git("rev-parse", "HEAD")
+    args = {"base": "HEAD~1", "ref": "HEAD", "paths": ["exchange.js", "wait.js"]}
+    guard = _guard(tmp_path)
+    page = git_diff_tool({**args, "view": "names", "limit": 1}, guard)
+    assert base in page and ref in page and "exchange.js" in page and "offset=1" in page
+    assert "extra" not in page
+    git("commit", "--allow-empty", "-m", "moved")
+    with pytest.raises(ToolExecutionFailure):
+        git_diff_tool({**args, "view": "names", "offset": 1}, guard)
+    args.update(base=base, ref=ref)
+    assert "wait.js" in git_diff_tool({**args, "view": "names", "offset": 1}, guard)
+    assert "2\t0\texchange.js" in git_diff_tool({**args, "view": "stat"}, guard)
+    assert "+retry(10000)" in git_diff_tool(args, guard)
+    for change in ({"base": "--help"}, {"paths": ["../escape"]}, {"staged": True},
+                   {"ref": "HEAD:wait.js"}, {"path": "wait.js"}, {"paths": ["x"] * 25}):
+        with pytest.raises(ToolExecutionFailure):
+            git_diff_tool({**args, **change}, guard)
+
+
+def test_jb296_empty_comparison_options_keep_the_ordinary_diff(tmp_path: Path) -> None:
+    _init_real_repo(tmp_path)
+    (tmp_path / "a.txt").write_text("one\n", encoding="utf-8")
+    _commit_all(tmp_path, "one")
+    (tmp_path / "a.txt").write_text("two\n", encoding="utf-8")
+    guard = _guard(tmp_path)
+    for extra in ({"paths": []}, {"offset": 0}, {"limit": 50}, {"view": "patch"}, {"base": ""},
+                  {"view": ""}, {"paths": ""}, {"offset": "0"},
+                  {"paths": [], "offset": 0, "limit": 50, "view": "patch"}):
+        assert "+two" in git_diff_tool(extra, guard)
+    for extra in ({"paths": ["a.txt"]}, {"view": "names"}, {"offset": 1}):
+        with pytest.raises(ToolExecutionFailure, match="Use base and ref without staged"):
+            git_diff_tool(extra, guard)
+
+
 def test_jb182_git_show_refuses_raw_blob_sha_and_tag_pointing_at_blob(tmp_path: Path) -> None:
     import subprocess
 
     repo = tmp_path / "repo"
     repo.mkdir()
-    git = lambda *args: subprocess.run(
-        ["git", *args], cwd=repo, check=True, capture_output=True, text=True
-    ).stdout.strip()
+    def git(*args: str) -> str:
+        return subprocess.run(
+            ["git", *args], cwd=repo, check=True, capture_output=True, text=True
+        ).stdout.strip()
     git("init")
     git("config", "user.email", "test@example.com")
     git("config", "user.name", "Test")

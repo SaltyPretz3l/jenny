@@ -240,7 +240,7 @@
     add(true, 'ide:toggle-primary-side', jt('ide.keymap.togglePrimarySide', 'View: Toggle Primary Side Bar'), ['ctrl+b'],
       () => getWorkbench()?.togglePrimarySide?.(), { when: (ctx) => ide(ctx) && Boolean(getWorkbench()) });
     add(chatDock, 'ide:toggle-chat', jt('ide.keymap.toggleSecondarySide', 'View: Toggle Secondary Side Bar'), ['ctrl+alt+b'],
-      () => chatDock.toggle?.(), { when: (ctx) => ide(ctx) && isChatDockEnabled() });
+      () => { const toggle = () => chatDock.toggle?.(); if (getWorkbench()?.toggleSecondarySide?.(toggle) !== true) toggle(); }, { when: (ctx) => ide(ctx) && isChatDockEnabled() });
     add(chatDock, 'ide:chat-dock-switch', jt('ide.keymap.chatDockSwitch', 'Chat: Switch Between Chat and Changes'), ['ctrl+alt+g'],
       () => chatDock.toggleChangesTab(), { when: (ctx) => ide(ctx) && isChatDockEnabled() && typeof chatDock.toggleChangesTab === 'function' });
     add(bottomPanel, 'ide:toggle-panel', jt('ide.keymap.togglePanel', 'View: Toggle Panel'), ['ctrl+j'], () => bottomPanel.toggle?.());

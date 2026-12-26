@@ -104,6 +104,9 @@
     if (inventory.collapsible && typeof inventory.collapsible.initCollapsibleHandlers === 'function') {
       inventory.collapsible.initCollapsibleHandlers(document);
     }
+    if (inventory.selectField && typeof inventory.selectField.initCutTooltipHandlers === 'function') {
+      inventory.selectField.initCutTooltipHandlers(document);
+    }
     if (inventory.tooltip && typeof inventory.tooltip.initTooltipHandlers === 'function') {
       inventory.tooltip.initTooltipHandlers(document);
     }

@@ -42,6 +42,10 @@ test('turn_article_stream_mismatch treats held phase as INFO and fallback as WAR
   ), 'INFO');
   assert.equal(controller.resolveChatTimelineRolloutSignalLevel(
     'turn_article_stream_mismatch',
+    { phase: 'turn_root_patched' },
+  ), 'INFO');
+  assert.equal(controller.resolveChatTimelineRolloutSignalLevel(
+    'turn_article_stream_mismatch',
     { phase: 'patch_fallback' },
   ), 'WARN');
   // 2026-10-27: a new reply's first full render draws the missing article; only a sticky rollback is a finding.

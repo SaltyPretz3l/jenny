@@ -420,6 +420,10 @@ def _create_checkpoint_locked(  # noqa: PLR0913 - explicit checkpoint controls.
             retryable=True,
         ) from error
 
+    records.remember_snapshot(
+        store, resolved.snapshot_name, (digest.byte_size, digest.sha256),
+        (resolved.stored.byte_size, resolved.stored.sha256),
+    )
     payload = checkpoint_payload(
         relative_path=paths.relative_path,
         file_hash=paths.file_hash,
@@ -478,7 +482,7 @@ def _resolve_object(  # noqa: PLR0913 - the checkpoint inputs, resolved once.
     """The object a checkpoint of ``data`` refers to: the newest snapshot when it holds
     this content, else the next version, gzipped when large (its signature is then the
     object's own bytes, which is what Undo verifies before it restores)."""
-    recorded = unchanged_snapshot(store, metadata, digest.content_token)
+    recorded = unchanged_snapshot(store, metadata, (digest.byte_size, digest.sha256))
     if recorded is not None:
         stored = _ContentDigest(recorded.stored_byte_size, recorded.stored_sha256)
         return _ResolvedObject(recorded.snapshot_name, recorded.version, stored, None)

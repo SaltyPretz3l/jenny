@@ -20,6 +20,9 @@ const LINES = Object.freeze({
   completed: 'The turn finished without a visible answer.',
   decision: 'Waiting for a decision.',
   decisionTitle: 'Waiting for a decision: ',
+  // Row 257 1F: a helper that ended on its step budget still counts as completed, with this said first.
+  stepLimit: 'Stopped at its step limit; this answer may be incomplete.',
+  lengthLimit: 'Stopped at its length limit; this answer may be incomplete.',
 });
 // C0 controls except TAB/LF and DEL, built from code points so no control character is literal.
 const CONTROL_RE = new RegExp(`[${[[0x00, 0x08], [0x0b, 0x1f], [0x7f, 0x7f]]
@@ -75,6 +78,56 @@ function fallbackLine(outcome, interrupted) {
 function decisionText(proposalTitle) {
   const title = sanitizeReportText(proposalTitle);
   return title ? `${LINES.decisionTitle}${title}` : LINES.decision;
+}
+
+// The assistant rows a turn answered with (tool-call rows left out), in order: what a report or a helper's result
+// reads. `limitStopOf` (row 257 1F): the limit the last of them stopped at (the sidecar's `resumable_stop`), or ''.
+const isTurnAnswerRow = (row, turnId) => row?.turn_id === turnId && row.role === 'assistant' && !row.tool_call;
+function turnAnswerRows(messages, turnId) {
+  return (Array.isArray(messages) ? messages : []).filter(row => isTurnAnswerRow(row, turnId));
+}
+// The turn a transcript ends in, answered or not: what a helper's report is read against when its work record is gone.
+const lastTurnId = messages => (Array.isArray(messages) ? messages : [])
+  .findLast(row => typeof row?.turn_id === 'string' && row.turn_id)?.turn_id ?? null;
+// A helper's report by turn (the last answered turn's when `turnId` is not given), as text.
+function lastAnswerText(messages, turnId = null) {
+  const rows = Array.isArray(messages) ? messages : [];
+  const turn = turnId ?? rows.findLast(row => row?.role === 'assistant' && !row.tool_call && typeof row.content === 'string'
+    && row.content.trim())?.turn_id;
+  return turn === undefined ? '' : helperReport(rows, turn).text;
+}
+
+// A helper's report is what it wrote after its last tool call: the lines before that are working notes, which its
+// Transcript shows. A turn that wrote nothing after it reports its last note. A long text followed by a tool call and
+// a short sign-off ("Saved.") was the report, so it stays in front of the sign-off; a short PARTIAL line leads it instead.
+// `partial`: the helper said itself that it did not finish (PARTIAL_ANSWER_PREFIX in sidecar/ai/routing/delegation_contract.py),
+// also inside Markdown emphasis, or its turn ended on its step budget. The text keeps the helper's own words.
+const PARTIAL_RE = /^[\s>#*_`]*partial[*_`]*\s*:/iu;
+const SIGN_OFF_CHARS = 200;
+const REPORT_CHARS = 1000;
+const textOf = row => (typeof row?.content === 'string' && row.content.trim() ? row.content : '');
+const isToolRow = row => Boolean(row?.tool_call || row?.tool_result);
+function helperReport(messages, turnId) {
+  const rows = (Array.isArray(messages) ? messages : []).filter(row => row?.turn_id === turnId);
+  const lastTool = rows.findLastIndex(isToolRow);
+  const written = rows.map((row, index) => ({ index, text: isTurnAnswerRow(row, turnId) ? textOf(row) : '' })).filter(part => part.text);
+  const after = written.filter(part => part.index > lastTool).map(part => part.text).join('\n\n');
+  const note = written.findLast(part => part.index < lastTool)?.text || '';
+  const signOff = after.length < SIGN_OFF_CHARS && note.length > REPORT_CHARS;
+  const both = PARTIAL_RE.test(after) ? [after, note] : [note, after];
+  const text = !after ? note : signOff ? both.join('\n\n') : after;
+  return { text, partial: PARTIAL_RE.test(text) || limitStopOf(rows, turnId) !== '' };
+}
+function limitStopOf(messages, turnId) {
+  const rows = Array.isArray(messages) ? messages : [];
+  for (let i = rows.length - 1; i >= 0; i -= 1) if (isTurnAnswerRow(rows[i], turnId)) return String(rows[i].resumable_stop || '');
+  return '';
+}
+
+// `body` led by the line for the limit it stopped at, still at most 8,192 UTF-8 bytes (applied once, when a report is converted).
+function noteLimit(stop, body, clipped) {
+  const led = clipUtf8(`${stop === 'output_length' ? LINES.lengthLimit : LINES.stepLimit}\n\n${body}`, MAX_REPORT_BODY_BYTES);
+  return { body: led.text, clipped: clipped || led.clipped };
 }
 
 // {body, clipped} per outcome: the visible answer (completed), the visible partial answer or a
@@ -191,7 +244,12 @@ module.exports = {
   LINES,
   buildReportBody,
   convertReservation,
+  limitStopOf,
   findReservation,
+  helperReport,
+  lastAnswerText,
+  lastTurnId,
+  noteLimit,
   releaseReservation,
   reportMessageId,
   reportOperationId,
@@ -199,4 +257,5 @@ module.exports = {
   reserveReport,
   reserveReportBack,
   sanitizeReportText,
+  turnAnswerRows,
 };

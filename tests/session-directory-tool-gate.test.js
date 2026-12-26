@@ -77,8 +77,9 @@ test('an unreadable session listing gates the tools (fail closed)', () => {
   assert.equal(directoryToolsOffered({}, { sessionId: 's1', session: { id: 's1' } }), false);
 });
 
-// Row 224 C8c: these services have no project with a language-tools grant, so `lsp` is denied too.
-const withLsp = (names) => [...names, 'lsp'].sort();
+// Row 224 C8c: these services have no project with a language-tools grant, so `lsp` is denied too; the chat holds no
+// picture, so `view_picture` is as well.
+const withLsp = (names) => [...names, 'lsp', 'view_picture'].sort();
 
 test('managedToolPreferenceInput applies the gate to ordinary turns but never to a handoff preparation turn', () => {
   const service = serviceWith([]);

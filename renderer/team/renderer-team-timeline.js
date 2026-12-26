@@ -6,9 +6,12 @@
  * moved, so a push keeps the reader's scroll position, text selection and
  * focus.
  *
- * - At the bottom it follows new messages; scrolled up it holds its place and
- *   offers "Jump to latest". Reaching the top loads an older page and keeps
- *   the first visible row where it was.
+ * - At the bottom it follows new messages, also through a change of size;
+ *   scrolled up it holds its place and offers "Jump to latest" or "{n} new"
+ *   (renderer-team-log-view.js, which also draws the placeholders of a first
+ *   page on its way and says each arrival once; the log is no live region).
+ *   Reaching the top loads an older page and keeps the first visible row where
+ *   it was.
  * - At most 400 message rows: at the bottom the oldest are dropped; loading
  *   older pages, or new messages while scrolled up, past 400 drops the
  *   newest, and "Jump to latest" reads them. Disposing stops the store holding
@@ -53,12 +56,12 @@
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(require('./renderer-team-message-row'), require('./renderer-team-message-actions'), require('./renderer-team-chat-writes'),
-      require('./renderer-team-pop'), require('./renderer-team-pins'), require('./renderer-team-files'), require('./renderer-team-channel-menu'));
+      require('./renderer-team-pop'), require('./renderer-team-pins'), require('./renderer-team-files'), require('./renderer-team-channel-menu'), require('./renderer-team-log-view'));
     return;
   }
   root.rendererTeamTimeline = factory(root.rendererTeamMessageRow, root.rendererTeamMessageActions, root.rendererTeamChatWrites,
-    root.rendererTeamPop, root.rendererTeamPins, root.rendererTeamFiles, root.rendererTeamChannelMenu);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (rows, actions, chatWrites, popModule, pinsModule, filesModule, channelMenu) {
+    root.rendererTeamPop, root.rendererTeamPins, root.rendererTeamFiles, root.rendererTeamChannelMenu, root.rendererTeamLogView);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (rows, actions, chatWrites, popModule, pinsModule, filesModule, channelMenu, logView) {
   'use strict';
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
@@ -66,11 +69,12 @@
     || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
   const MAX_ROWS = 400;
   const NEAR_TOP_PX = 80;
-  const BOTTOM_SLACK_PX = 24;
 
   function inv() { return globalThis.inventory || {}; }
   // The @Jenny module (resolved when used: it loads before the rows and after the writes).
   function jenny() { return globalThis.rendererTeamChannelJenny || (typeof require === 'function' ? require('./renderer-team-channel-jenny') : null); }
+  // Row 271: which rows arrived live (renderer-team-motion.js, resolved when used).
+  function motion() { return globalThis.rendererTeamMotion || (typeof require === 'function' ? require('./renderer-team-motion') : null); }
   // Row 226: the daily brief's quiet lines (renderer-team-channel-brief.js, resolved when used).
   function briefModule() { return globalThis.rendererTeamChannelBrief || (typeof require === 'function' ? require('./renderer-team-channel-brief') : null); }
   // Row 226: the channel's Jenny settings lines (renderer-team-channel-controls.js, resolved when used).
@@ -87,22 +91,30 @@
     const helpText = (c) => (c && c.direct
       ? jt('team.dm.logKeys', 'Arrow keys move between messages. R replies, Shift+F10 opens more actions.')
       : jt('team.chat.logKeys', 'Arrow keys move between messages. R replies, L copies a link, Shift+F10 opens more actions.'));
+    const jumpWords = jt('team.chat.jump', 'Jump to latest');
     root.innerHTML = '<div class="team-scroll" role="log" aria-live="off" tabindex="-1"></div>'
       + '<p class="sr-only" data-team-log-help>' + escapeHtml(helpText(ctx())) + '</p>'
-      + inv().actionButton({ label: jt('team.chat.jump', 'Jump to latest'), size: 'sm', className: 'team-jump', dataset: { 'team-timeline': 'jump' } });
+      + '<p class="sr-only" aria-live="polite" data-team-log-announce></p>'
+      + inv().actionButton({ size: 'sm', ariaLabel: jumpWords, title: jumpWords, className: 'team-jump', dataset: { 'team-timeline': 'jump' }, trustedHtml: logView.jumpHtml() });
     const scroll = root.querySelector('.team-scroll');
     const help = root.querySelector('[data-team-log-help]');
     help.id = 'teamLogHelp' + helpSeq;
     scroll.setAttribute('aria-describedby', help.id);
     const jump = root.querySelector('.team-jump');
     jump.hidden = true;
+    const view = logView.createLogView({ scroller: scroll, button: jump, label: jumpWords, content: () => Array.from(scroll.children), always: () => line().hasNewer,
+      first: () => { if (!landOnNew) return false; landOnNewLine(); view.note(); markRead(); return true; } });
+    const loading = logView.createLoading({ log: scroll, host: root });
+    const say = logView.createSay(root.querySelector('[data-team-log-announce]'), (id) => ctx().mentionName(id));
+    let heardSeq = null; // the newest seq already held: only a later one is an arrival
     const nodes = new Map();
+    const arrivals = motion().createArrivals();
+    let shownItems = []; // the last pass's rows
     const bodies = new Map(); // message id or 'out:' + entry id -> { rev, names, html }; one per row shown
     let opened = false;
     let newAfter = null;
     let newOwn = false; // Mark unread: the line may sit before your own message
     let landOnNew = false; // the first open with unread: the log still has to land on the New line
-    let unseen = 0;
     let drawn = 0; // message rows after the last pass (the store has merged a push before it tells)
     let disposed = false;
     let readHeld = false; // Mark unread: no read mark until the channel is opened again
@@ -119,7 +131,7 @@
     const line = () => chat.timeline(teamId, channelId);
     // A log that is not laid out (the list screen under 720 px) measures 0 and is never "at the bottom".
     const laidOut = () => scroll.clientHeight > 0;
-    const atBottom = () => scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight <= BOTTOM_SLACK_PX;
+    const atBottom = view.atBottom;
     const toBottom = () => { scroll.scrollTop = scroll.scrollHeight; };
     const focused = () => !doc.hidden && (typeof doc.hasFocus === 'function' ? doc.hasFocus() : true);
 
@@ -204,12 +216,12 @@
         const author = c.author(message.author);
         const deletedBy = message.deleted ? c.nameOf(message.deleted.by) : '';
         const names = rows.mentionKey(message.mentions, c, message.text);
-        const html = message.deleted ? '' : body(message.id, rows.bodyKey(message), names, message.text, message.mentions);
+        const html = message.deleted ? '' : body(message.id, rows.bodyKey(message), names, rows.spokenText(message), message.mentions);
         const part = acts.parts(message, related.get(message.id) || [], c, { seen: message.id === seenId });
         const fresh = threadNew.get(message.id) || 0;
-        const jennyAfter = jenny().afterFor(message, c, { frame: jenny().liveFrame(chat, teamId, channelId, message.id) });
+        const jennyAfter = jenny().afterFor(message, c, { frame: jenny().heldFrame(chat, teamId, channelId, message.id) });
         const block = files.row(message, c); // built again only when its signature changed
-        items.push({ key: 'msg:' + message.id, kind: 'msg', message, first, body: html, files: block.html, pending: '', edit: part.edit, chips: part.chips, facts: part.facts, foot: part.foot, acts: part.acts, fresh, after: (part.after || '') + (jennyAfter.html || ''), versionsOpen: part.versionsOpen,
+        items.push({ key: 'msg:' + message.id, kind: 'msg', message, first, body: html, files: block.html, pending: '', edit: part.edit, chips: part.chips, pin: part.pin, facts: part.facts, foot: part.foot, acts: part.acts, fresh, after: (part.after || '') + (jennyAfter.html || ''), versionsOpen: part.versionsOpen,
           sig: part.sig === 'edit' ? 'edit' : [message.rev, first, author.name, author.former, author.avatarKey || '', deletedBy, message.edited_at, message.reply_count, message.last_reply_at, fresh, names, part.sig, block.sig, jennyAfter.sig].join('|') });
         prev = message;
         const after = placed.after.get(message.seq);
@@ -263,12 +275,15 @@
       if (help.textContent !== helpWords) help.textContent = helpWords;
       const items = wanted();
       rows.patchRows(scroll, nodes, items, fill, (key) => bodies.delete(key.startsWith('msg:') ? key.slice(4) : key));
+      shownItems = items;
       return items;
     }
 
-    function syncJump() {
-      const show = line().hasNewer || (!atBottom() && unseen > 0);
-      if (jump.hidden === show) jump.hidden = !show;
+    // Row 271: marks what arrived, after the scroll is set so that no measure sees a moving row.
+    function arrive(pinned, change) {
+      const me = ctx().me;
+      const list = shownItems.filter((item) => item.kind === 'msg').map((item) => ({ key: item.key, el: nodes.get(item.key), own: rows.isOwnMessage(item.message, me), as: rows.isOwnMessage(item.message, me) ? 'own' : '', temp: Boolean(item.pending) }));
+      motion().paint(arrivals, teamId + '|' + channelId, list, { ready: Boolean(line().loaded), quiet: Array.isArray(change.newer) || line().hasNewer, pinned });
     }
 
     function lastSeq() {
@@ -285,17 +300,37 @@
 
     function messageCount() { return line().list.length; }
 
+    // A first page on its way: placeholders, unless something is already held or the read failed.
+    function waiting() {
+      const team = chat.team(teamId);
+      const current = line();
+      return Boolean(ctx().online && !current.loaded && !current.error && !current.list.length && !(team && !team.loaded && team.error)
+        && !chat.pending(teamId).some((e) => e.channel_id === channelId && !e.thread_root_id));
+    }
+
+    // Says what a push brought, once: never your own, a first load, a page or a redraw.
+    function announce(change) {
+      const me = ctx().me;
+      const held = line();
+      if (!held.loaded) { heardSeq = null; return; }
+      const top = lastSeq();
+      if (heardSeq !== null && change.type === 'messages' && !change.reset && change.channel_id === channelId) {
+        say(held.list.filter((m) => m.seq > heardSeq && !m.deleted && !rows.isOwnMessage(m, me)).map((m) => ({ who: ctx().author(m.author).name, text: m.text })));
+      }
+      heardSeq = Math.max(heardSeq === null ? 0 : heardSeq, top);
+    }
+
     // A full redraw pass after a store change. `older` and `newer` keep the reader's place; at the bottom it follows
     // while the newest are held.
     function update(change = {}) {
       if (disposed) return;
-      if (change.type === 'cleared') { opened = false; newAfter = null; newOwn = false; landOnNew = false; unseen = 0; bodies.clear(); }
+      if (change.type === 'cleared') { opened = false; newAfter = null; newOwn = false; landOnNew = false; heardSeq = null; view.pin(); bodies.clear(); }
       if (change.type === 'timeline' && change.reset && newAfter === null && line().loaded) {
         const record = chat.channel(teamId, channelId);
         if (record && record.unread > 0 && record.last_read_seq < record.last_seq) { newAfter = record.last_read_seq; landOnNew = true; }
       }
       const newer = Array.isArray(change.newer);
-      const stick = !newer && !line().hasNewer && ((laidOut() && atBottom()) || (change.type === 'timeline' && change.reset));
+      const stick = !newer && !line().hasNewer && ((laidOut() && (atBottom() || view.stayed())) || (change.type === 'timeline' && change.reset));
       const height = scroll.scrollHeight;
       const top = scroll.scrollTop;
       patch();
@@ -309,17 +344,21 @@
         if (!change.newer.length && line().hasNewer && !line().error && laidOut() && atBottom()) void chat.loadNewer(teamId, channelId);
       } else if (stick) {
         if (chat.trim(teamId, channelId, 'oldest', MAX_ROWS)) patch();
+        view.pin();
         toBottom();
-        unseen = 0;
       } else {
         // Scrolled up: the place holds; past the cap the newest go (Jump to latest reads them again).
-        if (change.type === 'messages' && messageCount() > drawn) unseen += messageCount() - drawn;
+        const more = change.type === 'messages' ? messageCount() - drawn : 0;
+        view.note();
+        view.arrived(more);
         if (chat.trim(teamId, channelId, 'newest', MAX_ROWS)) patch();
       }
       drawn = messageCount();
       if (landOnNew) landOnNewLine();
-      if (line().loaded && scroll.getAttribute('aria-live') !== 'polite') scroll.setAttribute('aria-live', 'polite');
-      syncJump();
+      arrive(stick, change);
+      announce(change);
+      loading.set(waiting());
+      view.note();
       openIfReady();
       markRead();
       files.scan();
@@ -334,7 +373,7 @@
       if (!laidOut()) return;
       landOnNew = false;
       scroll.scrollTop = Math.max(0, mark.getBoundingClientRect().top - scroll.getBoundingClientRect().top + scroll.scrollTop);
-      unseen = 0;
+      view.clear();
     }
 
     // The channel is opened once the team's chat is in and the team is connected. After a failure it
@@ -351,12 +390,11 @@
       if (disposed) return;
       // Not while a failure is shown: its Try again asks.
       if (scroll.scrollTop < NEAR_TOP_PX && line().hasMore && !line().older && !line().error) void chat.loadOlder(teamId, channelId);
+      view.scrolled();
       if (laidOut() && atBottom()) {
-        unseen = 0;
         if (line().hasNewer) { if (!line().error) void chat.loadNewer(teamId, channelId); } else if (chat.trim(teamId, channelId, 'oldest', MAX_ROWS)) { patch(); toBottom(); }
         markRead();
       }
-      syncJump();
     }
 
     function onClick(event) {
@@ -370,10 +408,7 @@
         return;
       }
       if (line().hasNewer) { void chat.openChannel(teamId, channelId); return; }
-      toBottom();
-      unseen = 0;
-      syncJump();
-      markRead();
+      if (view.jump()) markRead(); // a smooth jump marks read when it arrives (onScroll)
     }
 
     // Arrow keys move between messages (one tab stop, a roving index).
@@ -396,6 +431,8 @@
       setNote(text) { note = String(text || ''); update({ type: 'note' }); },
       dispose() {
         disposed = true;
+        view.dispose();
+        loading.dispose();
         files.dispose();
         pins.dispose();
         acts.dispose();

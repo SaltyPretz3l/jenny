@@ -75,8 +75,8 @@ test('more than 16 online slots gives 16', async (t) => {
 });
 
 test('the other limit keys are untouched', async (t) => {
-  const limits = { local: { runnable_turns: 1, inference_requests: 1, descendants: 3, descendant_depth: 1 },
-    cloud: { runnable_turns: 5, inference_requests: 7, descendants: 9, descendant_depth: 2 },
+  const limits = { local: { runnable_turns: 1, inference_requests: 1, descendants: 3 },
+    cloud: { runnable_turns: 5, inference_requests: 7, descendants: 9 },
     resources: { tool_operations: 3, native_processes: 4, tests: 2 } };
   const { pool, lanes, scheduler } = await setup(t, { limits });
   pool.bindRuntime({ lanes });

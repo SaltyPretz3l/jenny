@@ -1,0 +1,164 @@
+/* The phone's frame and shared shapes since Full control (row 277, owner's picks D2 A, D3 A and D4 A): the PC-name pill,
+ * round buttons, cards of rows, options, folding project groups, Jenny's activity sprite, and Full control's screens.
+ * Concatenated after styles.css by scripts/build-remote-pwa.js. Tokens and logical properties only. */
+
+/* ---- Jenny's own marks (remote-sprite.js) ---- */
+/* The 30 px drawing stands centred in a box an icon wide, so a row does not move when work starts. */
+.rp-sprite { position: relative; flex: none; display: inline-block; inline-size: 20px; block-size: 20px; }
+/* Two forms cost a phone more than a desktop. The moon changes its place in the stack, which no phone can animate
+   cheaply, and nobody sees it: moon and planet have one colour. A pause or an approval may wait for hours, so its
+   movement plays a few times and rests. */
+.rp-sprite .chat-sprite-dot[data-activity="think"] .p2 { animation: none; }
+.rp-sprite .chat-sprite-dot:is([data-activity="wait"], [data-activity="approve"]) :is(.w, .r, .q) { animation-iteration-count: 3; }
+.rp-jenny { display: block; flex: none; border-radius: 24%; }
+.rp-jenny--small { inline-size: 30px; block-size: 30px; }
+.rp-jenny--row { inline-size: 20px; block-size: 20px; }
+.rp-jenny--big { inline-size: 76px; block-size: 76px; margin-inline: auto; }
+
+/* ---- Header buttons and the PC-name pill ---- */
+.rp-roundbtn {
+  position: relative;
+  flex: none;
+  inline-size: 44px;
+  block-size: 44px;
+  display: inline-grid;
+  place-items: center;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--bg-surface-2);
+  color: var(--text-primary);
+  font: inherit;
+  cursor: pointer;
+}
+.rp-roundbtn[hidden], .rp-pcpill[hidden] { display: none; }
+.rp-roundbtn .rp-count { position: absolute; inset-block-start: -2px; inset-inline-end: -2px; }
+/* Amber says something waits for the person. How many files changed is only a fact. */
+.rp-count--quiet { background: var(--text-secondary); }
+.rp-pair { display: inline-flex; border-radius: var(--radius-pill); background: var(--bg-surface-2); }
+.rp-pair .rp-roundbtn { background: none; }
+.rp-roundbtn[aria-pressed="true"] { color: var(--accent-primary); }
+.rp-pcpill {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-block-size: 44px;
+  padding-inline: var(--space-3) var(--space-5);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface-2);
+  color: var(--text-primary);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+.rp-pcpill__name { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rp-roundbtn:active, .rp-pcpill:active { background: color-mix(in srgb, var(--text-primary) 12%, var(--bg-surface-2)); }
+.rp-live { flex: none; inline-size: 8px; block-size: 8px; border-radius: 50%; background: var(--state-success); }
+.rp-live[data-live="false"] { background: var(--accent-amber); }
+/* The chat list says its name and connection to a screen reader only: the pill shows both. */
+.rp-head[data-home] { justify-content: space-between; }
+.rp-head[data-home] .rp-head__main { position: absolute; flex: none; inline-size: 1px; block-size: 1px; min-block-size: 0; overflow: hidden; clip-path: inset(50%); }
+.rp-head[data-home] .rp-head__trailing { margin-inline-start: auto; }
+
+/* ---- Cards of rows: Settings, the places sheet and every sheet with choices ---- */
+.rp-card { margin: 0 var(--rp-gutter) var(--space-6); border-radius: var(--radius-lg); background: var(--bg-surface-2); overflow: hidden; }
+.rp-set, .rp-opt {
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  inline-size: 100%;
+  min-block-size: 54px;
+  margin: 0;
+  padding: var(--space-3) var(--space-6);
+  border: 0;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.rp-card > * + * { border-block-start: 1px solid var(--border-subtle); }
+.rp-set:not(button) { cursor: default; }
+button.rp-set:active, .rp-opt:active { background: color-mix(in srgb, var(--text-primary) 8%, transparent); }
+.rp-set__ico { flex: none; display: grid; color: var(--text-secondary); }
+.rp-set__ico > svg { inline-size: 16px; block-size: 16px; }
+.rp-set__t, .rp-opt__t { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
+.rp-set__v { flex: 0 1 auto; min-inline-size: 0; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rp-set > .rp-ico { color: var(--text-muted); }
+.rp-set__note, .rp-opt__note { display: block; margin-block-start: var(--space-1); color: var(--text-muted); font-size: var(--font-size-caption); font-weight: 400; line-height: 1.4; }
+.rp-opt[aria-pressed="true"]::after { content: "\2713"; flex: none; color: var(--accent-primary); font-weight: 700; }
+.rp-opt:disabled { color: var(--text-muted); cursor: default; }
+.rp-subhead { margin: var(--space-6) calc(var(--rp-gutter) + var(--space-4)) var(--space-3); color: var(--text-muted); font-size: var(--font-size-footnote); font-weight: 600; }
+.rp-hint { margin: calc(var(--space-3) * -1) calc(var(--rp-gutter) + var(--space-4)) var(--space-6); color: var(--text-muted); font-size: var(--font-size-caption); line-height: 1.45; }
+
+/* ---- The chat list: projects that fold, one quiet line for each chat ---- */
+.rp-group { margin-block-start: var(--space-4); }
+.rp-group__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  inline-size: 100%;
+  min-block-size: 44px;
+  margin: 0;
+  padding: 0 var(--rp-gutter);
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.rp-group__name { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rp-group__chev { transition: transform var(--motion-duration-press) var(--motion-ease-standard); }
+.rp-group__head[aria-expanded="false"] .rp-group__chev { transform: rotate(-90deg); }
+[dir="rtl"] .rp-group__head[aria-expanded="false"] .rp-group__chev { transform: rotate(90deg); }
+.rp-chatrow { min-block-size: 46px; padding-block: var(--space-2); border-block-end: 0; }
+.rp-chatrow__mark { flex: none; inline-size: 20px; display: grid; place-items: center; }
+.rp-chatrow .rp-row__title { font-weight: 400; }
+
+/* The two buttons that float over the end of the list. */
+.rp-body--float { padding-block-end: 112px; }
+.rp-float {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-10) var(--rp-gutter) max(var(--space-7), env(safe-area-inset-bottom));
+  background: linear-gradient(to top, var(--bg-base) 45%, transparent);
+  pointer-events: none;
+}
+.rp-float > * { pointer-events: auto; box-shadow: var(--shadow-elevation-2); }
+.rp-newbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-block-size: 48px;
+  margin: 0;
+  padding-inline: var(--space-6) var(--space-7);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--accent-primary);
+  color: var(--widget-button-primary-color);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.rp-newbtn[aria-busy="true"] { opacity: 0.6; }
+.rp-float .rp-roundbtn { inline-size: 48px; block-size: 48px; }
+
+/* ---- Full control: the set-up screens and the check ---- */
+.rp-center--full { text-align: center; overflow-y: auto; }
+.rp-center--full .btn, .rp-checkpad .btn { inline-size: 100%; min-block-size: 50px; }
+.rp-center p.rp-bigcode { color: var(--text-primary); font-family: var(--font-family-mono); font-size: calc(34px * var(--font-scale, 1)); font-variant-ligatures: none; letter-spacing: 0.1em; line-height: 1.4; }
+.rp-checkpad { display: grid; gap: var(--space-5); }
+.rp-checkpad p { margin: 0; line-height: 1.5; }

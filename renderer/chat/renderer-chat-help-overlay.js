@@ -52,7 +52,7 @@
       ['teamView', jt('help.shortcut.teamView', 'Go to Team'), [['Ctrl', '6']]],
       ['boardView', jt('help.shortcut.boardView', 'Go to Board'), [['Ctrl', '7']]],
       ['newChat', jt('help.shortcut.newChat', 'New chat'), [['Ctrl', 'N']]],
-      ['togglePanel', jt('help.shortcut.togglePanel', 'Show or hide the side panel'), [['Ctrl', 'B']]],
+      ['togglePanel', jt('help.shortcut.togglePanelOrHelper', 'Show or hide the side panel, or move the focused helper to the background'), [['Ctrl', 'B']]],
       ['closePanel', jt('help.shortcut.closePanel', 'Close the open side panel'), [['Ctrl', '\\']]],
       ['splitView', jt('help.shortcut.splitView', 'Split view: open beside, or close the other pane'), [['Ctrl', 'Shift', '\\']]],
       ['quickCapture', jt('help.shortcut.quickCapture', 'Quick capture to scratchpad'), [['Ctrl', 'Shift', 'Space']]],
@@ -62,7 +62,7 @@
     group('composer', jt('help.group.composer', 'Composer'), 2, [
       ['send', jt('help.shortcut.send', 'Send'), [['Enter']]],
       ['newLine', jt('help.shortcut.newLine', 'New line'), [['Shift', 'Enter']]],
-      ['cycleRunMode', jt('help.shortcut.cycleRunMode', 'Cycle run mode: Ask, Auto, Plan, Propose'), [['Shift', 'Tab']]],
+      ['cycleRunMode', jt('help.shortcut.cycleRunMode', 'Cycle run mode: Ask, Auto, Plan, Propose. After Esc: leave the message box'), [['Shift', 'Tab']]],
       ['planMode', jt('help.shortcut.planMode', 'Plan mode on or off'), [['Alt', 'P']]],
       ['dictate', jt('help.shortcut.dictate', 'Dictate (hold), or tap for hands-free'), [['Ctrl', 'Space']]],
       ['zoom', jt('help.shortcut.zoom', 'Zoom chat in / out / reset'), [['Ctrl', '+'], ['Ctrl', '−'], ['Ctrl', '0']]],
@@ -103,6 +103,11 @@
       ['teamSearch', jt('help.shortcut.teamSearch', 'Search Team'), [['Ctrl', 'F']]],
       ['teamRowUpDown', jt('help.shortcut.teamRowUpDown', 'Previous or next row in the column'), [['Alt', '↑'], ['Alt', '↓']]],
       ['teamMessageMenu', jt('help.shortcut.teamMessageMenu', 'Message menu'), [['Shift', 'F10']]],
+      ['teamUnread', jt('help.shortcut.teamUnread', 'Next or previous unread channel or message'), [['Alt', 'Shift', '↓'], ['Alt', 'Shift', '↑']]],
+      ['teamReply', jt('help.shortcut.teamReply', 'Reply in a thread (focused message)'), [['R']]],
+      ['teamCopyLink', jt('help.shortcut.teamCopyLink', 'Copy a link (focused channel message)'), [['L']]],
+      ['teamSend', jt('help.shortcut.teamSend', 'Send to the team'), [['Enter']]],
+      ['teamAsk', jt('help.shortcut.teamAsk', 'Ask Jenny (Project Chat)'), [['Ctrl', 'Enter']]],
     ]),
   ];
 

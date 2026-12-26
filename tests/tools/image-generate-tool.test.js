@@ -37,12 +37,12 @@ test('advertised complete size pairs and defaults match every installed family p
     assert.deepEqual(size.enum, family.resolutions);
   }
   assert.equal(size.default, '1024x1024');
-  assert.ok(descriptor.description.includes('portrait example 1120x1472'));
-  assert.ok(descriptor.description.includes('landscape example 1472x1120'));
+  assert.ok(size.description.includes('1120x1472 for portrait'));
+  assert.ok(size.description.includes('1472x1120 for landscape'));
 });
 
-test('collaborators are checked before the engine or model set', async (t) => {
-  for (const missing of ['chatGpuHandoff', 'imageEngine', 'artifactService', 'sessionId', 'streamId', 'callId', 'workingDirectory', 'backendService']) {
+test('collaborators are checked before the engine or model set; no project folder is needed', async (t) => {
+  for (const missing of ['chatGpuHandoff', 'imageEngine', 'artifactService', 'sessionId', 'streamId', 'callId', 'backendService']) {
     const f = fixture(t);
     if (['chatGpuHandoff', 'imageEngine'].includes(missing)) delete f.context.backendService[missing];
     else delete f.context[missing];
@@ -51,6 +51,11 @@ test('collaborators are checked before the engine or model set', async (t) => {
     assert.equal(result.content, 'Image generation is not available in this session.');
     assert.deepEqual(f.calls, []);
   }
+  const general = fixture(t); // A General chat: the bridge passes an empty workingDirectory.
+  general.context.workingDirectory = '';
+  const rendered = await general.tool.execute(general.input, general.context);
+  assert.equal(rendered.isError, false, rendered.content);
+  assert.equal(rendered.metadata.result_kind, 'image_generated');
 });
 
 test('engine missing on an sd.cpp set stops before any GPU work', async (t) => {

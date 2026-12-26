@@ -14,6 +14,7 @@ const { ShellConfigService } = require('../services/shell-config-service');
 function registerMinimalHandlers(overrides = {}) {
   const handlers = new Map();
   registerAuxiliaryIpcHandlers({
+    ipcAuthorization: { authorize: () => true },
     ipcMainLike: { handle(channel, handler) { handlers.set(channel, handler); } },
     personalityWorkspace: {},
     artifactService: {},

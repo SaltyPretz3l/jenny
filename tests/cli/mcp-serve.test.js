@@ -13,7 +13,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 
-const { TOOLS } = require('../../cli/mcp-serve');
+const { TOOLS, askBudgets } = require('../../cli/mcp-serve');
 const { EXIT_CODES } = require('../../cli/exit-codes');
 
 const ROOT = path.resolve(__dirname, '../..');
@@ -225,4 +225,38 @@ test('mcp serve: a tool outside the launch policy ends the ask denied; cancellat
   assert.equal(await busy.exit, EXIT_CODES.PROFILE_BUSY, busy.stderr());
   holder.stdin.end();
   await new Promise((resolve) => holder.once('exit', resolve));
+});
+
+test('jenny_ask: a launch limit is a ceiling a caller can lower and never raise (JB-450)', () => {
+  const launch = { max_turns: 4, max_inference_requests: 6, max_output_tokens: 100, timeout_ms: 2000 };
+  assert.deepEqual(askBudgets(launch, {}), launch);
+  assert.deepEqual(askBudgets(launch, { max_turns: 50, max_output_tokens: 5000, timeout_seconds: 86400 }), launch);
+  assert.deepEqual(askBudgets(launch, { max_turns: 2, max_output_tokens: 10, timeout_seconds: 0.5 }),
+    { max_turns: 2, max_inference_requests: 2, max_output_tokens: 10, timeout_ms: 500 });
+  const open = { max_turns: null, max_inference_requests: null, max_output_tokens: null, timeout_ms: 600_000 };
+  assert.deepEqual(askBudgets(open, {}), open);
+  assert.deepEqual(askBudgets(open, { max_turns: 9, max_output_tokens: 7 }),
+    { max_turns: 9, max_inference_requests: 9, max_output_tokens: 7, timeout_ms: 600_000 });
+});
+
+test('mcp serve: an ask that asks for more than the launch limits still ends at them (JB-450)', { timeout: 120_000 }, async (t) => {
+  const dirs = tempRoot(t);
+  const read = { tool_calls: [{ tool_id: 'read_file', arguments: { path: 'fixture.txt' } }] };
+  const twoRequests = replayScript(dirs.root, [read, read, { text: 'done' }]);
+  const server = startServer(t, ['--engine', 'replay', '--allowed-tools', 'read_file', '--max-turns', '1'], { dirs, replay: twoRequests });
+  await server.request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '0' } });
+  for (const extra of [{}, { max_turns: 5 }]) {
+    const asked = await server.call('jenny_ask', { prompt: 'Read the fixture.', ...extra });
+    assert.equal(asked.structuredContent.exit_code, EXIT_CODES.BUDGET, `${JSON.stringify(extra)} ${asked.structuredContent.subtype}`);
+  }
+  server.child.stdin.end();
+  assert.equal(await server.exit, EXIT_CODES.OK, server.stderr());
+
+  const slow = replayScript(dirs.root, [{ text: 'slow answer' }], { delay_ms: 4000 });
+  const timed = startServer(t, ['--engine', 'replay', '--timeout', '1'], { dirs, replay: slow });
+  await timed.request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '0' } });
+  const late = await timed.call('jenny_ask', { prompt: 'Take your time.', timeout_seconds: 60 });
+  assert.equal(late.structuredContent.exit_code, EXIT_CODES.BUDGET, late.structuredContent.subtype);
+  timed.child.stdin.end();
+  assert.equal(await timed.exit, EXIT_CODES.OK, timed.stderr());
 });

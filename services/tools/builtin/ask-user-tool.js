@@ -4,6 +4,7 @@ const { projectDecisionPause } = require('../../backend/runtime-decision-control
 const crypto = require('node:crypto');
 
 const { TOOL_ERROR_CODES } = require('../../backend/error-codes');
+const { turnView } = require('../../backend/turn-stack-slot');
 const { boundedString, manifestSchema, plural } = require('./tool-result');
 
 const LIMITS = Object.freeze({
@@ -334,7 +335,7 @@ module.exports = {
           streamId,
           turnId: String(context.logicalTurnId || streamId).trim(),
           sessionId,
-          model: service.currentModel,
+          model: turnView(service, streamId).currentModel,
           callId,
           questionId,
           questionRef,

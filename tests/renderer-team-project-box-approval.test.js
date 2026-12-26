@@ -344,3 +344,40 @@ test('C6 & C7: header project name is a clickable link to Project Home, Board ke
   assert.equal(b.q('.team-head__project-link'), null, 'Board column keeps plain span');
   assert.equal(b.q('.team-head__sub').textContent, '2 viewing');
 });
+
+test('a decision receipt of an earlier turn stays on that turn when the newest page no longer holds its call', async (t) => {
+  const saved = (id, turn, over) => message(id, 'assistant', '', { turn_id: turn, ...over });
+  const ask = (id, turn) => message(id, 'user', 'Go', { turn_id: turn, author: { kind: 'member', member_id: DOT } });
+  const first = [ask('m1', 'turn_1'), saved('t1', 'turn_1', { kind: 'tool_use', tool_call: { call_id: 'call_old', tool_name: 'edit_file', input_json: '{}', status: 'complete' } }),
+    saved('a1', 'turn_1', { content: 'one' })];
+  const receipts = [{ seq: 1, session_id: 'S', outcome: 'allowed', tool_name: 'edit_file', approver_member_id: DOT, decided_at: '2026-11-12T10:32:00.000Z', call_id: 'call_old', approval_id: 'approval_x_call_old' }];
+  const m = mount(t, { open: { ok: true, snapshot: snapshot({ messages: first, receipts }) } });
+  await flush();
+  m.conv.push({ kind: 'snapshot', snapshot: snapshot({ messages: [first[2], ask('m2', 'turn_2'), saved('a2', 'turn_2', { content: 'two' })], receipts }) });
+  m.event('decision_changed', { stream_id: 's', approval_id: 'approval_x_call_old', approver_member_id: DOT, approved: true });
+  assert.equal(m.q('[data-conv-region="live"] .team-conv__receipts'), null, 'not repeated under the newest turn');
+});
+
+// ------------------------------------------------------------ a receipt names the call in words
+
+test('a receipt says what was asked in words and the file, never the tool id', async (t) => {
+  const tool = (id, name, input) => message(id, 'assistant', '', { kind: 'tool_use', turn_id: 'turn_1',
+    tool_call: { call_id: 'call_' + id, tool_name: name, input_json: JSON.stringify(input), status: 'complete' } });
+  const receipt = (seq, id, name) => ({ seq, session_id: 'session_1', outcome: 'changed', tool_name: name, call_id: 'call_' + id,
+    approver_member_id: MAYA, prompter_member_id: DOT, decided_at: '2026-11-12T10:32:00.000Z' });
+  const m = mount(t, { open: { ok: true, snapshot: snapshot({
+    messages: [message('m1', 'user', 'go', { turn_id: 'turn_1' }), tool('t1', 'write_file', { path: '<README>.md' }),
+      tool('t2', 'edit_file', { path: 'a.css' }), tool('t3', 'run_command', {}), tool('t4', 'some_new_tool', {}),
+      message('a1', 'assistant', 'done', { turn_id: 'turn_1' })],
+    receipts: [receipt(1, 't1', 'write_file'), receipt(2, 't2', 'edit_file'), receipt(3, 't3', 'run_command'), receipt(4, 't4', 'some_new_tool')] }) } });
+  await flush();
+  const named = [...m.window.document.querySelectorAll('.team-receipt__what')];
+  assert.deepEqual(named.map((el) => el.textContent), ['Adding or replacing files · <README>.md:', 'Editing files · a.css:', 'Running a command:', 'Using a tool:']);
+  assert.equal(named[0].tagName, 'BDI');
+  assert.equal(named[0].children.length, 0, 'the path is text');
+  for (const rule of [{ asked: 'write_file' }, { rule: 'edit_file' }]) {
+    const html = box.receiptHtml({ outcome: 'allowed', approver: 'Maya', prompter: '', time: '2:07 PM', asked: '', rule: '', failed: '', what: '', ...rule });
+    assert.match(html, /always allow (adding or replacing files|editing files)/);
+    assert.doesNotMatch(html, /write_file|edit_file/);
+  }
+});

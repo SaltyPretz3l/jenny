@@ -18,6 +18,7 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from sidecar.ai.context.retained_rows import forget_added_rows
 from sidecar.ai.error_codes import CMP_TOOL_EXECUTION_FAILED
 from sidecar.ai.memory.contracts import (
     GENERAL_PROJECT_ID,
@@ -382,6 +383,8 @@ def _change(request: _Request) -> _Result:
         "operation_id": request.operation_id, "project_id": project_id,
         "memory_id": memory_id, "expected_revision": revision, "origin": "jenny",
     }
+    # The old text must not come back through a context row kept from an earlier turn.
+    forget_added_rows()
     if request.action == "forget":
         return _write_result(request, request.store.forget(**common))
     changes: dict[str, Any] = {"text": text}
@@ -521,7 +524,12 @@ def _execute_memory_tool(  # noqa: PLR0913 - the uniform synthetic-handler signa
         raise _invalid("memory 'action' must be one of remember, update, forget, recall, list")
     context = getattr(runtime, "request_context", None)
     session = str(session_id or getattr(runtime, "session_id", "") or "")
-    result = _context_refusal(kernel, context, session)
+    from sidecar.ai.routing.tool_execution_specialist_memory import run_specialist_memory
+
+    # Row 257 Wave 5: a specialist's helper has its own notes, never Jenny's.
+    result = run_specialist_memory(kernel, action, tool_arguments, context)
+    if result is None:
+        result = _context_refusal(kernel, context, session)
     if result is None:
         result = _run(_build_request(
             kernel=kernel, call=call, tool_arguments=tool_arguments, session_id=session,

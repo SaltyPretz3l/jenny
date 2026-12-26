@@ -52,6 +52,7 @@
     // The paths this chat changed (a Set), or null while they are not known; with the subscription for when they load.
     const getChatChangedPaths = typeof deps.getChatChangedPaths === 'function' ? deps.getChatChangedPaths : null;
     const subscribeChatChanges = typeof deps.subscribeChatChanges === 'function' ? deps.subscribeChatChanges : null;
+    const getHelperApi = typeof deps.getHelperApi === 'function' ? deps.getHelperApi : () => globalThis.jennyShell?.subagentControl || null;
     const log = typeof deps.log === 'function' ? deps.log : () => {};
     // More's two view preferences (Wrap long lines, Pictures), owned by the host: { wrap, pictures (null: flag off) }.
     const viewOptions = () => (typeof deps.getViewOptions === 'function' ? deps.getViewOptions() || {} : {});
@@ -278,7 +279,7 @@
       if (!getChatChangedPaths || !slice.files.length) return;
       try {
         const paths = getChatChangedPaths();
-        if (paths instanceof Set) slice.chatPaths = paths;
+        scopeData.takeChatPaths(slice, paths, sessionKey, getHelperApi(), () => { if (!disposed && rootEl && slices.working_tree === slice) renderAll(); });
       } catch (error) {
         log('WARN', 'changes_working_tree.chat_paths_failed', { message: String(error && error.message || error).slice(0, 200) });
       }
@@ -528,7 +529,7 @@
 
     function mount(element) {
       if (disposed || !element) return;
-      if (rootEl === element) { if (!slices.working_tree.chatPaths) refreshChatPaths(); renderAll(); loadIfNeeded(false); return; }
+      if (rootEl === element) { if (!slices.working_tree.chatAsked) refreshChatPaths(); renderAll(); loadIfNeeded(false); return; }
       unmount();
       rootEl = element;
       const doc = element.ownerDocument;

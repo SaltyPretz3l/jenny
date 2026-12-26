@@ -371,4 +371,4 @@ function readProposal(input) {
   return { changes, overflow };
 }
 
-module.exports = { readProposal, filePaths, LINE_MAX };
+module.exports = { readProposal, filePaths, cardLabel, LINE_MAX };

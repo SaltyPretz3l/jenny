@@ -239,19 +239,21 @@ class _BuilderRenderMixin:
         if not delegate_available:
             return ""
 
+        model_guidance = getattr(self, "_subagent_model_guidance", None)
         lines = [
             "## Delegation",
             "Delegation is read-only by default (for bounded evidence collection), unless "
-            'the helper was started in write mode (`mode: "write"`, which requires Auto '
-            "mode, a cloud model, and a project folder). The parent remains the only "
+            'the helper was started in write mode (`mode: "write"`, which needs a project '
+            "folder and is unavailable in Plan). The parent remains the only "
             "owner of task selection, comparison, review, synthesis, and the final answer.",
         ]
         lines.extend(
             [
                 "- Use `delegate` for one context-heavy read-only investigation, two or "
                 "three independent investigations, or disjoint worktree edits in write mode. "
-                "Send one self-contained string or {prompt, model?, reasoning_effort?, mode?} "
-                "object per task in the intended input order.",
+                "Send one self-contained string or "
+                "{prompt, title?, model?, reasoning_effort?, mode?} object per task in the intended "
+                "input order; title is a few words naming the task, shown to the owner.",
                 "- Solve directly when the request is simple, non-decomposable, a control "
                 "question, or tightly coupled enough that delegation adds no evidence value. "
                 "Do not delegate merely because a delegation tool is available.",
@@ -259,8 +261,9 @@ class _BuilderRenderMixin:
                 "request satisfies that route's contract, use it. Otherwise state "
                 "the concrete contract blocker.",
                 "- The harness owns child budgets, permissions, and single/sequential/parallel "
-                "execution. Helpers are read-only unless started in write mode (which edits "
-                "files in an isolated worktree without shell or approval prompts); do not "
+                "execution. Helpers are read-only unless started in write mode: such a helper "
+                "edits files, without a shell, in its own worktree when the project is a Git "
+                "checkout, and the result says who merges it. Do not "
                 "invent fields or request shell or browser grants.",
                 "- After delegation, inspect the aggregate status plus every task status and "
                 "error, compare disagreements, and synthesize a fresh final answer. Treat "
@@ -268,7 +271,6 @@ class _BuilderRenderMixin:
                 "describe a partial, failed, malformed, or missing child result as completed.",
             ]
         )
-        model_guidance = getattr(self, "_subagent_model_guidance", None)
         if callable(model_guidance):
             lines.append(model_guidance(subagent_routing))
         return "\n".join(lines)

@@ -7,6 +7,7 @@ const {
 } = require('./managed-sidecar-attachments');
 const { shouldApplyAutomaticSessionTitle } = require('./interactive-session-utils');
 // The renderer auto-title's rule, so a tab and the stored title agree.
+const { normalizeRequestApplicationTurn } = require('./application-turns');
 const { deriveSessionTitleFromMessage } = require('../../shared/string-utils');
 const { createSessionId, getLocalISODate, localIsoDateFromTimestamp } = require('./electron-session-store');
 
@@ -18,7 +19,7 @@ function getSessionSummary(store, sessionId) {
 }
 
 function prepareManagedSession(service, {
-  sessionId, prompt, visiblePrompt, attachments, normalizedInteractiveResponse, normalizedPreferences,
+  sessionId, prompt, visiblePrompt, attachments, normalizedInteractiveResponse, normalizedPreferences, applicationTurn,
 } = {}) {
   const requestedSessionId = String(sessionId || '').trim();
   const resolvedSessionId = requestedSessionId || createSessionId();
@@ -48,7 +49,8 @@ function prepareManagedSession(service, {
     ? getSessionSummary(service.sessionStore, resolvedSessionId) : null;
   const sessionStartDate = String(existingSession?.session_start_date
     || localIsoDateFromTimestamp(existingSession?.created_at) || getLocalISODate()).trim();
-  const automaticTitleCandidate = normalizedInteractiveResponse
+  // A turn Jenny started (a helper's report, a scheduled check) is no first question to name the chat after.
+  const automaticTitleCandidate = normalizedInteractiveResponse || normalizeRequestApplicationTurn(applicationTurn)
     ? '' : deriveSessionTitleFromMessage(transcriptPrompt);
   const exchangeTitle = requestedSessionId
     && shouldApplyAutomaticSessionTitle(existingSession && {

@@ -22,6 +22,8 @@ const MESSAGE_TEXT_MAX_BYTES = 64 * KIB;
 const THINKING_MAX_BYTES = 16 * KIB;
 const MAX_TOOL_CALLS = 40;
 const DIFF_TOOLS = new Set(['write_file', 'edit_file']);
+// The steps that name a file they change.
+const FILE_CHANGE_TOOLS = new Set([...DIFF_TOOLS, 'delete_file']);
 const ATTACHMENT_KINDS = new Set(['image', 'audio', 'text']);
 const TOKEN_RE = /[^a-z0-9_]/g;
 
@@ -66,13 +68,20 @@ function cutBytes(text, maxBytes) {
   return { text: part, cut: true };
 }
 
+// A chat row's second line, in words: Markdown marks are dropped, and a chat whose newest row is a bare tool call has
+// no line of its own (the store falls back to the tool's id there, which says nothing to a person).
+function previewText(value) {
+  const text = clean(value, 2 * PREVIEW_MAX).replace(/`{1,3}|\*{2,}|(?:^|\s)#{1,6}(?=\s)/g, ' ').replace(/\s+/g, ' ').trim();
+  return /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/.test(text) ? '' : text.slice(0, PREVIEW_MAX);
+}
+
 function projectSessionRow(summary, { isRunning = false, waitingCount = 0 } = {}) {
   if (!isRecord(summary) || !idText(summary.id)) return null;
   return {
     session_id: idText(summary.id),
     project_id: idText(summary.project_id),
     title: clean(summary.title, TITLE_MAX),
-    last_message_preview: clean(summary.last_message_preview, PREVIEW_MAX),
+    last_message_preview: previewText(summary.last_message_preview),
     updated_at: clean(summary.updated_at, TIME_MAX),
     run_mode: runModeWord(summary),
     plan_mode: summary.plan_mode === true,
@@ -80,6 +89,7 @@ function projectSessionRow(summary, { isRunning = false, waitingCount = 0 } = {}
     is_running: isRunning === true,
     waiting_count: count(waitingCount),
     is_primary_jenny: summary.session_role === 'primary',
+    pinned: summary.pinned === true,
     desktop_only_tools: PHONE_OFF_FAMILIES.filter((family) => summary.tool_category_overrides?.[family] === true),
   };
 }
@@ -96,8 +106,10 @@ function projectModel(entry) {
   return {
     id,
     label: clean(entry.label, MODEL_MAX) || id,
-    // A row that does not say is treated as usable; only an explicit false is not.
-    available: entry.available !== false,
+    // Most local rows (Ollama, vLLM, OpenAI-compatible, codex-cli) carry no available
+    // field: a row that does not say is usable. An explicit false, or a value that is
+    // present but not a boolean, is not (JB-242, JB-265).
+    available: typeof entry.available === 'boolean' ? entry.available : entry.available === undefined,
     engine_type: clean(entry.engine_type, 32),
     provider: clean(entry.provider, 64),
   };
@@ -115,13 +127,29 @@ function projectActiveTurn(state) {
   };
 }
 
+// Every name a file-changing step gave its file.
+function editPathsOf(call) {
+  if (!isRecord(call) || !FILE_CHANGE_TOOLS.has(clean(call.tool_name, ID_MAX))) return [];
+  const input = isRecord(call.input) ? call.input : {};
+  return [input.file_path, input.path].filter((value) => typeof value === 'string' && value.trim());
+}
+
+// JB-449: a phone is told of a changed file only inside the chat's own folder. `insidePaths` holds the paths the
+// caller found there by real path; with none, or a step that also names a place elsewhere, nothing is shown.
+function isShownEdit(call, insidePaths) {
+  const given = editPathsOf(call);
+  return given.length > 0 && given.every((value) => insidePaths?.has(value) === true);
+}
+
 function projectToolCall(call, options = undefined) {
   if (!isRecord(call) || !idText(call.call_id) || !clean(call.tool_name, ID_MAX)) return null;
   const toolName = clean(call.tool_name, ID_MAX);
   const status = token(call.status) || 'completed';
-  const out = { call_id: idText(call.call_id), tool_name: toolName, status, summary: clean(call.summary, SUMMARY_MAX) };
+  const shown = !FILE_CHANGE_TOOLS.has(toolName) || isShownEdit(call, options?.insidePaths);
+  // A step about a file that is not shown keeps its place; its summary would name the file.
+  const out = { call_id: idText(call.call_id), tool_name: toolName, status, summary: shown ? clean(call.summary, SUMMARY_MAX) : '' };
   // Inputs are never sent; only a finished file edit or write shows what changed.
-  if (options?.includeDiff !== false && status === 'completed' && DIFF_TOOLS.has(toolName)) {
+  if (shown && options?.includeDiff !== false && status === 'completed' && DIFF_TOOLS.has(toolName)) {
     const diff = projectToolDiff(toolName, call.input, {
       rootPath: options?.rootPath || null,
       sensitiveMemo: options?.sensitiveMemo || null,
@@ -218,7 +246,7 @@ function projectSessionChanges(rawRows, options = undefined) {
     if (!call) continue;
     const toolName = clean(call.tool_name, ID_MAX);
     const status = token(call.status) || 'completed';
-    if (status !== 'completed' || !DIFF_TOOLS.has(toolName)) continue;
+    if (status !== 'completed' || !DIFF_TOOLS.has(toolName) || !isShownEdit(call, options?.insidePaths)) continue;
     const diff = projectToolDiff(toolName, call.input, { rootPath, sensitiveMemo });
     if (!diff || !diff.path_label) continue;
     const existing = byPath.get(diff.path_label);
@@ -294,6 +322,7 @@ function projectMessage(message, options = undefined) {
   const attachments = projectAttachments(message.attachments);
   if (attachments.length) row.attachments = attachments;
   if (truncated) row.truncated = true;
+  if (options?.plain?.(message)) row.plain = true;
   if (!row.text && !row.thinking && !row.tool_calls && !row.attachments) return null;
   return row;
 }
@@ -329,6 +358,15 @@ const PENDING_TYPES = new Set([
   'plan_proposal', 'question_batch',
 ]);
 
+// A card or question that just got its answer, on this PC or anywhere else: the approval's own step carries the final
+// state, and a question ends as the step's result.
+function answersPending(event) {
+  if (!isRecord(event)) return false;
+  // A call Full Auto or a rule answered never had a card.
+  if (event.type === 'tool_use') return Boolean(idText(event.approvalId)) && event.answeredWithoutCard !== true && !['pending', 'pending_approval', 'running'].includes(event.status);
+  return event.type === 'tool_result' && event.toolName === 'ask_user';
+}
+
 // null for a type a phone does not follow. The wire type, the chat and the
 // stream travel beside a small payload built from named fields only.
 function projectStreamEvent(event) {
@@ -350,6 +388,8 @@ function projectStreamEvent(event) {
     });
   }
   if (PENDING_TYPES.has(type)) return wrap('pending_changed', { stream_id: streamId });
+  // Text the turn took back; a reset that erases nothing is not news.
+  if (type === 'stream_reset') return event.discard_scope === 'none' ? null : wrap('draft_discarded', { stream_id: streamId });
   if (type === 'user_steer' || type === 'user_steer_released') return wrap('steer_changed', { stream_id: streamId });
   if (type === 'message_updated') return wrap('message_changed', { stream_id: streamId });
   if (type === 'complete') return wrap('turn_finished', { stream_id: streamId, outcome: 'complete' });
@@ -357,11 +397,17 @@ function projectStreamEvent(event) {
   return null;
 }
 
+const WORD_RE = /^[a-z][a-z0-9_]{0,47}$/;
+// A state or a reason in the services' own code words; anything else is not passed on.
+const word = (value) => (typeof value === 'string' && WORD_RE.test(value) ? value : '');
+
 module.exports = {
   MESSAGE_TEXT_MAX_BYTES,
   THINKING_MAX_BYTES,
   MAX_TOOL_CALLS,
   cleanText: clean,
+  word,
+  editPathsOf,
   projectSessionRow,
   projectProject,
   projectModel,
@@ -371,4 +417,5 @@ module.exports = {
   projectSessionChanges,
   projectActiveTurn,
   projectStreamEvent,
+  answersPending,
 };

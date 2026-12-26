@@ -374,6 +374,98 @@ test('the read view drops document resources that are not blob: or data:', async
   assert.equal(shadow.querySelector('a').getAttribute('href'), 'https://example.test/', 'links keep their href; clicks are blocked');
 });
 
+// JB-463: an <img> made with the live document fetches as soon as it has a src, attached or not.
+test('Read makes no picture in the live document while docx-preview draws, and pictures still show', async (t) => {
+  const library = require('docx-preview');
+  let drawing = false;
+  const docxPreview = { renderAsync: async (...args) => {
+    drawing = true;
+    try { return await library.renderAsync(...args); } finally { drawing = false; }
+  } };
+  const h = harness(t, { docxPreview });
+  const liveDoc = h.dom.window.document;
+  const made = []; // elements of the live document made while docx-preview draws (Edit has its own)
+  for (const [method, nameAt] of [['createElement', 0], ['createElementNS', 1]]) {
+    const original = liveDoc[method].bind(liveDoc);
+    liveDoc[method] = (...args) => { if (drawing) made.push(String(args[nameAt]).toLowerCase()); return original(...args); };
+  }
+  await open(h, 'images-headers.docx');
+  await waitFor(() => readText(h).includes('Confidential header'), 'the read view');
+  assert.deepEqual(made, []);
+  const images = [...readShadow(h).querySelectorAll('img')];
+  assert.ok(images.length > 0 && images.every((img) => img.getAttribute('src').startsWith('blob:') && img.ownerDocument === liveDoc));
+});
+
+test('the read view draws outside the live document and attaches only what was cleaned', async (t) => {
+  const seen = [];
+  const docxPreview = {
+    renderAsync: async (_bytes, body, style, options) => {
+      const made = options.h({ tagName: 'img' });
+      made.setAttribute('src', 'file:///C:/secret.png');
+      body.appendChild(made);
+      body.appendChild(options.h({ tagName: 'p', children: ['drawn'] }));
+      seen.push({ live: body.ownerDocument === h.dom.window.document, connected: body.isConnected || style.isConnected,
+        sameDocument: made.ownerDocument === body.ownerDocument });
+    },
+  };
+  const h = harness(t, { docxPreview });
+  await open(h, 'paragraphs.docx');
+  await waitFor(() => readText(h).includes('drawn'), 'the read view');
+  assert.deepEqual(seen, [{ live: false, connected: false, sameDocument: true }]);
+  assert.equal(readShadow(h).querySelector('img').getAttribute('src'), null);
+});
+
+test('the read cleaner sees through CSS escapes, image-set and SVG paint and link attributes', async (t) => {
+  const outside = 'file://share/x';
+  const styles = [
+    `background:\\75rl(${outside})`, `background:u\\72 l("${outside}")`, `background-image:image-set("${outside}" 1x)`,
+    `background-image:-webkit-image-set("${outside}" 1x)`, `background:cross-fade(url(blob:a), "${outside}", 50%)`,
+    `background:URL( "${outside}" )`, `background:url(data:text/html,x)`, `background:url(\\66ile://share/x)`,
+  ];
+  const kept = 'color:rgb(1,2,3);width:calc(1px + 2px);background:url(#g);content:"url(x)";mask:url("data:image/png;base64,AA==")';
+  const sheet = [`@\\69mport "${outside}";`, `.a:not(.b){transform:translate(1px)} .c{background:url(blob:ok)}`,
+    `/* url( */ .d{content:"/*"} .e{background:url(${outside})}`, `.f{content:"broken\n;background:url(${outside})}`].join('\n');
+  const attributes = ['fill', 'stroke', 'filter', 'mask', 'clip-path', 'marker-start', 'marker-mid', 'marker-end'];
+  const docxPreview = {
+    renderAsync: async (_bytes, body, style) => {
+      const doc = body.ownerDocument;
+      style.appendChild(doc.createElement('style')).textContent = sheet;
+      styles.forEach((css) => body.appendChild(doc.createElement('div')).setAttribute('style', css));
+      body.appendChild(doc.createElement('section')).setAttribute('style', kept);
+      const ns = 'http://www.w3.org/2000/svg';
+      const svg = body.appendChild(doc.createElementNS(ns, 'svg'));
+      const rect = svg.appendChild(doc.createElementNS(ns, 'rect'));
+      for (const name of attributes) rect.setAttribute(name, `url(${outside}#p)`);
+      svg.appendChild(doc.createElementNS(ns, 'circle')).setAttribute('fill', 'url(#local)');
+      svg.appendChild(doc.createElementNS(ns, 'image')).setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', outside);
+      svg.appendChild(doc.createElementNS(ns, 'use')).setAttribute('href', `${outside}#i`);
+      body.appendChild(doc.createElement('table')).setAttribute('background', outside);
+      body.appendChild(doc.createElement('img')).setAttribute('srcset', `${outside} 1x`);
+      body.appendChild(doc.createElement('p')).textContent = 'drawn';
+    },
+  };
+  const h = harness(t, { docxPreview });
+  await open(h, 'paragraphs.docx');
+  await waitFor(() => readText(h).includes('drawn'), 'the read view');
+  const shadow = readShadow(h);
+  const cleaned = [...shadow.querySelectorAll('div[style]')].filter((el) => el.querySelector('style') === null)
+    .map((el) => el.getAttribute('style')).filter((css) => css.startsWith('background'));
+  assert.deepEqual(cleaned, styles.map((css) => `${css.slice(0, css.indexOf(':'))}:none`));
+  assert.equal(shadow.querySelector('section').getAttribute('style'), kept);
+  const css = shadow.querySelector('style').textContent;
+  assert.doesNotMatch(css, /@\\69mport|@import/);
+  assert.match(css, /^@-blocked "/, 'the import is an at-rule no browser reads');
+  assert.doesNotMatch(css.slice(css.indexOf('\n')), /file:/);
+  assert.match(css, /\.a:not\(\.b\)\{transform:translate\(1px\)\} \.c\{background:url\(blob:ok\)\}/);
+  const rect = shadow.querySelector('rect');
+  assert.deepEqual(attributes.map((name) => rect.getAttribute(name)), attributes.map(() => 'none'));
+  assert.equal(shadow.querySelector('circle').getAttribute('fill'), 'url(#local)');
+  assert.equal(shadow.querySelector('image').attributes.length, 0);
+  assert.equal(shadow.querySelector('use').attributes.length, 0);
+  assert.equal(shadow.querySelector('table').attributes.length, 0);
+  assert.equal(shadow.querySelector('img').attributes.length, 0);
+});
+
 test('a render failure shows the fallback message and logs a warning', async (t) => {
   const docxPreview = { renderAsync: async () => { throw new Error('boom'); } };
   const h = harness(t, { docxPreview });

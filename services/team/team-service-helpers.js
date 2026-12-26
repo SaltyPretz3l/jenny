@@ -90,7 +90,7 @@ function lazyModels(deps) {
 function lazyBoards(deps) {
   let boards = null;
   return {
-    call: (method, value) => (boards ??= require('./team-board-clients').createTeamBoardClients(deps)).call(method, value),
+    call: (method, value, options) => (boards ??= require('./team-board-clients').createTeamBoardClients(deps)).call(method, value, options),
     connectionChanged: (teamId, manager) => boards?.connectionChanged(teamId, manager),
     drop: (teamId) => boards?.drop(teamId),
     stopAll: () => boards?.stopAll(),

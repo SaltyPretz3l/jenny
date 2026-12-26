@@ -149,7 +149,9 @@ class _StreamFailure:
 
 
 class _StreamReader:
-    def __init__(self, stream: Any, *, request_id: str | None = None) -> None:
+    def __init__(
+        self, stream: Any, *, request_id: str | None = None, on_this_pc: bool = True
+    ) -> None:
         self.queue: queue.Queue[StreamChunk | _StreamTerminal | _StreamFailure] = queue.Queue(
             maxsize=_STREAM_READER_QUEUE_MAXSIZE
         )
@@ -165,11 +167,13 @@ class _StreamReader:
         # Accounting ends exactly once, on worker exit. A close request may leave
         # next(stream) wedged; retaining that generation prevents its engine
         # telemetry from being attributed to a later turn.
-        self._generation_ended = False
+        # A cloud engine never stamps that clock, so its streams are not counted (row 212).
+        self._generation_ended = not on_this_pc
         self._quarantine_recorded = False
         self._generation_lock = threading.Lock()
         worker_context = copy_context()
-        _engine_liveness.begin_generation()
+        if on_this_pc:
+            _engine_liveness.begin_generation()
         self.thread = threading.Thread(
             target=worker_context.run,
             args=(self._worker,),
@@ -241,12 +245,12 @@ class _StreamReader:
 
 
 def _spawn_stream_reader(
-    stream: Any,
+    stream: Any, *, on_this_pc: bool = True
 ) -> _StreamReader:
     if not _reserve_stream_reader_slot():
         raise _StreamReaderCapacityExceeded("provider stream reader capacity exhausted")
     try:
-        return _StreamReader(stream)
+        return _StreamReader(stream, on_this_pc=on_this_pc)
     except BaseException:
         _release_stream_reader_slot()
         raise
@@ -376,8 +380,9 @@ def _stream_generate_with_tools(
     )
     inactivity_limit = runtime.chunk_inactivity_seconds
     model_load_grace = _phases._model_load_grace(runtime, inactivity_limit)
+    on_this_pc = _phases._engine_on_this_pc(kernel)
     try:
-        stream_reader = _spawn_stream_reader(stream)
+        stream_reader = _spawn_stream_reader(stream, on_this_pc=on_this_pc)
     except _StreamReaderCapacityExceeded:
         return _phases._reject_for_reader_capacity(state, stream)
     stream_reader._request_id = str(getattr(runtime, "request_id", "") or "").strip() or None
@@ -423,6 +428,7 @@ def _stream_generate_with_tools(
                     request_id=str(getattr(runtime, "request_id", "") or ""),
                     silence_started=silence_started,
                     base_window=base_window,
+                    on_this_pc=on_this_pc,
                 )
                 if engine_age is not None:
                     liveness_deferrals += 1

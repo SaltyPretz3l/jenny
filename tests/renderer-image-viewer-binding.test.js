@@ -146,6 +146,18 @@ test('select opens the whole chat gallery at the chosen image', async () => {
   assert.equal(h.calls.filter(Array.isArray).at(-1)[1].index, 1);
 });
 
+test('an edit draft of an attached picture shows the file its message names, never an artifact read', () => {
+  const state = galleryState();
+  state.messagesBySession.get('s1')[0].attachments[0].id = 'image_1';
+  const h = harness({ state });
+  const read = h.getDraftOptions().readArtifact;
+  assert.deepEqual(plain(read('s1', 'image_1')), { asset_data_url: 'file:///C:/managed/cat.png', artifact: { title: 'Cat' } });
+  assert.equal(read('s1', 'image_2'), null);
+  assert.equal(h.calls.some((call) => call[0] === 'read'), false);
+  read('s1', 'gen-1');
+  assert.deepEqual(h.calls.at(-1), ['read', 's1', 'gen-1']);
+});
+
 test('an unlisted artifact falls back to a single open and an unlisted attachment opens nothing', async () => {
   const h = harness({ state: galleryState() });
   const launcher = h.window.rendererImageViewerController;

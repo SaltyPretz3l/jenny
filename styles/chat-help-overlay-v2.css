@@ -1,24 +1,8 @@
-/* styles/chat-help-overlay-v2.css
- *
- * Visual treatment for the `renderer/inventory/help-overlay.js` primitive and
- * the `?` keyboard-shortcut catalog it hosts (renderer/chat/renderer-chat-help-overlay.js).
- * The dialog uses the shared modal frame (same scrim, radius, padding and
- * title as Quick settings); the Workspace shortcuts list and the capture
- * source picker reuse it, so their dialogs pick it up too.
- *
- * Registered in styles.css after the base inventory css so dialog overrides
- * cascade correctly. The two-pane dialog's sheet (renderer/inventory/
- * inventory-master-detail-dialog.css) loads after this one and styles its own
- * body; the heading and subtitle of the shell are here.
- *
- * z-index: derives from the foundation ladder (UIUX-019 -- this was a
- * hardcoded 9001, above every other managed overlay including the OS
- * chrome, which let it visually win regardless of the shared overlay
- * manager's actual stack order). Sits at the same tier as quick-settings
- * (styles/quick-settings.css, calc(var(--z-overlay) + 6)); DOM append order
- * (renderer/inventory/help-overlay.js appends once per open(), same as
- * quick-settings) breaks the same-tier tie in favor of whichever opened
- * last, which matches the shared manager's stacking order.
+/* The look of the help overlay (renderer/inventory/help-overlay.js) and the `?` shortcut list it hosts, in the
+ * shared modal frame; the Workspace shortcut list and the capture source picker reuse it. Loads after the base
+ * inventory css, before inventory-master-detail-dialog.css, which styles its own body.
+ * z-index: the quick-settings tier (calc(var(--z-overlay) + 6)); of two open at once, the last one opened wins
+ * by DOM order, as in the shared overlay manager.
  */
 
 /* The host is both the full-screen flex container and the scrim: the
@@ -300,7 +284,7 @@
   color: var(--text-muted);
 }
 
-@container (max-width: 640px) {
+@container (max-width: 720px) {
   .chat-help-overlay-columns {
     grid-template-columns: 1fr;
     row-gap: var(--space-6);

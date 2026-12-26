@@ -146,3 +146,16 @@ test('grantFor decorates each item and changes the revision fingerprint; a missi
   assert.deepEqual(plain.items.map((item) => item.grant), [null, null]);
   assert.notEqual(decorated.revision, plain.revision, 'a new grant invalidates the listed set');
 });
+
+test('row 257: a helper session is not listed at all, even by title search, and ordinary chats still are', () => {
+  const summaries = [
+    summary('self', 'Me'),
+    summary('helper_1', 'Secret helper title', { session_type: 'helper', project_id: 'project_a' }),
+    summary('live', 'Live chat', { project_id: 'project_a' }),
+  ];
+  const all = listRecipients({ summaries, sourceSessionId: 'self', limit: 50, getProjectName });
+  assert.deepEqual(all.items.map((item) => item.session_id), ['live']);
+  const byTitle = listRecipients({ summaries, sourceSessionId: 'self', query: 'secret helper', limit: 50, getProjectName });
+  assert.deepEqual(byTitle.items, [], 'the helper title cannot be found');
+  assert.equal(JSON.stringify(all).includes('Secret helper title'), false);
+});

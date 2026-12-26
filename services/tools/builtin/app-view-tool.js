@@ -19,6 +19,7 @@ const TARGET_KEYS = Object.freeze({
 });
 const CHAT_TARGET_ACTIONS = new Set(['chat', 'chat_panel', 'split']);
 const PURPOSE_MAX = 200;
+const PROJECT_NOT_OPEN = 'The Workspace has another project open, or none, so the file was not opened. Ask the user to open that project in the Workspace first.';
 const REQUESTED = 'The view moves at once only if the user is idle on the Jenny chat; otherwise they see a '
   + '"Jenny wants to open…" prompt. What happened is reported at the start of your next request; until then, do '
   + 'not tell the user it is open.';
@@ -65,6 +66,8 @@ module.exports = {
       }
       if (input.action === 'file') {
         const file = await port.resolveProjectFile({ project_id: target.project_id, path: target.path });
+        // Its own sentence: the shared one speaks of a terminal command.
+        if (file?.reason === 'project_not_open') return result({ ok: false, reason: file.reason, message: PROJECT_NOT_OPEN });
         if (!file?.ok) return result({ ok: false, reason: file?.reason || 'unavailable' });
         target.path = file.path;
       }

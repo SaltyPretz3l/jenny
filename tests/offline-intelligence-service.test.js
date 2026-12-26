@@ -834,12 +834,28 @@ test('row 194: the default model is never a cloud model; the save refuses it wit
     configService: { ...createConfigService({ mode: 'disabled', preferredLocalModel: 'qwen3.5:9b' }), updateOfflineIntelligence: (patch) => patches.push(patch) },
     backendService: createBackendService(),
   });
-  for (const id of ['api-provider/openrouter/qwen3.8-72b', 'codex-cli/gpt-5.1-codex', 'gpt-5.1']) {
+  for (const id of ['api-provider/openrouter/qwen3.8-72b', 'codex-cli/gpt-5.1-codex', 'gpt-5.1', 'gpt-oss:120b-cloud']) {
     await assert.rejects(service.updateSettings({ preferredLocalModel: id }), { code: 'CMP-CONFIG-0001' });
   }
   assert.deepEqual(patches, [], 'nothing is stored');
   await service.updateSettings({ preferredLocalModel: 'llava:7b' });
   assert.deepEqual(patches, [{ preferredLocalModel: 'llava:7b' }]);
+});
+
+test('turning Force local on stops a reply that runs on a cloud model (JB-385)', async () => {
+  const stopped = [];
+  let mode = 'disabled';
+  const backend = { ...createBackendService(), activeStreams: new Map([['s1', {}]]), currentEngineType: 'chatgpt',
+    cancelChatStream: (id) => { stopped.push(id); return true; } };
+  const service = new OfflineIntelligenceService({
+    configService: { ...createConfigService({ mode, preferredLocalModel: 'qwen3.5:9b' }), updateOfflineIntelligence: (patch) => { mode = patch.mode; } },
+    backendService: backend,
+  });
+  service.getMode = () => mode;
+  await service.updateSettings({ mode: 'disabled' });
+  assert.deepEqual(stopped, []);
+  await service.updateSettings({ mode: 'local_only' });
+  assert.deepEqual(stopped, ['s1']);
 });
 
 test('row 233: OfflineIntelligenceService probes local catalog while model_loading if runtime_phase is ready', async () => {
@@ -852,4 +868,26 @@ test('row 233: OfflineIntelligenceService probes local catalog while model_loadi
   const state = await service.getState();
   assert.equal(state.managedSidecar.ready, true);
   assert.equal(state.localCatalog.available, true);
+});
+
+test('turning Force local on takes the web tools from running turns, denies their cards and reconfigures the sidecar once (JB-402, JB-404)', async () => {
+  let mode = 'disabled';
+  const seen = { denied: [], disabled: [], refreshed: [] };
+  const backend = { ...createBackendService(),
+    pendingToolApprovals: new Map([['a1', { toolName: 'web_search' }], ['a2', { toolName: 'run_command' }]]),
+    denyToolCall: (id) => { seen.denied.push(id); return true; },
+    sessionExecutionAuthority: { disableToolsInRunningTurns: (names) => seen.disabled.push([...names]) },
+    refreshManagedConfig: async (reason) => { seen.refreshed.push(reason); } };
+  const service = new OfflineIntelligenceService({
+    configService: { ...createConfigService({ mode, preferredLocalModel: 'qwen3.5:9b' }), updateOfflineIntelligence: (patch) => { mode = patch.mode || mode; } },
+    backendService: backend,
+  });
+  service.getMode = () => mode;
+  backend.offlineIntelligenceService = service;
+  await service.updateSettings({ mode: 'local_only' });
+  assert.deepEqual(seen, { denied: ['a1'], disabled: [['browser', 'fetch_url', 'web_search']], refreshed: ['force_local_changed'] });
+  await service.updateSettings({ preferredLocalModel: 'llava:7b' });
+  assert.equal(seen.refreshed.length, 1, 'only a change of mode reconfigures');
+  await service.updateSettings({ mode: 'disabled' });
+  assert.equal(seen.refreshed.length, 2);
 });

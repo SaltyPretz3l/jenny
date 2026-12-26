@@ -1,5 +1,6 @@
 'use strict';
 
+const { restartReasonAtTurnEnd } = require('./managed-sidecar-chat-reconnect');
 const { settlePendingApprovalsForStream } = require('./chat-stream-tool-handling');
 const { drainPendingApprovalWaiters } = require('./chat-terminal-tool-repair-planner');
 const { acknowledgeFinalizedTurnPersistence, dumpFailedTurnDiagnostic } = require('./managed-sidecar-chat-turn-seams');
@@ -81,6 +82,19 @@ async function finalizeManagedTerminalCleanup({
   };
 }
 
+// Also called when a turn pauses: it may be the last reply a restart was postponed for (restartReasonAtTurnEnd).
+async function restartSidecarAtTurnEnd(service, { reason = '', sessionId, streamId, requestTraceId }) {
+  const restartReason = restartReasonAtTurnEnd(service, reason, streamId);
+  if (!restartReason) return;
+  if (typeof service._restartManagedSidecar === 'function') {
+    await service._restartManagedSidecar(restartReason);
+  } else {
+    service._emitServiceLog('WARN', 'chat.sidecar_restart_unavailable', {
+      sessionId, streamId, traceId: requestTraceId, reason: restartReason,
+    });
+  }
+}
+
 async function finishManagedRuntimeCompletion({ service, runtimeOperationGateway, terminalSettledAt,
   managedSidecarRestartReason, requestTraceId, ...cleanupOptions }) {
   const { sessionId, streamId, terminalStatus } = cleanupOptions;
@@ -90,15 +104,7 @@ async function finishManagedRuntimeCompletion({ service, runtimeOperationGateway
         recordServicePhasePercentile(service, 'completion_to_terminal_persist',
           Math.max(Date.now() - terminalSettledAt, 0));
       }
-      if (managedSidecarRestartReason) {
-        if (typeof service._restartManagedSidecar === 'function') {
-          await service._restartManagedSidecar(managedSidecarRestartReason);
-        } else {
-          service._emitServiceLog('WARN', 'chat.sidecar_restart_unavailable', {
-            sessionId, streamId, traceId: requestTraceId, reason: managedSidecarRestartReason,
-          });
-        }
-      }
+      await restartSidecarAtTurnEnd(service, { reason: managedSidecarRestartReason, sessionId, streamId, requestTraceId });
     },
   });
   // The turn's producer is settled when nothing still runs and no inference
@@ -113,4 +119,4 @@ async function finishManagedRuntimeCompletion({ service, runtimeOperationGateway
 }
 
 module.exports = { finalizeManagedTerminalCleanup, finishManagedRuntimeCompletion, noteRuntimeInferenceSettlement,
-  reportManagedContinuationAttention };
+  reportManagedContinuationAttention, restartSidecarAtTurnEnd };

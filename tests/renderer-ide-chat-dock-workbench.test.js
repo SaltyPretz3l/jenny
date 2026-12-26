@@ -97,6 +97,8 @@ function setup(t, opts = {}) {
       ideChatDock: byId('ideChatDock'),
       ideChatDockHeader: byId('ideChatDockHeader'),
       ideChatDockBody: byId('ideChatDockBody'),
+      // jsdom lays nothing out; a test that needs a laid-out workbench gives its width.
+      ideWorkbench: opts.width === undefined ? null : { getBoundingClientRect: () => ({ width: opts.width }) },
     }),
     getIde: () => ide,
     requestRender: () => dock.reconcile(),
@@ -473,4 +475,22 @@ test('shared: one controller per app state, alive until its last page leaves', (
   boardDock.dispose();
   assert.equal(getSharedChatDock(f.state), null);
   assert.equal(core.reconcile(), false, 'a disposed controller does nothing');
+});
+
+test('row 261: a new profile\'s first Workspace visit keeps Chat only when Chat and Explorer both fit', (t) => {
+  const run = ({ folded = '', fresh = true, first = true, width = 1400 }) => {
+    const f = setup(t, { open: true, width });
+    f.state.freshProfile = fresh;
+    f.ide.chatDockFirstVisit = first;
+    Object.assign(f.wb.visible, { explorer: folded !== 'explorer', chat: folded !== 'chat' });
+    f.dock.render();
+    f.dock.render();
+    return f.wb.setOpenCalls;
+  };
+  assert.deepEqual(run({}), []);
+  assert.deepEqual(run({ folded: 'chat' }), [false], 'no room: Chat stays closed');
+  assert.deepEqual(run({ folded: 'explorer' }), [false], 'nothing is folded to make room for Chat');
+  assert.deepEqual(run({ folded: 'chat', fresh: false }), [], 'an existing profile is unchanged');
+  assert.deepEqual(run({ folded: 'chat', first: false }), [], 'a stored layout is the owner\'s');
+  assert.deepEqual(run({ folded: 'chat', width: 0 }), [], 'a page with no size yet decides nothing');
 });

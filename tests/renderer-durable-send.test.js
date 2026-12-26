@@ -15,11 +15,13 @@ for (const envelope of [false, true]) test(`admission before acknowledgement rec
   const ack = deferred(); let submitted;
   const h = createControllerHarness([], { durableRuntime: true, shell: { sessionRuntime: { submit: async payload => {
     submitted = payload; return ack.promise; } } } }); t.after(h.restore);
+  h.state.turnClockBySession = new Map();
   const sending = h.controller.startPromptSend('hello'); await tick();
   assert.equal(h.state.sendPreflight, null); assert.equal(h.calls.startStream.length, 0);
   assert.equal(h.state.runtimeSendController.acceptAdmission(event(submitted, envelope)), true);
   assert.equal(h.state.messagesBySession.get('session-1')[0].id, 'canonical_user_1');
   assert.equal(h.state.messagesBySession.get('session-1')[0].turn_id, 'turn_1');
+  assert.equal(h.state.turnClockBySession.get('session-1').endedAt, null, 'the admitted turn starts the composer timer');
   assert.equal(h.state.runtimeSendController.acceptAdmission(event(submitted, envelope)), false);
   if (envelope) for (const channel of ['phase', 'tool']) {
     assert.equal(h.state.runtimeSendController.acceptAdmission({ ...event(submitted, true), channel }), true,
@@ -43,6 +45,14 @@ test('two same-session durable Sends queue independently without replacing an ac
   assert.equal(h.multiStreamController.getPreflight('session-1'), original);
   assert.equal(h.state.queuedSendBySession.size, 0);
   assert.equal(h.state.runtimeSendController.mergePending('session-1', []).length, 2); h.controller.dispose();
+});
+test('a durable Send announces itself, so an untitled chat gets its name at once', async t => {
+  const started = [];
+  const h = createControllerHarness([], { durableRuntime: true, callbacks: { onUserSendStarted: detail => started.push(detail) },
+    shell: { sessionRuntime: { submit: async payload => receipt(payload) } } });
+  t.after(h.restore); t.after(() => h.controller.dispose());
+  await h.controller.startPromptSend('hello');
+  assert.deepEqual(started, [{ sessionId: 'session-1', prompt: 'hello', attachmentCount: 0 }]);
 });
 test('an idle durable Send is a direct send: its pending row is not queued', async t => {
   const ack = deferred(); let submitted;
@@ -341,12 +351,15 @@ test('a send that drops off the first page loses its number instead of keeping a
       : { ok: true, next_cursor: 'older', work: [summary(9, { work_id: 'work_9' })] };
     first = false;
     return page;
-  } });
+  }, getWork: ({ work_id: id }) => ({ ok: true, work: { work_id: id, session_id: 'session-1', prompt_preview: 'Other', user_message: true } }) });
   await h.controller.startPromptSend('first');
   await h.state.runtimeSendController.refreshPending();
   assert.deepEqual(h.state.runtimeSendController.listPending('session-1').map(row => row.position), [1]);
   await h.state.runtimeSendController.refreshPending();
-  assert.deepEqual(h.state.runtimeSendController.listPending('session-1').map(row => row.position), [null]);
+  await new Promise(resolve => setImmediate(resolve));
+  const [own, ...elsewhere] = h.state.runtimeSendController.listPending('session-1');
+  assert.equal(own.position, null);
+  assert.deepEqual(elsewhere.map(row => [row.workId, row.detached]), [['work_9', true]], 'the row this window did not send stands on its own');
 });
 
 test('an unacknowledged send reads as confirming and is re-asked under the same key until the runtime answers', async t => {
@@ -420,9 +433,21 @@ test('an unconfirmed cleanup keeps the row visible as withdrawing rather than cl
   const { h } = queueHarness(t, { cancel: () => ({ ok: true, work_id: 'work_1', revision: 5, status: 'requested', cleanup_confirmed: false }) });
   await h.controller.startPromptSend('withdraw me');
   const [queued] = h.state.runtimeSendController.listPending('session-1');
-  await h.state.runtimeSendController.withdraw(queued.key);
+  let late = 0;
+  assert.equal(await h.state.runtimeSendController.withdraw(queued.key, () => { late += 1; }), false, 'not taken back yet');
   assert.deepEqual(h.state.runtimeSendController.listPending('session-1').map(row => row.status), ['withdrawing']);
   assert.equal(h.state.messagesBySession.get('session-1').length, 1);
+  // The queue then reads it as cancelled: only now is it the person's text again (JB-507).
+  const work = { work_id: 'work_1', session_id: 'session-1', turn_id: 'turn_1' };
+  h.state.runtimeSendController.reconcileWork({ ...work, status: 'cancelled' });
+  h.state.runtimeSendController.reconcileWork({ ...work, status: 'cancelled' });
+  assert.equal(late, 1);
+  // One that ran after all is never drafted again.
+  await h.controller.startPromptSend('runs after all');
+  const [second] = h.state.runtimeSendController.listPending('session-1');
+  assert.equal(await h.state.runtimeSendController.withdraw(second.key, () => { late += 1; }), false);
+  h.state.runtimeSendController.reconcileWork({ work_id: 'work_2', session_id: 'session-1', turn_id: 'turn_2', status: 'completed' });
+  assert.equal(late, 1);
 });
 
 test('a refused withdrawal restores the row and names the refusal in the composer', async t => {

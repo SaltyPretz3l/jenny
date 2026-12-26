@@ -270,6 +270,7 @@
           approval_state: normalizeToolStatus(event && event.payload && event.payload.approval_state),
           ...(approvalScope ? { approval_scope: approvalScope } : {}),
           ...(alwaysAllowPrefix ? { always_allow_prefix: alwaysAllowPrefix } : {}),
+          ...(resolvedApprovalId ? { approval_id: resolvedApprovalId } : {}),
         });
         if (isTerminalState) {
           return;

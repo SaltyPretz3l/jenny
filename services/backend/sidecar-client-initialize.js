@@ -29,4 +29,13 @@ async function initializeSidecarClient(client, payload, { timeoutMs, signal, onP
   } finally { client.notificationHandlers.delete(requestId); }
 }
 
-module.exports = { initializeSidecarClient };
+// Row 212: loads the second model stack. It answers for its engine only, so what this process negotiated
+// with the first one (runtime admission, chat capabilities) is neither reset nor read here.
+async function initializeSecondStack(client, { config, secrets, clientVersion = DEFAULT_CLIENT_VERSION }, { timeoutMs, signal }, apiVersion) {
+  const requestId = `initialize-second-${client.nextId}`;
+  return client.request('initialize', {
+    accept_version: apiVersion, client_version: clientVersion, request_id: requestId, stack_slot: 'second', config, secrets,
+  }, { timeoutMs, signal, requestKey: requestId });
+}
+
+module.exports = { initializeSecondStack, initializeSidecarClient };

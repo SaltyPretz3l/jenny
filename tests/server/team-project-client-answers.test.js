@@ -145,6 +145,12 @@ test('the single-owner host and a router with no team commands keep projects.lis
     .dispatch({ operation: 'projects.list', params: {}, request_id: 'r' }, {});
   assert.deepEqual((await capped({ files: 50_000, bytes: 16 * 1024 ** 3, more: 1 })).file_caps, { files: 50_000, bytes: 16 * 1024 ** 3 });
   assert.equal(Object.hasOwn(await capped({ files: '9', bytes: 1 }), 'file_caps'), false);
+  // Row 271: a host that reads whole files says so; one that does not say it answers nothing.
+  assert.equal(Object.hasOwn(once, 'file_raw'), false);
+  const raw = await createProjectCommandDispatcher({ applicationService: twoRows, authorization,
+    team: { teamHost: true, listExtras: () => ({ filesSupported: true, fileRaw: true, roleOf: () => 'writer' }) } })
+    .dispatch({ operation: 'projects.list', params: {}, request_id: 'r' }, {});
+  assert.equal(raw.file_raw, true);
 });
 
 test('session.view names the members viewing it, only to a caller who may read it', BOUNDED, async (t) => {

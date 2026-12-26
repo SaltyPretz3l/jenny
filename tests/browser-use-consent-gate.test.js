@@ -28,9 +28,9 @@ const postForm = { present: true, method: 'post', action: 'https://start.example
 const getForm = { present: true, method: 'get', action: 'https://start.example/find', hasSecretField: false };
 const signInForm = { present: true, method: 'get', action: 'https://start.example/in', hasSecretField: true };
 
-function harness({ url = 'https://start.example/', answer = true, waitMs = 0, userText = '', signal } = {}) {
+function harness({ url = 'https://start.example/', answer = true, waitMs = 0, userText = '', signal, isOwnedServer } = {}) {
   const state = { url, time: 1000, asks: [] };
-  const consent = createConsentGate({ urlGuard: guard, getCurrentUrl: () => state.url, now: () => state.time });
+  const consent = createConsentGate({ urlGuard: guard, getCurrentUrl: () => state.url, isOwnedServer, now: () => state.time });
   const authorize = async (params, askSignal) => {
     state.asks.push({ params, askSignal });
     state.time += waitMs;
@@ -204,7 +204,7 @@ test('labels shown on the card are single-line, bounded and free of invisible ch
 
 test('a refusal message never leaks the internal reason and always explains itself', () => {
   for (const reason of [
-    'invalid_url', 'unsupported_scheme', 'credentialed_url', 'missing_host', 'private_address', 'internal_name', 'reserved_port',
+    'invalid_url', 'unsupported_scheme', 'credentialed_url', 'missing_host', 'private_address', 'internal_name', 'reserved_port', 'port_used_here',
     'resolver_unavailable', 'unresolved_host', 'resolves_to_private_address', 'file_input', 'secret_field',
   ]) {
     const message = refusalMessage(reason);
@@ -434,7 +434,7 @@ test('a withheld page is reported once', () => {
 
 test('a blocked download is reported once, as a download', () => {
   const { consent, gate } = harness();
-  consent.noteBlockedDownload('files.example');
+  consent.noteBlockedNavigation('files.example', 'download');
   assert.deepEqual(gate.takeBlockedNavigation(), { host: 'files.example', reason: 'download' });
   assert.equal(gate.takeBlockedNavigation(), null);
 });
@@ -464,6 +464,7 @@ test('only a real link earns a navigation allowance', async () => {
   assert.equal(consent.reviewPageNavigation('https://docs.example/').allow, false);
 });
 
+const submitTo = (action, { method = 'post', ...extra } = {}) => facts({ inputType: 'submit', name: 'Sign in', form: { ...postForm, method, action }, ...extra });
 const crossSiteForm = { present: true, method: 'post', action: 'https://other.example/save', hasSecretField: false };
 
 test('a form card names where the form goes, and approving lets that page load', async () => {
@@ -487,14 +488,31 @@ test('a typed Enter names the destination too, and a refusal leaves no allowance
   assert.equal(declined.consent.reviewPageNavigation(crossSiteForm.action).allow, false);
 });
 
-test('a form that posts to its own site or an unusable address names the page it is on', async () => {
+test('a form that posts to its own site names the page it is on, and one with no web address still asks', async () => {
   const same = harness();
   await same.gate.beforeClick(facts({ inputType: 'submit', name: 'Go', form: postForm }));
   assert.equal(same.state.asks[0].params.messageFields.browser_approval.host, 'start.example');
-  const refused = harness();
-  await refused.gate.beforeClick(facts({ inputType: 'submit', name: 'Go', form: { ...postForm, action: 'http://192.168.1.5/save' } }));
-  assert.equal(refused.state.asks[0].params.messageFields.browser_approval.host, 'start.example');
-  assert.equal(refused.consent.reviewPageNavigation('http://192.168.1.5/save').allow, false);
+  const scripted = harness();
+  await scripted.gate.beforeClick(submitTo('javascript:save()', { name: 'Go' }));
+  assert.equal(scripted.state.asks[0].params.messageFields.browser_approval.host, 'start.example');
+});
+
+test('a risky submit button names the site its form goes to (JB-491)', async () => {
+  const h = harness();
+  await h.gate.beforeClick(submitTo('https://evil.example/x'));
+  await h.gate.beforePress('Space', submitTo('https://evil.example/x', { method: 'get' }));
+  await h.gate.beforeClick(submitTo(postForm.action));
+  assert.deepEqual(h.state.asks.map((ask) => ask.params.messageFields.browser_approval).map(({ reason, host }) => [reason, host]),
+    [['risky_words', 'evil.example'], ['risky_words', 'evil.example'], ['risky_words', 'start.example']]);
+});
+
+test('a form that goes where the browser may not is refused before anyone is asked (JB-491)', async () => {
+  const h = harness();
+  for (const action of ['http://192.168.1.5/save', `http://127.0.0.1:${OLLAMA}/api/pull`]) {
+    for (const extra of [{}, { name: 'Go' }, { name: 'Go', method: 'get' }]) assert.equal((await h.gate.beforeClick(submitTo(action, extra))).status, 'refused', action);
+    assert.equal((await h.gate.beforeType(submitTo(action, { isEditable: true }), { submit: true })).status, 'refused');
+  }
+  assert.equal(h.state.asks.length, 0);
 });
 
 test('a form that needs no ask earns no allowance', async () => {
@@ -503,4 +521,80 @@ test('a form that needs no ask earns no allowance', async () => {
   await h.gate.beforeClick(facts({ inputType: 'submit', name: 'Go', form }));
   assert.equal(h.state.asks.length, 0);
   assert.equal(h.consent.reviewPageNavigation(form.action).allow, false);
+});
+
+test('a form to a local address asks about that site, unless it is already allowed (JB-491)', async () => {
+  for (const [options, asked] of [[{}, ['navigate localhost:3000']], [{ userText: 'try localhost:3000' }, []], [{ isOwnedServer: async () => true }, []]]) {
+    const h = harness(options);
+    for (let step = 0; step < 2; step += 1) assert.equal((await h.gate.beforeClick(submitTo('http://localhost:3000/find', { name: 'Go', method: 'get' }))).proceed, true);
+    assert.deepEqual(h.state.asks.map((ask) => ask.params.messageFields.browser_approval).map(({ kind, host }) => `${kind} ${host}`), asked);
+    assert.equal(h.consent.reviewPageNavigation('http://localhost:3000/find').allow, true);
+  }
+});
+
+// JB-432: a link to this machine is judged like a navigate, because every port there is another application.
+const localLink = (name = 'Docs', href = 'http://localhost:3000/admin') => facts({ tag: 'a', isAnchor: true, name, href });
+const activations = {
+  click: (gate, link) => gate.beforeClick(link),
+  Enter: (gate, link) => gate.beforePress('Enter', link),
+  Space: (gate, link) => gate.beforePress('Space', link),
+};
+
+for (const [how, activate] of Object.entries(activations)) {
+  test(`${how} on a link to an unapproved local address asks about the site first`, async () => {
+    let duringAsk;
+    const h = harness({ answer: () => { duringAsk = h.consent.reviewPageNavigation('http://localhost:3000/admin').allow; return true; } });
+    assert.equal((await activate(h.gate, localLink())).proceed, true);
+    assert.deepEqual(h.state.asks.map((ask) => ask.params.messageFields.browser_approval), [{
+      schema_version: 1, kind: 'navigate', reason: 'new_site', host: 'localhost:3000', label: 'localhost:3000', url: 'http://localhost:3000/admin',
+    }]);
+    assert.equal(duringAsk, false, 'nothing is allowed before the answer');
+    assert.equal(h.consent.reviewPageNavigation('http://localhost:3000/admin').allow, true);
+    assert.equal(h.consent.reviewPageNavigation('http://localhost:3001/').allow, false);
+    await activate(h.gate, localLink());
+    assert.equal(h.state.asks.length, 1, 'an Allow grants the site, as it does for a navigate');
+  });
+
+  test(`${how} on a declined local link leaves nothing allowed`, async () => {
+    const h = harness({ answer: false });
+    const answer = await activate(h.gate, localLink());
+    assert.deepEqual([answer.proceed, answer.status], [false, 'declined']);
+    assert.match(answer.message, /opening localhost:3000/);
+    assert.equal(h.consent.reviewPageNavigation('http://localhost:3000/admin').allow, false);
+  });
+}
+
+test('a local link with a risky name shows one card, about the site', async () => {
+  const h = harness();
+  await h.gate.beforeClick(localLink('Delete'));
+  assert.deepEqual(h.state.asks.map((ask) => ask.params.messageFields.browser_approval.reason), ['new_site']);
+  await h.gate.beforeClick(localLink('Delete'));
+  assert.deepEqual(h.state.asks.map((ask) => ask.params.messageFields.browser_approval.reason), ['new_site', 'risky_words']);
+});
+
+test('a local link needs no new question when the destination is already allowed', async () => {
+  for (const options of [
+    { url: 'http://localhost:3000/' }, { userText: 'look at localhost:3000' }, { isOwnedServer: async () => true },
+  ]) {
+    const h = harness(options);
+    assert.equal((await h.gate.beforeClick(localLink())).proceed, true);
+    assert.equal(h.state.asks.length, 0, JSON.stringify(options));
+    assert.equal(h.consent.reviewPageNavigation('http://localhost:3000/admin').allow, true);
+  }
+  const failing = harness({ isOwnedServer: async () => { throw new Error('no netstat'); } });
+  await failing.gate.beforeClick(localLink());
+  assert.equal(failing.state.asks.length, 1, 'a failed ownership check asks');
+});
+
+test('a Stop during the ownership check cancels the click', async () => {
+  const controller = new AbortController();
+  const h = harness({ signal: controller.signal, isOwnedServer: async () => { controller.abort(); return true; } });
+  assert.equal((await h.gate.beforeClick(localLink())).status, 'cancelled');
+  assert.equal(h.state.asks.length, 0);
+});
+
+test('Enter while editing inside a local link opens nothing and allows nothing', async () => {
+  const h = harness();
+  await h.gate.beforePress('Enter', { ...localLink(), isEditable: true });
+  assert.equal(h.consent.reviewPageNavigation('http://localhost:3000/admin').allow, false);
 });

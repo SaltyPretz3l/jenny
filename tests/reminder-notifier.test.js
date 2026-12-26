@@ -505,7 +505,7 @@ test('workspace IPC registration forwards reminders.snooze to the notifier', () 
         return { id, minutes, untilMs: 123 };
       },
     },
-  });
+  }, { authorization: { authorize: () => true } });
 
   const result = handlers.get('reminders:snooze')({}, 'reminder-1', 10);
 

@@ -356,24 +356,27 @@ test('R5.2: a total byte cap holds across the waiting uploads of every device', 
 
 test('JB-012: uploads still being read hold their bytes against the cap, two at a time per device', async () => {
   const { assets } = setup({ maxPendingBytes: 1000 });
-  const first = assets.reserve(PHONE.device_id, 'image', 400);
-  const second = assets.reserve(PHONE.device_id, 'image', 400);
+  const first = assets.reserve(PHONE.device_id, { kind: 'image' }, 400);
+  const second = assets.reserve(PHONE.device_id, { kind: 'image' }, 400);
   // A third body in flight for the same phone is refused before it is read.
-  assert.equal((await refusal(() => assets.reserve(PHONE.device_id, 'image', 1))).reason, 'rate_limited');
+  assert.equal((await refusal(() => assets.reserve(PHONE.device_id, { kind: 'image' }, 1))).reason, 'rate_limited');
   // Reserved bytes count against the cap for every device, stored or not.
-  assert.equal((await refusal(() => assets.reserve(OTHER.device_id, 'image', 300))).reason, 'payload_too_large');
+  assert.equal((await refusal(() => assets.reserve(OTHER.device_id, { kind: 'image' }, 300))).reason, 'payload_too_large');
   assets.upload(OTHER, meta('image', 'a.png'), PNG);
-  assert.equal((await refusal(() => assets.reserve(OTHER.device_id, 'image', 200 - PNG.length + 1))).reason, 'payload_too_large');
+  assert.equal((await refusal(() => assets.reserve(OTHER.device_id, { kind: 'image' }, 200 - PNG.length + 1))).reason, 'payload_too_large');
   // Release frees them, once: a second call gives nothing back twice.
   first();
   first();
-  const third = assets.reserve(OTHER.device_id, 'image', 400);
-  assert.equal((await refusal(() => assets.reserve(OTHER.device_id, 'image', 200))).reason, 'payload_too_large');
+  const third = assets.reserve(OTHER.device_id, { kind: 'image' }, 400);
+  assert.equal((await refusal(() => assets.reserve(OTHER.device_id, { kind: 'image' }, 200))).reason, 'payload_too_large');
   // A body with no declared length holds the kind's whole cap.
   second();
   third();
-  assert.equal((await refusal(() => assets.reserve(PHONE.device_id, 'file', undefined))).reason, 'payload_too_large');
-  assets.reserve(PHONE.device_id, 'image', 999 - PNG.length)();
+  assert.equal((await refusal(() => assets.reserve(PHONE.device_id, { kind: 'file' }, undefined))).reason, 'payload_too_large');
+  assets.reserve(PHONE.device_id, { kind: 'image' }, 999 - PNG.length)();
+  const roomy = setup({ maxPendingBytes: 5 * 1024 * 1024 }).assets;
+  roomy.reserve(PHONE.device_id, { kind: 'raw', scope: 'team_file' }, undefined)();
+  assert.equal((await refusal(() => roomy.reserve(PHONE.device_id, { kind: 'raw', scope: 'project_file' }, undefined))).reason, 'payload_too_large');
 });
 
 test('R5.2: release deletes the images a failed turn saved, and only those', async () => {
@@ -432,6 +435,7 @@ test('staged uploads arm an unref timer for expiry and clear it when empty or di
   let cleared = 0;
   const assets = createRemoteAssets({
     backendService: { attachmentAssetStore: fakeStore(), featureFlags: { media_attachments: true } },
+    isVisibleSession: () => true,
     now: () => clock.at,
     getAttachmentAuthority: () => fakeAuthority(),
     setTimer: (fn, ms) => {
@@ -460,5 +464,43 @@ test('staged uploads arm an unref timer for expiry and clear it when empty or di
   assert.equal(assets.size(), 0);
   assert.ok(cleared >= 1);
   assert.ok(uploaded.asset_id);
+  assets.dispose();
+});
+
+test('JB-512: a phone that lost its rights keeps no uploads and no staged files', () => {
+  const { assets } = setup({ maxPendingBytes: PNG.length * 2 });
+  assets.upload(PHONE, meta('image', 'a.png'), PNG);
+  const mine = assets.stage(PHONE, { bytes: PNG, name: 'b.png', mime: 'image/png' });
+  assets.dropDevice(PHONE.device_id);
+  assert.equal(assets.size(), 0, 'the bytes no longer fill the cap of every phone');
+  const theirs = assets.upload(OTHER, meta('image', 'c.png'), PNG);
+  assets.dropDevice(PHONE.device_id);
+  assert.equal(assets.size(), 1, 'another phone keeps its own');
+  assets.stage(OTHER, { bytes: PNG, name: 'd.png', mime: 'image/png' });
+  assets.dropStaged();
+  assert.equal(assets.size(), 1, 'reading off takes staged files, not uploads');
+  assert.ok(assets.read(OTHER, theirs.asset_id));
+  assets.clear();
+  assert.equal(assets.size(), 0);
+  assert.ok(mine.asset_id);
+});
+
+test('JB-512: a staged file is checked again when it is read', async () => {
+  const world = { full: true, files: true, visible: true };
+  const assets = createRemoteAssets({
+    backendService: {}, mayReadStaged: (_actor, context) => world.full && context.origin === 'https://pc', isFilesEnabled: () => world.files,
+  });
+  const staged = () => assets.stage(PHONE, { bytes: PNG, name: 'a.png', mime: 'image/png', stillAllowed: () => world.visible }).asset_id;
+  const here = { origin: 'https://pc' };
+  assert.equal(assets.read(PHONE, staged(), here).mime, 'image/png');
+  for (const key of ['full', 'files', 'visible']) {
+    const id = staged();
+    world[key] = false;
+    await refusal(() => assets.read(PHONE, id, here));
+    world[key] = true;
+    await refusal(() => assets.read(PHONE, id, here));
+    assert.equal(assets.size(), 0, `refused once ${key} is gone, and not kept`);
+  }
+  await refusal(() => assets.read(PHONE, staged(), { origin: 'http://192.168.1.20:41720' }));
   assets.dispose();
 });

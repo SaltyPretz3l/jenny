@@ -17,7 +17,7 @@
  * With `tools_run_view_enabled` off the tools are not registered at all, so the request is left as it was.
  */
 
-const { isLocalEngine, openAiCompatibleUrlFromService } = require('./session-lockdown-gate');
+const { loadedEngineIsLocal } = require('./session-lockdown-gate');
 
 const LOOK = 'run_view_look';
 const RESTART = 'run_view_restart';
@@ -34,7 +34,7 @@ function projectIdOf(service, { sessionId, session } = {}) {
 
 function engineIsLocal(service) {
   try {
-    return isLocalEngine(service.currentEngineType, openAiCompatibleUrlFromService(service));
+    return loadedEngineIsLocal(service);
   } catch (_error) {
     return false;
   }

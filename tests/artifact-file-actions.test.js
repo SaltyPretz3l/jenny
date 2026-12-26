@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { createJennyShellBridge } = require('../services/ipc-contract');
 const { registerAuxiliaryIpcHandlers } = require('../services/auxiliary-ipc-handlers');
+const { pngBytes } = require('./helpers/png-bytes');
 
 const artifact = {
   status: 'available',
@@ -39,7 +40,7 @@ function createHarness(overrides = {}) {
         return image;
       },
     },
-    fs: { promises: { copyFile: async (...args) => calls.push(['copy', ...args]) } },
+    fs: { promises: { copyFile: async (...args) => calls.push(['copy', ...args]), readFile: async () => pngBytes() } },
     ...overrides,
   };
   const { createArtifactFileActions } = require('../services/artifact-file-actions');
@@ -169,6 +170,12 @@ test('copyImage refuses a non-image artifact before decoding', async () => {
   assert.deepEqual(calls, []);
 });
 
+test('JB-361: copyImage never decodes a picture whose header names a huge size', async () => {
+  const { actions, calls } = createHarness({ fs: { promises: { readFile: async () => pngBytes('', { width: 40000, height: 40000 }) } } });
+  assert.deepEqual(await actions.copyImage('session-a', 'artifact-a'), { ok: false, reason: 'image_unreadable' });
+  assert.equal(calls.some(([name]) => name === 'image' || name === 'clipboard'), false);
+});
+
 test('copyImage reports empty images without writing the clipboard', async () => {
   const { actions, calls } = createHarness({
     nativeImage: { createFromPath: () => ({ isEmpty: () => true }) },
@@ -227,17 +234,22 @@ test('openWith reports unsupported platforms and redacts native errors', async (
   assert.deepEqual(await failed.actions.openWith('s', 'a'), { ok: false, reason: 'open_with_failed' });
 });
 
-test('preload artifact actions invoke the registered main handlers with session and artifact IDs', async () => {
+test('preload artifact actions invoke the registered main handlers with session and artifact IDs', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-artifact-copy-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const onDisk = { ...artifact, absolute_path: path.join(dir, 'generated.png') };
+  fs.writeFileSync(onDisk.absolute_path, pngBytes());
   const handlers = new Map();
   const calls = [];
   const image = { isEmpty: () => false };
   registerAuxiliaryIpcHandlers({
+    ipcAuthorization: { authorize: () => true },
     ipcMainLike: { handle: (channel, handler) => handlers.set(channel, handler) },
     backendService: { chatgptAuthService: {} },
     artifactService: {
       async resolveArtifact(...args) {
         calls.push(['resolve', ...args]);
-        return artifact;
+        return onDisk;
       },
     },
     dialog: { showSaveDialog: async () => ({ canceled: true }) },

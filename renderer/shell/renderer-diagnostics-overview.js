@@ -96,7 +96,7 @@
     if (!runtime.engine) return '';
     var name = runtimeFacts.engineName(runtime.engine, state);
     return runtime.model
-      ? jt('diagnostics.status.engineReady', '{engine} · {model} is ready.', { engine: name, model: runtime.model })
+      ? jt('diagnostics.status.engineReady', '{engine} · {model} is ready.', { engine: name, model: loadFailureUtils.plainModelId(runtime.model) })
       : jt('diagnostics.status.engineReadyNoModel', '{engine} is ready.', { engine: name });
   }
 

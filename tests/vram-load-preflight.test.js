@@ -189,9 +189,10 @@ test('an unnamed refusal still says what to do', async () => {
 });
 
 test('llama-server estimate sums every shard, the projector and the drafter; CPU placement is not checked', () => {
-  const dir = path.join('models', 'qwen');
+  const dir = path.resolve('models', 'qwen');
   const file = (name) => path.join(dir, name);
   const fs = fakeFs({
+    ['mtp.gguf']: 700 * MIB,
     [file('Q-00001-of-00002.gguf')]: 10000 * MIB,
     [file('Q-00002-of-00002.gguf')]: 8000 * MIB,
     [file('mmproj.gguf')]: 900 * MIB,
@@ -202,6 +203,16 @@ test('llama-server estimate sums every shard, the projector and the drafter; CPU
   assert.equal(estimateLlamaServerMb({
     modelPath: model, extraArgs: ['--spec-type', 'draft-mtp', '-md', file('mtp.gguf')],
   }, fs), 18000 + 500 + 1024 + 1024);
+  // Every spelling of the draft model option counts, in both forms llama-server reads.
+  for (const args of [['--spec-draft-model', file('mtp.gguf')], [`--model-draft=${file('mtp.gguf')}`]]) {
+    assert.equal(
+      estimateLlamaServerMb({ modelPath: model, extraArgs: ['--spec-type', 'draft-dflash2', ...args] }, fs),
+      18000 + 500 + 1024 + 1024,
+      args.join(' ')
+    );
+  }
+  assert.equal(estimateLlamaServerMb({ modelPath: model, extraArgs: ['--spec-type', 'draft-mtp', '-md', 'mtp.gguf'] }, fs), 18000 + 1024 + 1024,
+    'JB-357: a relative draft is left out, not read from the folder Jenny runs in');
   // ngram speculation loads no draft model.
   assert.equal(estimateLlamaServerMb({ modelPath: model, extraArgs: ['--spec-type', 'ngram-cache'] }, fs), 18000 + 1024);
   assert.equal(estimateLlamaServerMb({ modelPath: file('missing.gguf') }, fs), 0);
@@ -558,4 +569,18 @@ test('a card sample handed to the wrapped start is the check sample: the card is
   assert.equal(probes, 1, 'without a sample the check takes its own');
   await wrapped.startLlamaServer({ port: 0, adopt: false, cardSample: 'garbage' });
   assert.equal(probes, 2, 'a malformed sample is ignored');
+});
+
+test('a refused load names the programs worth closing, or the Live-tab program when one is to blame', () => {
+  const { refusalFacts } = require('../services/backend/vram-load-preflight');
+  const { buildLoadFailure } = require('../services/backend/load-failure-classifier');
+  const service = { runView: { projectForPid: () => 'proj-1' } };
+  const server = { pid: 7, name: 'llama-server.exe', mb: 11082 };
+  const desktop = { pid: 8, name: 'dwm.exe', mb: 671 };
+  assert.deepEqual(refusalFacts(service, { holders: [server, desktop] }), { gpu_holders: [{ program: 'llama-server.exe', mb: 11082 }] });
+  assert.deepEqual(refusalFacts(service, { holders: [desktop] }), { gpu_holders: [{ program: 'dwm.exe', mb: 671 }] });
+  assert.deepEqual(refusalFacts(service, { holders: [{ ...server, liveRun: true, liveRunPid: 7 }] }), { live_run: { project_id: 'proj-1', program: 'llama-server.exe' } });
+  assert.deepEqual(refusalFacts(service, null), {});
+  const failure = buildLoadFailure({ cause: 'out_of_memory', message: 'm', engine: 'e', model: 'x', ...refusalFacts(service, { holders: [server] }) });
+  assert.deepEqual(failure.gpu_holders, [{ program: 'llama-server.exe', mb: 11082 }]);
 });

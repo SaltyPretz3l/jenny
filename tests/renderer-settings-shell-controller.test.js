@@ -53,6 +53,7 @@ test('settings shell controller binds child controllers once and owns settings s
         activeSettingsSection: 'models',
       },
     };
+    const showToastMessage = () => {};
     const controller = createSettingsShellController({
       state,
       composerLayoutRuntime: {},
@@ -71,7 +72,7 @@ test('settings shell controller binds child controllers once and owns settings s
         renderAll() {},
         renderSessions() {},
         appendClientLog() {},
-        showToastMessage() {},
+        showToastMessage,
         showShellErrorToast() {},
         toErrorMessage(error, fallback) {
           return error?.message || fallback;
@@ -82,8 +83,10 @@ test('settings shell controller binds child controllers once and owns settings s
       },
       factories: {
         settingsRendererUtils: {
-          createSettingsRenderer() {
+          createSettingsRenderer(args) {
             calls.push('createSettingsRenderer');
+            // Permissions, Project hooks and Specialists show their Undo through it.
+            assert.equal(args.callbacks.showToastMessage, showToastMessage);
             return {
               renderSettings() { calls.push('renderSettings'); },
               renderComposerPopover() { calls.push('renderComposerPopover'); },

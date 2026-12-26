@@ -169,6 +169,8 @@ test('running activation renders a pending row and enforces single-flight action
   });
   assert.equal(other.querySelector('.mrow').dataset.pending, 'false');
   assert.equal(other.querySelector('[data-model-card-action="use"]').disabled, true);
+  assert.equal(other.querySelector('[data-model-card-action="use"]').title, 'Wait for the current model to finish loading.');
+  assert.equal(other.querySelector('[data-model-card-action="use"]').getAttribute('aria-description'), 'Wait for the current model to finish loading.');
   assert.equal(other.querySelector('[data-model-card-action="tune"]').disabled, false);
   assert.equal(other.querySelector('[data-model-card-action="remove"]'), null);
   assert.equal(other.querySelector('[data-model-card-action="menu"]').disabled, false);

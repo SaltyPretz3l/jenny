@@ -1,8 +1,7 @@
 'use strict';
 const { createHash } = require('node:crypto');
-const { stableJson } = require('./contracts');
 const { normalizeCompletedEffects } = require('./continuation-contracts');
-const { MAX_CONTINUATION_EVENTS_BYTES, MAX_CONTINUATION_TURN_EVENTS } = require('./continuation-events');
+const { MAX_CONTINUATION_TURN_EVENTS } = require('./continuation-events');
 function fail() { throw new Error('runtime_continuation_effects_unproven'); }
 function completedEffectRefs(events) {
   if (!Array.isArray(events) || events.length > MAX_CONTINUATION_TURN_EVENTS) fail();
@@ -15,8 +14,4 @@ function completedEffectRefs(events) {
   });
   return normalizeCompletedEffects(refs);
 }
-function assertCompletedEffects(events, refs) {
-  if (Buffer.byteLength(stableJson(events)) > MAX_CONTINUATION_EVENTS_BYTES
-    || stableJson(completedEffectRefs(events)) !== stableJson(normalizeCompletedEffects(refs))) fail();
-}
-module.exports = { completedEffectRefs, assertCompletedEffects };
+module.exports = { completedEffectRefs };

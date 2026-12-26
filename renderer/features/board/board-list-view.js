@@ -133,7 +133,7 @@
     function chromeState() {
       const { boards, limit, unavailable, creating } = latest;
       const atLimit = unavailable === true || boards.length >= limit;
-      const whyCreate = atLimit ? '' : why('create');
+      const whyCreate = why('create'); // a member who may only look is told that, not to delete a board
       const capReason = unavailable === true
         ? jt('board.list.unavailable', 'Boards are not available right now.')
         : jt('board.list.limitReason', 'This project already has {limit} boards, the most it can hold. Delete one to add another.', { limit });
@@ -143,10 +143,11 @@
         capReason,
         canCreate: !atLimit && !whyCreate && creating !== true,
         createLabel: jt('board.list.new', 'New board'),
-        createTitle: atLimit ? capReason : whyCreate || jt('board.list.newTitle', 'Add a board to this project'),
+        limitTitle: atLimit && !whyCreate ? capReason : '',
+        createTitle: whyCreate || (atLimit ? capReason : '') || jt('board.list.newTitle', 'Add a board to this project'),
         canImport: !importOff,
         importLabel: jt('board.list.import', 'Import board…'),
-        importTitle: atLimit ? capReason : latest.importReason || jt('board.list.importTitle', 'Add a board from a .jennyboard or .canvas file'),
+        importTitle: atLimit && !whyCreate ? capReason : latest.importReason || jt('board.list.importTitle', 'Add a board from a .jennyboard or .canvas file'),
         onCreate: () => { if (typeof handlers.onCreate === 'function') handlers.onCreate(); },
         onImport: () => { if (typeof handlers.onImport === 'function') handlers.onImport(); },
       };
@@ -224,7 +225,11 @@
       const { boards, limit, loading, error, unavailable } = latest;
       const showCount = unavailable !== true && loading !== true && (!error || boards.length > 0);
       if (showCount) {
-        foot.textContent = chrome.atLimit ? chrome.capReason : jt('board.list.count', '{count} of {limit} boards', { count: boards.length, limit });
+        // A team board's notes are one line each, the long sentence as the tooltip; this Jenny's own say it whole.
+        const short = Boolean(latest.teamUi && latest.teamUi.foot);
+        foot.textContent = chrome.atLimit && !short ? chrome.capReason : jt('board.list.count', '{count} of {limit} boards', { count: boards.length, limit });
+        foot.title = short ? chrome.limitTitle : '';
+        foot.classList.toggle('board-list__foot--short', short);
         if (foot.parentNode !== footer) footer.insertBefore(foot, teamFoot && teamFoot.parentNode === footer ? teamFoot : null);
       } else if (foot.parentNode === footer) {
         foot.remove();
@@ -236,10 +241,12 @@
       }
       if (!teamFoot) {
         teamFoot = doc.createElement('p');
-        teamFoot.className = 'board-list__foot board-list__foot--team';
+        teamFoot.className = 'board-list__foot board-list__foot--team board-list__foot--short';
         teamFoot.setAttribute('data-board-team-foot', '');
       }
-      if (teamFoot.textContent !== teamText) teamFoot.textContent = teamText;
+      const shortText = latest.teamUi.footShort || teamText;
+      if (teamFoot.textContent !== shortText) teamFoot.textContent = shortText;
+      teamFoot.title = teamText;
       if (teamFoot.parentNode !== footer) footer.appendChild(teamFoot);
     }
 
@@ -437,6 +444,18 @@
       }
     }
 
+    // A row's tooltip is its title, so it shows only while the title is cut; otherwise it repeats it over the row above.
+    // Runs on pointerover and focus, both of which come before the tooltip reads the attribute.
+    function syncRowTooltip(event) {
+      const row = event.target && event.target.closest ? event.target.closest('[data-board-id]') : null;
+      const open = row ? row.querySelector('[data-board-action="open"]') : null;
+      const text = open ? open.querySelector('.session-row__title-text') : null;
+      if (!text) return;
+      if (text.scrollWidth > text.clientWidth) { open.setAttribute('title', row.getAttribute('data-board-name')); return; }
+      open.removeAttribute('title');
+      open.removeAttribute('data-tooltip');
+    }
+
     function onContextMenu(event) {
       if (event.defaultPrevented || (event.target && event.target.closest && event.target.closest('.inv-inline-title-editor'))) return;
       const row = event.target && event.target.closest ? event.target.closest('[data-board-id]') : null;
@@ -480,6 +499,8 @@
     element.addEventListener('click', onClick);
     element.addEventListener('contextmenu', onContextMenu);
     element.addEventListener('keydown', onKeyDown);
+    element.addEventListener('pointerover', syncRowTooltip);
+    element.addEventListener('focus', syncRowTooltip, true);
 
     return {
       element,
@@ -502,6 +523,8 @@
         element.removeEventListener('click', onClick);
         element.removeEventListener('contextmenu', onContextMenu);
         element.removeEventListener('keydown', onKeyDown);
+        element.removeEventListener('pointerover', syncRowTooltip);
+        element.removeEventListener('focus', syncRowTooltip, true);
         element.remove();
       },
     };

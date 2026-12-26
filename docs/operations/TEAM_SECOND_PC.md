@@ -97,6 +97,11 @@ protection > Allow an app through firewall, then look for Jenny under Private. Y
 must also be marked private: Settings > Network & internet > Wi-Fi (or Ethernet) > your network >
 "Private network". A network marked public blocks the team.
 
+The command that Settings > Team shows under "Firewall on this PC" makes rules that stay after the team
+stops. When you no longer host a team, delete them: on Windows the rules named "Jenny team" and "Jenny
+team pairing"; on Linux those for the team's port and UDP port 41701 (`sudo ufw status numbered`, then
+`sudo ufw delete <number>`, or `sudo firewall-cmd --permanent --list-all`).
+
 ## Port mapping
 
 Only a host taking members over the internet needs port mapping. Two PCs on one Wi-Fi need none,

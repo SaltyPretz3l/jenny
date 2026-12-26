@@ -34,7 +34,6 @@ import pytest
 from sidecar.ai.engines.engine_events import EngineEvent
 from sidecar.ai.engines.ollama import OllamaEngine
 from sidecar.ai.engines.vllm_engine import VLLMEngine
-from sidecar.ai.exceptions import GenerationError
 from sidecar.ai.tools.models import StreamingEvent, ThinkingDelta
 from tests.sidecar.ai.engines import test_vllm_engine as vllm_test
 from tests.sidecar.replay.assertions import assert_generation_result_matches
@@ -220,13 +219,22 @@ def _normalize_event(event: Any) -> dict[str, Any]:
 # of skipping, so a regression in either direction still fails here. The
 # fixture JSON files are owned elsewhere; update them to retire these entries.
 #
-# * 07: malformed tool-call arguments are rejected with CMP-AI-0005 (the fixture
-#   still records an empty ``tool_calls`` result with a clean finish).
+# * 07: a call with malformed arguments is carried, flagged and with empty
+#   arguments, for the tool loop to reject (the fixture records no calls).
 # * 09: a reasoning-only completion resolves to ``reasoning_only`` and the
 #   engine accumulates every thinking delta (the fixture records ``stop`` and
 #   only the last delta).
-_VLLM_REJECTED_FIXTURES = {"07-malformed-tool-arguments-vllm": "CMP-AI-0005"}
 _VLLM_RESULT_OVERRIDES: dict[str, dict[str, Any]] = {
+    "07-malformed-tool-arguments-vllm": {
+        "tool_calls": [
+            {
+                "call_id": "call_bad",
+                "tool_id": "read_file",
+                "arguments": {},
+                "malformed_arguments": True,
+            }
+        ],
+    },
     "09-reasoning-only-completion-vllm": {
         "finish_reason": "reasoning_only",
         "thinking_text": "I should explain this carefully.Actually, I am not sure what to do.",
@@ -234,13 +242,14 @@ _VLLM_RESULT_OVERRIDES: dict[str, dict[str, Any]] = {
 }
 
 
-def _assert_vllm_tool_calls(result: Any, fixture: Fixture) -> None:
-    """Pin the parsed tool calls (id, tool, arguments) against the fixture."""
+def _assert_vllm_tool_calls(result: Any, expected_result: dict[str, Any], label: str) -> None:
+    """Pin the parsed tool calls (id, tool, arguments, malformed flag)."""
     actual = [
         {
             "call_id": call.call_id,
             "tool_id": call.tool_id,
             "arguments": dict(call.arguments),
+            "malformed_arguments": call.malformed_arguments,
         }
         for call in result.tool_calls
     ]
@@ -249,10 +258,11 @@ def _assert_vllm_tool_calls(result: Any, fixture: Fixture) -> None:
             "call_id": call["call_id"],
             "tool_id": call["tool_id"],
             "arguments": dict(call["arguments"]),
+            "malformed_arguments": call.get("malformed_arguments", False),
         }
-        for call in fixture.expected_generation_result.get("tool_calls", [])
+        for call in expected_result.get("tool_calls", [])
     ]
-    assert actual == expected, f"vLLM tool-call mismatch in {fixture.path.stem}"
+    assert actual == expected, f"vLLM tool-call mismatch in {label}"
 
 
 def _text_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -264,10 +274,6 @@ def test_real_provider_parser_reproduces_fixture_expectations(
     fixture_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fixture = _load_cached(fixture_path)
-    if fixture_path.stem in _VLLM_REJECTED_FIXTURES:
-        with pytest.raises(GenerationError, match=_VLLM_REJECTED_FIXTURES[fixture_path.stem]):
-            _drive_real_parser(fixture, monkeypatch)
-        return
     yielded, result = _drive_real_parser(fixture, monkeypatch)
 
     actual_events = [_normalize_event(event) for event in yielded]
@@ -297,4 +303,4 @@ def test_real_provider_parser_reproduces_fixture_expectations(
         fixture_label=fixture_path.stem,
     )
     if str(fixture.metadata.provider or "").strip().lower() == "vllm":
-        _assert_vllm_tool_calls(result, fixture)
+        _assert_vllm_tool_calls(result, expected_result, fixture_path.stem)

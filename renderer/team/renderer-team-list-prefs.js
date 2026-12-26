@@ -26,7 +26,7 @@
   const KEY_MAX = 300;
   const WIDTH = Object.freeze({ min: 220, max: 420, base: 288 });
   const SIDE = Object.freeze({ min: 320, max: 640 });
-  const SECTIONS = Object.freeze(['channels', 'directs', 'projects', 'gpus', 'people']);
+  const SECTIONS = Object.freeze(['channels', 'directs', 'projects', 'at_work', 'gpus', 'people']);
 
   const isObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
   const clamp = (value, { min, max }) => Math.min(max, Math.max(min, Math.round(value)));

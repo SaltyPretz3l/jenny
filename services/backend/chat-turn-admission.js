@@ -2,11 +2,13 @@
 
 // Exclusive-GPU and session-type admission for chat-turn entry points.
 
-const { sessionAllowsChatSend } = require('./session-type');
+const { assertForceLocalAllows } = require('./session-lockdown-gate');
+const { isHelperSession, sessionAllowsChatSend } = require('./session-type');
 const { AI_ERROR_CODES } = require('./error-codes');
 const { isRuntimeRoute } = require('../session-runtime/lanes');
-const { chatgptModelsEnabled } = require('./chatgpt-models-enabled');
+const { chatgptModelsEnabled, chatgptTokenHeld } = require('./chatgpt-models-enabled');
 const { assertApiProviderAdmissible } = require('./api-provider-runtime');
+const { capturedRouteModel } = require('./session-runtime-provider-route');
 const { APPLICATION_TURN_HANDOFF_PREPARATION } = require('./session-handoff-context');
 const { normalizeRequestApplicationTurn } = require('./application-turns');
 
@@ -40,7 +42,7 @@ function assertChatgptCredentialAdmissible(service, route = null) {
   }
   const revoked = !auth || typeof auth.hasCredential !== 'function' || !auth.hasCredential();
   const credentialEpoch = auth?.getCredentialEpoch?.();
-  const runtimeStale = route
+  const runtimeStale = !chatgptTokenHeld(service) ? !Number.isSafeInteger(credentialEpoch) && Boolean(route) : route
     ? !Number.isSafeInteger(credentialEpoch)
       || !Number.isSafeInteger(service._chatgptRuntimeCredentialEpoch)
       || service._chatgptRuntimeCredentialEpoch !== credentialEpoch
@@ -72,7 +74,10 @@ function assertCodexCliCredentialAdmissible(service, route) {
   throw error;
 }
 
-function assertChatTurnAdmissible(service, sessionId, route = null) {
+// `helperWorkId` (row 257): only the runtime's own child-work dispatch passes it. A helper session
+// admits exactly the turn of the child work it was created for; every other entry point is refused.
+// `model` is the turn's own model: the route names it only for an API provider, and Ollama can have a hosted one (JB-537).
+function assertChatTurnAdmissible(service, sessionId, route = null, { helperWorkId = null, model = '' } = {}) {
   if (route && !isRuntimeRoute(route)) {
     throw new TypeError('runtime_provider_route_untrusted');
   }
@@ -80,7 +85,8 @@ function assertChatTurnAdmissible(service, sessionId, route = null) {
   const requiresGpu = route ? route.requires_gpu : true;
   if (requiresGpu && admission && admission.state !== 'chat_resident') {
     const error = new Error('A privileged local workload is using the GPU. Wait for it to finish or cancel it.');
-    error.code = 'gpu_busy_plugin';
+    // A render whose end nothing proved (a kill mid-render) keeps the GPU too, but no wait ends it: the owner cleans it up.
+    error.code = service.chatGpuHandoff?.getState?.()?.retained ? 'gpu_render_unproven' : 'gpu_busy_plugin';
     if (route) error.retryable = true;
     throw error;
   }
@@ -93,13 +99,19 @@ function assertChatTurnAdmissible(service, sessionId, route = null) {
       ? store.getSessionSummary(normalizedSessionId)
       : store?.getSession?.(normalizedSessionId))
     : null;
-  if (session && !sessionAllowsChatSend(session)) {
-    const error = new Error('This plugin session does not accept chat turns.');
+  const ownHelperTurn = isHelperSession(session) && session.helper_meta?.helper_id === helperWorkId;
+  if (session && !ownHelperTurn && !sessionAllowsChatSend(session)) {
+    const error = new Error(`This ${isHelperSession(session) ? 'helper' : 'plugin'} session does not accept chat turns.`);
     error.code = 'session_type_mismatch';
     throw error;
   }
+  // A turn queued or paused before Force local went on still holds the route it was submitted with. A proposed
+  // command has a route of its own and asks no model.
+  if (route && route.engine_type !== 'command') {
+    assertForceLocalAllows(service, { engineType: route.engine_type, model: model || capturedRouteModel(route) || '' });
+  }
   assertChatgptCredentialAdmissible(service, route);
-  assertApiProviderAdmissible(service, route);
+  assertApiProviderAdmissible(service, route, route ? capturedRouteModel(route) : null);
   if (route) assertCodexCliCredentialAdmissible(service, route);
 }
 

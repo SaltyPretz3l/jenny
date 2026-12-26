@@ -174,12 +174,43 @@ async function concurrencyLaunchArgs({
   }
 }
 
+const CHAT_INPUT_SPECIAL_FLAGS = new Set(['--chat-input-special', '--no-chat-input-special']);
+
+// Builds from llama.cpp v1.2.0 parse special-token text in chat messages as control tokens by
+// default, so a pasted or attached `<|im_end|>` could forge a turn boundary (measured on b13514,
+// 2026-12-21: one token, against plain text with the flag). Media markers are unaffected. Jenny's
+// templates add every control token themselves, so managed launches read message text as text.
+// Capability-probed; a user's own flag wins.
+async function chatInputArgs({ ownArgs = [], binaryPath, probeImpl = probeCapabilitiesAsync } = {}) {
+  // llama.cpp reads `_` as `-` in option names, so `--chat_input_special` is the user's choice too.
+  if ((ownArgs || []).some((arg) => CHAT_INPUT_SPECIAL_FLAGS.has(String(arg).split('=')[0].replace(/_/g, '-')))) return [];
+  try {
+    const capability = await probeImpl({ binaryPath });
+    return capability?.ok === true && capability.supportsChatInputSpecial === true ? ['--no-chat-input-special'] : [];
+  } catch (_error) {
+    return [];
+  }
+}
+
 // The start option that carries the plan's card sample to the lifecycle's own check ({} when none).
 function cardSampleOption(fit) {
   const cardSample = fit.takeCardSample();
   return cardSample ? { cardSample } : {};
 }
 
+// Why a model cannot start here, as its launch error, or '': the causes that are known before a spawn
+// (a file the chat gate refuses, no build). A load asks before it stops the model that is running.
+function createLaunchBlocker({ runtimeChooser, chatModelGate, managedSettings, settingsFor, resolveModelPair, resolveRuntimeFor }) {
+  return async function launchBlocker({ modelTag, modelPath = '' }) {
+    await runtimeChooser.prepare();
+    const modelError = String(chatModelGate({ modelTag, modelPath }) || '');
+    if (modelError) return modelError;
+    const managed = managedSettings();
+    const { runtime } = resolveRuntimeFor(settingsFor(managed), managed, modelTag, resolveModelPair(modelTag, modelPath));
+    return runtime.error || (runtime.binaryPath ? '' : 'llama_server_binary_not_found');
+  };
+}
+
 module.exports = {
-  cardSampleOption, concurrencyLaunchArgs, directLoadArgs, isStartupOutOfMemory, planLaunchFit, shouldReplanLive, startWithFitRetry,
+  cardSampleOption, chatInputArgs, concurrencyLaunchArgs, createLaunchBlocker, directLoadArgs, isStartupOutOfMemory, planLaunchFit, shouldReplanLive, startWithFitRetry,
 };

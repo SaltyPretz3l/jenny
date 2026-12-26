@@ -329,7 +329,8 @@ def conversation_cache_key(engine: Any) -> str | None:
 
     OpenAI routes the requests that share it to the same cache, so a chat's next turn and
     its compaction summary read what the last request wrote. It is a hash: no session id
-    leaves the machine. A sub-agent mixes in its own id, since its prefix differs.
+    leaves the machine. A sub-agent mixes in its own id, since its prefix differs. A turn's
+    own agent is named after its request, so mixing that in would give every turn a new key.
     """
     context = current_request_context(engine) or {}
     if context.get("prompt_cache_key") is False:  # JENNY_ENABLE_PROMPT_CACHE_KEY=0
@@ -338,6 +339,8 @@ def conversation_cache_key(engine: Any) -> str | None:
     if not session:
         return None
     agent = str(context.get("agent_id") or "").strip()
+    if agent.startswith(("main@", "helper@")):
+        agent = ""
     digest = hashlib.sha256(f"jenny-prompt-cache|{session}|{agent}".encode()).hexdigest()
     return f"jenny-{digest[:40]}"
 

@@ -89,3 +89,15 @@ test('the expanded-row restore reads each tool row with one query', (t) => {
   assert.equal(toolRowNode.getAttribute('data-expanded'), 'true');
   assert.equal(rowQueries, 1);
 });
+
+test('the restore of a folded row leaves an open finding announced as open', (t) => {
+  const dom = new JSDOM('<!doctype html><body><div class="chat-row" data-row-id="r"><div class="tool-call-row" data-tool-call-id="r" data-expanded="false" data-tool-details-materialized="true">'
+    + '<div class="tool-call-row-toggle" aria-expanded="false">review</div>'
+    + '<button data-review-finding-action="toggle" aria-expanded="true">finding 1</button></div></div></body>');
+  t.after(() => dom.window.close());
+  const body = dom.window.document.body;
+  const registry = createComponentPreservationRegistry();
+  registry.restore(body, registry.capture(body));
+  assert.equal(body.querySelector('[data-review-finding-action]').getAttribute('aria-expanded'), 'true');
+  assert.equal(body.querySelector('.tool-call-row-toggle').getAttribute('aria-expanded'), 'false');
+});

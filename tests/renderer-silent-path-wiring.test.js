@@ -17,9 +17,9 @@ function readSource(relativePath) {
   return fs.readFileSync(path.join(__dirname, '..', relativePath), 'utf8');
 }
 
-async function assertMemoryRefreshReports(t, omitReport = false, eventName = 'backend') {
+function bindShellSubscriptions(t, omitReport = false) {
   const { window } = new JSDOM('<!doctype html><body></body>');
-  const subscriptions = {}, reports = [], logs = [], refreshes = [];
+  const subscriptions = {}, reports = [], logs = [], refreshes = [], toasts = [];
   const subscribe = (name) => (handler) => { subscriptions[name] = handler; return () => { delete subscriptions[name]; }; };
   window.jennyShell = {
     diagnostics: { logs: { onEntry: subscribe('logs') } },
@@ -45,6 +45,7 @@ async function assertMemoryRefreshReports(t, omitReport = false, eventName = 'ba
   const callbacks = new Proxy({
     reportError: omitReport ? null : (...args) => reports.push(args),
     appendClientLog: (...args) => logs.push(args),
+    showToastMessage: (...args) => toasts.push(args),
     refreshApprovedMemories: async (options) => { refreshes.push(options); throw new Error('memory refresh rejected'); },
   }, { get: (target, key) => key in target ? target[key] : () => {} });
   const bindings = context.rendererChatEventUtils.createChatEventBindings({
@@ -53,6 +54,11 @@ async function assertMemoryRefreshReports(t, omitReport = false, eventName = 'ba
   });
   t.after(() => { bindings.dispose(); window.close(); });
   bindings.bind();
+  return { subscriptions, reports, logs, refreshes, toasts };
+}
+
+async function assertMemoryRefreshReports(t, omitReport = false, eventName = 'backend') {
+  const { subscriptions, reports, logs, refreshes } = bindShellSubscriptions(t, omitReport);
   for (const [event, payload, warnEvent] of [
     ['backend', { phase: 'ready' }, 'chat.refresh_memories_failed'],
     ['auth', { authenticated: true }, 'chat.auth_refresh_memories_failed'],
@@ -188,4 +194,16 @@ test('health pill controller is wired with the flag-gated intake route', async (
   assert.equal(typeof pillDeps?.reportError, 'function', 'the health pill is handed a reportError');
   pillDeps.reportError({ message: 'probe' }, { origin: 'health-pill' });
   assert.deepEqual(JSON.parse(JSON.stringify(routed)), [[{ message: 'probe' }, { origin: 'health-pill' }]]);
+});
+
+test('a chat that could not be written to disk says so once; other stores stay in the log', (t) => {
+  const { subscriptions, toasts } = bindShellSubscriptions(t);
+  const fail = (filePath) => subscriptions.logs({ level: 'ERROR', event: 'store.debounced_write_failed', details: { filePath, errorCode: 'EPERM' } });
+  fail('[redacted:path]\\usage-history.json');
+  assert.equal(toasts.length, 0);
+  fail('[redacted:path]\\sessions\\sess_1.json');
+  assert.equal(toasts.length, 1);
+  assert.match(toasts[0][1].title, /could not save a chat/);
+  assert.equal(toasts[0][1].sticky, true);
+  assert.equal(toasts[0][1].dedupeKey, 'chat-save-failed', 'the session file and the index failing together are one toast');
 });

@@ -407,7 +407,7 @@
       return;
     }
     if (!model || !String(model.message || '').trim()) {
-      target.innerHTML = '';
+      target.replaceChildren();
       return;
     }
     const statusRow = getStatusRowRenderer();

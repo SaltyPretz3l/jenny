@@ -31,7 +31,8 @@ function hasCanonicalRepairProof(messages, repair) {
 
 function reconcileCanonicalTerminalRepairs(service, sessionId, messages, repairs) {
   const store = service?.terminalRepairStore;
-  if (!store?.clearResolved) return repairs;
+  // Nothing to reconcile, so no need for the active turn: reading it normalizes the whole chat.
+  if (!repairs?.length || !store?.clearResolved) return repairs;
   const rawStore = service?.sessionStore;
   if (rawStore?.getActiveTurn?.(sessionId)) return repairs;
   return repairs.filter((repair) => {

@@ -82,12 +82,10 @@ test('genuinely-needed permissions on the allowlist are granted', () => {
   const session = createFakeSession();
   installDefaultSessionPermissionGuard({ session });
 
-  // The clipboard is granted wholesale; screen capture only to the main window's
-  // main frame (row 197 S1, the capture gate tests below).
-  for (const permission of ['clipboard-read', 'clipboard-sanitized-write']) {
-    assert.equal(session.requestPermission(permission), true, `request "${permission}" allowed`);
-    assert.equal(session.checkPermission(permission), true, `check "${permission}" allowed`);
-  }
+  // Copying is granted wholesale; reading the clipboard and screen capture only to the
+  // main window's main frame (the capture gate tests below).
+  assert.equal(session.requestPermission('clipboard-sanitized-write'), true);
+  assert.equal(session.checkPermission('clipboard-sanitized-write'), true);
   // Screen capture + clipboard are exactly what the renderer uses today.
   assert.deepEqual(
     [...DEFAULT_ALLOWED_PERMISSIONS].sort(),
@@ -99,8 +97,8 @@ test('genuinely-needed permissions on the allowlist are granted', () => {
 test('the allowlist match is case- and whitespace-insensitive', () => {
   const session = createFakeSession();
   installDefaultSessionPermissionGuard({ session });
-  assert.equal(session.requestPermission('  Clipboard-Read '), true);
-  assert.equal(session.checkPermission('CLIPBOARD-READ'), true);
+  assert.equal(session.requestPermission('  Clipboard-Sanitized-Write '), true);
+  assert.equal(session.checkPermission('CLIPBOARD-SANITIZED-WRITE'), true);
   // ...but a near-miss is still denied.
   assert.equal(session.requestPermission('displaycapture'), false);
 });
@@ -131,7 +129,7 @@ test('a denied request is logged (redacted), an allowed one is not', () => {
 
   // Granting an allowlisted permission must not emit a denial diagnostic.
   const before = deniedCount();
-  session.requestPermission('clipboard-read');
+  session.requestPermission('clipboard-sanitized-write');
   assert.equal(deniedCount(), before, 'an allowlisted permission must never be logged as denied');
 });
 
@@ -209,6 +207,20 @@ test('dictation: an audio request from the app page in the main window is grante
   const mic = createMicHarness();
   assert.equal(mic.request(audioFromApp()), true);
   assert.equal(mic.check({ isMainFrame: true, requestingUrl: APP_URL, mediaType: 'audio' }), true);
+});
+
+test('JB-336: only the app page in the main window reads the clipboard; a preview frame does not', () => {
+  const { session, webContents } = createMicHarness();
+  const ask = (details, contents = webContents) => {
+    let granted;
+    session.permissionRequestHandler(contents, 'clipboard-read', (value) => { granted = value; }, details);
+    assert.equal(session.permissionCheckHandler(contents, 'clipboard-read', 'file:///', details), granted, 'request and check agree');
+    return granted;
+  };
+  assert.equal(ask({ isMainFrame: true, requestingUrl: APP_URL }), true);
+  assert.equal(ask({ isMainFrame: false, requestingUrl: 'jenny-artifact://preview/index.html' }), false);
+  assert.equal(ask({ isMainFrame: true, requestingUrl: 'https://example.test/' }), false);
+  assert.equal(ask({ isMainFrame: true, requestingUrl: APP_URL }, {}), false);
 });
 
 test('dictation: the microphone closes as soon as the flag is off', () => {

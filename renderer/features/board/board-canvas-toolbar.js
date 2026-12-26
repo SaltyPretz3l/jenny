@@ -4,7 +4,8 @@
  * (deps.tools, from board-card-kinds.js), Undo and Redo, and a slot at its end for the
  * Canvas | Outline switch. "Link" opens a small inline form for the address and refuses anything that is not http or
  * https before it sends. Tools that do not fit hide from the end (Redo, then Undo, last; the switch stays) into a "More"
- * menu; the canvas view calls layout() when its room changes. The selection bar sits under it and shows only while something is selected: "N selected",
+ * menu; the canvas view calls layout() when its room changes, and the bar also measures again
+ * whenever its own width does (a column can change without a call). The selection bar sits under it and shows only while something is selected: "N selected",
  * Group or Ungroup, Colour, Duplicate, Bring forward, Send back, Delete; with a connector selected it offers its
  * label, solid or dashed, and Delete. A control that does not apply is disabled with its reason as the tooltip, never
  * hidden; on a read-only board every control says the board cannot be changed.
@@ -406,6 +407,20 @@
     listen(bar, 'click', (event) => { void onBarClick(event); });
     // The chrome sits over the canvas: a press on it is its own, never a click on the board below.
     ['pointerdown', 'pointerup', 'dblclick'].forEach((type) => listen(element, type, (event) => event.stopPropagation()));
+
+    // The chrome spans the canvas column. A strip that opens over a render resizes it without telling the page.
+    const Observer = doc.defaultView && doc.defaultView.ResizeObserver;
+    if (typeof Observer === 'function') {
+      let seen = -1;
+      const observer = new Observer((entries) => {
+        const width = entries[0] && entries[0].contentRect ? entries[0].contentRect.width : -1;
+        if (width === seen) return; // only the height moved (the selection bar, the link form)
+        seen = width;
+        layout();
+      });
+      observer.observe(element);
+      removers.push(() => observer.disconnect());
+    }
 
     refresh();
     return {

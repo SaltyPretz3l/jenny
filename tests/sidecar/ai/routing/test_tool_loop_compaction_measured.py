@@ -465,7 +465,7 @@ def _measured_screenshot_loop(provider_tokens: int) -> Any:
     runtime = LoopRuntime(request_id="req-mshot", session_id="sess-mshot")
     for key in keys:
         runtime.preview_images[key] = PreviewObservation(
-            image=VisionImage("image/png", 1280, 720, 1, png),
+            image=VisionImage("image/png", 920, 720, 1, png),
             supplied=True,
             tool_id="browser",
         )
@@ -478,8 +478,8 @@ def _measured_screenshot_loop(provider_tokens: int) -> Any:
 def test_measured_compaction_skips_when_releasing_supplied_screenshots_recovers_headroom(
     compactions: list[Any],
 ) -> None:
-    # Provider trigger is 24,575; 3 supplied 1280x720 screenshots = 3,315 tokens (under 4,096 floor).
-    # At 26,000 provider tokens, freeing 3,315 drops the next prompt to ~22,685 <= 24,575.
+    # Provider trigger is 24,575; 3 supplied 920x720 screenshots = 3,312 tokens (under 4,096 floor).
+    # At 26,000 provider tokens, freeing 3,312 drops the next prompt to ~22,688 <= 24,575.
     loop = _measured_screenshot_loop(provider_tokens=26_000)
 
     current = compact_tool_loop_context(loop, num_tools=NUM_TOOLS)
@@ -493,7 +493,7 @@ def test_measured_compaction_skips_when_releasing_supplied_screenshots_recovers_
 def test_measured_compaction_still_runs_when_releasing_screenshots_leaves_provider_over_trigger(
     compactions: list[Any],
 ) -> None:
-    # At 30,000 provider tokens, freeing 3,315 still leaves ~26,685 > 24,575 -> must compact.
+    # At 30,000 provider tokens, freeing 3,312 still leaves ~26,688 > 24,575 -> must compact.
     loop = _measured_screenshot_loop(provider_tokens=30_000)
 
     with pytest.raises(_Compacted):
@@ -503,3 +503,22 @@ def test_measured_compaction_still_runs_when_releasing_screenshots_leaves_provid
     assert loop.request_measurement is None
     assert compactions[-1]["force"] is True
     assert 0 < compactions[-1]["threshold_scale"] < 1
+
+
+def test_an_overflow_frees_room_even_when_stalled_and_the_estimate_undershot() -> None:
+    # JB-534: the provider refused a prompt the local estimate puts under its trigger.
+    messages = _history(9_000)
+    for index, row in enumerate(messages[1:], start=1):
+        row["tool_call_id"] = f"c{index}"
+    loop = _loop(messages)
+    loop.kernel._build_compaction_generate_fn.return_value = None
+    loop.kernel._compaction_breakers.for_key.return_value = None
+    loop.compaction_stalled = True
+    loop.cache_break_detector = None
+    before = estimate_messages_tokens(messages, None)
+    assert before < _budget().auto_compact_threshold(NUM_TOOLS)
+    generate, seen = _generator(_Overflow("prompt is too long"), "answer")
+
+    assert _recover(loop, generate) == "answer"
+
+    assert estimate_messages_tokens(seen[1], None) < before

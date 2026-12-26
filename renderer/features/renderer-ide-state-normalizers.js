@@ -200,10 +200,18 @@
     return newestFirst.reverse();
   }
 
+  // 'prose' (a new profile's default) wraps Markdown and plain text and leaves code alone.
+  function normalizeWordWrap(value) { return value === 'on' || value === 'prose' ? value : 'off'; }
+  // What one file does under the stored value: 'on' | 'off'.
+  function effectiveWordWrap(value, languageId) {
+    if (value !== 'prose') return value === 'on' ? 'on' : 'off';
+    return languageId === 'markdown' || languageId === 'plaintext' ? 'on' : 'off';
+  }
+
   // Editor prefs, validated on write and on restore so a corrupt value never lands.
   function normalizeEditorPrefs(src) {
     const prefs = {
-      wordWrap: src.wordWrap === 'on' ? 'on' : 'off',
+      wordWrap: normalizeWordWrap(src.wordWrap),
       fontSize: normalizeEditorFontSize(src.fontSize),
       tabSize: TAB_SIZES.includes(Number(src.tabSize)) ? Number(src.tabSize) : TAB_SIZE_DEFAULT,
       minimap: src.minimap === false ? false : true,
@@ -229,6 +237,8 @@
     FONT_SIZE_MAX,
     FONT_SIZE_DEFAULT,
     normalizeEditorFontSize,
+    normalizeWordWrap,
+    effectiveWordWrap,
     TAB_SIZES,
     TAB_SIZE_DEFAULT,
     EDITOR_PREF_SPECS,

@@ -253,8 +253,8 @@
       const frame = ensureFrame();
       if (!frame) return;
       if (loadFailed) {
-        frame.total.innerHTML = '';
-        frame.rows.innerHTML = '';
+        frame.total.replaceChildren();
+        frame.rows.replaceChildren();
         setStatus({ tone: 'warn', text: jt('dataStorage.unavailable', 'Storage sizes are not available right now.') });
         return;
       }
@@ -369,7 +369,7 @@
         ? jtn('dataStorage.deleteAllTitle', confirmCount, { count: localeCount(confirmCount) }, 'Delete the chat?', 'Delete all {count} chats?')
         : jt('dataStorage.clearTitle', 'Clear {category}?', { category: copy.noun });
       const summary = isChats
-        ? jt('dataStorage.chats.summary', 'Each chat goes with its attachments, artifacts and chat memories, the same as deleting it from the sidebar. The Jenny chat is kept. This cannot be undone.')
+        ? jt('dataStorage.chats.summary', 'Each chat goes with its attachments, artifacts, chat memories and any files Jenny made for it outside a project, the same as deleting it from the sidebar. The Jenny chat is kept. This cannot be undone.')
           + ' ' + jt('dataStorage.chats.stopsWorking', 'Chats that are working are stopped.')
         : jt('dataStorage.clearSummary', 'These go now. Jenny keeps working.');
       const confirmLabel = isChats

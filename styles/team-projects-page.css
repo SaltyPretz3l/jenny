@@ -276,11 +276,14 @@
   white-space: nowrap;
 }
 
-/* The project page's own header (renderer-team-project-page.js): scoped strictly to [data-page-part="header"] so
- * Project Chats (.team-conv) inherit the exact same full-width .team-head bar and right-aligned actions as channels.
- * Full-width border-bottom keeps the hairline unbroken across every Team view. */
+/* The project page's own header only: Project Chats (.team-conv) keep the channels' .team-head bar.
+ * The meta line takes what is left and is cut first; the name keeps its room. */
 .team-project-root > [data-page-part="header"] .team-head__sub {
-  flex: 0 1 auto;
+  flex: 1 1 0;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .team-project-root > [data-page-part="header"] .team-head__name {

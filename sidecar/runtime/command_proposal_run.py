@@ -22,6 +22,7 @@ from sidecar.ai.error_codes import (
 from sidecar.ai.execution_policy import desktop_policy_is_enforced
 from sidecar.ai.mode_policy import policy_for_mode
 from sidecar.ai.routing import tool_call_execution as _tce
+from sidecar.ai.routing import tool_hooks
 from sidecar.ai.routing.auto_checkpoint import prepare_resume_restore_point
 from sidecar.ai.routing.loop_event_emit import (
     build_interrupted_tool_outcome,
@@ -166,6 +167,7 @@ class _ExactRun(TerminalBuilders):  # noqa: PLR0902 - one run's identity, emitte
             response_reader_factory=self.waiter_factory,
             cancel_handle=self.cancel_handle,
             continuation_enabled=request.continuation_context is not None,
+            tool_hooks=request.tool_hooks,
         )
         runtime = LoopRuntime(
             emit=_emit,
@@ -340,10 +342,25 @@ class _ExactRun(TerminalBuilders):  # noqa: PLR0902 - one run's identity, emitte
                 None,
             )
         self._audit_by_call = policy.audit_metadata_by_call
-        if approval is None:
-            return None, call, None
+        stop, approval = self._hook_gate(call, approval, tool_contract)
+        if stop is not None or approval is None:
+            return stop, call, None
         verdict = self._ask_approval(approval)
         return (self.approval_stopped(verdict) if not verdict.approved else None), call, verdict
+
+    def _hook_gate(self, call: Any, approval: Any, tool_contract: Any) -> tuple[Any, Any]:
+        """Row 244: the owner's own guards also see a command the owner runs from a suggestion."""
+        answer = tool_hooks.pre_hook(self.runtime)(call)
+        if answer is None or answer.decision == "allow":
+            return None, approval
+        if answer.decision == "deny":
+            return self._refused(
+                code=CMP_TOOL_POLICY_DENIED, metadata={"hook_denied": True},
+                output=tool_hooks.denial_text(call, answer),
+            ), approval
+        return None, tool_hooks.ask_card(
+            approval, call, answer, tool_contract=tool_contract, mode=self.mode_policy.mode,
+        )
 
     def execute(self) -> ProcessOutcome:
         r = self.request

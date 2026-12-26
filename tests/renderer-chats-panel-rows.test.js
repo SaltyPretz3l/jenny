@@ -202,13 +202,14 @@ test('chat rows show the newest unseen terminal outcome without outranking live 
   const doc = window.document;
   const state = window.__rendererState;
   state.awayDigest = { digest: {
-    outcomeBySession: { s1: 'failed', s2: 'completed' },
-    latestTerminalBySession: { s1: '2026-09-21T12:00:00.000Z', s2: '2026-09-21T12:05:00.000Z' },
+    outcomeBySession: { s1: 'failed', s2: 'completed', s4: 'cancelled' },
+    latestTerminalBySession: { s1: '2026-09-21T12:00:00.000Z', s2: '2026-09-21T12:05:00.000Z', s4: '2026-09-21T12:15:00.000Z' },
   } };
   await seedSessions(window, shell, [
     buildSidebarSession('s1', 'Failed Chat', '2026-09-21T12:00:00.000Z'),
     buildSidebarSession('s2', 'Streaming Chat', '2026-09-21T12:05:00.000Z'),
     buildSidebarSession('s3', 'Quiet Chat', '2026-09-21T12:10:00.000Z'),
+    buildSidebarSession('s4', 'Stopped Chat', '2026-09-21T12:15:00.000Z'),
   ]);
 
   const controller = window.rendererWorkspaceChromeUtils.createWorkspaceChromeController({});
@@ -225,6 +226,7 @@ test('chat rows show the newest unseen terminal outcome without outranking live 
   assert.equal(row('s2').dataset.sessionDominantState, 'streaming');
   for (const id of ['s1', 's2', 's3']) assert.equal(row(id).querySelectorAll('.session-row__dot').length, 1);
   assert.match(row('s1').querySelector('[data-session-open]').title.split('\n').at(-1), /^Last run failed/);
+  assert.match(row('s4').querySelector('[data-session-open]').title.split('\n').at(-1), /^Stopped/);
   assert.equal(row('s3').querySelector('[data-session-open]').title.split('\n').length, 2);
 });
 

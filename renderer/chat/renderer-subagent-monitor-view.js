@@ -5,7 +5,7 @@
       require('./renderer-subagent-monitor-activity'),
       require('../inventory/action-button'),
       require('../inventory/collapsible'),
-      require('../inventory/segmented-control')
+      require('../inventory/badge')
     );
     return;
   }
@@ -14,9 +14,9 @@
     root.rendererSubagentMonitorActivity || {},
     root.inventoryActionButton,
     root.inventoryCollapsible || {},
-    root.inventorySegmentedControl || null
+    root.inventoryBadge
   );
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (modelUtils, activity, actionButton, collapsible, segmentedControl) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (modelUtils, activity, actionButton, collapsible, badge) {
   'use strict';
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
@@ -53,8 +53,7 @@
     const meta = [countLabel, stateLabel, elapsed].filter(Boolean).join(' · ');
     const key = String(options.key || viewModel.key || viewModel.toolCallId || '').trim();
     const triggerLabel = jt('chat.subagentMonitor.openAriaLabel', 'Open helper monitor: {summary}, {meta}', { summary: viewModel.summaryLabel, meta });
-    const content = stateDot(viewModel.tone)
-      + `<span class="subagent-summary-label">${escapeHtml(viewModel.summaryLabel)}</span>`
+    const content = `<span class="subagent-summary-label">${escapeHtml(viewModel.summaryLabel)}</span>`
       + '<span class="subagent-summary-meta">'
       + `${escapeHtml(countLabel)} · ${escapeHtml(stateLabel)}`
       + (elapsed ? ` · <span data-subagent-elapsed>${escapeHtml(elapsed)}</span>` : '')
@@ -146,10 +145,11 @@
 
   const stepCountLabel = (count) => activity.stepCountLabel(count);
 
+  // '' for a zero or unreported count: the token part is then left out.
   function tokenLabel(count) {
-    return Number.isSafeInteger(count)
+    return Number.isSafeInteger(count) && count > 0
       ? jt('chat.subagentMonitor.tokenCount', '{count} tokens', { count: modelUtils.formatTokens?.(count) })
-      : jt('chat.subagentMonitor.tokensNotReported', 'Tokens not reported');
+      : '';
   }
 
   // Elapsed text the controller's one-second tick updates in place. A finished
@@ -187,8 +187,8 @@
 
   // "Completed", "Running", or "Failed · Reached its work limit": the plain
   // state word, refined by the reason copy when the report names one, then
-  // the elapsed time and one trailing item (steps in the tree, the model in
-  // the drill-in). Escaped; joined by the caller.
+  // the elapsed time and one trailing item (the tree's steps). Escaped;
+  // joined by the caller.
   function statusParts(child, trailing = '') {
     const parts = [escapeHtml(child.statusLabel)];
     if (child.terminal && child.terminalCopy !== child.statusLabel) parts.push(escapeHtml(child.terminalCopy));
@@ -200,8 +200,10 @@
 
   function renderChildRow(child, selectedKey) {
     const selected = child.key === selectedKey;
+    const dataset = { 'subagent-select': child.key };
+    if (isPromotable(child)) dataset['subagent-promote-ref'] = child.controlRef; // Ctrl+B on a focused row (2E)
     const trailing = [child.stepCount ? stepCountLabel(child.stepCount) : ''];
-    if (!child.terminal) trailing.push(child.model, child.reasoningEffort, tokenLabel(child.usage?.total_tokens));
+    if (!child.terminal) trailing.push(modelUtils.shownModel?.(child.model), child.reasoningEffort, tokenLabel(child.usage?.total_tokens));
     const meta = statusParts(child, trailing.filter(Boolean).join(' · ')).join(' · ');
     return actionButton({
       id: 'subagent-select',
@@ -210,7 +212,7 @@
       role: 'treeitem',
       tabIndex: selected ? 0 : -1,
       ariaSelected: selected,
-      dataset: { 'subagent-select': child.key },
+      dataset,
       trustedHtml: stateDot(child.tone)
         + '<span class="subagent-tree-copy">'
         + `<span class="subagent-tree-label">${escapeHtml(child.label)}</span>`
@@ -246,12 +248,13 @@
   function renderTreeFooter(viewModel) {
     const parts = [jtn('chat.subagentMonitor.taskCount', viewModel.childCount, { count: viewModel.childCount }, '{count} task', '{count} tasks')];
     if (viewModel.totalSteps > 0) parts.push(stepCountLabel(viewModel.totalSteps));
-    parts.push(tokenLabel(viewModel.totalTokens));
-    if (viewModel.partialUsage) parts.push(jt('chat.subagentMonitor.partialUsage', 'partially reported'));
+    const tokens = tokenLabel(viewModel.totalTokens);
+    if (tokens) parts.push(tokens);
+    if (tokens && viewModel.partialUsage) parts.push(jt('chat.subagentMonitor.partialUsage', 'partially reported'));
     return `<div class="subagent-monitor-footer"><span>${escapeHtml(parts.join(' · '))}</span></div>`;
   }
 
-  // `aside` (trusted markup: a count, the Copy button) shares the heading's row.
+  // `aside` (trusted markup: the Copy button) shares the heading's row.
   function section(title, body, aside = '') {
     if (!body) return '';
     const heading = `<h3 class="subagent-section-heading">${escapeHtml(title)}</h3>`;
@@ -280,31 +283,6 @@
         + (provenance ? `<span class="subagent-evidence-copy">${escapeHtml(provenance)}</span>` : '')
         + '</li>';
     }).join('') + '</ul>';
-  }
-
-  // Without an answer the section falls back to the summary (cut and flattened
-  // to one line by persistence), titled Summary. A completed child always
-  // answers, so its missing answer means a report written before the monitor
-  // kept one: say so. A failed child's summary is its error, nothing was lost.
-  function renderAnswerSection(child) {
-    if (!child.terminal) {
-      if (!child.activity?.text) return '';
-      return section(jt('chat.subagentMonitor.liveResponse', 'Live response'),
-        `<div class="subagent-answer">${renderAnswerHtml(child.activity.text)}</div>`
-        + (child.activity.text_truncated ? `<p class="subagent-step-note">${escapeHtml(jt('chat.subagentMonitor.liveTextTruncated', 'Live text limit reached. The final answer appears when this task finishes.'))}</p>` : ''));
-    }
-    if (child.answer) {
-      const cut = child.answerTruncated
-        ? `<p class="subagent-step-note">${escapeHtml(jt('chat.subagentMonitor.answerTruncated', 'Cut at 4,000 characters.'))}</p>`
-        : '';
-      return section(jt('chat.subagentMonitor.sectionAnswer', 'Answer'),
-        `<div class="subagent-answer">${renderAnswerHtml(child.answer)}</div>${cut}`, copyButton(child));
-    }
-    if (!child.summary) return '';
-    const notSaved = child.success
-      ? `<p class="subagent-step-note">${escapeHtml(jt('chat.subagentMonitor.answerNotSaved', "The full answer wasn't saved for this run."))}</p>`
-      : '';
-    return section(jt('chat.subagentMonitor.sectionSummary', 'Summary'), `<div class="subagent-answer">${renderAnswerHtml(child.summary)}</div>${notSaved}`);
   }
 
   // Row 184 W3: a write task's change stays on its own branch until the parent merges it.
@@ -356,28 +334,34 @@
     }, () => show(jt('chat.subagentMonitor.copyFailed', 'Could not copy the answer.'), copyWord));
   }
 
-  // The full task the parent wrote; one the title already says in full is not repeated.
-  function renderTask(child, idSuffix) {
-    if (child.prompt === child.label) return '';
-    return section(jt('chat.subagentMonitor.sectionTask', 'Task'), activity.taskBody(child, idSuffix, helpers, 'task'));
+  // The pieces the activity module (Overview) and the lazy transcript module share with this view.
+  const helpers = {
+    stateDot, disclosure, section, renderAnswerHtml, renderMarkdown: markdownHtml, copyButton, chips: attemptChips,
+    elapsed: childElapsed, taskRow: (child, idSuffix) => activity.taskRow(child, idSuffix, helpers),
+    failureReason: activity.failureReason, readFailed: activity.readFailed,
+  };
+
+  // Row 257 3D: "Attempt 2" beside the title of a followed-up helper, and "Pruned" once its transcript was cleared to a compact report. Wave 5: its specialist.
+  function attemptChips(child) {
+    const chip = (text, title) => `<span class="subagent-detail-chip"${title ? ` title="${escapeHtml(title)}"` : ''}>${badge({ tone: 'muted', size: 'sm', text })}</span>`;
+    const parts = [];
+    if (child && child.attempt > 1) parts.push(chip(jt('chat.subagentMonitor.list.attemptN', 'Attempt {n}', { n: child.attempt })));
+    if (child && child.specialist) parts.push(chip(child.specialist, jt('settings.specialists.runsAs', 'Runs as the specialist {name}', { name: child.specialist })));
+    if (child && child.copiedChat === true) parts.push(chip(jt('chat.subagentMonitor.copiedChat', 'Copied chat'), jt('chat.subagentMonitor.copiedChatTitle', 'Started with a copy of this chat')));
+    if (child && child.pruned === true) parts.push(chip(jt('chat.subagentMonitor.followUp.pruned', 'Pruned'), jt('chat.subagentMonitor.followUp.prunedTitle', 'Its conversation was cleared to save space; its report is kept.')));
+    return parts.length ? `<span class="subagent-detail-chips">${parts.join('')}</span>` : '';
   }
 
-  // The pieces the activity module (Steps, Transcript) shares with this view.
-  const helpers = { stateDot, statusParts, disclosure, section, renderEvidence, renderMarkdown: markdownHtml, renderAnswer: renderAnswerSection };
+  // The Transcript (lazy): until it loads, its tab shows the Task row alone and Now draws no step.
+  function transcriptModule() {
+    if (globalThis.rendererSubagentMonitorTranscript) return globalThis.rendererSubagentMonitorTranscript;
+    try { return typeof require === 'function' ? require('./renderer-subagent-monitor-transcript') : null; } catch (_error) { return null; }
+  }
 
-  // Overview | Transcript, for a child that recorded a transcript.
-  function viewSwitch(child, transcript) {
-    return segmentedControl?.({
-      id: 'subagent-view',
-      ariaLabel: jt('chat.subagentMonitor.viewAriaLabel', 'Helper view'),
-      value: transcript ? 'transcript' : 'overview',
-      className: 'subagent-view-switch',
-      dataset: { 'subagent-view': child.key },
-      options: [
-        { value: 'overview', label: jt('chat.subagentMonitor.viewOverview', 'Overview') },
-        { value: 'transcript', label: jt('chat.subagentMonitor.viewTranscript', 'Transcript') },
-      ],
-    }) || '';
+  // Overview | Transcript | Diff (renderer-subagent-monitor-tabs.js, lazy): until it loads the Overview shows alone.
+  function tabsModule() {
+    if (globalThis.rendererSubagentMonitorTabs) return globalThis.rendererSubagentMonitorTabs;
+    try { return typeof require === 'function' ? require('./renderer-subagent-monitor-tabs') : null; } catch (_error) { return null; }
   }
 
   // "Reached its step limit (10 of 10)": the child spent every model turn.
@@ -387,47 +371,89 @@
       'Reached its step limit ({used} of {max}). The answer may be incomplete.', child.stepLimit))}</span></p>`;
   }
 
-  function renderTechnicalDetails(child, idSuffix) {
-    if (!child.error) return '';
-    const code = String(child.error.code || '').trim();
-    return disclosure('error', child, idSuffix, {
-      className: 'subagent-technical-trigger',
-      children: `<span>${escapeHtml(jt('chat.subagentMonitor.technicalDetails', 'Technical details{code}', { code: code ? ` · ${code}` : '' }))}</span><span class="subagent-disclosure-label">${escapeHtml(jt('chat.subagentMonitor.expand', 'Expand'))}</span>`,
-    }, {
-      className: 'subagent-technical-detail',
-      children: `<p>${escapeHtml(child.error.message || jt('chat.subagentMonitor.noAdditionalDetails', 'No additional details.'))}</p>`
-        + `<p>${escapeHtml(child.error.retryable === true ? jt('chat.subagentMonitor.retryableYes', 'Retryable: yes') : jt('chat.subagentMonitor.retryableNo', 'Retryable: no'))}</p>`,
-    });
-  }
-
   function renderDetailHeader() {
     return `<div class="subagent-monitor-header">${backButton()}${headerActions()}</div>`;
   }
 
-  function renderDetailBody(viewModel, idSuffix, transcriptKeys) {
+  function isPromotable(child) {
+    return Boolean(child && !child.terminal && child.controlRef && child.canPromote === true && !child.stopping && child.status !== 'background');
+  }
+
+  function promoteRefusalCopy(code) {
+    if (code === 'already_settled' || code === 'not_found') return jt('chat.subagentMonitor.background.promoteGone', 'This helper can no longer be moved to the background.');
+    if (code === 'unavailable' || code === 'disabled') return jt('chat.subagentMonitor.background.promoteUnavailable', 'Background helpers are not available here.');
+    return jt('chat.subagentMonitor.background.promoteFailed', 'This helper could not be moved to the background.');
+  }
+
+  // Row 257 1E: keep a running foreground helper going after the turn. `answer` is the controller's pending, accepted or refused state.
+  function promoteButton(child, answer) {
+    if (!isPromotable(child)) return '';
+    const reason = answer?.reason ? promoteRefusalCopy(answer.reason) : '';
+    return actionButton({
+      id: 'subagent-promote', label: jt('chat.subagentMonitor.background.promote', 'Background'), size: 'sm', className: 'subagent-detail-stop',
+      title: reason || jt('chat.subagentMonitor.background.promoteTitle', 'Keep this helper running in the background'),
+      ariaDescription: reason, disabled: answer?.pending === true || answer?.done === true, dataset: { 'subagent-promote': child.key },
+    });
+  }
+
+  // Row 257 2F: a unified helper (it has a helper session or work id) becomes an ordinary chat once it has settled. While it
+  // runs, or waits on the owner (needs_attention: shown as failed, its work not settled), the button stays, focusable, with
+  // its reason; a delegation child with neither id has none. The click is the lazy renderer-subagent-open-chat.js's.
+  function openChatButton(child) {
+    if (!child || !(child.helperSessionId || child.helperId)) return '';
+    const settled = child.terminal === true && child.terminalReason !== 'needs_attention';
+    const reason = settled ? '' : jt('chat.subagentMonitor.openChat.waiting', 'Available when this helper finishes.');
+    // Hidden by CSS in a narrow header while the helper runs, where Background and Stop need the room.
+    return actionButton({ id: 'subagent-open-chat', label: jt('chat.subagentMonitor.openChat.button', 'Open as full chat'), variant: 'ghost', size: 'sm',
+      className: child.terminal ? 'subagent-header-action' : 'subagent-header-action subagent-header-action--waiting',
+      title: reason, ariaDescription: reason, attrs: { 'aria-disabled': Boolean(reason) }, dataset: { 'subagent-open-chat': child.key } });
+  }
+
+  // A detail page's header: Back (the dock's own has none before it) and one right-hand group, before the dock's Close.
+  function withActions(header, child, promotions) {
+    const actions = child ? promoteButton(child, promotions?.get?.(child.key))
+      + (child.terminal ? '' : activity.stopButton(child)) + openChatButton(child) : '';
+    if (!actions) return header;
+    const group = '<div class="subagent-monitor-header-actions">';
+    return header.includes(group) ? header.replace(group, () => group + actions)
+      : header.replace(/<\/div>$/, () => `${group}${actions}</div></div>`);
+  }
+
+  function renderDetailBody(viewModel, idSuffix, views, edits, approvalCard) {
     const child = viewModel.selected;
     if (!child) return emptyBody();
-    // A running child gets the switch before its first entry, so it does not appear mid-run.
-    const hasTranscript = child.transcript?.length > 0 || !child.terminal;
-    const showTranscript = hasTranscript && transcriptKeys?.has?.(child.key) === true;
+    const tabs = tabsModule();
+    const tabbed = Boolean(tabs?.hasTabs(child));
+    const current = tabbed ? tabs.viewOf(child, views) : 'overview';
+    const transcript = transcriptModule();
+    const h = {
+      ...helpers, tabbed,
+      renderStep: (entry, index) => transcript?.renderStep(entry, index, child, idSuffix, helpers) || '',
+    };
+    const saidLeft = child.status === 'partial' && modelUtils.splitReport(child.answer).left; // the helper's own words win
     const uncertainties = child.uncertainties?.length
       ? `<ul class="subagent-uncertainty-list">${child.uncertainties.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</ul>`
       : '';
+    let page;
+    if (current === 'diff') page = tabs.renderDiff(child, (shown) => edits?.markup(shown) || renderWorktreeSection(shown));
+    else if (current === 'transcript') {
+      page = transcript ? transcript.renderTranscript(child, idSuffix, h) : `<div class="subagent-brief">${activity.taskRow(child, idSuffix, h)}</div>`;
+    } else {
+      page = activity.renderOverview(child, idSuffix, h)
+        + (tabbed ? '' : renderWorktreeSection(child)) // with the tabs, the worktree is the Diff tab's
+        + section(jt('chat.subagentMonitor.sectionEvidence', 'Evidence'), renderEvidence(child))
+        + section(jt('chat.subagentMonitor.sectionUncertainties', 'Uncertainties'), uncertainties)
+        + activity.renderTechnicalDetails(child, idSuffix, h);
+    }
     return '<div class="subagent-monitor-body" data-subagent-page="detail">'
       + '<div class="subagent-detail-head">'
-      + activity.detailHead(child, idSuffix, helpers)
-      + stepLimitNote(child)
+      + activity.detailHead(child, idSuffix, h)
+      + (saidLeft ? '' : stepLimitNote(child))
       + detailsUnavailableNote(viewModel)
-      + (hasTranscript ? viewSwitch(child, showTranscript) : '')
+      + (approvalCard ? approvalCard(child) : '') // row 257 Wave 4: the approval this helper waits on
+      + (tabbed ? tabs.viewSwitch(child, current) : '')
       + '</div>'
-      + (showTranscript ? activity.renderTranscript(child, idSuffix, helpers) : renderTask(child, idSuffix)
-        + renderAnswerSection(child)
-        + renderWorktreeSection(child)
-        + section(jt('chat.subagentMonitor.sectionSteps', 'Steps'), activity.renderSteps(child, idSuffix, helpers),
-          child.stepCount ? `<span class="subagent-section-meta">${escapeHtml(stepCountLabel(child.stepCount))}</span>` : '')
-        + section(jt('chat.subagentMonitor.sectionEvidence', 'Evidence'), renderEvidence(child))
-        + section(jt('chat.subagentMonitor.sectionUncertainties', 'Uncertainties'), uncertainties))
-      + renderTechnicalDetails(child, idSuffix)
+      + page
       + '</div>';
   }
 
@@ -446,26 +472,29 @@
   function renderDetailFooter(viewModel, idSuffix) {
     const child = viewModel.selected;
     if (!child) return '';
-    // The child's own accounting only: the batch subtotal stays in the tree footer.
+    // The child's own accounting only: the batch subtotal stays in the tree footer. The time is in the status line.
     const usage = child.usage || null;
-    const elapsed = childElapsed(child, viewModel.elapsedMs);
     const estimate = child.terminal ? null : child.activity?.visible_output_tokens_estimate;
     const estimateText = Number.isSafeInteger(estimate)
       ? jt('chat.subagentMonitor.liveTokenEstimate', '~{count} visible-output tokens (current response)', { count: modelUtils.formatTokens?.(estimate) }) : '';
-    const partial = usage?.partial ? ` · ${escapeHtml(jt('chat.subagentMonitor.partialUsage', 'partially reported'))}` : '';
-    const summary = `<span class="subagent-usage-summary">${escapeHtml(tokenLabel(usage?.total_tokens))}${partial}${elapsed ? ` · ${elapsed}` : ''}${estimateText ? `<span class="subagent-live-estimate">${escapeHtml(estimateText)}</span>` : ''}</span>`;
+    const tokens = tokenLabel(usage?.total_tokens);
+    const partial = tokens && usage?.partial ? ` · ${jt('chat.subagentMonitor.partialUsage', 'partially reported')}` : '';
+    const model = modelUtils.shownModel?.(child.model || usage?.model);
+    const spent = [model, tokens].filter(Boolean).join(' · ') + partial;
+    const summary = `<span class="subagent-usage-summary">${escapeHtml(spent)}${estimateText ? `<span class="subagent-live-estimate">${escapeHtml(estimateText)}</span>` : ''}</span>`;
     const rows = usage ? usageRows(usage) : '';
-    if (!rows) return `<div class="subagent-monitor-footer">${summary}</div>`;
-    const route = [usage.provider, usage.model].filter(Boolean).join(' · ');
-    const body = disclosure('usage', child, idSuffix, {
+    const effort = child.reasoningEffort ? jt('chat.subagentMonitor.effortValue', '{effort} effort', { effort: child.reasoningEffort }) : '';
+    const route = [usage?.provider || child.provider, model, effort].filter(Boolean).join(' · ');
+    const footer = (inner) => `<div class="subagent-monitor-footer">${inner}</div>`;
+    if (!rows && !usage?.provider && !child.provider && !effort) return spent || estimateText ? footer(summary) : '';
+    return footer(disclosure('usage', child, idSuffix, {
       className: 'subagent-usage-trigger',
       children: summary + `<span class="subagent-disclosure-label">${escapeHtml(jt('chat.subagentMonitor.detailsLabel', 'Details'))}</span>`,
     }, {
       className: 'subagent-usage-detail',
-      children: `<div class="subagent-usage-grid">${rows}</div>`
-        + (route ? `<div class="subagent-usage-route">${escapeHtml(route)}${usage.estimated ? ' · estimated' : ''}</div>` : ''),
-    });
-    return `<div class="subagent-monitor-footer">${body || summary}</div>`;
+      children: (rows ? `<div class="subagent-usage-grid">${rows}</div>` : '')
+        + (route ? `<div class="subagent-usage-route">${escapeHtml(route)}${usage?.estimated ? ' · estimated' : ''}</div>` : ''),
+    }));
   }
 
   // The monitor's three fixed regions: a header, ONE scrolling body and a
@@ -477,11 +506,14 @@
       return { header: `<div class="subagent-monitor-header">${headerActions()}</div>`, helpersHeader: activity.helpersHeader(viewModel), runsHeader: activity.runsHeader(viewModel), backHeader: activity.backHeader(), body: emptyBody(), footer: '' };
     }
     const idSuffix = String(options.idSuffix || '');
-    const parts = options.page === 'detail'
-      ? { header: renderDetailHeader(), body: renderDetailBody(viewModel, idSuffix, options.transcriptKeys), footer: renderDetailFooter(viewModel, idSuffix) + (viewModel.selected && !viewModel.selected.terminal ? activity.messageBox(idSuffix, viewModel.selected) : '') }
+    const detail = options.page === 'detail';
+    const parts = detail
+      ? { header: renderDetailHeader(), body: renderDetailBody(viewModel, idSuffix, options.views, options.edits, options.approvalCard), footer: renderDetailFooter(viewModel, idSuffix) + (viewModel.selected && !viewModel.selected.terminal ? activity.messageBox(idSuffix, viewModel.selected) : (viewModel.selected && options.followUp?.composer(viewModel.selected, idSuffix)) || '') }
       : { header: renderTreeHeader(viewModel, idSuffix), body: renderTreeBody(viewModel), footer: renderTreeFooter(viewModel) };
     // The panel paints helpersHeader (from Helpers list), runsHeader (legacy Runs), or backHeader (chat row / Session); the dock's aside paints header.
-    return { ...parts, helpersHeader: activity.helpersHeader(viewModel), runsHeader: activity.runsHeader(viewModel), backHeader: activity.backHeader() };
+    const headers = { header: parts.header, helpersHeader: activity.helpersHeader(viewModel), runsHeader: activity.runsHeader(viewModel), backHeader: activity.backHeader() };
+    if (detail) for (const name of Object.keys(headers)) headers[name] = withActions(headers[name], viewModel.selected, options.promotions);
+    return { ...parts, ...headers };
   }
 
   // Keep unchanged nodes (including selected live text) through activity frames.
@@ -491,6 +523,9 @@
     const selection = host.ownerDocument.defaultView?.getSelection?.();
     const selected = selection && !selection.isCollapsed ? selection.anchorNode : null;
     function patch(parent, incoming) {
+      // A long transcript lets its oldest rows go: remove those, or every row after them would be rewritten in place.
+      const first = incoming.firstElementChild?.getAttribute('data-row');
+      if (first && parent.querySelector(`:scope > [data-row="${first}"]`)) while (parent.firstElementChild.getAttribute('data-row') !== first) parent.firstElementChild.remove();
       const previous = [...parent.childNodes];
       [...incoming.childNodes].forEach((next, index) => {
         const current = previous[index];
@@ -506,7 +541,7 @@
         if (selected && current.classList.contains('subagent-answer') && current.contains(selected)) return;
         for (const attribute of [...current.attributes]) if (!next.hasAttribute(attribute.name)) current.removeAttribute(attribute.name);
         for (const attribute of [...next.attributes]) if (current.getAttribute(attribute.name) !== attribute.value) current.setAttribute(attribute.name, attribute.value);
-        if (current.nodeName === 'TEXTAREA' && current.hasAttribute('data-subagent-message')) return;
+        if (current.nodeName === 'TEXTAREA' && (current.hasAttribute('data-subagent-message') || current.hasAttribute('data-subagent-follow-up-text'))) return;
         patch(current, next);
       });
       previous.slice(incoming.childNodes.length).forEach((node) => node.remove());
@@ -519,10 +554,13 @@
     const page = body?.getAttribute?.('data-subagent-page');
     const scrollTop = Number(body?.scrollTop || 0);
     const active = host?.ownerDocument?.activeElement;
-    const focusAttribute = ['data-inv-collapsible', 'data-subagent-select', 'data-subagent-back', 'data-subagent-runs-back', 'data-subagent-panel-back', 'data-subagent-stop', 'data-subagent-close', 'data-subagent-copy', 'data-subagent-message', 'data-subagent-message-send'].find((name) => host?.contains?.(active) && active?.hasAttribute?.(name));
+    const focusAttribute = ['data-inv-collapsible', 'data-subagent-select', 'data-subagent-back', 'data-subagent-runs-back', 'data-subagent-panel-back', 'data-subagent-stop', 'data-subagent-open-chat', 'data-subagent-close', 'data-subagent-copy', 'data-subagent-message', 'data-subagent-message-send', 'data-subagent-follow-up', 'data-subagent-follow-up-text', 'data-subagent-edits', 'data-subagent-show-view', 'data-subagent-retry-read'].find((name) => host?.contains?.(active) && active?.hasAttribute?.(name));
     const focusedId = focusAttribute ? active.getAttribute(focusAttribute) : null;
-    const prevInput = host?.querySelector?.('textarea[data-subagent-message]');
-    const draftState = prevInput ? { id: prevInput.getAttribute('data-subagent-message'), value: prevInput.value, start: prevInput.selectionStart, end: prevInput.selectionEnd } : null;
+    const onTabs = Boolean(host?.contains?.(active) && active.closest?.('[data-subagent-view]'));
+    const draftSelector = 'textarea[data-subagent-message], textarea[data-subagent-follow-up-text]'; // the running helper's message box, a finished one's Follow up
+    const draftId = (el) => el.getAttribute('data-subagent-message') ?? el.getAttribute('data-subagent-follow-up-text');
+    const prevInput = host?.querySelector?.(draftSelector);
+    const draftState = prevInput ? { id: draftId(prevInput), value: prevInput.value, start: prevInput.selectionStart, end: prevInput.selectionEnd } : null;
     const open = new Set([...(host?.querySelectorAll?.('[data-inv-collapsible][aria-expanded="true"]') || [])]
       .map((el) => el.getAttribute('data-inv-collapsible')));
     write();
@@ -540,15 +578,16 @@
       }
 
     }
-    const nextInput = host?.querySelector?.('textarea[data-subagent-message]');
-    if (nextInput && draftState && nextInput.getAttribute('data-subagent-message') === draftState.id && nextInput.value !== draftState.value) {
+    const nextInput = host?.querySelector?.(draftSelector);
+    if (nextInput && draftState && draftId(nextInput) === draftState.id && nextInput.value !== draftState.value) {
       nextInput.value = draftState.value;
-      if (focusAttribute === 'data-subagent-message' && typeof nextInput.setSelectionRange === 'function') {
+      if ((focusAttribute === 'data-subagent-message' || focusAttribute === 'data-subagent-follow-up-text') && typeof nextInput.setSelectionRange === 'function') {
         try { nextInput.setSelectionRange(draftState.start, draftState.end); } catch { /* ignore */ }
       }
     }
     const focusTarget = focusAttribute && [...host.querySelectorAll(`[${focusAttribute}]`)].find((el) => el.getAttribute(focusAttribute) === focusedId);
     if (focusTarget && focusTarget !== host.ownerDocument.activeElement) focusTarget.focus?.({ preventScroll: true });
+    if (onTabs && !host.contains(host.ownerDocument.activeElement)) host.querySelector('[data-subagent-view] [aria-checked="true"]')?.focus?.({ preventScroll: true });
     if (nextBody && nextBody.getAttribute('data-subagent-page') === page) nextBody.scrollTop = scrollTop;
   }
 
@@ -564,6 +603,7 @@
     renderMonitor,
     renderTerminalSummary,
     preserveLiveState,
+    promoteRefusalCopy,
     updateMarkup,
   };
 });

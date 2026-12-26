@@ -10,6 +10,7 @@ const {
   CHAT_STREAM_SETTLEMENT_MARGIN_MS,
   CHAT_STREAM_IDLE_ACTIVITY_CEILING_MS,
   MANAGED_LOCAL_MAX_LOOP_WALL_SECONDS,
+  resolveLocalWallBasisSeconds,
 } = require('./chat-stream-admission');
 const {
   applyCompactionSnapshotForChatSend,
@@ -24,9 +25,11 @@ const { withPrimarySettingsToolGate } = require('./primary-settings-tool-gate');
 const { withRunViewToolGate } = require('./run-view-tool-gate');
 const { withComputerToolGate } = require('./computer-use-tool-gate');
 const { withLspToolGate } = require('./lsp-tool-gate');
-const { APPLICATION_TURN_DIGEST, narrowDigestToolPreferences } = require('./application-turns');
+const { withPictureToolGate } = require('./chat-picture-tool-gate');
+const { APPLICATION_TURN_AUTO_RESUME, APPLICATION_TURN_DIGEST, isUnattendedApplicationTurn, narrowDigestToolPreferences } = require('./application-turns');
 const { admitSessionHandoffForTurn } = require('./session-handoff-context');
 const { admitSessionMailForTurn } = require('./session-mail-admission');
+const { turnProtocolClient } = require('./turn-stack-slot');
 const { supportsSessionHandoffContext, supportsSessionMessageContext } = require('../session-runtime/inference-protocol');
 
 // Electron-side stream ceilings, keyed by engine type to mirror the sidecar's
@@ -36,7 +39,8 @@ const { supportsSessionHandoffContext, supportsSessionMessageContext } = require
 // sidecar's graceful wind-down/timeout always fires before Electron's hard
 // abort (which also forces a sidecar restart). The local idle ceiling is
 // derived from the configured working-time limit plus a 60s settlement margin.
-// The absolute backstop remains finite and expands when that margin exceeds it.
+// The absolute backstop scales with a finite limit; an unlimited (0) interactive local limit has none
+// (owner, 2026-12-19: unlimited means unlimited), and only the idle stall guard remains.
 const CLOUD_ENGINE_TYPES = new Set(['chatgpt', 'codex-cli', 'api-provider']);
 const CHAT_STREAM_ABSOLUTE_TIMEOUT_MS = 1_800_000;
 // 1,800s cloud per-tool timeout + 60s margin: a silent (non-streaming) tool
@@ -44,13 +48,19 @@ const CHAT_STREAM_ABSOLUTE_TIMEOUT_MS = 1_800_000;
 const CLOUD_CHAT_STREAM_IDLE_TIMEOUT_MS = 1_860_000;
 // 28,800s cloud wall clock + 600s margin.
 const CLOUD_CHAT_STREAM_ABSOLUTE_TIMEOUT_MS = 29_400_000;
+// JB-219: nobody is waiting when a wake, scheduled check, digest or auto-resume starts, so one such local turn may not
+// hold the single model lane for long, whatever the working-time limit: two hours plus the settlement margin (a finite
+// two-hour sidecar wall still winds down first). The same total bounds its waits for the lane (pauseForModelWait).
+const UNATTENDED_TURN_ABSOLUTE_CAP_MS = 7_200_000 + CHAT_STREAM_SETTLEMENT_MARGIN_MS;
+const isDeadlineCappedTurn = (turn) => turn === APPLICATION_TURN_AUTO_RESUME || isUnattendedApplicationTurn(turn);
 
 function resolveChatStreamCeilings(
   engineType,
-  localMaxLoopWallSeconds = MANAGED_LOCAL_MAX_LOOP_WALL_SECONDS
+  localMaxLoopWallSeconds = MANAGED_LOCAL_MAX_LOOP_WALL_SECONDS,
+  applicationTurn = '',
 ) {
   const cloud = CLOUD_ENGINE_TYPES.has(String(engineType || '').trim().toLowerCase());
-  const localWallMs = Math.max(Number(localMaxLoopWallSeconds) || 0, 1) * 1_000;
+  const localWallMs = Math.max(Number(resolveLocalWallBasisSeconds(localMaxLoopWallSeconds)) || 0, 1) * 1_000;
   // 2026-08-30: idle is capped independently of the working-time budget so the
   // hang detector still fires in minutes (a healthy turn's silent stretches
   // are bounded by tool timeouts / chunk-inactivity, and human waits pause the
@@ -58,11 +68,15 @@ function resolveChatStreamCeilings(
   const localIdleTimeoutMs = Math.min(localWallMs, CHAT_STREAM_IDLE_ACTIVITY_CEILING_MS)
     + CHAT_STREAM_SETTLEMENT_MARGIN_MS;
   const localAbsoluteFloorMs = localWallMs + CHAT_STREAM_SETTLEMENT_MARGIN_MS;
+  let absoluteTimeoutMs = Math.max(CHAT_STREAM_ABSOLUTE_TIMEOUT_MS, localAbsoluteFloorMs);
+  if (cloud) absoluteTimeoutMs = CLOUD_CHAT_STREAM_ABSOLUTE_TIMEOUT_MS;
+  else if (Number(localMaxLoopWallSeconds) === 0) absoluteTimeoutMs = Infinity;
+  if (!cloud && isDeadlineCappedTurn(applicationTurn)) {
+    absoluteTimeoutMs = Math.min(absoluteTimeoutMs, UNATTENDED_TURN_ABSOLUTE_CAP_MS);
+  }
   return {
     idleTimeoutMs: cloud ? CLOUD_CHAT_STREAM_IDLE_TIMEOUT_MS : localIdleTimeoutMs,
-    absoluteTimeoutMs: cloud
-      ? CLOUD_CHAT_STREAM_ABSOLUTE_TIMEOUT_MS
-      : Math.max(CHAT_STREAM_ABSOLUTE_TIMEOUT_MS, localAbsoluteFloorMs),
+    absoluteTimeoutMs,
   };
 }
 
@@ -79,6 +93,7 @@ function createChatStreamWatchdog({
   isAborted,
   onTimeout,
   localMaxLoopWallSeconds = MANAGED_LOCAL_MAX_LOOP_WALL_SECONDS,
+  applicationTurn = '',
 }) {
   let idleTimer = null;
   let absoluteTimer = null;
@@ -89,7 +104,9 @@ function createChatStreamWatchdog({
   // restart them while the outer human wait is still pending.
   let approvalPauseDepth = 0;
   let freshBudgetOnResume = false;
-  let ceilings = resolveChatStreamCeilings('', localMaxLoopWallSeconds);
+  let modelWaitTimer = null;
+  let modelWaitTotalMs = 0;
+  let ceilings = resolveChatStreamCeilings('', localMaxLoopWallSeconds, applicationTurn);
   function pauseIdle() {
     if (idleTimer) {
       clearTimeout(idleTimer);
@@ -116,7 +133,10 @@ function createChatStreamWatchdog({
   function armAbsolute({ reset = true } = {}) {
     if (absoluteTimer) {
       clearTimeout(absoluteTimer);
+      absoluteTimer = null;
     }
+    // Unlimited working time: no absolute timer (setTimeout would fire an Infinity delay at once).
+    if (!Number.isFinite(ceilings.absoluteTimeoutMs)) return;
     if (reset || absoluteRemainingMs <= 0) {
       absoluteRemainingMs = ceilings.absoluteTimeoutMs;
     }
@@ -129,7 +149,7 @@ function createChatStreamWatchdog({
     }
   }
   function applyEngineType(engineType) {
-    ceilings = resolveChatStreamCeilings(engineType, localMaxLoopWallSeconds);
+    ceilings = resolveChatStreamCeilings(engineType, localMaxLoopWallSeconds, applicationTurn);
     armAbsolute();
     noteActivity();
   }
@@ -166,8 +186,36 @@ function createChatStreamWatchdog({
       noteActivity();
     };
   }
+  // Row 136 / JB-219: a wait for the lane parks the clocks like a human wait. An unattended turn (wake, scheduled
+  // check, digest, auto-resume) may spend at most its cap waiting in total; past it, the turn ends with the deadline
+  // error instead of starting. An interactive turn waits like a human wait, whatever its cap (JB-270).
+  function pauseForModelWait() {
+    const resume = pauseForApproval();
+    const bounded = isDeadlineCappedTurn(applicationTurn) && Number.isFinite(ceilings.absoluteTimeoutMs);
+    if (!bounded || modelWaitTimer) return resume;
+    const startedAt = Date.now();
+    const cap = ceilings.absoluteTimeoutMs;
+    modelWaitTimer = setTimeout(() => {
+      modelWaitTimer = null;
+      onTimeout(`Managed chat stream waited for the model longer than its cap of ${cap}ms.`);
+    }, Math.max(cap - modelWaitTotalMs, 0));
+    if (typeof modelWaitTimer.unref === 'function') modelWaitTimer.unref();
+    const ownTimer = modelWaitTimer;
+    return function resumeAfterModelWait(options) {
+      if (modelWaitTimer === ownTimer) {
+        clearTimeout(modelWaitTimer);
+        modelWaitTimer = null;
+        modelWaitTotalMs += Math.max(Date.now() - startedAt, 0);
+      }
+      resume(options);
+    };
+  }
   function clear() {
     pauseIdle();
+    if (modelWaitTimer) {
+      clearTimeout(modelWaitTimer);
+      modelWaitTimer = null;
+    }
     if (absoluteTimer) {
       clearTimeout(absoluteTimer);
       absoluteTimer = null;
@@ -179,93 +227,11 @@ function createChatStreamWatchdog({
     noteActivity,
     pauseIdle,
     pauseForApproval,
+    pauseForModelWait,
     armAbsolute,
     applyEngineType,
     clear,
     getCeilings: () => ceilings,
-  };
-}
-
-// Row 136. A model request that waits for the lane (another chat's request, or a chat that was put
-// first) is neither hung nor working, and behind a first chat the wait can be long. The sidecar
-// re-asks about once a second: the first `waiting` answer parks the turn's clocks through
-// `suspend()` (which returns the resume), and the next admit answer that is not a wait resumes
-// them. If the asking stops for `livenessMs` the clocks resume by themselves, so a sidecar that
-// died or gave up is still caught by the idle watchdog.
-// A wait that lasts MODEL_WAIT_NOTICE_MS is also announced to the chat: `announce(wait)` with
-// what `describe()` says it waits behind, again when that changes, and `announce(null)` when it
-// ends. `describe()` answers null for a wait that is not behind another chat (the reply's own
-// helper has the model): that one is not announced.
-const MODEL_WAIT_LIVENESS_MS = 15_000;
-// An ordinary handover between two chats takes a moment and is not worth a line.
-const MODEL_WAIT_NOTICE_MS = 3_000;
-// The reasons the sidecar polls through (sidecar/runtime/inference_admission.py).
-const MODEL_WAIT_REASONS = new Set(['lane_capacity', 'downstream_capacity']);
-function createModelWaitClock({
-  suspend, livenessMs = MODEL_WAIT_LIVENESS_MS, setTimer = setTimeout, clearTimer = clearTimeout,
-  describe = null, announce = null, now = Date.now,
-}) {
-  let resume = null;
-  let timer = null;
-  let closed = false;
-  let waitingSince = null;
-  let announced = null;
-  function tell(wait) {
-    try { announce(wait); } catch (_error) { /* a notice never costs the admission answer */ }
-  }
-  // Clock bookkeeping never changes or loses the admission answer it rides on.
-  function end() {
-    if (timer) clearTimer(timer);
-    timer = null;
-    const resumeClocks = resume;
-    resume = null;
-    try { if (typeof resumeClocks === 'function') resumeClocks(); } catch (_error) { /* the watchdog keeps its own state */ }
-    waitingSince = null;
-    if (announced !== null) { announced = null; tell(null); }
-  }
-  function note(params, result) {
-    if (closed || params?.kind !== 'inference' || params?.phase !== 'admit') return result;
-    if (result?.status !== 'waiting' || !MODEL_WAIT_REASONS.has(result.reason)) {
-      end();
-      return result;
-    }
-    try { if (!resume) resume = suspend(); } catch (_error) { return result; }
-    if (timer) clearTimer(timer);
-    timer = setTimer(end, livenessMs);
-    if (typeof timer?.unref === 'function') timer.unref();
-    waitingSince ??= now();
-    if (typeof announce === 'function' && now() - waitingSince >= MODEL_WAIT_NOTICE_MS) {
-      let wait = null;
-      try { wait = describe?.() || null; } catch (_error) { /* a wait that cannot be described is not announced */ }
-      const key = wait ? JSON.stringify(wait) : null;
-      if (key !== announced) { announced = key; tell(wait); }
-    }
-    return result;
-  }
-  // The request is over: resume once (which also ends an announced wait: a reply that pauses
-  // gets no terminal event), and a late answer parks nothing on a finished turn.
-  function close() {
-    end();
-    closed = true;
-  }
-  return { note, close };
-}
-
-// The chat-stream event behind the wait line (renderer-stream-waiting-line.js). Presentation
-// only: `gateway.inferenceWait()` is what the lanes answered, the lanes say who chose.
-function createModelWaitNotice(service, runtime, gateway) {
-  return {
-    describe() {
-      const wait = gateway?.inferenceWait?.();
-      if (!wait) return null;
-      const first = wait.held_for_first ? service.sessionRuntime?.lanes?.firstSession?.() : null;
-      return { blockingSessionId: wait.blocking_session_id || '', heldForFirst: wait.held_for_first === true,
-        firstSetBy: first?.set_by || '' };
-    },
-    announce(wait) {
-      service.emit('chat-stream', { type: 'model_waiting', waitState: wait ? 'waiting' : 'granted',
-        ...(wait || {}), ...runtime.getEventBase() });
-    },
   };
 }
 
@@ -468,8 +434,8 @@ function managedToolPreferenceInput(toolPreferences, {
   if (handoffPreparation) return { enabled_tools: ['complete_session_handoff'], disabled_tools: [], disabled_tool_families: [] };
   const normalized = requestToolPreferences(toolPreferences, { catalog, session, applicationTurn });
   const target = { sessionId, session };
-  const gated = service ? withLspToolGate(service, target, withComputerToolGate(service, withRunViewToolGate(service, target,
-    withPrimarySettingsToolGate(service, target, withDirectoryToolGate(service, target, normalized)), { engine: false }))) : normalized;
+  const gated = service ? withPictureToolGate(service, target, withLspToolGate(service, target, withComputerToolGate(service, withRunViewToolGate(service, target,
+    withPrimarySettingsToolGate(service, target, withDirectoryToolGate(service, target, normalized)), { engine: false })))) : normalized;
   return applicationTurn === APPLICATION_TURN_DIGEST ? narrowDigestToolPreferences(gated) : gated;
 }
 
@@ -484,15 +450,19 @@ function managedToolPreferenceInput(toolPreferences, {
 // or the negotiated kinds changed since `previousKinds`).
 function admitTurnContextRows(service, {
   sessionHandoff = null, brandNew, mailRetry = false, sessionId, turnId, userMessageId, preparedMessages, lease, previousKinds,
+  model = '', turnService = service,
 }) {
+  // What this process agreed to, read as this turn reads it (turnProtocolClient).
+  const kinds = wireContextKinds(turnProtocolClient(service, turnService));
   const handoffRow = sessionHandoff
-    ? admitSessionHandoffForTurn({ service, sessionId, turnId, userMessageId, handoff: sessionHandoff, brandNew, lease }) : null;
+    ? admitSessionHandoffForTurn({ service, sessionId, turnId, userMessageId, handoff: sessionHandoff, brandNew, lease,
+      supportsHandoff: () => kinds.sessionHandoff }) : null;
   const mail = brandNew || mailRetry ? admitSessionMailForTurn({
-    service, sessionId, turnId, userMessageId, preparedMessages, lease,
+    service, sessionId, turnId, userMessageId, preparedMessages, lease, model, turnService,
+    supportsMail: () => kinds.sessionMessages,
   }) : null;
   // Row 87: another chat's words are in this turn now, so the Jenny chat's allow rules must not be spent in it.
   if (mail?.rows.length) service.chatMessages?.noteMailTurn?.(turnId, mail.rows);
-  const kinds = wireContextKinds(service.sidecarClient);
   return { kinds, rebuild: Boolean(handoffRow || mail?.rows.length) || !sameWireKinds(kinds, previousKinds) };
 }
 
@@ -513,7 +483,8 @@ function resolveTurnAttachmentBudget(service, sessionSummary) {
 // wins over the legacy per-kind flags.
 function deriveManagedTurnHistory(service, {
   sessionId, sessionMessages, userMessageId, sessionSummary, checkpointHistory, prompt,
-  textAttachments, skillInvocation, imagePromptPin, narrowedHistory, sessionMessageContext, sessionHandoffContext, wireKinds,
+  textAttachments, imageAttachments, skillInvocation, imagePromptPin, narrowedHistory, sessionMessageContext, sessionHandoffContext, wireKinds,
+  turnService = service,
 }) {
   const kinds = wireKinds || { sessionMessages: sessionMessageContext === true, sessionHandoff: sessionHandoffContext === true };
   const canonicalSessionMessages = checkpointHistory?.canonicalHistoryMessages || sessionMessages
@@ -532,8 +503,8 @@ function deriveManagedTurnHistory(service, {
     ? checkpointHistory.preparedMessages.filter((message) => message?.role !== 'context'
       || (message.kind === 'session_handoff' ? kinds.sessionHandoff : kinds.sessionMessages))
     : buildPreparedMessages(preparedHistoryMessages, prompt, {
-      attachments: textAttachments, skillInvocation, imagePromptPin, historyScopeFallback: narrowedHistory, ...kinds,
-      attachmentBudget: resolveTurnAttachmentBudget(service, sessionSummary),
+      attachments: textAttachments, imageAttachments, skillInvocation, imagePromptPin, historyScopeFallback: narrowedHistory, ...kinds,
+      attachmentBudget: resolveTurnAttachmentBudget(turnService, sessionSummary),
       // Row 223: on a team host every earlier message carries its speaker (team-speakers.js).
       speakers: teamSpeakersFor(service, sessionSummary?.project_id),
     });
@@ -558,8 +529,6 @@ module.exports = {
   buildMediaAttachmentSendParams,
   buildLeanContextPreferences,
   createChatStreamWatchdog,
-  createModelWaitClock,
-  createModelWaitNotice,
   emitManagedHistoryScopeNarrowing,
   emitManagedTurnPerformanceSummary,
   managedToolPreferenceInput,
@@ -567,6 +536,7 @@ module.exports = {
   recordProviderDiagnosticPhases,
   resolveChatStreamCeilings,
   resolveTurnAttachmentBudget,
+  UNATTENDED_TURN_ABSOLUTE_CAP_MS,
   summarizePromptMessages,
   wireContextKinds,
 };

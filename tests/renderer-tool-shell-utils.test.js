@@ -40,6 +40,9 @@ test('canonical result status keeps specific stop outcomes ahead of generic erro
   });
   assert.equal(toolCallUtils.statusForToolResult({ is_error: true }), 'errored');
   assert.equal(toolCallUtils.statusForToolResult({ is_error: false }), 'completed');
+  // Live gate 2.41: an approved terminal command that was refused (its folder changed) never ran.
+  assert.equal(toolCallUtils.statusForToolResult({ metadata: { result_kind: 'terminal_run', status: 'refused' } }), 'blocked');
+  assert.equal(toolCallUtils.statusForToolResult({ metadata: { result_kind: 'terminal_run', status: 'unconfirmed' } }), 'completed');
   assert.equal(toolCallUtils.statusForToolResult({ error_code: 'CMP-APPROVAL-REJECTED', is_error: true }), 'denied');
 });
 
@@ -63,6 +66,17 @@ test('a tool the user stopped reads as cancelled, with no failure line', () => {
     isError: true, status: 'errored', errorCode: 'CMP-TOOL-0041',
     outputText: 'python execution aborted by user cancellation',
   }), '');
+  // Opened, the row says it once, as output: a stop is no red Error block.
+  const { buildDetailBodyMarkup } = require('../renderer/chat/renderer-tool-detail-body');
+  const opened = buildDetailBodyMarkup({ toolName: 'run_command', toolKind: 'run_command', callId: 'call_stop', isError: true, status: 'cancelled',
+    errorCode: 'CMP-TOOL-0041', input: { command: 'sleep 45' }, outputText: 'Stopped before it finished.' });
+  assert.equal(opened.split('Stopped before it finished.').length, 2);
+  assert.doesNotMatch(opened, /tool-call-output-error|CMP-TOOL-0041/);
+});
+
+test('a sandboxed command cut off at its time limit reads as timed out', () => {
+  assert.equal(toolCallUtils.statusForToolResult({ error_code: 'CMP-TOOL-0008', is_error: true,
+    metadata: { execution: { backend: 'docker', status: 'timed_out' } } }), 'timed_out');
 });
 
 // Dogfood HB-035: the sidecar shell tool reports exit_code; the row label read

@@ -226,3 +226,20 @@ test('edit mode keeps the WS2 editor path', (t) => {
   assert.equal(built.surface.editorShell.classList.contains('hidden'), false);
   assert.equal(built.surface.previewContent.querySelector('iframe'), null);
 });
+
+test('JB-251: the artifact sanitizer enforces the chat markdown hook itself, before markdown-utils has run once', () => {
+  const out = sanitizeHtmlArtifactMarkup(
+    '<div class="evil-class"><img src="//attacker.example/x.png" alt="p"><code class="language-js x-evil">c</code></div>',
+  );
+  assert.ok(!out.includes('evil-class'), `unsafe class survived: ${out}`);
+  assert.ok(!out.includes('attacker.example'), `host-bearing image source survived: ${out}`);
+  assert.ok(out.includes('language-js'), `safe language class was dropped: ${out}`);
+  assert.ok(!out.includes('x-evil'), out);
+});
+
+test('JB-251: repeated sanitizing stays correct (the hook is guarded, not stacked)', () => {
+  const first = sanitizeHtmlArtifactMarkup('<ol start="99999999999"><li>a</li></ol>');
+  const second = sanitizeHtmlArtifactMarkup('<ol start="99999999999"><li>a</li></ol>');
+  assert.equal(first, second);
+  assert.ok(!first.includes('start='), first);
+});

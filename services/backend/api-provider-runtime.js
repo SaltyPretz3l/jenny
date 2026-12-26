@@ -129,13 +129,13 @@ function assertApiProviderUsable(service, modelId) {
 }
 
 // Re-checked per turn: the config or key may have changed since the model loaded.
-// The turn's own model is not on the route, so the per-model checks run only when the
-// running engine is already on an api-provider model; a lazy switch is validated by loadModel.
-function assertApiProviderAdmissible(service, route = null) {
+// `turnModelId` is the turn's own model (its captured route names it); without one it is the running engine's.
+function assertApiProviderAdmissible(service, route = null, turnModelId = null) {
   const engineType = String((route ? route.engine_type : service.currentEngineType) || '').trim().toLowerCase();
   if (engineType !== API_PROVIDER_ENGINE_TYPE) return;
-  const model = String(service.currentModel || '');
-  if (service.currentEngineType === API_PROVIDER_ENGINE_TYPE && parseNamespacedModelId(model)) {
+  const model = String(turnModelId
+    || (service.currentEngineType === API_PROVIDER_ENGINE_TYPE ? service.currentModel : '') || '');
+  if (parseNamespacedModelId(model)) {
     const selection = assertApiProviderUsable(service, model);
     // Backstop for the renderer's first-send notice: no turn reaches a provider before it was acknowledged.
     if (!selection.instance.noticeAcknowledgedAt) {

@@ -56,9 +56,32 @@ function pickLanAddress(interfaces, configuredAddress) {
   return chosen ? chosen.address : null;
 }
 
+// JB-233: what Direct LAN may bind now. `remembered` is the { name, address } adapter the owner turned LAN on for
+// (or last confirmed); an unpinned LAN never moves to a different adapter on its own, a pinned one is the owner's
+// choice every time. -> { address, adapter, reason }: `address` is null when nothing may be bound, with `reason`
+// `no_adapter` or `lan_interface_changed`; `adapter` is the one the resolver picked, whether or not it may bind.
+function resolveLanBinding(interfaces, { configuredAddress = null, remembered = null } = {}) {
+  const address = pickLanAddress(interfaces, configuredAddress);
+  if (!address) return { address: null, adapter: null, reason: 'no_adapter' };
+  const row = interfaces.find((entry) => entry && entry.address === address);
+  const adapter = { name: typeof row?.name === 'string' ? row.name : '', address };
+  const pinned = configuredAddress !== null && configuredAddress !== undefined && configuredAddress !== '';
+  const same = remembered && remembered.name === adapter.name && sameSubnet24(remembered.address, adapter.address);
+  if (!pinned && remembered && !same) return { address: null, adapter, reason: 'lan_interface_changed' };
+  return { address, adapter, reason: '' };
+}
+
+// JB-273: a new DHCP lease on the same adapter (router reboot, wake from sleep) keeps the /24, so it is still
+// the network the owner confirmed; a different /24 is a different network.
+function sameSubnet24(left, right) {
+  if (typeof left !== 'string' || typeof right !== 'string') return false;
+  const prefix = (address) => address.split('.').slice(0, 3).join('.');
+  return isPrivateIpv4(left) && isPrivateIpv4(right) && prefix(left) === prefix(right);
+}
+
 function assertBindableAddress(address) {
   if (address === LOOPBACK || isPrivateIpv4(address)) return;
   throw remoteError('invalid_request', 'bad_bind');
 }
 
-module.exports = { listLanInterfaces, pickLanAddress, assertBindableAddress, isPrivateIpv4 };
+module.exports = { listLanInterfaces, pickLanAddress, resolveLanBinding, assertBindableAddress, isPrivateIpv4 };

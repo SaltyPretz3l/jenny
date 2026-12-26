@@ -114,7 +114,7 @@
       getIde: () => getIde(),
       callbacks: {
         getCursorInfo: () => p.editorHost?.getFocusedCursorInfo?.() || null, getStatusPath: () => p.editorHost?.getFocusedGroupPath?.() || '',
-        getActiveLanguageId: () => p.editorHost?.getFocusedLanguageId?.() || '',
+        getActiveLanguageId: () => p.editorHost?.getFocusedLanguageId?.() || '', getWrapLanguageId: () => p.editorHost?.getWrapLanguageId?.() || '',
         getBranch: () => p.gitFeature?.getBranch() || '',
         getDirtyCount: () => p.gitFeature?.getDirtyCount() || 0,
         getProblemCounts: () => p.problemsPanel?.getCounts() || null,
@@ -317,7 +317,7 @@
     // shared: the one controller of this app state; the Board page adds itself to the same one (row 150).
     const ideChatDock = mods.chatDockUtils.createIdeChatDock?.({
       shared: true, state, getDom, getIde: () => getIde(),
-      layoutIdeEditor: () => p.layoutIdeEditor(), focusEditor: p.focusIdeEditor,
+      layoutIdeEditor: () => p.layoutIdeEditor(), focusEditor: p.focusIdeEditor, schedulePersist: () => p.schedulePersist(),
       // The workbench owns open/closed (the chat stack), the Chat | Changes tabs and the Changes host.
       workbench: p.workbenchWiring ? {
         setOpen: (open) => p.workbenchWiring.setChatOpen(open), reveal: (id) => p.workbenchWiring.showPanel(id),
@@ -330,7 +330,11 @@
       // Split view: the dock hosts pane 0, so pane 0 holds focus while docked.
       onHostChanged: (docked) => globalThis.rendererAppPaneComposition?.getPaneComposition?.()?.handleChatDocked?.(docked),
       // Chat | Changes tabs (row 34 S5): the IDE script manifest has already loaded the view.
-      changesView: { loadChangesView: async () => globalThis.rendererChangesView || null, viewDeps: gitLinks.viewDeps, onSync: () => gitLinks.scheduleMarkerRefresh() },
+      changesView: {
+        loadChangesView: async () => globalThis.rendererChangesView || null, viewDeps: gitLinks.viewDeps, onSync: () => gitLinks.scheduleMarkerRefresh(),
+        loadPictures: async () => globalThis.rendererCodeReviewRail?.loadChangePictures?.({ log: appendClientLog }) || null,
+        picturesEnabled: () => state.features?.featureFlags?.change_pictures !== false,
+      },
     }) || null;
     return { gitLinks, ideChatDock };
   }

@@ -29,21 +29,16 @@
   color: var(--text-secondary);
 }
 
+.team-next { container-type: inline-size; }
+
 .team-next__head {
   display: flex;
   align-items: baseline;
   gap: var(--space-4);
 }
 
-.team-next__title {
-  color: var(--text-primary);
-  font-weight: 600;
-}
-
-.team-next__note {
-  font-size: var(--font-size-caption);
-  color: var(--text-muted);
-}
+.team-next__title { color: var(--text-primary); font-weight: 600; }
+.team-next__note { font-size: var(--font-size-caption); color: var(--text-muted); }
 
 .team-next__list {
   margin: var(--space-2) 0 0;
@@ -87,6 +82,13 @@
 .team-next__edit {
   flex: 1;
   min-inline-size: 0;
+}
+
+/* A narrow column: name and Edit/Cancel on one line, the ask below it. */
+@container (max-width: 520px) {
+  .team-next__row { flex-wrap: wrap; }
+  .team-next__who { flex: 1; min-inline-size: 0; }
+  .team-next__text { order: 1; flex-basis: 100%; padding-inline-start: calc(1.4em + var(--space-4)); box-sizing: border-box; }
 }
 
 /* A waiting approval (row 221 D1 + Row 240 F4): Local Chat's own dock directly above the message box in the unified column. */
@@ -278,7 +280,7 @@
 
 .team-msg__asked-tag {
   font-size: var(--font-size-caption);
-  color: var(--accent);
+  color: var(--text-link);
   font-weight: 500;
 }
 
@@ -297,6 +299,7 @@
 .team-conv--channel[data-board="true"] .team-composer__bar > [data-conv-box] {
   display: contents;
 }
+.team-conv--channel[data-board="true"] .team-composer .team-composer__bar { flex-wrap: wrap; }
 
 .team-conv--channel .team-composer__bar .team-composer__hint {
   margin-inline-start: auto;
@@ -351,7 +354,11 @@
 }
 
 .team-steps__counts {
-  flex: none;
+  flex: 0 100000 auto; /* cut first in a narrow column, so the step's words stay whole */
+  min-inline-size: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -445,6 +452,7 @@
 }
 
 .team-live-line[data-state="failed"] .team-live-line__label {
+  white-space: normal; /* why it failed is never cut */
   color: var(--text-danger-soft);
 }
 

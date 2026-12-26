@@ -127,6 +127,11 @@ test('toggleChat flips the chat column and says true with a page up, false when 
   assert.equal(h.isOpen('chat'), false);
   assert.equal(boardPage.toggleChat(), true);
   assert.equal(h.isOpen('chat'), true);
+  h.doc.querySelector('[data-board-workbench] [data-wb-tab="changes"]').click();
+  boardPage.toggleChat();
+  assert.equal(h.isOpen('chat'), false, 'one press folds it whichever tab is in front');
+  boardPage.toggleChat();
+  assert.equal(h.doc.querySelector('[data-board-workbench] [data-wb-tab="changes"]').getAttribute('aria-selected'), 'true', 'and it comes back on that tab');
   boardPage.parkBoardPage();
   assert.equal(page.toggleChat(), false, 'the page member says false while parked');
   assert.equal(page.toggleBoardsList(), false);

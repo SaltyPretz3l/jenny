@@ -122,7 +122,7 @@ profile) refuses acceleration because its allocation has zero slack.
   or pick the main GGUF with **Choose...** (the dialog opens in the model's
   folder, then the last picked folder, then the first GGUF folder) to get
   MTP. With no path at all the hint reads "Choose... the .gguf for this
-  model, then Apply, then Use". For Gemma-4 QAT the main GGUF and a `mtp-*.gguf` drafter (both from
+  model, then Apply, then Load". For Gemma-4 QAT the main GGUF and a `mtp-*.gguf` drafter (both from
   the repo root of `unsloth/gemma-4-12B-it-qat-GGUF`) must sit in the same
   directory - the owner's install lives at
   `G:\llmmodels\gguf\gemma4-12b-qat-unsloth\`

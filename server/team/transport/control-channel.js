@@ -45,6 +45,8 @@ const LOG_FIELDS = new Set([
 ]);
 const LOG_WORDS = new Set([
   'device', 'invite', 'not_admitted', 'connection_cap', 'key_cap', 'total_cap', 'closing', 'early_data',
+  // A relayed handshake proved another key than the one the relay named (JB-255).
+  'relay_mismatch',
   ...MAPPING_STATES, ...RELAY_STATES,
 ]);
 

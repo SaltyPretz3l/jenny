@@ -1,17 +1,122 @@
+/* renderer/chat/renderer-composer-vision-gate.js
+ * Whether this message's attachments can be sent to the chat's model: can it see or hear them, and has it room for the
+ * pictures. There is no fixed picture number (row 275): a send is stopped only when it would really fail, by tokens (the
+ * next-send estimate the context meter shows) or by the 20 MB a request carries. The tray (renderer-sidebar-utils.js) reads the same.
+ */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory();
+    module.exports = factory(require('./renderer-context-usage-model'), require('./renderer-context-preview'));
     return;
   }
-  root.rendererComposerVisionGate = factory();
-})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  root.rendererComposerVisionGate = factory(root.rendererContextUsageModel, root.rendererContextPreview);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (usage, preview) {
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, params); };
   // Must equal sidecar/ai/engines/vision_input.py MAX_VISION_ATTACHMENTS (tests/attachment-image-cap-parity.test.js pins it).
-  const MAX_IMAGE_ATTACHMENTS = 4;
+  const MAX_IMAGE_ATTACHMENTS = 20;
+  const GATE_OWNER = 'attachments.vision';
   const HEURISTIC_VISION_SOURCES = new Set(['model_name', 'name_heuristic', 'heuristic', 'catalog_absent']);
   function unknownVision(modelLabel = jt('composer.visionGate.activeModel', 'The active model')) {
     return { supported: null, source: 'unknown', modelLabel };
+  }
+
+  // Must equal sidecar/ai/engines/vision_input.py MAX_VISION_AGGREGATE_BYTES (tests/attachment-image-cap-parity.test.js).
+  const MAX_TOTAL_BYTES = 20_000_000;
+  // Kept free: a reply, and of an old chat's messages what remains after they are compacted to make room.
+  const REPLY_SHARE = 0.1;
+  const MIN_REPLY_TOKENS = 1024;
+  const KEPT_MESSAGES_SHARE = 0.2;
+  const SMALLER_EDGES = Object.freeze([1536, 1024, 512]);
+
+  const isPicture = (entry) => String(entry?.kind || '').trim() === 'image';
+  const longestEdge = (entry) => Math.max(Number(entry?.width) || 0, Number(entry?.height) || 0);
+
+  // The model this chat will send to: the one given, else the chat's own pick.
+  const pickedModel = (state, sessionId, given) => String(given || (Array.isArray(state?.sessions) ? state.sessions : []).find((entry) => entry?.id === sessionId)?.preferred_model || '').trim();
+
+  // { room, capacity, imageLimit }: tokens left for pictures, the model's window and the most one picture takes; null for what is not known. What is known is the
+  // loaded model's: a chat that picked another one has no number until that one is loaded.
+  function roomFor(state, sessionId, others, picked) {
+    const loaded = String(state?.status?.model || '').trim();
+    if (picked && loaded && picked !== loaded) return { room: null, capacity: null, imageLimit: null };
+    const data = preview.latest(sessionId)?.data;
+    const read = data ? preview.project(data) : null;
+    const current = read && !(read.model && loaded && read.model !== loaded);
+    const known = current ? read : { used: null, capacity: null, detail: null };
+    const imageLimit = current ? data.image_token_limit : null;
+    const capacity = known.capacity || usage.normalizePositiveInteger(state?.status?.effective_context_length) || null;
+    if (!capacity) return { room: null, capacity: null, imageLimit };
+    const messages = known.detail?.categories.find((entry) => entry.key === 'messages')?.tokens || 0;
+    const fixed = Math.max((known.used || 0) - messages, 0) + Math.min(messages, capacity * KEPT_MESSAGES_SHARE);
+    const reply = Math.max(MIN_REPLY_TOKENS, capacity * REPLY_SHARE);
+    return { room: Math.max(Math.floor(capacity - fixed - reply - usage.estimateAttachmentTokens(others)), 0), capacity, imageLimit };
+  }
+
+  // The picture as it would be at `edge` pixels on its longest side.
+  function scaled(entry, edge) {
+    const longest = longestEdge(entry);
+    if (!longest || longest <= edge) return entry;
+    const ratio = edge / longest;
+    return { ...entry, width: Math.round(entry.width * ratio), height: Math.round(entry.height * ratio), sizeBytes: Math.round((Number(entry.sizeBytes) || 0) * ratio * ratio) };
+  }
+
+  // The first pictures, in order, that fit both limits.
+  function countFitting(pictures, room, imageLimit) {
+    let tokens = 0;
+    let bytes = 0;
+    for (let index = 0; index < pictures.length; index += 1) {
+      tokens += usage.estimateImageTokens(pictures[index], imageLimit);
+      bytes += Number(pictures[index].sizeBytes) || 0;
+      if (bytes > MAX_TOTAL_BYTES) return { fits: index, reason: 'size' };
+      if (room !== null && tokens > room) return { fits: index, reason: 'room' };
+    }
+    return { fits: pictures.length, reason: '' };
+  }
+
+  // The largest size that makes every picture fit, else the smallest one when it helps at all, else 0.
+  function smallerEdge(pictures, room, fits, imageLimit) {
+    if (fits === pictures.length) return 0;
+    const at = (edge) => countFitting(pictures.map((entry) => scaled(entry, edge)), room, imageLimit).fits;
+    const all = SMALLER_EDGES.find((edge) => at(edge) === pictures.length);
+    if (all) return all;
+    const last = SMALLER_EDGES[SMALLER_EDGES.length - 1];
+    return at(last) > fits ? last : 0;
+  }
+
+  // null without pictures.
+  function measure({ state, sessionId = state?.currentSessionId, queued, preferredModel } = {}) {
+    const list = Array.isArray(queued) ? queued : [];
+    const pictures = list.filter(isPicture);
+    if (!pictures.length) return null;
+    const { room, capacity, imageLimit } = roomFor(state, sessionId, list.filter((entry) => !isPicture(entry)), pickedModel(state, sessionId, preferredModel));
+    const { fits, reason } = countFitting(pictures, room, imageLimit);
+    return { count: pictures.length, fits, over: pictures.length - fits, reason, room, capacity,
+      tokens: pictures.reduce((sum, entry) => sum + usage.estimateImageTokens(entry, imageLimit), 0), smallerEdge: smallerEdge(pictures, room, fits, imageLimit) };
+  }
+
+  // "4.8k of 32k tokens"; without a window, "4.8k tokens".
+  function costText(fit) {
+    const tokens = preview.formatTokens(fit.tokens);
+    return fit.capacity
+      ? jtn('composer.pictures.cost', fit.count, { count: fit.count, tokens, capacity: preview.formatTokens(fit.capacity) }, '{count} picture · about {tokens} of {capacity} tokens', '{count} pictures · about {tokens} of {capacity} tokens')
+      : jtn('composer.pictures.costNoWindow', fit.count, { count: fit.count, tokens }, '{count} picture · about {tokens} tokens', '{count} pictures · about {tokens} tokens');
+  }
+
+  const fitText = (fit) => jt('composer.pictures.fit', '{fits} of {count} fit.', { fits: fit.fits, count: fit.count });
+  const whyText = (fit, model) => (fit.reason === 'size'
+    ? jt('composer.pictures.overSize', 'Together they are over the 20 MB one message can carry.')
+    : jt('composer.pictures.overRoom', '{model} has room for about {room} tokens here.', { model, room: preview.formatTokens(fit.room) }));
+
+  // A pasted picture arrives as "image.png" from every program: "Picture N.png" instead, N past any in the names given.
+  function pastedName(names, extension) {
+    const template = jt('attachments.pastedPictureName', 'Picture {number}');
+    const [before, after] = template.split('{number}');
+    const highest = names.reduce((most, name) => {
+      const stem = String(name || '').replace(/\.[A-Za-z0-9]{1,5}$/, '');
+      const number = stem.startsWith(before) && stem.endsWith(after || '') ? stem.slice(before.length, stem.length - (after || '').length) : '';
+      return /^\d{1,6}$/.test(number) ? Math.max(most, Number(number)) : most;
+    }, 0);
+    return `${before}${highest + 1}${after || ''}.${extension}`;
   }
 
   function findCatalogEntry(state, id) {
@@ -102,23 +207,24 @@
     return { ...base, blocked: true, notice, tone: 'warning', sendReason };
   }
 
-  // Images first: the cap, then known-no-vision (blocks) and heuristic-no-vision (warns).
-  function evaluateImageGate(base, maxImages) {
+  // Images first: known-no-vision (blocks), then the room for them. Heuristic-no-vision only warns.
+  function evaluateImageGate(base, fit) {
     const { imageCount, vision } = base;
-    if (imageCount > maxImages) {
-      const excess = imageCount - maxImages;
+    if (imageCount === 0) return null;
+    if (visionKnownNo(vision)) {
       return blockedGate(
-        jt('composer.visionGate.tooManyImages', 'Up to {max} images per message. Remove {excess} to send.', { max: maxImages, excess }),
-        jtn('composer.visionGate.removeImagesToSend', excess, { count: excess }, 'Remove {count} image to send.', 'Remove {count} images to send.'),
+        cannotSeeImagesText(vision),
+        jt('composer.visionGate.removeOrChooseVisionModel', 'Remove the image or choose a vision model to send.'),
         base,
       );
     }
-    if (imageCount === 0 || !visionKnownNo(vision)) return null;
-    return blockedGate(
-      cannotSeeImagesText(vision),
-      jt('composer.visionGate.removeOrChooseVisionModel', 'Remove the image or choose a vision model to send.'),
+    if (!fit?.over) return null;
+    // The tray under the message box says this with its two buttons, so the status line stays quiet (inTray).
+    return { ...blockedGate(
+      `${fitText(fit)} ${whyText(fit, vision.modelLabel)}`,
+      jtn('composer.visionGate.removeImagesToSend', fit.over, { count: fit.over }, 'Remove {count} image to send.', 'Remove {count} images to send.'),
       base,
-    );
+    ), inTray: true };
   }
 
   const visionKnownNo = (vision) => vision.supported === false && !HEURISTIC_VISION_SOURCES.has(vision.source);
@@ -136,7 +242,7 @@
   }
 
   // Row 143 S4: every queued kind the model is known not to take, whichever notice wins.
-  // An image over the cap is not here (it keeps its over-limit mark).
+  // An image there is no room for is not here (it keeps its own mark).
   function blockedMedia(base, counts) {
     const { vision, audio } = base;
     const blockedKinds = [];
@@ -190,8 +296,8 @@
   function evaluateComposerVisionGate({
     state,
     runtimePreferences,
-    maxImages = MAX_IMAGE_ATTACHMENTS,
     queued = state?.attachments?.queued,
+    sessionId = state?.currentSessionId,
   } = {}) {
     try {
       const vision = resolveActiveModelVision(state, runtimePreferences);
@@ -201,7 +307,7 @@
       const audioCount = countKind(queued, 'audio');
       const videoCount = countKind(queued, 'video');
       const base = { ...noGate(vision, imageCount, audio, video), ...blockedMedia({ vision, audio }, { image: imageCount, audio: audioCount, video: videoCount }) };
-      const blockedImages = evaluateImageGate(base, maxImages);
+      const blockedImages = evaluateImageGate(base, measure({ state, sessionId, queued, preferredModel: runtimePreferences?.preferredModel }));
       if (blockedImages) return blockedImages;
       const blockedByMedia = evaluateMediaGate(base);
       if (blockedByMedia) return blockedByMedia;
@@ -239,8 +345,9 @@
     syncDisabledReason,
     setComposerStatusNotice,
     clearComposerStatusNotice,
+    sessionId,
   } = {}) {
-    const gate = evaluateComposerVisionGate({ state, runtimePreferences });
+    const gate = evaluateComposerVisionGate({ state, runtimePreferences, sessionId });
     storeMediaBlock(state, gate);
     if (gate.blocked && sendButton) sendButton.disabled = true;
     if (gate.blocked && sendButton) sendButton.title = gate.sendReason;
@@ -248,23 +355,45 @@
     if (typeof syncDisabledReason === 'function') {
       syncDisabledReason(sendButton, reasonNode, gate.sendReason);
     }
-    const noticeOwner = String(state?.ui?.composerStatusNoticeOwner || '').trim();
-    if (gate.notice && (!noticeOwner || noticeOwner === 'attachments.vision')) {
-      if (typeof setComposerStatusNotice === 'function') {
-        setComposerStatusNotice(gate.notice, { owner: 'attachments.vision', tone: gate.tone, at: 0 });
-      }
-    } else if (!gate.notice && typeof clearComposerStatusNotice === 'function') {
-      clearComposerStatusNotice({ owner: 'attachments.vision' });
-    }
+    syncGateNotice({ state, gate, sessionId, setComposerStatusNotice, clearComposerStatusNotice });
     return gate;
+  }
+
+  // The one notice slot, for the gate's line. `paneSessionId` names a second pane's chat: its line is keyed to it, and
+  // neither pane replaces or takes down the line the other one put up (JB-509).
+  function syncGateNotice({ state, gate, sessionId = '', paneSessionId = '', setComposerStatusNotice, clearComposerStatusNotice }) {
+    const ui = state?.ui || {};
+    const owner = String(ui.composerStatusNoticeOwner || '').trim();
+    const shownFor = String(ui.composerStatusNoticeSessionId || '').trim();
+    const visible = globalThis.rendererPaneVisibilityUtils?.isSessionVisibleInAnyPane;
+    const otherPanes = owner === GATE_OWNER && (shownFor
+      ? shownFor !== (paneSessionId || sessionId) && visible?.(state, shownFor) === true
+      : Boolean(paneSessionId));
+    if (otherPanes) return;
+    const notice = gate.inTray ? '' : gate.notice;
+    if (!notice) {
+      if (!paneSessionId || owner === GATE_OWNER) clearComposerStatusNotice?.({ owner: GATE_OWNER });
+      return;
+    }
+    if (owner && owner !== GATE_OWNER) return;
+    // A keyed write repaints its pane, which comes back here: the same line is not written twice.
+    if (paneSessionId && shownFor === paneSessionId && ui.composerStatusNotice === notice) return;
+    setComposerStatusNotice?.(notice, { owner: GATE_OWNER, tone: gate.tone, at: 0, ...(paneSessionId ? { sessionId: paneSessionId } : {}) });
   }
 
   return {
     MAX_IMAGE_ATTACHMENTS,
+    MAX_TOTAL_BYTES,
     HEURISTIC_VISION_SOURCES,
     resolveActiveModelVision,
     resolveActiveModelAbility,
     evaluateComposerVisionGate,
     syncComposerVisionGate,
+    syncGateNotice,
+    measure,
+    costText,
+    fitText,
+    whyText,
+    pastedName,
   };
 });

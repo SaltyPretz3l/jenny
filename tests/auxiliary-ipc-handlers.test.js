@@ -41,6 +41,7 @@ test('auxiliary IPC registers Jenny status diagnostics handler', async () => {
   };
 
   registerAuxiliaryIpcHandlers({
+    ipcAuthorization: { authorize: () => true },
     ipcMainLike: {
       handle(channel, handler) {
         handlers.set(channel, handler);
@@ -293,6 +294,7 @@ test('managed engine settings log applied and flag-disabled writes without paths
   const updates = [];
   const logs = [];
   registerAuxiliaryIpcHandlers({
+    ipcAuthorization: { authorize: () => true },
     ipcMainLike: { handle(name, handler) { handlers.set(name, handler); } },
     personalityWorkspace: {},
     artifactService: {},
@@ -338,6 +340,7 @@ test('managed engine settings log applied and flag-disabled writes without paths
   const disabledUpdates = [];
   const disabledLogs = [];
   registerAuxiliaryIpcHandlers({
+    ipcAuthorization: { authorize: () => true },
     ipcMainLike: { handle(name, handler) { disabledHandlers.set(name, handler); } },
     personalityWorkspace: {},
     artifactService: {},
@@ -382,6 +385,7 @@ test('managed engine settings log applied and flag-disabled writes without paths
 function registerMinimalHandlers(overrides = {}) {
   const handlers = new Map();
   registerAuxiliaryIpcHandlers({
+    ipcAuthorization: { authorize: () => true },
     ipcMainLike: {
       handle(channel, handler) {
         handlers.set(channel, handler);
@@ -576,6 +580,7 @@ test('auxiliary IPC exposes window state and returns updated maximize state from
   };
 
   registerAuxiliaryIpcHandlers({
+    ipcAuthorization: { authorize: () => true },
     ipcMainLike: {
       handle(channel, handler) {
         handlers.set(channel, handler);
@@ -731,6 +736,7 @@ test('auxiliary IPC registers Codex CLI engine handlers', async () => {
   };
 
   registerAuxiliaryIpcHandlers({
+    ipcAuthorization: { authorize: () => true },
     ipcMainLike: {
       handle(channel, handler) {
         handlers.set(channel, handler);
@@ -794,6 +800,7 @@ test('auxiliary IPC registers Codex CLI engine handlers', async () => {
 function registerWithAttachmentDeps({ workspaceRoot, preparedCalls }) {
   const handlers = new Map();
   registerAuxiliaryIpcHandlers({
+    ipcAuthorization: { authorize: () => true },
     ipcMainLike: {
       handle(channel, handler) {
         handlers.set(channel, handler);
@@ -916,6 +923,7 @@ test('attachments:pick offers image extensions without audio extensions', async 
   const handlers = new Map();
   let dialogOptions = null;
   registerAuxiliaryIpcHandlers({
+    ipcAuthorization: { authorize: () => true },
     ipcMainLike: {
       handle(channel, handler) {
         handlers.set(channel, handler);

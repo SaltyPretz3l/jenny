@@ -338,6 +338,7 @@
 .model-tuning-drawer-footer {
   position: sticky;
   bottom: 0;
+  z-index: 2; /* over the segmented options, which lift themselves by 1 */
   display: grid;
   gap: 8px;
   margin-top: 18px;

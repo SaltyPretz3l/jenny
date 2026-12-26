@@ -61,7 +61,7 @@ function clock() {
 function setup(options = {}) {
   const time = clock();
   const bus = createRemoteEventBus({
-    bootEpoch: 'boot1', now: time.now, setTimer: time.setTimer, clearTimer: time.clearTimer, ...options,
+    bootEpoch: 'boot1', now: time.now, setTimer: time.setTimer, clearTimer: time.clearTimer, isVisibleSession: () => true, ...options,
   });
   return { bus, time };
 }
@@ -577,4 +577,13 @@ test('the listener hears a phone connect and disconnect, not each extra stream',
   second.response.destroy();
   assert.equal(changes, 3);
   assert.deepEqual(bus.connectedDeviceIds(), ['rdev_b']);
+});
+
+test('row 257: with no visibility check wired, a replay carries no chat event (fails closed)', () => {
+  const bus = createRemoteEventBus({ bootEpoch: 'boot1' });
+  bus.publish('turn_started', { stream_id: 's1' }, { sessionId: 'chat_a' });
+  assert.equal(join(bus, 'rdev_b', 'boot1:0').response.events().length, 0);
+  const wired = setup({ isVisibleSession: () => true }).bus;
+  wired.publish('turn_started', { stream_id: 's1' }, { sessionId: 'chat_a' });
+  assert.equal(join(wired, 'rdev_b', 'boot1:0').response.events().length, 1, 'the same replay with a wired check delivers');
 });

@@ -168,6 +168,24 @@ def observe_owned_process_invocation(
 
 
 @contextmanager
+def observe_probe_apart_from_invocation() -> Iterator[None]:
+    """Run Jenny's own read-only probe without spending the call's zero-child proof.
+
+    A background start in a Git project takes a ``git status`` first. Counted as
+    the call's child, that finished probe hid that a refused start had launched
+    nothing, so its lease stayed quarantined and locked the workspace. A probe
+    whose end is not proven still counts against the call.
+    """
+    invocation = _current_observation.get()
+    with observe_owned_process_invocation("git_status") as probe:
+        try:
+            yield
+        finally:
+            if invocation is not None and not _is_confirmed_cleanup(probe.resource_cleanup()):
+                invocation.register(None)
+
+
+@contextmanager
 def detached_from_owned_process_invocation() -> Iterator[None]:
     """Run work that outlives the calling tool outside its cleanup proof.
 
@@ -190,4 +208,5 @@ __all__ = [
     "create_process_cleanup_observer",
     "detached_from_owned_process_invocation",
     "observe_owned_process_invocation",
+    "observe_probe_apart_from_invocation",
 ]

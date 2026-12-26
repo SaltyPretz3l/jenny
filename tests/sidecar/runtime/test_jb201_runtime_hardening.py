@@ -8,7 +8,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import io
 import logging
 import queue
@@ -237,10 +236,15 @@ def test_jb208_message_validation_caps_tool_calls_and_auxiliary_rpcs() -> None:
         chat_message_validation.validate_chat_messages([
             {"role": "user", "content": "hi", "extra_blob": oversized_total}
         ])
+    rows = [{"role": "User", "content": "x"}] * 1025
+    compact = request_dispatch_compact._compactable_messages({"messages": rows})
+    assert len(compact) == len(rows) and compact[0]["role"] == "user"
+    chat_message_validation.validate_chat_messages(rows[:1])
+    assert rows[0]["role"] == "user"
     # Auxiliary validator enforces count, role, and size caps.
     with pytest.raises(ValueError, match="at most"):
         request_dispatch_compact._compactable_messages(
-            {"messages": [{"role": "user", "content": "x"}] * (chat_message_validation.MAX_CHAT_MESSAGES_PER_REQUEST + 1)}
+            {"messages": [{"role": "user", "content": "x"}] * (chat_message_validation.MAX_AUXILIARY_MESSAGES + 1)}
         )
     with pytest.raises(ValueError, match="role"):
         request_dispatch_handoff._history_messages({"messages": [{"role": "bogus", "content": "x"}]})
@@ -480,3 +484,98 @@ def test_jb203_monitor_closes_stuck_pipes_after_root_exit() -> None:
         assert set(closed_pipes) == {"stdout", "stderr"}
     finally:
         _mm_hub.release_managed_background_process = orig_release
+
+
+def _run_monitor_with_group(
+    monkeypatch: pytest.MonkeyPatch, group_id: int | None, probe_results: list[Any]
+) -> list[tuple[str, Any]]:
+    """Run a clean-exit monitor whose owned process leads ``group_id``.
+
+    ``probe_results`` is consumed by the signal-0 probes; each entry either
+    returns (group still populated) or is an exception instance to raise.
+    """
+    import os
+    import signal as _signal
+
+    import sidecar.runtime.monitor_manager as _mm_hub
+    from sidecar.runtime.monitor_manager_streaming import _MonitorStreamingMixin
+
+    calls: list[tuple[str, Any]] = []
+    probes = list(probe_results)
+
+    def fake_killpg(pgid: int, sig: int) -> None:
+        calls.append(("killpg", (pgid, sig)))
+        if sig == 0:
+            result = probes.pop(0) if probes else ProcessLookupError()
+            if isinstance(result, BaseException):
+                raise result
+
+    monkeypatch.setattr(os, "killpg", fake_killpg, raising=False)
+    monkeypatch.setattr(_signal, "SIGKILL", 9, raising=False)
+    monkeypatch.setattr(
+        _mm_hub, "release_managed_background_process", lambda _job: calls.append(("release", None))
+    )
+
+    class DummyMonitor(_MonitorStreamingMixin):
+        def _finish_active(self, *_a: Any, **_kw: Any) -> None:
+            return None
+
+        def _record_output_event(self, *_a: Any, **_kw: Any) -> None:
+            return None
+
+    owned = None if group_id is None else SimpleNamespace(process_group_id=group_id)
+    job = SimpleNamespace(
+        process=SimpleNamespace(
+            stdout=io.BytesIO(b""), stderr=io.BytesIO(b""), wait=lambda timeout=None: 0, returncode=0
+        ),
+        owned_process=owned,
+    )
+    active = SimpleNamespace(monitor_id="m-grp", job=job, timeout_ms=5000)
+    DummyMonitor()._run_monitor(active)  # type: ignore[arg-type]
+    return calls
+
+
+def test_jb222_clean_exit_sweeps_populated_posix_process_group(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import signal as _signal
+
+    # Populated at the first probe, still populated after SIGTERM, gone after SIGKILL.
+    from sidecar.runtime import monitor_manager_shared as shared
+
+    monkeypatch.setattr(shared, "_GROUP_SWEEP_GRACE_SECONDS", 0.0)
+    calls = _run_monitor_with_group(monkeypatch, 4242, [None, None, None])
+    names = [c for c in calls if c[0] == "killpg" and c[1][1] != 0]
+    assert names == [("killpg", (4242, _signal.SIGTERM)), ("killpg", (4242, 9))]
+    assert calls[-1] == ("release", None)
+
+
+def test_jb222_group_sweep_skips_empty_group_and_ignores_lookup_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import os
+    import signal as _signal
+
+    from sidecar.runtime import monitor_manager_shared as shared
+
+    # Empty group: the PGID may be reused, so nothing is signalled.
+    calls = _run_monitor_with_group(monkeypatch, 4242, [ProcessLookupError()])
+    assert [c for c in calls if c[0] == "killpg" and c[1][1] != 0] == []
+    assert calls[-1] == ("release", None)
+    # No group id at all (Windows job object path, or an unowned fake): no killpg.
+    calls = _run_monitor_with_group(monkeypatch, None, [])
+    assert [c for c in calls if c[0] == "killpg"] == []
+
+    # SIGTERM racing the group's own exit is not an error.
+    seen: list[int] = []
+
+    def racing_killpg(_pgid: int, sig: int) -> None:
+        seen.append(sig)
+        if sig != 0:
+            raise ProcessLookupError()
+
+    monkeypatch.setattr(os, "killpg", racing_killpg, raising=False)
+    shared._sweep_exited_process_group(
+        SimpleNamespace(owned_process=SimpleNamespace(process_group_id=7))
+    )
+    assert seen == [0, _signal.SIGTERM]

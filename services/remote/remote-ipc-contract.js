@@ -8,6 +8,7 @@
 const Ajv = require('ajv');
 const { REMOTE_LIMITS } = require('./remote-limits');
 const { remoteError } = require('./remote-errors');
+const { KEEP_AWAKE_MODES } = require('../shell-config-remote-control');
 
 const EMPTY = Object.freeze({ type: 'object', additionalProperties: false, properties: {} });
 const DEVICE_ID = Object.freeze({ type: 'string', pattern: '^rdev_[A-Za-z0-9]{16,32}$' });
@@ -30,6 +31,8 @@ const IPC_SCHEMAS = Object.freeze({
       keep_in_tray: { type: 'boolean' },
       push_enabled: { type: 'boolean' },
       webhook_enabled: { type: 'boolean' },
+      files_enabled: { type: 'boolean' },
+      keep_awake: { enum: [...KEEP_AWAKE_MODES] },
       webhook_url: { type: 'string', maxLength: REMOTE_LIMITS.WEBHOOK_URL_MAX },
     },
   }),
@@ -55,6 +58,15 @@ const IPC_SCHEMAS = Object.freeze({
     required: ['device_id', 'label'],
     properties: { device_id: DEVICE_ID, label: { type: 'string', minLength: 1, maxLength: REMOTE_LIMITS.DEVICE_LABEL_MAX } },
   }),
+  // Full control for one phone (row 277): open its set-up, confirm the code both screens show, give up, or take it
+  // away. `end_terminal` ends only the terminal that phone has open; `end_pc_tools` stops the browser
+  // and Computer Use in the chats it used them in.
+  setFullControl: Object.freeze({
+    type: 'object',
+    additionalProperties: false,
+    required: ['device_id', 'step'],
+    properties: { device_id: DEVICE_ID, step: { enum: ['open', 'confirm', 'cancel', 'remove', 'end_terminal', 'end_pc_tools'] }, code: { type: 'string', pattern: '^[A-Z2-9]{6}$' } },
+  }),
   forgetAll: EMPTY,
   probeTailscale: EMPTY,
   listLanInterfaces: EMPTY,
@@ -70,8 +82,11 @@ const SETTINGS_KEYS = Object.freeze({
   keep_in_tray: 'keepInTray',
   push_enabled: 'pushEnabled',
   webhook_enabled: 'webhookEnabled',
-  webhook_url: 'webhookUrl',
+  files_enabled: 'filesEnabled',
+  keep_awake: 'keepAwake',
 });
+// `webhook_url` is accepted by the updateSettings schema but is not a stored setting: the service puts it in the
+// secure store (JB-238), so it is in neither the config patch nor the settings view.
 
 const ajv = new Ajv({ allErrors: false, strict: true, allowUnionTypes: true });
 const validators = new Map();
@@ -103,7 +118,7 @@ function settingsPatch(payload) {
   return patch;
 }
 
-// The stored block in wire names; nothing secret lives in it.
+// The stored block in wire names; nothing secret lives in it (the webhook address is kept out).
 function settingsView(config) {
   const view = {};
   for (const [wire, key] of Object.entries(SETTINGS_KEYS)) view[wire] = config[key];

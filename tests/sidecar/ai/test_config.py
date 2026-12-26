@@ -1170,6 +1170,7 @@ def test_parse_runtime_config_fallback_models_skip_archived_cloud_engines() -> N
                 {"engine_type": "openai", "model": "gpt-4.1"},
                 {"engine_type": "anthropic", "model": "claude-sonnet"},
                 {"engine_type": "gemini", "model": "gemini-pro"},
+                {"engine_type": "codex-cli", "model": "codex-cli/gpt-5.5"},
                 {"engine_type": "openai-compatible", "model": "local-compatible"},
                 {"engine_type": "ollama", "model": "qwen3:8b"},
             ],

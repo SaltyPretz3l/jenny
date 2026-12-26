@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from sidecar.ai.engines.vision_input import VisionImage
     from sidecar.runtime.chat_continuation_resume import HydratedBeforeToolDispatchResume
     from sidecar.runtime.execution_context import ExecutionContext
+    from sidecar.runtime.helper_specialist import OfferedSpecialist, RuntimeHelperSpecialist
 
 DISABLED_MEMORY_POLICY = MemoryPolicy(enabled=False, capture="off", recall=False)
 
@@ -34,6 +35,31 @@ class ChatResponse:
 
 
 @dataclass(frozen=True)
+class RuntimeHelperWrite:
+    """Row 257 Wave 4: where Electron lets a helper write: its own worktree or the shared folder."""
+
+    kind: str  # "worktree" | "shared"
+    branch: str
+    parent_dirty: bool
+
+
+@dataclass(frozen=True)
+class RuntimeHelper:
+    """Row 257 1B: the identity Electron gave a durable helper session's own request."""
+
+    parent_request_id: str
+    parent_session_id: str
+    tool_call_id: str
+    ordinal: int
+    count: int
+    title: str | None
+    write: RuntimeHelperWrite | None = None  # None: a read-only helper
+    specialist: RuntimeHelperSpecialist | None = None  # row 257 Wave 5: None: an ordinary helper
+    fork: bool = False  # row 257 Wave 6: its history starts with a copy of the chat
+    peers: bool = False  # row 257 Wave 6: it may message the other helpers of its run
+
+
+@dataclass(frozen=True)
 class ChatRequestContext:
     request_id: str
     trace_id: str | None
@@ -45,7 +71,22 @@ class ChatRequestContext:
     runtime_continuation_resume: HydratedBeforeToolDispatchResume | None = None
     execution_context: ExecutionContext | None = None
     inference_budget_required: bool = False
-    runtime_children_enabled: bool = False
+    # Row 257 1B: Electron offers ``helper_batch`` to this turn's ``delegate`` call.
+    runtime_helpers_enabled: bool = False
+    # Row 257 1F: Electron also offers background helpers (``delegate`` ``background: true``).
+    runtime_helpers_background: bool = False
+    # Row 257 Wave 3: Electron also offers resuming a finished helper (``delegate`` ``resume``).
+    runtime_helpers_resume: bool = False
+    # Row 257 Wave 4: Electron also offers writing helpers (``delegate`` ``mode: "write"``).
+    runtime_helpers_write: bool = False
+    # Row 257 Wave 6: Electron also offers a copy of the chat (``delegate`` ``fork: true``).
+    runtime_helpers_fork: bool = False
+    # Row 257 Wave 5: the approved specialists a ``delegate`` task may name.
+    runtime_helpers_specialists: tuple[OfferedSpecialist, ...] = ()
+    # Row 244 S4: the tool-call events (``pre``, ``post``) this project has an owner hook for.
+    tool_hooks: tuple[str, ...] = ()
+    # Row 257 1B: this request IS one helper of a parent's ``delegate`` call.
+    runtime_helper: RuntimeHelper | None = None
     memory_policy: MemoryPolicy | None = None
     reasoning_effort: str | None = None
     # Host-owned preferences captured per turn; never mutate live engine config.
@@ -75,6 +116,8 @@ class ChatRequestContext:
     tool_preferences: dict[str, tuple[str, ...]] | None = None
     approval_mode: str = "prompt"
     session_offline_lockdown: bool = False
+    # Force local, or a locked-down chat: a tool uses what is on this PC and fetches nothing.
+    downloads_blocked: bool = False
     sub_agent_tool_preferences_fail_closed: bool = False
     # Trusted handoff-only preparation turn (HandoffPreparation) or None.
     handoff_preparation: Any | None = None
@@ -125,8 +168,8 @@ class ChatRequestContext:
     # Child-only delegation contract body (empty on parent turns), rendered as a
     # runtime overlay: a system row in ``messages`` is dropped by the semantic gate.
     sub_agent_delegation_contract: str = ""
-    # Row 184 W3: a delegate child in write mode, working in its own worktree. It
-    # dispatches builtin tools only and never asks for approval (delegate_write.py).
+    # Row 184 W3: a delegate child in write mode. It dispatches builtin tools only; one that runs
+    # in this turn (delegate_write.py) never asks for approval, a helper session (row 257) may.
     sub_agent_write_mode: bool = False
     inference_performance: dict[str, Any] | None = None
     # Capability gate (desktop only), independent of the live-counter opt-in.

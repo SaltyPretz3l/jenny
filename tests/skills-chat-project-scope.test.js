@@ -98,7 +98,7 @@ test('skills.getState IPC resolves the chat project from the session, never the 
   const { service, projectAuthority } = fixture(t);
   const handlers = new Map();
   registerGuidanceIpcHandlers({ handle: (channel, handler) => handlers.set(channel, handler) },
-    service, { projectAuthority });
+    service, { authorization: { authorize: () => true }, projectAuthority });
   const getState = handlers.get(getBridgeChannel('skills.getState', 'invoke'));
   assert.deepEqual(projectIds(await getState({}, { session_id: 's_proj2' })), ['project/proj2-heron']);
   assert.deepEqual(projectIds(await getState({}, { session_id: 's_general' })), []);

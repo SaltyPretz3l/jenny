@@ -216,7 +216,7 @@
 
     // isSessionBusy / restoreQueuedSendDraft / canQueueForSession: sibling
     // lift-out (renderer-send-flow-helpers.js) for the 1015-line ceiling.
-    const { isSessionBusy, restoreQueuedSendDraft, canQueueForSession } = createSendQueueGuards({
+    const { isSessionBusy, restoreQueuedSendDraft, parkQueuedSend, canQueueForSession } = createSendQueueGuards({
       state, multiStreamController, isSessionStreaming, hasPendingToolApprovalForSession,
       getPendingQuestionBatch, isDockApprovalSteerActive, chatInput,
       getImageEditDraftController: () => window.rendererImageEditDraftController,
@@ -322,7 +322,7 @@
     } = createSendRetryStop({
       sendReceipts, multiStreamController, isSessionBusy, showComposerActionError, startPromptSend,
       getCurrentSessionId, getSessionMessages, setSessionMessages, renderMessages, appendClientLog,
-      getQueuedSend, restoreQueuedSendDraft, getDispatcher: () => dispatchQueuedSendForSession,
+      getQueuedSend, restoreQueuedSendDraft, parkQueuedSend, getDispatcher: () => dispatchQueuedSendForSession,
       publishCancelImpulse, busyReason: FOLLOW_UP_ACTION_BUSY_REASON,
     });
     const durableModule = globalThis.rendererDurableSend || (typeof require === 'function' ? require('./renderer-durable-send') : null);
@@ -337,7 +337,7 @@
       state, sessionContext, registry: slashCommandRegistry, chatInput, renderComposerState,
       syncComposerInputHeight, syncComposerVisualState,
       renderAttachmentTray: deps.callbacks.renderAttachmentTray || renderAll,
-      selectSlashCommand: handleSlashCommandSelection,
+      selectSlashCommand: handleSlashCommandSelection, shell: window.jennyShell, showToastMessage, // shell: /helper-<id> (row 257)
       submitPrompt: (nextPrompt) => startPromptSend(nextPrompt, { attachImageEditDraft: true }),
       // Scoped to this pane's chat: its bound project's skills, not the Workspace's.
       getSkillsState: skillsBridge?.getState ? (scope) => skillsBridge.getState(scope) : null,
@@ -393,6 +393,8 @@
       const usesReplayImageAttachments = Array.isArray(settings.replayImageAttachments);
       const requestedSessionId = String(settings.sessionIdOverride || getCurrentSessionId() || '').trim(); // W2-2b: its queue is sent
       if (requestedSessionId !== composerTargetSessionId) return reject('session_changed', composerTargetSessionId);
+      // A refusal shows under the box it was sent from: an unkeyed notice is pane 0's (JB-509).
+      const paneNotice = Number(sessionContext.paneId) > 0 ? { sessionId: requestedSessionId } : {};
       const imageEditDraft = settings.imageEditSnapshot;
       // Row 91: a /image send carries its pin; an attached edit selection rides inside it.
       const imagePromptUtils = globalThis.rendererImagePrompt || require('./renderer-image-prompt');
@@ -403,7 +405,7 @@
       const boardId = (globalThis.rendererChatSurfaceLiveUtils || {}).boardStampForSend?.(state, settings, requestedSessionId) || '';
       if (imagePromptPin && normalizedPrompt.length > imagePromptUtils.MAX_PROMPT_CHARS) {
         setComposerStatusNotice(jt('composer.imagePrompt.tooLong', 'An image prompt can be up to {count} characters.',
-          { count: imagePromptUtils.MAX_PROMPT_CHARS }), { owner: 'image-prompt:length', tone: 'warning' });
+          { count: imagePromptUtils.MAX_PROMPT_CHARS }), { owner: 'image-prompt:length', tone: 'warning', ...paneNotice });
         renderComposerState();
         return reject('image_prompt_too_long', requestedSessionId);
       }
@@ -419,7 +421,7 @@
       if (questionRef) {
         if (normalizedPrompt.length > QUESTION_REPLY_MAX_CHARS) {
           setComposerStatusNotice(jt('chat.questions.replyTooLong', 'A reply to Jenny\'s questions can be up to {count} characters.',
-            { count: QUESTION_REPLY_MAX_CHARS }), { owner: 'questions:reply-length', tone: 'warning' });
+            { count: QUESTION_REPLY_MAX_CHARS }), { owner: 'questions:reply-length', tone: 'warning', ...paneNotice });
           renderComposerState();
           return reject('question_reply_too_long', requestedSessionId);
         }
@@ -502,7 +504,6 @@
         appendClientLog('INFO', 'chat.send_blocked', { sessionId: requestedSessionId, reason: 'session_compacting' });
         return reject('session_compacting', requestedSessionId);
       }
-      const autoGate = settings.startupAudit || (globalThis.rendererRunModeControl?.confirmAutoSend?.(requestedSessionId) ?? true); if (autoGate !== true && await autoGate !== true) return null; // FG-003 Auto warning
       compactionCoordinator?.clearSettled?.(requestedSessionId);
       clearComposerStatusNotice();
       const requestedSession = requestedSessionId
@@ -514,9 +515,9 @@
       });
       if (['ask', 'auto'].includes(settings.runModeOverride)) Object.assign(runtimePreferences, { runMode: settings.runModeOverride, planMode: false });
       const providerNotice = globalThis.rendererApiProviderNotice?.confirmFirstSend?.(runtimePreferences.preferredModel || state.status?.model) ?? true; if (providerNotice !== true && await providerNotice !== true) return null; // row 78 first-use notice
-      const visionGate = globalThis.rendererComposerVisionGate?.evaluateComposerVisionGate?.({ state, runtimePreferences, queued: queuedForSend });
+      const visionGate = globalThis.rendererComposerVisionGate?.evaluateComposerVisionGate?.({ state, runtimePreferences, queued: queuedForSend, sessionId: requestedSessionId });
       if (visionGate?.blocked && !usesReplayImageAttachments && !isEditRegenerate && !normalizedInteractiveResponse) {
-        setComposerStatusNotice(visionGate.notice, { owner: 'attachments.vision', tone: visionGate.tone, at: 0 }); renderComposerState(); return null;
+        setComposerStatusNotice(visionGate.notice, { owner: 'attachments.vision', tone: visionGate.tone, at: 0, ...paneNotice }); renderComposerState(); return null;
       }
       const requestedSessionBusy = isSessionBusy(requestedSessionId);
       const rawSkillInvocation = settings.skillInvocation && typeof settings.skillInvocation === 'object' ? settings.skillInvocation : null;
@@ -540,7 +541,7 @@
         return queueBusySend({
           isEditRegenerate, isOutboxDispatch, queueUntilBackendReady, normalizedPrompt, attachmentBudget,
           requestedSessionId, requestedSession, preserveComposerDraft, prompt, runtimePreferences,
-          skillInvocation, imageEditDraft, promptBlock, imagePromptPin, boardId, settings, sessionQueue,
+          skillInvocation, imageEditDraft, promptBlock, imagePromptPin, boardId, settings, sessionQueue, paneNotice,
         });
       }
       steer.noteTurnStart(requestedSessionId, runtimePreferences); // the turn this send starts: what a steer must match
@@ -751,10 +752,9 @@
       sendSlashDispatch.dispose(); backendStartQueue.dispose(); steer.dispose();
       if (state.sendSteerController === steer) state.sendSteerController = null;
       dispatchQueuedSendForSession.dispose?.();
-      durableSend.dispose();
       // Closing a split pane must not empty pane 0's outbox (a disposed outbox
       // refuses every later enqueue) or drop its failed-send Retry payloads.
-      sendReceipts.dispose({ retainFailedPayloads: !ownsSharedSendState });
+      durableSend.dispose(() => sendReceipts.dispose({ retainFailedPayloads: !ownsSharedSendState }));
       if (ownsSharedSendState) sendOutbox.dispose?.();
     }
 
@@ -762,6 +762,9 @@
       sendOutbox, getQueuedSend, isSessionBusy, hasPendingToolApprovalForSession,
       isDockApprovalSteerActive, startPromptSend, renderComposerState, renderSessions,
       appendClientLog, isBackendStarting: backendStartQueue.isBackendStarting,
+      // JB-258: a terminal that used up a Stop hold for a chat the user has left parks the entry; the terminal
+      // restores into the composer only for the current chat.
+      onDispatchHeld: (sessionId) => { if (sessionId !== String(getCurrentSessionId() || '').trim()) parkQueuedSend(sessionId); },
     });
 
     const messageActions = createSendMessageActions({

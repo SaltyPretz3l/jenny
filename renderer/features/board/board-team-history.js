@@ -437,8 +437,8 @@
     function leftOf(deletedAt) {
       const ms = Date.parse(deletedAt);
       if (!Number.isFinite(ms)) return '';
-      const days = Math.floor((ms + KEPT_DAYS * DAY_MS - windowRef.Date.now()) / DAY_MS);
-      return days < 1 ? jt('board.team.deleted.lessThanDay', 'less than a day left') : jtn('board.team.deleted.daysLeft', days, {}, '{count} day left', '{count} days left');
+      const days = (ms + KEPT_DAYS * DAY_MS - windowRef.Date.now()) / DAY_MS; // a day begun counts whole: seven just after deleting
+      return days < 1 ? jt('board.team.deleted.lessThanDay', 'less than a day left') : jtn('board.team.deleted.daysLeft', Math.min(KEPT_DAYS, Math.ceil(days)), {}, '{count} day left', '{count} days left');
     }
 
     function removeDeleted() {

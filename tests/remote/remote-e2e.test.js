@@ -11,9 +11,14 @@ const http = require('node:http');
 const net = require('node:net');
 const test = require('node:test');
 
+const { createRemoteRuntime } = require('../../services/remote/remote-runtime');
+const { COOKIE_HTTPS } = require('../../services/remote/remote-http-server');
+const { createE2eBackend } = require('../helpers/remote-e2e-backend');
+
 // The world (real service over loopback sockets) and the phone's calls live in the helper, shared with
 // remote-e2e-team.test.js.
 const {
+  HOST,
   ORIGIN,
   API,
   JSON_POST,
@@ -492,4 +497,61 @@ test('the session answer reports whether Desktop holds this phone\'s push subscr
   assert.equal(await asked(), true, 'subscribed');
   assert.equal((await command(ctx, phone, 'push.unsubscribe')).status, 200);
   assert.equal(await asked(), false, 'unsubscribed');
+});
+
+test('a phone searches chat names, and hears whether project files are open without a restart', async (t) => {
+  const ctx = await setup(t);
+  const phone = await pairPhone(ctx);
+  const chat = await ctx.fixture.createSession('Quarterly notes');
+  const found = await command(ctx, phone, 'chats.search', { query: '  quarterly ' });
+  assert.equal(found.status, 200, JSON.stringify(found.json));
+  assert.deepEqual(found.json.data.names.map((row) => row.title), ['Quarterly notes']);
+  assert.deepEqual([found.json.data.hits, found.json.data.messages_searched], [[], false], 'this sidecar has no search');
+  assert.equal(found.json.data.names[0].session_id, (await command(ctx, phone, 'sessions.list')).json.data.sessions[0].session_id);
+  assert.ok(chat);
+  refused(await command(ctx, phone, 'chats.search', { query: ' a ' }), 400, 'invalid_request');
+
+  const before = (await command(ctx, phone, 'remote.bootstrap')).json.data;
+  assert.equal(before.capabilities.files, true);
+  assert.equal(before.appearance, null, 'no appearance reader is wired here');
+  assert.equal((await ctx.service.handle('updateSettings', { files_enabled: false })).state.settings.files_enabled, false);
+  const after = (await command(ctx, phone, 'remote.bootstrap')).json.data;
+  assert.equal(after.capabilities.files, false);
+  assert.equal(after.boot_epoch, before.boot_epoch, 'no restart');
+});
+
+test('a theme save reaches an open phone as appearance_changed, only when the palette or follow-system changed', async (t) => {
+  const fixture = await createE2eBackend(t);
+  const listeners = new Set();
+  const stored = { paletteId: 'slate', followSystemTheme: false, textSize: 'default' };
+  const runtime = createRemoteRuntime({
+    backendService: fixture.backend,
+    deviceStore: {
+      listDevices: () => [], onChange: () => () => {}, authenticate: () => ({ deviceId: 'rdev_0123456789abcdef', label: 'Phone', epoch: 'e1' }),
+    },
+    pairing: {},
+    push: { notify: async () => {}, handlers: {} },
+    getOrigins: () => [{ origin: ORIGIN, host: HOST, transport: 'loopback_https', listener: 'loopback', kind: 'tailscale' }],
+    getStaticAssets: () => new Map(),
+    getAppearance: () => ({ ...stored }),
+    onAppearanceChanged: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
+  });
+  t.after(() => runtime.close());
+  assert.equal(listeners.size, 0, 'nothing is followed before it listens');
+  const { port } = await runtime.listen({ port: 0 });
+  assert.equal(listeners.size, 1);
+  const events = await openEvents(t, port, { cookie: `${COOKIE_HTTPS}=${'t'.repeat(43)}` });
+  assert.equal(events.status, 200);
+  const save = (next) => { for (const listener of [...listeners]) listener({ ...stored, ...next }); };
+  save({ textSize: 'large' });
+  save({ paletteId: 'Not A Palette' });
+  save({ paletteId: 'ember' });
+  save({ paletteId: 'ember', textSize: 'small' });
+  save({ paletteId: 'ember', followSystemTheme: true });
+  await waitUntil(() => events.frames.filter((frame) => frame.event_type === 'appearance_changed').length >= 2, 'two theme events');
+  const seen = events.frames.filter((frame) => frame.event_type === 'appearance_changed');
+  assert.deepEqual(seen.map((frame) => [frame.palette_id, frame.follow_system, frame.session_id || null]),
+    [['ember', false, null], ['ember', true, null]]);
+  runtime.sever();
+  assert.equal(listeners.size, 0, 'dropped when the runtime stops');
 });

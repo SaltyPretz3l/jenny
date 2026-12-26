@@ -203,7 +203,7 @@
       if (!el) return;
       const row = byId.get(selected);
       clearCopy();
-      if (!row) { el.innerHTML = ''; return; }
+      if (!row) { el.replaceChildren(); return; }
       const heading = row.kind === 'file' ? row.name : row.label;
       el.innerHTML = `<div class="instr-detail"><h3 class="instr-detail-heading">${esc(heading)}</h3><p class="instr-detail-meta">${esc(metaOf(row))}</p>${pathRowHtml(row)}${bodyHtml(row)}</div>`;
       const block = el.querySelector('[data-instr-text]');

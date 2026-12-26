@@ -128,3 +128,16 @@ test('forkSessionWithArtifacts honors a reserved branch id and refuses a taken o
   assert.equal(made.id, CHILD);
   assert.equal(calls[0][2], CHILD, 'artifacts are copied under the reserved id');
 });
+
+test('row 257: a linked fork is refused from a helper parent or of a helper source, and the ordinary pair still forks', async (t) => {
+  const env = setup(t);
+  const asHelper = (store, helperId) => Object.create(store, {
+    peekSession: { value: (id) => (id === helperId ? { ...store.peekSession(id), session_type: 'helper' } : store.peekSession(id)) },
+    getSessionSummary: { value: (id) => (id === helperId ? { ...(store.getSessionSummary?.(id) || { id }), session_type: 'helper' } : store.getSessionSummary?.(id)) },
+    peekSessionSummary: { value: (id) => (id === helperId ? { ...(store.peekSessionSummary?.(id) || { id }), session_type: 'helper' } : store.peekSessionSummary?.(id)) },
+  });
+  assert.equal((await createLinkedForkSession({ sessionStore: asHelper(env.store, env.sourceId) }, spec(env))).code, 'fork_source_unavailable');
+  assert.deepEqual(await createLinkedForkSession({ sessionStore: asHelper(env.store, env.parentId) }, spec(env)), { ok: false, code: 'invalid_request' });
+  assert.equal(env.store.getSession(CHILD), null, 'nothing was created');
+  assert.deepEqual(await createLinkedForkSession({ sessionStore: env.store }, spec(env)), { ok: true, session_id: CHILD });
+});

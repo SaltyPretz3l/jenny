@@ -43,6 +43,7 @@
       : function noopAppendClientLog() {};
     const sessions = new Map();
     let renderEpoch = 0;
+    let shownListener = null;
 
     function log(level, event, data) {
       try {
@@ -184,7 +185,18 @@
       return cloneSnapshot(sessions.get(normalizeId(sessionId)) || null);
     }
 
+    // Every timeline render says which chat it shows; the stream handler listens (approval toasts).
+    function setShownListener(listener) {
+      shownListener = typeof listener === 'function' ? listener : null;
+    }
+
+    function noteSessionShown(sessionId) {
+      shownListener?.(normalizeId(sessionId));
+    }
+
     return {
+      setShownListener,
+      noteSessionShown,
       setLogger,
       markRenderableEvent,
       hasHiddenCatchup,

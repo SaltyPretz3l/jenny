@@ -492,6 +492,7 @@
       hydrateOnce: hydrateOnce,
       handleChatDocked: placement.handleChatDocked,
       focusComposer: placement.focusComposer,
+      focusSession: placement.focusSession,
       getSessionPaneTarget: placement.getSessionPaneTarget,
       dispose: dispose,
     };

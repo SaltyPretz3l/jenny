@@ -144,6 +144,7 @@ test('setting up: one status row owns the message through both steps, Cancel is 
 
 test('set-up failures read as C8 sentences (engine vs model, resume point, fingerprint, disk), a cancel is not a failure', async (t) => {
   assert.equal(setupFailureMessage('download_failed', 'engine'), 'github.com could not be reached. Nothing was changed.');
+  assert.equal(setupFailureMessage('local_only', 'model'), 'Local only is on, so Jenny downloads nothing.');
   assert.equal(setupFailureMessage('download_inactivity', 'model', { resumeFrom: 3221225472 }), 'huggingface.co could not be reached. The download will resume from 3 GB.');
   assert.equal(setupFailureMessage('digest_mismatch', 'model'), 'The download did not match the expected fingerprint and was deleted. Nothing was changed.');
   assert.equal(setupFailureMessage('ninfer_disk_space', 'model', { needed: PIN.size_bytes }), 'Not enough free disk space: NInfer needs 22.1 GB.');
@@ -207,7 +208,7 @@ test('serving, crashed, watchdog-stopped and could-not-start states carry their 
   const memory = blockHarness(t, { state: { ...base, manager: { state: 'stopped', lastError: 'ninfer_host_memory', hostMemoryGb: 24 } } });
   memory.controller.bind();
   await flush();
-  assert.match(memory.text(), /NInfer couldn't reserve 24 GB of system memory\. Close other apps or wait a minute, then press Use again\./);
+  assert.match(memory.text(), /NInfer couldn't reserve 24 GB of system memory\. Close other apps or wait a minute, then press Load again\./);
   assert.deepEqual(memory.actions(), ['restart', 'remove-ask']);
   const starting = blockHarness(t, { state: { ...base, manager: { state: 'starting' } } });
   starting.controller.bind();

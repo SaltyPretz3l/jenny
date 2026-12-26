@@ -15,6 +15,7 @@
 
 const { createCancellationError } = require('./chat-stream-terminal-utils');
 const { modelProfileFields, routeTokenFields } = require('./chat-send-optional-fields');
+const { memberAuthor } = require('./message-author');
 
 const REASON_PATTERN = /^[a-z][a-z0-9_]{0,79}$/u;
 
@@ -59,7 +60,7 @@ function releaseOnce(handle) {
 
 /**
  * Acquires the turn route for one chat.send and puts its token on `params`.
- * Returns `{ release({ ok }) }`, which runs at most once. A refusal, an abort or
+ * Returns `{ release({ ok }), servedBy }` (the member id, or null); `release` runs at most once. A refusal, an abort or
  * a malformed token throws, after releasing: a routed backend never sends
  * without its token. `wait: false` refuses a busy pool at once (`pool_busy`) instead of queueing.
  */
@@ -103,7 +104,7 @@ async function acquireTurnRoute(service, { params, sessionSummary, author, signa
     Object.assign(params, modelProfileFields(model && typeof model === 'object' ? model : {}));
   }
   nameServer(service, params, handle?.servedBy);
-  return { release };
+  return { release, servedBy: memberAuthor(handle?.servedBy)?.member_id ?? null };
 }
 
 module.exports = { acquireTurnRoute };

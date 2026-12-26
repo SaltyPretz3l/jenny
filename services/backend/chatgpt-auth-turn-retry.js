@@ -190,11 +190,26 @@ async function sendManagedChatWithAuthRetry({
   log = null,
   ids = null,
   assertBeforeSend = null,
+  turnStack = null,
 } = {}) {
-  const send = async () => {
-    await waitForManagedInitialization(service, controller?.signal);
+  const second = turnStack?.second === true;
+  const attempt = async () => {
+    if (!second) await waitForManagedInitialization(service, controller?.signal);
+    else if (!turnStack.holds()) await turnStack.reload();
     assertBeforeSend?.();
     return service.sidecarClient.chatSend(params, options);
+  };
+  // Row 212: the sidecar empties the second stack when its own tools or policy change, and then refuses
+  // this send before doing any work. Loaded again, it is sent once more; a second refusal is the turn's error.
+  let reloaded = false;
+  const send = async () => {
+    try { return await attempt(); }
+    catch (error) {
+      if (!second || !turnStack.wasMissing(error) || reloaded) throw error;
+      reloaded = true;
+      await turnStack.reload();
+      return attempt();
+    }
   };
   const emit = (level, event, details) => emitRetryLog(log, ids, level, event, details);
   // At-most-one refresh+retry per turn is enforced STRUCTURALLY: `alreadyRetried`
@@ -265,7 +280,8 @@ async function sendManagedChatWithAuthRetry({
       }
 
       try {
-        await service.refreshManagedConfig(TURN_AUTH_RETRY_RECONFIGURE_REASON, {
+        if (second) await turnStack.reload({ timeoutMs: TURN_AUTH_RETRY_RECONFIGURE_TIMEOUT_MS });
+        else await service.refreshManagedConfig(TURN_AUTH_RETRY_RECONFIGURE_REASON, {
           requestedEngineType: CHATGPT_ENGINE_TYPE,
           inactivityTimeoutMs: TURN_AUTH_RETRY_RECONFIGURE_TIMEOUT_MS,
           absoluteTimeoutMs: TURN_AUTH_RETRY_RECONFIGURE_TIMEOUT_MS,

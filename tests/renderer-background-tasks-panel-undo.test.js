@@ -20,7 +20,7 @@ const JOBS = [
   job('eeeeeeeeeeee', 'failed', { exitCode: 1 }),
 ];
 
-function harness({ clear = true, restore = true, cleared = ['dddddddddddd', 'eeeeeeeeeeee'], restoreResult = { ok: true, restored: 2 } } = {}) {
+function harness({ jobs = JOBS, clear = true, restore = true, cleared = ['dddddddddddd', 'eeeeeeeeeeee'], restoreResult = { ok: true, restored: 2 } } = {}) {
   const dom = new JSDOM('<body><div id="artifactReviewPanel" class="artifact-review-panel"><div id="host"></div></div></body>', { pretendToBeVisual: true });
   const win = dom.window;
   const panelEl = win.document.getElementById('artifactReviewPanel');
@@ -29,7 +29,7 @@ function harness({ clear = true, restore = true, cleared = ['dddddddddddd', 'eee
   let hidden = [];
   win.jennyShell = {
     backgroundJobs: {
-      getState: async () => ({ jobs: JOBS.filter((entry) => !hidden.includes(entry.jobId)) }),
+      getState: async () => ({ jobs: jobs.filter((entry) => !hidden.includes(entry.jobId)) }),
       onChanged: () => () => {},
       ...(clear ? { clearFinished: async (sessionId) => { calls.clear.push(sessionId); hidden = cleared.slice(); return { ok: true, cleared: cleared.length, jobIds: cleared }; } } : {}),
       ...(restore ? { restoreFinished: async (sessionId, ids) => {
@@ -138,4 +138,41 @@ test('owner: no line when nothing was cleared or the method is missing; a close 
   h.panel.renderRailContent(h.surface);
   assert.equal(h.$('.background-tasks-undo'), null, 'rebound to another chat');
   h.close();
+});
+
+test('Start again asks Jenny in the row\'s chat, once at a time, and says so when it could not', async (t) => {
+  const h = harness({ jobs: [job('ffffffffffff', 'failed', { stopRequested: true, interrupted: true, command: 'npm run dev' })] });
+  t.after(h.close);
+  const sent = [];
+  const toasts = [];
+  let answer = () => {};
+  let streaming = false;
+  h.win.rendererSuggestedChangesHost = {
+    startPromptSend: (...args) => { sent.push(args); return new Promise((resolve) => { answer = resolve; }); },
+    showToastMessage: (text) => toasts.push(text), isSessionStreaming: () => streaming,
+  };
+  await h.panel.open();
+  await flush();
+  const button = h.$('[data-bgt-start-again]');
+  button.click();
+  button.click();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0][0], 'Start this command in the background again. It stopped when Jenny closed.\n\n```\nnpm run dev\n```');
+  assert.deepEqual(sent[0][1], { sessionIdOverride: 's1', preserveComposerDraft: true, replayImageAttachments: [] }, 'files waiting in the composer stay there');
+  answer({ rejected: true });
+  await flush();
+  assert.deepEqual(toasts, ['Not sent. Try again when Jenny has finished replying.']);
+  h.$('[data-bgt-start-again]').click();
+  answer({ streamId: 'x' });
+  await flush();
+  assert.equal(sent.length, 2);
+  assert.equal(toasts.length, 1);
+  streaming = true;
+  h.$('[data-bgt-start-again]').click();
+  await flush();
+  assert.equal(sent.length, 2, 'not asked twice while Jenny is on it');
+  assert.equal(toasts[1], 'Jenny has already been asked to start it.');
+  streaming = false;
+  h.$('[data-bgt-start-again]').click();
+  assert.equal(sent.length, 3, 'her reply ended without starting it: ask again');
 });

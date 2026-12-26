@@ -31,7 +31,7 @@ test('newCollabId makes prefix plus 26 Crockford characters that sort by time, a
   const later = schemas.newCollabId('dec_', 2000, () => bytes);
   assert.match(first, /^dec_[0-9A-HJKMNP-TV-Z]{26}$/u);
   assert.ok(first < later);
-  for (const prefix of ['dec_', 'thr_', 'snap_', 'pre_', 'run_', 'q_']) {
+  for (const prefix of ['dec_', 'thr_', 'snap_', 'pre_', 'run_', 'q_', 'sug_']) {
     assert.match(schemas.newCollabId(prefix, 5, () => bytes), new RegExp(`^${prefix}[0-9A-HJKMNP-TV-Z]{26}$`, 'u'));
   }
   assert.throws(() => schemas.newCollabId('msg_', 5, () => bytes), TypeError);

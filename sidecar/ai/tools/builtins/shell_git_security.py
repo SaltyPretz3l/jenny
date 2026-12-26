@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import re
+from pathlib import Path
 
 from sidecar.ai.tools.builtins.shell_security_tokens import _strip_surrounding_quotes
 
@@ -14,6 +16,7 @@ _GIT_READ_SUBCOMMANDS = frozenset({
 })
 _GIT_LOG_PATCH_LONG_OPTS = frozenset({
     "--unified", "--binary", "--patch", "--patch-with-raw", "--patch-with-stat",
+    "--diff-merges", "--check",
     "--cc", "--dd", "--remerge-diff", "--ext-diff", "--full-diff", "--combined-all-paths",
 })
 _GIT_SAFE_CONFIG_KEYS = frozenset({
@@ -62,12 +65,18 @@ _GIT_WRITE_SUBCOMMANDS = frozenset({
 })
 
 
+_GIT_GLOBAL_FLAGS = frozenset({
+    "-P", "--no-pager", "--bare", "--no-replace-objects", "--no-optional-locks",
+    "--no-lazy-fetch", "--no-advice", "--literal-pathspecs", "--glob-pathspecs",
+    "--noglob-pathspecs", "--icase-pathspecs",
+})
+
+
 def skip_git_global_options(argv: list[str]) -> tuple[str, int] | None:
     """Return the git subcommand and index from *argv*, skipping global options.
 
-    Global options: ``-c key=val``, ``-C path``, ``--git-dir=X``,
-    ``--work-tree=X``, ``--namespace=X``, ``--no-pager``, ``--bare``.
-    Returns ``None`` when no subcommand is found.
+    Returns ``None`` when no subcommand is found, or when an option before it is not one this
+    reader knows to be harmless (``-p`` runs a pager, ``--exec-path=X`` names other programs).
     """
     i = 1  # skip "git" itself
     while i < len(argv):
@@ -78,15 +87,110 @@ def skip_git_global_options(argv: list[str]) -> tuple[str, int] | None:
         if token.startswith(("--git-dir=", "--work-tree=", "--namespace=")):
             i += 1
             continue
-        if token in ("--no-pager", "--bare", "--no-replace-objects"):
+        if token in _GIT_GLOBAL_FLAGS:
             i += 1
             continue
-        if token.startswith("-") and not token.startswith("--"):
-            # single-char flag clusters we don't recognise — skip
-            i += 1
-            continue
+        if token.startswith("-"):
+            return None
         return token.lower(), i
     return None
+
+
+# A branch may have exactly the same spelling as a path. Insert the separator
+# both for admission and execution, but only for an operand that exists on disk
+# under the working directory and is not also a ref name (JB-253).
+_PATH_OPERAND = r"[a-zA-Z0-9_][\w.-]*(?:/[a-zA-Z0-9_][\w.-]*)*"
+_SIMPLE_PATH_READ = re.compile(
+    r"(git +(?:--no-pager +)?(?:diff +(?:(?:--cached|--staged|-w) +)*"
+    r"|grep +(?:-[inwvIHhcFEGalL]+ +)*[a-zA-Z0-9_][\w.-]* +))"
+    rf"({_PATH_OPERAND})"
+)
+_GIT_SPECIAL_REFS = frozenset({"HEAD", "FETCH_HEAD", "ORIG_HEAD", "MERGE_HEAD"})
+_GIT_OBJECT_ABBREV_RE = re.compile(r"[0-9a-f]{7,40}")
+
+
+def _contained_dir(root: str | os.PathLike[str], cwd: str | None) -> Path | None:
+    """Real working directory for a command, or ``None`` when it escapes *root*."""
+    try:
+        real_root = Path(os.path.realpath(root))
+        base = Path(os.path.realpath(real_root / cwd)) if cwd else real_root
+    except (OSError, ValueError):
+        return None
+    return base if base == real_root or real_root in base.parents else None
+
+
+def _find_git_dirs(base: Path, root: Path) -> list[Path]:
+    """Only inspect repository metadata owned by this workspace."""
+    for directory in (base, *base.parents):
+        dot_git = directory / ".git"
+        if dot_git.resolve() != dot_git or dot_git.is_file():
+            # A linked worktree can point to a different authority. Leave it ambiguous.
+            raise ValueError("external git metadata")
+        if dot_git.is_dir():
+            return [dot_git]
+        if directory == root:
+            break
+    return []
+
+
+def _token_is_ref(git_dirs: list[Path], token: str) -> bool:
+    """Best-effort: does *token* spell a branch, tag, remote branch or special ref?"""
+    if token in _GIT_SPECIAL_REFS or _GIT_OBJECT_ABBREV_RE.fullmatch(token):
+        return True
+    for git_dir in git_dirs:
+        refs = git_dir / "refs"
+        candidates = [git_dir / token, refs / token, refs / "heads" / token,
+                      refs / "tags" / token, refs / "remotes" / token]
+        if refs.resolve() != refs or (refs / "remotes").resolve() != refs / "remotes":
+            return True
+        remotes = refs / "remotes"
+        if remotes.is_dir():
+            candidates.extend(remote / token for remote in remotes.iterdir())
+        if any(candidate.resolve() != candidate or candidate.exists() for candidate in candidates):
+            return True
+        packed = git_dir / "packed-refs"
+        if packed.resolve() != packed:
+            return True
+        if packed.is_file():
+            suffix = "/" + token
+            with packed.open(encoding="utf-8", errors="replace") as stream:
+                for line in stream:
+                    if line.rstrip().endswith(suffix) and line.count(" ") == 1:
+                        return True
+    return False
+
+
+def _names_existing_path_only(root: str | os.PathLike[str], cwd: str | None, token: str) -> bool:
+    base = _contained_dir(root, cwd)
+    if base is None:
+        return False
+    try:
+        real = Path(os.path.realpath(base / token))
+        if not real.exists() or not (base == real or base in real.parents):
+            return False
+        return not _token_is_ref(_find_git_dirs(base, Path(root).resolve()), token)
+    except (OSError, ValueError):
+        return False
+
+
+def explicit_git_read_paths(
+    command: str,
+    *,
+    root: str | os.PathLike[str] | None = None,
+    cwd: str | None = None,
+) -> str:
+    """Pin a lone path operand behind ``--`` when it provably is only a path.
+
+    *root* is the workspace root and *cwd* the call's optional working
+    directory. Without a root nothing is rewritten: an unverifiable operand
+    stays as written so git or the approval card decides.
+    """
+    match = _SIMPLE_PATH_READ.fullmatch(command.strip())
+    if not match or root is None or ".." in match[2]:
+        return command
+    if not _names_existing_path_only(root, cwd, match[2]):
+        return command
+    return f"{match[1]}-- {match[2]}"
 
 
 def _git_has_patch_option(pre_dash_args: list[str]) -> bool:
@@ -94,7 +198,9 @@ def _git_has_patch_option(pre_dash_args: list[str]) -> bool:
         name = arg.split("=", 1)[0].lower()
         if name.startswith("--") and any(opt.startswith(name) for opt in _GIT_LOG_PATCH_LONG_OPTS):
             return True
-        if arg.startswith("-") and not arg.startswith("--") and any(c in arg[1:] for c in "cpuLU"):
+        # Pickaxe consumes the rest of its token, including letters that look like flags.
+        flags = re.split("[GS]", arg[1:], maxsplit=1)[0]
+        if arg.startswith("-") and not arg.startswith("--") and any(c in flags for c in "cpuLU"):
             return True
     return False
 
@@ -188,11 +294,28 @@ def _git_diff_risk(pre_dash_args: list[str]) -> str:
         for arg in pre_dash_args
     ):
         return "git diff --merge-base compares against a historical commit"
-    if not pre_operands:
-        return ""
-    if len(pre_operands) == 1 and pre_operands[0].upper() == "HEAD":
+    if not pre_operands or (len(pre_operands) == 1 and (
+        pre_operands[0].upper() == "HEAD" or _is_unambiguous_path_operand(pre_operands[0])
+    )):
         return ""
     return "git diff may compare historical trees or implicit no-index paths"
+
+
+def _scan_git_grep_short_cluster(cluster: str) -> tuple[bool, bool, bool]:
+    """Return ``(reads_file, has_pattern, consumes_next)`` for a ``git grep`` short flag cluster."""
+    has_pattern = False
+    consumes_next = False
+    for pos, ch in enumerate(cluster):
+        if ch == "f":
+            return True, has_pattern, False
+        if ch == "e":
+            has_pattern = True
+            consumes_next = pos == len(cluster) - 1
+            break
+        if ch in ("A", "B", "C", "m"):
+            consumes_next = pos == len(cluster) - 1
+            break
+    return False, has_pattern, consumes_next
 
 
 def _git_grep_risk(pre_dash_args: list[str]) -> str:
@@ -204,8 +327,7 @@ def _git_grep_risk(pre_dash_args: list[str]) -> str:
         if arg == "-" or not arg.startswith("-"):
             operands.append(arg)
             i += 1
-            continue
-        if arg.startswith("--"):
+        elif arg.startswith("--"):
             name = arg.split("=", 1)[0].lower()
             has_eq = "=" in arg
             if name == "--file":
@@ -213,30 +335,76 @@ def _git_grep_risk(pre_dash_args: list[str]) -> str:
             if name == "--regexp":
                 has_explicit_pattern = True
                 i += 1 if has_eq else 2
-                continue
-            if name in _GIT_GREP_VALUE_LONG_OPTS and not has_eq:
+            elif name in _GIT_GREP_VALUE_LONG_OPTS and not has_eq:
                 i += 2
-                continue
-            i += 1
-            continue
-        cluster = arg[1:]
-        consumed_next = False
-        for pos, ch in enumerate(cluster):
-            if ch == "f":
+            else:
+                i += 1
+        else:
+            reads_file, saw_pat, consumed_next = _scan_git_grep_short_cluster(arg[1:])
+            if reads_file:
                 return "git grep -f reads patterns from a file"
-            if ch == "e":
-                has_explicit_pattern = True
-                if pos == len(cluster) - 1:
-                    consumed_next = True
-                break
-            if ch in ("A", "B", "C", "m"):
-                if pos == len(cluster) - 1:
-                    consumed_next = True
-                break
-        i += 2 if consumed_next else 1
+            has_explicit_pattern = has_explicit_pattern or saw_pat
+            i += 2 if consumed_next else 1
     extra = operands if has_explicit_pattern else operands[1:]
     if any(not _is_unambiguous_path_operand(item) for item in extra):
         return "git grep may search a historical tree"
+    return ""
+
+
+_BLAME_SHORT_FLAGS = frozenset("wsnlpfetcb")
+_BLAME_LONG_FLAGS = frozenset({
+    "--porcelain", "--line-porcelain", "--incremental", "--root", "--show-stats",
+    "--score-debug", "--show-name", "--show-number", "--show-email", "--minimal",
+    "--progress", "--no-progress", "--color-lines", "--color-by-age", "--first-parent",
+})
+_BLAME_LONG_VALUE_OPTS = frozenset({
+    "--date", "--encoding", "--since", "--until", "--ignore-rev",
+})
+
+
+def _blame_short_cluster(cluster: str) -> int | None:
+    """Scan a short flag cluster; return 1 when it takes the next arg, 0 if not, else ``None``."""
+    pos = 0
+    while pos < len(cluster):
+        ch = cluster[pos]
+        pos += 1
+        if ch in _BLAME_SHORT_FLAGS:
+            continue
+        if ch in "MC":
+            while pos < len(cluster) and cluster[pos].isdigit():
+                pos += 1
+            continue
+        if ch == "L":
+            return 0 if pos < len(cluster) else 1
+        return None
+    return 0
+
+
+def _git_blame_risk(raw_args: list[str], pre_dash_args: list[str]) -> str:
+    """Allow only the working-tree form: one file, known display options, no revision."""
+    reason = "git blame may read a historical revision"
+    operands = raw_args[raw_args.index("--") + 1:] if "--" in raw_args else []
+    i = 0
+    while i < len(pre_dash_args):
+        arg = pre_dash_args[i]
+        i += 1
+        if arg == "-" or not arg.startswith("-"):
+            operands.append(arg)
+        elif arg.startswith("--"):
+            name, has_eq, _value = arg.partition("=")
+            if (name in _BLAME_LONG_FLAGS and not has_eq) or name == "--abbrev":
+                continue
+            if name in _BLAME_LONG_VALUE_OPTS and (has_eq or i < len(pre_dash_args)):
+                i += 0 if has_eq else 1
+                continue
+            return reason
+        else:
+            consumes_next = _blame_short_cluster(arg[1:])
+            if consumes_next is None or (consumes_next and i >= len(pre_dash_args)):
+                return reason
+            i += consumes_next
+    if len(operands) != 1 or operands[0].startswith("-"):
+        return reason
     return ""
 
 
@@ -247,6 +415,8 @@ def _output_risk(subcmd: str, raw_args: list[str], pre_dash_args: list[str]) -> 
     # JB-132/133/181/183/184: refuse unredacted patch/blob/historical dumps in read-only shell git.
     if subcmd == "log" and _git_has_patch_option(pre_dash_args):
         return "git log patch output can print unchecked file contents"
+    if subcmd == "blame":
+        return _git_blame_risk(raw_args, pre_dash_args)
     if subcmd == "diff":
         return _git_diff_risk(pre_dash_args)
     if subcmd == "grep":

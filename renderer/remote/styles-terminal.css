@@ -1,0 +1,64 @@
+/* The terminal (row 277): views/terminal-view.js. Tokens and logical properties only. */
+
+/* A terminal reads from the left in every language. */
+.rp-term__stage { position: relative; flex: 1; min-block-size: 0; }
+.rp-term__scroll { position: absolute; inset: 0; overflow: auto; padding-inline: var(--rp-gutter); direction: ltr; }
+.rp-term__rows, .rp-term__probe {
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-caption);
+  font-variant-ligatures: none;
+  line-height: 1.35;
+}
+.rp-term__rows { color: var(--text-primary); user-select: text; -webkit-user-select: text; }
+.rp-term__row { min-block-size: 1.35em; white-space: pre; }
+.rp-term__probe { position: absolute; display: inline-block; visibility: hidden; white-space: pre; }
+
+/* The 16 colours, in the theme's own tokens so that they read on a dark and on a light page. */
+.rp-tfg0, .rp-tfg8 { --rp-tfg: var(--text-muted); }
+.rp-tfg1, .rp-tfg9 { --rp-tfg: var(--status-fg-danger); }
+.rp-tfg2, .rp-tfg10 { --rp-tfg: var(--status-fg-success); }
+.rp-tfg3, .rp-tfg11 { --rp-tfg: var(--status-fg-warning); }
+.rp-tfg4, .rp-tfg12 { --rp-tfg: var(--status-fg-pending); }
+.rp-tfg5, .rp-tfg13 { --rp-tfg: color-mix(in srgb, var(--status-fg-danger) 50%, var(--status-fg-pending)); }
+.rp-tfg6, .rp-tfg14 { --rp-tfg: var(--status-fg-info); }
+.rp-tfg7 { --rp-tfg: var(--text-secondary); }
+.rp-tfg15 { --rp-tfg: var(--text-primary); }
+.rp-tbg0, .rp-tbg8 { --rp-tbg: var(--text-muted); }
+.rp-tbg1, .rp-tbg9 { --rp-tbg: var(--status-fg-danger); }
+.rp-tbg2, .rp-tbg10 { --rp-tbg: var(--status-fg-success); }
+.rp-tbg3, .rp-tbg11 { --rp-tbg: var(--status-fg-warning); }
+.rp-tbg4, .rp-tbg12 { --rp-tbg: var(--status-fg-pending); }
+.rp-tbg5, .rp-tbg13 { --rp-tbg: color-mix(in srgb, var(--status-fg-danger) 50%, var(--status-fg-pending)); }
+.rp-tbg6, .rp-tbg14 { --rp-tbg: var(--status-fg-info); }
+.rp-tbg7, .rp-tbg15 { --rp-tbg: var(--text-secondary); }
+
+/* A span without a colour of its own takes the page's. A theme colour behind text is a tint, so the text stays readable. */
+.rp-term__row span { color: var(--rp-tfg, inherit); }
+.rp-term__row .rp-ttint { background: color-mix(in srgb, var(--rp-tbg) 32%, transparent); }
+.rp-term__row .rp-tfull { background: var(--rp-tbg); }
+.rp-term__row .rp-tinv { color: var(--rp-tbg, var(--bg-base)); background: var(--rp-tfg, var(--text-primary)); }
+.rp-tbold { font-weight: 700; }
+.rp-tdim { opacity: 0.65; }
+.rp-titalic { font-style: italic; }
+.rp-tunder { text-decoration: underline; }
+.rp-term__row .rp-tcursor { background: var(--text-primary); color: var(--bg-base); }
+.rp-term__rows[data-ended] .rp-tcursor { background: none; color: inherit; }
+
+/* The keys a phone keyboard does not have, over the line to type in. */
+.rp-term__foot { flex: none; }
+.rp-term__keys {
+  display: flex; gap: var(--space-3); overflow-x: auto; padding: var(--space-3) var(--rp-gutter); scrollbar-width: none;
+  border-block-start: 1px solid var(--border-subtle); direction: ltr;
+}
+.rp-term__keys::-webkit-scrollbar { display: none; }
+.rp-termkey {
+  flex: none; min-inline-size: 44px; min-block-size: 44px; margin: 0; padding: 0 var(--space-4); border: 0;
+  border-radius: var(--radius-md); background: var(--bg-surface-2); color: var(--text-primary); font: inherit;
+  font-size: var(--font-size-caption); white-space: nowrap; cursor: pointer;
+}
+.rp-termkey:active { background: color-mix(in srgb, var(--text-primary) 12%, var(--bg-surface-2)); }
+.rp-term__line { padding: 0 var(--rp-gutter) max(var(--space-4), env(safe-area-inset-bottom)); }
+.rp-app[data-rp-kb="open"] .rp-term__line { padding-block-end: var(--space-4); }
+.rp-term__line .rp-field { align-items: center; }
+.rp-term__line .rp-roundbtn:disabled { opacity: 0.45; cursor: default; }
+.rp-foot .rp-term__ended { inline-size: 100%; margin: 0; text-align: center; }

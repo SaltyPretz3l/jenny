@@ -128,6 +128,12 @@ const EXPECTED = Object.freeze({
   'project.runner.read': ['OMR', 'reader', 'project'],
   'project.runner': ['OM', 'writer', 'project'],
   'project.runner.admin': ['OM', 'admin', 'project'],
+  // Row 272: project tickets.
+  'project.tickets.read': ['OMR', 'reader', 'project'],
+  'project.tickets.comment': ['OM', 'reader', 'project'],
+  'project.tickets': ['OM', 'writer', 'project'],
+  'project.tickets.admin': ['OM', 'admin', 'project'],
+  'tickets.mine': ['OMR', null, 'team'],
 });
 
 // Rows the active owner may use on an active project they hold no row in (spec row "owner any
@@ -144,6 +150,8 @@ const TEAM_PROJECT_ONLY = Object.freeze(['board.read', 'board.presence', 'board.
   'project.settings.read', 'project.settings', 'project.changes.read', 'project.changes', 'project.env.prepare',
   'project.git.read', 'project.git.write', 'project.runner.read', 'project.runner', 'project.runner.admin',
   // Row 226: the daily brief's project row.
-  'chat.brief.project']);
+  'chat.brief.project',
+  // Row 272: project tickets.
+  'project.tickets.read', 'project.tickets.comment', 'project.tickets', 'project.tickets.admin']);
 
 module.exports = { EXPECTED, OWNER_ANY, OWNER_SEEN, TEAM_PROJECT_ONLY };

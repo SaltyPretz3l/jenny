@@ -59,7 +59,7 @@ test('the closed vocabulary covers every refusal the runtime can hand the compos
     /* Runtime UX A2 (JEN-044): pause, resume and a work the runtime has dropped. */
     'runtime_pause_refused', 'pause_attempt_unavailable', 'runtime_resume_refused',
     'work_not_found', 'runtime_work_not_found',
-    'runtime_no_running_reply', 'work_not_paused', 'runtime_checkpoint_required',
+    'runtime_no_running_reply', 'work_not_paused', 'runtime_checkpoint_required', 'runtime_resume_retired_wait',
     /* Split view: a turn on another model waits for the running one. */
     'runtime_model_switch_busy',
   ]) {
@@ -87,7 +87,9 @@ test('a refused pause or resume names what failed and what is left to try', () =
     assert.equal(described.title, "Couldn't resume", reason);
     assert.equal(described.severity, 'danger', reason);
   }
-  assert.match(describeRuntimeRefusal('runtime_checkpoint_required').hint, /discard/i);
+  for (const reason of ['runtime_checkpoint_required', 'runtime_resume_retired_wait']) {
+    assert.match(describeRuntimeRefusal(reason).hint, /discard/i, reason);
+  }
   const resume = describeRuntimeRefusal('runtime_resume_refused');
   assert.equal(resume.title, "Couldn't resume");
   assert.equal(resume.action, 'open_settings');
@@ -161,6 +163,9 @@ test('a send refused while an image render holds the GPU says so and asks for a 
     assert.equal(described.severity, 'calm');
     assert.equal(described.action, null);
   }
+  const stuck = describeRuntimeRefusal('gpu_render_unproven');
+  assert.equal(stuck.title, "Jenny can't tell if the last image finished drawing");
+  assert.match(stuck.hint, /Settings › Models/);
   const generic = describeRuntimeRefusal({ error: { code: 'CMP-RUNTIME-0005', reason: 'runtime_submission_refused' } });
   assert.equal(generic.title, "Jenny couldn't queue that");
   assert.equal(generic.hint, "The runtime didn't accept the message. Your draft is back in the composer.");

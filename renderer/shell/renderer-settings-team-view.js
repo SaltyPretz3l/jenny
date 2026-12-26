@@ -188,6 +188,19 @@
     return (devices || []).filter((device) => team && (!device.member_id || device.member_id === team.member_id));
   }
 
+  // The teams whose people this person manages here (C3): the one hosted on this PC when they own it, then each they
+  // own that runs elsewhere.
+  function managedViews(vm) { return [vm.hosted, ...(vm.remoteOwned || [])].filter((entry) => entry && entry.owner); }
+
+  // `{ entry, member }` for the first managed team with a member who passes `test`, else null.
+  function managedMember(vm, test) {
+    for (const entry of managedViews(vm)) {
+      const member = (entry.roster || []).find(test);
+      if (member) return { entry, member };
+    }
+    return null;
+  }
+
   // ------------------------------------------------------------ status line
 
   function statusLine(vm) {
@@ -322,5 +335,5 @@
       + '<p class="team-set-code__note">' + escapeHtml(noteText) + '</p></div>';
   }
 
-  return { button, group, fold, foldMarkup, foldLast, summaryLine, revealGroup, landOnRestore, keepFocus, submitOnEnter, note, textInput, fieldRow, row, codeBlock, statusLine, ownDevicesOf, youGroup, hostGroup, joinGroup, joinedGroup, reclaimGroup, HELD_ACTIONS };
+  return { button, group, fold, foldMarkup, foldLast, summaryLine, revealGroup, landOnRestore, keepFocus, submitOnEnter, note, textInput, fieldRow, row, codeBlock, statusLine, ownDevicesOf, managedViews, managedMember, youGroup, hostGroup, joinGroup, joinedGroup, reclaimGroup, HELD_ACTIONS };
 });

@@ -289,12 +289,14 @@
     }
 
     // One after another, stopping at the first that does not exit with code 0.
+    // Also at a project switch: what follows would start in the project that is open now (JB-510).
     async function runChain(list, ownerId) {
+      const key = rootKey();
       mark(ownerId, 1);
       try {
         for (const target of list) {
           const outcome = await startTarget(target, ownerId);
-          if (!outcome || outcome.ok !== true) return false;
+          if (!outcome || outcome.ok !== true || rootKey() !== key) return false;
         }
         return true;
       } finally {

@@ -11,7 +11,7 @@
  *   allowed; main keeps the final state, so only the last press undoes itself.
  * - The picker (`renderer-team-pop.js`) lists the team's `reaction_emoji`, eight to a row, arrows in two
  *   dimensions, Home, End; a message with 20 different reactions greys every emoji not already on it.
- * - Pin and Unpin (More, and the P key): no overlay, the foot says "Pinned by {name}" once the push arrives. A
+ * - Pin and Unpin (More, and the P key): no overlay, the row says "Pinned by {name}" once the push arrives. A
  *   control that cannot work now (read-only, offline, 20 reactions, 50 pins) is greyed with its reason and sends
  *   nothing; P says the reason in the foot ("Not pinned. {reason}").
  * Host text is untrusted: names and words through `escapeHtml`, an emoji only as text. */
@@ -224,14 +224,14 @@
 
     // ------------------------------------------------------------ what the row draws
 
-    // { chips, facts, note, sig } for a message row: the chips line, the pin mark, and the last refusal's words.
+    // { chips, pin, note, sig } for a message row: the chips line, the pin mark, and the last refusal's words.
     function parts(message, c) {
-      if (message.deleted) return { chips: '', facts: '', note: '', sig: '' };
+      if (message.deleted) return { chips: '', pin: '', note: '', sig: '' };
       const chips = chipsHtml(reactionsOf(message), c);
-      const facts = pinMark(message, c);
+      const pin = pinMark(message, c);
       const said = notes.get(message.id) || '';
       const note = said ? '<span class="team-failed">' + escapeHtml(said) + '</span>' : '';
-      return { chips, facts, note, sig: chips + '|' + facts + '|' + note + '|' + passOf(c).hasList };
+      return { chips, pin, note, sig: chips + '|' + pin + '|' + note + '|' + passOf(c).hasList };
     }
 
     // The action row's smiley: greyed, with its reason, while a reaction cannot be sent or the list is not in yet.

@@ -1,6 +1,7 @@
 /* The block sits in a Manage drawer under its own heading: no rule or box around it. */
 .model-library-image-engine {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 
@@ -113,6 +114,7 @@
   margin: 0;
   padding-inline-start: 1.25rem;
   display: grid;
+  grid-template-columns: minmax(0, 1fr); /* the long command scrolls in its box, never widens the drawer */
   gap: var(--space-2);
   color: var(--text-secondary);
   font-size: var(--font-size-sm);

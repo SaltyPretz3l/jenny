@@ -378,3 +378,15 @@ test('codeBlocks:plain streams an open fence unclamped and in its settled shape'
   const settled = markdownUtils.renderMarkdown(closed, options);
   assert.equal(model.units.at(-1).html, settled.slice(settled.indexOf('<div class="thinking-code-host">')).trimEnd());
 });
+
+test('with line breaks on, every streamed prefix breaks its lines where the settled reply does', () => {
+  const source = 'Line one\nline two\n\nNext\nagain\n\n- a\n  b\n- c\n\n> q1\n> q2\n\n```js\na\nb\n```\nafter\nlast';
+  const shape = (html) => html.replace(/<br\s*\/?>/g, '|').replace(/<[^>]+>/g, '').replace(/\s+/g, '');
+  let units = [];
+  for (let end = 1; end <= source.length; end += 1) {
+    const text = source.slice(0, end);
+    units = markdownUtils.renderStreamingMarkdownUnits(text, { breaks: true, previousUnits: units }).units;
+    assert.equal(shape(units.map((unit) => unit.html).join('')), shape(markdownUtils.renderMarkdown(text, { breaks: true })), JSON.stringify(text.slice(-20)));
+  }
+  assert.equal((markdownUtils.renderMarkdown(source, { breaks: true }).match(/<br/g) || []).length, 5);
+});

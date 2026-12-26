@@ -72,6 +72,11 @@
   flex-shrink: 0;
 }
 
+/* Shed by the status bar script when the bar does not fit. */
+.ide-statusbar > [hidden] {
+  display: none;
+}
+
 /* Left-most git branch segment (name-only for now). */
 .ide-statusbar-branch {
   display: inline-flex;

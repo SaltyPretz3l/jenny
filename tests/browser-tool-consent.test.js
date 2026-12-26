@@ -226,17 +226,25 @@ test('a per-call signal (Stop, or the user taking over) settles a pending card',
   const h = harness();
   const callSignal = new AbortController();
   const seen = [];
-  const { options } = bridge(h, { get: () => ({ async execute(input, opts) {
+  let given;
+  const { options, controller } = bridge(h, { get: () => ({ async execute(input, opts) {
     const decision = await opts.authorize({ tool_name: 'browser', tool_call_id: opts.callId, tool_input: input, one_off_only: true,
       messageFields: { browser_approval: APPROVAL } }, callSignal.signal);
     seen.push(decision);
     return { ok: false, status: 'cancelled', message: 'The user stopped this.' };
-  } }) });
+  } }) }, { waitForToolApproval: (service, streamId, sessionId, requestId, params, approvalController) => {
+    given = approvalController;
+    return waitForToolApproval(service, streamId, sessionId, requestId, params, approvalController, h.collector, h.binding);
+  } });
+  controller.turnMark = 'the turn';
   const pending = options.onElectronToolRequest(request());
   for (let attempt = 0; !h.service.pendingToolApprovals.size && attempt < 50; attempt += 1) await settle();
   assert.equal(h.service.pendingToolApprovals.size, 1);
   callSignal.abort();
   const result = await pending;
+  // Its own signal, and still the turn's answer to "is anybody there" and to a decision on a paired phone.
+  assert.equal(given.signal, callSignal.signal);
+  assert.equal(given.turnMark, 'the turn');
   assert.deepEqual(seen, [false]);
   assert.equal(h.service.pendingToolApprovals.size, 0, 'the waiter is gone');
   assert.equal(result.metadata.status, 'cancelled');

@@ -82,6 +82,7 @@ function setup() {
     async refreshStatusSnapshot() { return null; },
   };
   registerAuxiliaryIpcHandlers({
+    ipcAuthorization: { authorize: () => true },
     ipcMainLike: { handle(channel, handler) { handlers.set(channel, handler); } },
     backendService,
     shellConfigService: shell,

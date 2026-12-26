@@ -442,6 +442,7 @@
     const source = persisted && typeof persisted === 'object' ? persisted : {};
     // A stale tree must not overwrite the legacy fields applied below (rebuilt at the end).
     ide.workbenchLayout = null;
+    ide.chatDockFirstVisit = !source.workbenchLayout; // not saved: no layout stored yet (row 261)
     const rawTabs = Array.isArray(source.openTabs) ? source.openTabs : [];
     ide.openTabs = [];
     const seen = new Set();

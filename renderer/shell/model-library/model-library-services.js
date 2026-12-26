@@ -29,7 +29,7 @@
   var READY_EVENT = 'model-library-services-ready';
   var KINDS = ['chat', 'image', 'cloud'];
   var TONES = { ready: true, warn: true, off: true, busy: true };
-  var FOCUSABLE = 'button:not([disabled]),[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+  var FOCUSABLE = 'button:not([disabled]),[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),summary,[tabindex]:not([tabindex="-1"])';
   var memo = new WeakMap();
 
   function kindLabel(kind) {

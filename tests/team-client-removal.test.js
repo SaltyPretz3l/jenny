@@ -452,3 +452,24 @@ test('a team file left with no key is a needs_repair row that Remove clears', as
   assert.equal(loadClientFile(s.host.userData, s.me.teamId).ok, false, 'the file is gone');
   assert.deepEqual(next.snapshot().teams, []);
 });
+
+// Owner picks 2026-12-25 (C1): a team whose host is gone can be dropped from this PC, mid-dial too.
+test('removeTeam on an offline team that is still dialing stops the dials, deletes the team and its key, and it stays gone', async (t) => {
+  const { host, service, me } = await memberWithChat(t);
+  await host.stopHostBridge();
+  await host.waitForState(me.teamId, 'offline');
+  assert.equal((await service.handle('leave', { team_id: me.teamId })).error.reason, 'team_not_connected', 'the host cannot be told');
+  assert.deepEqual(await service.handle('removeTeam', { team_id: me.teamId }), { ok: true });
+  assert.equal(loadClientFile(host.userData, me.teamId).reason, 'team_client_missing');
+  assert.equal(host.secureStore.values.has(`team_device_key:${me.teamId}`), false);
+  const spawns = host.memberSpawner.spawns.length;
+  await new Promise((resolve) => { setTimeout(resolve, 200); });
+  assert.equal(host.memberSpawner.spawns.length, spawns, 'nothing dials any more');
+  assert.equal(host.liveMemberChildren().length, 0);
+  // A restart, with the host back: nothing returns.
+  await service.stopAll();
+  await host.startHostBridge();
+  const again = host.createService();
+  await again.startExisting();
+  assert.deepEqual(again.snapshot().teams, []);
+});

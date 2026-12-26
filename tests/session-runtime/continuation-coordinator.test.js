@@ -153,30 +153,6 @@ test('captured provider, project, attempt and work revision are reasserted betwe
 });
 
 
-test('dependency checkpoint requires independent durable proof and preserves completed spawn references', t => {
-  const f = fixture(t);
-  const input = structuredClone(f.input);
-  input.proposal.tool_calls[0].tool_id = 'session_wait';
-  input.position.current_iteration = 2;
-  input.position.completed_iterations = 2;
-  input.position.tool_calls_consumed = 2;
-  input.eligibility.prior_outcome_count = 1;
-  input.eligibility.emitted_tool_execution_count = 1;
-  input.wait = { kind: 'dependency', operation_id: 'call_1', resource_class: null, dependency_id: 'child_1' };
-  input.completedSpawnRefs = [{ call_id: 'spawn_1', child_work_id: 'child_1', result_sha256: 'f'.repeat(64) }];
-  assert.throws(() => f.coordinator.publish(input), /runtime_continuation_dependency_unproven/);
-  assert.equal(f.state.published, false);
-  f.coordinator.validateDependency = value => {
-    assert.deepEqual(value.completedSpawnRefs, input.completedSpawnRefs);
-    assert.equal(value.wait.dependency_id, 'child_1');
-    return true;
-  };
-  const reference = f.coordinator.publish(input);
-  assert.deepEqual(f.store.read(reference, f.state.work).completed_spawn_refs, input.completedSpawnRefs);
-  assert.equal(f.store.read(reference, f.state.work).kind, 'before_dependency_wait');
-});
-
-
 test('decision rechecks preserve the captured input bundle at every publication boundary', t => {
   const f = fixture(t);
   const decision = { kind: 'approval', call_id: 'call_1', decision_id: 'decision_1', execution_started: false };

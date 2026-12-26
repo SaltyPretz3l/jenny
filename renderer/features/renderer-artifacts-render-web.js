@@ -63,9 +63,30 @@
     ALLOW_DATA_ATTR: false,
   };
 
+  function resolveSafeMarkdownPolicy() {
+    if (typeof globalThis !== 'undefined' && (globalThis.sharedSafeMarkdown || globalThis.markdownSanitizePolicy)) {
+      return globalThis.sharedSafeMarkdown || globalThis.markdownSanitizePolicy;
+    }
+    try { return require('../../shared/safe-markdown'); } catch (_e) { /* unavailable */ }
+    return null;
+  }
+
+  // The chat markdown policy hook (class allowlist, rel on targets) is normally
+  // installed on the shared DOMPurify instance by markdown-utils on its first
+  // render. An artifact can render before any markdown does, so install it here
+  // too, under the same instance flag markdown-utils checks, so it never runs twice.
+  function ensurePolicyHook(purify) {
+    if (!purify || typeof purify.addHook !== 'function' || purify.__jennyMarkdownPolicyHook) return;
+    const policy = resolveSafeMarkdownPolicy();
+    if (!policy || typeof policy.hardenAttributes !== 'function') return;
+    purify.addHook('afterSanitizeAttributes', policy.hardenAttributes);
+    purify.__jennyMarkdownPolicyHook = true;
+  }
+
   function sanitizeHtmlArtifactMarkup(rawHtml) {
     const purify = resolveDOMPurify();
     if (!purify || typeof purify.sanitize !== 'function') return '';
+    ensurePolicyHook(purify);
     return purify.sanitize(String(rawHtml || ''), HTML_ARTIFACT_SANITIZE);
   }
 

@@ -469,8 +469,8 @@ test('Settings: the first-run You group stays while no team exists', async (t) =
 
 test('the activity log says a changed name in a sentence', () => {
   const who = (id) => (id === 'member_dot' ? 'Dot' : '');
-  assert.equal(words().activityText({ kind: 'member_profile_changed', actor_member_id: 'member_dot' }, who), 'Dot changed their name or PC name.');
-  assert.equal(words().activityText({ kind: 'member_profile_changed' }, who), 'Someone changed their name or PC name.');
+  assert.equal(words().activityText({ kind: 'member_profile_changed', actor_member_id: 'member_dot' }, who), 'Dot updated a name, icon or PC name');
+  assert.equal(words().activityText({ kind: 'member_profile_changed' }, who), 'Someone updated a name, icon or PC name');
 });
 
 // In the app the owner's membership loads at launch, so their row is there and only offline while their server is down.
@@ -517,7 +517,7 @@ test('Firewall on this PC: Linux says to run the command once in a terminal, in 
   const fw = fwRow(h);
   assert.equal(fw.querySelector('.settings-field-title').textContent, 'Firewall on this PC');
   assert.equal(fw.querySelector('.settings-field-help').textContent,
-    'Nobody has connected from another PC yet. If people cannot join, this PC’s firewall may be blocking them. Run this once in a terminal; it asks for your password. Jenny cannot run it for you.');
+    'Nobody has connected from another PC yet. If people cannot join, this PC’s firewall may be blocking them. Run this once in a terminal; it asks for your password. Jenny cannot run it for you. The rules stay after the team stops: delete them when you no longer host one.');
   assert.equal(fw.querySelector('.team-set-code.team-fw__code code').textContent, FW_UFW);
   assert.equal(h.q('[data-team-group="server"] .settings-field'), fw, 'the first row of This server');
   h.copied.length = 0;
@@ -531,7 +531,7 @@ test('Firewall on this PC: Linux says to run the command once in a terminal, in 
 test('Firewall on this PC: Windows says Windows asked once, with the PowerShell command; two commands each get a block', async (t) => {
   const win = await fwPage(t, fwHost('win32', [{ tool: 'windows', text: FW_WIN }]));
   assert.equal(fwRow(win).querySelector('.settings-field-help').textContent,
-    'Nobody has connected from another PC yet. Windows asked once whether to allow Jenny on your network. If that was dismissed, run this once in PowerShell as administrator.');
+    'Nobody has connected from another PC yet. Windows asked once whether to allow Jenny on your network. If that was dismissed, run this once in PowerShell as administrator. The rules stay after the team stops: delete them when you no longer host one.');
   assert.equal(fwRow(win).querySelector('code').textContent, FW_WIN);
   const two = await fwPage(t, fwHost('linux', [{ tool: 'ufw', text: FW_UFW }, { tool: 'firewalld', text: 'sudo firewall-cmd --reload' }]));
   assert.deepEqual([...fwRow(two).querySelectorAll('code')].map((el) => el.textContent), [FW_UFW, 'sudo firewall-cmd --reload']);

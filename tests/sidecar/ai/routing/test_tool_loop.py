@@ -135,8 +135,9 @@ class _StubMCPClient:
         *,
         timeout_seconds: float | None = None,
         cancel_handle: object = None,
+        on_output_chunk: object = None,
     ) -> object:
-        _ = (timeout_seconds, cancel_handle)
+        _ = (timeout_seconds, cancel_handle, on_output_chunk)
         self.executions.append((tool_name, dict(arguments)))
         return SimpleNamespace(
             tool_name=tool_name,
@@ -4516,7 +4517,7 @@ def test_merge_generation_usage_sums_the_prompt_cache_counters() -> None:
     })
     second = GenerationUsage(input_tokens=60, raw_usage={
         "input_tokens": 12, "cache_read_input_tokens": 40, "cache_creation_input_tokens": 8,
-        "cache_creation_1h_input_tokens": 8,
+        "cache_creation_1h_input_tokens": 8, "long_prompt_input_tokens": 60,
     })
     merged = _merge_generation_usage(first, second)
     assert merged is not None
@@ -4526,6 +4527,7 @@ def test_merge_generation_usage_sums_the_prompt_cache_counters() -> None:
         "cache_creation_input_tokens": 48,
         "cache_creation_1h_input_tokens": 48,
         "cache_creation_5m_input_tokens": 0,
+        "long_prompt_input_tokens": 60,
     }
     # A usage with no cache counters (a local engine) gains none.
     plain = _merge_generation_usage(

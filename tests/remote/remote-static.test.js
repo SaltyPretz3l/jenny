@@ -7,9 +7,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const zlib = require('node:zlib');
+const { fileSymlinkSkip, linkDirectory } = require('../helpers/platform-skips');
 const test = require('node:test');
 
-const { loadRemoteStaticAssets, STATIC_ROUTES } = require('../../services/remote/remote-static');
+const { loadRemoteStaticAssets, STATIC_ROUTES, THEME_SHEET_IDS } = require('../../services/remote/remote-static');
+const { THEME_INPUTS } = require('../../scripts/build-remote-pwa');
+const { THEME_IDS, themeSheetHref } = require('../../renderer/remote/remote-palette');
 
 const MIB = 1024 * 1024;
 
@@ -18,6 +22,14 @@ function tempBase(t) {
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));
   return base;
 }
+
+test('text files are packed for a browser that takes it, pictures are not', async (t) => {
+  const { assets } = loadRemoteStaticAssets({ dir: writeBuild(tempBase(t)) });
+  const app = assets.get('/app.js');
+  while (!app.packed) await new Promise((resolve) => { setTimeout(resolve, 5); });
+  assert.deepEqual(zlib.gunzipSync(app.packed), app.body);
+  assert.equal(assets.get('/icon-192.png').packed, undefined);
+});
 
 // A complete build directory (every file the phone page can have) under base/build.
 function writeBuild(base, { skip = [] } = {}) {
@@ -80,6 +92,27 @@ test('an optional file that is absent is simply not in the map', (t) => {
   assert.deepEqual([...result.assets.keys()].sort(), ['/', '/app.js', '/manifest.json', '/styles.css']);
 });
 
+test('every theme on disk has one closed route, and the build and the phone name the same ones', (t) => {
+  const onDisk = fs.readdirSync(path.resolve(__dirname, '../../styles'))
+    .map((name) => /^palette-(.+)\.css$/.exec(name)).filter(Boolean).map((match) => match[1]).sort();
+  assert.deepEqual([...THEME_SHEET_IDS].sort(), onDisk);
+  assert.deepEqual(THEME_INPUTS.map((file) => file.replace(/^styles\/palette-|\.css$/g, '')).sort(), onDisk);
+  assert.deepEqual(THEME_IDS.filter((id) => id !== 'midnight').sort(), onDisk);
+  // Slate and Chalk are inside styles.css, so the phone never asks for their sheets.
+  assert.deepEqual(THEME_IDS.filter((id) => themeSheetHref(id)).sort(), onDisk.filter((id) => id !== 'slate' && id !== 'chalk'));
+  for (const id of THEME_IDS.filter((name) => themeSheetHref(name))) assert.ok(STATIC_ROUTES[themeSheetHref(id)], id);
+
+  const dir = writeBuild(tempBase(t));
+  fs.mkdirSync(path.join(dir, 'themes'));
+  fs.writeFileSync(path.join(dir, 'themes', 'aurora.css'), ':root{}');
+  fs.writeFileSync(path.join(dir, 'themes', 'other.css'), 'secret');
+  const { assets } = loadRemoteStaticAssets({ dir });
+  assert.equal(assets.get('/themes/aurora.css').contentType, 'text/css; charset=utf-8');
+  assert.equal(assets.get('/themes/aurora.css').body.toString('utf8'), ':root{}');
+  assert.equal(assets.has('/themes/other.css'), false, 'nothing is served by pattern');
+  assert.equal(assets.has('/themes/paper.css'), false, 'a theme that was not built is not served');
+});
+
 test('a missing required file is not_built', (t) => {
   for (const name of ['index.html', 'app.js', 'styles.css', 'manifest.json']) {
     const dir = writeBuild(tempBase(t), { skip: [name] });
@@ -88,21 +121,25 @@ test('a missing required file is not_built', (t) => {
   assert.deepEqual(loadRemoteStaticAssets({ dir: path.join(tempBase(t), 'absent') }), { ok: false, reason: 'not_built' });
 });
 
-test('a directory or a symlink in place of a file makes the whole load invalid', (t) => {
+test('a directory or a linked directory in place of a file makes the whole load invalid', (t) => {
   const asDirectory = writeBuild(tempBase(t), { skip: ['app.js'] });
   fs.mkdirSync(path.join(asDirectory, 'app.js'));
   assert.deepEqual(loadRemoteStaticAssets({ dir: asDirectory }), { ok: false, reason: 'invalid' });
 
   const base = tempBase(t);
+  const asLink = writeBuild(base, { skip: ['app.js'] });
+  const outside = path.join(base, 'outside');
+  fs.mkdirSync(outside);
+  linkDirectory(outside, path.join(asLink, 'app.js'));
+  assert.deepEqual(loadRemoteStaticAssets({ dir: asLink }), { ok: false, reason: 'invalid' });
+});
+
+test('a symlink in place of a file makes the whole load invalid', { skip: fileSymlinkSkip() }, (t) => {
+  const base = tempBase(t);
   const dir = writeBuild(base, { skip: ['sw.js'] });
   const outside = path.join(base, 'outside.js');
   fs.writeFileSync(outside, 'secret');
-  try {
-    fs.symlinkSync(outside, path.join(dir, 'sw.js'), 'file');
-  } catch (error) {
-    t.skip(`this platform refuses to create a symlink (${error.code})`);
-    return;
-  }
+  fs.symlinkSync(outside, path.join(dir, 'sw.js'), 'file');
   assert.deepEqual(loadRemoteStaticAssets({ dir }), { ok: false, reason: 'invalid' });
 });
 

@@ -1,0 +1,590 @@
+{
+  "payloads": [
+    {
+      "type": "started",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>"
+    },
+    {
+      "type": "thinking_status",
+      "text": "Starting iteration 1/100000...",
+      "thinkingId": "think_<stream-1>_iter1",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 1,
+      "sequenceEnd": 1,
+      "channel": "control",
+      "channelSequence": 1,
+      "channelSequenceEnd": 1,
+      "phase": {
+        "thinkingId": "think_<stream-1>_iter1"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "phase_started",
+      "phaseId": "phase_text_<stream-1>_iter1_1",
+      "phaseKind": "text",
+      "iteration": 1,
+      "thinkingId": "",
+      "toolCallId": "",
+      "toolName": "",
+      "summary": "Writing response",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 2,
+      "sequenceEnd": 2,
+      "channel": "phase",
+      "channelSequence": 1,
+      "channelSequenceEnd": 1,
+      "phase": {
+        "phaseId": "phase_text_<stream-1>_iter1_1",
+        "phaseKind": "text",
+        "iteration": 1,
+        "summary": "Writing response"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "delta",
+      "content": "A first try that breaks",
+      "aggregate": "A first try that breaks",
+      "aggregateLength": 23,
+      "tokenSequence": 2,
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 4,
+      "sequenceEnd": 4,
+      "channel": "response",
+      "channelSequence": 2,
+      "channelSequenceEnd": 2,
+      "phase": {
+        "phaseId": "phase_text_<stream-1>_iter1_1",
+        "phaseKind": "text",
+        "iteration": 1,
+        "summary": "Writing response"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "stream_reset",
+      "reason": "provider_retry",
+      "next_assistant_message_id": "assistant_<stream-1>_seg0",
+      "preserve_prior_segments": false,
+      "discard_scope": "all",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 5,
+      "sequenceEnd": 5,
+      "channel": "control",
+      "channelSequence": 2,
+      "channelSequenceEnd": 2,
+      "phase": null,
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "phase_started",
+      "phaseId": "phase_text_<stream-1>_iter1_1",
+      "phaseKind": "text",
+      "iteration": 1,
+      "thinkingId": "",
+      "toolCallId": "",
+      "toolName": "",
+      "summary": "Writing response",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 6,
+      "sequenceEnd": 6,
+      "channel": "phase",
+      "channelSequence": 2,
+      "channelSequenceEnd": 2,
+      "phase": {
+        "phaseId": "phase_text_<stream-1>_iter1_1",
+        "phaseKind": "text",
+        "iteration": 1,
+        "summary": "Writing response"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "delta",
+      "content": "Hello again.",
+      "aggregate": "Hello again.",
+      "aggregateLength": 12,
+      "tokenSequence": 2,
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 8,
+      "sequenceEnd": 8,
+      "channel": "response",
+      "channelSequence": 4,
+      "channelSequenceEnd": 4,
+      "phase": {
+        "phaseId": "phase_text_<stream-1>_iter1_1",
+        "phaseKind": "text",
+        "iteration": 1,
+        "summary": "Writing response"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "phase_completed",
+      "phaseId": "phase_text_<stream-1>_iter1_1",
+      "phaseKind": "text",
+      "iteration": 1,
+      "thinkingId": "",
+      "toolCallId": "",
+      "toolName": "",
+      "summary": "Writing response",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 9,
+      "sequenceEnd": 9,
+      "channel": "phase",
+      "channelSequence": 3,
+      "channelSequenceEnd": 3,
+      "phase": {
+        "phaseId": "phase_text_<stream-1>_iter1_1",
+        "phaseKind": "text",
+        "iteration": 1,
+        "summary": "Writing response"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "complete",
+      "content": "Hello again.",
+      "usage": {
+        "input_tokens": 1200,
+        "output_tokens": 40,
+        "total_tokens": 1240,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+        "cache_creation_1h_input_tokens": 0,
+        "estimated": false,
+        "context_tokens_estimate": 0,
+        "context_used_tokens": 1200,
+        "context_used_source": "provider",
+        "context_window": 32768,
+        "last_request_input_tokens": 1200,
+        "compact_threshold_tokens": 0,
+        "cost_usd": null,
+        "cost_source": "unavailable",
+        "model": "replay-model",
+        "provider": "replay"
+      },
+      "discardedDrafts": {
+        "count": 1,
+        "latest_reason": "provider_retry"
+      },
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "canonicalTurnEvents": [
+        {
+          "event_id": "<turn-1>:user_prompt:0",
+          "turn_id": "<turn-1>",
+          "kind": "user_prompt",
+          "status": "",
+          "primary_message_id": "user_<stream-1>",
+          "source_message_ids": [
+            "user_<stream-1>"
+          ],
+          "target_message_id": "",
+          "tool_call_id": "",
+          "segment_group_index": null,
+          "phase_id": "",
+          "started_at": "<time>",
+          "completed_at": "<time>",
+          "payload": {
+            "content": "Say hello.",
+            "attachments": []
+          }
+        },
+        {
+          "event_id": "<stream-1>:canonical:10",
+          "turn_id": "<turn-1>",
+          "kind": "assistant_text_segment",
+          "status": "",
+          "primary_message_id": "assistant_<stream-1>",
+          "source_message_ids": [
+            "assistant_<stream-1>"
+          ],
+          "target_message_id": "",
+          "tool_call_id": "",
+          "segment_group_index": 0,
+          "phase_id": "",
+          "started_at": "<time>",
+          "completed_at": "<time>",
+          "payload": {
+            "text": "Hello again.",
+            "assistant_phase": "final_answer",
+            "segment_id": "assistant_<stream-1>_seg_0",
+            "segment_group_index": 0,
+            "completion_source": "model",
+            "trace_id": "<stream-1>",
+            "canonical_event_type": "text_part_completed",
+            "canonical_part_id": "<turn-1>:text_part:10",
+            "canonical_seq": 10
+          }
+        }
+      ],
+      "terminalStatus": "complete",
+      "durability": {
+        "state": "saved",
+        "reason": null,
+        "repairDurable": null,
+        "artifactId": null
+      }
+    }
+  ],
+  "checkpoints": [
+    {
+      "after": "started",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "row",
+          "row_id": "row:<receipt-2>:user_prompt:0",
+          "turn_id": "<receipt-2>",
+          "message_id": "user_<receipt-2>",
+          "text": "Say hello."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "thinking_status",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Say hello."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "phase_started",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Say hello."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "stream_reset",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Say hello."
+        },
+        {
+          "kind": "assistant_text",
+          "drawn_from": "row",
+          "row_id": "row:assistant_text:<turn-1>:0:discarded",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "assistant_phase": "final_answer",
+          "segment": -1,
+          "discard_anchor": true,
+          "discard_reason": "provider_retry",
+          "text": "A first try that breaks"
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "phase_started",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Say hello."
+        },
+        {
+          "kind": "assistant_text",
+          "drawn_from": "row",
+          "row_id": "row:assistant_text:<turn-1>:0:discarded",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "assistant_phase": "final_answer",
+          "segment": -1,
+          "discard_anchor": true,
+          "discard_reason": "provider_retry",
+          "text": "A first try that breaks"
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "phase_completed",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Say hello."
+        },
+        {
+          "kind": "assistant_text",
+          "drawn_from": "row",
+          "row_id": "row:assistant_text:<turn-1>:0:discarded",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "assistant_phase": "final_answer",
+          "segment": -1,
+          "discard_anchor": true,
+          "discard_reason": "provider_retry",
+          "text": "A first try that breaks"
+        },
+        {
+          "kind": "assistant_text",
+          "drawn_from": "row",
+          "row_id": "row:assistant_text:<turn-1>:0",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>_seg0",
+          "assistant_phase": "final_answer",
+          "segment": 0,
+          "text": "Hello again."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "complete",
+      "phase": "ending",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "row",
+          "row_id": "row:<turn-1>:user_prompt:0",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "text": "Say hello."
+        },
+        {
+          "kind": "assistant_text",
+          "drawn_from": "row",
+          "row_id": "row:assistant_text:<turn-1>:0",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "assistant_phase": "final_answer",
+          "segment": 0,
+          "text": "Hello again."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "settled",
+      "phase": "terminal",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "row",
+          "row_id": "row:<turn-1>:user_prompt:0",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "text": "Say hello."
+        },
+        {
+          "kind": "assistant_text",
+          "drawn_from": "row",
+          "row_id": "row:assistant_text:<turn-1>:0",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "assistant_phase": "final_answer",
+          "segment": 0,
+          "text": "Hello again."
+        }
+      ],
+      "decisions": []
+    }
+  ],
+  "stored": {
+    "rows": [
+      {
+        "kind": "user_bubble",
+        "drawn_from": "row",
+        "row_id": "row:<turn-1>:user_prompt:0",
+        "turn_id": "<turn-1>",
+        "message_id": "user_<stream-1>",
+        "text": "Say hello."
+      },
+      {
+        "kind": "assistant_text",
+        "drawn_from": "row",
+        "row_id": "row:assistant_text:<turn-1>:0",
+        "turn_id": "<turn-1>",
+        "message_id": "assistant_<stream-1>",
+        "assistant_phase": "final_answer",
+        "segment": 0,
+        "text": "Hello again."
+      }
+    ]
+  },
+  "reopened": {
+    "rows": [
+      {
+        "kind": "user_bubble",
+        "drawn_from": "row",
+        "row_id": "row:<turn-1>:user_prompt:0",
+        "turn_id": "<turn-1>",
+        "message_id": "user_<stream-1>",
+        "text": "Say hello."
+      },
+      {
+        "kind": "assistant_text",
+        "drawn_from": "row",
+        "row_id": "row:assistant_text:<turn-1>:0",
+        "turn_id": "<turn-1>",
+        "message_id": "assistant_<stream-1>",
+        "assistant_phase": "final_answer",
+        "segment": 0,
+        "text": "Hello again."
+      }
+    ],
+    "decisions": []
+  }
+}

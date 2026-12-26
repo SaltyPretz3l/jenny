@@ -33,8 +33,9 @@ const { TERMINAL_ERROR_CODES } = require('./backend/error-codes');
 const { t } = require('./i18n-main');
 const { createTerminalOutputQueue } = require('./workspace-terminal-output-queue');
 const { createTerminalTail } = require('./workspace-terminal-tail');
-const { detectProfiles, defaultProfileId, spawnCandidates, resolveContainedCwd } = require('./workspace-pty-profiles');
+const { detectProfiles, defaultProfileId, spawnCandidates, resolveContainedCwd, closeUnstarted, watchLateStart } = require('./workspace-pty-profiles');
 const { createExecContextResolver } = require('./workspace-exec-context');
+const { describeShellStartFailure } = require('./terminal-start-folder');
 
 const MAX_CHUNK_BYTES = 64 * 1024; // per onData event (matches the run-task service)
 const MAX_WRITE_BYTES = 16 * 1024; // per write() call
@@ -45,6 +46,7 @@ const ROWS_MAX = 300;
 const DEFAULT_COLS = 80;
 const DEFAULT_ROWS = 24;
 const TERMINATION_TIMEOUT_MS = 2000;
+const START_TIMEOUT_MS = 20_000; // a shell that Windows has not created by then never comes (JB-371)
 const MAX_SESSIONS = 4; // owner decision F3: at most 4 terminals
 const DEFAULT_SLOT = 1;
 
@@ -190,6 +192,16 @@ class WorkspacePtyService {
     return true;
   }
 
+  _spawnFailed(error, folder) {
+    const message = String(error?.message || error || '');
+    this._log('WARN', 'workspace_pty.spawn_failed', { message });
+    return {
+      ok: false, available: true,
+      code: TERMINAL_ERROR_CODES.SPAWN_FAILED,
+      message: describeShellStartFailure(message, folder),
+    };
+  }
+
   _wire(session) {
     const { pty } = session;
     pty.onExit((info) => this._settleSession(session, info));
@@ -216,6 +228,18 @@ class WorkspacePtyService {
   _dropTail(session) {
     try { session.tail?.clear(); } catch (_error) { /* the tail is discarded either way */ }
     session.tail = null;
+  }
+
+  // null once the shell runs or its session ended (a kill, an exit), else why it did not start.
+  async _startOutcome(lateStart, exitPromise) {
+    let timer = null;
+    const timeout = new Promise((resolve) => {
+      timer = this._setTimeout(() => resolve(Object.assign(new Error('The shell did not start in time.'), { code: 'start_timeout' })), START_TIMEOUT_MS);
+      timer?.unref?.();
+    });
+    const outcome = await Promise.race([lateStart, exitPromise.then(() => null), timeout]);
+    this._clearTimeout(timer);
+    return outcome;
   }
 
   async _waitForExit(session) {
@@ -371,6 +395,7 @@ class WorkspacePtyService {
     const candidates = spawnCandidates(this._profiles(), profileId, this._platform, context.location);
 
     let pty = null;
+    let lateStart = null;
     let chosen = null;
     let chosenProfileId = '';
     let lastError = null;
@@ -378,6 +403,7 @@ class WorkspacePtyService {
       try {
         const { file, args } = context.wrapSpawn(candidate.file, candidate.args, { cwd, term: true });
         pty = ptyModule.spawn(file, args, opts);
+        lateStart = watchLateStart(pty);
         chosen = candidate.file;
         chosenProfileId = candidate.profileId;
         break;
@@ -385,17 +411,7 @@ class WorkspacePtyService {
         lastError = error;
       }
     }
-    if (!pty) {
-      this._log('WARN', 'workspace_pty.spawn_failed', {
-        message: String(lastError?.message || lastError || ''),
-      });
-      return {
-        ok: false,
-        available: true,
-        code: TERMINAL_ERROR_CODES.SPAWN_FAILED,
-        message: t('main.workspacePty.shellStartFailed', 'Could not start the terminal shell: {error}', { error: String(lastError?.message || lastError || '') }),
-      };
-    }
+    if (!pty) return this._spawnFailed(lastError, cwd);
 
     // 5. Session id + registry (HOLD the IPty handle, never pty.pid).
     this._sessionCounter += 1;
@@ -425,6 +441,13 @@ class WorkspacePtyService {
         message: t('main.workspacePty.eventHandlersFailed', 'The terminal engine could not attach its event handlers.'),
         terminationConfirmed,
       };
+    }
+
+    const startError = lateStart ? await this._startOutcome(lateStart, exitPromise) : null;
+    if (startError) {
+      if (startError.code === 'start_timeout') closeUnstarted(pty);
+      this._settleSession(session, {});
+      return this._spawnFailed(startError);
     }
 
     this._log('INFO', 'workspace_pty.started', { profile: chosenProfileId, slot: safeSlot });

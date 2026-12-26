@@ -54,6 +54,40 @@ async function listProcessRows({
   }
 }
 
+// Traces of one program run in the live process table: `pids` name `token` on their command line or run from `folder`,
+// `unreadable` are the ones whose program Windows would not show. This lookup's own process is left out. `ok: false`
+// when the lookup failed or was cut short, so an unreadable table never reads as "none". `token` and `folder` are
+// compared here, never put into the query.
+async function findProgramTraces({ token, folder }, { platform = process.platform, execFileImpl = execFile, timeoutMs = 8000 } = {}) {
+  const failed = { ok: false, pids: [], unreadable: [] };
+  const windows = platform === 'win32';
+  const fold = (value) => (windows ? String(value || '').replace(/\//g, '\\').toLowerCase() : String(value || ''));
+  const home = fold(folder);
+  if (!token || !home) return failed;
+  try {
+    const output = await new Promise((resolve, reject) => {
+      execFileImpl(windows ? 'powershell' : 'ps', windows
+        ? ['-NoProfile', '-NonInteractive', '-Command', "$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID } | ForEach-Object { \"$($_.ProcessId)`t$($_.ExecutablePath)`t$(\"$($_.CommandLine)\" -replace '\\s+',' ')\" }; 'done'"]
+        : ['-eo', 'pid=,args='], {
+        windowsHide: true, env: sanitizeSpawnEnv(process.env), timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, encoding: 'utf8',
+      }, (error, stdout) => (error ? reject(error) : resolve(String(stdout || ''))));
+    });
+    const lines = output.split(/\r?\n/).filter((line) => line.trim());
+    if ((windows && lines.pop()?.trim() !== 'done') || !lines.length) return failed;
+    const found = { ok: true, pids: [], unreadable: [] };
+    for (const line of lines) {
+      const pid = Number.parseInt(line, 10);
+      if (!Number.isSafeInteger(pid) || pid < 0) return failed;
+      const program = windows ? fold(line.split('\t')[1]) : line.trim().replace(/^\d+\s+/, '');
+      if (line.includes(token) || program.startsWith(home + (windows ? '\\' : '/'))) found.pids.push(pid);
+      else if (!program) found.unreadable.push(pid);
+    }
+    return found;
+  } catch (_error) {
+    return failed;
+  }
+}
+
 function indexRows(rows) {
   const byPid = new Map();
   const children = new Map();
@@ -199,6 +233,6 @@ async function killTreeWithProof(pid, {
 }
 
 module.exports = {
-  CLOCK_SLACK_MS, listProcessRows, indexRows, collectDescendants, enumerateDescendants, selectRootSurvivors, terminatePids,
+  CLOCK_SLACK_MS, listProcessRows, findProgramTraces, indexRows, collectDescendants, enumerateDescendants, selectRootSurvivors, terminatePids,
   confirmAllGone, killTreeWithProof,
 };

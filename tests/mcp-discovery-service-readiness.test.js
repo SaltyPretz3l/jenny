@@ -9,6 +9,7 @@ const path = require('node:path');
 const test = require('node:test');
 
 const { McpDiscoveryService } = require('../services/mcp-discovery-service');
+const { remoteMcpToolNames } = require('../services/backend/session-lockdown-gate');
 const { pendingTrust } = require('../services/mcp-config-store');
 // Stands in for main's native question about a stdio command (JB-001): the user says yes.
 const yes = async () => true;
@@ -222,4 +223,67 @@ test('JB-089: readiness probe asks confirmStdio with the exact doctor launch com
   assert.equal((await staleService.checkReadiness({ name: 'rea' })).error.code, 'readiness_unconsented');
   assert.equal(staleAsked, 0);
   assert.equal(probes, 0);
+});
+
+test('Force local leaves remote servers out of the sidecar config and keeps local ones (JB-404)', () => {
+  const directory = userData();
+  const stdio = { name: 'stdio_ok', transport: 'stdio', command: 'node', args: ['server.js'] };
+  const remote = { name: 'remote', transport: 'sse', url: 'https://mcp.example.test/sse', auth: { kind: 'bearer', secret_ref: 'mcp:remote' } };
+  writeConfig(directory, [approvedServer(stdio), approvedServer(remote)], { mcp_sse_enabled: true });
+  let mode = 'local_only';
+  const service = new McpDiscoveryService({ confirmStdio: yes, userDataPath: directory,
+    backendService: { offlineIntelligenceService: { getMode: () => mode } } });
+  const held = service.getSidecarConfig();
+  assert.equal(held.mcp_sse_enabled, false);
+  assert.deepEqual(held.mcp_servers.map((row) => row.name), ['stdio_ok']);
+  mode = 'disabled';
+  assert.deepEqual(service.getSidecarConfig().mcp_servers.map((row) => row.name), ['stdio_ok', 'remote']);
+});
+
+function forceLocalFixture() {
+  const directory = userData();
+  const stdio = { name: 'stdio_ok', transport: 'stdio', command: 'node', args: ['server.js'] };
+  const remote = { name: 'remote', transport: 'sse', url: 'https://mcp.example.test/sse' };
+  const near = { name: 'near', transport: 'sse', url: 'http://127.0.0.1:7777/sse' };
+  const prompts = [{ name: 'review', description: '', arguments: [] }];
+  writeConfig(directory, [stdio, remote, near].map((row) => ({ ...approvedServer(row), prompts,
+    trust: { ...approvedServer(row).trust, advertised_prompts_digest: 'b'.repeat(64) } })), { mcp_config_schema_version: 2, mcp_sse_enabled: true });
+  const state = { mode: 'local_only', sent: [], answer: async () => ({ ok: true, tools: [], tools_digest: 'a'.repeat(64), tool_count: 0, text: 'x' }) };
+  const service = new McpDiscoveryService({ confirmStdio: yes, userDataPath: directory, backendService: {
+    currentStatus: {}, offlineIntelligenceService: { getMode: () => state.mode },
+    sidecarClient: { connected: true, request: (method, params, options) => { state.sent.push(params.server.name || params.server); return state.answer(options); } },
+  } });
+  return { service, state };
+}
+
+test('Force local refuses a Test and a prompt of a remote server, and keeps both for one that runs here (JB-503)', async () => {
+  const { service, state } = forceLocalFixture();
+  for (const name of ['remote', 'near']) {
+    for (const answer of [await service.testServer({ name }), await service.getPrompt({ name, prompt: 'review', arguments: {} })]) {
+      assert.deepEqual([answer.ok, answer.error?.code], [false, 'force_local'], name);
+    }
+  }
+  assert.deepEqual(state.sent, []);
+  assert.equal((await service.testServer({ name: 'stdio_ok' })).ok, true);
+  assert.equal((await service.getPrompt({ name: 'stdio_ok', prompt: 'review', arguments: {} })).ok, true);
+  state.mode = 'disabled';
+  assert.equal((await service.testServer({ name: 'remote' })).ok, true);
+  assert.equal((await service.getPrompt({ name: 'remote', prompt: 'review', arguments: {} })).ok, true);
+  assert.deepEqual(state.sent, ['stdio_ok', 'stdio_ok', 'remote', 'remote']);
+});
+
+test('Force local going on stops a Test of a remote server that is still running (JB-503)', async () => {
+  const { service, state } = forceLocalFixture();
+  state.mode = 'disabled';
+  state.answer = ({ signal }) => new Promise((_resolve, reject) => { signal.addEventListener('abort', () => reject(new Error('aborted'))); });
+  const running = service.testServer({ name: 'remote' });
+  service.cancelRemoteInspections();
+  assert.equal((await running).error.code, 'inspect_unavailable');
+});
+
+test('a tool counts as remote unless only servers that run here own its name (JB-503)', () => {
+  const { service } = forceLocalFixture();
+  service.backendService.currentStatus = { mcp_servers: [{ name: 'runtime', transport: 'stdio' }] };
+  assert.deepEqual(remoteMcpToolNames({ mcpDiscoveryService: service }, ['web_search', 'mcp__stdio_ok__read', 'mcp__runtime__x', 'mcp__remote__search', 'mcp__near__x', 'mcp__gone__x']),
+    ['mcp__remote__search', 'mcp__near__x', 'mcp__gone__x']);
 });

@@ -6,9 +6,10 @@
 // every reopen projected its tool rows as orphan_tool_executing system notices
 // (2026-09-22). When paused work is cancelled, backfill exactly the missing
 // tool_use events from the persisted tool-call messages; the row projector
-// already pairs a late tool_use with its earlier execution events. Nothing
-// else is invented: no user_prompt (it would render after the assistant
-// rows), no text, no terminal marker.
+// already pairs a late tool_use with its earlier execution events. A request
+// that was still being asked is closed as cancelled, or every reopen asked it
+// again on a card nothing answers. Nothing else is invented: no user_prompt
+// (it would render after the assistant rows), no text, no terminal marker.
 
 const { projectTurnTree } = require('../../shared/renderer-turn-tree-projector');
 const { buildMessageIndex, buildPersistedTurnEvent } = require('./canonical-turn-event-collector-normalize');
@@ -45,17 +46,38 @@ function backfillCancelledPausedTurnEvents(conversationStore, work) {
   const orphaned = new Set(turnEvents.filter((event) => TOOL_EXECUTION_KINDS.has(event.kind))
     .map((event) => normalizeId(event.tool_call_id))
     .filter((callId) => callId && !requested.has(callId)));
-  if (!orphaned.size) return 0;
+  const closed = cancelledRequests(work, turnEvents);
+  const events = [...(orphaned.size ? missingToolUses(conversationStore, sessionId, turnId, orphaned) : []), ...closed];
+  if (!events.length) return 0;
+  const commit = conversationStore.appendTurnEvents(sessionId, events, { durable: true });
+  return Number(commit?.appended) || 0;
+}
+
+function missingToolUses(conversationStore, sessionId, turnId, orphaned) {
   const messages = conversationStore.getSessionMessages(sessionId) || [];
   const turn = (projectTurnTree({ messages })?.turns || [])
     .find((entry) => normalizeId(entry?.turn_id) === turnId);
   const messageById = buildMessageIndex(messages);
-  const events = (turn?.events || [])
+  return (turn?.events || [])
     .filter((event) => event.kind === 'tool_use' && orphaned.has(normalizeId(event.tool_call_id)))
     .map((event) => buildPersistedTurnEvent(event, messageById));
-  if (!events.length) return 0;
-  const commit = conversationStore.appendTurnEvents(sessionId, events, { durable: true });
-  return Number(commit?.appended) || 0;
+}
+
+// Row 186's own closings (denied, expired, changed) write their outcome themselves (recordClosedOutcome).
+function cancelledRequests(work, turnEvents) {
+  if (String(work.transition?.reason || '').startsWith('parked_approval_')) return [];
+  const answered = new Set(turnEvents.filter((event) => event.kind === 'approval_resolved' || event.kind === 'tool_result')
+    .map((event) => normalizeId(event.tool_call_id)));
+  const asked = new Map(turnEvents.filter((event) => event.kind === 'approval_requested' && !answered.has(normalizeId(event.tool_call_id)))
+    .map((event) => [normalizeId(event.tool_call_id), event]));
+  asked.delete('');
+  const at = new Date().toISOString();
+  return [...asked].map(([callId, event]) => ({
+    ...event, event_id: `${work.work_id}:approval:cancelled:${callId}`, event_seq: undefined,
+    kind: 'approval_resolved', status: 'completed', started_at: at, completed_at: at,
+    payload: { approval_id: event.payload?.approval_id || '', approval_state: 'cancelled', approved: false,
+      tool_name: event.payload?.tool_name || '' },
+  }));
 }
 
 // A paused leg gets no terminal event of its own, so when the user stops or

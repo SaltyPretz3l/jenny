@@ -33,7 +33,7 @@ test('a rule that waits says so and offers Confirm to an admin; Confirm sets the
   const { h } = await openPage(P2, { answers: { projectRules: () => rulesAnswer({ project_id: P2, rules }),
     projectRuleAdd: (p) => { rules = rules.map((r) => (r.tool_name === p.tool_name && (r.folder || null) === p.folder ? { ...r, confirmed_at: 9 } : r)); return { ok: true }; } } });
   t.after(h.restore);
-  assert.match(text(rows(h)[0]), /^write_file\s?in docs only · set by .+ · not in use until a project admin confirms it/);
+  assert.match(text(rows(h)[0]), /^Adding or replacing files\s?in docs only · set by .+ · not in use until a project admin confirms it/);
   assert.doesNotMatch(text(rows(h)[1]), /not in use/);
   const confirm = act(h, 'rule-confirm', '[data-rule-seq="1"]');
   assert.equal(confirm.tagName, 'BUTTON');
@@ -70,7 +70,7 @@ test('a list the host says is paused by Second Eyes says so, dims, and disables 
   assert.equal(text(section).includes('project files are on'), false, 'not the file tools’ sentence');
   assert.equal(section.querySelector('.team-set-list').getAttribute('aria-disabled'), 'true');
   assert.ok(section.querySelector('.team-set-list--paused'));
-  const buttons = [...section.querySelectorAll('button[data-project-action]')];
+  const buttons = [...section.querySelectorAll('button[data-project-action]'), ...pageSection(h, 'asks').querySelectorAll('button')];
   assert.ok(buttons.length >= 5, 'Allow, Change, Decline, Remove, Add a rule');
   for (const button of buttons) {
     assert.equal(button.disabled, true, button.outerHTML);
@@ -99,9 +99,9 @@ test('waiting() counts the open requests an admin must answer: 1 for an admin wi
     errorText: () => '', onChange() {} });
   const admin = make(true);
   const writer = make(false);
-  assert.deepEqual([admin.waiting(), writer.waiting()], [0, 0], 'nothing read yet');
+  assert.deepEqual([admin.waitingHtml(), writer.waitingHtml()], ['', ''], 'nothing read yet');
   await flush();
-  assert.deepEqual([admin.waiting(), writer.waiting()], [1, 0]);
+  assert.deepEqual([admin, writer].map((part) => (part.waitingHtml().match(/<li/g) || []).length), [1, 0]);
   admin.dispose();
   writer.dispose();
 });

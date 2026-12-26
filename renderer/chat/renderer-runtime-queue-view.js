@@ -72,7 +72,7 @@
     if (row.wait?.reason !== 'model_busy') return '';
     // F20: the timeline's waiting line owns these words (a chat paused on an approval says so).
     const shared = globalThis.rendererAdmissionWaitLine?.waitText;
-    if (typeof shared === 'function') return shared(state, row.wait.blockingSessionId);
+    if (typeof shared === 'function') return shared(state, row.wait.blockingSessionId, row.wait.blockingHelperTitle);
     const blocker = (Array.isArray(state.sessions) ? state.sessions : []).find((entry) => entry?.id === row.wait.blockingSessionId);
     const title = String(blocker?.title || '').trim();
     return title ? jt('chat.runtimeQueue.modelBusy', 'Starts when "{title}" finishes its reply on this model.', { title })
@@ -206,13 +206,15 @@
       const restart = button(doc, content, `runtime-queue-restart-${key}`, jt('chat.stuckSend.restartEngine', 'Restart engine'),
         'runtime-queue__action--restart', () => actions.restartEngine(row), view.cleanup);
       restart.title = jt('chat.runtimeQueue.restartTitle', 'Restart the engine so this message can start');
-    } else if (row.wait?.reason === 'model_busy' && row.wait.blockingSessionId && actions.openChat) {
+    } else if (row.wait?.reason === 'model_busy' && row.wait.blockingSessionId && actions.openChat
+      && typeof row.wait.blockingHelperTitle !== 'string') { // a hidden helper has no chat to open
       button(doc, content, `runtime-queue-open-${key}`, jt('chat.runtimeQueue.openBlocking', 'Open that chat'),
         'runtime-queue__action--open', () => actions.openChat(row), view.cleanup);
     }
     // A detached row is a paused reply the composer never queued: it is
     // discarded rather than withdrawn, and its copy says reply, not message.
-    const detached = row.detached === true;
+    // One another device put in line (row 277) is still a queued message.
+    const detached = row.detached === true && row.elsewhere !== true;
     if (row.status === 'paused' && !unresumable) {
       // Paused work never auto-resumes: the only honest affordance is Resume.
       // Nothing new can start while the runtime closes, so Resume says why.
@@ -281,24 +283,33 @@
 
   /* The composer gets the texts back ahead of anything already typed, one per
    * line, through the same input event typing raises (height, state, draft). */
-  function putBackInComposer(input, texts) {
+  function aheadOfTyped(texts, typed) {
     const lines = (Array.isArray(texts) ? texts : []).map((text) => String(text || '').trim()).filter(Boolean);
-    if (!input || !lines.length) return false;
-    const typed = String(input.value || '');
-    input.value = lines.join('\n') + (typed.trim() ? `\n${typed}` : '');
+    return lines.length ? lines.join('\n') + (typed.trim() ? `\n${typed}` : '') : '';
+  }
+
+  function putBackInComposer(input, texts, { focus = true } = {}) {
+    const next = input ? aheadOfTyped(texts, String(input.value || '')) : '';
+    if (!next) return false;
+    input.value = next;
     const EventCtor = input.ownerDocument?.defaultView?.Event || globalThis.Event;
     if (typeof EventCtor === 'function') input.dispatchEvent(new EventCtor('input', { bubbles: true }));
-    input.focus?.({ preventScroll: true });
+    if (focus) input.focus?.({ preventScroll: true });
     const end = input.value.length;
     input.setSelectionRange?.(end, end);
     return true;
   }
 
+  /* The words go back only once the send is confirmed out of the line, and to the chat it was sent in (JB-507):
+   * `putDraft` gets that chat's id. A withdrawal confirmed after its call has answered puts them back then. */
+  function withdrawRow(row, actions) {
+    return actions.withdraw(row, () => actions.putDraft?.([row.prompt], row.sessionId));
+  }
+
   async function withdrawToComposer(row, actions) {
     if (!canWithdraw(row) || typeof actions?.withdraw !== 'function') return false;
-    const withdrawn = await actions.withdraw(row);
-    if (withdrawn !== true) return false;
-    actions.putDraft?.([row.prompt]);
+    if (await withdrawRow(row, actions) !== true) return false;
+    actions.putDraft?.([row.prompt], row.sessionId);
     return true;
   }
 
@@ -307,9 +318,9 @@
   async function takeBackQueued(rows, actions) {
     const taken = [];
     for (const row of (Array.isArray(rows) ? rows : []).filter((entry) => bubbleRow(entry) && canWithdraw(entry))) {
-      if (typeof actions?.withdraw === 'function' && await actions.withdraw(row) === true) taken.push(row.prompt);
+      if (typeof actions?.withdraw === 'function' && await withdrawRow(row, actions) === true) taken.push(row.prompt);
     }
-    if (taken.length) actions.putDraft?.(taken);
+    if (taken.length) actions.putDraft?.(taken, rows[0].sessionId); // one chat's queue
     return taken.length;
   }
 
@@ -369,6 +380,20 @@
     return meta;
   }
 
+  /* Pressing a button in the pane without focus focuses that pane, and the redraw can replace the line between
+   * press and release: the browser then sends no click. Released on the same button drawn anew, it still counts.
+   * The focus moves on pointerdown, so by mousedown the button that was pressed can already be gone. */
+  function trackPress(timeline) {
+    let pressed = null;
+    const actionAt = (event) => (event.button === 0 && event.target?.closest?.('.queued-send-meta__action')) || null;
+    timeline.addEventListener('pointerdown', (event) => { pressed = actionAt(event); }, true);
+    timeline.addEventListener('mouseup', (event) => {
+      const released = actionAt(event), start = pressed;
+      pressed = null;
+      if (start && released && released !== start && released.id === start.id) released.click();
+    }, true);
+  }
+
   /**
    * Grey the user bubble of each queued send in `timeline` and give it its
    * line; clear bubbles whose send has started or gone. Rebuilt only when the
@@ -385,6 +410,7 @@
       if (article && !wanted.has(article)) wanted.set(article, row);
     }
     if (!wanted.size && markedCount.get(timeline) === 0) return shown;
+    if (!markedCount.has(timeline)) trackPress(timeline);
     markedCount.set(timeline, wanted.size);
     for (const node of timeline.querySelectorAll(`[${QUEUED_ATTR}]`)) {
       if (wanted.has(node)) continue;
@@ -435,6 +461,6 @@
     host.hidden = true;
   }
 
-  return { disposeRuntimeQueueRender, handleTakeBackKeydown, putBackInComposer, renderRuntimeQueue, resyncQueuedBubbles,
+  return { aheadOfTyped, disposeRuntimeQueueRender, handleTakeBackKeydown, putBackInComposer, renderRuntimeQueue, resyncQueuedBubbles,
     syncQueuedBubbles, takeBackQueued, withdrawToComposer };
 });

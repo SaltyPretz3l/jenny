@@ -19,6 +19,10 @@
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
     || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
+  // An API or team model by its own name; the full id stays in the cell's title.
+  const modelNames = () => globalThis.rendererComposerModelPickerUtils || (typeof require === 'function' ? require('../chat/renderer-composer-model-picker-utils') : null);
+  const shownModel = (id) => modelNames()?.displayModelId(id) || id;
+
   function finiteNumber(value) {
     const number = Number(value);
     return Number.isFinite(number) && number >= 0 ? number : 0;
@@ -56,7 +60,7 @@
     if (elapsed >= 0 && elapsed < 60000) return jt('diagnostics.usage.justNow', 'just now');
     if (elapsed >= 0 && elapsed < 3600000) return jtn('diagnostics.usage.minutesAgo', Math.floor(elapsed / 60000), { count: Math.floor(elapsed / 60000) }, '{count}m ago', '{count}m ago');
     if (elapsed >= 0 && elapsed < 86400000) return jtn('diagnostics.usage.hoursAgo', Math.floor(elapsed / 3600000), { count: Math.floor(elapsed / 3600000) }, '{count}h ago', '{count}h ago');
-    return date.toLocaleString(globalThis.jennyI18n?.tag?.(), { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', ...(globalThis.jennyI18n?.timeOptions?.().hourCycle ? globalThis.jennyI18n.timeOptions() : { hour12: false }) });
+    return date.toLocaleString(globalThis.jennyI18n?.tag?.(), { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', ...globalThis.jennyI18n?.timeOptions?.() });
   }
 
   function formatCost(value) {
@@ -192,7 +196,7 @@
       const model = String(row.model || jt('diagnostics.usage.unknownModel', 'Unknown model'));
       const pressed = model === selectedModel;
       return `<tr role="button" tabindex="0" data-usage-model="${escapeHtml(model)}" aria-pressed="${pressed ? 'true' : 'false'}">`
-        + `<th scope="row" title="${escapeHtml(model)}">${escapeHtml(model)}</th>`
+        + `<th scope="row" title="${escapeHtml(model)}">${escapeHtml(shownModel(model))}</th>`
         + `<td class="usage-cell-num">${formatInteger(row.turn_count)}</td><td class="usage-cell-num">${formatInteger(row.total_tokens)}</td>`
         + (showSpend ? spendCell(row) : '')
         + `<td class="usage-cell-num">${escapeHtml(row.speed?.measured_turns ? formatRate(row.speed?.tokens_per_second?.median) : '—')}</td>`
@@ -256,7 +260,7 @@
       const modelLabel = row.model || jt('diagnostics.usage.unknownModelCell', 'Unknown');
       return '<tr>'
         + `<td>${escapeHtml(formatTimestamp(row.recorded_at))}</td>`
-        + `<td><span class="usage-model-cell"><span class="usage-model" title="${escapeHtml(modelLabel)}">${escapeHtml(modelLabel)}</span>${outcome ? `<span class="usage-outcome" data-outcome="${escapeHtml(row.outcome)}"${detail ? ` title="${escapeHtml(detail)}"` : ''}>${escapeHtml(outcome)}</span>` : ''}</span></td>`
+        + `<td><span class="usage-model-cell"><span class="usage-model" title="${escapeHtml(modelLabel)}">${escapeHtml(shownModel(modelLabel))}</span>${outcome ? `<span class="usage-outcome" data-outcome="${escapeHtml(row.outcome)}"${detail ? ` title="${escapeHtml(detail)}"` : ''}>${escapeHtml(outcome)}</span>` : ''}</span></td>`
         + `<td class="usage-cell-num${row.estimated ? ' usage-cell-muted' : ''}">${formatInteger(row.input_tokens)} / ${formatInteger(row.output_tokens)}${estimated}</td>`
         + `<td class="usage-cell-num">${escapeHtml(formatRate(speed))}</td>`
         + `<td class="usage-cell-num usage-col-ttft">${escapeHtml(generationDuration > 0 ? formatTtft(row.ttft_ms) : '—')}</td>`
@@ -281,10 +285,10 @@
     const estimated = finiteNumber(data.estimated_turns);
     if (estimated) notes.push(jt('diagnostics.usage.estimatedTokenCounts', '{estimated} of {total} turns use estimated token counts.', { estimated: formatInteger(estimated), total: formatInteger(total) }));
     const unpriced = finiteNumber(coverage.cloud_unpriced_turns);
-    const helperNote = jt('usage.spend.helperNote', 'Helper calls are not counted yet.');
+    const helperNote = jt('usage.spend.helperNote', 'Helper calls and chat summaries are not counted yet.');
     if (hasSpend(data)) {
-      notes.push(jt('usage.spend.estimateNote', 'Spend is estimated from each model\u2019s list price, cache savings included. It is not your invoice.'));
-      if (unpriced) notes.push(`${jt('usage.spend.unpricedNote', '{count} cloud turns have no list price, so they are not in the estimate.', { count: formatInteger(unpriced) })} ${helperNote}`);
+      notes.push(`${jt('usage.spend.estimateNote', 'Spend is estimated from each model\u2019s list price, cache savings included. It is not your invoice.')} ${helperNote}`);
+      if (unpriced) notes.push(jt('usage.spend.unpricedNote', '{count} cloud turns have no list price, so they are not in the estimate.', { count: formatInteger(unpriced) }));
       if (options && options.sessionWindowLimited) notes.push(jt('usage.spend.windowLimited', 'Older turns of this chat are no longer kept, so this total may be low.'));
     } else if (unpriced) {
       notes.push(`${jt('usage.spend.unpricedOnlyNote', '{count} cloud turns have no list price, so no spend is shown for them.', { count: formatInteger(unpriced) })} ${helperNote}`);

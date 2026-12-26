@@ -18,6 +18,7 @@ const {
   DEFAULT_SYSTEM_RESERVE_TOKENS, computeEffectiveContextBudget, estimateMessagesTokens,
 } = require('./context-budget-trimmer');
 const { supportsSessionMessageContext } = require('../session-runtime/inference-protocol');
+const { isHelperSession } = require('./session-type');
 
 const ESTIMATOR_ID = 'js_chars4_msg4_session_message_v1';
 // JS twin of SESSION_MESSAGE_PREAMBLE in sidecar/ai/context/session_messages.py; a parity test reads that file.
@@ -320,7 +321,7 @@ function resolveBudgets({ effectiveBudget, remainingBudget, preparedMessages }) 
 
 // {published, rows, snapshot}. `published` means rows were placed in the transcript; a deferral-only
 // snapshot (zero admitted) comes back with published:false and the published snapshot. Never throws.
-// Test seam: `supportsMail` (function) replaces the negotiated-capability read of service.sidecarClient.
+// `supportsMail`: this turn's own reading of what the sidecar agreed to, instead of service.sidecarClient's.
 function selectAndPublishSessionMail(args = {}) {
   const {
     service, sessionId, turnId, userMessageId, supportsMail,
@@ -334,10 +335,10 @@ function selectAndPublishSessionMail(args = {}) {
     reconcileAdmissionSnapshots({ sessionStore, sessionId, now: args.now });
     const mailStore = createSessionMailStore(sessionStore);
     const nowIso = toIso(args.now);
-    const budgets = resolveBudgets(args);
     let plan = null;
     const reserved = mailStore.mutate(sessionId, ({ mail }) => {
-      plan = reservePlan(mail, { turnId, nowIso, budgets });
+      const effectiveBudget = typeof args.budgetFor === 'function' ? args.budgetFor(mail) : args.effectiveBudget;
+      plan = reservePlan(mail, { turnId, nowIso, budgets: resolveBudgets({ ...args, effectiveBudget }) });
       return plan ? { mail: plan.mail } : { abort: { reason: 'nothing_queued' } };
     });
     if (!reserved.ok) {
@@ -398,15 +399,52 @@ function selectAndPublishSessionMail(args = {}) {
   }
 }
 
+function recordedWindow(summary, model) {
+  const usage = summary?.context_usage;
+  return usage?.model === model ? Number(usage.context_window) || 0 : 0;
+}
+
+// The smallest window the senders of the queued mail recorded with this model, or 0.
+function sendersWindow(store, mail, model) {
+  const queued = mail.inbox.filter((record) => record.context.state === 'queued');
+  const windows = [...new Set(queued.map((record) => record.envelope.source_session_id))]
+    .map((id) => recordedWindow(store.peekSessionSummary?.(id), model)).filter((window) => window > 0);
+  return windows.length ? Math.min(...windows) : 0;
+}
+
+// The engine's reported window, else the one this chat last recorded with the same model (the
+// managed engine reports none until it has loaded a model, which made a wake turn run without the
+// report that woke it). A window recorded with another model says nothing about this one. A helper's
+// first turn has no record yet and runs its parent's model, so the parent's record stands in (an owner
+// message sent before the helper started was otherwise held back for the whole run).
+function contextWindowOf(service, sessionId, model) {
+  const live = Number(service?.currentStatus?.effective_context_length);
+  if (Number.isFinite(live) && live > 0) return live;
+  try {
+    const name = typeof model === 'string' ? model.trim() : '';
+    if (!name) return 0;
+    const store = service?.sessionStore;
+    const summary = store?.peekSessionSummary?.(sessionId);
+    const own = recordedWindow(summary, name);
+    const parentId = !own && isHelperSession(summary) ? summary.helper_meta?.parent_session_id : '';
+    return own || (parentId ? recordedWindow(store.peekSessionSummary?.(parentId), name) : 0);
+  } catch {
+    return 0;
+  }
+}
+
 // The managed-chat hook: derives the budgets from the live engine status and the mandatory prompt
 // (`preparedMessages` = history + current prompt), runs the admission under the turn lease, never throws.
 function admitSessionMailForTurn({
-  service, sessionId, turnId, userMessageId, preparedMessages, lease = null, now, supportsMail,
+  service, sessionId, turnId, userMessageId, preparedMessages, lease = null, now, supportsMail, model = '',
+  turnService = service,
 } = {}) {
   try {
-    const effectiveBudget = computeEffectiveContextBudget(service?.currentStatus?.effective_context_length);
+    // A chat with no record that a helper's report wakes while no model is loaded takes the sender's record.
+    const budgetFor = (mail) => computeEffectiveContextBudget(contextWindowOf(turnService, sessionId, model)
+      || (model ? sendersWindow(service.sessionStore, mail, String(model).trim()) : 0));
     const run = () => selectAndPublishSessionMail({
-      service, sessionId, turnId, userMessageId, preparedMessages, effectiveBudget, now, supportsMail,
+      service, sessionId, turnId, userMessageId, preparedMessages, budgetFor, now, supportsMail,
     });
     const actors = service?.sessionTurnActors;
     const result = lease && typeof actors?.guard === 'function'

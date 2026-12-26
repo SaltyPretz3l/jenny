@@ -75,7 +75,7 @@ function createRemoteEventBus({
   createEventStream = defaultEventStream,
   onConnectionsChanged = () => {},
   isAdmitted = () => true,
-  isVisibleSession = () => true,
+  isVisibleSession = () => false,
 } = {}) {
   if (typeof bootEpoch !== 'string' || !BOOT_EPOCH_RE.test(bootEpoch)) throw new TypeError('invalid_boot_epoch');
   const streamCap = Math.min(positiveInteger(maxStreams, REMOTE_LIMITS.MAX_STREAMS), MAX_STREAM_CLIENTS);

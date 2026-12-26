@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from typing import Any, Callable
 
-from sidecar.ai.error_codes import CMP_TOOL_EXECUTION_FAILED
+from sidecar.ai.error_codes import CMP_TOOL_COMMAND_ABORTED, CMP_TOOL_EXECUTION_FAILED
 from sidecar.ai.mcp.exceptions import MCPError
 from sidecar.ai.mcp.models import MCPToolResult
 from sidecar.protocol import API_VERSION, JSONRPC_VERSION, TOOL_EXECUTE_ELECTRON_METHOD
@@ -59,7 +59,7 @@ _PATH_METADATA_KEYS = {
 }
 _WORKTREE_TRANSITION_TOOLS = frozenset({"worktree_select", "worktree_delete"})
 _PREVIEW_IMAGE_TOOLS = frozenset({  # a bounded PNG may reach a vision model; see preview_vision
-    "preview_test", "image_generate", "browser", "run_view_look", "computer"})
+    "preview_test", "image_generate", "browser", "run_view_look", "view_picture", "computer"})
 # Electron owns message consent inside its producer and command consent in prepare.
 # Match chat-stream-tool-approval.js: 10 minutes normally, extendible to 4 hours
 # by the existing unattended guard. Reserve that bounded window up front since
@@ -414,7 +414,7 @@ def execute_electron_tool(request: ElectronToolBridgeRequest) -> MCPToolResult:
         while True:
             if request.cancel_handle is not None and request.cancel_handle.cancelled:
                 raise MCPError(
-                    code=CMP_TOOL_EXECUTION_FAILED,
+                    code=CMP_TOOL_COMMAND_ABORTED,
                     message="Electron tool bridge request was cancelled.",
                     retryable=True,
                 )
@@ -435,7 +435,7 @@ def execute_electron_tool(request: ElectronToolBridgeRequest) -> MCPToolResult:
                 ) from error
             except ApprovalResponseCancelledError as error:
                 raise MCPError(
-                    code=CMP_TOOL_EXECUTION_FAILED,
+                    code=CMP_TOOL_COMMAND_ABORTED,
                     message="Electron tool bridge request was cancelled.",
                     retryable=True,
                 ) from error
@@ -458,7 +458,8 @@ def execute_electron_tool(request: ElectronToolBridgeRequest) -> MCPToolResult:
                 fallback_tool_name=request.tool_name,
                 preview_call_id=(
                     request.tool_call_id
-                    if request.tool_name in ("image_generate", "run_view_look", "computer")
+                    if request.tool_name
+                    in ("image_generate", "run_view_look", "view_picture", "computer")
                     or request.arguments.get("screenshot") is True
                     or (request.tool_name == "browser"
                         and request.arguments.get("action") in ("screenshot", "wait"))

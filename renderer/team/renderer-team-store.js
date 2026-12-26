@@ -19,9 +19,9 @@
  * - A team's lists go when the team leaves or the right to see them does
  *   (`revoked`, `pending`).
  * - The host sends no roster event yet, so rosters are re-read on one timer:
- *   every 20 s the team the Team view shows, every 60 s the team hosted here
- *   that this person owns (the tab's count), never while the document is
- *   hidden; three failures in a row double the interval, up to 5 minutes.
+ *   every 20 s the team the Team view shows, every 60 s each team this person
+ *   owns and is online in, wherever its server runs (the tab's count), never
+ *   while the document is hidden; three failures in a row double the interval, up to 5 minutes.
  * - Slice 4e: the state push and the status answer also carry `sharing` (this
  *   PC's GPU, or null) and `pools` (each team's GPU list). A push that changes
  *   only those notifies without re-reading any list.
@@ -142,17 +142,14 @@
     function isHostedHere(team) {
       return Boolean(team && data.host && data.host.state === 'running' && data.host.team_id === team.team_id);
     }
-    // The one team whose joiners this person lets in from here: hosted here, owned, connected.
-    function ownedHostedTeam() {
-      const team = hostedTeam();
-      return team && isHostedHere(team) && team.role === 'owner' && team.state === 'online' ? team : null;
-    }
+    // This person lets joiners in and manages people here: owner and connected, wherever the server runs.
+    function ownsOnline(team) { return Boolean(team && team.role === 'owner' && team.state === 'online'); }
+    function ownedTeams() { return data.teams.filter(ownsOnline); }
     function waitingOf(teamId) {
-      const team = ownedHostedTeam();
-      if (!team || team.team_id !== teamId) return [];
+      if (!ownsOnline(teamById(teamId))) return [];
       return ((data.lists[teamId] && data.lists[teamId].roster) || []).filter((member) => member.state === 'pending');
     }
-    function waitingCount() { const team = ownedHostedTeam(); return team ? waitingOf(team.team_id).length : 0; }
+    function waitingCount() { return ownedTeams().reduce((sum, team) => sum + waitingOf(team.team_id).length, 0); }
     // The team the Team view shows, while it is connected.
     function shownTeam() { const team = teamById(shownTeamId); return team && team.state === 'online' ? team : null; }
 
@@ -175,6 +172,8 @@
       data.teams = teams.filter((team) => team && typeof team === 'object' && typeof team.team_id === 'string' && team.team_id).slice(0, MAX_TEAMS);
       const readable = new Set(data.teams.filter((team) => !LOCKED_OUT.has(team.state)).map((team) => team.team_id));
       for (const id of Object.keys(data.lists)) { if (!readable.has(id)) delete data.lists[id]; }
+      // Ownership handed over: the invites and the log go with it.
+      for (const team of data.teams) { if (team.role !== 'owner') dropOwnerListsOf(data.lists[team.team_id]); }
       return true;
     }
 
@@ -232,7 +231,7 @@
       const id = team.team_id;
       const lists = data.lists[id] || (data.lists[id] = {});
       const hosted = isHostedHere(team);
-      const owned = hosted && team.role === 'owner';
+      const owned = ownsOnline(team);
       const reads = [];
       if (owned || id === shownTeamId || wants('rosters', 'all') || (hosted && wants('rosters', 'hosted'))) reads.push(readRoster(team, lists));
       if (rosterOnly) return Promise.all(reads);
@@ -298,18 +297,18 @@
     function wantedTimerMs() {
       const doc = documentRef();
       if (!consumers.size || (doc && doc.hidden === true)) return 0;
-      const base = shownTeam() ? POLL_ACTIVE_MS : (ownedHostedTeam() ? POLL_IDLE_MS : 0);
+      const base = shownTeam() ? POLL_ACTIVE_MS : (ownedTeams().length ? POLL_IDLE_MS : 0);
       const doubled = pollFails >= POLL_FAILS_BEFORE_BACKOFF ? 2 ** (pollFails - POLL_FAILS_BEFORE_BACKOFF + 1) : 1;
       return Math.min(base * doubled, POLL_MAX_MS);
     }
-    // The shown team every tick; the owned hosted team too, once 60 s have gone by when it is not the one shown.
+    // The shown team every tick; the other owned teams too, once 60 s have gone by.
     function pollTargets(elapsedMs) {
       const shown = shownTeam();
-      const owned = ownedHostedTeam();
       const ids = shown ? [shown.team_id] : [];
-      if (owned && !(shown && shown.team_id === owned.team_id)) {
+      const owned = ownedTeams().filter((team) => !(shown && shown.team_id === team.team_id));
+      if (owned.length) {
         ownedWaitMs += elapsedMs;
-        if (!shown || ownedWaitMs >= POLL_IDLE_MS) { ids.push(owned.team_id); ownedWaitMs = 0; }
+        if (!shown || ownedWaitMs >= POLL_IDLE_MS) { ids.push(...owned.map((team) => team.team_id)); ownedWaitMs = 0; }
       }
       return ids;
     }
@@ -388,13 +387,13 @@
     }
 
     // Invites and the activity log are kept only while a consumer asks for them.
-    function dropOwnerLists() {
-      for (const lists of Object.values(data.lists)) {
-        delete lists.invites;
-        delete lists.audit;
-        delete lists.auditCursor;
-      }
+    function dropOwnerListsOf(lists) {
+      if (!lists) return;
+      delete lists.invites;
+      delete lists.audit;
+      delete lists.auditCursor;
     }
+    function dropOwnerLists() { Object.values(data.lists).forEach(dropOwnerListsOf); }
 
     function use(wanted = {}) {
       const consumer = { rosters: wanted.rosters || '', devices: wanted.devices === true, ownerLists: wanted.ownerLists === true };
@@ -474,7 +473,7 @@
       // The live state object, for reading only: the store is the one writer, and it changes in place.
       snapshot: () => data,
       subscribe, use, call, refreshAll, refreshLists, seed, setShownTeam, dispose, startQuiet, wake,
-      hostedTeam, isHostedHere, ownedHostedTeam, waitingOf, waitingCount, forceLocal, preferTeam, preferredTeam,
+      hostedTeam, isHostedHere, ownsOnline, ownedTeams, waitingOf, waitingCount, forceLocal, preferTeam, preferredTeam,
       _timerMs: () => timerMs, // for tests
     };
   }

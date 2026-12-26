@@ -90,6 +90,8 @@
   function createUserQuestionsActions(deps = {}) {
     const {
       state,
+      // The chat of the pane the card is in (JB-508); state.currentSessionId is the focused pane's.
+      getSessionId = function defaultGetSessionId() { return String(state?.currentSessionId || '').trim(); },
       doc,
       windowRef,
       appendClientLog = function noopAppendClientLog() {},
@@ -152,7 +154,7 @@
       if (!questionRef) {
         return;
       }
-      const originSessionId = String(state?.currentSessionId || '').trim();
+      const originSessionId = getSessionId();
       const fallbackTarget = resolveApprovalFocusFallback(block);
       const heldFocus = Boolean(doc && block.contains(doc.activeElement));
       const answers = decline ? null : collectUserQuestionAnswers(block);
@@ -179,8 +181,7 @@
             );
             return;
           }
-          const currentSessionId = String(state?.currentSessionId || '').trim();
-          if (originSessionId === currentSessionId && block.isConnected) {
+          if (originSessionId === getSessionId() && block.isConnected) {
             watchApprovalRowRemoval(block, fallbackTarget, heldFocus);
           }
         })
@@ -217,17 +218,16 @@
       if (!questionRef) {
         return;
       }
-      const originSessionId = String(state?.currentSessionId || '').trim();
+      const originSessionId = getSessionId();
       block.dataset.userQuestionsLivenessChecked = 'true';
       Promise.resolve()
         .then(() => check(questionRef))
         .then((pending) => {
-          const currentSessionId = String(state?.currentSessionId || '').trim();
           if (
             !isActionDisposed()
             && pending === false
             && block.isConnected
-            && originSessionId === currentSessionId
+            && originSessionId === getSessionId()
           ) {
             markUserQuestionsStale(block, originSessionId);
           }

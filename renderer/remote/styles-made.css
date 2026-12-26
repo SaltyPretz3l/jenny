@@ -1,0 +1,4 @@
+/* What Jenny made, and undoing her edits (row 277): views/made-view.js and views/edits-view.js. Tokens and logical properties only. */
+.rp-made--page { display: flex; flex-direction: column; }
+.rp-made__frame { flex: 1; min-block-size: 0; inline-size: 100%; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); }
+.rp-made__image { display: block; max-inline-size: 100%; block-size: auto; margin-inline: auto; }

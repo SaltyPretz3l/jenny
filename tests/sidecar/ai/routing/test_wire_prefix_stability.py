@@ -945,7 +945,16 @@ def test_four_turn_wire_prefix_stability(
     # Turn 1's actual user prompt must remain prefix-identical in Turn 2
     # (Anthropic merges adjacent user rows — Turn Context + user prompt — into
     # one user message's content list, and may move the history breakpoint).
-    if engine_case == "anthropic_messages":
+    if engine_case == "local_llama_server":
+        # Local engines get the whole earlier request back (retained_rows.py): each
+        # request only adds to the one before it. Turn 2's tool rows are left out of
+        # this test's saved history, so Turn 3 cannot match past Turn 2's question.
+        for before, after in (
+            (req_t1, req_t2_s1), (req_t2_s1, req_t2_s2), (req_t3_s1, req_t3_s2), (req_t4, req_t5)
+        ):
+            sent = _conversation_items(engine_case, before.body)
+            assert _conversation_items(engine_case, after.body)[: len(sent)] == sent
+    elif engine_case == "anthropic_messages":
         assert _strip_cache_control(t2_items[0]["content"][0]) == _strip_cache_control(
             t1_items[-1]["content"][-1]
         )

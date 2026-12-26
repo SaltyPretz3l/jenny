@@ -1,6 +1,8 @@
 const {
   McpConfigStore,
   configurationDigest,
+  mcpNameComponent,
+  mcpToolPrefix,
   normalizedServerConfig,
   projectServerConfig,
   pendingTrust,
@@ -8,8 +10,10 @@ const {
   approvedPrompts,
 } = require('./mcp-config-store');
 const { MCP_ERROR_CODES } = require('./backend/error-codes');
+const { forceLocalRefusesMcpServer, mcpServerRunsHere } = require('./backend/session-lockdown-gate');
 const { readinessProbeLaunch, probeMcpReadiness } = require('./mcp-readiness-probe');
 
+const NAME_TAKEN = 'An MCP server with that name already exists. Names that differ only in capitals, spaces or hyphens count as the same.';
 const BUILTIN_SERVER = Object.freeze({
   name: 'jenny_local_tools',
   transport: 'stdio',
@@ -32,8 +36,10 @@ function mcpAuthSecretRef(serverName) {
   return `mcp:${serverName}`;
 }
 
-function structuredError(code, message) {
-  return { ok: false, error: { code, message } };
+const FORCE_LOCAL_REFUSAL = 'Force local inference is on, so Jenny does not contact this server. Turn it off under Local use.';
+
+function structuredError(code, message, fields = {}) {
+  return { ok: false, error: { code, message, ...fields } };
 }
 
 function normalizeFailureMap(value) {
@@ -195,6 +201,8 @@ function buildDiscoveryState({ backendStatus = {}, configuredServers = [], sseEn
       enabled: server.name === BUILTIN_SERVER.name || configured?.enabled === true,
       trust: configured?.trust || null,
       readOnlyAutoAllow: server.name !== BUILTIN_SERVER.name && configured?.read_only_auto_allow === true,
+      disabledTools: server.name !== BUILTIN_SERVER.name && Array.isArray(configured?.disabled_tools)
+        ? [...configured.disabled_tools] : [],
     };
   });
   return {
@@ -241,6 +249,8 @@ class McpDiscoveryService {
     this.inspectionControllers = new Map();
     this.confirmStdio = typeof confirmStdio === 'function' ? confirmStdio : async () => false;
     this.stdioConfirmations = new Map();
+    // Called with a server's tool-name prefix before a changed server is approved again (row 252).
+    this.onToolsReReviewed = null;
   }
 
   setBackendService(backendService) {
@@ -251,6 +261,16 @@ class McpDiscoveryService {
     return this.configStore.getState().document;
   }
 
+  // Every server that can own an `mcp__` tool: the saved ones and those the sidecar reports.
+  toolServers() {
+    return [...this._loadConfig().mcp_servers, ...(this.backendService?.currentStatus?.mcp_servers || [])].map(runtimeServerIdentity).filter(Boolean);
+  }
+
+  // Force local went on while a Test was still talking to a server elsewhere (JB-503).
+  cancelRemoteInspections() {
+    for (const server of this._loadConfig().mcp_servers) if (!mcpServerRunsHere(server)) this._cancelInspection(server.name);
+  }
+
   // The Electron side forwards `mcp_sse_enabled: true` only when the user
   // config gate (mcp-servers.json `mcp_sse_enabled`) is on. The sidecar's
   // `_parse_mcp_servers` hard-raises (CMP-MCP-0002) if an sse/http server
@@ -258,12 +278,13 @@ class McpDiscoveryService {
   // forwarded gate value both read the same `sseEnabled`.
   getSidecarConfig() {
     const config = this._loadConfig();
-    const sseEnabled = config.mcp_sse_enabled === true;
+    // Force local keeps remote servers out of the running config; a call already queued for one is then refused too.
+    const sseEnabled = config.mcp_sse_enabled === true && !forceLocalRefusesMcpServer(this.backendService, { transport: 'sse' });
     const supportedServers = config.mcp_servers.filter((server) =>
       server.enabled === true
       && server.trust?.status === 'approved'
       && server.trust.configuration_digest === configurationDigest(server)
-      && isForwardableServer(server, config)
+      && isForwardableServer(server, { mcp_sse_enabled: sseEnabled })
     );
     if (!supportedServers.length && !sseEnabled) {
       return {};
@@ -326,8 +347,9 @@ class McpDiscoveryService {
   async createServer(payload = {}) {
     const normalized = normalizedServerConfig(payload.server || payload);
     if (!normalized.ok) return structuredError(normalized.reason, 'The MCP server definition is invalid.');
-    const existing = this._loadConfig().mcp_servers.some((row) => row.name === normalized.value.name);
-    if (existing) return structuredError('duplicate_server_identity', 'An MCP server with that name already exists.');
+    // `My-Server` and `my_server` name their tools alike, so one's rules and tool list would be the other's (JB-384).
+    const existing = this._loadConfig().mcp_servers.some((row) => mcpToolPrefix(row.name) === mcpToolPrefix(normalized.value.name));
+    if (existing) return structuredError('duplicate_server_identity', NAME_TAKEN);
     const result = this.configStore.update((document) => ({ ...document,
       mcp_servers: [...document.mcp_servers, {
         ...normalized.value, enabled: false, trust: pendingTrust(normalized.value),
@@ -350,10 +372,10 @@ class McpDiscoveryService {
     // The editor does not carry the hand-edited row extensions; an edit keeps
     // them unless it sets them or moves the row off stdio (stdio-only keys).
     const staysStdio = String(update.transport || 'stdio').trim().toLowerCase() === 'stdio';
-    for (const key of ['inspect_timeout_seconds', 'read_only_auto_allow', 'env', 'memory_limit_mb',
-      'max_processes', 'request_timeout_seconds']) {
+    for (const key of ['inspect_timeout_seconds', 'read_only_auto_allow', 'disabled_tools', 'env',
+      'memory_limit_mb', 'max_processes', 'request_timeout_seconds']) {
       if (update[key] === undefined && previous[key] !== undefined
-        && (staysStdio || key === 'inspect_timeout_seconds' || key === 'read_only_auto_allow')) {
+        && (staysStdio || ['inspect_timeout_seconds', 'read_only_auto_allow', 'disabled_tools'].includes(key))) {
         merged[key] = previous[key];
       }
     }
@@ -370,8 +392,22 @@ class McpDiscoveryService {
     } else if (update.auth !== undefined) merged.auth = update.auth;
     const normalized = normalizedServerConfig(merged);
     if (!name || !normalized.ok) return structuredError(normalized.reason || 'invalid_server_name', 'The MCP server definition is invalid.');
-    if (rows.some((row, rowIndex) => rowIndex !== index && row.name === normalized.value.name)) {
-      return structuredError('duplicate_server_identity', 'An MCP server with that name already exists.');
+    // Two alike from before this rule stay editable; only a new name is held to it.
+    if (rows.some((row, rowIndex) => rowIndex !== index && (row.name === normalized.value.name
+      || (normalized.value.name !== name && mcpToolPrefix(row.name) === mcpToolPrefix(normalized.value.name))))) {
+      return structuredError('duplicate_server_identity', NAME_TAKEN);
+    }
+    // Only the disabled-tools list changed: it narrows what is offered and is not part of the
+    // reviewed configuration, so the row keeps its enabled state, trust, prompts and inspection.
+    if (update.disabled_tools !== undefined
+      && configurationDigest(normalized.value) === configurationDigest(previous)) {
+      const result = this.configStore.update((document) => ({ ...document,
+        mcp_servers: document.mcp_servers.map((row) => row.name === name ? {
+          ...normalized.value, enabled: previous.enabled, trust: previous.trust,
+          ...(previous.prompts ? { prompts: previous.prompts } : {}),
+        } : row),
+      }));
+      return this._afterMutation(result, 'mcp_server_updated');
     }
     this._cancelInspection(name);
     if (normalized.value.name !== name) this._cancelInspection(normalized.value.name);
@@ -452,6 +488,7 @@ class McpDiscoveryService {
     if (server.trust?.status !== 'approved' || server.trust.configuration_digest !== configurationDigest(server)) {
       return structuredError('not_approved', 'Approve this MCP server configuration first.');
     }
+    if (forceLocalRefusesMcpServer(this.backendService, server)) return structuredError('force_local', FORCE_LOCAL_REFUSAL);
     const definition = approvedPrompts(server).find((row) => row.name === prompt);
     if (!definition) return structuredError('prompt_unknown', 'The prompt is not approved.');
     if (!isPlainObject(args) || ![Object.prototype, null].includes(Object.getPrototypeOf(args))) {
@@ -460,16 +497,12 @@ class McpDiscoveryService {
     for (const [argument, value] of Object.entries(args)) {
       if (!definition.arguments.some((row) => row.name === argument)
         || typeof value !== 'string' || value.length > 4096) {
-        const error = structuredError('argument_invalid', 'A prompt argument is invalid.');
-        error.error.argument = argument.slice(0, 64);
-        return error;
+        return structuredError('argument_invalid', 'A prompt argument is invalid.', { argument: argument.slice(0, 64) });
       }
     }
     for (const argument of definition.arguments) {
       if (argument.required && (!Object.hasOwn(args, argument.name) || !args[argument.name].trim())) {
-        const error = structuredError('argument_missing', 'A required prompt argument is missing.');
-        error.error.argument = argument.name;
-        return error;
+        return structuredError('argument_missing', 'A required prompt argument is missing.', { argument: argument.name });
       }
     }
     let reason = 'request_failed';
@@ -489,17 +522,18 @@ class McpDiscoveryService {
       else reason = allowed.includes(result?.failure?.reason) ? result.failure.reason : 'failed';
     } catch (_error) { /* Request failures expose no transport diagnostics. */ }
     this.log('WARN', 'mcp.prompt.failed', { server_name: name, prompt, reason });
-    const error = structuredError('prompt_unavailable', 'The prompt could not be fetched.');
-    error.error.reason = reason;
-    return error;
+    return structuredError('prompt_unavailable', 'The prompt could not be fetched.', { reason });
   }
 
-  async testServer(payload = {}) {
+  // `confirm` is main-process code only (row 277: a phone that showed this exact command and passed its check); the
+  // IPC handler passes the page's payload and nothing else.
+  async testServer(payload = {}, { confirm = null } = {}) {
     const name = String(payload.name || payload.serverName || '').trim();
     this.lastInspections.delete(name);
     const config = this._loadConfig();
     const server = config.mcp_servers.find((row) => row.name === name);
     if (!server) return structuredError('server_not_found', 'The MCP server was not found.');
+    if (forceLocalRefusesMcpServer(this.backendService, server)) return structuredError('force_local', FORCE_LOCAL_REFUSAL);
     // An explicit Test is the user's consent to one inspection connection, so
     // the document gate does not apply here. It is turned on when an approved
     // SSE server is enabled (D2) and governs live registration; requiring it
@@ -515,7 +549,7 @@ class McpDiscoveryService {
     const serverDigest = configurationDigest(server);
     const readinessLaunch = readinessProbeLaunch(server);
     if (server.transport === 'stdio') {
-      const confirmed = await this._confirmStdio(server, { readinessLaunch });
+      const confirmed = confirm ? confirm(this.stdioQuestion(server)) === true : await this._confirmStdio(server, { readinessLaunch });
       if (!confirmed) return stdioDeclined();
       // The configuration may have been edited while the question was open:
       // only the command the user saw may run.
@@ -553,6 +587,7 @@ class McpDiscoveryService {
       this.lastInspections.set(name, {
         configurationDigest: configurationDigest(server),
         toolsDigest: result.tools_digest,
+        tools: (Array.isArray(result.tools) ? result.tools : []).map((tool) => String(tool?.name || '')).filter(Boolean),
         promptsDigest: validPromptsDigest ? promptsDigest : '',
         prompts: validPromptsDigest && prompts.ok ? prompts.value : [],
       });
@@ -577,6 +612,18 @@ class McpDiscoveryService {
         this.inspectionControllers.delete(name);
       }
     }
+  }
+
+  // What a Test of a saved server would start, for a caller that asks somewhere other than the PC's dialog; null for a
+  // server that starts nothing here. `digest` stands for the whole configuration, the environment's values included.
+  stdioQuestion(target) {
+    const server = typeof target === 'string' ? this._loadConfig().mcp_servers.find((row) => row.name === target) : target;
+    if (server?.transport !== 'stdio') return null;
+    const readiness = readinessProbeLaunch(server);
+    return {
+      digest: configurationDigest(server), command: server.command, args: [...(server.args || [])], env_names: Object.keys(server.env || {}),
+      ...(readiness ? { readiness: [readiness.file, ...readiness.args] } : {}),
+    };
   }
 
   // One question per configuration at a time: a second Test of the same command
@@ -615,12 +662,23 @@ class McpDiscoveryService {
     this.lastInspections.clear();
   }
 
-  async approveServer(payload = {}) {
+  // `toolsDigest`: approve only that tool set, for a caller that showed one and cannot see a later Test (row 277).
+  async approveServer(payload = {}, { toolsDigest = null } = {}) {
     const name = String(payload.name || payload.serverName || '').trim();
     const inspected = this.lastInspections.get(name);
     const server = this._loadConfig().mcp_servers.find((row) => row.name === name);
     if (!server || !inspected || inspected.configurationDigest !== configurationDigest(server)) {
       return structuredError('inspection_required', 'Test this exact server configuration before approving it.');
+    }
+    if (toolsDigest !== null && inspected.toolsDigest !== toolsDigest) {
+      return structuredError('inspection_changed', 'A later Test found other tools.');
+    }
+    const unchanged = server.trust?.status === 'approved' && server.trust.configuration_digest === inspected.configurationDigest
+      && server.trust.advertised_tools_digest === inspected.toolsDigest;
+    if (!unchanged) {
+      try { this.onToolsReReviewed?.(mcpToolPrefix(name)); } catch (_error) {
+        return structuredError('grants_not_cleared', 'The tools always allowed on this server before could not be cleared, so it was not approved.');
+      }
     }
     const result = this.configStore.update((document) => ({ ...document,
       mcp_servers: document.mcp_servers.map((row) => row.name === name ? { ...row,
@@ -632,6 +690,29 @@ class McpDiscoveryService {
       } : row),
     }));
     return this._afterMutation(result, 'mcp_server_approved');
+  }
+
+  // Row 252: what a tool rule is bound to. Reads the saved configuration only.
+  policyServers() {
+    return this._loadConfig().mcp_servers.map((server) => ({
+      name: server.name, enabled: server.enabled === true,
+      approved: server.trust?.status === 'approved' && server.trust.configuration_digest === configurationDigest(server),
+      configuration_digest: server.trust?.configuration_digest || '', tools_digest: server.trust?.advertised_tools_digest || '',
+    }));
+  }
+
+  // The servers and tools the Settings form offers: the tools the running server reported, else those of
+  // its last Test. Never starts or contacts a server.
+  settingsToolServers() {
+    const status = Object.entries(this.backendService?.currentStatus?.tools_status || {});
+    return this.policyServers().map(({ name, enabled, approved }) => {
+      const prefix = mcpToolPrefix(name);
+      const running = status.filter(([tool, entry]) => tool.startsWith(prefix) && entry?.source_kind === 'mcp').map(([tool]) => tool);
+      const names = running.length ? running
+        : (this.lastInspections.get(name)?.tools || []).map((tool) => `${prefix}${mcpNameComponent(tool, 'tool')}`);
+      return { name, reviewed: approved, enabled,
+        tools: [...new Set(names)].sort().map((tool) => ({ name: tool, label: tool.slice(prefix.length) })) };
+    });
   }
 
   async setServerEnabled(payload = {}) {

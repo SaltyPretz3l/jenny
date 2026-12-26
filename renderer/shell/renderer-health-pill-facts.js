@@ -108,9 +108,12 @@
     return alias && alias === modelKey(runtime.model) ? { state: normString(facet.state).toLowerCase(), kind: facet.kind } : null;
   }
 
+  const loadFailure = () => globalThis.jennyModelLoadFailure || require('../shared/model-load-failure');
+
   function engineLabelForRuntime(runtime) {
     const managed = managedServerForModel(runtime);
-    return managed ? SERVER_LABELS[managed.kind] : normString(runtime && runtime.engine);
+    const wire = normString(runtime && runtime.engine);
+    return managed ? SERVER_LABELS[managed.kind] : wire === 'api-provider' ? loadFailure().cloudEngineName(wire, runtime.model) : wire;
   }
 
   /* What the runtime says about its model: whether it is held, and whether a provider (cloud or CLI) serves it. */
@@ -135,7 +138,7 @@
   function formatEngineModel(snapshot) {
     const runtime = snapshot && snapshot.runtime ? snapshot.runtime : null;
     const engine = engineLabelForRuntime(runtime) || jt('healthPill.noEngine', 'no engine');
-    const model = normString(runtime && runtime.model) || jt('healthPill.noModel', 'no model');
+    const model = loadFailure().plainModelId(runtime && runtime.model) || jt('healthPill.noModel', 'no model');
     const held = readModelResidency(runtime);
     const tag = held.isProvider ? held.providerTag : (held.loaded ? 'loaded' : 'unloaded');
     const valueClass = (held.isProvider ? held.configured : held.loaded) ? 'success' : 'muted';
@@ -180,9 +183,7 @@
         || (modelKey(llama.alias) && modelKey(llama.alias) === modelKey(runtime.model)))) return 'llama-server';
     }
     if (wire === 'ollama') return 'Ollama';
-    if (wire === 'chatgpt') return 'ChatGPT';
-    if (wire === 'codex-cli') return jt('composer.modelPicker.codexCliGroup', 'Codex CLI');
-    return wire;
+    return loadFailure().cloudEngineName(wire, runtime && runtime.model) || wire;
   }
 
   /* The managed server facet: runtime.managed_server (llama-server or NInfer,

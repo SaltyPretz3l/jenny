@@ -49,6 +49,8 @@ test('returns the generated message and forwards the diff off-transcript', async
   assert.deepEqual(res, { ok: true, message: 'feat: ship it' });
   assert.equal(captured.method, 'commit.generate_message', 'uses the dedicated off-transcript method');
   assert.equal(captured.params.diff, 'the-diff', 'diff handed straight to the sidecar');
+  await generateCommitMessage(service, { diff: 'diff --git a/.env b/.env\n--- a/.env\n+++ b/.env\n@@ -1 +1 @@\n+KEY=hush' });
+  assert.doesNotMatch(captured.params.diff, /hush/, 'a staged credential file is named, not sent');
 });
 
 test('forwards the diff-truncation summary when the sidecar reports it', async () => {

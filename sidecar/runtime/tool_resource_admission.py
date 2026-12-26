@@ -50,6 +50,11 @@ _REJECTIONS = {
         "cleaned up, so the workspace is locked (tool_resource_own_cleanup_unconfirmed).",
         "Do not call workspace tools again this turn; answer from what you have.",
     ),
+    "helper_folder_not_confirmed": (
+        "This call did not start: the user has not allowed this helper to edit the project "
+        "folder yet (helper_folder_not_confirmed).",
+        "Send this one edit again as the only call of a step, so the user can be asked.",
+    ),
     "tool_resource_request_closed": (
         "This call did not start: the turn is ending (tool_resource_request_closed).",
         "Do not call more tools; answer from what you have.",

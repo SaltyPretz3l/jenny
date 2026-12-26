@@ -698,13 +698,13 @@
       ) {
         return 'INFO';
       }
-      // The streaming article is not in the DOM yet, so a full render draws it:
-      // every new reply's first paint takes one of these two paths (owner runs
+      // The streaming article is not in the DOM yet, so a turn-root patch or a full render draws it:
+      // every new reply's first paint takes one of these paths (owner runs
       // 2026-10-27 logged full_render on each send, ids equal, no rollback). Only a
       // stream-reveal patch that fell back, or a sticky rollback, is a finding.
       if (
         normalizedSignal === 'turn_article_stream_mismatch'
-        && ['signature_hold', 'full_render'].includes(String(details?.phase || '').trim())
+        && ['signature_hold', 'full_render', 'turn_root_patched'].includes(String(details?.phase || '').trim())
         && details?.stickyRollback !== true
       ) {
         return 'INFO';

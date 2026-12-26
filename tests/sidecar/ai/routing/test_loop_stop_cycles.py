@@ -31,6 +31,7 @@ from sidecar.ai.routing.loop_stop import (
     _tool_call_signature,
     advance_cycle_history,
 )
+from sidecar.ai.routing.resource_pressure import PressureBackoffDecision
 from sidecar.ai.routing.tool_execution import execute_tool
 from sidecar.ai.routing.tool_observation import ToolObservationStore, result_digest
 from sidecar.ai.tools.models import GenerationResult, GenerationUsage, ToolCallRequest
@@ -179,8 +180,17 @@ def test_cycle_detection_catches_jittered_low_novelty_thrashing_without_flagging
     )
 
 
-def test_check_monitor_quiet_polls_never_trip_syntactic_or_semantic_detectors(tmp_path) -> None:
+def test_check_monitor_quiet_polls_never_trip_syntactic_or_semantic_detectors(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Plain-text check_monitor polls with terminal=False must pass both detectors."""
+    # Not the real reading: a loaded machine delays the poll, and a delayed poll is told to stop.
+    monkeypatch.setattr(
+        "sidecar.ai.routing.tool_execution.build_tool_pressure_backoff_decision",
+        lambda **_kwargs: PressureBackoffDecision(
+            should_backoff=False, delay_seconds=0.0, severity="none", warnings=(), snapshot={},
+        ),
+    )
     descriptor = SimpleNamespace(
         name="check_monitor",
         side_effecting=False,

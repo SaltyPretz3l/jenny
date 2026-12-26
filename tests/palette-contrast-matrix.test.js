@@ -15,6 +15,7 @@ const {
   composite,
   contrastRatio,
   flattenOn,
+  readCodeTokens,
   readColors,
   readFillStops,
   readFoundationTokens,
@@ -297,4 +298,28 @@ test('Team chat solid avatar badge hues clear 4.5:1 against white ink and keep i
     const ratio = contrastRatio(white, parseHex(hex));
     assert.ok(ratio >= TEXT_RATIO, `neutral (${hex}) contrast vs white is ${ratio.toFixed(2)}, expected >= ${TEXT_RATIO}`);
   }
+});
+
+test('code colours on a light card read at 4.5:1 on the card and on added and removed lines', () => {
+  const names = ['comment', 'string', 'keyword', 'type', 'function', 'variable', 'constant', 'annotation', 'delimiter'];
+  // The removed, added and plain line fills each palette composites in the app (gate 1.9, 2026-12-22).
+  const cards = {
+    chalk: ['#e8dee0', '#dbe4e3', '#eef1f4'], paper: ['#d8c8c1', '#cbcdc1', '#ddd8cf'],
+    woolly: ['#dac4b3', '#cec9af', '#e1d5c0'], 'jenny-day': ['#c4c6c7', '#b8cac9', '#c9d5d8'],
+  };
+  const failures = [];
+  for (const [id, fills] of Object.entries(cards)) {
+    const found = palettes.find((palette) => palette.id === id)?.table;
+    assert.ok(found, `palette ${id} resolves`);
+    const table = new Map([...found, ...readCodeTokens(':root'), ...readCodeTokens(':root[data-scheme="light"]')]);
+    for (const name of names) {
+      const color = resolveColor(table, `--tok-${name}`);
+      assert.ok(color, `${id} --tok-${name} resolves`);
+      for (const fill of fills) {
+        const ratio = contrastRatio(color, readColors(fill)[0]);
+        if (ratio < TEXT_RATIO) failures.push(`${id} ${name} on ${fill}: ${ratio.toFixed(2)}`);
+      }
+    }
+  }
+  assert.deepEqual(failures, []);
 });

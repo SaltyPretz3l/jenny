@@ -491,3 +491,19 @@ test('the live thought hides before a now line by a sibling rule, with no flag o
   const NOW = '.chat-row[data-row-kind="now_line"]';
   assertDeclares(css, `${LIST} > ${TAIL}:has(~ ${NOW})`, { display: 'none' }, { at: null });
 });
+
+test('a squeezed file row keeps its file name, and under RTL the link stays spaced from the verb', () => {
+  const css = require('./helpers/css-cascade').loadCascade();
+  const THINKING = '.chat-timeline[data-transcript-view="thinking"] .turn-row-list';
+  const HEADER = '.tool-call-row--minimal .tool-call-row-header';
+  const PAST = ':has(> .tool-path-chip, > .tool-path-text, > .tool-call-approval-note)';
+  for (const selector of [`${HEADER}${PAST}`, `${THINKING} ${HEADER}`]) {
+    assert.match(css.values(selector, 'grid-template-columns').join(' '), /\[file\] minmax\(auto, max-content\)/, selector);
+  }
+  assert.deepEqual(css.values(`${HEADER}.tool-call-row-header > :is(.tool-path-chip, .tool-path-text, .tool-call-approval-note)`, 'min-width'), ['7ch']);
+  // The link reads left to right under RTL (foundation.css), so the gap is the verb's: a margin on the link would fall on its far side.
+  const margins = (selector) => css.values(selector, 'margin-inline-end').concat(css.values(selector, 'margin-inline-start'));
+  assert.deepEqual(margins(`${HEADER}.tool-call-row-header .tool-call-name`), ['var(--space-2)']);
+  assert.deepEqual(margins(`${HEADER}.tool-call-row-header > :is(.tool-path-chip, .tool-path-text, .tool-call-approval-note)`), []);
+  assert.deepEqual(margins(`${THINKING} .tool-call-row--minimal .tool-path-chip`), []);
+});

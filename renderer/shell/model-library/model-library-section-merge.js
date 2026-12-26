@@ -22,8 +22,25 @@
     var loadFailureReader = d.loadFailureReader;
     var contextSignature = '';
 
+    // Whether Jenny's own llama-server runs this model and is down: a failed load stopped it, or it crashed. The
+    // app still names the model it last used, but nothing holds the GPU. Parked for an image render is not down.
+    function isDown(model) {
+      var managed = state.localEngines?.openaiCompatible?.managed;
+      var server = accelerationFlagEnabled() ? d.getSourceData()?.llamaServer : null;
+      return Boolean(server) && server.identityRetained !== true && (server.state === 'stopped' || server.state === 'crashed')
+        && managed?.enabled === true && managed.perModel?.[mergeModule.managedModelKey(model)]?.engine === 'llama-server';
+    }
+
     function activeModel() {
-      return String(state && state.status && state.status.model || '').trim();
+      var model = String(state && state.status && state.status.model || '').trim();
+      return model && isDown(model) ? '' : model;
+    }
+
+    // The model a load names while it runs (the start of the app, a chat turn): no card action started it.
+    function loadingModel() {
+      var backend = state && state.backend || {};
+      return backend.phase === 'model_loading' || backend.phase === 'model_acquiring'
+        ? String(backend.model_lifecycle?.requested_model || '').trim() : '';
     }
 
     function preferredLocalModel() {
@@ -50,6 +67,7 @@
     function mergeSignature() {
       return [
         activeModel(),
+        loadingModel(),
         preferredLocalModel(),
         JSON.stringify(loadFailureReader.readModelLoadFailure(state.backend)),
         JSON.stringify(state.localEngines?.openaiCompatible?.managed || null),
@@ -146,6 +164,7 @@
     return {
       llamaServerInfo: llamaServerInfo,
       activeModel: activeModel,
+      loadingModel: loadingModel,
       preferredLocalModel: preferredLocalModel,
       accelerationFlagEnabled: accelerationFlagEnabled,
       imageEngineFlagEnabled: imageEngineFlagEnabled,

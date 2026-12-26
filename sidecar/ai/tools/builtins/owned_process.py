@@ -74,6 +74,13 @@ _WINDOWS_TRANSPORT_FLAGS = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | 
 )
 
 
+def _launch_argv(argv: Sequence[str]) -> tuple[str, ...]:
+    # Imported at the first launch, to stay inside the server's startup module budget.
+    from sidecar.ai.tools.builtins.executable_lookup import resolve_windows_program
+
+    return (resolve_windows_program(str(argv[0])), *map(str, argv[1:]))
+
+
 class OwnedProcessService(OwnedProcessTermination):
     """Own child lifecycle, containment, capacity, and bounded output drains."""
 
@@ -122,7 +129,7 @@ class OwnedProcessService(OwnedProcessTermination):
             raise ValueError("argv cannot be empty")
         if input_data is not None and not isinstance(input_data, bytes):
             raise TypeError("owned process input_data must be bytes or None")
-        normalized_argv = tuple(str(argument) for argument in argv)
+        normalized_argv = _launch_argv(argv)
         # The bootstrap encoder owns the single 1 MiB launch-envelope bound on
         # every platform. On POSIX the supervisor inherits the sidecar's own
         # environment to start, so the target's environment travels in the

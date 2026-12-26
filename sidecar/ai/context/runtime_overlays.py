@@ -16,6 +16,7 @@ from sidecar.ai.context import (
     runtime_message_markers,
 )
 from sidecar.ai.context.builder_skills import request_skill_authority
+from sidecar.ai.context.skill_mentions import requests_engineering_review
 from sidecar.ai.context.turn_context import trailing_turn_context_enabled
 from sidecar.ai.host_policy import host_policy_is_enforced
 from sidecar.ai.memory.service import MemoryService
@@ -141,7 +142,16 @@ def build_invoked_skill_message(
     # Duck-typed builders in tests do not accept the keyword; pass it only when set.
     skill_kwargs: dict[str, Any] = {} if authority is None else {"skill_authority": authority}
     subject = skill_invocation or latest_user_content
-    return str(invoked_builder(subject, **skill_kwargs) or "")
+    explicit = str(invoked_builder(subject, **skill_kwargs) or "")
+    if explicit or skill_invocation or not requests_engineering_review(latest_user_content):
+        return explicit
+    policy = (
+        getattr(config, "skills_auto_index", None) if authority is None else authority.auto_index
+    )
+    review = getattr(context_builder, "build_review_skill_system_message", None)
+    if policy not in {"auto", "on"} or not callable(review) or host_policy_is_enforced(config):
+        return ""
+    return str(review(**skill_kwargs) or "")
 
 
 def build_prompt_memory_recall_system_message(  # noqa: PLR0913 - one overlay, six inputs.
@@ -374,9 +384,15 @@ def _tool_path_policy(config: Any, tool_schemas: Any = ()) -> str:
             "tool_path_policy: hosted tools are policy-gated; desktop executable "
             "discovery is disabled."
         )
+    from sidecar.ai.tools.builtins.shell_command_result import _shell_name
+
+    dialect = " Use cmd.exe syntax. Avoid head and semicolon separators." if (
+        _shell_name() == "cmd.exe"
+    ) else ""
     return (
         "tool_path_policy: shell commands get standard dev tools (git, python, node, npm, "
-        "cargo, etc.) on PATH; use an absolute path for other binaries."
+        "cargo, etc.) on PATH; use an absolute path for other binaries. "
+        "Prefer git_diff and git_show. For shell Git patches use --no-ext-diff." + dialect
     )
 
 
@@ -406,6 +422,12 @@ def _render_session_environment_block(
         workspace_line = (
             "workspace_root: <hidden on a hosted server — file tools, when offered, "
             "take paths relative to the project; there is nothing to configure>"
+        )
+    elif root is None and getattr(execution_context, "general_scratch_root", None):
+        # Offered file tools work here, so "blocked" made the model doubt them.
+        workspace_line = (
+            "workspace_root: <none — this chat has no project; file tools, when offered, "
+            "take relative paths in a folder of its own>"
         )
     elif root is None:
         workspace_line = (

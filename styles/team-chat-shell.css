@@ -5,7 +5,7 @@
  * .team-switch, .team-row, .team-main, .team-head, .team-banner, .team-state):
  * where the built rule needs a chat variant, a modifier class carries it.
  * Real app tokens only; no side-border highlight bars, no cards around
- * messages, nothing animates when a message arrives. Directions are logical.
+ * messages (entry motion is team-motion.css, row 271). Directions are logical.
  * Slice 2a-5b adds the composer, the typing line, the mention list, the action
  * row, edit in place, the delete confirm and the compact density, which reads
  * the root's data-team-density (Settings > Appearance), so it needs no reload.
@@ -96,11 +96,16 @@
 }
 
 .team-result__when {
+  flex: none;
   color: var(--text-muted);
   font-size: var(--font-size-caption);
+  white-space: nowrap;
 }
 
 .team-result__where {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   margin-inline-start: auto;
   color: var(--text-muted);
   font-size: var(--font-size-caption);

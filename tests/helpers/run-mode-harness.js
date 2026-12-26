@@ -54,15 +54,13 @@ function createRunModeHarness(t, options = {}) {
   const switcher = options.switcher
     ? createRunModeSwitcherRenderer({ slot: runModeSlot, getRunMode: () => prefs.runMode })
     : null;
-  const confirmation = options.confirmation || (() => Promise.resolve(true));
   if (options.withDialog !== false) {
     globalThis.rendererIdeConfirmDialog = {
-      createIdeConfirmDialog(config) {
-        calls.dialogConfig = config;
+      createIdeConfirmDialog() {
         return {
           confirm(configure) {
             calls.confirm.push(configure);
-            return confirmation();
+            return Promise.resolve(true);
           },
           choose(configure) {
             calls.choose.push(configure);
@@ -79,12 +77,11 @@ function createRunModeHarness(t, options = {}) {
   };
 
   const bindings = createSettingsEventBindings({
-    getAutoRunWarningStorage: () => options.storage,
     toastViewport: doc.getElementById('toastViewport'),
     composerModelSelect: doc.getElementById('composerModelSelect'),
     composerEffortSelect: doc.getElementById('composerEffortSelect'),
     state: {
-      ui: {}, models: {}, modelList: {}, unattendedGuardMinutes: options.unattendedGuardMinutes ?? 0,
+      ui: {}, models: {}, modelList: {}, unattendedGuardMinutes: 0,
       currentSessionId: options.currentSessionId || '', sessions: options.sessions || [],
     },
     TOAST_SOURCE: { memory: 'memory', composerAction: 'composer' },

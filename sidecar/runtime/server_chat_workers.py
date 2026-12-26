@@ -7,6 +7,7 @@ import threading
 import time
 from typing import Any, Callable
 
+from sidecar.ai.container_slots import StackSlotError
 from sidecar.ai.error_codes import (
     CMP_CHAT_STREAM_FAILED,
     CMP_PROTO_DUPLICATE_REQUEST_ID,
@@ -25,6 +26,7 @@ from sidecar.runtime.multiplexer import (
 )
 from sidecar.runtime.outcomes import ProcessOutcome
 from sidecar.runtime.rpc import error_response
+from sidecar.runtime.stack_slot_requests import bind_request_slot, slot_error_response
 from sidecar.runtime.turn_job_notices import PendingJobNoticeQueue, bind_pending_job_notices
 from sidecar.runtime.turn_state import (
     LiveRunModeState,
@@ -161,16 +163,19 @@ def _send_worker_error_response(
 ) -> None:
     """Deliver a resolving error response on the terminal lane (JB-071)."""
     try:
-        response = error_response(
-            message.get("id"),
-            code=-32603,
-            message=f"internal error: {type(error).__name__}",
-            data={
-                "code": CMP_CHAT_STREAM_FAILED,
-                "reason": "chat_worker_failed",
-                "retryable": False,
-            },
-        )
+        if isinstance(error, StackSlotError):  # emptied after the request was admitted
+            response = slot_error_response(message.get("id"), error)
+        else:
+            response = error_response(
+                message.get("id"),
+                code=-32603,
+                message=f"internal error: {type(error).__name__}",
+                data={
+                    "code": CMP_CHAT_STREAM_FAILED,
+                    "reason": "chat_worker_failed",
+                    "retryable": False,
+                },
+            )
         # Terminal lane, like send_outcome: the response must trail the
         # data frames this turn already queued; control would overtake.
         fallback = getattr(transport, "send_terminal_error_fallback", None)
@@ -284,7 +289,12 @@ def make_chat_send_worker(  # noqa: PLR0913
                 logger=logger,
             )
 
-    return _worker
+    def _worker_in_slot() -> None:
+        # The whole worker, so the tasks that run after the reply settled read the same stack.
+        with bind_request_slot(message):
+            _worker()
+
+    return _worker_in_slot
 
 
 def prune_finished_chat_workers(

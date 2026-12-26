@@ -12,6 +12,8 @@ import os
 import shutil
 from pathlib import Path
 
+from sidecar.ai.config import read_environment_value
+
 
 def which_on_explicit_path(name: str, *, path: str) -> str | None:
     """Ignore cwd fallback and relative/empty PATH entries on every Python version."""
@@ -28,3 +30,18 @@ def which_on_explicit_path(name: str, *, path: str) -> str | None:
                 os.path.normcase(str(directory.absolute()))):
             return resolved
     return None
+
+
+def resolve_windows_program(name: str) -> str:
+    """On Windows, the full path of a program given by its bare name; any other name as it is.
+
+    The launcher gives ``CreateProcessW`` a command line only, and that looks in the launcher's own
+    folder and the current directory before PATH. As there, only an ``.exe`` is looked for.
+    """
+    if os.name != "nt" or not name or any(character in name for character in "\\/:"):
+        return name
+    file_name = name if Path(name).suffix else f"{name}.exe"
+    resolved = which_on_explicit_path(file_name, path=read_environment_value("PATH"))
+    if resolved is None:
+        raise FileNotFoundError(name)
+    return resolved

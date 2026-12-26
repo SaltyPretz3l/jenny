@@ -21,7 +21,7 @@ function writeBackdated(filePath, content) {
   fs.utimesSync(filePath, past, past);
 }
 
-// Loads the builder against a fake esbuild whose build() writes the requested outfile.
+// Loads the builder against a fake esbuild whose build() returns the bundle's bytes in memory (write: false).
 function loadBuilder(t, { frameBytes = 10 } = {}) {
   const counter = { builds: 0 };
   const fakeEsbuild = {
@@ -29,8 +29,8 @@ function loadBuilder(t, { frameBytes = 10 } = {}) {
     async build(options) {
       counter.builds += 1;
       const bytes = options.platform === 'browser' ? frameBytes : 10;
-      fs.writeFileSync(options.outfile, 'x'.repeat(bytes), 'utf8');
-      return { metafile: { inputs: { 'shared.ts': { bytes: 1 }, 'inline:shared.css': { bytes: 1 }, '../outside.ts': { bytes: 1 } } } };
+      assert.equal(options.write, false, 'the builder writes the files itself, by rename');
+      return { outputFiles: [{ path: options.outfile, contents: Buffer.from('x'.repeat(bytes)) }], metafile: { inputs: { 'shared.ts': { bytes: 1 }, 'inline:shared.css': { bytes: 1 }, '../outside.ts': { bytes: 1 } } } };
     },
   };
   const original = require.cache[ESBUILD_PATH];

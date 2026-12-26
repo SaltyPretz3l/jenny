@@ -27,6 +27,7 @@
   // The enum whitelists are renderer-ide-state.js's pref tables (the renderer-canonical
   // source, an eager script; required under Node), so this sibling can't drift.
   const ideState = (typeof globalThis !== 'undefined' && globalThis.rendererIdeState) || require('./renderer-ide-state');
+  const normalizers = (typeof globalThis !== 'undefined' && globalThis.rendererIdeStateNormalizers) || require('./renderer-ide-state-normalizers');
 
   // Defensive reads of the row 82 prefs: the slice may be partial, so each falls back to
   // its persisted default (same values as the renderer-ide-state / service specs).
@@ -72,7 +73,7 @@
     editorHost.setEditorOptions({
       ...(fontFamily ? { fontFamily } : {}),
       fontSize,
-      wordWrap: ide.wordWrap === 'on' ? 'on' : 'off',
+      wordWrap: normalizers.normalizeWordWrap(ide.wordWrap),
       minimap: { enabled: ide.minimap !== false },
       lineNumbers: ide.lineNumbers === 'off' ? 'off' : 'on',
       renderWhitespace: pick(ide.renderWhitespace, ideState.RENDER_WHITESPACE, 'selection'),
@@ -136,7 +137,8 @@
 
     async function toggle() {
       const ide = getIde() || {};
-      const next = ide.wordWrap === 'on' ? 'off' : 'on';
+      // Flips what the current file does, and stores a plain on or off.
+      const next = normalizers.effectiveWordWrap(ide.wordWrap, editorHost?.getWrapLanguageId?.()) === 'on' ? 'off' : 'on';
       const result = await commitPreference('wordWrap', next);
       if (result?.updated === true) {
         editorHost?.setWordWrap?.(result.value);

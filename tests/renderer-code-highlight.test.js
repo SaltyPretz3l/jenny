@@ -188,7 +188,7 @@ test('code syntax token sheet defines every expanded variable and class', () => 
     ['--tok-tag', 'var(--accent-primary)'],
     ['--tok-operator', 'var(--text-secondary)'],
     ['--tok-regexp', 'color-mix(in srgb, var(--tl-status-error) 70%, var(--text-primary))'],
-    ['--tok-constant', 'var(--accent-strong)'],
+    ['--tok-constant', 'oklch(from var(--accent-strong) max(l, 0.68) c h)'],
     ['--tok-annotation', 'color-mix(in srgb, var(--accent-amber) 60%, var(--text-primary))'],
     ['--tok-function', 'color-mix(in srgb, var(--accent-amber) 55%, var(--text-primary))'],
     ['--tok-number', 'color-mix(in srgb, var(--tl-status-ok) 65%, var(--text-primary))'],

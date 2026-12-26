@@ -2,6 +2,7 @@
 //! Every TCP connection must open with the 40-byte member preamble before it becomes a
 //! stream to the host. No retries: a refused or lost connection reports `offline`.
 
+use std::collections::VecDeque;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -11,7 +12,7 @@ use iroh::{Endpoint, EndpointAddr, PublicKey, RelayUrl, TransportAddr, Watcher};
 use serde_json::json;
 use tokio::io::{AsyncBufRead, AsyncReadExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinSet;
 use zeroize::Zeroizing;
 
@@ -47,7 +48,11 @@ impl StreamSignal for MemberSignal {
 #[derive(Default)]
 struct Counts {
     online: bool,
-    preamble: u32,
+    /// Sockets still sending their preamble, oldest first, each with the sender that evicts it.
+    /// At the cap the oldest is evicted for a new one (JB-257): Jenny's own sockets send their
+    /// preamble at once, so silent local sockets held open cannot keep them out.
+    preamble: VecDeque<(u64, oneshot::Sender<()>)>,
+    next_preamble: u64,
     /// Every stream, bulk ones included.
     streams: u32,
     bulk: u32,
@@ -69,7 +74,8 @@ impl Shared {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SlotKind {
-    Preamble,
+    /// A preamble slot, by its id in `Counts::preamble`.
+    Preamble(u64),
     Stream,
     /// A stream slot that also counts against the bulk cap.
     BulkStream,
@@ -109,7 +115,8 @@ impl Drop for Slot {
     fn drop(&mut self) {
         let mut counts = self.shared.lock();
         match self.kind {
-            SlotKind::Preamble => counts.preamble = counts.preamble.saturating_sub(1),
+            // An evicted socket's entry is already gone.
+            SlotKind::Preamble(id) => counts.preamble.retain(|(held, _)| *held != id),
             SlotKind::Stream => counts.streams = counts.streams.saturating_sub(1),
             SlotKind::BulkStream => {
                 counts.streams = counts.streams.saturating_sub(1);
@@ -346,27 +353,36 @@ impl Session<'_> {
         self.serve(conn, listeners, (relay, path), commands).await
     }
 
-    /// Counts an accepted loopback socket against the preamble cap; `None` when it is
-    /// dropped instead.
+    /// Counts an accepted loopback socket against the preamble cap, evicting the socket that
+    /// has waited longest when the cap is reached; `None` when it is dropped instead (offline).
     async fn admit(
         &self,
         accepted: std::io::Result<(TcpStream, SocketAddr)>,
-    ) -> Option<(Slot, TcpStream)> {
+    ) -> Option<(Slot, TcpStream, oneshot::Receiver<()>)> {
         let Ok((socket, _)) = accepted else {
             // Out of descriptors and the like: back off instead of spinning.
             tokio::time::sleep(Duration::from_millis(50)).await;
             return None;
         };
         let mut counts = self.shared.lock();
-        if !counts.online || counts.preamble >= self.shared.limits.max_preamble_sockets {
+        if !counts.online {
             return None;
         }
-        counts.preamble += 1;
+        while counts.preamble.len() >= self.shared.limits.max_preamble_sockets as usize {
+            let Some((_, evict)) = counts.preamble.pop_front() else {
+                break;
+            };
+            let _ = evict.send(());
+        }
+        let id = counts.next_preamble;
+        counts.next_preamble += 1;
+        let (evict, evicted) = oneshot::channel();
+        counts.preamble.push_back((id, evict));
         let slot = Slot {
             shared: self.shared.clone(),
-            kind: SlotKind::Preamble,
+            kind: SlotKind::Preamble(id),
         };
-        Some((slot, socket))
+        Some((slot, socket, evicted))
     }
 
     /// `path` is the path last reported, `None` before one (and always without a relay).
@@ -397,15 +413,17 @@ impl Session<'_> {
                     }
                 }
                 accepted = listeners.ordinary.accept() => {
-                    if let Some((slot, socket)) = self.admit(accepted).await {
+                    if let Some((slot, socket, evicted)) = self.admit(accepted).await {
                         let signal = signal_rx.clone();
-                        sockets.spawn(member_socket(slot, conn.clone(), socket, signal, false));
+                        let task = member_socket((slot, evicted), conn.clone(), socket, signal, false);
+                        sockets.spawn(task);
                     }
                 }
                 accepted = listeners.bulk.accept() => {
-                    if let Some((slot, socket)) = self.admit(accepted).await {
+                    if let Some((slot, socket, evicted)) = self.admit(accepted).await {
                         let signal = signal_rx.clone();
-                        sockets.spawn(member_socket(slot, conn.clone(), socket, signal, true));
+                        let task = member_socket((slot, evicted), conn.clone(), socket, signal, true);
+                        sockets.spawn(task);
                     }
                 }
             }
@@ -430,7 +448,7 @@ impl Session<'_> {
 /// Checks the preamble, then carries the socket as one stream to the host. A bulk stream
 /// starts with the class byte and is sent after every ordinary stream's data.
 async fn member_socket(
-    preamble_slot: Slot,
+    (preamble_slot, evicted): (Slot, oneshot::Receiver<()>),
     conn: Connection,
     mut socket: TcpStream,
     mut signal: watch::Receiver<MemberSignal>,
@@ -442,6 +460,8 @@ async fn member_socket(
     let valid = tokio::select! {
         biased;
         _ = closed(&mut signal) => false,
+        // Evicted for a newer socket; a dropped sender (offline teardown) also ends it.
+        _ = evicted => false,
         read = tokio::time::timeout(limit, socket.read_exact(&mut preamble[..])) => {
             matches!(read, Ok(Ok(_))) && verify_member(&preamble[..], &shared.launch_secret)
         }

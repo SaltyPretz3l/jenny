@@ -19,6 +19,9 @@ const { newCollabId } = require('./collab-schemas');
  * host announces it once its backend is ready: `RESUME_EVENT` on the backend, see `resumeStored`), and again when the
  * conversation is next read or the next turn ends. Nothing that was running is started again: only asks that wait.
  *
+ * After a host start the sharing PCs need a moment to connect again: for START_WAIT_MS an ask that no team GPU could
+ * run stays at the head of its queue; after that it starts as usual and says that no model was there.
+ *
  * An ask leaves the queue, durably, before its turn is started: a crash between the two loses that one ask and never
  * runs it twice. At its start the host checks the asker again as of now (the device still a writer of the
  * conversation, a board still readable, its attachments still the device's own) and drops an ask that fails, with
@@ -48,6 +51,8 @@ const RETRY_MS = 250;
 const RETRIES = 40;
 const SLOW_MS = 5000;
 const MAX_PENDING = 256;
+const START_WAIT_MS = 90_000; // a node's register retry backs off to 60 s
+const START_LOOK_MS = 1000;
 const SCAN_MAX = 4096; // conversations looked at in the start scan
 
 function createSharedTurnQueue({
@@ -57,6 +62,7 @@ function createSharedTurnQueue({
   const store = () => backend.sessionStore;
   const pending = new Map(); // sessionId -> timer
   let disposed = false;
+  let holdUntil = now() + START_WAIT_MS;
 
   const { projectOf } = conversationGate;
   const failure = (kind, reason, command, retryable = false) => hostFailure(kind, reason, command.request_id, retryable);
@@ -119,6 +125,20 @@ function createSharedTurnQueue({
     return Array.isArray(resolved) && resolved.length === entry.attachment_ids.length ? { attachments: resolved } : null;
   }
 
+  // Just after a host start: whether this ask still waits for a sharing PC (the pool's read-only probe; no pool, no
+  // wait). An asker who may no longer write here is not waited for: the start check drops the ask.
+  function awaitsGpu(sessionId, entry) {
+    const probe = backend.turnRoute?.eligible;
+    if (now() >= holdUntil || typeof probe !== 'function') return false;
+    try {
+      stillWriter(sessionId, entry);
+      const summary = store()?.peekSessionSummary?.(sessionId);
+      return probe({ sessionId, memberId: entry.member_id,
+        model: typeof summary?.preferred_model === 'string' ? summary.preferred_model : '',
+        allowedNodes: Array.isArray(summary?.allowed_nodes) ? summary.allowed_nodes : null }) !== true;
+    } catch { return false; }
+  }
+
   // Inside the conversation's queue: the oldest ask that may start becomes a turn; those that may not are dropped.
   async function startNext(sessionId) {
     if (disposed || sessionBusy(sessionId)) return;
@@ -127,6 +147,7 @@ function createSharedTurnQueue({
     let entries = entriesOf(sessionId);
     while (entries.length) {
       const [head, ...rest] = entries;
+      if (awaitsGpu(sessionId, head)) { schedule(sessionId, Math.min(START_LOOK_MS, holdUntil - now()), RETRIES); break; }
       if (!writeTeamQueue(store(), sessionId, rest)) { schedule(sessionId, SLOW_MS, RETRIES); break; } // never started
       entries = rest;
       const admitted = await admitAtStart(sessionId, head);
@@ -159,6 +180,7 @@ function createSharedTurnQueue({
    * the number of conversations with asks waiting.
    */
   function resumeStored() {
+    holdUntil = now() + START_WAIT_MS;
     let ids;
     try { ids = store()?.getSessionIds?.() ?? store()?.listSessions?.().map((summary) => summary?.id); } catch { return 0; }
     if (!Array.isArray(ids)) return 0;

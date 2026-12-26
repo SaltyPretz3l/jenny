@@ -226,10 +226,11 @@ function createBoardHostStore({ files, clock, makeId, log, limits, onChange = nu
   // document, journal, index and the announcement.
   function commit(opened, actor, now, result, event, args) {
     const { projectId, boardId, boards, entry, loaded } = opened;
+    const inverse = journals.firstTextInverse(loaded.journal, loaded.board, actor, result);
     const journal = journals.pushEntry(loaded.journal, { rev: result.board.rev, batch_id: result.applied.batch_id, actor,
-      at: now, applied: result.applied, inverse: result.inverse });
+      at: now, applied: result.applied, inverse });
     // The journal must hold this batch with its way back, or an admin could not revert it (plan 8.6).
-    if (result.inverse && !journals.findEntry(journal, result.board.rev)?.inverse) {
+    if (inverse && !journals.findEntry(journal, result.board.rev)?.inverse) {
       stop(refused({ reason: 'limit', limit: 'journal_bytes' }));
     }
     const documentText = files.serialize(result.board);

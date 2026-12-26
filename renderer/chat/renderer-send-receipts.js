@@ -44,10 +44,12 @@
     const state = deps?.state || {};
     const chatInput = deps?.chatInput || null;
     // The session this store's input shows: a second pane's own (its input is pane-scoped and,
-    // hosted in the Workspace, its session never becomes the current one), else the current one.
+    // hosted in the Workspace, its session never becomes the current one), else the current one. With two panes the
+    // current one is the focused pane's, so pane 0's is the chat its box holds: another chat's words never go in (JB-507).
     const getInputSessionId = typeof deps?.getInputSessionId === 'function'
       ? deps.getInputSessionId
-      : () => state.currentSessionId;
+      : () => ((state.panes?.panes?.length || 1) > 1
+        ? getComposerController()?.liveBinding?.get?.() || queueSessionId() : state.currentSessionId);
     const getComposerController = typeof deps?.getComposerController === 'function'
       ? deps.getComposerController
       : () => null;

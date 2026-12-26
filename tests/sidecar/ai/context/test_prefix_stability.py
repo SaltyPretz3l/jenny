@@ -190,6 +190,19 @@ def test_tool_call_arguments_are_part_of_the_row_identity() -> None:
     assert observation.first_changed == "msg[0]:assistant"
 
 
+def test_the_duplicate_call_id_of_a_saved_call_is_not_a_difference() -> None:
+    call = {"id": "c1", "name": "read_file", "arguments": {"path": "a.txt"}}
+    row = {"role": "assistant", "content": ""}
+    meter = ps.PrefixStabilityMeter()
+    _observe(meter, messages=[{**row, "tool_calls": [call]}])
+
+    observation = _observe(meter, messages=[
+        {**row, "tool_calls": [{**call, "call_id": "c1"}]}, {"role": "user", "content": "next"},
+    ])
+
+    assert observation.divergence == ps.DIVERGENCE_APPEND
+
+
 def test_layout_is_bounded_and_keeps_no_content() -> None:
     secret = "do-not-retain-this-text"
     layout = ps.request_layout(

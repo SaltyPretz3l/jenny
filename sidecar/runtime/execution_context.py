@@ -90,9 +90,12 @@ def _policy_to_wire(snapshot: ToolPolicySnapshot) -> dict[str, Any]:
                         "mcp_server": rule.match.mcp_server,
                         "command_prefix": rule.match.command_prefix,
                         "command_exact": rule.match.command_exact,
+                        "command_start": rule.match.command_start,
+                        "command_cwd": rule.match.command_cwd,
                     }.items()
                     if value is not None and value != []
                 },
+                **({"fresh_approval": True} if rule.fresh_approval else {}),
             }
             for rule in snapshot.rules
         ],
@@ -269,7 +272,8 @@ def execution_context_from_params(params: Any) -> ExecutionContext | None:  # no
     )
     if root_path is not None and general_scratch_root is not None:
         raise ValueError(
-            "chat.send params.execution_context cannot carry both root_path and general_scratch_root"
+            "chat.send params.execution_context cannot carry both "
+            "root_path and general_scratch_root"
         )
     if root_path is None and (
         roots

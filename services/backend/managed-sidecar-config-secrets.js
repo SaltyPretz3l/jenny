@@ -4,7 +4,7 @@
 // which re-exports these). Values are secrets: never log or persist them.
 const { managedServerApiKey } = require('./managed-server-owner');
 const { chatgptModelsEnabled } = require('./chatgpt-models-enabled');
-const { buildApiProviderSidecarSecrets } = require('./api-provider-sidecar-config');
+const { buildApiProviderSidecarSecrets, forcedLocalInference } = require('./api-provider-sidecar-config');
 const { buildLocalSubagentSidecarSecrets } = require('./local-subagent-engine');
 const {
   WEB_SEARCH_PROVIDER_KEY_IDS,
@@ -147,6 +147,7 @@ function buildManagedSidecarSecrets(service, { telemetrySettings = null } = {}) 
   const secrets = {};
   if (
     (telemetrySettings || getConfiguredTelemetrySettings(service)).crashReportingOptIn === true
+    && !forcedLocalInference(service) // a report's exception text can quote a chat
     && service.secureStore
     && typeof service.secureStore.getSentryDsn === 'function'
   ) {
@@ -165,7 +166,7 @@ function buildManagedSidecarSecrets(service, { telemetrySettings = null } = {}) 
     }
   }
   if (service.currentEngineType === 'chatgpt' && chatgptModelsEnabled(service.configService)
-    && service._chatgptLegacyChoicePending !== true) {
+    && service._chatgptLegacyChoicePending !== true && !forcedLocalInference(service)) {
     secrets.chatgpt_access_token = service.chatgptAuthService?.getCachedAccessToken?.() || '';
   }
   Object.assign(secrets, buildApiProviderSidecarSecrets(service, resolveManagedConfiguredModel(service)));

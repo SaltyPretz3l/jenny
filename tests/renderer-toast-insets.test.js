@@ -171,6 +171,31 @@ test('syncToastInsets shifts an already-visible sticky toast when the Browser dr
   assert.equal(ctx.toastViewport.style.getPropertyValue('--toast-inset-end'), '');
 });
 
+test('an empty chat composer under the stack lifts it, and a slide that ends after the first read is read again', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const ctx = mount();
+  t.after(() => ctx.dispose());
+  const doc = ctx.window.document;
+  Object.defineProperty(ctx.window, 'innerWidth', { value: 700, configurable: true });
+  Object.defineProperty(ctx.window, 'innerHeight', { value: 845, configurable: true });
+  doc.documentElement.dataset.activeView = 'chat';
+  doc.body.insertAdjacentHTML('afterbegin', '<main id="chatView" class="chat-empty" data-send-lifecycle="idle">'
+    + '<section class="chat-pane"><div class="composer-wrap"></div></section></main>');
+  let rect = { top: 420, height: 157, left: 52, right: 643 };
+  doc.querySelector('.composer-wrap').getBoundingClientRect = () => rect;
+  ctx.toastViewport.getBoundingClientRect = () => ({ left: 330, right: 650, top: 600, height: 80 });
+  const bottom = () => ctx.toastViewport.style.getPropertyValue('--toast-inset-bottom');
+
+  ctx.showToastMessage('Pinned error.', { tone: 'danger' });
+  assert.equal(bottom(), '', 'a composer up mid-screen leaves the stack at the foot');
+  rect = { ...rect, top: 603 };
+  t.mock.timers.tick(320);
+  assert.equal(bottom(), '254px', 'the slide ended over the stack: 845 - 603 + 12');
+  rect = { ...rect, right: 300 };
+  t.mock.timers.tick(320);
+  assert.equal(bottom(), '', 'beside the stack: no lift');
+});
+
 test('JB-096/097/101: toasts clear Chat & Team approval docks, Team composer, and re-measure on hero exit, split toggle, and composer growth', async (t) => {
   const resizeCallbacks = [];
   class FakeResizeObserver {

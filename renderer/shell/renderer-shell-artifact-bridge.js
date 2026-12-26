@@ -117,6 +117,13 @@
       return artifacts;
     }
 
+    // How many artifacts the chat's loaded messages have; null while its messages are not here yet.
+    function countSessionArtifacts(sessionId) {
+      const key = String(sessionId || '').trim();
+      if (!key) return 0;
+      return state.messagesBySession.has(key) ? getArtifactsForSession(key).length : null;
+    }
+
     // Row 204: how many artifacts each chat had when its messages were last replaced, and which was newest. More than
     // before with a new newest one is a turn's new artifacts: one `jenny:artifacts-arrived` event (the Chat rail's
     // Artifacts dot). A chat's first count is not news, and neither are older messages paged in ahead of the rest.
@@ -132,6 +139,7 @@
         const before = artifactCounts.get(key);
         const newest = String(artifacts[artifacts.length - 1]?.id || '');
         artifactCounts.set(key, { count: artifacts.length, newest });
+        if (typeof windowRef?.CustomEvent === 'function') windowRef.dispatchEvent?.(new windowRef.CustomEvent('jenny:artifacts-counted', { detail: { sessionId: key } }));
         if (before && artifacts.length > before.count && newest !== before.newest && typeof windowRef?.CustomEvent === 'function') {
           windowRef.dispatchEvent?.(new windowRef.CustomEvent('jenny:artifacts-arrived', { detail: { sessionId: key } }));
         }
@@ -361,6 +369,8 @@
       artifactFilePreviewModule,
       taskRailModule,
       subagentRailModule,
+      // The pane showing the panel's chat: where a timeline row moves the chat (row 270).
+      getChatTarget: () => sidePanel.getJumpTarget() || { chatTimeline, scrollMessageIntoView },
     });
     const {
       ensureCodeReviewRail,
@@ -489,6 +499,7 @@
     try {
       const findingsEntry = windowRef?.rendererReviewFindings?.createReviewFindingsEntry?.({
         windowRef, getCurrentSessionId: () => String(state.currentSessionId || ''),
+        getProjectId: (id) => state.sessions?.find((session) => session?.id === id)?.project_id,
         appendClientLog: (...args) => appendClientLog(...args), showToastMessage: (...args) => showToastMessage(...args),
       });
       if (findingsEntry) { findingsEntry.bind(); registerCleanup(() => findingsEntry.dispose()); }
@@ -568,6 +579,7 @@
       getArtifactReviewPreferenceState,
       isArtifactReviewVisible,
       getArtifactsForSession,
+      countSessionArtifacts,
       invalidateSessionArtifacts,
       rekeySessionArtifacts,
       pruneSessionArtifacts,

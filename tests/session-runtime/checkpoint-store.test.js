@@ -384,3 +384,16 @@ test('portable checkpoint-store reader rejects a record path replaced during its
   finally { fs.openSync = open; }
   assert.equal(swapped, true);
 });
+
+test('JB-358: a checkpoint file in use keeps its record and leaves the store open; the next try removes it', t => {
+  const f = fixture(t);
+  const reference = f.store.put(f.body, f.work);
+  const { remove } = f.store.io;
+  f.store.io.remove = () => { throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' }); };
+  assert.throws(() => f.store.discardWorkCheckpoints('work_1'), /EBUSY/);
+  assert.deepEqual([f.store.snapshot().read_only, f.store.snapshot().record_count], [false, 1]);
+  assert.deepEqual(f.store.read(reference, f.work), f.continuation);
+  f.store.io.remove = remove;
+  f.store.discardWorkCheckpoints('work_1');
+  assert.deepEqual([f.store.snapshot().read_only, f.store.snapshot().record_count, fs.readdirSync(f.root)], [false, 0, []]);
+});

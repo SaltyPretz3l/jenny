@@ -431,6 +431,28 @@ test('row 225: the import plan reads the folder both ways, with Git or the fixed
   assert.equal((await planImport(root, { git: async () => [] })).on.reason, 'team_upload_empty');
   assert.deepEqual(await planImport(path.join(root, '.git')), { ok: false, reason: 'team_project_path_invalid', name: '.git' });
 
+  // Row 273: the choice less some top folders: its counts, and the reason worked out again for what is left.
+  const { chosen, partFacts } = require('../services/team/transfer-import');
+  assert.deepEqual(partFacts(withGit.off).parts.map((p) => [p.name, p.files, p.bytes]), [['dist', 1, 4], ['logs', 1, 5], ['node_modules', 1, 3], ['src', 1, 2], ['', 1, 1]]);
+  const less = chosen(small.off, ['node_modules', 'dist'], { files: 3, bytes: 1024 });
+  assert.deepEqual([names(less), less.count, less.bytes, less.reason], [['README.md', 'logs/run.log', 'src/a.js'], 3, 8, null]);
+  assert.equal(chosen(withGit.on, ['src', '']).reason, 'team_upload_empty');
+  assert.deepEqual(names(chosen(withGit.on, ['SRC'])), ['README.md'], 'a folder renamed only in case is still left out');
+  // A folder too big for the project does not cost the others their files, whichever is read first.
+  const files = (dir, n) => Array.from({ length: n }, (_, i) => [`${dir}/${i}.txt`, `/x/${dir}/${i}.txt`, 1]);
+  const walk = async (_root, { onFile }) => { for (const file of [...files('data', 12), ...files('src', 2)]) onFile(...file); return { truncated: false, links: 0, unreadable: 0 }; };
+  const crowd = (await planImport(root, { git: async () => null, walk, caps: { files: 5, bytes: 1024 } })).on;
+  assert.deepEqual([chosen(crowd, [], { files: 5, bytes: 1024 }).reason, chosen(crowd, ['data'], { files: 5, bytes: 1024 }).reason, names(chosen(crowd, ['data'])).length], ['team_import_file_limit', null, 2]);
+  // Past 100 folders the rest is one line; the top files keep their tick, and so does what the other choice lists.
+  const lots = (prefix, n) => Array.from({ length: n }, (_, i) => [`${prefix}${String(i).padStart(3, '0')}`, { count: 1, bytes: 1, reason: null }]);
+  const kept = { parts: new Map([...lots('z', 60), ['', { count: 1, bytes: 1, reason: null }]]) };
+  const all = partFacts({ parts: new Map([...kept.parts, ...lots('a', 90)]) }, kept);
+  assert.deepEqual([all.parts.length, all.parts.at(-1).name, all.more.parts, all.parts.filter((p) => p.name.startsWith('z')).length], [101, '', 50, 60]);
+  assert.equal(chosen({ ...withGit.on, truncated: true }, ['src']).reason, 'team_import_file_limit', 'a folder that was not read to its end never goes in part');
+  assert.equal(chosen({ ...withGit.on, files: withGit.on.files.slice(1) }).reason, 'team_import_file_limit', 'nor a list that was cut short');
+  const oneBig = { ...withGit.on, parts: new Map([['src', { count: 1, bytes: 2, reason: 'team_upload_size_limit' }], ['', { count: 1, bytes: 1, reason: null }]]) };
+  assert.deepEqual([chosen(oneBig).reason, chosen(oneBig, ['src']).reason], ['team_upload_size_limit', null], 'unticking the folder with the file that cannot go frees the rest');
+
   // The split: 2,000 files, 512 MiB and the begin's body each end a part; order is kept.
   const many = Array.from({ length: 4500 }, (_unused, index) => ({ path: `f${index}`, size: 1 }));
   assert.deepEqual(partsOf(many).map((part) => [part.files.length, part.bytes]), [[2000, 2000], [2000, 2000], [500, 500]]);
@@ -439,6 +461,23 @@ test('row 225: the import plan reads the folder both ways, with Git or the fixed
   const long = Array.from({ length: 1900 }, (_unused, index) => ({ path: `${'d'.repeat(500)}/${index}`, size: 0 }));
   assert.ok(partsOf(long).length >= 2 && partsOf(long).every((part) => part.files.reduce((sum, file) => sum + file.path.length + 110, 0) <= 900 * 1024));
   assert.deepEqual(partsOf([]), []);
+});
+
+// JB-376: the folder comes from anyone, and `core.fsmonitor` names a command that `git ls-files` would run.
+test('listing a folder with Git never runs a command its own config names', async () => {
+  const { gitKept } = require('../services/team/transfer-import');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-import-git-'));
+  try {
+    const git = (...args) => require('node:child_process').execFileSync('git', ['-C', root, ...args], { windowsHide: true, stdio: 'pipe' });
+    git('init', '-q');
+    fs.writeFileSync(path.join(root, 'a.txt'), 'a');
+    git('add', 'a.txt');
+    git('config', 'core.fsmonitor', `echo ran > "${path.join(root, '.git', 'ran').replace(/\\/g, '/')}"; false`);
+    assert.deepEqual(await gitKept(root), ['a.txt']);
+    assert.equal(fs.existsSync(path.join(root, '.git', 'ran')), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+  }
 });
 
 // Row 225 wave 4: a project that carries `.github` imports it; `.vscode` and the three fixed names stay out and are named.

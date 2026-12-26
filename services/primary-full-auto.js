@@ -12,6 +12,7 @@ function createPrimaryFullAuto({
   primarySessionId = () => '', getRunMode = () => '', isEnabled = () => false, onChange = () => {}, log = () => {},
 } = {}) {
   let armedId = '';
+  let armings = 0; // counts each time it was turned on, so whoever did it can tell theirs from a later one
 
   const note = (level, event, details) => {
     try { log(level, event, details); } catch (_error) { /* logging must never throw */ }
@@ -47,6 +48,7 @@ function createPrimaryFullAuto({
     if (armedId === id) return { ok: true, armed: true };
     const previous = armedId;
     armedId = id;
+    armings += 1;
     note('INFO', 'primary_full_auto.armed', { sessionId: id, replaced: previous || undefined });
     notify();
     return { ok: true, armed: true };
@@ -56,6 +58,9 @@ function createPrimaryFullAuto({
     clear(reason);
     return { ok: true, armed: false };
   }
+
+  // Which turning-on is in force, or 0. Asks nothing about whether the gate would honour it now.
+  const currentArming = () => (armedId ? armings : 0);
 
   function isArmed(sessionId) {
     if (typeof sessionId !== 'string' || !sessionId || !armedId || sessionId !== armedId) return false;
@@ -82,7 +87,7 @@ function createPrimaryFullAuto({
     clear('run_mode_changed');
   }
 
-  return { arm, disarm, isArmed, getState, noteRunMode };
+  return { arm, disarm, isArmed, getState, noteRunMode, currentArming };
 }
 
 module.exports = { createPrimaryFullAuto };

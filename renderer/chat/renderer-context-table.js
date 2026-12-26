@@ -10,7 +10,7 @@
    - autoCompactModel(projection, ui) the "Auto-compact at [85%]" choice: 70 to 90, a saved value off that list as a
                                      sixth, and the real point when the model summarizes earlier than the setting.
    - sessionBodyHtml(row)            the Session column's open Context section (the model's `context` row): the head, the bar,
-                                     the past-the-point line, the auto-compact line with Compact now and its captions, the
+                                     the past-the-point line, the auto-compact line with Compact now, the real point, the
                                      table, the spend block and the footer (row 230).
    - createTableUi(options)          one mounted column's state and its delegated clicks: the open rows (kept across
                                      repaints, not persisted), the choice's menu and its call to the model tuning
@@ -141,6 +141,19 @@
     return `<div class="session-context-table">${model.rows.map((row) => rowHtml(row, view)).join('')}${later}</div>`;
   }
 
+  /* Where the next turn compacts: the mark on the bar, in numbers. It is always a little under the setting (the sidecar's
+     NEW_TURN_COMPACT_SHARE), so the line says the real point and the tooltip says why it is not the chosen percent. */
+  function pointLine(projection) {
+    const p = projection || {};
+    if (!p.compactAt || !p.capacity) return null;
+    const why = [];
+    if (p.compactReason === 'cost_cap') why.push(jt('chat.sessionRail.context.pointCostCap', 'The API cost limit for this model sets this point. Change it in Settings › Models.'));
+    else if (p.compactReason === 'reply_reserve') why.push(jt('chat.sessionRail.context.pointReserve', "The rest of this model's window is kept for its reply, so your setting does not apply."));
+    why.push(jt('chat.sessionRail.context.pointWhy', 'Jenny makes room before a turn starts, a little under the limit. A turn already running can go on to about 10% more.'));
+    return { why: why.join(' '), text: jt('chat.sessionRail.context.pointLine', 'Next turn compacts at {amount} ({percent}%)',
+      { amount: preview.formatTokens(p.compactAt), percent: Math.round(p.compactAt / p.capacity * 100) }) };
+  }
+
   function autoHtml(row, ui) {
     const auto = autoCompactModel(row.projection, ui);
     const name = jt('chat.sessionRail.context.autoCompactAt', 'Auto-compact at');
@@ -152,17 +165,10 @@
     const s = row.summarize || {};
     const summarize = button({ plain: true, className: 'session-hub-action session-context-summarize', label: s.label, title: s.reason || '', disabled: s.disabled === true,
       dataset: { 'row-key': 'summarize', 'rail-summarize': 'true' } });
-    const proj = row.projection || {};
-    const at = preview.formatTokens(proj.compactAt);
-    // Only when a cap, not the setting, decides the point (the engine names the reason); nothing otherwise.
-    const earlier = proj.compactReason === 'cost_cap'
-      ? caption(jt('chat.sessionRail.context.compactsAtCostCap', 'Compacts at {amount}: the API cost limit for this model. Change it in Settings › Models.', { amount: at }), ' session-context-earlier')
-      : (proj.compactReason === 'reply_reserve' && proj.capacity
-        ? caption(jt('chat.sessionRail.context.compactsAtReserve', 'Compacts at {amount} ({percent}%): the rest of this model\'s window is kept for its reply.',
-          { amount: at, percent: Math.round(proj.compactAt / proj.capacity * 100) }), ' session-context-earlier') : '');
+    const point = pointLine(row.projection);
     return `<div class="session-context-auto"><span>${escapeHtml(name)}</span>`
       + `<span class="session-context-choice-wrap"${auto.reason ? ` title="${escapeHtml(auto.reason)}"` : ''}>${control}</span>${refusal}${summarize}</div>`
-      + caption(jt('chat.sessionRail.context.compactNote', 'A new turn compacts when the window is this full. A turn already running gets about 10% more first.')) + earlier;
+      + (point ? `<p class="session-context-caption session-context-point" tabindex="0" title="${escapeHtml(point.why)}">${escapeHtml(point.text)}</p>` : '');
   }
 
   // The one line under the bar when the chat is at or past the point a new turn compacts.
@@ -182,7 +188,7 @@
   function footerHtml(row) {
     const live = row.running && Number(row.ui?.liveTokens) > 0 ? row.ui.liveTokens : 0;
     if (live) {
-      return caption(jt('chat.sessionRail.context.replySoFar', 'This reply so far: {amount}. The breakdown updates when it ends.', { amount: preview.formatTokens(live) }), ' session-context-foot');
+      return caption(jt('chat.sessionRail.context.countedLive', 'Counted live. The breakdown updates when this turn ends.'), ' session-context-foot');
     }
     const sampled = row.projection?.sampledAt;
     const age = sampled && Number.isFinite(Date.parse(sampled)) ? logView?.formatRelativeTime?.(sampled) || jt('app.logs.justNow', 'just now') : '';
@@ -195,7 +201,7 @@
   const viewOf = (ui, prefix) => ({ idPrefix: ui?.idPrefix || prefix, open: Array.isArray(ui?.open) ? ui.open : [], titles: ui?.titles || {} });
 
   /* The Session column's open Context section: "64% used" and "about 20.5k / 32k", the bar, the past-the-point line, the
-     auto-compact line with Compact now, the table, the spend block and the footer. */
+     auto-compact line with Compact now and the real point, the table, the spend block and the footer. */
   function sessionBodyHtml(row) {
     const ui = row.ui || {};
     return `<div class="session-context-head"><span class="session-context-used">${escapeHtml(row.usedText || '')}</span>`

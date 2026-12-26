@@ -24,7 +24,11 @@ from sidecar.ai.engines.api_provider_anthropic import ApiProviderAnthropicEngine
 from sidecar.ai.engines.api_provider_chat import ApiProviderChatEngine
 from sidecar.ai.engines.api_provider_responses import ApiProviderResponsesEngine
 from sidecar.ai.engines.factory import create_engine
-from sidecar.ai.routing.iteration_limits import loop_profile_name, max_iterations_for_mode
+from sidecar.ai.routing.iteration_limits import (
+    UNLIMITED_LOCAL_SEGMENT_ITERATIONS,
+    loop_profile_name,
+    max_iterations_for_mode,
+)
 from sidecar.ai.routing.subagent_model_routing import _CLOUD_PROVIDERS
 from sidecar.ai.routing.tool_loop_run import _CLOUD_PROVIDER_ENGINE_TYPES
 from sidecar.ai.tools.builtins.connections import _build_connections_output
@@ -259,7 +263,9 @@ def test_fallback_after_mock_boot_uses_the_local_loop_profile() -> None:
     fell_back = parse_runtime_config({"engine_type": selection.engine_type})
 
     assert loop_profile_name(fell_back) == "local"
-    assert max_iterations_for_mode(fell_back, mode="task") == fell_back.max_task_loop_iterations
+    # Row 261: the local task default 0 means unlimited, resolved to the segment ceiling.
+    assert fell_back.max_task_loop_iterations == 0
+    assert max_iterations_for_mode(fell_back, mode="task") == UNLIMITED_LOCAL_SEGMENT_ITERATIONS
 
 
 def test_the_key_is_registered_for_exact_redaction_after_a_build() -> None:

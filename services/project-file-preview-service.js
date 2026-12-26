@@ -54,6 +54,10 @@ class ProjectFilePreviewService {
     logger = null,
     maxReadBytes = PREVIEW_MAX_BYTES,
     maxImageBytes = IMAGE_READ_MAX_BYTES,
+    // Optional, for a caller that binds a folder another way than by project id: the folder to read from.
+    resolveRoot = null,
+    // Optional: called with the real path relative to the real folder before the file is opened. It refuses by throwing.
+    refusePath = null,
   } = {}) {
     this._projectService = projectService;
     this._fs = fs;
@@ -61,6 +65,8 @@ class ProjectFilePreviewService {
     this._logger = typeof logger === 'function' ? logger : null;
     this._maxReadBytes = maxReadBytes;
     this._maxImageBytes = maxImageBytes;
+    this._resolveRoot = typeof resolveRoot === 'function' ? resolveRoot : null;
+    this._refusePath = typeof refusePath === 'function' ? refusePath : null;
     this._pathPolicy = new ToolPathPolicy({ fs, path, logger });
   }
 
@@ -108,12 +114,17 @@ class ProjectFilePreviewService {
     return normalizeWorkspaceRelPath(value);
   }
 
-  async _projectRoot(projectId) {
-    const id = normalizeProjectId(projectId);
-    const refuse = (message) => workspaceFsError(CODES.ROOT_MISSING, message);
-    if (!id || id !== projectId || id === GENERAL_PROJECT_ID) throw refuse('No project folder to read from.');
+  _folderOf(payload, refuse) {
+    if (this._resolveRoot) return String(this._resolveRoot(payload) || '').trim();
+    const id = normalizeProjectId(payload.projectId);
+    if (!id || id !== payload.projectId || id === GENERAL_PROJECT_ID) throw refuse('No project folder to read from.');
     const project = typeof this._projectService?.get === 'function' ? this._projectService.get(id) : null;
-    const root = typeof project?.root_path === 'string' ? project.root_path.trim() : '';
+    return typeof project?.root_path === 'string' ? project.root_path.trim() : '';
+  }
+
+  async _projectRoot(payload) {
+    const refuse = (message) => workspaceFsError(CODES.ROOT_MISSING, message);
+    const root = this._folderOf(payload, refuse);
     if (!root) throw refuse('That project has no folder.');
     try {
       if ((await this._fs.stat(root)).isDirectory()) return root;
@@ -124,7 +135,7 @@ class ProjectFilePreviewService {
   }
 
   async _resolveFile(payload, normalizedRel = null) {
-    const root = await this._projectRoot(payload.projectId);
+    const root = await this._projectRoot(payload);
     const relPath = normalizedRel || this._normalizeRel(payload.path);
     const resolved = this._path.resolve(root, relPath);
     let realPath;
@@ -138,6 +149,7 @@ class ProjectFilePreviewService {
         buildPathLogHint(relPath)
       );
     }
+    if (this._refusePath) this._refusePath(this._path.relative(await this._fs.realpath(root), realPath));
     let stats;
     try {
       stats = await this._fs.stat(realPath);

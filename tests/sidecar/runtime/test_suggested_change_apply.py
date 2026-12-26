@@ -522,6 +522,18 @@ def test_dotdot_and_absolute_escapes_are_refused(env: _Env) -> None:
     ]
 
 
+def test_a_suggested_change_never_writes_a_git_hook(env: _Env) -> None:
+    config = env.root / ".git" / "config"
+    config.parent.mkdir()
+    config.write_text("[core]\n\thooksPath = tools/hooks\n", encoding="utf-8")
+    result = env.apply([
+        _create("s-1", ".husky/pre-commit", "owned"),
+        _create("s-2", "tools/hooks/pre-commit", "owned"),
+    ])
+    assert [item["reason"] for item in result["items"]] == ["reserved_path", "reserved_path"]
+    assert not (env.root / ".husky").exists() and not (env.root / "tools").exists()
+
+
 def test_junction_or_dir_symlink_pointing_outside_is_refused(env: _Env) -> None:
     secret = env.outside / "secret.txt"
     secret.write_text("secret\n", encoding="utf-8")

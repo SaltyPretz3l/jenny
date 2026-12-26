@@ -427,16 +427,17 @@
     };
   }
 
-  // The row the sprite sits beside: the newest row with a box in a live
-  // turn, else the anchor itself. Hidden rows and jsdom report no box.
+  // The row the sprite sits beside: the newest row with a box in a live turn. In a finished one the
+  // anchor itself, or the error card it ended on. Hidden rows and jsdom report no box.
   function resolveSpriteRow(targetNode) {
     const list = targetNode?.closest?.('.turn-row-list') || targetNode?.querySelector?.('.turn-row-list');
-    if (!list || list.getAttribute?.('data-turn-live') !== 'true') return targetNode;
+    if (!list) return targetNode;
+    const live = list.getAttribute?.('data-turn-live') === 'true';
     const rows = list.children || [];
     for (let index = rows.length - 1; index >= 0; index -= 1) {
       const row = rows[index];
       if (!row.classList?.contains('chat-row') || row.hasAttribute?.('data-row-visually-empty')) continue;
-      if (row.getClientRects?.().length) return row;
+      if (row.getClientRects?.().length) return live ? row : row.querySelector('.chat-error-card--danger:not(.chat-error-card--settled)') || targetNode;
     }
     return targetNode;
   }

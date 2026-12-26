@@ -50,7 +50,7 @@ test('Test and approve persist bounded prompt metadata and expose it only after 
   const { service, requests } = harness([{ ...CONFIG, enabled: false, trust: pendingTrust(CONFIG) }], inspection);
   assert.equal(await service.testServer({ name: 'docs' }), inspection);
   assert.deepEqual(service.lastInspections.get('docs'), { configurationDigest: configurationDigest(CONFIG),
-    toolsDigest: inspection.tools_digest, promptsDigest: PROMPTS_DIGEST, prompts: PROMPTS });
+    toolsDigest: inspection.tools_digest, tools: [], promptsDigest: PROMPTS_DIGEST, prompts: PROMPTS });
   assert.deepEqual(service.getState().servers.find((row) => row.name === 'docs').prompts, []);
   assert.equal((await service.approveServer({ name: 'docs' })).ok, true);
   const [stored] = service.configStore.getState().document.mcp_servers;
@@ -210,6 +210,7 @@ test('getPrompt IPC handler delegates the payload and retains the unavailable fa
     const payload = { name: 'docs', prompt: 'review', arguments: { target: 'x', focus: 'y' } };
     const calls = [];
     registerAuxiliaryIpcHandlers({
+      ipcAuthorization: { authorize: () => true },
       ipcMainLike: { handle: (channel, handler) => handlers.set(channel, handler) },
       mcpDiscoveryService: available ? { getPrompt: (input) => { calls.push(input); return { ok: true }; } } : null,
     });

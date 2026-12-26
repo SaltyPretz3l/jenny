@@ -400,7 +400,6 @@
     "tests/renderer-send-outbox-composition.test.js",
     "tests/renderer-send-outbox-dispatch.test.js",
     "tests/renderer-send-outbox-render.test.js",
-    "tests/renderer-send-utils-auto-gate.test.js",
     "tests/renderer-send-utils-draft-restore.test.js",
     "tests/renderer-send-utils-edit-resend.test.js",
     "tests/renderer-send-utils-skill-invocation.test.js",

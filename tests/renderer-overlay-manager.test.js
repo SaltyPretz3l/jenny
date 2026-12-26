@@ -267,6 +267,20 @@ test('Tab cycles focus within the TOP entry\'s root only', () => {
   assert.equal(doc.activeElement, bLast, 'Shift+Tab at the first focusable wraps to the last, within the top root');
 });
 
+test('a field inside a closed section is no Tab stop: the last visible stop wraps to the first', () => {
+  const { doc } = buildDom('<div id="root"><button id="first">1</button><button id="last">2</button><input id="folded"></div>');
+  const manager = createOverlayManager({ documentRef: doc });
+  [...doc.querySelectorAll('button, input')].forEach((el) => {
+    el.getClientRects = () => [{}];
+    el.checkVisibility = () => el.id !== 'folded';
+  });
+  manager.open({ id: 'a', root: doc.getElementById('root'), onRequestClose: () => {} });
+  doc.getElementById('last').focus();
+  dispatchKey(doc, 'Tab');
+  assert.equal(doc.activeElement.id, 'first');
+  manager.close('a');
+});
+
 test('close(id) of a non-top entry leaves the top entry\'s trap undisturbed', () => {
   const { doc } = buildDom(`
     <div id="rootA"><button id="aFirst">aFirst</button></div>

@@ -78,6 +78,8 @@ function errorWasAborted(error) {
     || /aborted/i.test(String(error?.message || ''));
 }
 
+const OVERFLOW_SLACK_BYTES = 1024 * 1024;
+
 /**
  * Run a git command and resolve a structured result.
  *
@@ -90,6 +92,9 @@ function errorWasAborted(error) {
  * @param {number} [opts.maxMessageChars]
  * @param {string|Buffer|null} [opts.input] - bounded stdin payload (for pathspec-from-file)
  * @param {boolean} [opts.scrubEnv] - produce a sanitized, C-locale child env (drops JENNY_*, credentials, and dangerous GIT_* vars)
+ * @param {Object} [opts.extraEnv] - with scrubEnv: values set (string) or removed (null) after the scrub
+ * @param {Function|null} [opts.onOutput] - live (text, 'stdout'|'stderr') copy of the output; the result is unchanged
+ * @param {boolean} [opts.endTreeOnOverflow] - past `maxBuffer`, end git and everything it started
  * @param {Function} [opts.execFileImpl] - injectable for tests (defaults to execFile)
  * @returns {Promise<{success:boolean, stdout:string, stderr:string, message:string, reason:string}>}
  */
@@ -100,6 +105,9 @@ function runGit(cwd, args, {
   maxMessageChars = DEFAULT_MAX_MESSAGE_CHARS,
   input = null,
   scrubEnv = false,
+  extraEnv = null,
+  onOutput = null,
+  endTreeOnOverflow = false,
   execFileImpl = execFile,
   killProcessTreeImpl = killProcessTree,
   terminationTimeoutMs = 4000,
@@ -119,12 +127,13 @@ function runGit(cwd, args, {
   const options = {
     cwd,
     windowsHide: true,
-    maxBuffer,
+    // Past its limit execFile ends git alone; one chunk more leaves room for the tree kill below to come first.
+    maxBuffer: endTreeOnOverflow ? maxBuffer + OVERFLOW_SLACK_BYTES : maxBuffer,
     encoding: 'utf8',
     detached: platform !== 'win32',
   };
   if (scrubEnv) {
-    options.env = buildScrubbedGitEnv();
+    options.env = buildScrubbedGitEnv(extraEnv);
   }
   return new Promise((resolve) => {
     let settled = false;
@@ -210,6 +219,25 @@ function runGit(cwd, args, {
       }
       finish(error, stdout, stderr);
     });
+    if (typeof onOutput === 'function') {
+      // A second listener beside execFile's own collector. A listener that throws
+      // must never look like a git failure.
+      for (const stream of ['stdout', 'stderr']) {
+        child?.[stream]?.on?.('data', (text) => {
+          try { onOutput(text, stream); } catch (_error) { /* progress is best effort */ }
+        });
+      }
+    }
+    if (endTreeOnOverflow) {
+      // A credential helper or ssh would outlive a git that was ended alone (JB-352).
+      for (const stream of ['stdout', 'stderr']) {
+        let bytes = 0;
+        child?.[stream]?.on?.('data', (text) => {
+          bytes += Buffer.byteLength(text);
+          if (bytes > maxBuffer) void requestTermination('git_failed', 'Git printed more than Jenny reads, so it was stopped.');
+        });
+      }
+    }
     if (input !== null && child?.stdin && typeof child.stdin.end === 'function') {
       child.stdin.on?.('error', () => {});
       child.stdin.end(input);
@@ -228,7 +256,7 @@ function runGit(cwd, args, {
   });
 }
 
-function buildScrubbedGitEnv() {
+function buildScrubbedGitEnv(extraEnv = null) {
   const env = sanitizeSpawnEnv(process.env, { extraDeny: SCRUB_EXTRA_DENY });
   env.LC_ALL = 'C';
   env.LANG = 'C';
@@ -239,6 +267,10 @@ function buildScrubbedGitEnv() {
   // feed the watcher its own echo in a refresh loop. Mandatory locks for real
   // mutations (add/commit/reset) are unaffected.
   env.GIT_OPTIONAL_LOCKS = '0';
+  for (const [key, value] of Object.entries(extraEnv || {})) {
+    if (typeof value === 'string') env[key] = value;
+    else delete env[key];
+  }
   return env;
 }
 

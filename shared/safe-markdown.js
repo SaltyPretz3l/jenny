@@ -108,6 +108,22 @@
     }
   }
 
+  // The project file a dropped relative link names ("docs/README.md", "src/a.js:12", "src/a.js#L12"), as `path[:line[:col]]`,
+  // or ''. Text for the page's path chips (markdown-inline-paths.js), which open it beside the chat; never a URL. A query,
+  // an absolute path, a parent step or a name with no extension is not one.
+  const FILE_HREF_RE = /^(?:\.\/)?((?:[^\\/:*?"<>|#\s]+\/)*[^\\/:*?"<>|#\s]*\.[A-Za-z0-9_-]{1,16})(?::(\d{1,8})(?::(\d{1,6}))?|#L(\d{1,8})(?:-L?\d{1,8})?)?$/;
+  // "example.com" and "www.example.com/index.html" are web addresses somebody wrote without https://.
+  const WEB_HOST_RE = /^(?:www\.|[^/]+\.(?:com|org|net|io|dev|ai|app|co|edu|gov)(?:\/|$))/i;
+  function projectFileOfHref(rawValue) {
+    let value = String(rawValue || '').trim();
+    if (!value || value.length > 1024) return '';
+    try { value = decodeURIComponent(value); } catch (_error) { return ''; }
+    const match = FILE_HREF_RE.exec(value);
+    if (!match || WEB_HOST_RE.test(match[1]) || match[1].split('/').some((part) => part === '..' || part === '.')) return '';
+    const line = match[2] || match[4] || '';
+    return `${match[1]}${line ? `:${line}` : ''}${match[3] ? `:${match[3]}` : ''}`;
+  }
+
   function hardenAttributes(node) {
     if (!node || typeof node.getAttribute !== 'function') return;
     // Installed as an afterSanitizeAttributes hook on the SHARED DOMPurify
@@ -149,7 +165,11 @@
     // like a disallowed scheme.
     if (tagName === 'a' && node.hasAttribute('href')) {
       const href = node.getAttribute('href');
-      if (reachesFileHost(href) || navigatesAppWindow(href)) node.removeAttribute('href');
+      if (reachesFileHost(href) || navigatesAppWindow(href)) {
+        node.removeAttribute('href');
+        const file = projectFileOfHref(href);
+        if (file) node.setAttribute('data-md-file', file);
+      }
     }
 
     if (tagName === 'img') {
@@ -403,6 +423,7 @@
     getLanguageLabel,
     reachesFileHost,
     navigatesAppWindow,
+    projectFileOfHref,
     escapeHtmlText,
     RAW_TEXT_TAG_RE,
     answerHtmlRenderer,

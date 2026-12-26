@@ -112,6 +112,16 @@ test('space reclaimed by compact mode cannot repeatedly trigger expansion', () =
   assert.deepEqual(applied, [true, false]);
 });
 
+test('a window widened in the frame after a collapse is not taken for reclaimed space', () => {
+  const { fit, env, frames, applied, flush } = createRig({ available: 500, needed: 680 });
+  frames.shift()();
+  assert.equal(fit.isCompact(), true);
+  env.available = 1200; // 700 to 1455 wide before the verify frame ran
+  flush();
+  assert.equal(fit.isCompact(), false);
+  assert.deepEqual(applied, [true, false]);
+});
+
 test('a burst of resizes and rechecks measures once per frame', () => {
   const { fit, env, flush, observers } = createRig({ available: 800, needed: 600 });
   flush();

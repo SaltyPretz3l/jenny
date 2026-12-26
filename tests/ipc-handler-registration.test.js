@@ -103,7 +103,7 @@ describe('registerWorkspaceIpcHandlers', () => {
       },
     };
 
-    registerWorkspaceIpcHandlers(ipc, configService);
+    registerWorkspaceIpcHandlers(ipc, configService, { authorization: { authorize: () => true } });
 
     assert.deepEqual(await ipc.invoke.get(invokeChannel('workspace.getState'))(), { kind: 'ws' });
     await ipc.invoke.get(invokeChannel('workspace.updateState'))({}, { a: 1 });
@@ -122,7 +122,7 @@ describe('registerWorkspaceFsIpcHandlers', () => {
     const { proxy } = createRecorder();
 
     const noWatcher = createFakeIpcMain();
-    registerWorkspaceFsIpcHandlers(noWatcher, proxy, { watcher: null });
+    registerWorkspaceFsIpcHandlers(noWatcher, proxy, { authorization: { authorize: () => true }, watcher: null });
     // 14 legacy service channels + 5 versioned channels + 2 project-preview channels + watchStart/Stop.
     assert.equal(noWatcher.invoke.size, 23);
     assert.deepEqual(await noWatcher.invoke.get(invokeChannel('workspaceFs.watchStart'))(), {
@@ -161,7 +161,7 @@ describe('registerWorkspaceFsIpcHandlers', () => {
 
     const withWatcher = createFakeIpcMain();
     const watcher = { start: () => ({ watching: true }), stop: () => ({ watching: false }) };
-    registerWorkspaceFsIpcHandlers(withWatcher, proxy, { watcher });
+    registerWorkspaceFsIpcHandlers(withWatcher, proxy, { authorization: { authorize: () => true }, watcher });
     assert.deepEqual(await withWatcher.invoke.get(invokeChannel('workspaceFs.watchStart'))(), {
       watching: true,
     });
@@ -173,7 +173,7 @@ describe('registerWorkspaceFsIpcHandlers', () => {
   test('defaults to no watcher when options omitted', async () => {
     const ipc = createFakeIpcMain();
     const { proxy } = createRecorder();
-    registerWorkspaceFsIpcHandlers(ipc, proxy);
+    registerWorkspaceFsIpcHandlers(ipc, proxy, { authorization: { authorize: () => true } });
     assert.deepEqual(await ipc.invoke.get(invokeChannel('workspaceFs.watchStart'))(), {
       watching: false,
     });
@@ -181,10 +181,10 @@ describe('registerWorkspaceFsIpcHandlers', () => {
 });
 
 describe('registerWorkspaceGitIpcHandlers', () => {
-  test('wires all 16 workspaceGit channels and forwards the payload', async () => {
+  test('wires every workspaceGit channel and forwards the payload', async () => {
     const ipc = createFakeIpcMain();
     const { proxy } = createRecorder();
-    registerWorkspaceGitIpcHandlers(ipc, proxy);
+    registerWorkspaceGitIpcHandlers(ipc, proxy, { authorize: () => true });
 
     const paths = [
       'workspaceGit.getStatus', 'workspaceGit.getDiff', 'workspaceGit.getCommitDiff',
@@ -194,8 +194,9 @@ describe('registerWorkspaceGitIpcHandlers', () => {
       'workspaceGit.discardFile', 'workspaceGit.checkout', 'workspaceGit.stash',
       'workspaceGit.undoLastCommit', 'workspaceGit.resolveDelete', 'workspaceGit.checkIgnored',
       ...['getFileAtIndex', 'getFileAtCommit', 'getCommitFiles', 'listStashes', 'getLastCommitMessage', 'deleteBranch', 'applyPatch', 'blameFile', 'discardFiles'].map((m) => `workspaceGit.${m}`), // Row 82 P4 + cleanup
+      ...['getRemoteState', 'fetch', 'pull', 'push', 'publish'].map((m) => `workspaceGit.${m}`), // Row 269
     ];
-    assert.equal(ipc.invoke.size, 25);
+    assert.equal(ipc.invoke.size, 31); // the forwarded methods plus cancelOperation
     for (const methodPath of paths) {
       assert.equal(ipc.invoke.has(invokeChannel(methodPath)), true, `expected ${methodPath}`);
     }
@@ -217,6 +218,7 @@ describe('registerWorkspaceRootIpcHandlers', () => {
   test('wires the transactional root transition callbacks and prepare-only aliases', async () => {
     const ipc = createFakeIpcMain();
     registerWorkspaceRootIpcHandlers(ipc, {
+      authorization: { authorize: () => true },
       getState: () => 'root-state',
       captureContext: () => 'root-context',
       prepareChoose: async () => 'choose-prepared',
@@ -282,7 +284,7 @@ describe('registerWorkspaceRootIpcHandlers', () => {
         return { path: payload.path, fileVersion: 'vf2_saved', kind: 'document' };
       },
     };
-    registerWorkspaceFsIpcHandlers(ipc, proxy, { versionedFileService });
+    registerWorkspaceFsIpcHandlers(ipc, proxy, { authorization: { authorize: () => true }, versionedFileService });
     assert.deepEqual(
       await ipc.invoke.get(invokeChannel('workspaceFs.readText'))({}, { path: 'note.txt' }),
       { ok: true, path: 'note.txt', fileVersion: 'vf2_open', editable: true }
@@ -386,7 +388,7 @@ describe('registerGuidanceIpcHandlers', () => {
       updateSettings: (patch) => ({ updated: patch }),
       openScopeFolder: (scope) => ({ opened: scope }),
     };
-    registerGuidanceIpcHandlers(ipc, skillService);
+    registerGuidanceIpcHandlers(ipc, skillService, { authorization: { authorize: () => true } });
 
     assert.equal(await ipc.invoke.get(invokeChannel('skills.getState'))(), 'skills-state');
     assert.deepEqual(await ipc.invoke.get(invokeChannel('skills.updateSettings'))({}, { x: 1 }), {
@@ -405,6 +407,7 @@ describe('registerFeatureIpcHandlers', () => {
     const ipc = createFakeIpcMain();
     const updates = [];
     registerFeatureIpcHandlers(ipc, {
+      authorization: { authorize: () => true },
       getState: () => ({ flags: {} }),
       updateSettings: (patch) => {
         updates.push(patch);
@@ -418,7 +421,7 @@ describe('registerFeatureIpcHandlers', () => {
 
   test('falls back to no-op defaults when deps omitted', async () => {
     const ipc = createFakeIpcMain();
-    registerFeatureIpcHandlers(ipc);
+    registerFeatureIpcHandlers(ipc, { authorization: { authorize: () => true } });
     assert.deepEqual(await ipc.invoke.get(invokeChannel('features.getState'))(), {});
     assert.deepEqual(await ipc.invoke.get(invokeChannel('features.updateSettings'))({}, { f: 1 }), {});
   });
@@ -565,14 +568,14 @@ describe('registerMainIpcHandlers', () => {
     registerMainIpcHandlers(deps);
 
     assert.deepEqual(calls, [false]);
-    assert.equal(shellConfigService.listenerCount('changed'), 1);
+    assert.equal(shellConfigService.listenerCount('changed'), 2, 'spellcheck, and the cloud models for a change of Force local');
     shutdownTasks.push(() => calls.push('unrelated trailing shutdown task'));
-    const foundSpellcheckTeardown = shutdownTasks.some((task) => {
+    const teardowns = shutdownTasks.filter((task) => {
       const listenersBefore = shellConfigService.listenerCount('changed');
       task();
-      return listenersBefore === 1 && shellConfigService.listenerCount('changed') === 0;
+      return shellConfigService.listenerCount('changed') === listenersBefore - 1;
     });
-    assert.equal(foundSpellcheckTeardown, true, 'a registered shutdown task must dispose spellcheck by effect');
+    assert.equal(teardowns.length, 2, 'a registered shutdown task must dispose each of them by effect');
     assert.equal(shellConfigService.listenerCount('changed'), 0);
   });
 

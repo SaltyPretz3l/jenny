@@ -76,7 +76,6 @@
 /* A long branch name ellipsizes before it widens the row. */
 .chat-view[data-pane-count="2"] > .chat-pane > .chat-timeline-utility-cluster > .session-bar-diff {
   max-inline-size: 140px;
-  overflow: hidden;
 }
 
 /* ── Diff control: branch glyph, branch name, then the uncommitted +N −M (renderer-session-bar.js) ──
@@ -85,15 +84,24 @@
    the cluster) give the name less room. */
 .chat-view > .chat-pane:not(.ide-chat-dock-body) > .chat-timeline-utility-cluster > .session-bar-diff {
   order: 10;
+  grid-template-columns: max-content minmax(0, 1fr); /* squeezed, the name truncates in its own column, clear of the glyph */
   min-inline-size: 0;
+  overflow: hidden;
 }
 
 .session-bar-diff .session-bar-diff-text {
   display: inline-flex;
   align-items: center;
+  justify-self: stretch;
   gap: var(--space-3);
   min-inline-size: 0;
   font-weight: 400;
+  /* Counts that do not fit wrap out of sight. */
+  flex-wrap: wrap;
+  align-content: flex-start;
+  block-size: 1.25em;
+  line-height: 1.25;
+  overflow: hidden;
 }
 
 .session-bar-diff-branch {
@@ -106,6 +114,7 @@
 
 .session-bar-diff-counts {
   display: inline-flex;
+  flex: none;
   gap: var(--space-2);
   font-variant-numeric: tabular-nums;
 }

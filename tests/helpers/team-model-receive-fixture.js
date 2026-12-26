@@ -178,7 +178,7 @@ function makeRoot(t, label = 'jenny-model-receive-') {
 
 async function discover(root, base) {
   const handlers = new Map();
-  registerLlamaServerIpcHandlers({ handle: (channel, handler) => handlers.set(channel, handler), on() {} }, {
+  registerLlamaServerIpcHandlers({ handle: (channel, handler) => handlers.set(channel, handler), on() {} }, { authorization: { authorize: () => true },
     getManager: () => null,
     userDataPath: path.join(base, 'user-data'),
     repoRoot: path.join(base, 'repo'),

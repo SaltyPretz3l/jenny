@@ -12,7 +12,7 @@ const { createChatStreamBridge } = require('../../services/chat-stream-bridge');
 const { createControllerHarness } = require('../helpers/send-controller-harness');
 const { createStreamHandlerLifecycle } = require('../../renderer/chat/renderer-stream-handler-lifecycle');
 const { waitFor } = require('../helpers/session-runtime-chat-adapter-harness');
-const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+const { pngBytes } = require('../helpers/png-bytes');
 
 test('real application and stdio producer emit one canonical admission before content through the bridge', async t => {
   t.after(cleanupTrackedResources);
@@ -88,10 +88,10 @@ test('canonical creation binds only valid unbound draft images before durable Se
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-desktop-image-create-')); trackDirectory(profile);
   const service = createManagedService(profile, { featureFlags: { session_runtime: true } });
   const { AttachmentAssetStore } = require('../../services/attachment-asset-store');
-  service.attachmentAssetStore = new AttachmentAssetStore({ rootDir: path.join(profile, 'attachments'), nativeImage: null });
+  service.attachmentAssetStore = new AttachmentAssetStore({ rootDir: path.join(profile, 'attachments') });
   const { ensureSessionAttachmentAuthority } = require('../../services/projects/session-attachment-authority');
   const authority = ensureSessionAttachmentAuthority(service);
-  const image = service.attachmentAssetStore.saveImageBufferSync(Buffer.concat([PNG_SIGNATURE, Buffer.from('controlled-image-bytes')]),
+  const image = service.attachmentAssetStore.saveImageBufferSync(pngBytes('controlled-image-bytes'),
     { displayName: 'draft.png', mimeType: 'image/png', sourceKind: 'paste' });
   authority.registerImportedImages(authority.captureImportScope(), [image]);
   const created = await service.createSession({ title: 'With image', initialPrompt: 'Unsent draft', linkedTaskId: 'task_image', draftImageAttachments: [image] });
@@ -111,10 +111,10 @@ test('failed image binding rolls back only the new conversation and releases the
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-desktop-image-rollback-')); trackDirectory(profile);
   const service = createManagedService(profile);
   const { AttachmentAssetStore } = require('../../services/attachment-asset-store');
-  service.attachmentAssetStore = new AttachmentAssetStore({ rootDir: path.join(profile, 'attachments'), nativeImage: null });
+  service.attachmentAssetStore = new AttachmentAssetStore({ rootDir: path.join(profile, 'attachments') });
   const { ensureSessionAttachmentAuthority } = require('../../services/projects/session-attachment-authority');
   const authority = ensureSessionAttachmentAuthority(service);
-  const images = ['a', 'b'].map(name => service.attachmentAssetStore.saveImageBufferSync(Buffer.concat([PNG_SIGNATURE, Buffer.from(`image-${name}`)]),
+  const images = ['a', 'b'].map(name => service.attachmentAssetStore.saveImageBufferSync(pngBytes(`image-${name}`),
     { displayName: `${name}.png`, mimeType: 'image/png', sourceKind: 'file' }));
   authority.registerImportedImages(authority.captureImportScope(), images);
   const existing = await service.createSession({ title: 'Keep existing' });
@@ -132,7 +132,7 @@ test('an audio draft is admitted with the new conversation and a text draft is s
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-desktop-audio-create-')); trackDirectory(profile);
   const service = createManagedService(profile, { featureFlags: { session_runtime: true } });
   const { AttachmentAssetStore } = require('../../services/attachment-asset-store');
-  service.attachmentAssetStore = new AttachmentAssetStore({ rootDir: path.join(profile, 'attachments'), nativeImage: null });
+  service.attachmentAssetStore = new AttachmentAssetStore({ rootDir: path.join(profile, 'attachments') });
   const { ensureSessionAttachmentAuthority } = require('../../services/projects/session-attachment-authority');
   const authority = ensureSessionAttachmentAuthority(service);
   const pcm = Buffer.alloc(3200); const header = Buffer.alloc(44);

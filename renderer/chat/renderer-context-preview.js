@@ -39,7 +39,7 @@
      breakdowns keep what the last count measured. */
   function withDraft(preview, text, attachments) {
     if (!preview?.breakdown || !Number.isSafeInteger(preview.used_tokens)) return preview;
-    const draftTokens = usage.estimateTextTokens(text) + usage.estimateAttachmentTokens(attachments);
+    const draftTokens = usage.estimateTextTokens(text) + usage.estimateAttachmentTokens(attachments, preview.image_token_limit);
     const used = preview.used_tokens + draftTokens;
     return { ...preview, used_tokens: used, draft_tokens: draftTokens,
       available_tokens: preview.capacity_tokens == null ? null : Math.max(0, preview.capacity_tokens - used) };
@@ -125,6 +125,17 @@
     return { used, capacity, compactAt, compactReason, detail: detailOf(data?.breakdown_detail), ratio,
       model: ratio !== null && typeof data?.auto_compact_model === 'string' ? data.auto_compact_model.trim().slice(0, 200) : '',
       draft: count(data?.draft_tokens) || 0, estimated: data?.measurement !== 'actual', sampledAt: typeof data?.sampled_at === 'string' ? data.sampled_at : '' };
+  }
+
+  /* The projection while a reply runs, on the ring's live count: what the turn has added since the last breakdown reads as
+     "Since last update". The text being typed is not in the running request, so it is left out. The breakdown is an
+     estimate and may read a little high; a count well under it means the turn compacted, and its categories are gone. */
+  const COMPACTED_UNDER = 0.9;
+  function withLive(projection, live) {
+    if (!(live > 0) || projection.used === null) return projection;
+    const base = projection.used - Math.min(projection.draft, projection.used);
+    if (live < base * COMPACTED_UNDER) return { ...projection, used: live, draft: 0, detail: null };
+    return { ...projection, used: live, draft: Math.max(live - base, 0) };
   }
 
   /* One percent rule for every context surface: '' when unknown, '<1%' under one percent,
@@ -292,7 +303,7 @@
 
   return {
     withDraft, bindRefresh, markStale, contextTable,
-    project, formatPercent, formatTokens, describeLine, barHtml,
+    project, withLive, formatPercent, formatTokens, describeLine, barHtml,
     remember, latest, forget, subscribe, refresh, bindComposerFeed, resetForTests,
   };
 });

@@ -33,6 +33,7 @@ if TYPE_CHECKING:
         is_sub_agent_request: bool
         working_messages: list[dict[str, object]]
         turn_context_row: dict[str, Any] | None
+        retained_turn: Any | None
         tool_contract: Any
         tool_payload: list[dict[str, Any]]
         tool_resolution_context: Any | None
@@ -198,8 +199,13 @@ class _RunLifecycleMixin(_ToolLoopHost):
         """The turn-context row in the window, kept to be restored after compaction."""
         import sidecar.ai.routing.tool_loop as _tl_hub
 
+        # The last row: earlier turns' rows (retained_rows.py) come before it.
         row = next(
-            (m for m in self.working_messages if _tl_hub.turn_context.is_turn_context_row(m)),
+            (
+                m
+                for m in reversed(self.working_messages)
+                if _tl_hub.turn_context.is_turn_context_row(m)
+            ),
             None,
         )
         if row is not None:
@@ -420,12 +426,15 @@ class _RunLifecycleMixin(_ToolLoopHost):
         the working messages exactly as next-turn mail does, as canonical
         ``role:"context"`` rows the provider seam renders into the user-role data
         entry (``engine_messages``), so compaction exclusion, history hashing and
-        the vision anchor keep their context-row rules. A sub-agent never drains
-        its parent's mail. Logs carry ids and counts, never a body.
+        the vision anchor keep their context-row rules. An in-process sub-agent
+        never drains its parent's mail; a unified helper (row 257 1D) is its own
+        turn with its own queue, so it drains its own. Logs carry ids and counts,
+        never a body.
         """
         import sidecar.ai.routing.tool_loop as _tl_hub
 
-        if self.is_sub_agent_request:
+        own_turn = getattr(self.request_context, "runtime_helper", None) is not None
+        if self.is_sub_agent_request and not own_turn:
             return
         pending = current_pending_mail()
         if pending is None:

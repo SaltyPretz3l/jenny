@@ -115,6 +115,9 @@ jobs:
       # The sketch-block drawing bundle ships beside preload.bundle.js; also gitignored.
       - name: Build sketch bundles
         run: npm run build:sketch
+      # The Team Live tab's 3D viewer bundle; also gitignored.
+      - name: Build 3D viewer bundle
+        run: npm run build:live-3d
       # The Remote Control phone page (build/remote/), packed by an electron-builder.yml glob.
       - name: Build Remote Control phone page
         run: npm run build:remote-pwa
@@ -157,6 +160,14 @@ jobs:
           rustup default 1.99.1
           rustc --version
           cargo --version
+
+      # JB-284: the tag's own commit is tested on this platform before anything native is built from it.
+      - name: Test Rust crates
+        shell: bash
+        run: |
+          exclude=(); [ "$RUNNER_OS" = Windows ] || exclude=(--exclude jenny-launch)
+          cargo test --manifest-path native/Cargo.toml --workspace "${exclude[@]}" --all-features --locked
+          cargo test --manifest-path native/jenny-file-access/Cargo.toml --locked
 
       - name: Build native launcher (Windows)
         if: runner.os == 'Windows'
@@ -240,6 +251,13 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: node scripts/packaging/verify-windows-package.js --dist dist
+
+      # Launches the packaged sidecar and asks each native helper for its version, like the
+      # Apple Silicon verifier does (JB-292).
+      - name: Verify packaged Windows app launch and sidecar initialize
+        if: runner.os == 'Windows'
+        shell: bash
+        run: python scripts/packaging/verify_windows_release.py
 
       - name: Verify packaged sidecar media site
         shell: bash
@@ -370,6 +388,9 @@ jobs:
       # The sketch-block drawing bundle ships beside preload.bundle.js; also gitignored.
       - name: Build sketch bundles
         run: npm run build:sketch
+      # The Team Live tab's 3D viewer bundle; also gitignored.
+      - name: Build 3D viewer bundle
+        run: npm run build:live-3d
       # The Remote Control phone page (build/remote/), packed by an electron-builder.yml glob.
       - name: Build Remote Control phone page
         run: npm run build:remote-pwa
@@ -416,6 +437,12 @@ jobs:
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           "$HOME/.cargo/bin/rustc" --version
           "$HOME/.cargo/bin/cargo" --version
+
+      - name: Test Rust crates (Linux)
+        shell: bash
+        run: |
+          cargo test --manifest-path native/Cargo.toml --workspace --exclude jenny-launch --all-features --locked
+          cargo test --manifest-path native/jenny-file-access/Cargo.toml --locked
 
       # The Rust team bridge ships as resources/sidecar/jenny-team-bridge on every OS.
       - name: Build team bridge
@@ -505,7 +532,11 @@ jobs:
             scripts/packaging/smoke_packaged_flow.py \
             --existing-artifacts --composition release
 
-      # Publish only from the unpacked directory that passed the glibc and packaged-app smokes.
+      # The unpacked binary must carry the same flipped Electron fuses as the Windows and macOS packages (JB-293).
+      - name: Verify packaged Linux Electron fuses
+        run: node scripts/packaging/verify-package-fuses.js --platform linux --dist dist
+
+      # Publish only from the unpacked directory that passed the glibc, fuse and packaged-app checks.
       - name: Build Linux packages without publishing
         run: npm exec -- electron-builder --linux --prepackaged dist/linux-unpacked --config electron-builder.yml --publish never
 

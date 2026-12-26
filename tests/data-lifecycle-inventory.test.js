@@ -27,6 +27,8 @@ describe('collectDataInventory', () => {
     fs.mkdirSync(path.join(userDataPath, 'personality', 'default-workspace'), { recursive: true });
     fs.writeFileSync(path.join(userDataPath, 'personality', 'default-workspace', 'profile.md'), 'hello');
     fs.writeFileSync(path.join(userDataPath, 'home-calendar.json'), '{}');
+    fs.mkdirSync(path.join(userDataPath, 'agents'));
+    fs.writeFileSync(path.join(userDataPath, 'agents', 'reviewer.md'), 'x');
     fs.mkdirSync(path.join(userDataPath, 'project-notes'), { recursive: true });
     fs.writeFileSync(path.join(userDataPath, 'project-notes', 'project_alpha.json'), '{"version":1}');
     fs.mkdirSync(path.join(userDataPath, 'boards'), { recursive: true });
@@ -58,6 +60,7 @@ describe('collectDataInventory', () => {
     assert.equal(paths.some((value) => value.startsWith('sessions/')), true);
     assert.equal(paths.includes('personality/profile.md'), true);
     assert.equal(paths.includes('calendar/home-calendar.json'), true);
+    assert.equal(paths.includes('agents/reviewer.md'), true);
     assert.equal(paths.includes('notes/project_alpha.json'), true);
     assert.equal(result.entries.find((entry) => entry.logicalPath === 'notes/project_alpha.json').category, 'memory');
     assert.equal(paths.includes('boards/board_00000000-0000-4000-8000-000000000001.json'), true);

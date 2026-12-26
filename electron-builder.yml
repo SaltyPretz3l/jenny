@@ -354,6 +354,7 @@ files:
   # runtime under sandbox:true (see main-window-composition.js).
   # The same glob ships sketch-frame.bundle.js (built by `npm run build:sketch` / build:sketch:force).
   # sketch-core.bundle.cjs is the Node test twin: the `.cjs` extension keeps it out of "*.js" on purpose.
+  # It also ships live-3d.bundle.js (npm run build:live-3d); three itself is a devDependency and never packaged.
   - "*.js"
   # Dev/test-only root entrypoints -- never loaded by the packaged app
   # (capture-*.js and smoke-shell-ui.js now live under scripts/dev/, which
@@ -385,7 +386,8 @@ files:
   # the renderer silently falls back to system serif.
   - assets/fonts/**/*
   - assets/ad-filters/**/*
-  # UI catalogs (locales/<tag>.catalog.js + .json) loaded by renderer/shared/i18n-bootstrap.js and services/i18n-main.js.
+  # UI catalogs (locales/<tag>.json), read by services/i18n-main.js and, for a window's first paint,
+  # by services/main/boot-locale.js (row 263: no generated script copy).
   - locales/**/*
   - config/**/*
   - '!config/host.json'
@@ -438,8 +440,6 @@ files:
   - "!node_modules/pdfjs-dist/image_decoders/**"
   - "!node_modules/pdfjs-dist/build/*.min.mjs"
   - "!node_modules/@napi-rs/**"
-  # Both locale forms stay: services/i18n-main.js reads <tag>.json and
-  # renderer/shared/i18n-bootstrap.js loads <tag>.catalog.js.
   # tests/electron-builder-asar-trim.test.js guards every exclusion above.
 asarUnpack:
   - services/artifact-open-with-win32.ps1

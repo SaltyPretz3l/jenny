@@ -22,6 +22,7 @@ const REMOTE_ERROR_CODES = Object.freeze({
   PAIRING_CLOSED: 'CMP-REMOTE-0112',
   DEVICE_LIMIT: 'CMP-REMOTE-0113',
   TEAM_UNAVAILABLE: 'CMP-REMOTE-0114',
+  CHECK_NEEDED: 'CMP-REMOTE-0115',
 });
 
 // One row per code: the stable reason word on the wire and the HTTP status.
@@ -40,6 +41,8 @@ const REMOTE_ERRORS = Object.freeze({
   pairing_closed: Object.freeze({ code: REMOTE_ERROR_CODES.PAIRING_CLOSED, status: 403 }),
   device_limit: Object.freeze({ code: REMOTE_ERROR_CODES.DEVICE_LIMIT, status: 409 }),
   team_unavailable: Object.freeze({ code: REMOTE_ERROR_CODES.TEAM_UNAVAILABLE, status: 503 }),
+  // Full control (row 277): the phone runs its passkey check and sends the same command again.
+  check_needed: Object.freeze({ code: REMOTE_ERROR_CODES.CHECK_NEEDED, status: 403 }),
 });
 
 const DETAIL_RE = /^[a-z][a-z0-9_]{0,47}$/;

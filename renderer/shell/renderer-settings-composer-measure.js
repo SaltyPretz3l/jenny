@@ -17,16 +17,35 @@
     let frameQueued = false;
     // The render pipeline asks after every render. Measuring sets the box to 0 px and reads scrollHeight,
     // which lays out the whole document: about 140 ms a render on a 2,000-row turn (live gate 2026-12-12,
-    // row 239). Its answer depends only on the draft and the box's width, so a render that changed neither
-    // keeps the last height. The width comes from a ResizeObserver, never from a layout read.
+    // row 239). Its answer depends only on the draft, the box's width and the text size and typeface, so a
+    // render that changed none of them keeps the last height. The width comes from a ResizeObserver, never from
+    // a layout read; the text size and typeface from the appearance settings, so a text size change that leaves
+    // the width alone still measures again.
     let observedWidth = null;
+    let boxWidth = null;
     let measuredKey = null;
+    let observer = null;
+    let resizeTimer = null;
     if (chatInput && typeof ResizeObserver === 'function') {
-      new ResizeObserver((entries) => {
+      observer = new ResizeObserver((entries) => {
         const entry = entries && entries[entries.length - 1];
-        if (entry && entry.contentRect) observedWidth = entry.contentRect.width;
-      }).observe(chatInput);
+        if (!entry || !entry.contentRect) return;
+        observedWidth = entry.contentRect.width;
+        // The whole box, scrollbar included: a measure can show or hide the scrollbar, and must not set off the next one.
+        const nextBoxWidth = entry.borderBoxSize?.[0]?.inlineSize ?? observedWidth;
+        const changed = boxWidth !== null && boxWidth !== nextBoxWidth;
+        boxWidth = nextBoxWidth;
+        if (!changed || !(observedWidth > 0)) return;
+        // No render need follow a new width, and a height taken while the box was narrower stays tall. Once, after a drag ends.
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(() => syncComposerInputHeight({ ifChanged: true }), 120);
+      });
+      observer.observe(chatInput);
     }
+    const textStyleKey = () => {
+      const appearance = state?.ui?.appearance || {};
+      return `${appearance.fontScaleId ?? ''}|${appearance.typographyId ?? ''}`;
+    };
 
     // The predicted height when text prediction is on and can answer, else null.
     function predictedInputHeight() {
@@ -47,7 +66,7 @@
       if (!chatInput) {
         return;
       }
-      const key = observedWidth === null ? null : `${observedWidth}|${chatInput.value}`;
+      const key = observedWidth === null ? null : `${observedWidth}|${textStyleKey()}|${chatInput.value}`;
       if (options && options.ifChanged === true && key !== null && key === measuredKey) {
         return;
       }
@@ -102,9 +121,16 @@
       return context.measureText(label).width;
     }
 
+    function dispose() {
+      observer?.disconnect();
+      observer = null;
+      clearTimeout(resizeTimer);
+    }
+
     return {
       syncComposerInputHeight,
       measureInlineTextWidth,
+      dispose,
     };
   }
 

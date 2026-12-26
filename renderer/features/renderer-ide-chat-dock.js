@@ -68,6 +68,7 @@
       mirrorOpen: callable(source.mirrorOpen, noop), // told (enabled && open) on every reconcile
       workbench: source.workbench && typeof source.workbench.setOpen === 'function' ? source.workbench : null,
       layout: callable(source.layout, noop), // after the page gains or loses the transcript
+      settle: callable(source.settle, noop), // run on each render pass, after the page's workbench laid out
       focusEditor: callable(source.focusEditor, noop),
       onSelectSession: callable(source.onSelectSession, noop),
       getRoot: callable(source.getRoot, () => null), // the page's workbench element: the focus fallback looks inside it
@@ -75,6 +76,17 @@
       changesView: source.changesView || null,
       changesTabs: null,
     };
+  }
+
+  // A new profile's first Workspace visit: Chat stays open only when the layout solver shows it beside
+  // Explorer. Closing it is saved with the layout, so this happens once.
+  function settleFirstVisit(deps, ide) {
+    const workbench = deps.workbench;
+    if (deps.state?.freshProfile !== true || ide.chatDockFirstVisit !== true || !workbench
+      || !(deps.getDom?.().ideWorkbench?.getBoundingClientRect?.().width > 0)) return; // not laid out: decide later
+    ide.chatDockFirstVisit = false;
+    if (ide.chatDockOpen === true && !(workbench.isVisible('chat') && workbench.isVisible('explorer'))) workbench.setOpen(false);
+    else deps.schedulePersist?.(); // it fits: a stored layout ends the first visit
   }
 
   // The Workspace as a host, from the deps its controller has always passed.
@@ -90,6 +102,7 @@
         if (state.ui && typeof state.ui === 'object' && state.ui.ideChatDockOpen !== open) state.ui.ideChatDockOpen = open;
       },
       workbench: deps?.workbench,
+      settle: () => settleFirstVisit(deps || {}, getIde()),
       layout: deps?.layoutIdeEditor, // Monaco relayout after the grid gains/loses the dock column
       focusEditor: deps?.focusEditor,
       onSelectSession: deps?.onSelectSession,
@@ -398,6 +411,8 @@
 
     // Called by the layout module on every renderIde pass (chrome only).
     function render() {
+      const page = activeHost();
+      if (page?.isEnabled()) page.settle();
       reconcile();
     }
 

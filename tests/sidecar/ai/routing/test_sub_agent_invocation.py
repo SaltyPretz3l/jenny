@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -19,18 +20,23 @@ from sidecar.ai.routing.delegation_contract import (
     MAX_CONTRACT_LIST_ITEM_LENGTH,
     MAX_CONTRACT_LIST_ITEMS,
     MAX_CONTRACT_TEXT_LENGTH,
+    delegate_answer_chars,
 )
+from sidecar.ai.routing.helper_request_context import helper_request_context
 from sidecar.ai.routing.loop_runtime import LoopRuntime
 from sidecar.ai.routing.router import AgentKernel, ChatDecision, ToolExecutionOutcome
 from sidecar.ai.routing.sub_agent_invocation import (
     COMPLETION_REASON_CAPACITY_UNAVAILABLE,
+    DEFAULT_ALLOWED_TOOL_FAMILIES,
     INVOCATION_KIND_RESEARCH,
     SUBAGENT_BATCH_OPERATION,
     _child_request_context,
     _delegation_contract_for_research,
+    _format_delegation_contract_overlay,
     build_delegation_contract_payload,
     build_parent_invocation_hash,
     build_sub_agent_identity,
+    build_subagent_tool_preferences,
     invoke_sub_agent,
     merge_sub_agent_tool_preferences,
 )
@@ -40,7 +46,7 @@ from sidecar.ai.routing.subagent_finalization import (
 )
 from sidecar.ai.tools.models import GenerationResult
 from sidecar.ai.tools.tool_families import KNOWN_TOOL_FAMILIES
-from sidecar.runtime.chat_models import ChatRequestContext
+from sidecar.runtime.chat_models import ChatRequestContext, RuntimeHelper, RuntimeHelperWrite
 from sidecar.runtime.multiplexer import SubAgentSlotAllocator, TurnCancellationHandle
 
 
@@ -685,3 +691,112 @@ def test_plain_text_answer_that_says_partial_settles_as_partial() -> None:
     )
 
     assert result.status == "partial"
+
+
+def _helper_parent_pair(**overrides: object) -> tuple[ChatRequestContext, ChatRequestContext, Any]:
+    """The same request as a parent turn and as a helper's own request, plus the config."""
+    from sidecar.ai.routing.iteration_limits import effective_sub_agent_iteration_budget
+
+    config = RuntimeConfig(max_sub_agent_loop_iterations=17)
+    base = _context(
+        approvals_pre_granted=True, approval_mode="auto_run", plan_mode=True,
+        subagent_routing={"mode": "auto"},
+        sub_agent_iteration_budget=effective_sub_agent_iteration_budget(config), **overrides,
+    )
+    helper = RuntimeHelper(
+        parent_request_id="req-delegating", parent_session_id="session-parent",
+        tool_call_id="call_3", ordinal=1, count=2, title=None,
+    )
+    return base, replace(base, runtime_helper=helper), config
+
+
+@pytest.mark.parametrize("preferences", [
+    None,
+    {"disabled_tools": ("write_file",), "disabled_tool_families": ("browser",)},
+    {"enabled_tools": ("read_file", "grep_search")},
+])
+@pytest.mark.parametrize("fail_closed", [False, True])
+def test_helper_request_context_matches_an_in_process_read_only_child(
+    preferences: dict[str, tuple[str, ...]] | None, fail_closed: bool,
+) -> None:
+    parent, helper_request, config = _helper_parent_pair(
+        tool_preferences=preferences, sub_agent_tool_preferences_fail_closed=fail_closed,
+    )
+    child = _child_request_context(
+        parent_context=parent,
+        identity=build_sub_agent_identity(
+            parent_request_id=parent.request_id, canonical_call_id="call_3",
+        ),
+        tool_preferences_override=build_subagent_tool_preferences(DEFAULT_ALLOWED_TOOL_FAMILIES),
+        iteration_budget_override=None,
+        report_mode=SUB_AGENT_REPORT_MODE_PLAIN_TEXT,
+    )
+    child = replace(child, sub_agent_delegation_contract=_format_delegation_contract_overlay(
+        _delegation_contract_for_research(
+            parent_context=parent, report_mode=SUB_AGENT_REPORT_MODE_PLAIN_TEXT,
+            answer_chars=delegate_answer_chars(config),
+        )))
+
+    helper = helper_request_context(helper_request, config=config)
+
+    for name in (
+        "read_only", "plan_mode", "approvals_pre_granted", "approval_mode",
+        "sub_agent_write_mode", "memory_policy", "subagent_routing", "tool_preferences",
+        "sub_agent_report_mode", "sub_agent_iteration_budget", "sub_agent_delegation_contract",
+        "agent_surface", "agent_depth", "execution_context", "inference_budget_required",
+    ):
+        assert getattr(helper, name) == getattr(child, name), name
+    assert helper.sub_agent_iteration_budget == 17
+    assert helper.approvals_pre_granted is False
+    assert "PARTIAL:" in helper.sub_agent_delegation_contract
+
+
+@pytest.mark.parametrize(("where", "says", "never"), [
+    (RuntimeHelperWrite("worktree", "jenny/helper-1", True), "uncommitted changes", "project folder itself"),
+    (RuntimeHelperWrite("worktree", "jenny/helper-1", False), "own git worktree", "uncommitted"),
+    (RuntimeHelperWrite("shared", "", False), "project folder itself", "own git worktree"),
+])
+def test_a_writing_helper_keeps_its_mode_and_is_told_where_it_writes(
+    where: RuntimeHelperWrite, says: str, never: str,
+) -> None:
+    _, request, config = _helper_parent_pair()
+    helper = helper_request_context(
+        replace(request, runtime_helper=replace(request.runtime_helper, write=where)), config=config,
+    )
+
+    assert (helper.read_only, helper.sub_agent_write_mode) == (False, True)
+    assert (helper.approval_mode, helper.approvals_pre_granted) == ("auto_run", False)
+    contract = helper.sub_agent_delegation_contract
+    assert says in contract and never not in contract
+    assert "waits for the user's answer" in contract and "cannot ask for approval" not in contract
+    # The tool families stay a helper's: no shell, browser or nested helpers.
+    assert "delegate" in helper.tool_preferences["disabled_tools"]
+    assert "shell" in helper.tool_preferences["disabled_tool_families"]
+
+
+def test_helper_request_context_names_the_helper_and_its_parent() -> None:
+    _, helper_request, config = _helper_parent_pair()
+
+    helper = helper_request_context(helper_request, config=config)
+
+    assert helper.agent_id == "helper@req-parent"
+    assert helper.parent_agent_id == "main@req-delegating"
+    assert helper.request_id == "req-parent"
+    assert helper.runtime_helper is helper_request.runtime_helper
+
+
+def test_helper_request_context_never_widens_the_requests_own_tools() -> None:
+    _, helper_request, config = _helper_parent_pair(
+        tool_preferences={"enabled_tools": ("read_file", "write_file")},
+    )
+
+    helper = helper_request_context(helper_request, config=config)
+
+    assert helper.tool_preferences is not None
+    assert helper.tool_preferences["enabled_tools"] == ("read_file", "write_file")
+    assert {"delegate", "memory", "subagent_run"} <= set(helper.tool_preferences["disabled_tools"])
+
+
+def test_helper_request_context_refuses_a_request_that_is_not_a_helper() -> None:
+    with pytest.raises(ValueError, match="runtime_helper"):
+        helper_request_context(_context(), config=RuntimeConfig())

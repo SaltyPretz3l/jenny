@@ -1,7 +1,7 @@
 """Fail-closed command classifier for shell tool hardening.
 
-Classifies shell commands into allowed / needs_approval / blocked tiers
-using shlex parsing and curated allowlists.  No full bash AST parser —
+Classifies shell commands into allowed / needs_approval / blocked tiers from
+the words the program receives and curated allowlists.  No full bash AST parser —
 unknown commands default to NEEDS_APPROVAL, never ALLOWED.
 
 The general classifier is feature-gated behind ``FEATURE_SHELL_SECURITY``.
@@ -49,28 +49,29 @@ routing to NEEDS_APPROVAL over adding entries to SAFE_EXECUTABLES.
 from __future__ import annotations
 
 import re
-import shlex
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 
 from sidecar.ai import feature_flags as _feature_flags
 from sidecar.ai.tools.builtins.shell_command_split import split_compound_command
-from sidecar.ai.tools.builtins.shell_git_security import (
-    classify_git_command_decision,
-    skip_git_global_options,  # noqa: F401 - shared with shell_path_scope.
-    skip_git_global_options as _skip_git_global_options,  # noqa: F401 - re-exported for callers/tests
-)
-from sidecar.ai.tools.builtins.shell_read_extras import read_extra_verdict
 from sidecar.ai.tools.builtins.shell_security_tokens import (
     _SCRIPT_SUFFIXES,
-    _command_argv,
+    _argv_readings,
     _has_truncating_redirect,
     _interpreter_payload,
     _path_basename,
     _pathed_or_script_executable,
     _split_powershell_commands,
     _strip_surrounding_quotes,
+)
+from sidecar.ai.tools.builtins.shell_words import (
+    ShellWords,
+    brace_lists_overflow,
+    loose_value,
+    shell_text,
+    shell_word_readings,
+    uses_cmd,
 )
 
 FEATURE_STRICT_AUTO_RUN = _feature_flags.FEATURE_STRICT_AUTO_RUN
@@ -311,30 +312,6 @@ _GIT_WRITE_SUBCOMMANDS = frozenset({
     "stash", "config", "submodule", "worktree", "gc", "prune", "am", "apply",
     "format-patch", "tag", "remote", "init", "clone",
 })
-_FIND_EXECUTION_ARGUMENTS = frozenset({
-    "-exec", "-execdir", "-ok", "-okdir", "-delete",
-    # these write to a file named on the command line
-    "-fprint", "-fprint0", "-fprintf", "-fls",
-})
-# Arguments that turn a read-only text tool into a writer or a launcher.
-_SORT_WRITE_ARGUMENTS = frozenset({"-o", "--output", "--compress-program"})
-_RG_LAUNCH_ARGUMENTS = frozenset({"--pre", "--hostname-bin"})
-_SED_SCRIPT_FILE_ARGUMENTS = frozenset({"-f", "--file"})
-# sed `-i`/`--in-place` (also clustered, `-ni`, or suffixed, `-i.bak`) rewrites
-# the named file; the allowlist admits sed as a text filter only.
-_SED_IN_PLACE_RE = re.compile(r"^(?:-[A-Za-z]*i|--in-place)")
-# Windows sort.exe writes with `/O`; GNU sort with `-o`/`--output`.
-_SORT_WINDOWS_OUTPUT_SWITCH = "/o"
-# awk programs that shell out, read extra input, write files or load code
-# from a file the classifier cannot inspect (`@include`, `@load`).
-_AWK_UNSAFE_RE = re.compile(r"system\s*\(|getline|[|>]|@include|@load")
-# awk options that take the program or a library from a file: `-f`/`--file`,
-# gawk `-i`/`--include`, `-l`/`--load`, `-E`/`--exec`. `-F` (field separator)
-# is case-distinct and stays allowed.
-_AWK_FILE_OPTION_RE = re.compile(r"^(?:-[filE]|--(?:file|include|load|exec)(?:=|$))")
-# sed commands `e` (execute), `w`/`W` (write file) and the `e`/`w` flags of
-# `s///`: a command letter after a non-letter, ending the token or a command.
-_SED_UNSAFE_COMMAND_RE = re.compile(r"(?:^|[^A-Za-z])[ewW](?:\s|;|$)")
 # Wrappers that run their trailing argv as a new command.
 _WRAPPER_EXECUTABLES: frozenset[str] = frozenset({
     "sudo", "doas", "env", "nohup", "time", "command", "exec", "timeout", "nice",
@@ -344,6 +321,11 @@ _WRAPPER_EXECUTABLES: frozenset[str] = frozenset({
 _GROUPING_PREFIX_TOKENS: frozenset[str] = frozenset({
     "(", "{", "!", "then", "do", "else", "elif", "if", "while", "until",
 })
+# `del/q`, `@del`, `,del`: cmd.exe ends or starts a name of its own there.
+_GLUED_HEAD_RE = re.compile(r"[@,;=]*([A-Za-z]+)([/,;=].*)?", re.DOTALL)
+_GLUED_HEAD_NAMES: frozenset[str] = frozenset(
+    DESTRUCTIVE_EXECUTABLES | _INTERPRETER_EXECUTABLES | {"call", "start"}
+)
 _CMD_CARET_WORD_ESCAPE_RE = re.compile(r"\^[A-Za-z]")
 _START_COMMAND_RE = re.compile(r'^\s*start(?:\.exe)?(?:\s|$)', re.IGNORECASE)
 _POWERSHELL_OPAQUE_SYNTAX_RE = re.compile(
@@ -351,6 +333,7 @@ _POWERSHELL_OPAQUE_SYNTAX_RE = re.compile(
     re.IGNORECASE,
 )
 _OPAQUE_CARET = "opaque:caret-escape"
+_OPAQUE_QUOTING = "opaque:quoting"
 _OPAQUE_START = "opaque:start"
 _OPAQUE_POWERSHELL = "opaque:powershell-eval"
 
@@ -359,7 +342,7 @@ _OPAQUE_POWERSHELL = "opaque:powershell-eval"
 
 def _executable_name(raw: str) -> str:
     """Extract the bare executable name from a possibly-pathed token."""
-    raw = _path_basename(raw)
+    raw = _path_basename(loose_value(raw))
     # strip common extensions
     for ext in (".exe", *_SCRIPT_SUFFIXES):
         if raw.lower().endswith(ext):
@@ -406,11 +389,25 @@ def shell_command_uses_powershell(
     )
 
 
+def skip_git_global_options(argv: list[str]) -> tuple[str, int] | None:
+    """Lazy wrapper so ``shell_git_security`` stays off the sidecar boot import graph."""
+    from sidecar.ai.tools.builtins.shell_git_security import (
+        skip_git_global_options as _resolve_git_subcommand,
+    )
+
+    return _resolve_git_subcommand(argv)
+
+
+_skip_git_global_options = skip_git_global_options
+
+
 def _classify_git_command(
     argv: list[str],
     raw_command: str,
 ) -> ClassificationResult:
     """Classify a git command by its subcommand."""
+    from sidecar.ai.tools.builtins.shell_git_security import classify_git_command_decision
+
     allowed, reason = classify_git_command_decision(
         argv,
         read_subcommands=_GIT_READ_SUBCOMMANDS,
@@ -425,16 +422,23 @@ def _classify_git_command(
 
 
 def _classify_single(command: str, *, powershell: bool = False) -> ClassificationResult:
-    """Classify a single (non-compound) command string."""
-    try:
-        argv = shlex.split(command, posix=False)
-    except ValueError:
+    """Classify a single (non-compound) command string by its strictest reading."""
+    readings = shell_word_readings(command, powershell=powershell)
+    if not readings or brace_lists_overflow(command, powershell=powershell):
         return ClassificationResult(
             CommandVerdict.NEEDS_APPROVAL,
             "unparseable command",
             "",
             command,
         )
+    results = [_classify_words(words, command, powershell=powershell) for words in readings]
+    return max(results, key=lambda result: _VERDICT_SEVERITY[result.verdict])
+
+
+def _classify_words(
+    words: ShellWords, command: str, *, powershell: bool
+) -> ClassificationResult:
+    argv = words.values
     if not argv:
         return ClassificationResult(
             CommandVerdict.BLOCKED,
@@ -445,7 +449,9 @@ def _classify_single(command: str, *, powershell: bool = False) -> Classificatio
 
     exe = _executable_name(argv[0])
 
-    pathed_reason = _pathed_or_script_executable(argv[0])
+    pathed_reason = _pathed_or_script_executable(argv[0]) or _pathed_or_script_executable(
+        words.raw[0]
+    )
     if pathed_reason is not None:
         return ClassificationResult(
             CommandVerdict.NEEDS_APPROVAL,
@@ -457,6 +463,10 @@ def _classify_single(command: str, *, powershell: bool = False) -> Classificatio
     if _has_truncating_redirect(command, powershell=powershell, sensitive_only=False):
         return ClassificationResult(
             CommandVerdict.NEEDS_APPROVAL, "output overwrite redirect", exe, command)
+    # Imported on use: the sidecar's boot import graph stays without them.
+    from sidecar.ai.tools.builtins.shell_argument_guards import safe_executable_argument_guard
+    from sidecar.ai.tools.builtins.shell_read_extras import read_extra_verdict
+
     extra = read_extra_verdict(exe, argv, powershell=powershell)
     if extra is not None:
         verdict = CommandVerdict.ALLOWED if extra[0] else CommandVerdict.NEEDS_APPROVAL
@@ -473,7 +483,7 @@ def _classify_single(command: str, *, powershell: bool = False) -> Classificatio
             exe,
             command,
         )
-    guard_reason = _safe_executable_argument_guard(exe, argv)
+    guard_reason = safe_executable_argument_guard(exe, argv[1:], powershell=powershell)
     if guard_reason is not None:
         return ClassificationResult(
             CommandVerdict.NEEDS_APPROVAL,
@@ -494,74 +504,19 @@ def _classify_single(command: str, *, powershell: bool = False) -> Classificatio
         CommandVerdict.NEEDS_APPROVAL, f"unknown executable: {exe}", exe, command)
 
 
-def _safe_executable_argument_guard(executable: str, argv: list[str]) -> str | None:
-    """Return why a normally safe executable needs approval for *argv*, if it does.
-
-    The allowlist admits text and listing tools by name; these arguments make
-    them write files or launch programs, which the name alone does not show.
-    """
-    arguments = [_strip_surrounding_quotes(token) for token in argv[1:]]
-    lowered = [token.lower() for token in arguments]
-    if executable == "find" and _FIND_EXECUTION_ARGUMENTS.intersection(lowered):
-        return "find argument can execute, delete or write"
-    if executable == "sort" and any(
-        token in _SORT_WRITE_ARGUMENTS
-        or token == _SORT_WINDOWS_OUTPUT_SWITCH
-        or token.startswith(("--output=", "--compress-program="))
-        for token in lowered
-    ):
-        return "sort argument writes a file or runs a program"
-    if executable == "rg" and any(
-        token in _RG_LAUNCH_ARGUMENTS or token.startswith(("--pre=", "--hostname-bin="))
-        for token in lowered
-    ):
-        return "rg argument runs a program"
-    if executable == "awk":
-        if any(_AWK_FILE_OPTION_RE.match(token) for token in arguments):
-            return "awk program or library file is not inspectable"
-        if any(_AWK_UNSAFE_RE.search(token) for token in arguments):
-            return "awk program shells out, reads input, writes or loads a file"
-    if executable == "sed":
-        if any(
-            token in _SED_SCRIPT_FILE_ARGUMENTS or token.startswith("--file=")
-            for token in lowered
-        ):
-            return "sed script file is not inspectable"
-        if any(_SED_IN_PLACE_RE.match(token) for token in arguments):
-            return "sed in-place edit rewrites the file"
-        if any(
-            not token.startswith("-") and _SED_UNSAFE_COMMAND_RE.search(token)
-            for token in arguments
-        ):
-            return "sed command can execute or write a file"
-    return _state_guard(executable, arguments, lowered)
-
-
-def _state_guard(executable: str, arguments: list[str], lowered: list[str]) -> str | None:
-    """Allowlisted names whose arguments write, launch or set state (row 102 review). ack is
-    off the allowlist: a project .ackrc can set its pager and launch a program."""
-    positional = [t for t in arguments if not t.startswith("-")]
-    if executable == "uniq" and len(positional) > 1:
-        return "uniq writes its second file operand"
-    if executable == "ag" and any(t.startswith("--pager") for t in lowered):
-        return "ag pager runs a program"
-    compile_flag = any(t[:1] == "-" and t[1:2] != "-" and "C" in t for t in arguments)
-    if executable == "file" and (compile_flag or "--compile" in lowered):
-        return "file -C writes a compiled magic file"
-    sets = any(t.split("=")[0] in {"-s", "-f", "-b", "--set", "--file", "--boot"} for t in lowered)
-    if executable == "hostname" and (positional or sets):
-        return "hostname argument sets the host name"
-    if executable == "date" and (sets or any(re.fullmatch(r"\d[\d.:/-]*", t) for t in positional)):
-        return "date argument sets the system date"
+def _destructive_git_use(argv: list[str], lowered: list[str]) -> str | None:
+    resolved = _skip_git_global_options(argv)
+    if resolved is not None:
+        return _destructive_git_subcommand(resolved[0], lowered[resolved[1] + 1 :])
+    # An option git has and this reader does not know: any later word may be the subcommand.
+    for index, word in enumerate(lowered[1:], start=1):
+        reason = _destructive_git_subcommand(word, lowered[index + 1 :])
+        if reason is not None:
+            return reason
     return None
 
 
-def _destructive_git_use(argv: list[str], lowered: list[str]) -> str | None:
-    resolved = _skip_git_global_options(argv)
-    if resolved is None:
-        return None
-    subcommand, subcommand_index = resolved
-    args = lowered[subcommand_index + 1 :]
+def _destructive_git_subcommand(subcommand: str, args: list[str]) -> str | None:
     if subcommand == "clean" and not {"--help", "-n", "--dry-run"}.intersection(args):
         return "git clean"
     if subcommand == "reset" and "--hard" in args:
@@ -581,7 +536,7 @@ def _destructive_git_use(argv: list[str], lowered: list[str]) -> str | None:
 
 
 def _destructive_safe_executable_use(executable: str, argv: list[str]) -> str | None:
-    lowered = [_strip_surrounding_quotes(token).lower() for token in argv]
+    lowered = [token.lower() for token in argv]
     if executable == "find":
         if "-delete" in lowered[1:]:
             return "find -delete"
@@ -590,13 +545,11 @@ def _destructive_safe_executable_use(executable: str, argv: list[str]) -> str | 
                 nested_executable = _executable_name(argv[index + 1])
                 if nested_executable in DESTRUCTIVE_EXECUTABLES:
                     return f"find {token} {nested_executable}"
-    if executable == "sed" and any(
-        token in {"-i", "--in-place"}
-        or token.startswith("--in-place=")
-        or (token.startswith("-i") and not token.startswith("--"))
-        for token in lowered[1:]
-    ):
-        return "sed -i"
+    if executable == "sed":
+        from sidecar.ai.tools.builtins.shell_argument_guards import sed_edits_in_place
+
+        if sed_edits_in_place(argv[1:]):
+            return "sed -i"
     if executable == "git":
         return _destructive_git_use(argv, lowered)
     if executable == "robocopy" and {"/mir", "/purge"}.intersection(lowered[1:]):
@@ -646,7 +599,8 @@ def _start_payload(argv: list[str]) -> tuple[str | None, bool]:
         else:
             break
     remainder = _strip_surrounding_quotes(" ".join(argv[index:]).strip())
-    return (remainder or None, bool(remainder and not _command_argv(remainder)))
+    # A quote left open: what the started program receives cannot be told.
+    return (remainder or None, remainder.count('"') % 2 == 1)
 
 
 def _xargs_destructive_payload(
@@ -767,8 +721,29 @@ def _wrapper_match(executable: str, argv: list[str], *, depth: int) -> str | Non
     return None
 
 
+def _split_glued_head(argv: list[str]) -> list[str]:
+    """cmd.exe runs ``del/q x``, ``@del x`` and ``cmd/c del x``: the name ends at the switch."""
+    head = _GLUED_HEAD_RE.fullmatch(loose_value(argv[0])) if argv else None
+    if head is None or head[1].lower() not in _GLUED_HEAD_NAMES:
+        return argv
+    return [head[1], *([head[2]] if head[2] else []), *argv[1:]]
+
+
 def _find_destructive_segment(segment: str, *, depth: int, powershell: bool) -> str | None:
-    argv = _strip_grouping_prefix(_command_argv(segment))
+    """The match of any way the segment's words may be read."""
+    for argv in _argv_readings(segment, powershell=powershell):
+        match = _find_destructive_argv(argv, segment, depth=depth, powershell=powershell)
+        if match is not None:
+            return match
+    return _OPAQUE_QUOTING if brace_lists_overflow(segment, powershell=powershell) else None
+
+
+def _find_destructive_argv(
+    argv: list[str], segment: str, *, depth: int, powershell: bool
+) -> str | None:
+    argv = _strip_grouping_prefix(argv)
+    if uses_cmd(powershell=powershell):
+        argv = _split_glued_head(argv)
     if not argv:
         return _OPAQUE_START if _START_COMMAND_RE.match(segment) else None
     environment_match = _environment_interpreter_match(argv, depth=depth)
@@ -796,7 +771,7 @@ def _find_destructive_segment(segment: str, *, depth: int, powershell: bool) -> 
     wrapper_match = _wrapper_match(executable, argv, depth=depth)
     if wrapper_match is not None:
         return wrapper_match
-    destructive_use = _destructive_safe_executable_use(executable, argv)
+    destructive_use = _destructive_safe_executable_use(executable, list(map(loose_value, argv)))
     if destructive_use is not None:
         return destructive_use
     script_token = _script_invocation_token(argv[0]) or _script_argument_token(executable, argv)
@@ -813,6 +788,10 @@ def _find_destructive(
 ) -> str | None:
     if powershell and _POWERSHELL_OPAQUE_SYNTAX_RE.search(command):
         return _OPAQUE_POWERSHELL
+    text = shell_text(command, powershell=powershell)
+    if text is None:
+        return _OPAQUE_QUOTING
+    command = text
     segments = (
         _split_powershell_commands(command)
         if powershell
@@ -865,6 +844,11 @@ def classify_command(command: str, *, powershell: bool = False) -> Classificatio
             "",
             command,
         )
+    text = shell_text(stripped, powershell=powershell)
+    if text is None:
+        return ClassificationResult(
+            CommandVerdict.NEEDS_APPROVAL, "quoting that cannot be read", "", command)
+    stripped = text
 
     # blocked-pattern scan on the raw string (before parsing)
     blocked_pattern = find_blocked_pattern(stripped)
@@ -916,7 +900,8 @@ def classify_command(command: str, *, powershell: bool = False) -> Classificatio
         else split_compound_command(stripped)
     )
     if len(segments) == 1:
-        return _classify_single(command, powershell=powershell)
+        result = _classify_single(stripped, powershell=powershell)
+        return replace(result, raw_command=command)
 
     worst: ClassificationResult | None = None
     for seg in segments:

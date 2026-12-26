@@ -1,6 +1,8 @@
 const path = require('node:path');
 const { buildMemoryPolicy } = require('./backend-memory');
+const { isHelperSession } = require('./session-type');
 const { chatToolOffNotes } = require('./browser-off-note');
+const { turnView } = require('./turn-stack-slot');
 const { visibleChatPredicate } = require('./memory-reflection-eligibility');
 const { GENERAL_PROJECT_ID, normalizeProjectId } = require('../projects/project-schema');
 
@@ -119,6 +121,7 @@ async function assembleContextForChat(service, options) {
     sessionMessages = null,
     skillInvocation = null,
     remoteControl = false,
+    signal = null,
     env = process.env,
   } = options;
   const trustedExecution = getTrustedExecutionBinding(executionAuthority);
@@ -143,7 +146,7 @@ async function assembleContextForChat(service, options) {
     && typeof service.personalityWorkspace.getCompiledContext === 'function';
   const memoryPolicy = buildMemoryPolicy(service, {
     includeMemory: contextPreferences.include_memory !== false,
-    memoryOptOut: contextPreferences.memory_opt_out === true,
+    memoryOptOut: contextPreferences.memory_opt_out === true || isHelperSession(sessionSummary), // row 257: a helper is opted out
     projectId: projectAuthority.project_id,
   });
   // Row 58 W3 recap lines; the memory_v2 kill switch turns them off with the rest.
@@ -383,7 +386,7 @@ async function assembleContextForChat(service, options) {
     },
   ];
   const effectiveBudget = computeEffectiveContextBudget(
-    service.currentStatus?.effective_context_length
+    turnView(service, streamId).currentStatus?.effective_context_length
   );
   const consumedTokens = estimateMessagesTokens(preparedMessages);
   const availableForBlocks = effectiveBudget == null
@@ -488,6 +491,14 @@ async function assembleContextForChat(service, options) {
   if (hostBlock) {
     appendContextBlock(hostBlock.kind, hostBlock.content);
     promptContributions.host_block = summarizeTextBlock(hostBlock.content);
+  }
+  // Row 244: what the project's own session_start hooks said, on a chat's first request since start-up.
+  // Bounded by the hook runner, so it bypasses the trimmer.
+  const hookBlock = await service.projectHookEvents?.sessionStart({ sessionId: resolvedSessionId, signal });
+  trustedExecution.assertCurrent();
+  if (hookBlock) {
+    appendContextBlock(hookBlock.kind, hookBlock.content);
+    promptContributions.project_hooks_block = summarizeTextBlock(hookBlock.content);
   }
   // Row 150: a turn sent from the chat docked beside a board (its stamp already checked) carries how to
   // propose changes and the board as text. Self-bounded (board-text.js), so it bypasses the trimmer; last,

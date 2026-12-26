@@ -53,8 +53,26 @@
     return {};
   }
 
+  // What a bar that does not fit sheds, whole, least important first: an item's action, or 'note' for the
+  // minimap note. The unsaved dot and the panel toggle always stay.
+  const SHED_ORDER = ['note', 'encoding', 'eol', 'indentation', 'toggle-wrap', 'language', 'lsp', 'environment',
+    'targets', 'location', 'setup', 'toggle-follow', 'go-to-line', 'switch-branch', 'open-run', 'debug', 'open-problems'];
+
+  function fitStatusBar(bar) {
+    const items = Array.from(bar.children);
+    items.forEach((item) => { item.hidden = false; });
+    if (!(bar.clientWidth > 0)) return; // not on screen: the observer fits it when it is
+    for (const name of SHED_ORDER) {
+      if (bar.scrollWidth <= bar.clientWidth) return;
+      const item = items.find((el) => (el.dataset.ideStatusAction || el.dataset.ideStatusNote) === name);
+      if (item) item.hidden = true;
+    }
+  }
+
   // Outside-Workspace documents (row 137): the folder crumbs come from the real path's folder.
   const outsideDocs = () => globalThis.rendererIdeOutsideFiles || (typeof require === 'function' ? require('./renderer-ide-outside-files') : null);
+
+  const wrapRules = () => globalThis.rendererIdeStateNormalizers || require('./renderer-ide-state-normalizers');
 
   function createIdeStatusBar(deps) {
     const getDom = typeof deps?.getDom === 'function' ? deps.getDom : () => ({});
@@ -67,6 +85,7 @@
       getCursorInfo = () => null,
       getStatusPath = () => '',
       getActiveLanguageId = () => '',
+      getWrapLanguageId = getActiveLanguageId,
       getBranch = () => '',
       getDirtyCount = () => 0,
       getProblemCounts = () => null,
@@ -99,6 +118,8 @@
     const actionButton = resolveModule('inventoryActionButton', '../inventory/action-button');
 
     let boundStatusBar = null;
+    let watchedBar = null;
+    let barObserver = null;
     // The project-environment item: { getStatus() -> view | null, onOpen(anchor) }.
     let environmentSource = { getStatus: getEnvironment, onOpen: onOpenEnvironment };
     // The target item: { getStatus() -> { text, tone, title, disabled } | null, onOpen(anchor) }.
@@ -217,22 +238,16 @@
       const eol = getEol(path) === 'crlf' ? 'CRLF' : 'LF';
       const indent = getIndentInfo(path) || { insertSpaces: true, tabSize: Number(getTabSize()) || 2 };
       const indentSize = Number(indent.tabSize) || 2;
-      const indentLabel = indent.insertSpaces === false
-        ? jt('ide.statusbar.tabSize', 'Tab Size: {n}', { n: indentSize })
-        : jt('ide.statusbar.spaces', 'Spaces: {size}', { size: indentSize });
-      const encodingLabel = (getEncodingInfo(path) || {}).bom === true
-        ? jt('ide.statusbar.encodingUtf8Bom', 'UTF-8 with BOM')
-        : jt('ide.statusbar.encodingUtf8', 'UTF-8');
-      const wrapLabel = ide.wordWrap === 'on' ? 'Wrap: On' : 'Wrap: Off';
+      const indentLabel = indent.insertSpaces === false ? jt('ide.statusbar.tabSize', 'Tab Size: {n}', { n: indentSize }) : jt('ide.statusbar.spaces', 'Spaces: {size}', { size: indentSize });
+      const encodingLabel = (getEncodingInfo(path) || {}).bom === true ? jt('ide.statusbar.encodingUtf8Bom', 'UTF-8 with BOM') : jt('ide.statusbar.encodingUtf8', 'UTF-8');
+      const wrapLabel = wrapRules().effectiveWordWrap(ide.wordWrap, getWrapLanguageId()) === 'on' ? 'Wrap: On' : 'Wrap: Off';
       const dirty = isDirty(path);
       // Left-most: the git branch + live dirty count (●N). Clickable - opens the
       // branch switcher (Quick-pick of local branches + create / guarded switch).
       // Hidden outside a repo.
       const branch = String(getBranch() || '').trim();
       const dirtyCount = Number(getDirtyCount()) || 0;
-      const countMarkup = dirtyCount > 0
-        ? `<span class="ide-statusbar-branch-count">${escapeHtml(`●${dirtyCount}`)}</span>`
-        : '';
+      const countMarkup = dirtyCount > 0 ? `<span class="ide-statusbar-branch-count">${escapeHtml(`●${dirtyCount}`)}</span>` : '';
       const branchTitle = dirtyCount > 0
         ? jtn('ide.statusbar.gitDirtyBranch', dirtyCount, { branch, count: dirtyCount }, 'Git: {branch} — {count} change (switch branch)', 'Git: {branch} — {count} changes (switch branch)')
         : jt('ide.statusbar.gitBranch', 'Git branch: {branch} (switch branch)', { branch });
@@ -280,7 +295,7 @@
         })
         : '';
       const minimapOverrideSegment = ide.minimap !== false && isLargeFile(path)
-        ? '<span class="ide-statusbar-item ide-statusbar-effective-note" '
+        ? '<span class="ide-statusbar-item ide-statusbar-effective-note" data-ide-status-note="note" '
           + 'title="' + escapeHtml(jt('ide.statusbar.minimapDisabledTitle', 'Minimap is disabled for this large file to protect editor performance')) + '">'
           + escapeHtml(jt('ide.statusbar.minimapDisabled', 'Minimap: Off (large file)')) + '</span>'
         : '';
@@ -437,11 +452,14 @@
       const statusVisible = Boolean(statusPath) && !['image', 'document'].includes(getDocumentKind(statusPath));
       if (dom.ideStatusBar) {
         const markup = statusVisible ? buildStatusMarkup(statusPath) : '';
-        if (dom.ideStatusBar.__jennyIdeStatusMarkup !== markup) {
+        const changed = dom.ideStatusBar.__jennyIdeStatusMarkup !== markup;
+        if (changed) {
           dom.ideStatusBar.innerHTML = markup;
           dom.ideStatusBar.__jennyIdeStatusMarkup = markup;
         }
         dom.ideStatusBar.classList.toggle('hidden', !statusVisible);
+        if (changed) fitStatusBar(dom.ideStatusBar);
+        watchWidth(dom.ideStatusBar);
       }
       if (dom.ideBreadcrumbs) {
         const markup = visible ? buildBreadcrumbsMarkup(path) : '';
@@ -451,6 +469,16 @@
         }
         dom.ideBreadcrumbs.classList.toggle('hidden', !visible);
       }
+    }
+
+    // Refits when the bar's box changes: the window, a column, the text scale.
+    function watchWidth(bar) {
+      if (watchedBar === bar) return;
+      barObserver?.disconnect();
+      watchedBar = bar;
+      const Observer = bar.ownerDocument?.defaultView?.ResizeObserver;
+      barObserver = typeof Observer === 'function' ? new Observer(() => fitStatusBar(bar)) : null;
+      barObserver?.observe(bar);
     }
 
     // data-ide-status-action -> handler (the picker chips anchor on the clicked chip).
@@ -491,6 +519,9 @@
     function dispose() {
       boundStatusBar?.removeEventListener('click', handleStatusClick);
       boundStatusBar = null;
+      barObserver?.disconnect();
+      barObserver = null;
+      watchedBar = null;
       setupSource.dispose?.();
     }
 

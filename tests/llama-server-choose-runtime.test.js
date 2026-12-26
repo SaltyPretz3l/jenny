@@ -216,6 +216,7 @@ test('a pick from the dialog is what engines.updateSettings saves, once', async 
   });
   const aux = new Map();
   registerAuxiliaryIpcHandlers({
+    ipcAuthorization: { authorize: () => true },
     ipcMainLike: { handle(channel, handler) { aux.set(channel, handler); } },
     backendService: { options: { getLlamaServerManager: () => manager } },
     shellConfigService: service,

@@ -1,9 +1,12 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const {
   CHAT_SEND_FRAME_BUDGET_BYTES,
   FRAME_BUDGET_RESERVE_BYTES,
+  MAX_CHAT_SEND_MESSAGES,
   boundCanonicalSessionMessagesForFrame,
   fitChatSendParamsToFrameBudgetWithOutcome,
   projectCanonicalSessionMessagesForSend,
@@ -348,6 +351,69 @@ test('an irreducible frame still reports the residual at ERROR after exhausting 
     encodeChatSendFrame(out).bodyLength > MAX_OUTBOUND_FRAME_BODY_BYTES,
     'still oversized, so the existing non-retryable CMP-SIDECAR guard still fires'
   );
+});
+
+// ---------------------------------------------------------------------------
+// message count: the sidecar refuses a list over its cap however small the frame
+// ---------------------------------------------------------------------------
+
+// `count` provider messages in all: complete four-message tool turns, an exact filler, the prompt.
+function historyForWireCount(count) {
+  const turns = Math.floor((count - 1) / 4);
+  const filler = Array.from({ length: (count - 1) % 4 }, (_, i) => ({ role: 'assistant', content: `lead ${i}` }));
+  return [...filler, ...storeHistory(turns, 0)];
+}
+
+test('the message cap equals the one the sidecar enforces', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../sidecar/runtime/chat_message_validation.py'), 'utf8');
+  const cap = /^MAX_CHAT_MESSAGES_PER_REQUEST = ([\d_]+)$/m.exec(source)[1];
+  assert.equal(MAX_CHAT_SEND_MESSAGES, Number(cap.replaceAll('_', '')));
+});
+
+for (const offset of [-1, 0]) {
+  test(`a tool-heavy history at the message cap ${offset} is sent whole`, () => {
+    const history = historyForWireCount(MAX_CHAT_SEND_MESSAGES + offset);
+    const params = { ...baseChatSendParams([]), messages: rebuilderFor(history)('session') };
+    assert.equal(params.messages.length, MAX_CHAT_SEND_MESSAGES + offset);
+    const out = fitChatSendParamsToFrameBudgetWithOutcome(params, { rebuildMessages: rebuilderFor(history) });
+    assert.strictEqual(out.params, params);
+    assert.deepEqual(out.outcome, { fitsBudget: true, historyScopeFallback: null, trim: null });
+  });
+}
+
+test('one message over the cap narrows to whole recent turns, says so, and keeps tool pairs', () => {
+  const history = historyForWireCount(MAX_CHAT_SEND_MESSAGES + 1);
+  const params = { ...baseChatSendParams([]), messages: rebuilderFor(history)('session') };
+  assert.equal(params.messages.length, MAX_CHAT_SEND_MESSAGES + 1);
+  const records = [];
+  const { params: out, outcome } = fitChatSendParamsToFrameBudgetWithOutcome(params, {
+    rebuildMessages: rebuilderFor(history),
+    log: (level, event, payload) => records.push({ level, payload }),
+  });
+  assert.equal(outcome.historyScopeFallback, 'recent', 'the outcome drives the visible narrowing notice');
+  assert.equal(outcome.fitsBudget, true);
+  assert.equal(out.messages.length, 6 * 4 + 1);
+  assertToolPairsIntact(out.messages, 'count escalation');
+  assert.equal(records.length, 1);
+  assert.equal(records[0].level, 'WARN');
+  assert.equal(records[0].payload.messageCount, MAX_CHAT_SEND_MESSAGES + 1);
+});
+
+test('one turn longer than the cap falls through to the new prompt only', () => {
+  const calls = Array.from({ length: MAX_CHAT_SEND_MESSAGES / 2 }, (_, i) => storeTurnGroup(i, 0).slice(1, 3)).flat();
+  const history = [{ role: 'user', content: 'one huge task' }, ...calls];
+  const params = { ...baseChatSendParams([]), messages: rebuilderFor(history)('session') };
+  const { params: out, outcome } = fitChatSendParamsToFrameBudgetWithOutcome(params, {
+    rebuildMessages: rebuilderFor(history),
+  });
+  assert.equal(outcome.historyScopeFallback, 'fresh');
+  assert.equal(outcome.fitsBudget, true);
+  assert.deepEqual(out.messages.map((m) => m.content), ['the next question']);
+});
+
+test('an over-long list that cannot be rebuilt is reported as not fitting', () => {
+  const params = { ...baseChatSendParams([]), messages: rebuilderFor(historyForWireCount(MAX_CHAT_SEND_MESSAGES + 1))('session') };
+  assert.equal(fitChatSendParamsToFrameBudgetWithOutcome(params).outcome.fitsBudget, false);
 });
 
 test('a fitting frame neither rebuilds history nor logs', () => {

@@ -510,7 +510,7 @@ def test_media_and_rich_pdf_paths_publish_rapidocr_details(
     media = read_media_file(
         target,
         relative_path="scan.pdf",
-        pages_argument="1",
+        arguments={"pages": "1"},
         authorized_root=tmp_path,
     )
     media_payload = json.loads(media.output)
@@ -646,3 +646,38 @@ def test_uncertain_tokens_and_alternates_are_sanitized_and_capped(
     assert entry["word"].startswith("999")
     assert len(entry["alt"]) <= pdf_ocr.OCR_UNCERTAIN_TOKEN_CHARS
     assert entry["alt"].startswith("888")
+
+
+@pytest.mark.parametrize(("blocked", "allowed"), [(True, False), (False, True)])
+def test_a_turn_under_force_local_never_downloads_the_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, blocked: bool, allowed: bool
+) -> None:
+    """JB-387: routing marks the call, and both PDF tools hand it to the OCR session."""
+    from types import SimpleNamespace
+
+    from sidecar.ai.routing.tool_execution_results import block_downloads
+    from sidecar.ai.tools.builtins import filesystem
+    from sidecar.ai.tools.builtins.filesystem import read_file_tool
+
+    monkeypatch.setitem(filesystem._FILESYSTEM_SETTINGS, "image_read_enabled", True)
+
+    calls: list[bool] = []
+
+    def resolve(*, allow_download: bool = True) -> pdf_ocr.TessdataResolution:
+        calls.append(allow_download)
+        return pdf_ocr.TessdataResolution(None, "not installed")
+
+    monkeypatch.setenv("JENNY_ENABLE_PDF_OCR_RAPID", "0")
+    monkeypatch.setattr(pdf_ocr, "resolve_tessdata", resolve)
+    document = fitz.open()
+    document.new_page()
+    document.save(tmp_path / "blank.pdf")
+    document.close()
+    guard = WorkspaceGuard(str(tmp_path))
+    for name, tool in (("read_file", read_file_tool), ("pdf_inspect", pdf_inspect_tool)):
+        arguments: dict[str, Any] = {"path": "blank.pdf"}
+        block_downloads(
+            SimpleNamespace(tool_id=name), SimpleNamespace(downloads_blocked=blocked), arguments
+        )
+        tool(arguments, guard)
+    assert calls == [allowed, allowed]

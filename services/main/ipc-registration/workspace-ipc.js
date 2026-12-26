@@ -18,6 +18,10 @@ const { registerWorkspaceLspIpc } = require('./workspace-lsp-ipc');
 const { registerWorkspaceDebugIpc } = require('./workspace-debug-ipc');
 const { registerWorkspaceDevcontainerIpc } = require('./workspace-devcontainer-ipc');
 const { registerWorkspaceSetupIpc } = require('./workspace-setup-ipc');
+const { registerProjectHooksIpc } = require('./project-hooks-ipc');
+const { registerSpecialistsIpc } = require('./specialists-ipc');
+const { createProjectHooksHost } = require('../project-hooks-composition');
+const { createProjectHookEvents } = require('../../backend/project-hook-events');
 const { sandboxEnabled } = require('../../execution/command-bridge');
 const { rootKey } = require('../../workspace-project-environment');
 const { chooseLanguageServerProgram } = require('./workspace-lsp-program-picker');
@@ -160,7 +164,7 @@ function registerWorkspaceServicesIpcHandlers(ipcMain, {
   // the sidecar-internal "__jenny_git_checkpoint" op reach createCheckpoint()
   // before any chat turn runs, without adding a new constructor param.
   backendService.workspaceGitService = workspaceGitService;
-  registerWorkspaceGitIpcHandlers(ipcMain, workspaceGitService, workspaceAuthorization);
+  registerWorkspaceGitIpcHandlers(ipcMain, workspaceGitService, workspaceAuthorization, { sendBridgeEvent });
   // workspaceFileMap.* namespace: interactive dependency-graph "Map" tab (registration here is
   // unconditional, matching the house pattern). Reuses the already-constructed
   // workspaceIdeService/workspaceGitService so file enumeration/reads and co-change history
@@ -193,6 +197,25 @@ function registerWorkspaceServicesIpcHandlers(ipcMain, {
       && !sandboxEnabled(backendService),
   });
   backendService.workspaceToolchain = workspaceToolchain;
+  // Row 244: the owner's project hooks (project_hooks flag; desktop only).
+  const projectHooks = createProjectHooksHost({
+    toolchain: workspaceToolchain,
+    isEnabled: () => backendService.featureFlags?.project_hooks !== false && backendService.hostMode !== 'server',
+    logger: log,
+  });
+  backendService.projectHookEvents = createProjectHookEvents({ host: projectHooks, service: backendService, logger: log });
+  registerProjectHooksIpc(ipcMain, {
+    host: projectHooks,
+    captureProject: (projectId) => backendService.projectAuthority?.captureProject?.(projectId),
+    openPath: openPathImpl,
+    logger: log,
+  }, workspaceAuthorization);
+  // Row 257 Wave 5: specialists. Their approvals live in the toolchain's project trust store.
+  backendService.discardFile = trashItemImpl;
+  registerSpecialistsIpc(ipcMain, {
+    service: backendService,
+    showOpenDialog: typeof dialog?.showOpenDialog === 'function' ? (options) => dialog.showOpenDialog(getMainWindow?.() || undefined, options) : null,
+  }, workspaceAuthorization);
   // Row 224 A4: the status-bar environment item's card (names only reach the renderer).
   registerWorkspaceEnvironmentIpc(ipcMain, {
     toolchain: workspaceToolchain,
@@ -360,12 +383,14 @@ function registerWorkspaceServicesIpcHandlers(ipcMain, {
     mainLifecycle.registerShutdownTask(() => modelTuningService.dispose());
     mainLifecycle.registerShutdownTask(() => engineTuningService.dispose());
     mainLifecycle.registerShutdownTask(() => workspaceRootExternalTransitionBroker.dispose());
+    mainLifecycle.registerShutdownTask(() => projectHooks.dispose());
     mainLifecycle.registerShutdownTask(() => workspaceToolchain.dispose());
   } else if (typeof app?.once === 'function') {
     app.once('will-quit', () => {
       activityMonitor.dispose(); modelTuningService.dispose();
       engineTuningService.dispose();
       void workspaceRootExternalTransitionBroker.dispose();
+      void projectHooks.dispose();
       void workspaceToolchain.dispose();
     });
   }

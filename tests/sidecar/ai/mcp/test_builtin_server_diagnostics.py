@@ -130,7 +130,7 @@ def test_main_configures_and_drains_logging_on_exit(
     inbox: Queue[str | None] = Queue()
     inbox.put('{"id": 1, "method": "ping"}')
     inbox.put(None)
-    monkeypatch.setattr(builtin_server, "start_stdin_pump", lambda: inbox)
+    monkeypatch.setattr(builtin_server, "start_stdin_pump", lambda **_kwargs: inbox)
 
     def dispatch(*args):
         diagnostics.log_tool_execution(

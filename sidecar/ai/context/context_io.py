@@ -57,6 +57,22 @@ def _lexical_path_has_link(path: Path, root: Path) -> bool:
     return False
 
 
+def is_real_project_skills_root(root: Path) -> bool:
+    """Whether a project's ``.jenny/skills`` is two real folders inside the project (JB-455).
+
+    Both come with the repository: a link or junction at either would point skill reads anywhere.
+    """
+    from sidecar.ai.tools.jenny_state_dir import is_plain_directory
+
+    try:
+        return (
+            is_plain_directory(root.parent) and is_plain_directory(root)
+            and root.resolve(strict=True).is_relative_to(root.parent.parent.resolve(strict=True))
+        )
+    except OSError:
+        return False
+
+
 def _authorized_paths(path: Path, root: Path) -> tuple[Path, Path] | None:
     try:
         if _is_link(root) or _lexical_path_has_link(path, root):
@@ -238,8 +254,10 @@ def discover_skill_files(
     max_seconds: float,
 ) -> SkillDiscovery:
     """Breadth-first, no-follow SKILL.md discovery under one authorized root."""
+    # Only a project's skills folder has this layout; user and bundled roots keep their own.
+    project_layout = (root.parent.name.casefold(), root.name.casefold()) == (".jenny", "skills")
     authorized = _authorized_paths(root, root)
-    if authorized is None:
+    if authorized is None or (project_layout and not is_real_project_skills_root(root)):
         return SkillDiscovery((), ("unsafe_scope_root",))
     resolved_root, _ = authorized
     deadline = time.monotonic() + max(0.01, max_seconds)

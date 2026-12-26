@@ -227,6 +227,18 @@ function workSummary(record) {
   });
 }
 
+// A message a person sent, not a turn the app starts by itself (a wake, a scheduled check, a digest) or an accepted command.
+function isUserMessage(input) {
+  return isRecord(input) && ['immediate_chat', 'root_chat'].includes(input.kind) && isRecord(input.request) && !input.request.applicationTurn;
+}
+
+// The whole visible text of a message that has not been sent, so a window that did not write it can put it back in its composer.
+function waitingMessageText(record) {
+  if (!isUserMessage(record.input) || record.attempt || !['pending', 'paused'].includes(record.status)) return null;
+  const visible = record.input.request.visiblePrompt;
+  return typeof visible === 'string' && visible ? visible : null;
+}
+
 // FG-007: the one line of the visible prompt a paused or queued row shows, so
 // the person can tell what Resume would send. Only the visible prompt, never the
 // expanded model prompt; code points, so a cut never splits a surrogate pair.
@@ -374,6 +386,8 @@ module.exports = {
   validateIndexDocument,
   validateJournal,
   validateWorkRecord,
+  isUserMessage,
+  waitingMessageText,
   workPromptPreview,
   workSummary,
 };

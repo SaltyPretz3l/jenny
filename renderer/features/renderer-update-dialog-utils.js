@@ -326,7 +326,7 @@
       var mayAutoOpen = shouldAutoOpen(state.status) && dismissedSignature !== updateSignature(state);
       if (!open && !mayAutoOpen) {
         if (modalLifecycle) modalLifecycle.close();
-        mount.innerHTML = '';
+        mount.replaceChildren();
         renderedKey = '';
         return;
       }
@@ -459,7 +459,7 @@
       var mount = getMount(false);
       if (mount && typeof mount.removeEventListener === 'function') {
         mount.removeEventListener('click', handleClick);
-        mount.innerHTML = '';
+        mount.replaceChildren();
       }
       if (typeof unsubscribe === 'function') {
         unsubscribe();

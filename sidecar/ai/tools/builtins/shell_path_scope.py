@@ -31,7 +31,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from sidecar.ai.tools.builtins.shell_command_split import split_compound_command
-from sidecar.ai.tools.builtins.shell_read_extras import cd_operand
 from sidecar.ai.tools.builtins.shell_security import (
     ClassificationResult,
     CommandVerdict,
@@ -43,6 +42,7 @@ from sidecar.ai.tools.builtins.shell_security_tokens import (
     _strip_surrounding_quotes,
     is_null_device,
 )
+from sidecar.ai.tools.builtins.shell_words import split_shell_words
 
 if TYPE_CHECKING:
     from sidecar.ai.tools.builtins.shell_path_sensitive import SearchDirPolicy
@@ -58,14 +58,18 @@ _DRIVE_RE = re.compile(r"^[A-Za-z]:")
 _PROVIDER_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]+:")
 _REDIRECT_RE = re.compile(r"\d*(?:>>?|<)&?")
 _SEPARATORS_RE = re.compile(r"[\\/]")
+_OPTION_LETTERS_RE = re.compile(r"-[\"']*[A-Za-z0-9]*")
+_MAX_OPTION_LETTERS = 16
 _UNC_RE = re.compile(r"^[\\/]{2}")
 _WINDOWS_SWITCH_RE = re.compile(r"^/[A-Za-z?](?::|$)")
 _PATTERN_TOOLS = frozenset(
     {"grep", "egrep", "fgrep", "rg", "sed", "awk", "gawk", "mawk", "findstr"}
 )
+# Here `-e` takes the rest of its word as the pattern: `-e"\bfoo"` names no file.
+_PATTERN_LETTER_TOOLS = frozenset({"grep", "egrep", "fgrep", "rg"})
 # findstr `/c:text` and `/g:file` carry the pattern in the option, so no operand is the pattern.
 _PATTERN_OPTION_RE = re.compile(
-    r"^-(?:e|f)|^--(?:regexp|file|expression)|^/[a-z]*[cg]:", re.IGNORECASE
+    r"^-(?:e|[a-z0-9]*f)|^--(?:regexp|file|expression)|^/[a-z]*[cg]:", re.IGNORECASE
 )
 # findstr switches have several letters (`/off`, `/offline`, `/si`); unquoted, they are options.
 _FINDSTR_SWITCH_RE = re.compile(r"^/[A-Za-z]+(?::\S*)?$")
@@ -75,7 +79,7 @@ MAX_CHECKED_TOKENS = 512
 MAX_RUN_DIRECTORIES = 8
 
 
-def _pieces(token: str, *, cmd: bool) -> list[str]:
+def _pieces(token: str, *, cmd: bool, tool: str = "") -> list[str]:
     """The values a token may name a path with: redirect targets, `--opt=` and `-Param:` values."""
     if cmd:
         token = token.replace("^", "")
@@ -84,10 +88,33 @@ def _pieces(token: str, *, cmd: bool) -> list[str]:
         value = _strip_surrounding_quotes(raw)
         if value.startswith("-"):
             option_value = re.split(r"[=:]", value, maxsplit=1)[1:]
+            attached = _attached_values(value, tool)
             value = _strip_surrounding_quotes(option_value[0]) if option_value else ""
-        if value:
+            pieces.extend([value, *attached] if value else attached)
+        elif value:
             pieces.append(value)
+    if cmd:
+        # A program built for a Unix shell groups by `'` too: `.e'n'v` is `.env` there.
+        pieces.extend([piece.replace("'", "") for piece in pieces if "'" in piece])
     return pieces
+
+
+def _attached_values(option: str, tool: str) -> list[str]:
+    """What a short option may carry in its own word: ``-C../other``, ``-rf.env`` (JB-493).
+
+    Which letters are options is the program's to know, so every place where the value may
+    start among the first letters counts.
+    """
+    if option.startswith("--"):
+        return []
+    letters = _OPTION_LETTERS_RE.match(option)
+    first_other = min(letters.end() if letters else 1, _MAX_OPTION_LETTERS)
+    values = [
+        option[at:] for at in range(2, first_other + 1)
+        if tool not in _PATTERN_LETTER_TOOLS or "e" not in option[1:at]
+    ]
+    # `cut -d/` and `sort -t/`: a lone separator is not a folder.
+    return [value for value in values if value and value.strip("\\/\"'")]
 
 
 def _is_option(token: str, *, windows: bool) -> bool:
@@ -122,57 +149,30 @@ def _unresolvable(value: str, *, cmd: bool, powershell: bool) -> bool:
     )
 
 
-def _split_shell_words(segment: str, *, powershell: bool, windows: bool) -> list[str] | None:
-    """Split on unquoted whitespace, keeping quote-joined tokens like ``".e"nv`` intact."""
-    posix, words, buf, quote, idx, length = not windows, [], [], "", 0, len(segment)
-    esc = "\\" if posix else ("`" if powershell else "")
-    while idx < length:
-        ch = segment[idx]
-        if quote:
-            buf.append(ch)
-            if ch == quote:
-                quote = ""
-            elif esc and quote == '"' and ch == esc and idx + 1 < length:
-                idx += 1
-                buf.append(segment[idx])
-        elif ch.isspace():
-            if buf:
-                words.append("".join(buf))
-                buf = []
-        elif ch == '"' or ((posix or powershell) and ch == "'"):
-            quote = ch
-            buf.append(ch)
-        elif esc and ch == esc and idx + 1 < length:
-            idx += 1
-            buf.extend((ch, segment[idx]))
-        else:
-            buf.append(ch)
-        idx += 1
-    if quote:
-        return None
-    if buf:
-        words.append("".join(buf))
-    return words
-
-
 def _segments(
     command: str, *, powershell: bool, windows: bool = os.name == "nt"
 ) -> list[list[str]] | None:
     split = _split_powershell_commands if powershell else split_compound_command
     argvs = []
     for segment in split(command):
-        words = _split_shell_words(segment, powershell=powershell, windows=windows)
+        words = split_shell_words(segment, powershell=powershell, windows=windows)
         if words is None:
             return None
         argvs.append(words)
     return argvs
 
 
+def _tool_name(argv: list[str]) -> str:
+    if not argv:
+        return ""
+    return _path_basename(_strip_surrounding_quotes(argv[0])).lower().removesuffix(".exe")
+
+
 def _checked_tokens(argv: list[str], *, windows: bool) -> list[str]:
     """The words of one command that may name files: all but a pattern tool's pattern."""
     if not argv:
         return []
-    tool = _path_basename(_strip_surrounding_quotes(argv[0])).lower().removesuffix(".exe")
+    tool = _tool_name(argv)
     args = argv[1:]
     if tool not in _PATTERN_TOOLS or any(_PATTERN_OPTION_RE.match(arg) for arg in args):
         return argv
@@ -185,6 +185,13 @@ def _checked_tokens(argv: list[str], *, windows: bool) -> list[str]:
                 return argv
             return [argv[0], *args[:index], *args[index + 1:]]
     return argv
+
+
+def _cd_operand(argv: list[str], *, powershell: bool) -> str | None:
+    # Imported on use: the sidecar's boot import graph stays without it.
+    from sidecar.ai.tools.builtins.shell_read_extras import cd_operand
+
+    return cd_operand(argv, powershell=powershell)
 
 
 def find_out_of_root_argument(
@@ -210,13 +217,13 @@ def find_out_of_root_argument(
     seen: set[tuple[str, int]] = set()
     for argv in argvs:
         for token in _checked_tokens(argv, windows=windows):
-            for value in _pieces(token, cmd=cmd):
+            for value in _pieces(token, cmd=cmd, tool=_tool_name(argv)):
                 if (value, len(bases)) in seen or _URL_RE.match(value):
                     continue
                 seen.add((value, len(bases)))
                 if _outside(value, bases, bound, powershell=powershell, windows=windows):
                     return value
-        target = cd_operand(argv, powershell=powershell)
+        target = _cd_operand(argv, powershell=powershell)
         if target is not None and bases:
             target = target.replace("^", "") if cmd else target  # cmd.exe drops carets
             target = _unquote_shell_value(target, cmd=cmd, powershell=powershell)
@@ -377,6 +384,25 @@ def _glob_hits_sensitive_dir(candidate: Path, bound: str, policy: SearchDirPolic
     return False
 
 
+def _find_git_show_sensitive_dir(
+    argv: list[str], bases: list[Path], *, cmd: bool, powershell: bool,
+) -> str | None:
+    resolved = skip_git_global_options(argv)
+    if not resolved or resolved[0] != "show":
+        return None
+    sub_args = argv[resolved[1] + 1 :]
+    unquoted_sub = [_strip_surrounding_quotes(tok) for tok in sub_args]
+    if "--" not in unquoted_sub:
+        return None
+    mod = _sensitive_mod()
+    for token in sub_args[unquoted_sub.index("--") + 1 :]:
+        for piece in _pieces(token, cmd=cmd):
+            unquoted = mod.unquote_shell_value(piece, cmd=cmd, powershell=powershell)
+            if any((base / unquoted).is_dir() for base in bases):
+                return unquoted
+    return None
+
+
 def _find_sensitive_search_dir(
     argv: list[str],
     bases: list[Path],
@@ -389,24 +415,14 @@ def _find_sensitive_search_dir(
     if not argv or not bound:
         return None
     mod = _sensitive_mod()
+    cmd = windows and not powershell
     tool = _path_basename(_strip_surrounding_quotes(argv[0])).lower().removesuffix(".exe")
     if tool not in mod.DIR_SEARCH_TOOLS:
-        if tool == "git":
-            resolved = skip_git_global_options(argv)
-            if resolved and resolved[0] == "show":
-                sub_args = argv[resolved[1] + 1 :]
-                unquoted_sub = [_strip_surrounding_quotes(tok) for tok in sub_args]
-                if "--" in unquoted_sub:
-                    post = sub_args[unquoted_sub.index("--") + 1 :]
-                    for token in post:
-                        for piece in _pieces(token, cmd=windows and not powershell):
-                            unquoted = mod.unquote_shell_value(
-                                piece, cmd=windows and not powershell, powershell=powershell
-                            )
-                            if any((base / unquoted).is_dir() for base in bases):
-                                return unquoted
-        return None
-    cmd = windows and not powershell
+        return (
+            _find_git_show_sensitive_dir(argv, bases, cmd=cmd, powershell=powershell)
+            if tool == "git"
+            else None
+        )
     policy = mod.search_dir_policy(tool, argv[1:])
     operands = _search_operands(argv, tool=tool, cmd=cmd, powershell=powershell, windows=windows)
     matched_existing_path = False
@@ -459,7 +475,7 @@ def find_sensitive_argument(
     hit: str | None = None
     for argv in argvs:
         for token in _checked_tokens(argv, windows=windows):
-            for value in _pieces(token, cmd=cmd):
+            for value in _pieces(token, cmd=cmd, tool=_tool_name(argv)):
                 if (value, len(bases)) in seen or _URL_RE.match(value):
                     continue
                 seen.add((value, len(bases)))
@@ -470,7 +486,7 @@ def find_sensitive_argument(
         )
         if hit is not None:
             break
-        target = cd_operand(argv, powershell=powershell)
+        target = _cd_operand(argv, powershell=powershell)
         if target is not None and bases:
             target = target.replace("^", "") if cmd else target
             target = _unquote_shell_value(target, cmd=cmd, powershell=powershell)

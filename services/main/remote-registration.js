@@ -18,6 +18,7 @@
 // every socket before any shutdown task runs; the task then closes the
 // listeners. A payload is never logged: pairing answers carry the link.
 
+const { isScreenLocked } = require('./screen-lock');
 const { JENNY_SHELL_BRIDGE_DESCRIPTORS, registerIpcInvokeHandlers } = require('../ipc-contract');
 const { isBackendRuntimeReady } = require('../backend/backend-observed-status');
 
@@ -78,10 +79,16 @@ function registerRemote(ipcMainLike, {
   sendBridgeEvent = noop, authorization = {}, getMainLifecycle = () => null, readOfflineMode = null,
   staticDir = '', log = noop, serviceOptions = {}, powerMonitor = null,
   loadTray = null,
+  // What a phone with Full control needs from the main process beside the backend service (remote-app-adapters.js).
+  appServices = null,
+  // Where the list of what phones did is kept, and Electron's `powerSaveBlocker` (row 277).
+  actionLogPath = '', powerSaveBlocker = null,
   getMainWindow = () => null,
   loadService = () => require('../remote/remote-control-service'),
   // `{ getService, subscribe }` over Desktop's team service (R4.1), handed on to the service; the team code is never loaded here.
   team = null,
+  // Desktop's appearance and `(listener) => unsubscribe` for a change to it, handed on to the service.
+  getAppearance, onAppearanceChanged,
 } = {}) {
   const methods = remoteMethods();
   // Fail closed: a missing flag map or a flag that is not exactly true answers disabled.
@@ -141,8 +148,17 @@ function registerRemote(ipcMainLike, {
     });
   }
 
+  // Loaded the first time the owner's choice asks for it.
+  let keepAwake = null;
+  function syncKeepAwake(snapshot) {
+    if (!powerSaveBlocker || (!keepAwake && (snapshot?.settings?.keep_awake || 'off') === 'off')) return;
+    keepAwake = keepAwake || require('./remote-keep-awake').createRemoteKeepAwake({ powerSaveBlocker, powerMonitor, log });
+    keepAwake.sync(snapshot);
+  }
+
   function pushState(snapshot) {
     if (disposed) return;
+    syncKeepAwake(snapshot);
     try { sendBridgeEvent('remote.onState', snapshot); } catch { /* no window */ }
     syncTray(snapshot);
   }
@@ -150,9 +166,11 @@ function registerRemote(ipcMainLike, {
   function getService() {
     if (!service && !disposed) {
       service = loadService().createRemoteControlService({
-        backendService, shellConfigService, getSecureStore, readOfflineMode, staticDir, log,
+        backendService, shellConfigService, getSecureStore, readOfflineMode, staticDir, actionLogPath, log,
         sendState: pushState, getTrayStatus: () => (tray ? tray.status() : { active: false, reason: '' }), team,
-        isReady: () => backendStarted, isDesktopActive: desktopActivity({ getMainWindow, powerMonitor }), ...serviceOptions,
+        getAppearance, onAppearanceChanged,
+        isReady: () => backendStarted, isDesktopActive: desktopActivity({ getMainWindow, powerMonitor }),
+        runtimeOptions: { isScreenLocked: () => isScreenLocked(powerMonitor), appServices }, ...serviceOptions,
       });
     }
     return service;
@@ -218,6 +236,7 @@ function registerRemote(ipcMainLike, {
     unsubscribe();
     powerMonitor?.off?.('resume', onResume);
     tray?.dispose();
+    keepAwake?.dispose();
     dropFence();
     dropTask();
     const active = service;

@@ -104,6 +104,27 @@ def test_tool_stream_parses_reasoning_split_across_sse_chunks(
     assert result.thinking_text == "secret continuation"
 
 
+def test_tool_stream_accepts_data_lines_without_a_space(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # JB-269: llama-server and other OpenAI-compatible servers may send data:{...}.
+    engine = vllm_test._make_streaming_engine(monkeypatch)
+    vllm_test._patch_stream_response(
+        monkeypatch,
+        vllm_test._FakeSSEStream(
+            [
+                vllm_test._sse_chunk({"content": "visible"}).replace("data: ", "data:", 1),
+                "data:[DONE]",
+            ]
+        ),
+    )
+
+    chunks, result = vllm_test._drain_stream(engine.stream_with_tools(prompt="hi", tools=[]))
+
+    assert [event.text for event in chunks if event.kind == "content"] == ["visible"]
+    assert result.content == "visible"
+
+
 def test_stream_logs_suppressed_provider_reasoning_once(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,

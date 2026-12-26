@@ -39,7 +39,6 @@ from sidecar.ai.thinking_guard import (
     thinking_budget_abort_enabled,
 )
 from sidecar.runtime.vllm_engine_support import (
-    GenerationError,
     GenerationUsage,
     StreamChunk,
     StreamingEvent,
@@ -57,7 +56,8 @@ THINKING_GUARD_TRIPPED_EVENT = "ai.engines.vllm.thinking_guard_tripped"
 TOOL_CALL_TRUNCATED_EVENT = "ai.engines.vllm.tool_call_truncated"
 TOOL_CALL_REJECTED_EVENT = "ai.engines.vllm.tool_call_rejected"
 
-_SSE_DATA_PREFIX = "data: "
+# The space after "data:" is optional in SSE; json.loads and the [DONE] check strip it.
+_SSE_DATA_PREFIX = "data:"
 _SSE_DONE_SENTINEL = "[DONE]"
 
 
@@ -75,7 +75,9 @@ def _collect_normalized_tool_calls(
     ``incomplete``) carries the verdict to the thinking-budget checkpoint
     continuation. Owner turn 2026-09-20: this used to raise CMP-AI-0005
     before the finish reason was ever resolved. Unparseable JSON under a
-    clean terminal stays the model's own error.
+    clean terminal is the model's own error: the call is carried with
+    ``malformed_arguments`` set, as the non-streaming parser does, so the tool
+    loop rejects it, tells the model and bounds the retries.
     """
     saw_argument_delta = False
     for event in events:
@@ -85,7 +87,14 @@ def _collect_normalized_tool_calls(
             if truncated is not None:
                 truncated.append(event)
         elif event.kind == NORMALIZED_KIND_MALFORMED_TOOL_ARGUMENTS:
-            raise GenerationError("vLLM returned malformed tool-call arguments")
+            calls.append(
+                ToolCallRequest(
+                    tool_id=str(event.tool_name or ""),
+                    arguments={},
+                    call_id=str(event.tool_call_id or ""),
+                    malformed_arguments=True,
+                )
+            )
         if (
             event.kind != NORMALIZED_KIND_TOOL_CALL_COMPLETED
             or not isinstance(event.arguments_delta, dict)

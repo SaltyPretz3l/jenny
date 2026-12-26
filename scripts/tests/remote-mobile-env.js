@@ -5,16 +5,21 @@
 // Safe for autonomous agents: binds 127.0.0.1 only, opens zero visible windows,
 // never launches Electron, and disposes every socket and temp dir in `finally`.
 
+const { execFileSync } = require('node:child_process');
 const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const net = require('node:net');
+const os = require('node:os');
 const path = require('node:path');
 
 const { buildRemotePwa } = require('../build-remote-pwa');
 const { createRemoteControlService } = require('../../services/remote/remote-control-service');
 const { loadRemoteStaticAssets } = require('../../services/remote/remote-static');
+const { ChatWorkspaceService } = require('../../services/chat-workspace-service');
+const { WorkspaceGitService } = require('../../services/workspace-git-service');
 const { normalizeRemoteControl } = require('../../services/shell-config-remote-control');
 const { createE2eBackend } = require('../../tests/helpers/remote-e2e-backend');
+const { createFakeTeamService } = require('../../tests/remote/helpers/fake-team-service');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const DEFAULT_SCREENSHOTS_DIR = path.join(REPO_ROOT, 'artifacts', 'remote-mobile');
@@ -228,7 +233,77 @@ async function seedMobileSessions(fixture) {
   return { auditId, liveId, desktopOnlyId, desktopOnlyApproval };
 }
 
-async function startRemoteMobileServer({ root = REPO_ROOT, build = true } = {}) {
+const PROJECT_FILES = Object.freeze({
+  'README.md': '# Pantry\n\nKeeps track of what is in the cupboard.\n',
+  'src/index.js': "'use strict';\n\nconst { list } = require('./shelf');\n\nconsole.log(list());\n",
+  'src/shelf.js': "'use strict';\n\nconst items = ['rice', 'beans'];\n\nfunction list() {\n  return items.join(', ');\n}\n\nmodule.exports = { list };\n",
+  'src/a-folder-with-a-long-name/another-one-inside-it/notes.txt': `${'A long line that has to wrap or scroll inside its own box. '.repeat(6)}\n`,
+  '.env': 'PANTRY_KEY=not-a-real-key\n',
+});
+
+function writeFiles(root, files) {
+  for (const [name, text] of Object.entries(files)) {
+    const file = path.join(root, ...name.split('/'));
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+  }
+}
+
+// A chat whose project is a real folder with a real commit, one edit of Jenny's and one file a command left.
+async function seedProjectChat(fixture, cleanups) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-remote-project-'));
+  cleanups.push(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'core.autocrlf=false', ...args], { cwd: root, windowsHide: true, stdio: 'ignore' });
+  writeFiles(root, PROJECT_FILES);
+  git('init', '-q');
+  git('add', '.');
+  git('commit', '-q', '-m', 'first');
+  writeFiles(root, { 'src/shelf.js': PROJECT_FILES['src/shelf.js'].replace("'beans'", "'beans', 'lentils'"), 'build.log': 'done\n' });
+  const { backend } = fixture;
+  const projectId = await fixture.createSession('Pantry project');
+  fixture.seedMessages(projectId, [['user', 'Add lentils to the shelf'], ['assistant', 'Done. Lentils are on the shelf now.']]);
+  backend.sessionStore.appendMessage(projectId, {
+    id: 'tu_project_mobile', role: 'assistant', kind: 'tool_use', content: '', timestamp: new Date().toISOString(),
+    tool_call: { call_id: 'call_project', tool_name: 'edit_file', status: 'completed', summary: 'Edit shelf.js', input: { path: 'src/shelf.js', old_string: "'beans'", new_string: "'beans', 'lentils'" } },
+  });
+  const captureSession = (sessionId) => ({
+    root_path: sessionId === projectId ? root : null, root_id: sessionId === projectId ? 'root_mobile' : null, root_revision: 1, project_id: 'project_mobile',
+  });
+  backend.projectAuthority = { captureSession };
+  const gitService = new WorkspaceGitService({
+    configService: { getToolsWorkspaceRoot: () => root }, featureFlagProvider: () => ({ workspace_git: true }), logger() {},
+  });
+  backend.chatWorkspace = new ChatWorkspaceService({
+    viewStore: { read: () => ({ ok: true }), write: () => ({ ok: false }) },
+    getStore: () => backend.sessionStore,
+    captureAuthority: captureSession,
+    resolveGitService: () => gitService,
+  });
+  return projectId;
+}
+
+// What the PC's message index would answer: the one chat that holds the word.
+function fakeMessageSearch(fixture, sessions) {
+  const client = fixture.backend.sidecarClient;
+  const before = client.request;
+  client.connected = true;
+  client.request = async (method, params, ...rest) => {
+    if (method !== 'conversations.search') return before(method, params, ...rest);
+    const hit = /^lent/i.test(String(params?.query || ''));
+    return {
+      ok: true, hits: hit ? [{ session_id: sessions.projectId, message_id: `seed_${sessions.projectId}_1`, title: 'old title', snippet: 'Done. Lentils are on the shelf now.', score: 1 }] : [],
+    };
+  };
+}
+
+// Desktop's team service as the main process hands it over, over canned team data: channels, a project chat that waits
+// on an approval, a direct message and a side thread. The real Remote Control proxy stands in front of it.
+function fakeTeamFacade() {
+  const service = createFakeTeamService();
+  return { getService: () => service, subscribe: () => () => {} };
+}
+
+async function startRemoteMobileServer({ root = REPO_ROOT, build = true, team = true } = {}) {
   const staticDir = path.join(root, 'build', 'remote');
   if (build || !fs.existsSync(path.join(staticDir, 'index.html'))) {
     buildRemotePwa({ root });
@@ -244,6 +319,8 @@ async function startRemoteMobileServer({ root = REPO_ROOT, build = true } = {}) 
   try {
     const fixture = await createE2eBackend(t);
     const sessions = await seedMobileSessions(fixture);
+    sessions.projectId = await seedProjectChat(fixture, cleanups);
+    fakeMessageSearch(fixture, sessions);
     const port = await freePort();
     const origin = `http://127.0.0.1:${port}`;
     const config = { remoteControl: normalizeRemoteControl({}) };
@@ -258,6 +335,7 @@ async function startRemoteMobileServer({ root = REPO_ROOT, build = true } = {}) 
       backendService: fixture.backend,
       shellConfigService: shell,
       getSecureStore: () => secureStore,
+      team: team ? fakeTeamFacade() : null,
       readOfflineMode: () => 'disabled',
       staticDir,
       detect: async () => ({

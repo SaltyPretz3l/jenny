@@ -49,6 +49,7 @@ from sidecar.protocol import (
     MEMORY_REFLECTION_STATE_METHOD,
     MEMORY_RESTORE_METHOD,
     MEMORY_SAVE_METHOD,
+    MEMORY_SPECIALIST_METHOD,
     MEMORY_STATUS_METHOD,
     MEMORY_UNDO_METHOD,
     MEMORY_UPDATE_METHOD,
@@ -367,6 +368,21 @@ def _embed_step(params: dict[str, Any], brain: BrainContainer) -> dict[str, obje
     return service.embed_step(**bounds)
 
 
+def _specialist(params: dict[str, Any], brain: BrainContainer) -> dict[str, object]:
+    """memory.specialist: one owner action on what specialists remembered."""
+
+    service = _memory(brain)
+    specialists = getattr(service, "specialists", None)
+    if specialists is None:
+        raise MemoryStoreError(CMP_MEMORY_FAILED, "specialist memory is unavailable")
+    result = dict(specialists.handle(params))
+    if params.get("action") != "list":
+        from sidecar.ai.context.retained_rows import forget_added_rows
+
+        forget_added_rows()
+    return result
+
+
 def _clear_suppressions(params: dict[str, Any], brain: BrainContainer) -> dict[str, object]:
     project_id = _request_project_id(params) if "project_id" in params else None
     return clear_memory_suppressions(memory_store=_memory(brain), project_id=project_id)
@@ -477,12 +493,21 @@ _HANDLERS: dict[str, Callable[[dict[str, Any], BrainContainer], dict[str, object
     MEMORY_ERASE_METHOD: _erase,
     MEMORY_OPERATIONS_METHOD: _operations,
     MEMORY_EMBED_STEP_METHOD: _embed_step,
+    MEMORY_SPECIALIST_METHOD: _specialist,
     # Reflection (row 58 W2); memory.reflect is an auxiliary inference instead
     # (sidecar/runtime/request_dispatch_memory_reflection.py).
     MEMORY_REFLECTION_STATE_METHOD: _reflection_state,
     MEMORY_POLICY_EPOCH_METHOD: _policy_epoch,
     MEMORY_APPLY_METHOD: _apply,
 }
+
+
+# After these, a memory the user changed or removed must not reach a model again through
+# a context row kept from an earlier turn. Jenny's own writes add; they do not hide.
+_WITHDRAWS_MEMORY = frozenset({
+    MEMORY_UPDATE_METHOD, MEMORY_DELETE_METHOD, MEMORY_UNDO_METHOD, MEMORY_ERASE_METHOD,
+    MEMORY_ARCHIVE_PROJECT_METHOD, MEMORY_PURGE_SESSION_METHOD,
+})
 
 
 def _outcome(initialized: bool, response: Any) -> ProcessOutcome:
@@ -517,6 +542,10 @@ def process_memory_method(  # mirrors the dispatcher boundary.
     try:
         with leased_brain_view(brain_container) as leased:
             payload = handler(request, leased)
+        if method in _WITHDRAWS_MEMORY:
+            from sidecar.ai.context.retained_rows import forget_added_rows
+
+            forget_added_rows()
     except StackNotInitializedError:
         resp = runtime_not_ready_response(
             message_id, method, code=INTERNAL_ERROR_CODE, extra_data={"code": CMP_MEMORY_FAILED},

@@ -170,6 +170,7 @@ class _ManyPagePdf:
 
 def test_chunk_cap_truncation_is_disclosed_as_indexed_coverage(folder, tmp_path, monkeypatch):
     pdf = _ManyPagePdf(450)  # within the 500-page and text extraction limits
+    monkeypatch.setattr(extract_module, "_extract_pdf", extract_module._parse_pdf)
     monkeypatch.setattr(extract_module, "_load_fitz", lambda: type(
         "Fitz", (), {"open": staticmethod(lambda *_a, **_kw: pdf)}))
     (folder / "ledger.pdf").write_bytes(b"%PDF-1.4\n")
@@ -335,6 +336,7 @@ def test_a_schema_2_catalog_reindexes_overlap_locators_and_truncation_once(
 
     from sidecar.ai.semantic.evidence import pdf_evidence
     pdf = _ManyPagePdf(450)
+    monkeypatch.setattr(extract_module, "_extract_pdf", extract_module._parse_pdf)
     monkeypatch.setattr(extract_module, "_load_fitz", lambda: type(
         "Fitz", (), {"open": staticmethod(lambda *_a, **_kw: pdf)}))
     (folder / "ledger.pdf").write_bytes(b"%PDF-1.4\n")

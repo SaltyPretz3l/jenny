@@ -423,6 +423,22 @@ test('mid_turn_steer is a default-on flag with the JENNY_ENABLE_MID_TURN_STEER=0
   assert.equal(buildFeatureFlags({ JENNY_ENABLE_MID_TURN_STEER: '1' }).mid_turn_steer, true);
 });
 
+test('a steer charges the compacted prompt and tail instead of the canonical prefix', async (t) => {
+  const env = await setup(t);
+  env.service.currentStatus = { effective_context_length: 8192 };
+  const store = env.service.sessionStore;
+  const original = store.getSession.bind(store);
+  const peek = store.peekSession.bind(store);
+  const prefix = { role: 'user', content: 'x'.repeat(100_000), id: 'old' };
+  store.getSession = (id) => ({ ...original(id), messages: [prefix, { role: 'user', content: 'new' }] });
+  store.peekSession = (id) => ({ ...peek(id), compaction_snapshot: {
+    version: 1, strategy: 'micro', boundary_message_id: 'old', boundary_message_count: 1,
+    messages: [{ role: 'user', content: 'short summary' }],
+  } });
+  assert.equal(offer(env, { attachments: [textEntry('note.txt', 'steer evidence')] }).ok, true);
+  assert.match(env.client.arrived.at(-1).items[0].content, /steer evidence/);
+});
+
 test('JB-199: mid-turn steer attachment budgeting accounts for history and tool tokens', async (t) => {
   const env = await setup(t);
   env.service.currentStatus = { effective_context_length: 8192 };

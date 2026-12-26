@@ -349,7 +349,7 @@
         const undo = disposers.pop();
         try { undo(); } catch (_error) { /* best-effort teardown */ }
       }
-      host.innerHTML = '';
+      host.replaceChildren();
       host.classList.add('hidden');
     }
     if (o.signal && typeof o.signal.addEventListener === 'function') {

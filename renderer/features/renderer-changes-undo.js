@@ -60,6 +60,12 @@
     const getDocument = () => deps.documentRef || (typeof document !== 'undefined' ? document : null);
     const modal = deps.stepModal || stepModal;
 
+    // Undo and Redo write files without a tool turn: the event the session bar's branch chip re-reads on says so.
+    function announceFiles(sessionId) {
+      const view = getDocument()?.defaultView;
+      if (view?.CustomEvent) view.dispatchEvent(new view.CustomEvent('jenny:session-worktree-changed', { detail: { sessionId, status: 'changed' } }));
+    }
+
     // `${sessionId}::${turnId}` -> { status: 'applied'|'undone', at, files, swap, busy, timeMs }
     const records = new Map();
     // Turns seen with journal change sets, for the after-restart "undone" state.
@@ -286,6 +292,7 @@
         }
       } finally {
         record.busy = false;
+        announceFiles(record.sessionId);
       }
       const summary = undoPlan.summarizeUndo(plan, choices, outcome);
       const files = { ...summary.files, ...partial.files };
@@ -429,6 +436,7 @@
         }
       } finally {
         record.busy = false;
+        announceFiles(record.sessionId);
         requestRender();
       }
       const { changed, swap } = undoPlan.summarizeSwap(requests, outcome);

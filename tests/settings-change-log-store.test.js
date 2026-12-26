@@ -14,8 +14,9 @@ const {
   SETTINGS_CHANGE_LOG_FILENAME,
   createSettingsChangeLogStore,
 } = require('../services/settings-change-log-store');
+const { LOGGED_SETTING_IDS } = require('../services/settings-change-log-ids');
 const { PRIMARY_SETTINGS_ALLOWLIST } = require('../services/primary-settings-allowlist');
-const { getSettingDescriptor } = require('../renderer/shell/renderer-settings-field-descriptors');
+const { getSettingDescriptor, listSettingDescriptors } = require('../renderer/shell/renderer-settings-field-descriptors');
 const { registerUiSettingsIpcHandlers } = require('../services/main/ipc-registration/app-shell-ipc');
 const { getBridgeChannel } = require('../services/ipc-contract');
 
@@ -172,7 +173,7 @@ test('registerUiSettingsIpcHandlers exposes settingsChangeLog list, record, and 
     getWindowUiState: () => ({}),
     updateWindowUiSettings: () => ({}),
   };
-  registerUiSettingsIpcHandlers(ipcMainLike, { shellConfigService: fakeConfig });
+  registerUiSettingsIpcHandlers(ipcMainLike, { ipcAuthorization: { authorize: () => true }, shellConfigService: fakeConfig });
 
   const listHandler = handlers.get(getBridgeChannel('settingsChangeLog.list', 'invoke'));
   const recordHandler = handlers.get(getBridgeChannel('settingsChangeLog.record', 'invoke'));
@@ -212,4 +213,18 @@ test('persist failure leaves in-memory state unchanged on record and clear, and 
   const huge = 'x'.repeat(25000);
   assert.equal(store.record({ settingId: 'compactionPromptField', before: huge, after: '', who: 'you' }).ok, true);
   assert.equal(store.list().entries[0].truncated, true);
+});
+
+test('JB-333: a write failure answers with a code, and only a known setting is written', () => {
+  let code = 'EACCES';
+  const store = { filePath: 'x', readWithStatus: () => ({ missing: true }), write: () => { throw Object.assign(new Error("EACCES: open 'C:\\Users\\someone\\log.json'"), code ? { code } : {}); } };
+  const log = createSettingsChangeLogStore({ store });
+  const change = (settingId) => ({ settingId, before: 'a', after: 'b', who: 'you' });
+  assert.equal(log.record([change('uiLanguageSelect')]).reason, 'EACCES');
+  assert.equal(log.clear().reason, 'EACCES');
+  code = '';
+  assert.equal(log.record([change('uiLanguageSelect')]).reason, 'write_failed');
+  for (const id of ['webSearchApiKeyField', 'accessTokenField', 'clientSecret', 'proxyPassword', 'signingKeyField', 'someToggle']) assert.deepEqual(log.record([change(id)]), { ok: true, recorded: 0 }, id);
+  // A new setting is added to the list on purpose, after checking that its value may stand in a plain file.
+  assert.deepEqual([...LOGGED_SETTING_IDS].sort(), listSettingDescriptors().map((d) => d.id).sort());
 });

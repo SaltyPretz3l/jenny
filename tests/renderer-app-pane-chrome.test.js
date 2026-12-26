@@ -177,6 +177,25 @@ test('syncPaneComposer ignores a missing pane or input and syncs the rail once w
   assert.deepEqual(synced, [{ offline: false, authenticated: true }]);
 });
 
+test('syncPaneComposer says what a held send in this pane waits for, and drops the line when it starts', (t) => {
+  const rig = makeRig(t);
+  buildPane(rig);
+  const timeline = rig.doc.createElement('div');
+  rig.pane.dom.chatTimeline = timeline;
+  rig.state.sessions = [{ id: 'a', title: 'Garden plan' }, { id: 'b', title: 'Hello' }];
+  const opened = [];
+  let rows = [{ key: 'k', wait: { reason: 'model_busy', blockingSessionId: 'a' } }];
+  // One controller holds every chat's sends, whichever pane sent them.
+  rig.state.runtimeSendController = { listPending: (id) => (id === 'b' ? rows : []), openChat: (id) => opened.push(id) };
+  rig.chrome.syncPaneComposer(rig.pane);
+  assert.match(timeline.textContent, /^Waiting for "Garden plan" to finish its reply\./);
+  timeline.querySelector('.turn-activity-wait-link').click();
+  assert.deepEqual(opened, ['a']);
+  rows = [];
+  rig.chrome.syncPaneComposer(rig.pane);
+  assert.equal(timeline.textContent, '');
+});
+
 test('syncPaneAttachments renders the tray from the session queue and carries the drag depth', (t) => {
   const queue = [{ id: 'f1' }];
   const rig = makeRig(t, { calls: { getQueuedAttachments: () => queue } });
@@ -357,4 +376,36 @@ test('JB-046: text handed back to the chat shown in pane 1 appears in its empty 
   rig.store.set('b', 'again');
   send('b');
   assert.equal(rig.pane.dom.chatInput.value, 'typed');
+});
+
+// JB-509: the pane asks the send gate about its own chat and files; pictures that do not fit are said in the tray, not in the notice.
+test('pictures past what one message carries hold this pane\'s Send with a reason; fewer send, and a draft alone is never held', (t) => {
+  const asked = [];
+  let queue = [1, 2, 3].map((n) => ({ id: `p${n}`, kind: 'image', width: 800, height: 600, sizeBytes: 9_000_000 }));
+  const rig = makeRig(t, { calls: { getQueuedAttachments: () => queue, getRuntimePreferences: (id) => { asked.push(id); return { preferredModel: 'seer' }; } } });
+  rig.state.ui = {};
+  rig.state.status = { model: 'seer', local_runtime: { capabilities: { vision: { available: true, source: 'server_props' } } } };
+  buildPane(rig);
+  rig.chrome.syncPaneComposer(rig.pane);
+  assert.equal(rig.pane.sendButton.disabled, true);
+  assert.equal(rig.pane.sendButton.title, 'Remove 1 image to send.');
+  assert.deepEqual([...new Set(asked)], ['b']);
+  assert.equal(rig.calls.some(([name]) => name === 'setComposerStatusNotice'), false);
+  queue = queue.slice(0, 2);
+  rig.chrome.syncPaneComposer(rig.pane);
+  assert.equal(rig.pane.sendButton.disabled, false);
+  assert.equal(rig.pane.sendButton.title, 'Send message (Enter)');
+
+  // The model cannot see: the tray gets the reason per kind, the notice is keyed to this chat; without a file nothing holds.
+  rig.state.status.local_runtime.capabilities.vision.available = false;
+  rig.chrome.syncPaneComposer(rig.pane);
+  const tray = rig.calls.filter(([name]) => name === 'renderAttachmentTray').at(-1)[1];
+  assert.deepEqual(tray.mediaBlock.kinds, ['image']);
+  const [, message, options] = rig.calls.find(([name]) => name === 'setComposerStatusNotice');
+  assert.match(message, /seer can't see images/);
+  assert.equal(options.sessionId, 'b');
+  queue = [];
+  rig.pane.dom.chatInput.value = 'only words';
+  rig.chrome.syncPaneComposer(rig.pane);
+  assert.equal(rig.pane.sendButton.disabled, false);
 });

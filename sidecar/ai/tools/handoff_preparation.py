@@ -35,6 +35,8 @@ SESSION_MESSAGE_TOOL_NAME = "session_message"
 SESSION_MESSAGE_UNAVAILABLE_REASON = (
     "chat messages need a bound chat and the negotiated session_messages capability"
 )
+PEER_MESSAGE_TOOL_NAME = "message_helper"
+PEER_MESSAGE_UNAVAILABLE_REASON = "only a helper that works alongside others can message them"
 # Tools whose result can end the turn at a session boundary: a sub-agent's boundary would never
 # reach its parent's chat.done, so a delegate child is never offered them.
 _BOUNDARY_TOOLS = frozenset({"propose_session", HANDOFF_TOOL_NAME})
@@ -90,6 +92,11 @@ def _session_message_offerable(request_context: Any, sub_agent: bool) -> bool:
     )
 
 
+def helper_may_message(request_context: Any) -> bool:
+    """Row 257 Wave 6: Electron let this helper session message the other helpers of its run."""
+    return getattr(getattr(request_context, "runtime_helper", None), "peers", False) is True
+
+
 def apply_handoff_preparation(contract: Any, request_context: Any) -> Any:
     """Restrict an assembled tool contract to the request's handoff posture."""
     preparing = is_handoff_preparation(request_context)
@@ -102,6 +109,15 @@ def apply_handoff_preparation(contract: Any, request_context: Any) -> Any:
             entries.append(replace(
                 entry, available=False, deferred=False, prompt_schema=None,
                 reason=SESSION_MESSAGE_UNAVAILABLE_REASON,
+            ))
+            continue
+        if (
+            name == PEER_MESSAGE_TOOL_NAME and not preparing
+            and not helper_may_message(request_context)
+        ):
+            entries.append(replace(
+                entry, available=False, deferred=False, prompt_schema=None,
+                reason=PEER_MESSAGE_UNAVAILABLE_REASON,
             ))
             continue
         if sub_agent and name in _BOUNDARY_TOOLS:

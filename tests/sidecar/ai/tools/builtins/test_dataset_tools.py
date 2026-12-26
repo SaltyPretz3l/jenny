@@ -418,6 +418,68 @@ def test_saving_as_csv_does_not_change_the_inline_types(
     )
 
 
+_PAST_DOUBLE = 2**53 + 1
+_PAST_BIGINT = 2**63
+
+
+@pytest.mark.parametrize("save_as", ["csv", "parquet"])
+def test_a_saved_whole_number_total_keeps_every_digit(
+    project: Path, work_dirs: list[Path], save_as: str
+) -> None:
+    """DuckDB sums whole numbers as HUGEINT and writes that to Parquet as DOUBLE."""
+    sql = (
+        "SELECT region, sum(amount) AS total, sum(amount) AS total, "
+        f"sum(amount) + {_PAST_DOUBLE - 40} AS \"past 2^53\", "
+        f"sum(amount) + {_PAST_BIGINT} AS huge, [sum(amount)] AS listed, "
+        "{'HUGEINT': sum(amount)} AS nested, avg(amount) AS mean "
+        "FROM sales GROUP BY region ORDER BY region"
+    )
+    plain = _query(project, sql)
+    out = _query(project, sql, save_as=save_as)
+    assert out["rows"] == plain["rows"]
+    assert out["rows"][0][:5] == ["north", 40, 40, str(_PAST_DOUBLE), str(_PAST_BIGINT + 40)]
+    assert [column["type"] for column in out["columns"]] == [
+        column["type"] for column in plain["columns"]
+    ]
+    if save_as == "csv":
+        text = (project / out["saved"]["path"]).read_text(encoding="utf-8")
+        assert text.splitlines()[1] == (
+            f"north,40,40,{_PAST_DOUBLE},{_PAST_BIGINT + 40},[40],{{'HUGEINT': 40}},20.0"
+        )
+
+
+def test_a_saved_total_is_an_ordinary_integer_for_other_programs(
+    project: Path, work_dirs: list[Path]
+) -> None:
+    out = _query(project, "SELECT sum(amount) AS total FROM sales", save_as="parquet")
+    again = _query(
+        project, "SELECT total FROM r", sources=[{"name": "r", "path": out["saved"]["path"]}]
+    )
+    assert again["columns"] == [{"name": "total", "type": "BIGINT"}]
+    assert again["rows"] == [[60]]
+
+
+def test_a_whole_number_no_file_type_can_hold_is_refused_not_rounded(
+    project: Path, work_dirs: list[Path]
+) -> None:
+    sql = "SELECT 1 AS a, 170141183460469231731687303715884105727::HUGEINT AS big"
+    error = _refusal(project, sql, save_as="csv")
+    assert error.code == CMP_TOOL_DATASET_REFUSED
+    assert "38 digits" in error.message and "VARCHAR" in error.message
+    assert not (project / ".jenny").exists()
+    exact = _query(project, sql.replace("::HUGEINT AS big", "::HUGEINT::VARCHAR AS big"), save_as="csv")
+    assert exact["rows"][0][1] == "170141183460469231731687303715884105727"
+
+
+def test_a_bad_value_in_a_saved_query_still_reports_its_own_error(
+    project: Path, work_dirs: list[Path]
+) -> None:
+    sql = "SELECT sum(CAST(region AS INTEGER)) AS total FROM sales"
+    plain = _refusal(project, sql)
+    saved = _refusal(project, sql, save_as="csv")
+    assert (saved.code, "north" in saved.message) == (plain.code, True)
+
+
 def test_a_save_that_cannot_be_wrapped_is_refused_with_the_reason(
     project: Path, work_dirs: list[Path]
 ) -> None:

@@ -361,6 +361,8 @@ def build_chat_decision(
         canonical_session_messages=canonical_session_messages,
     )
     request_id = request_context.request_id
+    from sidecar.ai.context import retained_rows as _retained_rows  # loads with the first turn
+
     session_id = request_context.session_id
     mode_policy = policy_for_mode(request_context.mode)
     model_messages, tool_trim_mark = _phases._apply_cold_tool_trim(
@@ -369,7 +371,9 @@ def build_chat_decision(
     semantic_admission = _phases._admit_semantic_history(
         kernel, request_context=request_context, messages=model_messages, runtime=runtime
     )
-    semantic_history = semantic_admission.messages
+    semantic_history = _retained_rows.replay_added_rows(
+        kernel, request_context, semantic_admission.messages
+    )
     feature_flags = kernel._config.feature_flags or {}
     prompt_cache_enabled = is_feature_flag_enabled(feature_flags, FEATURE_PROMPT_CACHE)
     tool_search_enabled = _phases._is_tool_search_enabled(kernel, feature_flags)

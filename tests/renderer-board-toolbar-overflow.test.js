@@ -14,10 +14,11 @@ const contextMenu = require('../renderer/inventory/context-menu');
 const flush = async () => { for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
 const WIDTHS = { note: 70, link: 70, 'kind-tidy': 70, 'kind-ask': 70, 'kind-extra': 70, undo: 60, redo: 60, more: 60, sep: 1, slot: 100 };
 
-function build(t, { available = 1000, canEdit = true, canRedo = true } = {}) {
+function build(t, { available = 1000, canEdit = true, canRedo = true, Observer = null } = {}) {
   const dom = new JSDOM('<!doctype html><body></body>', { url: 'https://jenny.invalid/', pretendToBeVisual: true });
   const { window } = dom;
   const doc = window.document;
+  if (Observer) window.ResizeObserver = Observer;
   const calls = [];
   const state = { available, canEdit };
   const editor = {
@@ -165,4 +166,26 @@ test('a second press on More closes its open menu', (t) => {
   assert.ok(h.doc.querySelector('.inv-context-menu'));
   h.more().click();
   assert.equal(h.doc.querySelector('.inv-context-menu'), null);
+});
+
+test('the bar measures again when its own width changes, whatever resized the column', (t) => {
+  const observers = [];
+  const Observer = class {
+    constructor(callback) { this.callback = callback; this.target = null; observers.push(this); }
+    observe(target) { this.target = target; }
+    disconnect() { this.target = null; }
+  };
+  const h = build(t, { available: 1000, Observer });
+  const resized = (width) => observers.filter((o) => o.target).forEach((o) => o.callback([{ target: o.target, contentRect: { width } }]));
+  h.chrome.layout();
+  resized(1012);
+  assert.equal(h.more().hidden, true);
+  h.state.available = 430;
+  resized(442);
+  assert.equal(h.more().hidden, false, 'a narrower column sends tools to More without anyone calling layout()');
+  h.state.available = 1000;
+  resized(1012);
+  assert.deepEqual(h.visible(), ALL);
+  h.chrome.dispose();
+  assert.ok(observers.length > 0 && observers.every((o) => o.target === null), 'dispose stops watching');
 });

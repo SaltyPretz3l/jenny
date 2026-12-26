@@ -314,9 +314,12 @@
     // The editor's footer takes the hover row's place while its message is edited.
     const showHoverRow = !isEditingThisRow
       && (isUser || (isAssistant && !isStreamingAssistant && !isSpecialAssistantCard));
-    const regenerateEnabled = isLatestReplyAssistant
-      && !followUpDisabledReason
-      && regenerateRequest?.allowed === true;
+    // A stopped reply has no error card, so its Regenerate lives here while it is the last reply.
+    const isStoppedTail = isAssistant && status === ERROR_STATUS && !!messageId
+      && normalizeId(settings.resumeTailMessageId) === messageId
+      && /^user_(cancel|explicit)$/.test(normalizeString(source.terminal_subcode));
+    const regenerateEnabled = !followUpDisabledReason
+      && (isStoppedTail || (isLatestReplyAssistant && regenerateRequest?.allowed === true));
     const regenerateReason = regenerateEnabled
       ? ''
       : followUpDisabledReason || normalizeString(regenerateRequest?.reason) || REGENERATE_DISABLED_REASON;
@@ -364,7 +367,7 @@
           reason: editReason,
         },
         regenerate: {
-          visible: isLatestReplyAssistant && !isSpecialAssistantCard,
+          visible: (isLatestReplyAssistant || isStoppedTail) && !isSpecialAssistantCard,
           enabled: regenerateEnabled,
           reason: regenerateReason,
         },

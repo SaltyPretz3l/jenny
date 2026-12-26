@@ -19,6 +19,7 @@
 const fs = require('fs');
 const path = require('path');
 const { requestWithTimeout, readBoundedResponseText } = require('./http-fetch-util');
+const { readLocalOnly } = require('./ollama-local-only-gate');
 
 const DEFAULT_THROTTLE_MS = 24 * 60 * 60 * 1000; // 24h
 const MAX_CATALOG_BYTES = 256 * 1024;
@@ -81,6 +82,7 @@ class ModelCatalogService {
     nowProvider = () => Date.now(),
     throttleMs = DEFAULT_THROTTLE_MS,
     logger = () => {},
+    isLocalOnly = () => false,
   } = {}) {
     this.bundledPath = bundledPath || path.join(__dirname, '..', 'config', 'model-recommendation-catalog.json');
     this.cachePath = cachePath || null;
@@ -92,6 +94,7 @@ class ModelCatalogService {
     this.throttleMs = Number.isFinite(throttleMs) && throttleMs >= 0 ? throttleMs : DEFAULT_THROTTLE_MS;
     this.logger = typeof logger === 'function' ? logger : () => {};
     this._catalog = null;
+    this.isLocalOnly = isLocalOnly;
     const refreshMeta = this._readJsonFile(this.metaPath);
     const hasValidRefreshMeta = refreshMeta
       && typeof refreshMeta === 'object'
@@ -255,6 +258,7 @@ class ModelCatalogService {
    * catalogVersion is >= the current one; otherwise keeps the prior catalog.
    */
   async refresh({ force = false } = {}) {
+    if (readLocalOnly(this.isLocalOnly)) return this.getCatalog();
     const now = this.nowProvider();
     if (!force && now - this._lastFetchedAt < this.throttleMs) {
       return this.getCatalog();

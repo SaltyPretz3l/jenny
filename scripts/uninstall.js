@@ -250,7 +250,7 @@ function createTerminalService({ profilePath, documentsPath, homeDir = os.homedi
     runtimePath,
     appVersion: require('../package.json').version,
     sessionStore,
-    attachmentStore: new AttachmentAssetStore({ rootDir: path.join(profilePath, 'attachments'), nativeImage: null }),
+    attachmentStore: new AttachmentAssetStore({ rootDir: path.join(profilePath, 'attachments') }),
     shellConfigService: new ShellConfigService({ userDataPath: profilePath, resourcesPath: process.resourcesPath }),
     prepareForRemoval: async ({ choice, removeWorkspaceData, workspaceRemovalScope, workspaceRoot }) => {
       await sessionStore.flushAsync();

@@ -543,6 +543,11 @@
     };
     gitRow('ide:git-commit', jt('ide.paletteCommands.gitCommit', 'Git: Commit'), jt('ide.paletteCommands.gitCommitDescription', 'Commit the staged changes with the message in Source Control'), null, commitFrom(false));
     gitRow('ide:git-commit-amend', jt('ide.paletteCommands.gitCommitAmend', 'Git: Commit (Amend)'), jt('ide.paletteCommands.gitCommitAmendDescription', 'Rewrite the last commit, starting from its message'), 'getLastCommitMessage', commitFrom(true));
+    // Row 269: each acts like its button in the panel, so an unpublished branch still asks first.
+    const network = (op) => () => { d.showPanel?.('source-control'); return d.gitFeature?.runNetworkStep?.(op); };
+    gitRow('ide:git-fetch', jt('ide.paletteCommands.gitFetch', 'Git: Fetch'), jt('ide.paletteCommands.gitFetchDescription', 'Check the remote for new commits'), null, network('fetch'));
+    gitRow('ide:git-pull', jt('ide.paletteCommands.gitPull', 'Git: Pull'), jt('ide.paletteCommands.gitPullDescription', 'Get the new commits from the remote'), null, network('pull'));
+    gitRow('ide:git-push', jt('ide.paletteCommands.gitPush', 'Git: Push'), jt('ide.paletteCommands.gitPushDescription', 'Send your commits to the remote'), null, network('push'));
     gitRow('ide:git-open-changes', jt('ide.paletteCommands.gitOpenChanges', 'Git: Open Changes'), jt('ide.paletteCommands.gitOpenChangesDescription', 'Compare the active file with its staged version'), 'openChanges', () => gitActions().openChanges(activeFilePath()), true);
     gitRow('ide:git-open-staged-changes', jt('ide.paletteCommands.gitOpenStagedChanges', 'Git: Open Staged Changes'), jt('ide.paletteCommands.gitOpenStagedChangesDescription', 'Compare the staged version of the active file with the last commit'), 'openStagedChanges', () => gitActions().openStagedChanges(activeFilePath()), true);
     const picks = () => gitActions()?.quickpicks || null;

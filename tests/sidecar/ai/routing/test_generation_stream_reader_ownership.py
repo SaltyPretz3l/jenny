@@ -84,8 +84,8 @@ def readers(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[Any]]:
     captured: list[Any] = []
     spawn = streams._spawn_stream_reader
 
-    def capture(stream: Any) -> Any:
-        reader = spawn(stream)
+    def capture(stream: Any, **options: Any) -> Any:
+        reader = spawn(stream, **options)
         captured.append(reader)
         return reader
 

@@ -29,6 +29,8 @@
   const CODE_SELECTOR = 'pre > code.language-mockup';
   const MAX_SOURCE_BYTES = 131072;
   const MAX_LIVE_FRAMES = 4;
+  const MAX_RELOADS = 5; // in RELOAD_WINDOW_MS: a page that keeps leaving by itself ends as code
+  const RELOAD_WINDOW_MS = 5000;
   // Reasoning never hosts a frame; a reply still streaming may hold half a page (a timeline-wide pass says isStreaming false).
   const SKIP_SELECTOR = '.reasoning-row-panel, .chat-bubble-streaming, [data-streaming-bubble], [data-streaming-row]';
 
@@ -155,6 +157,24 @@
     state.host.appendChild(again);
   }
 
+  // Gives the frame up until the block is on screen: a page in a hidden room never says that it has drawn.
+  function rest(state) {
+    const height = Math.round(state.host.getBoundingClientRect().height);
+    release(state);
+    state.status = 'pending';
+    state.block.setAttribute('data-mockup-state', 'pending');
+    if (height > 0) state.host.style.minHeight = `${height}px`;
+    observe(state);
+  }
+
+  // The chat moving to another room reloads its frames, and a frame's address answers once: the page is staged again.
+  function reload(state) {
+    const now = Date.now();
+    state.reloads = state.reloads.filter((at) => now - at < RELOAD_WINDOW_MS).concat(now);
+    if (state.reloads.length > MAX_RELOADS) fail(state);
+    else if (state.status === 'live') rest(state);
+  }
+
   function mount(state) {
     const utils = frameUtils();
     if (!utils || typeof utils.createHtmlArtifactFrame !== 'function') {
@@ -170,8 +190,10 @@
     // The failure callback can run before createHtmlArtifactFrame returns (no staging bridge, an empty page).
     const handle = utils.createHtmlArtifactFrame(state.host, state.source, {
       sizing: 'content',
+      colorScheme: state.block.ownerDocument.documentElement.dataset.scheme, // no white sheet behind the drawing in a dark theme
       requestKey: state.id,
-      onFailure: () => fail(state),
+      onFailure: () => (state.block.checkVisibility?.() === false ? rest(state) : fail(state)),
+      onNavigatedAway: () => reload(state),
     });
     if (state.status !== 'live') {
       if (handle && typeof handle.dispose === 'function') handle.dispose();
@@ -179,7 +201,23 @@
     }
     state.handle = handle;
     live.add(state);
+    watchScheme(state.block.ownerDocument);
     if (live.size > MAX_LIVE_FRAMES) parkFarthest(state);
+  }
+
+  // The frame's page has no background of its own, so its text must follow the chat from light to dark: staged again.
+  let schemeObserver = null;
+  function watchScheme(doc) {
+    const Observer = doc.defaultView?.MutationObserver;
+    if (schemeObserver || typeof Observer !== 'function') return;
+    let shown = doc.documentElement.dataset.scheme;
+    schemeObserver = new Observer(() => {
+      if (doc.documentElement.dataset.scheme === shown) return;
+      shown = doc.documentElement.dataset.scheme;
+      pruneDetached();
+      for (const state of Array.from(live)) rest(state);
+    });
+    schemeObserver.observe(doc.documentElement, { attributes: true, attributeFilter: ['data-scheme'] });
   }
 
   /* -- Viewport -- */
@@ -254,7 +292,7 @@
     host.className = 'markdown-mockup-frame';
     unit.parentNode.insertBefore(block, unit);
     block.append(header, host, unit);
-    const state = { id: `mockup-${sequence}`, block, host, pre, unit, toggle, source, status: 'pending', handle: null };
+    const state = { id: `mockup-${sequence}`, block, host, pre, unit, toggle, source, status: 'pending', handle: null, reloads: [] };
     setCode(state, false);
     toggle.addEventListener('click', () => setCode(state, state.pre.hidden));
     return state;
@@ -270,12 +308,14 @@
 
   /**
    * Finds the finished `mockup` blocks under `container` and shows each when it comes near the viewport. Nothing is done while
-   * the message is still streaming (the fence may be incomplete); the call for the finished message picks the blocks up.
+   * the message is still streaming (the fence may be incomplete); the call for the finished message picks the blocks up. The
+   * chat timeline marks its live text (SKIP_SELECTOR) and passes liveTextMarked: its live turn can hold finished text with
+   * nothing streaming, as when a plan waits on the owner.
    * Returns how many blocks were taken up.
    */
   function render(container, options) {
     if (!container || typeof container.querySelectorAll !== 'function') return 0;
-    if (options && options.isStreaming) return 0;
+    if (options && options.isStreaming && !options.liveTextMarked) return 0;
     pruneDetached();
     let taken = 0;
     for (const code of Array.from(container.querySelectorAll(CODE_SELECTOR))) {
@@ -304,6 +344,8 @@
     live.clear();
     if (lazyObserver && typeof lazyObserver.disconnect === 'function') lazyObserver.disconnect();
     lazyObserver = null;
+    schemeObserver?.disconnect();
+    schemeObserver = null;
     observedStates = null;
     sequence = 0;
   }

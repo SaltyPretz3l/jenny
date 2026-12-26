@@ -42,6 +42,9 @@ class ChildControlRecord:
     mode: str = "read"
     attempt_id: str = field(default_factory=_new_attempt_id)
     helper_id: str = ""
+    # Row 257 1F: the task runs as an Electron helper session, which reads owner messages as
+    # mail, never this queue.
+    runtime_helper: bool = False
     state: str = "queued"  # queued | running | stopping | settled
     stop_requested: bool = False
     stop_reason: str | None = None
@@ -58,6 +61,8 @@ class ChildControlRecord:
     _pending_messages: list[ChildMessageItem] = field(default_factory=list, repr=False)
     _in_flight_messages: list[ChildMessageItem] = field(default_factory=list, repr=False)
     _included_ids: set[str] = field(default_factory=set, repr=False)
+    # Row 257 1D: owner messages a unified helper read as mail in its own session.
+    _mail_guidance: int = field(default=0, repr=False)
     _not_delivered_ids: set[str] = field(default_factory=set, repr=False)
     _last_assembled_iteration: int = 0
     _last_assembled_ids: set[str] = field(default_factory=set, repr=False)
@@ -196,6 +201,7 @@ class ChildControlRecord:
 
     def _message_refusal_locked(self, expected_provider: str, expected_model: str) -> str | None:
         checks = (
+            (self.runtime_helper, "helper_unavailable"),
             (self.mode == "write", "write_helper_unsupported"),
             (self.state == "settled", "already_settled"),
             (self.stop_requested or self.tool_fence_closed or self.state == "stopping", "stopping"),
@@ -356,7 +362,12 @@ class ChildControlRecord:
 
     def included_message_count(self) -> int:
         with self._lock:
-            return len(self._included_ids)
+            return len(self._included_ids) + self._mail_guidance
+
+    def note_mail_guidance(self, count: int) -> None:
+        """Record the owner messages a unified helper's own turn read (row 257 1D)."""
+        with self._lock:
+            self._mail_guidance = max(self._mail_guidance, count)
 
     def _emit_statuses(
         self,

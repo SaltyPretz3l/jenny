@@ -66,16 +66,20 @@ function firstPrompt(messages) {
   return null;
 }
 
-// The newest tool calls, oldest first, and how many there were in all.
-function latestSteps(messages) {
+// The newest tool calls, oldest first, and how many there were in all. `{ lastOnly }` stops at the newest one and
+// leaves `total` uncounted (a list row needs only its last step).
+function latestSteps(messages, { lastOnly = false } = {}) {
   const steps = [];
+  const seen = new Set(); // an approved call is saved twice under one id (waiting, then as it ran): the last row counts
   let total = 0;
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const message = messages[i];
     if (message?.kind !== 'tool_use') continue;
+    const call = isPlainObject(message.tool_call) ? message.tool_call : {};
+    if (call.call_id && seen.has(call.call_id)) continue;
+    if (call.call_id) seen.add(call.call_id);
     total += 1;
     if (steps.length >= MAX_STEPS) continue;
-    const call = isPlainObject(message.tool_call) ? message.tool_call : {};
     const tool = labelOrNull(call.tool_name);
     if (!tool) { total -= 1; continue; }
     steps.push({
@@ -83,6 +87,7 @@ function latestSteps(messages) {
       summary: boundedText(call.summary ?? message.content, MAX_STEP_TEXT_CHARS)?.text || null,
       status: typeof call.status === 'string' && STATUS_TOKEN.test(call.status) ? call.status : null,
     });
+    if (lastOnly) break;
   }
   return { steps: steps.reverse(), total };
 }
@@ -141,6 +146,10 @@ module.exports = {
   MAX_PROMPT_CHARS,
   MAX_STEPS,
   MAX_STEP_TEXT_CHARS,
+  boundedText,
+  firstPrompt,
   getLinkedChatDetail,
+  labelOrNull,
+  latestSteps,
   validateLinkedChatDetailRequest,
 };

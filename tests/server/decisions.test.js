@@ -281,7 +281,7 @@ test('peekApproval names the call id and peekQuestions the question batch\'s cal
 // ---- Row 223 Phase 5: guidance, Second Eyes, the parked branch and Resume now (command-router-decisions.js) ----
 
 // The team decision handlers over a real adapter on a backend with one waiting approval; `review` is the port under test.
-function teamDecisions({ review = null, toolName = 'write_file', teamHost = true, viewing = true } = {}) {
+function teamDecisions({ review = null, rules = null, toolName = 'write_file', teamHost = true, viewing = true } = {}) {
   const backend = {
     denied: [], approved: [], pendingToolApprovals: new Map(),
     approveToolCall(id, options) { this.approved.push([id, options]); this.pendingToolApprovals.delete(id); return true; },
@@ -296,7 +296,7 @@ function teamDecisions({ review = null, toolName = 'write_file', teamHost = true
   const published = [];
   const approvals = { take: () => true, viewers: { isViewing: () => viewing }, prompterFor: () => 'member_prompter',
     prompterOf: () => 'member_prompter', projectOf: () => 'project_1', log() {},
-    append: (entry) => { entries.push(entry); return { ok: true, seq: entries.length }; }, ...(review ? { review } : {}) };
+    append: (entry) => { entries.push(entry); return { ok: true, seq: entries.length }; }, ...(review ? { review } : {}), ...(rules ? { rules } : {}) };
   const handlers = createDecisionHandlers({ decisionAdapter: adapter, identity: () => null, teamHost, approvals: teamHost ? approvals : null,
     trustedAuthor: () => ({ member_id: 'member_approver' }), mutationGuard: () => null,
     runReceipt: (_command, _context, run) => run(), assertMutationAuthority() {}, assertPostAwaitAuthority() {},
@@ -477,6 +477,25 @@ test('an Allow on an unchanged file applies and notes its approver; a Deny never
   stale.backend.approveToolCall = () => false;
   assert.equal((await stale.decide({ approved: true })).ok, false);
   assert.equal(notes.length, 1, 'an Allow that did not apply notes no approver');
+});
+
+// JB-439: the file read takes time, and the review policy or the approver's role can change in it.
+test('an Allow asks the review checks and the Always role again after the file read, before anything is audited or applied', async () => {
+  for (const changed of [false, true]) {
+    let tightened = false;
+    const t = teamDecisions({ review: reviewPort({ targetChanged: async () => { tightened = true; return changed; },
+      check: () => (tightened ? hostFailure('forbidden', 'team_second_eyes_self_approval') : null) }) });
+    const answer = await t.decide({ approved: true });
+    assert.deepEqual([hostReason(answer), answer.error?.request_id], ['team_second_eyes_self_approval', 'request_1'], `file changed: ${changed}`);
+    assert.deepEqual([t.entries, t.backend.approved, t.backend.denied, t.published], [[], [], [], []], 'the card waits as it was');
+  }
+  let admin = true;
+  const recorded = [];
+  const rules = { precheck: () => (admin ? null : hostFailure('forbidden', 'role_forbidden')),
+    record: (extra) => { recorded.push(extra); return { ok: true, rule_seq: 1 }; } };
+  const t = teamDecisions({ rules, review: reviewPort({ targetChanged: async () => { admin = false; return false; } }) });
+  assert.equal(hostReason(await t.decide({ approved: true, always: 'rule' })), 'role_forbidden');
+  assert.deepEqual([t.entries, t.backend.approved, recorded], [[], [], []]);
 });
 
 // ---- Row 249 D5: pending-question DTO passes bounded option decoration (description, tag, recommended) ----

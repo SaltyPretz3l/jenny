@@ -28,7 +28,7 @@
   --state-info: #155382;
   --state-warning: #6e4804;
   --state-success: #1b5710;
-  --state-danger: #992433;
+  --state-danger: #8f1f2e;
   --state-pending: #215c17;
   /* File-map language tints: darker inks for a light canvas. */
   --atlas-lang-js: #8a6d00;
@@ -111,7 +111,6 @@
     linear-gradient(180deg, rgba(255, 253, 248, 0.96), rgba(243, 236, 222, 0.96)),
     rgba(248, 242, 232, 0.96);
   --surface-composer-signal-background: rgba(234, 224, 206, 0.84);
-  --surface-composer-mode-background: rgba(234, 224, 206, 0.82);
   --surface-auth-overlay: rgba(221, 210, 190, 0.74);
   --surface-popover-background: linear-gradient(180deg, rgba(255, 253, 248, 0.98), rgba(240, 232, 218, 0.98));
   --surface-popover-row: rgba(234, 224, 206, 0.88);
@@ -154,7 +153,7 @@
   --widget-copy-chip-bg: linear-gradient(180deg, rgba(255, 253, 248, 0.98), rgba(243, 236, 222, 0.98));
   --widget-copy-chip-border: rgba(128, 112, 88, 0.2);
   --widget-copy-chip-color: #3a3020;
-  --widget-placeholder-color: #766850;
+  --widget-placeholder-color: #675a46;
   --widget-placeholder-focus-color: #5e4f38;
   --widget-composer-mode-active-bg: rgba(61, 140, 42, 0.18);
   --widget-send-bg: linear-gradient(180deg, #37852a, #2d7a1e);
@@ -166,7 +165,7 @@
   --widget-select-hover-color: #3a3020;
   --widget-select-option-bg: #f5efe4;
   --widget-select-option-color: #3a3020;
-  --widget-composer-meta-color: #766850;
+  --widget-composer-meta-color: #675a46;
   --widget-composer-signal-border: rgba(128, 112, 88, 0.18);
   --widget-token-pill-bg: rgba(128, 112, 88, 0.12);
   --widget-token-pill-color: #524532;
@@ -181,7 +180,7 @@
   --widget-tool-border: rgba(108, 92, 66, 0.32);
   --widget-tool-color: #3a3020;
   --widget-tool-success-color: #1b5710;
-  --widget-tool-error-color: #992433;
+  --widget-tool-error-color: #8f1f2e;
   --widget-tool-denied-color: rgba(96, 80, 58, 0.78);
   --widget-tool-code-bg: rgba(221, 210, 190, 0.5);
   --widget-tool-code-color: #3a3020;
@@ -212,19 +211,18 @@
   --widget-input-focus-border: rgba(61, 140, 42, 0.36);
   --widget-input-focus-glow: rgba(61, 140, 42, 0.18);
   --widget-stop-bg: rgba(184, 64, 64, 0.14);
-  --widget-stop-color: #992433;
+  --widget-stop-color: #8f1f2e;
   --widget-attachment-bg: rgba(243, 236, 222, 0.88);
   --widget-attachment-border: rgba(128, 112, 88, 0.18);
   --widget-attachment-color: #3a3020;
   --widget-attachment-meta-color: #5b4d39;
   --widget-attachment-remove-color: #6b5a42;
-  --widget-attachment-clear-color: #5b4d39;
   --widget-activity-pending-color: #215c17;
   --text-bright: #2c2417;
-  --text-danger-soft: #992433;
+  --text-danger-soft: #8f1f2e;
   --text-accent-soft: #4a6233;
   --text-success-soft: #1b5710;
-  --text-danger-emphasis: #992433;
+  --text-danger-emphasis: #8f1f2e;
   --border-subtle: rgba(128, 112, 88, 0.08);
   --border-default: rgba(128, 112, 88, 0.14);
   --border-strong: rgba(128, 112, 88, 0.22);

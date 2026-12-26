@@ -169,6 +169,13 @@ test('integrity failure produces exactly one fingerprint warning', async (t) => 
   assert.deepEqual(h.toasts, [{ message: 'The download did not match its fingerprint; nothing was installed.', options: { tone: 'warning' } }]);
 });
 
+test('an install Local only stopped says why', async (t) => {
+  const { h, drawer } = await setup(t, { bridge: { installRea: async () => ({ status: 'failed', code: 'local_only' }) } });
+  button(drawer, 'install-rea').click();
+  await flush();
+  assert.deepEqual(h.toasts, [{ message: 'Local only is on, so Jenny downloads nothing.', options: { tone: 'warning' } }]);
+});
+
 test('connection_enabled refusal produces exactly one off-first warning', async (t) => {
   const { h, drawer } = await setup(t, { bridge: { installRea: async () => ({ ok: false, error: { code: 'connection_enabled' } }) } });
   button(drawer, 'install-rea').click();

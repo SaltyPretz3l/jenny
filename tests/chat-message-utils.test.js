@@ -174,6 +174,7 @@ test('buildAssistantMetaLabel formats terminal states and hides streaming metada
     buildAssistantMetaLabel(errorMessage, formatTime),
     'Failed @ 2026-03-12T14:23:04.000Z · Model unknown · took 4.0s'
   );
+  assert.match(buildAssistantMetaLabel({ ...errorMessage, recovery_class: 'run_mode_changed' }, formatTime), /^Stopped/, 'the person changed the run mode');
   assert.equal(buildAssistantMetaLabel(streamingMessage, formatTime), '');
   assert.equal(
     buildAssistantMetaLabel(
@@ -205,6 +206,9 @@ test('buildShortAssistantMetaLabel reads model, time taken, tokens and clock tim
     `Failed · qwen3.8-27b-nvfp4 · 4m 12s · 1.9k tokens · ${clock}`);
   assert.equal(buildShortAssistantMetaLabel({ ...done, status: ERROR_STATUS, terminal_status: 'cancelled' }, fmt),
     `Stopped · qwen3.8-27b-nvfp4 · 4m 12s · ${clock}`);
+  // An API model reads as the provider's own name for it, not Jenny's routing id.
+  assert.equal(buildShortAssistantMetaLabel({ ...done, model_used: 'api-provider/anthropic-api/claude-haiku-5-5' }, fmt),
+    `claude-haiku-5-5 · 4m 12s · ${clock}`);
   // Unknown time taken (no start, or no real finish time) and unknown tokens leave their parts out.
   assert.equal(buildShortAssistantMetaLabel({ ...done, timestamp: '' }, fmt), `qwen3.8-27b-nvfp4 · ${clock}`);
   assert.equal(buildShortAssistantMetaLabel({ ...done, finalizedAt: '' }, fmt), 'qwen3.8-27b-nvfp4 · @2026-11-23T15:37:00.000Z');

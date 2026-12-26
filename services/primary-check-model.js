@@ -95,9 +95,12 @@ function createCheckModelGate(service, { readSizeLabel = createSizeLabelReader()
     // The list carries one engine family at a time: a model it lacks is missing only when the shared install check
     // says so (a managed server's own config, an engine hint or a family the list does cover vouch either way).
     const entry = entries.find((row) => modelKey(row?.id) === modelKey(model));
-    if (!entry && await modelInstallState(service, model, { listing: list }).catch(() => 'unknown') === 'missing') return answer('unavailable');
+    const installed = entry ? 'installed' : await modelInstallState(service, model, { listing: list }).catch(() => 'unknown');
+    if (installed === 'missing') return answer('unavailable');
     if (override) return answer('fit', { source: 'override' });
     const size = classifyModelSize({ model, engineType, parameterSize: entry?.parameterSize, ggufSizeLabel: sizeLabelOf(model) });
+    // Nothing vouches for the model and nothing says its size: "too small" would be a guess.
+    if (installed === 'unknown' && size.source === 'unknown') return answer('unavailable', size);
     return answer(size.fit ? 'fit' : 'too_small', size);
   };
 }

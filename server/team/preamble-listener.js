@@ -25,6 +25,7 @@ function createPreambleListener({
 } = {}) {
   if (!(bootSecret instanceof Uint8Array) || bootSecret.length !== 32) throw new TypeError('bootSecret must be 32 bytes.');
   if (typeof onSocket !== 'function') throw new TypeError('onSocket is required.');
+  if (!Number.isSafeInteger(maxPending) || maxPending < 1) throw new TypeError('maxPending must be a positive integer.');
   const log = safeLogger(logger);
   const expected = Buffer.from(bootSecret);
   const pending = new Set();
@@ -39,10 +40,17 @@ function createPreambleListener({
 
   function onConnection(socket) {
     socket.on('error', () => {});
-    if (closed || pending.size >= maxPending) { refuse(socket, 'preamble_capacity'); return; }
+    if (closed) { refuse(socket, 'preamble_capacity'); return; }
+    // At the cap the socket that has waited longest makes room (JB-257): the bridge writes its preamble at once, so
+    // silent local sockets held open cannot keep the bridge's own sockets out. A Set keeps insertion order.
+    while (pending.size >= maxPending) {
+      const oldest = pending.values().next().value;
+      oldest.leave();
+      refuse(oldest.socket, 'preamble_evicted');
+    }
     const chunks = [];
     let length = 0;
-    const entry = { socket, timer: null };
+    const entry = { socket, timer: null, leave: null };
     pending.add(entry);
 
     const leave = () => {
@@ -51,6 +59,7 @@ function createPreambleListener({
       socket.off('close', onClose);
       pending.delete(entry);
     };
+    entry.leave = leave;
     function onClose() {
       // A peer that goes away mid-preamble counts as a refused socket.
       if (!pending.has(entry)) return;

@@ -262,6 +262,7 @@ test('registerSaveFileHandler wires through registerIpcInvokeHandlers', async ()
   };
   const { dialog } = makeDialogStub({ canceled: true });
   registerSaveFileHandler({
+    authorization: { authorize: () => true },
     ipcMainLike,
     dialog,
     getMainWindow: () => null,

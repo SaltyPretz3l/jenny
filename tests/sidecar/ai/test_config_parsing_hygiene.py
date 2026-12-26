@@ -99,6 +99,31 @@ def test_mcp_row_read_only_auto_allow_parses_only_a_literal_true(value: object, 
     assert absent.read_only_auto_allow is False
 
 
+def test_mcp_row_disabled_tools_keeps_valid_names_bounded_and_deduplicated() -> None:
+    many = [f"t{index}" for index in range(300)]
+    [stdio, sse, absent, junk, bounded] = config_parsing._parse_mcp_servers(
+        [
+            {"name": "rea", "transport": "stdio", "command": "npx", "disabled_tools": ["b", "a", "b"]},
+            {"name": "remote", "transport": "sse", "url": "https://mcp.example.test/sse",
+             "disabled_tools": ["z"]},
+            {"name": "docs", "transport": "stdio", "command": "node"},
+            {"name": "junk", "transport": "stdio", "command": "node",
+             "disabled_tools": ["ok", 3, "", "x" * 129, "bad\nname", None]},
+            {"name": "many", "transport": "stdio", "command": "node", "disabled_tools": many},
+        ],
+        sse_enabled=True,
+    )
+    assert stdio.disabled_tools == ("a", "b")
+    assert sse.disabled_tools == ("z",)
+    assert absent.disabled_tools == ()
+    assert junk.disabled_tools == ("ok",)
+    assert len(bounded.disabled_tools) == 256
+    assert config_parsing._parse_mcp_servers(
+        [{"name": "s", "transport": "stdio", "command": "node", "disabled_tools": "a"}],
+        sse_enabled=False,
+    )[0].disabled_tools == ()
+
+
 def test_mcp_row_named_like_the_builtin_server_is_skipped_and_logged(caplog: pytest.LogCaptureFixture) -> None:
     with caplog.at_level(logging.WARNING, logger=config_parsing.__name__):
         servers = config_parsing._parse_mcp_servers(

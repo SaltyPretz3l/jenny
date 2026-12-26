@@ -116,6 +116,10 @@ const RECOVERY_COPY = Object.freeze({
     title: 'Approved step did not run',
     hint: 'The approved step did not run: the session changed while it waited for you. Work done before it is kept.',
   }),
+  approval_expired: Object.freeze({
+    title: 'Nobody answered in time',
+    hint: 'Jenny waited for your answer, then stopped. Retry runs the request again.',
+  }),
   sidecar_transport: Object.freeze({
     title: 'Sidecar connection issue',
     hint: 'Restart the local sidecar if it does not reconnect, then retry this turn.',
@@ -143,6 +147,14 @@ const RECOVERY_COPY = Object.freeze({
   model_busy: Object.freeze({
     title: 'Model was still switching',
     hint: 'Another model load was still running when this turn started. Retry the turn.',
+  }),
+  model_files_missing: Object.freeze({
+    title: 'This model cannot start',
+    hint: 'Its file or its llama-server build was not found. Open Settings › Models to choose one, then retry.',
+  }),
+  model_bad_argument: Object.freeze({
+    title: 'This model cannot start',
+    hint: 'Its llama-server build does not know one of its extra arguments. Change them under Tune in Settings › Models, then retry.',
   }),
   provider_rate_limited: Object.freeze({
     title: 'Provider rate limit',
@@ -227,12 +239,20 @@ function isRateLimitPayload(errorPayload) {
     ? errorPayload
     : {};
   const code = normalizeCode(payload.error_code || payload.code);
-  if (code === AI_ERROR_CODES.RATE_LIMIT || code === CLOUD_ERROR_CODES.RATE_LIMITED) {
+  // A turn that ran out of retries carries the loop's code, with the provider's own beside it (as isCreditLowPayload reads).
+  if (code === AI_ERROR_CODES.RATE_LIMIT || code === CLOUD_ERROR_CODES.RATE_LIMITED
+    || normalizeCode(payload.provider_code) === CLOUD_ERROR_CODES.RATE_LIMITED
+    || normalizeToken(payload.classification) === PROVIDER_CLASSIFICATIONS.RATE_LIMIT) {
     return true;
   }
   return /rate.?limit/i.test(String(
     payload.message || payload.detail || payload.error || ''
   ));
+}
+
+// llama-server's own start codes for a file that is not there: a plain retry fails the same way.
+function isModelFilesMissing(errorPayload) {
+  return /\bllama_server_(?:binary_not_found|runtime_missing|model_file_missing|bad_argument)\b/.test(String(errorPayload?.message || ''));
 }
 
 function recoveryCopyKey(recoveryClass, errorPayload, terminalSubcode = '') {
@@ -241,6 +261,9 @@ function recoveryCopyKey(recoveryClass, errorPayload, terminalSubcode = '') {
   }
   if (recoveryClass === 'provider' && errorPayload?.category === 'model_busy') {
     return 'model_busy';
+  }
+  if (recoveryClass === 'provider' && isModelFilesMissing(errorPayload)) {
+    return /\bllama_server_bad_argument\b/.test(String(errorPayload.message)) ? 'model_bad_argument' : 'model_files_missing';
   }
   if (recoveryClass === 'refused'
     && /does not support image attachments/i.test(String(errorPayload?.message || ''))) {
@@ -330,6 +353,9 @@ function classifyAssistantError(errorPayload, {
   ) {
     return 'turn_deadline';
   }
+  if (status === 'timeout' && subcode === SIDECAR_TERMINAL_SUBCODES.APPROVAL_TIMEOUT) {
+    return 'approval_expired';
+  }
   if (
     category === 'process_exit'
     || subcode === SIDECAR_TERMINAL_SUBCODES.CRASH
@@ -348,7 +374,7 @@ function classifyAssistantError(errorPayload, {
   if (isCreditLowPayload(payload, code)) {
     return 'credit_balance_low';
   }
-  if (category === 'provider' || code.startsWith('CMP-AI-') || code.startsWith('CMP-CLOUD-')) {
+  if (category === 'provider' || code.startsWith('CMP-AI-') || code.startsWith('CMP-CLOUD-') || isModelFilesMissing(payload)) {
     return 'provider';
   }
   if (
@@ -401,6 +427,7 @@ function recoveryActionIdsForClass(recoveryClass, errorPayload) {
       return ['retry_turn'];
     case 'timeout':
     case 'turn_deadline':
+    case 'approval_expired':
     case 'transport':
     case 'runtime':
     case 'retryable':

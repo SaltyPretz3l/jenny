@@ -559,7 +559,7 @@
       viewportEl = contentEl = findingsHostEl = null;
       const dom = getDom() || {};
       if (dom.ideMapHost && 'innerHTML' in dom.ideMapHost) {
-        dom.ideMapHost.innerHTML = '';
+        dom.ideMapHost.replaceChildren();
       }
       mounted = false;
       graph.reset(); // part refs are null: resets the plain state only

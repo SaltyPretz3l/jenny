@@ -22,6 +22,7 @@ const { quietRemainingMs } = require('../primary-digest');
 const { normalizeNotificationSettings } = require('../shell-config-notifications-schema');
 const { createTrustedSenderAuthorizer } = require('./ipc-sender-authorization');
 const { isRecord: isPlainObject } = require('../value-utils');
+const { isPromotedChat } = require('../backend/session-type');
 
 const EMITTED_CATEGORIES = Object.freeze(['replies', 'failures', 'permissions', 'questions', 'jenny', 'team', 'teamProject']);
 const FIELD_LIMITS = Object.freeze({ key: 120, sessionId: 80, title: 120, body: 240, preview: 240, conversation: 120, sender: 80 });
@@ -108,11 +109,13 @@ function sendersLine(senders) {
 // parent's progress, not to a toast. The child's stream carries no admission
 // and its lineage never crosses the bridge, so main asks the runtime store.
 // Any failure reads as "not a child" so a store hiccup never mutes toasts.
-function isRuntimeChildSession(runtime, sessionId) {
+// Row 257 2F: a helper opened as a full chat (its summary in `sessionStore`) toasts like any chat.
+function isRuntimeChildSession(runtime, sessionId, { sessionStore = null } = {}) {
   const id = typeof sessionId === 'string' ? sessionId.trim() : '';
   const store = runtime?.store;
   if (!id || !store || typeof store.listSummaries !== 'function' || typeof store.get !== 'function') return false;
   try {
+    if (isPromotedChat(sessionStore?.peekSessionSummary?.(id))) return false;
     let cursor = null;
     do {
       const page = store.listSummaries({ sessionId: id, limit: 100, cursor });

@@ -95,8 +95,7 @@ const nodeModel = object({
 }, ['name', 'context_length', 'vision', 'thinking']);
 const laneLimits = { runnable_turns: { type: 'integer', minimum: 1, maximum: 16 },
   inference_requests: { type: 'integer', minimum: 1, maximum: 64 },
-  descendants: { type: 'integer', minimum: 0, maximum: 512 },
-  descendant_depth: { type: 'integer', minimum: 0, maximum: 8 } };
+  descendants: { type: 'integer', minimum: 0, maximum: 512 } };
 const resourceLimits = { tool_operations: { type: 'integer', minimum: 1, maximum: 64 },
   native_processes: { type: 'integer', minimum: 1, maximum: 64 },
   tests: { type: 'integer', minimum: 1, maximum: 16 } };
@@ -124,6 +123,17 @@ const decisionSource = { anyOf: [
   object({ kind: { const: 'message' }, channel_id: channelId, message_id: id }, ['kind', 'channel_id', 'message_id']),
   object({ kind: { const: 'turn' }, session_id: id, message_id: id }, ['kind', 'session_id', 'message_id']),
 ] };
+// Row 272 (tickets/ticket-commands.js): bounds here, real dates, cleaned titles and who may have a ticket on the host.
+const ticketNumber = { type: 'integer', minimum: 1, maximum: 999_999 };
+const orNull = (schema) => ({ anyOf: [{ type: 'null' }, schema] });
+const ticketTitle = { type: 'string', minLength: 1, maxLength: 120 };
+const ticketBody = { type: 'string', maxLength: 8000 };
+const ticketComment = { type: 'string', minLength: 1, maxLength: 4000 };
+const ticketLabel = { type: 'string', minLength: 1, maxLength: 24 };
+const ticketDay = { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' };
+const ticketState = { enum: ['todo', 'doing', 'review', 'done', 'wont'] };
+const ticketRef = { project_id: projectId, number: ticketNumber };
+const ticketSeq = { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER };
 const decisionChange = object({ project_id: projectId, expected_rev: teamCount, decision_id: decisionId },
   ['project_id', 'expected_rev', 'decision_id']);
 // Every reason a model operation or part route answers (the relay's and the routes'), closed: no free text.
@@ -295,8 +305,8 @@ const PARAM_SCHEMAS = Object.freeze({
   // the upload path rules to `dir` and `path`.
   'team.project.files.list': object({ project_id: projectId, cursor: teamCount,
     dir: { type: 'string', minLength: 1, maxLength: 512 } }, ['project_id']),
-  'team.project.files.read': object({ project_id: projectId, path: { type: 'string', minLength: 1, maxLength: 512 } },
-    ['project_id', 'path']),
+  'team.project.files.read': object({ project_id: projectId, path: { type: 'string', minLength: 1, maxLength: 512 },
+    raw: { type: 'boolean' } }, ['project_id', 'path']), // row 271: `raw` asks for the whole file's bytes (project-file-raw.js)
   // Row 175 item 6 (D7), F13 (D8), F18 (server/command-router-redo.js): a project conversation's latest turn redone
   // (`message_id` is the latest prompt the caller saw), a branch at a message, a teammate asked, the driver seat handed.
   'team.project.regenerate': object({ project_id: projectId, session_id: id, message_id: messageRef },
@@ -495,6 +505,29 @@ const PARAM_SCHEMAS = Object.freeze({
     text: { type: 'string', maxLength: 524288 },
     expected_sha256: { anyOf: [{ type: 'null' }, { type: 'string', pattern: '^[a-f0-9]{64}$' }] } },
   ['project_id', 'path', 'text', 'expected_sha256']),
+  // Row 272: project tickets, and a Project Chat started from one.
+  'team.project.tickets.list': object({ project_id: projectId, group: { enum: ['open', 'done', 'wont'] },
+    who: { anyOf: [{ const: 'none' }, id] }, label: ticketLabel, find: { type: 'string', minLength: 1, maxLength: 120 },
+    cursor: { type: 'string', minLength: 1, maxLength: 200, pattern: '^[A-Za-z0-9_-]+$' } }, ['project_id', 'group']),
+  'team.project.tickets.get': object(ticketRef, ['project_id', 'number']),
+  'team.project.tickets.activity': object({ ...ticketRef, before: ticketSeq }, ['project_id', 'number', 'before']),
+  'team.project.tickets.seen': object(ticketRef, ['project_id', 'number']),
+  'team.project.tickets.follow': object({ ...ticketRef, on: { type: 'boolean' } }, ['project_id', 'number', 'on']),
+  'team.project.tickets.comment': object({ ...ticketRef, text: ticketComment }, ['project_id', 'number', 'text']),
+  'team.project.tickets.comment_edit': object({ ...ticketRef, seq: ticketSeq, text: ticketComment }, ['project_id', 'number', 'seq', 'text']),
+  'team.project.tickets.comment_delete': object({ ...ticketRef, seq: ticketSeq }, ['project_id', 'number', 'seq']),
+  'team.project.tickets.create': object({ project_id: projectId, title: ticketTitle, text: ticketBody, assignee: orNull(id),
+    label: orNull(ticketLabel), due: orNull(ticketDay), source: decisionSource }, ['project_id', 'title', 'text']),
+  'team.project.tickets.update': { ...object({ ...ticketRef, expected_rev: teamCount, title: ticketTitle, text: ticketBody, state: ticketState,
+    assignee: orNull(id), label: orNull(ticketLabel), due: orNull(ticketDay) }, ['project_id', 'number', 'expected_rev']), minProperties: 4 },
+  'team.project.tickets.delete': object({ ...ticketRef, expected_rev: teamCount }, ['project_id', 'number', 'expected_rev']),
+  'team.project.tickets.restore': object(ticketRef, ['project_id', 'number']),
+  'team.project.tickets.trash': object({ project_id: projectId }, ['project_id']),
+  'team.project.tickets.suggestion': object({ project_id: projectId, id: { type: 'string', pattern: '^sug_[0-9A-HJKMNP-TV-Z]{26}$' },
+    decision: { enum: ['accept', 'dismiss'] }, title: ticketTitle, text: ticketBody, assignee: orNull(id) }, ['project_id', 'id', 'decision']),
+  'team.project.tickets.work': object(ticketRef, ['project_id', 'number']),
+  'team.tickets.mine': object({}),
+  'team.tickets.sources': { ...object({ channel_id: channelId, session_id: id }), minProperties: 1, maxProperties: 1 },
   'team.chat.catch_up': object({ channel_id: channelId, root_id: id }, ['channel_id']),
   'team.chat.catch_up_cancel': object({ channel_id: channelId, catch_up_id: { type: 'string', pattern: '^cu_[A-Za-z0-9_-]{16}$' } }, ['channel_id', 'catch_up_id']),
   // Row 259 F13: send an existing channel/thread message to Jenny without posting a duplicate.
@@ -597,6 +630,10 @@ const WITHOUT_SESSION = new Set([
   'team.board.delete', 'team.board.restore', 'team.board.sync', 'team.board.view', 'team.board.leave', 'team.board.cursor',
   'team.board.lock', 'team.board.unlock', 'team.board.proposal.list', 'team.board.proposal.accept',
   'team.board.proposal.reject', 'team.board.revert', 'team.board.history', 'team.board.card_add', 'team.search',
+  'team.project.tickets.list', 'team.project.tickets.get', 'team.project.tickets.activity', 'team.project.tickets.seen',
+  'team.project.tickets.follow', 'team.project.tickets.comment', 'team.project.tickets.comment_edit', 'team.project.tickets.comment_delete',
+  'team.project.tickets.create', 'team.project.tickets.update', 'team.project.tickets.delete', 'team.project.tickets.restore',
+  'team.project.tickets.trash', 'team.project.tickets.suggestion', 'team.project.tickets.work', 'team.tickets.mine', 'team.tickets.sources',
 ]);
 
 function validateCommand(value) {

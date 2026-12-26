@@ -46,7 +46,7 @@
   // `event.row_id` if one is ever added, else today's `row:${event_id}`), so an
   // id is never lost and a future upstream stamp (approach A) drops in with no
   // rework. Any kind not enumerated here keeps its fallback id, so flag-on is
-  // byte-identical for everything except the five DC1-affected kinds.
+  // byte-identical for everything except the kinds keyed below.
   function deriveDeterministicRowId(row, fallbackRowId) {
     const fallback = normalizeId(fallbackRowId) || normalizeId(row && row.row_id);
     if (!row || typeof row !== 'object') {
@@ -72,6 +72,10 @@
     if (kind === 'plan_document') {
       const anchor = normalizeId(payload.plan_id) || normalizeId(payload.tool_call_id);
       return anchor ? `row:plan_document:${turnId}:${anchor}` : fallback;
+    }
+    if (kind === 'system_notice' && normalizeId(payload.subkind) === 'context_compacted') {
+      // Counted per turn (`#N`), never named after its message: a live bubble's id is temporary.
+      return `row:context_compacted:${turnId}`;
     }
     if (kind === 'tool_call' || kind === 'tool_result' || kind === 'approval_gap' || kind === 'tool_step') {
       const callId = normalizeId(row.tool_call_id || payload.tool_call_id);

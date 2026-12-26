@@ -37,6 +37,7 @@
       reconcileTurnRows,
       turnTreeProjectorUtils,
       streamRehydrateUtils,
+      getSessionTurnEvents = () => [],
       // DC1 flicker cure: per-session resolver for the deterministic-row_id
       // opt-in. Absent/false (the default) => reconcile + its hydrated
       // projection are byte-identical.
@@ -180,6 +181,16 @@
       }
     }
 
+    // A turn that carries on after a pause starts a new stream with nothing of the paused one in it, and its live rows
+    // stand in for the stored ones: they begin with what the turn had stored, less any ending it carries on from.
+    const ENDINGS = new Set(['complete', 'error', 'assistant_error']);
+    function replayEarlierAttempt(sessionLiveState, sessionId, turnId) {
+      const stored = getSessionTurnEvents(normalizeId(sessionId));
+      const earlier = (Array.isArray(stored) ? stored : []).filter((event) => turnId
+        && normalizeId(event?.turn_id || event?.turnId) === turnId && !ENDINGS.has(normalizeId(event?.kind)));
+      if (earlier.length) streamRehydrateUtils?.replayPersistedEvents?.(sessionLiveState, earlier, { sessionId, appendClientLog });
+    }
+
     function applyLiveTurnPayload(payload, callOptions = {}) {
       if (!isRowModelEnabled(payload.sessionId)) {
         return null;
@@ -188,6 +199,7 @@
       const turnId = resolvePayloadTurnId(payload);
       const attemptStreamId = resolvePayloadStreamId(payload);
       const priorTurn = sessionLiveState?.turns_by_id?.[turnId] || null;
+      if (!priorTurn && normalizeId(payload.type) === 'started') replayEarlierAttempt(sessionLiveState, payload.sessionId, turnId);
       const priorAttemptStreamId = normalizeId(priorTurn?.stream_id);
       if (priorAttemptStreamId && attemptStreamId && priorAttemptStreamId !== attemptStreamId
         && normalizeId(payload.type) !== 'started') {

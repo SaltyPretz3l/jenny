@@ -28,6 +28,8 @@ const COLLAB_ACTIONS = freeze([
   'project.runner.read', 'project.runner', 'project.runner.admin',
   // Added by row 226: the daily brief's project row, asked by the handler (channel-briefs.js), never by an operation.
   'chat.brief.project',
+  // Added by row 272 (server/team/tickets/): project tickets.
+  'project.tickets.read', 'project.tickets.comment', 'project.tickets', 'project.tickets.admin', 'tickets.mine',
 ]);
 
 // operation -> [action, phase]. Phases 1-7 are row 223's, E1-E4 row 145's. An operation that rides an existing row
@@ -115,6 +117,24 @@ const PLANNED = [
   ['team.project.runner.stop', 'project.runner', 'E4'],
   ['team.project.runner.presets.set', 'project.runner.admin', 'E4'],
   ['team.project.runner.presets.delete', 'project.runner.admin', 'E4'],
+  // Row 272: project tickets (tickets/ticket-commands.js), Work on this (tickets/ticket-work.js, a create like a promoted thread).
+  ['team.project.tickets.list', 'project.tickets.read', 'T'],
+  ['team.project.tickets.get', 'project.tickets.read', 'T'],
+  ['team.project.tickets.activity', 'project.tickets.read', 'T'],
+  ['team.project.tickets.seen', 'project.tickets.read', 'T'],
+  ['team.project.tickets.follow', 'project.tickets.read', 'T'],
+  ['team.project.tickets.comment', 'project.tickets.comment', 'T'],
+  ['team.project.tickets.comment_edit', 'project.tickets.comment', 'T'],
+  ['team.project.tickets.comment_delete', 'project.tickets.comment', 'T'],
+  ['team.project.tickets.create', 'project.tickets', 'T'],
+  ['team.project.tickets.update', 'project.tickets', 'T'],
+  ['team.project.tickets.suggestion', 'project.tickets', 'T'],
+  ['team.project.tickets.delete', 'project.tickets.admin', 'T'],
+  ['team.project.tickets.restore', 'project.tickets.admin', 'T'],
+  ['team.project.tickets.trash', 'project.tickets.admin', 'T'],
+  ['team.project.tickets.work', 'session.create', 'T'],
+  ['team.tickets.mine', 'tickets.mine', 'T'],
+  ['team.tickets.sources', 'tickets.mine', 'T'],
 ];
 
 const PLANNED_OPERATIONS = freeze(Object.fromEntries(PLANNED.map(([operation, action, phase]) =>
@@ -138,6 +158,7 @@ const SCHEMA_VERSIONS = freeze({
   project_runner: 1,
   parked_approvals: 1,
   channel_briefs: 1, // row 226: the daily channel briefs (channel-brief-store.js)
+  project_ticket: 1, // row 272: one ticket's file, its project's checkpoint, counter and drafts (tickets/ticket-store.js)
 });
 
 // Directories under the host profile. Each holds one file per conversation or project, is deleted with it, and
@@ -149,6 +170,7 @@ const STORE_DIRS = freeze({
   project_snapshots: 'team-project-snapshots',
   project_runner: 'team-project-runner',
   project_git: 'team-git',
+  project_tickets: 'team-project-tickets', // row 272: a folder per project, one file per ticket
 });
 
 // Added by Phase 5: single files under the host profile (not one per project). `parked_approvals` holds the team
@@ -243,6 +265,27 @@ const LIMITS = freeze({
   RUNNER_HISTORY_MAX: 30,
   GIT_DIFF_MAX_BYTES: 512 * KIB,
   HOST_CONCURRENT_PROJECT_JOBS_MAX: 2,
+  // Row 272 (tickets/). A list page and a ticket's activity page are bounded in bytes too: a member's client refuses an answer over 1 MiB.
+  TICKETS_OPEN_MAX: 2000,
+  TICKETS_CLOSED_MAX: 10_000,
+  TICKET_TITLE_MAX_CHARS: 120,
+  TICKET_TEXT_MAX_CHARS: 8000,
+  TICKET_COMMENT_MAX_CHARS: 4000,
+  TICKET_LABEL_MAX_CHARS: 24,
+  TICKET_LABELS_MAX: 40,
+  TICKET_COMMENTS_MAX: 200,
+  TICKET_CHANGES_MAX: 500,
+  TICKET_CHATS_MAX: 20,
+  TICKET_WORK_MAX: 100,
+  TICKET_FILE_MAX_BYTES: 4 * MIB,
+  TICKET_PAGE_ROWS: 500,
+  TICKET_PAGE_BYTES: 512 * KIB,
+  TICKET_ACTIVITY_PAGE: 50,
+  TICKET_ACTIVITY_BYTES: 384 * KIB,
+  TICKET_TRASH_MS: 7 * DAY_MS,
+  TICKET_DRAFTS_MAX: 50,
+  TICKET_DRAFT_TTL_MS: 30 * DAY_MS,
+  TICKET_WRITES_PER_MINUTE: 120,
 });
 
 const REVIEW_MODES = freeze(['any_writer', 'second_eyes']);
@@ -262,10 +305,11 @@ const EVENTS = freeze({
   session: freeze(['team_conv_queue_changed', 'team_conv_typing', 'team_conv_thread_changed', 'team_exec_output',
     'team_conv_gpu_wait']),
   project: freeze(['team_project_brain_changed', 'team_project_settings_changed', 'team_project_changes_changed',
-    'team_runner_output', 'team_runner_changed']),
+    'team_runner_output', 'team_runner_changed', 'team_project_tickets_changed']),
   chat: freeze(['team_chat_jenny_stream']),
   // Added by Phase 4: a Catch me up recap as it is written, to the asking member's devices only, live only.
-  viewer: freeze(['team_catch_up']),
+  // Row 272: one member's own news about a ticket they follow.
+  viewer: freeze(['team_catch_up', 'team_ticket_news']),
   team: freeze(['team_execution_status']),
 });
 
@@ -307,6 +351,12 @@ const REASONS = freeze([
   'team_dep_busy', 'team_dep_no_manifests', 'team_dep_manifest_ambiguous', 'team_dep_manifest_invalid', 'team_dep_manifests_too_large',
   'team_dep_timeout', 'team_dep_cancelled', 'team_dep_npm_failed', 'team_dep_pip_failed', 'team_dep_setup_failed', 'team_dep_failed',
   'team_dep_too_large', 'team_dep_interrupted', 'team_dep_stage_invalid',
+  // Added by row 272: tickets off; a project's tickets cannot be read or written; no such ticket or comment; someone changed it first; no
+  // room (2,000 open, 10,000 closed; 200 comments); another member's comment; someone who cannot have a ticket; a source the maker
+  // cannot read; a suggestion already answered or out of date.
+  'team_tickets_off', 'team_tickets_unavailable', 'team_ticket_write_failed', 'team_ticket_not_found', 'team_ticket_conflict',
+  'team_ticket_limit', 'team_ticket_comment_limit', 'team_ticket_not_author', 'team_ticket_assignee_invalid',
+  'team_ticket_source_invalid', 'team_ticket_suggestion_closed',
 ]);
 
 module.exports = {

@@ -22,7 +22,7 @@ test('a session row has exactly the listed keys and none of the extra source fie
     run_mode: 'propose', plan_mode: false, preferred_model: 'qwen4', session_role: 'primary', lockdown: false,
   }, { isRunning: true, waitingCount: 2 });
   assert.deepEqual(keys(row), [
-    'desktop_only_tools', 'is_primary_jenny', 'is_running', 'last_message_preview', 'model', 'plan_mode', 'project_id', 'run_mode', 'session_id', 'title', 'updated_at', 'waiting_count',
+    'desktop_only_tools', 'is_primary_jenny', 'is_running', 'last_message_preview', 'model', 'pinned', 'plan_mode', 'project_id', 'run_mode', 'session_id', 'title', 'updated_at', 'waiting_count',
   ]);
   assert.deepEqual(row.desktop_only_tools, []);
   assert.equal(row.title.length, 200);
@@ -69,8 +69,11 @@ test('a model carries five fields and drops sizes, digests and capabilities', ()
     capabilities: { vision: true }, size: 123,
   });
   assert.deepEqual(model, { id: 'qwen4', label: 'Qwen 4', available: true, engine_type: 'llama-server', provider: 'local' });
+  // JB-265: a row that does not say is usable (most local engines send bare ids).
   assert.deepEqual(projector.projectModel({ id: 'bare' }), { id: 'bare', label: 'bare', available: true, engine_type: '', provider: '' });
+  // JB-242: an explicit false, or a present non-boolean, is not.
   assert.equal(projector.projectModel({ id: 'off', available: false }).available, false);
+  for (const odd of ['true', 1, null, {}]) assert.equal(projector.projectModel({ id: 'odd', available: odd }).available, false, String(odd));
   assert.equal(projector.projectModel({ label: 'no id' }), null);
 });
 
@@ -129,13 +132,18 @@ test('a tool row carries name, status and summary, never the input or output', (
 });
 
 test('a completed write_file or edit_file call carries a diff, a pending one does not', () => {
-  const edit = projector.projectMessage({
+  const row = {
     id: 'tool_2', role: 'assistant', kind: 'tool_use', content: '', timestamp: 't',
     tool_call: {
       call_id: 'c2', tool_name: 'edit_file', status: 'completed', summary: 'edited',
       input: { file_path: 'a.js', old_string: 'a', new_string: 'b' },
     },
-  });
+  };
+  // JB-449: an edit the caller did not find inside the chat's folder keeps its place and nothing else.
+  for (const options of [undefined, {}, { insidePaths: new Set(['b.js']) }]) {
+    assert.deepEqual(projector.projectMessage(row, options).tool_calls[0], { call_id: 'c2', tool_name: 'edit_file', status: 'completed', summary: '' });
+  }
+  const edit = projector.projectMessage(row, { insidePaths: new Set(['a.js']) });
   assert.deepEqual(keys(edit.tool_calls[0]), ['call_id', 'diff', 'status', 'summary', 'tool_name']);
   assert.deepEqual(keys(edit.tool_calls[0].diff), ['added', 'path_label', 'removed', 'truncated', 'unified']);
   const pending = projector.projectMessage({
@@ -199,9 +207,10 @@ test('stream events project through an allowlist into small payloads', () => {
 });
 
 test('stream events outside the allowlist or without ids are dropped', () => {
-  for (const type of ['thinking_status', 'tool_output_chunk', 'tool_input_delta', 'context_usage', 'stream_reset', 'mystery', '', undefined]) {
+  for (const type of ['thinking_status', 'tool_output_chunk', 'tool_input_delta', 'context_usage', 'mystery', '', undefined]) {
     assert.equal(projector.projectStreamEvent({ ...BASE, type }), null, String(type));
   }
+  assert.equal(projector.projectStreamEvent({ ...BASE, type: 'stream_reset', discard_scope: 'none' }), null);
   assert.equal(projector.projectStreamEvent({ type: 'complete', streamId: 'st1' }), null);
   assert.equal(projector.projectStreamEvent({ type: 'complete', sessionId: 's1' }), null);
   assert.equal(projector.projectStreamEvent(null), null);
@@ -242,11 +251,12 @@ test('v1.1: next-step metadata, read-only proposal previews, audio duration and 
   });
   assert.equal(JSON.stringify(git).includes('secret_hash'), false);
 
+  const insidePaths = new Set(['a.css', 'b.css']);
   const changes = projector.projectSessionChanges([
     { id: 't1', role: 'assistant', kind: 'tool_use', tool_call: { call_id: 'c1', tool_name: 'edit_file', status: 'completed', input: { file_path: 'a.css', old_string: 'x', new_string: 'y' } } },
     { id: 't2', role: 'assistant', kind: 'tool_use', tool_call: { call_id: 'c2', tool_name: 'edit_file', status: 'completed', input: { file_path: 'a.css', old_string: 'y', new_string: 'z\nw' } } },
     { id: 't3', role: 'assistant', kind: 'tool_use', tool_call: { call_id: 'c3', tool_name: 'edit_file', status: 'pending_approval', input: { file_path: 'b.css', old_string: 'a', new_string: 'b' } } },
-  ]);
+  ], { insidePaths });
   assert.equal(changes.length, 1);
   assert.equal(changes[0].path_label, 'a.css');
   assert.equal(changes[0].edits, 2);
@@ -262,13 +272,14 @@ test('a completed .env write or edit is projected without contents, in the row a
     { id: 't2', role: 'assistant', kind: 'tool_use', content: '', timestamp: 't', tool_call: {
       call_id: 'c2', tool_name: 'edit_file', status: 'completed', summary: 'edited', input: { file_path: 'config/.ENV', old_string: 'a', new_string: secret } } },
   ];
-  const messages = rows.map((row) => projector.projectMessage(row));
+  const insidePaths = new Set(['.env', 'config/.ENV']);
+  const messages = rows.map((row) => projector.projectMessage(row, { insidePaths }));
   for (const message of messages) {
     assert.equal(message.tool_calls[0].diff.sensitive, true);
     assert.equal(message.tool_calls[0].diff.unified, '');
     assert.equal(message.tool_calls[0].diff.truncated, true);
   }
-  const changes = projector.projectSessionChanges(rows);
+  const changes = projector.projectSessionChanges(rows, { insidePaths });
   assert.equal(changes.length, 2);
   assert.ok(changes.every((change) => change.diff.sensitive === true && change.diff.unified === ''));
   assert.equal(JSON.stringify([messages, changes]).includes('hunter2'), false);
@@ -291,10 +302,11 @@ test('row 214 S7: phone history follows links to a credential folder when given 
         input: { path: 'shortcut/known_hosts', content: secret },
       },
     };
-    const projected = projector.projectMessage(row, { rootPath: root });
+    const insidePaths = new Set(['shortcut/known_hosts']);
+    const projected = projector.projectMessage(row, { rootPath: root, insidePaths });
     assert.equal(projected.tool_calls[0].diff.sensitive, true);
     assert.equal(projected.tool_calls[0].diff.unified, '');
-    const changes = projector.projectSessionChanges([row], { rootPath: root });
+    const changes = projector.projectSessionChanges([row], { rootPath: root, insidePaths });
     assert.equal(changes.length, 1);
     assert.equal(changes[0].diff.sensitive, true);
     assert.equal(changes[0].diff.unified, '');
@@ -302,4 +314,12 @@ test('row 214 S7: phone history follows links to a credential folder when given 
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('a chat row previews words: no Markdown marks, and nothing for a bare tool call', () => {
+  const preview = (last_message_preview) => projector.projectSessionRow({ id: 's1', last_message_preview }).last_message_preview;
+  assert.equal(preview('## Plan\n\nEdit **budget.md** with `npm test`'), 'Plan Edit budget.md with npm test');
+  assert.equal(preview('suggest_next_step'), '');
+  assert.equal(preview('Renamed user_id in C# files, 2 * 3'), 'Renamed user_id in C# files, 2 * 3');
+  assert.equal(preview('x'.repeat(400)).length, 140);
 });

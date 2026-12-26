@@ -87,7 +87,7 @@ test('with a team: bootstrap, read, write, Ask Jenny, answer an approval and see
   });
   refused(await decide('always_allow'), 403, 'desktop_only');
   const before = service.calls.filter((call) => call.method === 'conversationDecide').length;
-  assert.equal(ok(await decide('approve_once')).resolved, true);
+  assert.equal(ok(await decide('approve_once', { display_digest: approval.display_digest })).resolved, true);
   const decided = service.calls.filter((call) => call.method === 'conversationDecide');
   assert.equal(decided.length, before + 1);
   assert.equal(decided.at(-1).payload.approved, true);

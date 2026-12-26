@@ -143,7 +143,7 @@ test('8 open conversations on 3 devices for two minutes at the host view limit: 
   }
 });
 
-test('after a reconnect an open conversation is viewed at once and nothing else is sent (fix 20)', async () => {
+test('after a reconnect an open conversation is viewed and read again at once, nothing else (fix 20, D6)', async () => {
   const manager = fakeManager();
   const { conv } = conversations(manager);
   await conv.call('conversationOpen', { session_id: SESSION });
@@ -151,8 +151,27 @@ test('after a reconnect an open conversation is viewed at once and nothing else 
   const before = manager.sent.length;
   conv.reconnected();
   await turn();
-  assert.deepEqual(operations(manager, before), ['session.view']);
+  assert.deepEqual(operations(manager, before).sort(), ['session.view', 'sessions.snapshot']);
   conv.stop();
+});
+
+// D6: an end heard while the link is not yet back reads nothing then, and one lost altogether says nothing at all.
+test('a turn that ended while the team was out of reach is read on the reconnect, with or without its end event', async () => {
+  for (const heard of [true, false]) {
+    let online = true;
+    const manager = fakeManager();
+    const { conv, pushes } = conversations(manager, { online: () => online });
+    await conv.call('conversationOpen', { session_id: SESSION });
+    await turn();
+    online = false;
+    if (heard) conv.onEvent({ event_type: 'chat_stream', session_id: SESSION, stream_id: 'stream_1', event: { type: 'error' } });
+    online = true;
+    conv.reconnected();
+    await turn();
+    await turn();
+    assert.equal(pushes.filter((p) => p.kind === 'snapshot').length, 1, heard ? 'end heard' : 'end lost');
+    conv.stop();
+  }
 });
 
 test('chat_stream events are forwarded in order for an open conversation, rebuilt', async () => {

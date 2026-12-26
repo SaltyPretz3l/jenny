@@ -9,9 +9,11 @@ import pytest
 
 from sidecar.ai.error_codes import CMP_TOOL_INVALID_PATH, CMP_TOOL_IO_FAILED
 from sidecar.ai.tools.builtins import grep_search as grep_module
+from sidecar.ai.tools.builtins import grep_search_file
 from sidecar.ai.tools.builtins.grep_search_worker import ScanOutcome
 from sidecar.ai.tools.builtins.regex_safety import MAX_PATTERN_CHARS, compile_safe_pattern
 from sidecar.ai.tools.contracts import ToolExecutionFailure
+from sidecar.ai.tools.external_read_grant import ExternalReadGrant, scoped_external_read
 from sidecar.ai.tools.workspace import WorkspaceGuard
 from tests.sidecar._platform_skips import make_dir_link, windows_only
 
@@ -218,3 +220,25 @@ def test_compile_safe_pattern_rejects_overlong_patterns_before_the_heuristic() -
     assert excinfo.value.code == CMP_TOOL_INVALID_PATH
     assert excinfo.value.retryable is False
     assert f"exceeds {MAX_PATTERN_CHARS} characters" in excinfo.value.message
+
+
+def test_online_only_files_in_an_allowed_folder_are_skipped_and_matches_keep_their_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    folder = (tmp_path / "Cloud").resolve()
+    for name in "abcd":
+        _write(folder / f"{name}.txt", f"needle-{name}\n")
+    online = {folder / "a.txt", folder / "c.txt"}
+    monkeypatch.setattr(grep_search_file, "is_not_local", lambda path: Path(path) in online)
+
+    with scoped_external_read(ExternalReadGrant("folder", str(folder))):
+        result = grep_module.grep_search_tool(
+            {"path": str(folder), "pattern": "needle-"}, _guard(project)
+        )
+
+    assert "b.txt:1:needle-b" in result.output and "d.txt:1:needle-d" in result.output
+    assert "needle-a" not in result.output and "needle-c" not in result.output
+    assert result.metadata["total_match_count"] == 2
+    assert result.metadata["skipped_unreadable_files"] == 2

@@ -143,7 +143,7 @@
       dataset: { 'att-act': 'download-text', 'att-id': rec.id }, trustedHtml: DL_GLYPH + escapeHtml(dlLabel) });
     const peek = peekable(rec) ? actionButton({ plain: true, className: 'team-peek', ariaLabel: previewLabel, title: previewLabel,
       dataset: { 'att-peek': rec.id, 'att-act': 'preview', 'att-id': rec.id, 'att-sig': '' }, trustedHtml: '' }) : '';
-    return '<div class="team-file" data-att-file="' + id + '"><span class="team-file__glyph" aria-hidden="true">' + teamFiles.FILE_GLYPH + '</span>'
+    return '<div class="team-file" data-att-file="' + id + '"><span class="team-file__glyph" aria-hidden="true">' + teamFiles.fileIcon(rec.label) + '</span>'
       + '<span class="team-file__text">' + openBtn + '<span class="team-file__meta">' + escapeHtml(meta(rec)) + '</span></span>'
       + '<span class="team-file__dl">' + copyBtn + dlBtn + '</span></div>' + peek + '<div class="team-att-preview" data-att-full="' + id + '" hidden></div>';
   }

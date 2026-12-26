@@ -460,4 +460,4 @@ function registerWorkspaceRecoveryIpcHandlers({
   }, ipcAuthorization);
 }
 
-module.exports = { registerWorkspaceRecoveryIpcHandlers };
+module.exports = { METHODS, callRecoveryRpc, registerWorkspaceRecoveryIpcHandlers };

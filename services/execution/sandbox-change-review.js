@@ -27,7 +27,9 @@ const SOURCE_SUFFIXES = new Set(['.py', '.pyi', '.js', '.mjs', '.cjs', '.ts', '.
   '.toml', '.cfg', '.ini', '.yaml', '.yml', '.md', '.rst', '.txt']);
 // Files a build tool, editor, CI runner or shell executes later on the host.
 const HOST_RUN_BASENAMES = new Set(['makefile', 'gnumakefile', 'pyproject.toml', 'setup.py', 'tox.ini', 'noxfile.py',
-  'justfile', 'taskfile.yml', 'taskfile.yaml', '.pre-commit-config.yaml', '.envrc']);
+  'justfile', 'taskfile.yml', 'taskfile.yaml', '.envrc']);
+// The files a Git hook manager takes its commands from (git_protected_paths.py `_HOOK_MANAGERS`).
+const HOOK_MANAGER_RE = /^(?:\.pre-commit-config\.ya?ml|\.?lefthook(?:-local)?\.(?:ya?ml|toml|json)|\.(?:local-)?overcommit\.yml|\.lintstagedrc(?:\.\w+)?|lint-staged\.config\.\w+)$/u;
 const HOST_RUN_SUFFIXES = new Set(['.mk', '.ps1', '.cmd', '.bat', '.sh']);
 const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
@@ -60,7 +62,7 @@ function printable(text) {
 function hostRunPath(path) {
   const lower = String(path || '').toLowerCase();
   const name = basename(lower);
-  return HOST_RUN_BASENAMES.has(name) || HOST_RUN_SUFFIXES.has(suffix(lower)) || name === 'package.json'
+  return HOST_RUN_BASENAMES.has(name) || HOOK_MANAGER_RE.test(name) || HOST_RUN_SUFFIXES.has(suffix(lower)) || name === 'package.json'
     || /(^|\/)\.vscode\/(tasks|launch|settings)\.json$/.test(lower) || /^\.github\/workflows\/./.test(lower);
 }
 

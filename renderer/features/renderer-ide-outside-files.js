@@ -129,7 +129,7 @@
       renderTabs = noop,
       onActivated = noop,
       showToastMessage = noop,
-      showShellErrorToast = noop,
+      showShellErrorToast = noop, dismissToast = noop,
       appendClientLog = noop,
       mergePreparedAttachments = null,
       windowRef = null,
@@ -345,6 +345,7 @@
           state.fileVersion = String(result.fileVersion || state.fileVersion);
           editorHost.markSaved(key, { mtimeMs: result.mtimeMs, savedVersionId, savedContent: content });
           markStale(key, false);
+          dismissToast(`ide:save:${key}`); // an earlier save of this file that failed
           appendClientLog('INFO', 'ide.outside_save_succeeded', { unattended: options.unattended === true });
           return true;
         }

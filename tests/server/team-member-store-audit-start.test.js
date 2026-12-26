@@ -89,7 +89,7 @@ test('a healthy team is never reset', async (t) => {
 test('with the members file missing, a refused audit log stops the start and nothing moves', async (t) => {
   const plants = {
     not_json: (fx) => fs.writeFileSync(fx.auditFile, '{not json'),
-    newer: (fx) => fs.writeFileSync(fx.auditFile, JSON.stringify({ schema_version: 9, floor_seq: 1, next_seq: 1, entries: [] })),
+    newer: (fx) => fs.writeFileSync(fx.auditFile, JSON.stringify({ schema_version: 10, floor_seq: 1, next_seq: 1, entries: [] })),
     guard: () => {},
     os_hard_link: (fx) => fs.linkSync(fx.auditFile, path.join(fx.dir, 'elsewhere.bin')),
   };

@@ -32,6 +32,7 @@ logger = logging.getLogger(__name__)
 
 _NONINTERACTIVE_ENV = {
     "PAGER": "cat",
+    "GIT_OPTIONAL_LOCKS": "0",
     "GIT_PAGER": "cat",
     "GIT_EDITOR": "false",
     "GIT_SEQUENCE_EDITOR": "false",

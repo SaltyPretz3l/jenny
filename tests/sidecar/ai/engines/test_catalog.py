@@ -4,6 +4,7 @@ import json
 import logging
 import time
 
+import httpx
 import pytest
 
 from sidecar.ai.engines import catalog
@@ -351,7 +352,7 @@ def test_discover_ollama_models_does_not_reuse_cache_for_known_version_mismatch(
             code="CMP-CLOUD-1001",
             message="boom",
             retryable=False,
-            classification="connection_error",
+            classification="api_timeout",
         )
 
     monkeypatch.setattr(
@@ -365,7 +366,7 @@ def test_discover_ollama_models_does_not_reuse_cache_for_known_version_mismatch(
     assert result.available is False
     assert result.source == "api"
     assert result.stale is False
-    assert result.last_error == "connection_error"
+    assert result.last_error == "api_timeout"
     assert result.models == []
 
 
@@ -1242,3 +1243,30 @@ def test_ollama_discovery_stops_at_its_total_wall_clock_budget(monkeypatch, tmp_
     assert elapsed < 1.5, f"discovery ran {elapsed:.2f}s past its 0.3s budget"
     assert observed_timeouts, "discovery never issued a network call"
     assert all(t <= 0.3 + 1e-6 for t in observed_timeouts), observed_timeouts
+
+
+@pytest.mark.parametrize("cause", [httpx.ConnectTimeout("slow refusal"), httpx.ReadTimeout("slow answer")])
+def test_a_connect_that_times_out_on_loopback_is_a_stopped_ollama_and_is_not_asked_again(
+    monkeypatch: pytest.MonkeyPatch, tmp_path, cause: Exception
+) -> None:
+    """Windows takes 2 s to refuse a loopback connection, as long as the discovery timeout."""
+    monkeypatch.setattr(
+        catalog.ProviderHttpService,
+        "get_json",
+        lambda _self, path: {"version": "0.40.3"} if path == "/api/version" else {"models": [{"name": "qwen3.5:9b"}]},
+    )
+    catalog.discover_ollama_models(state_root=str(tmp_path))
+    asked: list[str] = []
+
+    def _no_daemon(_self, path: str):
+        asked.append(path)
+        raise ProviderHttpError(
+            provider="ollama", status_code=None, code="CMP-CLOUD-1001", message="timed out",
+            retryable=True, classification="api_timeout",
+        ) from cause
+
+    monkeypatch.setattr(catalog.ProviderHttpService, "get_json", _no_daemon)
+    result = catalog.discover_ollama_models(state_root=str(tmp_path))
+    assert [model["id"] for model in result.models] == ["qwen3.5:9b"]
+    refused = isinstance(cause, httpx.ConnectTimeout)
+    assert asked == (["/api/tags"] if refused else ["/api/tags", "/api/tags", "/api/version"])

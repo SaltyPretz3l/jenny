@@ -16,8 +16,15 @@
         if (panes?.getPaneCount?.()) return Array.from({ length: panes.getPaneCount() }, (_, id) => ({ sessionId: panes.getPaneSessionId(id), input: panes.getPane(id)?.dom?.chatInput || (id === 0 ? ctx.dom?.chatInput : null) })).filter(b => b.input);
         return [{ sessionId: ctx.state?.currentSessionId || '', input: ctx.dom?.chatInput }];
       },
-      readArtifact: (sessionId, artifactId) => root.jennyShell.artifacts.read(sessionId, artifactId),
+      // An attached picture (`image_` id) is no artifact: it shows from the file its message names.
+      readArtifact: (sessionId, artifactId) => (artifactId.startsWith('image_')
+        ? attachedImage(sessionId, artifactId) : root.jennyShell.artifacts.read(sessionId, artifactId)),
     });
+    function attachedImage(sessionId, id) {
+      const attachment = (ctx.state?.messagesBySession?.get(sessionId) || [])
+        .flatMap((message) => (Array.isArray(message?.attachments) ? message.attachments : [])).find((entry) => entry?.id === id);
+      return attachment ? { asset_data_url: root.rendererTranscriptAttachmentsUtils.toFileAssetUrl(attachment.assetPath), artifact: { title: attachment.displayName } } : null;
+    }
     root.rendererImageEditDraftController = drafts;
     // Row 91: Edit prompt and the undrawn /image restore, against the composer that shows the chat.
     const imagePrompts = root.rendererImagePrompt?.createController({

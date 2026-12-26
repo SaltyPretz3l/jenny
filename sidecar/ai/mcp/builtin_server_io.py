@@ -21,6 +21,10 @@ from typing import Any, Callable, TextIO
 from sidecar.ai.tools.builtins import cancellation
 from sidecar.runtime.pipe_stdin import GatedPipeReader, gated_stdin
 
+# JB-223: how long a mutating call may wait behind another edit in the same workspace
+# before it is answered with a retryable busy error instead of waiting longer.
+WORKSPACE_WAIT_LIMIT_SECONDS = 120.0
+
 CANCEL_NOTIFICATION_METHOD = "notifications/cancelled"
 # Row 180: the sidecar's MCP client says a person's message arrived while this call runs;
 # a background-job wait ends early (the call is not aborted). Lockstep with
@@ -181,12 +185,14 @@ def _is_readonly_run_command(arguments: object) -> bool:
     """True for foreground read-only shell commands that do not mutate the workspace (JB-185)."""
     if not isinstance(arguments, dict) or arguments.get("run_in_background") is True:
         return False
-    command = arguments.get("command")
-    if not isinstance(command, str) or not command.strip():
-        return False
-    from sidecar.ai.tools.builtins.shell_security import CommandVerdict, classify_command
+    from sidecar.ai.tools.builtins.shell_security import (
+        CommandVerdict,
+        classify_command,
+        shell_command_for_tool,
+    )
 
-    return classify_command(command).verdict is CommandVerdict.ALLOWED
+    command = shell_command_for_tool("run_command", arguments)
+    return bool(command and classify_command(command).verdict is CommandVerdict.ALLOWED)
 
 
 def _serial_tool(tool_name: str, side_effecting: bool, arguments: object = None) -> bool:
@@ -230,11 +236,25 @@ def workspace_mutation_scope(
 class MutationQueue:
     """Submit one drain per workspace so queued edits never occupy pool workers."""
 
-    def __init__(self, executor: Any, dispatch: Any, *, on_cancelled: Any = None) -> None:
+    def __init__(  # noqa: PLR0913 - keyword-only callbacks.
+        self,
+        executor: Any,
+        dispatch: Any,
+        *,
+        on_cancelled: Any = None,
+        on_waiting: Any = None,
+        on_expired: Any = None,
+        wait_limit_seconds: float = WORKSPACE_WAIT_LIMIT_SECONDS,
+    ) -> None:
         self.executor = executor
         self.dispatch = dispatch
         self.on_cancelled = on_cancelled
+        self.on_waiting = on_waiting
+        self.on_expired = on_expired
+        self.wait_limit_seconds = wait_limit_seconds
         self.pending: dict[str, deque[dict[str, Any]]] = {}
+        # Expiry timers of queued (not yet dispatched) calls, keyed by ``id(payload)``.
+        self.timers: dict[int, threading.Timer] = {}
         self.guard = threading.Lock()
 
     def submit(self, payload: dict[str, Any], tools: dict[str, Any], legacy: Any) -> None:
@@ -255,7 +275,10 @@ class MutationQueue:
                 self.executor.submit(self.on_cancelled or self.dispatch, payload)
                 return
             if key in self.pending:
+                if self.on_waiting is not None:
+                    self.on_waiting(payload.get("id"), tool.name)
                 self.pending[key].append(payload)
+                self._arm_expiry(key, payload)
                 return
             self.pending[key] = deque([payload])
         self.executor.submit(self._drain, key)
@@ -272,6 +295,7 @@ class MutationQueue:
                     item = pending_queue.popleft()
                     if cancellation._ids_match(item.get("id"), request_id):
                         removed.append(item)
+                        self._disarm_expiry(item)
                     else:
                         kept.append(item)
                 pending_queue.extend(kept)
@@ -285,6 +309,34 @@ class MutationQueue:
         with self.guard:
             for pending_queue in self.pending.values():
                 pending_queue.clear()
+            for timer in self.timers.values():
+                timer.cancel()
+            self.timers.clear()
+
+    def _arm_expiry(self, key: str, payload: dict[str, Any]) -> None:
+        """Start the wait-limit timer for a call queued behind another edit (guard held)."""
+        timer = threading.Timer(self.wait_limit_seconds, self._expire, args=(key, payload))
+        timer.daemon = True
+        self.timers[id(payload)] = timer
+        timer.start()
+
+    def _disarm_expiry(self, payload: dict[str, Any]) -> None:
+        timer = self.timers.pop(id(payload), None)
+        if timer is not None:
+            timer.cancel()
+
+    def _expire(self, key: str, payload: dict[str, Any]) -> None:
+        """Answer a call that waited past the limit with the busy error; it never starts."""
+        with self.guard:
+            pending_queue = self.pending.get(key)
+            if pending_queue is None or not any(item is payload for item in pending_queue):
+                return
+            self.pending[key] = deque(item for item in pending_queue if item is not payload)
+            self.timers.pop(id(payload), None)
+        handler = self.on_expired
+        if handler is None:
+            from sidecar.ai.mcp.builtin_server_protocol import expire_queued_request as handler
+        handler(payload)
 
     def _drain(self, key: str) -> None:
         while True:
@@ -293,4 +345,5 @@ class MutationQueue:
                     del self.pending[key]
                     return
                 payload = self.pending[key].popleft()
+                self._disarm_expiry(payload)
             self.dispatch(payload)

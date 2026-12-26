@@ -24,6 +24,9 @@ from typing import TYPE_CHECKING, TypeVar
 
 from sidecar.ai.tools.builtins import scripted_change_capture as scripted
 from sidecar.ai.tools.builtins import shell_background, worktree_observation
+from sidecar.ai.tools.builtins.owned_process_observation import (
+    observe_probe_apart_from_invocation,
+)
 from sidecar.ai.tools.builtins.shell_background_status import BACKGROUND_JOB_CANCELLED_ERROR
 from sidecar.ai.tools.contracts import ToolHandlerResult
 from sidecar.ai.tools.workspace import WorkspaceGuard
@@ -93,8 +96,9 @@ def _begin_window(
         return None
     point = scripted.restore_point_argument(arguments)
     try:
-        repo_root = worktree_observation._repo_root_for(arguments, workspace)
-        before = worktree_observation._status_snapshot(repo_root, workspace=workspace)
+        with observe_probe_apart_from_invocation():
+            repo_root = worktree_observation._repo_root_for(arguments, workspace)
+            before = worktree_observation._status_snapshot(repo_root, workspace=workspace)
     except Exception as error:  # noqa: BLE001 - the terminal review says why instead.
         state, reason = worktree_observation._probe_failure(error)
         return ChangeWindow(None, state=state, reason=reason, restore_point=point)

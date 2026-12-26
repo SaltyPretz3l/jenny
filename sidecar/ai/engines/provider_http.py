@@ -43,6 +43,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+
 _DEFAULT_TIMEOUT_SECONDS = 30.0
 _RATE_LIMIT_CODE = CMP_CLOUD_RATE_LIMITED
 _NETWORK_ERROR_CODE = CMP_CLOUD_NETWORK_ERROR
@@ -150,10 +151,17 @@ def is_idle_local_server(base_url: str, error: BaseException) -> bool:
 
     The managed llama-server stays down until a model is loaded when startup model
     loading is off, so its port refuses every probe. Callers log that at INFO; a
-    timeout, an auth or HTTP error, or a remote host stays a warning. A server that
+    slow answer, an auth or HTTP error, or a remote host stays a warning. Windows
+    takes 2 s to refuse a loopback connection, so a connect that ran out of a
+    shorter time is the same refusal. A server that
     should be up already warns through Electron's managed-initialize log.
     """
-    if not isinstance(error, ProviderHttpError) or error.classification != "connection_error":
+    import httpx
+
+    if not isinstance(error, ProviderHttpError):
+        return False
+    refused = isinstance(error.__cause__, httpx.ConnectTimeout)
+    if error.classification != "connection_error" and not refused:
         return False
     hostname = (urllib.parse.urlsplit(base_url).hostname or "").casefold()
     return hostname in _LOOPBACK_HOSTS
@@ -173,12 +181,15 @@ class ProviderHttpService:
         import httpx
 
         # Lazy, like httpx: request_route stays off the sidecar startup import graph.
-        from sidecar.ai.engines.request_route import is_loopback_ip_literal
+        from sidecar.ai.engines.request_route import is_localhost_name, is_loopback_ip_literal
 
         self._provider = provider
-        # A loopback-literal endpoint never goes through an environment proxy
-        # (HTTP_PROXY / ALL_PROXY): prompts and per-request headers stay local.
-        self._trust_env = not is_loopback_ip_literal(base_url)
+        # A loopback endpoint (a loopback literal, or the name localhost) never goes
+        # through an environment proxy (HTTP_PROXY / ALL_PROXY): prompts, the bearer
+        # key and per-request headers stay local. The route token stays literal-only.
+        self._trust_env = not (
+            is_loopback_ip_literal(base_url) or is_localhost_name(base_url)
+        )
         self._client = httpx.Client(
             base_url=base_url.rstrip("/"),
             timeout=timeout_seconds,

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import logging
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 
@@ -113,6 +114,17 @@ def test_looking_never_counts_as_a_change() -> None:
     assert remaining == ["s1", "w1", "l1", "o1"] and not outcomes
 
 
+def test_batched_open_and_focus_emit_clear_open_focus_prefilter_message() -> None:
+    remaining, outcomes = _prefilter([
+        _computer("o1", "open", name="Steam"),
+        _computer("o2", "focus", name="Melvor"),
+    ])
+    assert remaining == ["o1"]
+    assert [outcome.call_id for outcome in outcomes] == ["o2"]
+    assert outcomes[0].error_code == CMP_TOOL_COMPUTER_LOOK_FIRST
+    assert "one open or focus step at a time" in outcomes[0].output
+
+
 def test_a_malformed_computer_call_counts_as_changing() -> None:
     remaining, outcomes = _prefilter([
         _computer("c1", "focus", name="calc"),
@@ -146,11 +158,12 @@ def test_a_computer_picture_replaces_every_earlier_one_even_unseen() -> None:
     assert list(runtime.preview_images) == ["c2"]
 
 
-def test_computer_pictures_stay_append_only_through_four_then_batch_flush(
+def test_computer_pictures_stay_append_only_through_cap_then_batch_flush(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
+    assert MAX_COMPUTER_PREVIEW_IMAGES == 8
     runtime = LoopRuntime(request_id="req-pic-batch", session_id="sess-pic-batch")
-    # Non-computer preview coexists untouched when computer hits its 4-frame cap.
+    # Non-computer preview coexists untouched when computer hits its 8-frame cap.
     browser_desc = MCPToolDescriptor(
         name="browser", description="", input_schema={}, side_effecting=False,
         source_kind="builtin", server_name="electron_tool_bridge",
@@ -162,15 +175,16 @@ def test_computer_pictures_stay_append_only_through_four_then_batch_flush(
     assert admit_preview(runtime, _SeeingEngine(), browser_call, browser_res, browser_desc)[0] == "queued"
     runtime.preview_images["b1"].supplied = True
 
-    for index in range(1, MAX_COMPUTER_PREVIEW_IMAGES + 1):
-        key = f"c{index}"
+    first_batch = [f"c{index}" for index in range(1, MAX_COMPUTER_PREVIEW_IMAGES + 1)]
+    for key in first_batch:
         assert _admit(runtime, key)[0] == "queued"
         runtime.preview_images[key].supplied = True
-    assert list(runtime.preview_images) == ["b1", "c1", "c2", "c3", "c4"]
+    assert list(runtime.preview_images) == ["b1", *first_batch]
 
+    flush_key = f"c{MAX_COMPUTER_PREVIEW_IMAGES + 1}"
     with caplog.at_level(logging.INFO):
-        assert _admit(runtime, "c5")[0] == "queued"
-    assert list(runtime.preview_images) == ["b1", "c5"]
+        assert _admit(runtime, flush_key)[0] == "queued"
+    assert list(runtime.preview_images) == ["b1", flush_key]
     evict_records = [
         rec for rec in caplog.records if getattr(rec, "event", None) == "ai.router.preview_images_evicted"
     ]
@@ -180,15 +194,20 @@ def test_computer_pictures_stay_append_only_through_four_then_batch_flush(
         "evicted_count": MAX_COMPUTER_PREVIEW_IMAGES,
         "kept_count": 2,
     }
-    runtime.preview_images["c5"].supplied = True
+    runtime.preview_images[flush_key].supplied = True
 
-    # Next 3 desktop frames stay append-only again before the following flush at c9.
-    for key in ("c6", "c7", "c8"):
+    # Next 7 desktop frames stay append-only again before the following flush.
+    second_batch = [
+        f"c{index}"
+        for index in range(MAX_COMPUTER_PREVIEW_IMAGES + 2, MAX_COMPUTER_PREVIEW_IMAGES * 2 + 1)
+    ]
+    for key in second_batch:
         assert _admit(runtime, key)[0] == "queued"
         runtime.preview_images[key].supplied = True
-    assert list(runtime.preview_images) == ["b1", "c5", "c6", "c7", "c8"]
-    assert _admit(runtime, "c9")[0] == "queued"
-    assert list(runtime.preview_images) == ["b1", "c9"]
+    assert list(runtime.preview_images) == ["b1", flush_key, *second_batch]
+    final_key = f"c{MAX_COMPUTER_PREVIEW_IMAGES * 2 + 1}"
+    assert _admit(runtime, final_key)[0] == "queued"
+    assert list(runtime.preview_images) == ["b1", final_key]
 
 
 def test_a_computer_step_without_a_picture_admits_nothing() -> None:
@@ -253,6 +272,15 @@ def test_strict_and_paranoid_safety_and_a_blind_model_withhold_the_tool() -> Non
     assert _entry("strict").reason == SAFETY_MODE_STRICT_REASON
     assert _entry("paranoid").reason == SAFETY_MODE_STRICT_REASON
     assert _entry(vision=False).reason == VISION_REQUIRED_REASON
+    picture = replace(_descriptor(), name="view_picture", tool_family="runtime")
+    contract = assemble_tool_contract(
+        (picture,),
+        ToolAssemblyContext(
+            surface=MANAGED_SIDECAR_SURFACE, config={"tools_computer_use_enabled": True},
+            engine_supports_tool_calling=True, mode=MODE_ASSIST, engine_supports_vision=False,
+        ),
+    )
+    assert contract.entry("view_picture").reason == VISION_REQUIRED_REASON
 
 
 @pytest.mark.parametrize(

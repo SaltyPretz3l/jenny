@@ -6,10 +6,12 @@ Must not import ``tool_execution`` because the hub imports this module.
 from __future__ import annotations
 
 import posixpath
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from sidecar.ai.routing.propose_live_suggestions import live_suggestion_arguments
+from sidecar.ai.routing.route_policy_runtime import writes_shared_folder
 from sidecar.ai.tools import plan_artifact_policy as _plan_artifact_policy
 from sidecar.ai.tools.contracts import canonicalize_tool_arguments
 from sidecar.ai.tools.plan_artifact_policy import (
@@ -286,6 +288,14 @@ def split_visible_execution_arguments(
     return visible_tool_arguments, attribution_arguments
 
 
+def without_forged_snapshot(call: ToolCallRequest, request_context: Any) -> ToolCallRequest:
+    """In a shared folder only a read this helper made counts, never a model-written one."""
+    if not writes_shared_folder(request_context):
+        return call
+    arguments = {k: v for k, v in call.arguments.items() if k != "expected_read_snapshot"}
+    return replace(call, arguments=arguments)
+
+
 def freeze_effective_execution_inputs(  # noqa: PLR0913
     kernel: Any,
     call: ToolCallRequest,
@@ -303,6 +313,9 @@ def freeze_effective_execution_inputs(  # noqa: PLR0913
     request_outcomes: tuple[Any, ...] | None = None,
 ) -> FrozenExecutionInputs:
     visible_tool_arguments, attribution_arguments = split_visible_execution_arguments(call)
+    if writes_shared_folder(request_context):
+        # Only a read this helper made counts there, never a snapshot the model wrote itself.
+        visible_tool_arguments.pop("expected_read_snapshot", None)
     canonical_arguments = dict(visible_tool_arguments)
     effective_tool_arguments = inject_expected_read_snapshot(
         kernel,
@@ -417,6 +430,33 @@ def freeze_effective_execution_inputs(  # noqa: PLR0913
     )
 
 
+def freeze_for_approval(
+    kernel: Any,
+    call: ToolCallRequest,
+    *,
+    request_context: Any,
+    request_outcomes: tuple[Any, ...],
+    **kwargs: Any,
+) -> FrozenExecutionInputs:
+    """The kernel's freeze for an approval, with what only the request knows (JB-495).
+
+    The pause and the resume check both come through here, so they freeze the same thing.
+    """
+    frozen = kernel._freeze_effective_execution_inputs(
+        without_forged_snapshot(call, request_context), **kwargs
+    )
+    live = live_suggestion_arguments(call.tool_id, request_context, request_outcomes)
+    if not live:
+        return frozen
+    effective = {**frozen.effective_tool_arguments, **live}
+    return replace(
+        frozen,
+        effective_tool_arguments=effective,
+        injected_arg_keys=tuple(sorted({*frozen.injected_arg_keys, *live})),
+        effective_args_fingerprint=stable_hash(effective),
+    )
+
+
 def resolve_execution_inputs(  # noqa: PLR0913 - mirrors execute_tool arguments
     kernel: Any,
     call: ToolCallRequest,
@@ -434,8 +474,9 @@ def resolve_execution_inputs(  # noqa: PLR0913 - mirrors execute_tool arguments
     if restored_inputs is not None:
         from sidecar.ai.routing import tool_restored_inputs as _tool_restored_inputs
 
+        # Saved inputs that still carry a forged snapshot no longer bind (JB-495).
         frozen_inputs = restored_inputs.bind_for_attempt(
-            call=call,
+            call=without_forged_snapshot(call, request_context),
             session_id=session_id,
             logical_turn_id=logical_turn_id,
             execution_context=execution_context,

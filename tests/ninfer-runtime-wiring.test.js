@@ -32,8 +32,11 @@ test('flag off: an inert stub that refuses eligibility without probing', async (
 });
 
 test('flag on: services share the userData root, start once, and changes emit one snapshot', () => {
-  const runtime = createNinferRuntime({ userDataPath: 'C:/u', flags: { ninfer: true }, platform: 'linux', InstallService: FakeInstall, ArtifactService: FakeArtifacts });
+  const runtime = createNinferRuntime({ userDataPath: 'C:/u', flags: { ninfer: true }, platform: 'linux', InstallService: FakeInstall, ArtifactService: FakeArtifacts,
+    isLocalOnly: () => true });
   assert.equal(runtime.enabled, true);
+  assert.equal(runtime.install.options.isLocalOnly(), true);
+  assert.equal(runtime.artifacts.options.isLocalOnly(), true);
   assert.equal(runtime.install.options.userDataPath, 'C:/u');
   assert.equal(runtime.artifacts.options.userDataPath, 'C:/u');
   assert.equal(runtime.install.started, 1);

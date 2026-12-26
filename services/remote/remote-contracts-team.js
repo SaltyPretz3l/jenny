@@ -4,8 +4,7 @@
 // (row 229 R4.1): one closed params schema per `team.*` operation a paired
 // phone may send. Every id is bounded with the pattern Desktop's own team
 // method table uses (services/team/ipc-methods.js), which still re-validates.
-// Nothing here names a host, invite, member-admin, rule, board or settings
-// operation: those are refused by name in remote-policy.js.
+// What a phone with Full control adds is in remote-contracts-team-full.js.
 const { REMOTE_LIMITS, KIB } = require('./remote-limits');
 
 function closed(properties, required = []) {
@@ -29,6 +28,8 @@ const CLIENT_MESSAGE_ID = id('^[A-Za-z0-9_-]{8,64}$');
 // Approval ids, thread roots and conversation message cursors are printable ASCII of the host's own bound.
 const APPROVAL_ID = id('^[!-~]{1,512}$');
 const CURSOR_ID = id('^[!-~]{1,256}$');
+// JB-240: sha256 (hex) of the text a phone showed for an approval; Allow once must carry it back.
+const DISPLAY_DIGEST = id('^[0-9a-f]{64}$');
 const SEQ = { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER };
 const PAGE = { type: 'integer', minimum: 1, maximum: REMOTE_LIMITS.LIST_LIMIT_MAX };
 
@@ -77,18 +78,24 @@ const TEAM_OPERATION_SCHEMAS = Object.freeze({
     { ...ROOM, root_id: APPROVAL_ID, root_kind: { enum: THREAD_ROOT_KINDS }, text: text(32000) },
     [...ROOM_REQUIRED, 'root_id', 'root_kind', 'text'],
   ),
-  'team.project.approval.resolve': closed(
-    {
-      team_id: TEAM_ID,
-      session_id: SESSION_ID,
-      stream_id: WORD_ID,
-      approval_id: APPROVAL_ID,
-      decision_revision: WORD_ID,
-      decision: { enum: TEAM_DECISION_WORDS },
-      guidance: text(REMOTE_LIMITS.GUIDANCE_MAX_BYTES),
-    },
-    ['team_id', 'session_id', 'stream_id', 'approval_id', 'decision_revision', 'decision'],
-  ),
+  // Denying is always safe, so only Allow once is held to the digest (the rule words are refused by policy).
+  'team.project.approval.resolve': {
+    ...closed(
+      {
+        team_id: TEAM_ID,
+        session_id: SESSION_ID,
+        stream_id: WORD_ID,
+        approval_id: APPROVAL_ID,
+        decision_revision: WORD_ID,
+        decision: { enum: TEAM_DECISION_WORDS },
+        guidance: text(REMOTE_LIMITS.GUIDANCE_MAX_BYTES),
+        display_digest: DISPLAY_DIGEST,
+      },
+      ['team_id', 'session_id', 'stream_id', 'approval_id', 'decision_revision', 'decision'],
+    ),
+    if: { properties: { decision: { const: 'approve_once' } }, required: ['decision'] },
+    then: { properties: { display_digest: {} }, required: ['display_digest'] },
+  },
 });
 
 // Fields whose UTF-8 size is bounded, per operation: [path, byte cap].
@@ -100,4 +107,7 @@ const TEAM_BYTE_BOUNDS = Object.freeze({
   'team.project.approval.resolve': [['guidance', REMOTE_LIMITS.GUIDANCE_MAX_BYTES]],
 });
 
-module.exports = { TEAM_OPERATION_SCHEMAS, TEAM_BYTE_BOUNDS, TEAM_DECISION_WORDS };
+module.exports = {
+  TEAM_OPERATION_SCHEMAS, TEAM_BYTE_BOUNDS, TEAM_DECISION_WORDS,
+  TEAM_ID, MEMBER_ID, PROJECT_ID, SESSION_ID, CHANNEL_ID, MESSAGE_ID, CURSOR_ID, SEQ,
+};

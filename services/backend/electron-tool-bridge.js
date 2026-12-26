@@ -528,7 +528,7 @@ async function executeElectronToolRequest(
   const metadata = sanitizeBridgeMetadata(rawMetadata);
   // preview_test screenshots and image_generate pictures reach a vision chat model.
   // Row 196: a computer step carries the window's picture when it has one.
-  const carriesPreviewImage = toolName === 'image_generate' || toolName === 'run_view_look' || toolName === 'computer'
+  const carriesPreviewImage = toolName === 'image_generate' || toolName === 'run_view_look' || toolName === 'view_picture' || toolName === 'computer'
     || (toolName === 'browser' && (input.action === 'screenshot' || input.action === 'wait'))
     || (toolName === 'preview_test' && input.screenshot === true);
   const carriesWorktreeTransition = (toolName === 'worktree_select' || toolName === 'worktree_delete')
@@ -655,7 +655,9 @@ function buildManagedSidecarChatSendOptions({
     try {
       onApprovalObserved?.();
       runtime.persistToolBoundarySegment?.();
-      return await waitForAuthorizedToolApproval(params, signal && signal !== controller.signal ? { signal } : controller);
+      return await waitForAuthorizedToolApproval(params, signal && signal !== controller.signal
+        // Its own way to end, and the turn's own answer to "is anybody there".
+        ? Object.create(controller, { signal: { value: signal } }) : controller);
     } finally {
       resumeClocks();
     }
@@ -744,7 +746,7 @@ function buildManagedSidecarChatSendOptions({
           && params.tool_name === 'run_command' && params.tool_call_id === commandResourceStartToolCallId))
         && params.request_id === streamId && params.session_id === resolvedSessionId
         && (ELECTRON_BRIDGE_TOOL_NAMES.has(params.tool_name) || params.tool_name === 'run_command')
-        && !['ask_user', 'exit_plan_mode', 'session_spawn', 'session_wait', 'session_result'].includes(params.tool_name),
+        && !['ask_user', 'exit_plan_mode'].includes(params.tool_name),
       signal: controller.signal,
       execute: async (params, beforeProducer) => {
       if (sandboxEnabled(service) && params?.tool_name === 'run_command') {

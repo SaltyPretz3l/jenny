@@ -1,5 +1,6 @@
 'use strict';
 
+const { mcpToolPrefix } = require('../mcp-config-store');
 const { MANIFEST_TOOLS, manifestSourceKind } = require('../tools/tool-manifest-index');
 
 // Capture built-in execution metadata once; callers cannot mutate the registry.
@@ -35,7 +36,7 @@ function externalMcpExecutionDescriptor(name, { statusEntry, approvedServerNames
   if (!serverName || statusEntry.available !== true
     || String(statusEntry.source_kind || '').trim() !== 'mcp'
     || !(approvedServerNames instanceof Set) || !approvedServerNames.has(serverName)
-    || !toolName.startsWith(`${MCP_TOOL_PREFIX}${serverName}${'__'}`)) {
+    || !toolName.startsWith(mcpToolPrefix(serverName))) {
     return undefined;
   }
   const sideEffecting = statusEntry.side_effecting !== false;

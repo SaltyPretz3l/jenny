@@ -150,7 +150,8 @@ test('packaged smoke controller writes success JSON and requests graceful shutdo
 
   const outputPath = path.join(tempDir, 'result.json');
   const ipcMainRef = new FakeIpcMain();
-  const sender = {};
+  const url = require('node:url').pathToFileURL(require('../services/main/ipc-sender-authorization').MAIN_DOCUMENT_PATH).href;
+  const sender = { mainFrame: { url }, getURL: () => url };
   const exitCalls = [];
   const shutdownCalls = [];
   let quitCalls = 0;
@@ -173,7 +174,7 @@ test('packaged smoke controller writes success JSON and requests graceful shutdo
   assert.notEqual(controller, null);
 
   // emit renderer-ready first, then mark backend ready
-  ipcMainRef.emit('renderer-ready', { sender });
+  ipcMainRef.emit('renderer-ready', { sender, senderFrame: sender.mainFrame });
   controller.markBackendReady({
     phase: 'ready',
     launchSource: 'packaged-binary',
@@ -203,7 +204,8 @@ test('packaged smoke controller succeeds when the backend is up without a model'
   });
   const outputPath = path.join(tempDir, 'result.json');
   const ipcMainRef = new FakeIpcMain();
-  const sender = {};
+  const url = require('node:url').pathToFileURL(require('../services/main/ipc-sender-authorization').MAIN_DOCUMENT_PATH).href;
+  const sender = { mainFrame: { url }, getURL: () => url };
   const shutdownCalls = [];
   const controller = createPackagedSmokeController({
     outputPath,
@@ -215,7 +217,7 @@ test('packaged smoke controller succeeds when the backend is up without a model'
     getBackendStatus: () => ({ phase: 'starting' }),
     readyChannel: 'renderer-ready',
   });
-  ipcMainRef.emit('renderer-ready', { sender });
+  ipcMainRef.emit('renderer-ready', { sender, senderFrame: sender.mainFrame });
   controller.markBackendReady({ phase: 'sidecar_spawned', launchSource: 'packaged-binary' });
   assert.equal(fs.existsSync(outputPath), false, 'sidecar_spawned is not a finished startup');
   controller.markBackendReady({ phase: 'model_unavailable', launchSource: 'packaged-binary' });

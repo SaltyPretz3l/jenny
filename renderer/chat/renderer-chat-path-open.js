@@ -255,7 +255,7 @@
       var detail = event && event.detail && typeof event.detail === 'object'
         ? event.detail
         : {};
-      if (detail.projectId != null) { // the preview panel's Open in IDE for a project file
+      if (detail.projectId != null) { // the preview panel's Open in Workspace for a project file
         if (projectLinks.claim(detail) && typeof event.preventDefault === 'function') event.preventDefault();
         return;
       }
@@ -314,7 +314,8 @@
       return abs ? { path: abs.path, line: abs.line, column: abs.column, kind: abs.isDir ? 'dir' : '' } : null;
     }
 
-    function handleChipClick(event) {
+    // True when the click was answered. `anywhere`: a surface outside the path roots asked (the Helpers panel's report).
+    function handleChipClick(event, anywhere) {
       if (disposed) {
         return;
       }
@@ -333,12 +334,12 @@
       var column = null;
       var kind = '';
       var chip = target.closest('[data-chat-path-open]');
-      if (chip && insidePathRoot(chip)) {
+      if (chip && (anywhere === true || insidePathRoot(chip))) {
         raw = chip.getAttribute('data-chat-path-open');
         line = clampLine(chip.getAttribute('data-chat-path-line'));
         column = clampLine(chip.getAttribute('data-chat-path-column'));
         kind = chip.getAttribute('data-chat-path-kind') || '';
-      } else if (insideTimeline(target)) {
+      } else if (anywhere === true || insideTimeline(target) || (insidePathRoot(target) && target.closest(shared.HELPER_TEXT))) {
         var inline = resolveInlineCodePath(target);
         if (inline) {
           raw = inline.path;
@@ -366,6 +367,7 @@
       } else if (resolved.mode === 'copy') {
         copyDisplayPath(resolved.display);
       }
+      return true;
     }
 
     // Chips are focusable role=link spans inside the row header's role=button toggle; Enter/Space on
@@ -450,7 +452,7 @@
         items.push({ label: jt('ide.tabs.revealInExplorer', 'Reveal in Explorer View'), action: function revealFolder() { return revealDirectory(resolved.path); } });
         items = items.concat(pathMenu && pathMenu.buildPathUtilityMenuItems ? pathMenu.buildPathUtilityMenuItems(resolved.path, 'directory') : []);
       }
-      // Open Preview leads (the click default); "Open in IDE" is the explicit direct route.
+      // Open Preview leads (the click default); "Open in Workspace" is the explicit direct route.
       if (resolved.mode === 'open' && shouldPreferArtifactPanel()) {
         items.push({
           label: jt('chat.pathOpen.openPreview', 'Open Preview'),
@@ -461,7 +463,7 @@
       }
       if (resolved.mode === 'open' && openIdeFileAtLine && hasWorkspaceRoot()) {
         items.push({
-          label: jt('chat.pathOpen.openInIde', 'Open in IDE'),
+          label: jt('chat.pathOpen.openInWorkspace', 'Open in Workspace'),
           action: function openInIdeAction() {
             return openInIdePath(resolved.path, resolved.line, resolved.column || null, paneOf(target));
           },
@@ -566,8 +568,13 @@
         });
       }
       bindListeners('addEventListener');
+      var surface = { activate: function activate(event) { // the Helpers panel: a file named in its report or a note
+        return Boolean(event.target && event.target.closest && event.target.closest(shared.HELPER_TEXT)) && handleChipClick(event, true) === true;
+      } };
+      windowRef.rendererChatPathSurface = surface;
       return function dispose() {
         disposed = true;
+        if (windowRef.rendererChatPathSurface === surface) delete windowRef.rendererChatPathSurface;
         if (pathResolve && typeof pathResolve.setContextProvider === 'function') {
           pathResolve.setContextProvider(null);
         }

@@ -189,7 +189,7 @@
     function renderDetail(id, detailEl) {
       const entry = byId.get(id);
       if (!detailEl) return;
-      if (!entry) { detailEl.innerHTML = ''; return; }
+      if (!entry) { detailEl.replaceChildren(); return; }
       const { memory, group } = entry;
       const noteText = note.id === id ? note.text : '';
       const heading = shownTitle(memory);

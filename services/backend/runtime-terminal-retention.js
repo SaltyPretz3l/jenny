@@ -4,6 +4,7 @@ const { RETENTION_MS, TERMINAL, isTerminalTombstone } = require('../session-runt
 const { PRUNE_RETENTION_MS, MAX_RETAINED_TOMBSTONES } = require('../session-runtime/terminal-prune');
 const { isoNow } = require('../session-runtime/store-control');
 const { retireWorkCheckpoints } = require('./runtime-checkpoint-retention');
+const { isHelperRooted, isOwnerRootWorkId, publishedTurnRootId } = require('../session-runtime/helper-root');
 const ROOT_PRUNE_SOFT_CAP = 3072;
 function createRuntimeTerminalRetention(service, runtime) {
   let afterSequence = 0;
@@ -45,16 +46,20 @@ function createRuntimeTerminalRetention(service, runtime) {
       && service.sessionStore.hasPendingWrites() === false
       && session.messages.some(message => message.role === 'assistant' && message.turn_id === work.turn_id);
   }
+  // An ordinary turn's helpers (row 257 1B) hang off its turn root, which has no budget. An owner root (2G) has
+  // no budget and no work of its own: only its helper is read.
   function treeSettled(work, cutoff) {
-    const rootId = work.input.root_run?.root_run_id || work.input.child_run?.root_run_id;
+    const rootId = work.input.root_run?.root_run_id || work.input.child_run?.root_run_id
+      || publishedTurnRootId(runtime, work);
     if (!rootId) return true;
-    const budget = runtime.budgetStore.get(rootId);
-    if (budget.reservations.some(row => row.settlement === null)) return false;
+    const budgeted = work.input.root_run || (work.input.child_run && !isHelperRooted(work));
+    if (budgeted && runtime.budgetStore.get(rootId).reservations.some(row => row.settlement === null)) return false;
     if (!runtime.lineageStore.rootIds.has(rootId)) return work.input.kind === 'root_chat';
     const lineage = runtime.lineageStore.get(rootId);
     if (lineage.children.some(row => row.state !== 'committed')) return false;
     return [lineage.root_work_id, ...lineage.children.map(row => row.work_id)].every(id => {
       const item = runtime.store.get(id);
+      if (!item && isOwnerRootWorkId(id)) return true;
       return item && TERMINAL.has(item.status) && Date.parse(item.transition.at) <= cutoff;
     });
   }
@@ -143,7 +148,9 @@ function createRuntimeTerminalRetention(service, runtime) {
         const standalone = runtime.store.pruneTerminalTombstones({
           limit: 8,
           afterSequence: pruneAfterSequence,
-          canPrune: work => !work.input?.root_run && !work.input?.child_run && canPruneWork(work),
+          // A turn that rooted helpers keeps its record while its lineage does (row 257 1B).
+          canPrune: work => !work.input?.root_run && !work.input?.child_run
+            && !publishedTurnRootId(runtime, work) && canPruneWork(work),
         });
         pruneAfterSequence = standalone.next_sequence;
         pruned += standalone.pruned;

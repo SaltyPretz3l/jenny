@@ -151,7 +151,7 @@
   display: grid;
   /* The verb keeps its width (up to its cap) so the file and the words give way first. */
   grid-template-columns:
-    [dot] auto [icon] auto [name] minmax(min-content, auto) [file] minmax(0, max-content) [more] auto
+    [dot] auto [icon] auto [name] minmax(min-content, auto) [file] minmax(auto, max-content) [more] auto
     [words] minmax(0, max-content) [fail] auto minmax(0, 1fr) [meta] auto;
   column-gap: 0;
   --tool-row-header-grid: 1;
@@ -174,22 +174,29 @@
   .tool-call-row--minimal .tool-call-row-header.tool-call-row-header .tool-call-main { display: contents; }
   .tool-call-row--minimal .tool-call-row-header.tool-call-row-header .tool-call-row-toggle > .status-dot { grid-column: dot; margin-inline-end: var(--space-3); }
   .tool-call-row--minimal .tool-call-row-header.tool-call-row-header .tool-call-file-icon { grid-column: icon; margin-inline-end: var(--space-3); }
-  .tool-call-row--minimal .tool-call-row-header.tool-call-row-header .tool-call-name { grid-column: name; max-width: 16em; }
+  .tool-call-row--minimal .tool-call-row-header.tool-call-row-header .tool-call-name { grid-column: name; max-width: 16em; margin-inline-end: var(--space-2); }
   .tool-call-row--minimal .tool-call-row-header.tool-call-row-header > :is(.tool-path-chip, .tool-path-text, .tool-call-approval-note) {
     grid-row: 1;
     grid-column: file;
     position: relative;
     z-index: 1;
     justify-self: start;
+    min-width: 7ch;
     max-width: 100%;
-    margin-inline-start: var(--space-2);
   }
+  /* A name shorter than that minimum keeps its own width, so the chevron sits as close as on any other row. */
+  .tool-call-row--minimal .tool-call-row-header.tool-call-row-header > [data-path-short] { min-width: max-content; }
   .tool-call-row--minimal .tool-call-row-header.tool-call-row-header > .chat-path-more { grid-row: 1; grid-column: more; }
   .tool-call-row--minimal .tool-call-row-header.tool-call-row-header .tool-call-row-summary { grid-column: words; max-width: none; margin-inline-start: var(--space-3); }
   .tool-call-row--minimal .tool-call-row-header.tool-call-row-header .tool-call-row-summary:empty { margin-inline-start: 0; }
   .tool-call-row--minimal .tool-call-row-header.tool-call-row-header .tool-call-failure-summary { grid-column: fail; margin-inline-start: var(--space-3); }
   .tool-call-row--minimal .tool-call-row-header.tool-call-row-header .tool-call-status-cluster { grid-column: meta; margin-inline-start: var(--space-3); }
 }
+
+/* In a narrow pane a row's facts wrap; its words give way first. */
+.tool-call-row--minimal .tool-call-main { flex-basis: 8em; }
+.tool-call-row--minimal .tool-call-status-cluster { flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; min-width: 0; }
+.tool-call-row--minimal .tool-call-meta { white-space: normal; }
 
 /* Row 95: the quiet "..." button renderer-chat-path-open.js inserts after a path chip (tool rows and
    prose chips). It opens the chip's context menu; hidden until the chip or the button is hovered,

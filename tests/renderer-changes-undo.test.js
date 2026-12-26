@@ -560,3 +560,20 @@ test('a Redo check that could not run keeps Redo and says so', async () => {
   assert.equal(f.undo.getUndoStates('session-1').t1.canRedo, true);
   assert.equal(f.toasts.at(-1).message, "Couldn't check the files, so nothing was changed. Try again.");
 });
+
+test('an Undo and a Redo each tell the chat its files changed, so the branch chip re-reads', async () => {
+  const { f, turn } = await undoneJournalTurn({
+    preflightSafetyCopy: { ok: true, files: [{ path: 'a.js', unchanged: true, mtimeMs: 1 }, { path: 'b.js', unchanged: true, mtimeMs: 1 }] },
+    restoreSafetyCopy: { ok: true, restored: ['a.js', 'b.js'], failed: [], safety_copy: { token: TOKEN_2, paths: ['a.js', 'b.js'], unavailable: [] } },
+  });
+  const told = [];
+  f.dom.window.addEventListener('jenny:session-worktree-changed', (event) => told.push(event.detail));
+  await f.undo.redo(turn, { sessionId: 'session-1' });
+  await f.undo.openUndo(turn, { sessionId: 'session-1' });
+  await settle();
+  f.primary()?.click();
+  await settle();
+  await settle();
+  assert.equal(f.undo.getUndoStates('session-1').t1.status, 'undone');
+  assert.deepEqual(told, [{ sessionId: 'session-1', status: 'changed' }, { sessionId: 'session-1', status: 'changed' }]);
+});

@@ -723,6 +723,7 @@ module.exports = {
   buildReasoningPayload,
   createSessionLifecycleAdapter,
   createManagedSessionLifecycleAdapter,
+  sessionTitleStillDefault,
   startActiveTurn,
   touchActiveTurnProgress,
   clearActiveTurn,

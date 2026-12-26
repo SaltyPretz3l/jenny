@@ -492,6 +492,10 @@ def test_git_diff_and_git_show_redact_sensitive_files_and_allow_env_templates(
     assert "kube-secret-1" not in show_out
     assert "diff omitted: credentials or key file (sensitive_path)" in show_out
 
+    comparison = {"cwd": "repo", "base": "HEAD", "ref": "HEAD"}
+    with pytest.raises(ToolExecutionFailure) as denied:
+        git_diff_tool({**comparison, "paths": ["app.py", ".env"]}, guard)
+    assert denied.value.code == CMP_TOOL_POLICY_DENIED
     # Guard kill switch restores raw git_diff and git_show output.
     flags(sensitive_path_guard=False)
     assert "updated-secret-2" in git_diff_tool({"cwd": "repo", "path": ".env"}, guard)

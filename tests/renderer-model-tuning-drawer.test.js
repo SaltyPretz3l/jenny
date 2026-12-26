@@ -464,3 +464,13 @@ test('a delayed apply cannot report an old model result on a newly selected mode
   assert.doesNotMatch(host.textContent, /Not applied/);
   controller.dispose();
 });
+
+test('after a failed load the applied line names Retry, the button the row shows', () => {
+  const { createTuningRestart } = require('../renderer/shell/renderer-model-tuning-drawer-apply');
+  const line = (backend) => createTuningRestart({ s: { activeModelId: 'gemma3:latest' }, shellState: { backend } }).appliedPressUseText();
+  const failed = (model, cause) => ({ phase: 'model_unavailable', model_lifecycle: { failure: { cause, model } } });
+  assert.match(line(failed('gemma3', 'timeout')), /Press Retry on this model/);
+  assert.match(line(failed('other:latest', 'timeout')), /Press Load on this model/);
+  assert.match(line(failed('gemma3:latest', 'out_of_memory')), /Press Load on this model/, 'that row offers a smaller window, not Retry');
+  assert.match(line({ phase: 'ready' }), /Press Load on this model/);
+});

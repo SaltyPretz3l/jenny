@@ -1,5 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const { JSDOM } = require('jsdom');
 
 function loadRendererMonacoEditorUtils() {
@@ -143,6 +145,51 @@ test('createArtifactEditor lazy-loads the Monaco loader via scriptLoaderUtils wh
   // Loader present but editor.main failed → graceful textarea fallback.
   assert.equal(editor.isUsingMonaco(), false);
   assert.match(dom.window.document.getElementById('fallback').value, /Lazy Monaco/);
+});
+
+// 2026-12-22: Monaco's page-wide require threw CMP-RENDER-0001 from the composer's `global || require('./x')` fallback.
+test('with the real Monaco loader in the page, a relative require answers null and the specialist commands still load', async (t) => {
+  const dom = new JSDOM('<textarea id="chat"></textarea>', { url: 'file:///C:/dev/jenny/index.html', runScripts: 'outside-only' });
+  installDomGlobals(dom, t);
+  const win = dom.window;
+  const monacoUtils = loadRendererMonacoEditorUtils();
+  const read = (...parts) => fs.readFileSync(path.join(__dirname, '..', ...parts), 'utf8');
+  const loaded = [];
+  let amdRequire = null;
+  const previousLoader = global.scriptLoaderUtils;
+  t.after(() => { global.scriptLoaderUtils = previousLoader; });
+  global.scriptLoaderUtils = { ensureScript: async ({ isReady }) => {
+    win.eval(read('node_modules', 'monaco-editor', 'min', 'vs', 'loader.js'));
+    amdRequire = win.require;
+    assert.throws(() => amdRequire('./renderer-specialist-commands'), /Synchronous require cannot resolve/);
+    // editor.main is not under test: answer it from the AMD registry.
+    win.define('vs/editor/editor.main', [], () => { win.monaco = { editor: { setTheme() {} } }; return {}; });
+    return isReady();
+  } };
+  assert.ok(await monacoUtils.ensureMonacoEditorApi(() => {}), 'the array form still loads the editor');
+
+  assert.equal(win.eval("require('./renderer-specialist-commands')"), null);
+  assert.equal(win.eval("require('../chat/renderer-subagent-launcher')"), null);
+  assert.throws(() => win.eval("require('vs/not/loaded')"), /Synchronous require cannot resolve/, 'an AMD id keeps Monaco\'s own error');
+  assert.equal(typeof win.require.config, 'function');
+  assert.equal(win.require.getConfig, amdRequire.getConfig);
+
+  win.scriptLoaderUtils = { ensureScript: async ({ src }) => {
+    loaded.push(src);
+    if (src.endsWith('renderer-specialist-commands.js')) {
+      win.rendererSpecialistCommands = { shareSpecialistCommands: () => ({ ensureScope: () => { loaded.push('ensureScope'); return null; }, dispose() {} }) };
+    }
+    return true;
+  } };
+  win.eval(read('renderer', 'chat', 'renderer-skill-slash-commands.js'));
+  const chatInput = win.document.getElementById('chat');
+  const dispatch = win.rendererSkillSlashCommands.createSendSlashDispatch({
+    state: { currentSessionId: 's1', sessions: [] }, chatInput, registry: { listCommands: () => [] }, shell: { specialists: { list: async () => ({}) } },
+  });
+  chatInput.dispatchEvent(new win.Event('focus'));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(loaded, ['renderer/chat/renderer-subagent-launcher.js', 'renderer/chat/renderer-specialist-commands.js', 'ensureScope']);
+  dispatch.dispose();
 });
 
 test('fingerprintText distinguishes same-length content changes (WIDE-053)', () => {

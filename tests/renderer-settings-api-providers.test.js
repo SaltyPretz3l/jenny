@@ -122,6 +122,31 @@ test('a key goes out once through setKey and the field is cleared', async (t) =>
   assert.ok(!JSON.stringify(h.controller.ui).includes(KEY));
 });
 
+test('under Force local a saved key loads nothing, and Load models is off with a reason (JB-453)', async (t) => {
+  const blocked = { localOnly: true, discoveryBlocked: true, fetchedAt: null, models: [] };
+  const h = harness(t, providerState({ ...blocked, hasKey: false }));
+  h.controller.bind();
+  await settle();
+  let host = h.open();
+  host.querySelector('[data-api-provider-key="openrouter"]').value = KEY;
+  click(h.dom, action(host, 'apiProvidersSaveKey'));
+  await settle();
+  assert.deepEqual(h.recorder.calls, [['setKey', { instanceId: 'openrouter', key: KEY }]]);
+  h.recorder.push(providerState(blocked));
+  await settle();
+  host = h.doc.getElementById('apiProvidersDrawerHost');
+  const load = action(host, 'apiProvidersDiscover');
+  assert.equal(load.disabled, true);
+  assert.match(load.getAttribute('aria-description'), /Force local inference is on/);
+  assert.equal(load.title, load.getAttribute('aria-description'));
+  assert.equal(host.querySelector('.api-providers-empty').textContent, load.title, 'the reason is on the page too');
+  // A server on this computer can still be asked while the mode is on.
+  h.recorder.push(providerState({ ...blocked, discoveryBlocked: false }));
+  await settle();
+  assert.equal(action(host, 'apiProvidersDiscover').disabled, false);
+  assert.equal(action(host, 'apiProvidersDiscover').hasAttribute('aria-description'), false);
+});
+
 test('Save key while another action runs keeps the pasted key in the field', async (t) => {
   const h = harness(t, providerState({ hasKey: false, fetchedAt: null, models: [] }));
   let release = null;

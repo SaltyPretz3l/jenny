@@ -59,6 +59,14 @@ test('wrap toggle flips persisted wordWrap and the label', async (t) => {
   assert.equal(harness.bridge.calls.updateSettings.at(-1).wordWrap, 'on');
 });
 
+test('row 261: under prose the wrap label says what the current file does', (t) => {
+  for (const [language, label] of [['markdown', 'Wrap: On'], ['javascript', 'Wrap: Off']]) {
+    const { doc, bar } = mountStatusBar({ getActiveLanguageId: () => language }, { activeTabPath: 'a', wordWrap: 'prose' });
+    t.after(() => doc.defaultView.close());
+    assert.equal(bar.querySelector('[data-ide-status-action="toggle-wrap"]').textContent, label, language);
+  }
+});
+
 test('the leaf crumb is a button that opens its symbol outline (data-ide-crumb-leaf)', async (t) => {
   const harness = createHarness({
     bridgeOptions: { files: { 'src/deep/util.js': 'const x = 1;\n' } },
@@ -531,4 +539,48 @@ test('the setup item follows the location item, shows only for a view, and its c
   assert.deepEqual(opened, [item]);
   statusBar.dispose();
   assert.equal(disposed, 1);
+});
+
+test('a status bar that does not fit hides its least important items whole, and brings them back', (t) => {
+  const dom = new JSDOM('<!doctype html><body><div id="bar"></div></body>');
+  t.after(() => dom.window.close());
+  const observers = [];
+  dom.window.ResizeObserver = class {
+    constructor(callback) { observers.push(callback); }
+    observe() {}
+    disconnect() {}
+  };
+  const bar = dom.window.document.getElementById('bar');
+  let width = 2000;
+  // jsdom has no layout: every item still shown is 100px wide.
+  const shown = () => [...bar.children].filter((el) => !el.hidden && !el.classList.contains('ide-statusbar-spacer'));
+  Object.defineProperty(bar, 'clientWidth', { get: () => width });
+  Object.defineProperty(bar, 'scrollWidth', { get: () => Math.max(width, shown().length * 100) });
+  const statusBar = createIdeStatusBar({
+    getDom: () => ({ ideStatusBar: bar }),
+    getIde: () => ({ activeTabPath: 'a.js', wordWrap: 'off' }),
+    callbacks: { getBranch: () => 'main', getFollowJenny: () => true },
+  });
+  t.after(() => statusBar.dispose());
+  const actions = () => shown().map((el) => el.dataset.ideStatusAction);
+  statusBar.render();
+  const whole = actions();
+  assert.equal(whole.length, 9);
+
+  width = 450;
+  observers.forEach((callback) => callback());
+  assert.deepEqual(actions(), ['switch-branch', 'toggle-follow', 'go-to-line', 'toggle-panel'], 'the file settings give way first');
+
+  width = 150;
+  observers.forEach((callback) => callback());
+  assert.deepEqual(actions(), ['toggle-panel']);
+
+  width = 2000;
+  observers.forEach((callback) => callback());
+  assert.deepEqual(actions(), whole);
+
+  width = 450;
+  observers.forEach((callback) => callback());
+  statusBar.render();
+  assert.ok(shown().length * 100 <= width, 'an unchanged repaint keeps the fit');
 });

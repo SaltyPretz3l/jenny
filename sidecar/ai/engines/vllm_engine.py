@@ -133,6 +133,11 @@ class VLLMEngine(_VLLMGenerationMixin, _VLLMTelemetryMixin, BaseEngine):
     # -- properties --------------------------------------------------------
 
     @property
+    def image_token_limit(self) -> int:  # type: ignore[override]
+        """llama-server caps a picture at 1,024 tokens unless its owner raises the cap."""
+        return 1024 if self._served_props_ok else BaseEngine.image_token_limit
+
+    @property
     def supported_modalities(self) -> set[ModelModality]:
         mods: set[ModelModality] = {ModelModality.TEXT}
         if self._vision:

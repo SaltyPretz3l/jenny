@@ -101,7 +101,7 @@ test('inactive streams and unrelated preferences never push tool preferences', a
   await setSessionPreferences(h.service, 'session-alpha', { run_mode: 'auto' });
   assert.deepEqual(h.pushed, []);
   assert.deepEqual(h.denied, []);
-  assert.deepEqual(h.modes, [{ sessionId: 'session-alpha', approvalMode: 'auto_run', readOnly: false }]);
+  assert.deepEqual(h.modes, [{ sessionId: 'session-alpha', requestId: 'stream-alpha', approvalMode: 'auto_run', readOnly: false }]);
   await setSessionPreferences(h.service, 'session-alpha', { preferred_model: 'fixture' });
   assert.deepEqual(h.pushed, []);
 });

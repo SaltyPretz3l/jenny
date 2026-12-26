@@ -32,7 +32,7 @@ const {
 
 const artifactCreateMethods = {
   async _writeSessionArtifact(sessionId, { prepare }, scope) {
-    const workspaceRoot = await this._requireWorkspaceRootForScope(scope);
+    const workspaceRoot = await this._requireWorkspaceRootForScope(scope, { create: true });
     const scratchDir = this._buildSessionScratchDir(workspaceRoot, sessionId);
     this._assertSessionScopeCurrent(scope);
     await this._fs.mkdir(scratchDir, { recursive: true });

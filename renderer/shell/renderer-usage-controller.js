@@ -236,14 +236,14 @@
 
     function paintNoData(message) {
       state.lastPaintSignature = '';
-      if (byDayHost()) byDayHost().innerHTML = '';
+      if (byDayHost()) byDayHost().replaceChildren();
       if (byDayGroup()) byDayGroup().hidden = true;
       if (dom.usageScope) dom.usageScope.hidden = true;
-      if (dom.usageStats) dom.usageStats.innerHTML = '';
-      if (dom.usageByModel) dom.usageByModel.innerHTML = '';
+      if (dom.usageStats) dom.usageStats.replaceChildren();
+      if (dom.usageByModel) dom.usageByModel.replaceChildren();
       if (dom.usageRecentMeta) dom.usageRecentMeta.textContent = '';
-      if (dom.usageRecentTurns) dom.usageRecentTurns.innerHTML = '';
-      if (dom.usageMore) dom.usageMore.innerHTML = '';
+      if (dom.usageRecentTurns) dom.usageRecentTurns.replaceChildren();
+      if (dom.usageMore) dom.usageMore.replaceChildren();
       setDataGroupsVisible(false, message);
       paintRetention();
       paintActions();

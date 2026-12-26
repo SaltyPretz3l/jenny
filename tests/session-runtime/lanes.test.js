@@ -59,6 +59,38 @@ test('a priority turn takes one extra slot per lane; ordinary turns never borrow
   assert.equal(two.snapshot().active_leases, 2);
 });
 
+// Row 257 1B: a foreground helper runs beside its live parent turn, at most three per parent.
+test('attached helper turns go beyond the limit only beside an active parent lease, at most three per parent', () => {
+  const lanes = new RuntimeLaneAdmission();
+  const local = route();
+  const helper = (sessionId, attachedTo = 'parent') => lanes.tryAcquireTurn({ sessionId, route: local, attachedTo });
+  assert.equal(helper('h0').status, 'granted', 'with the slot free an attached turn takes the ordinary slot');
+  assert.equal(helper('h00').reason, 'lane_capacity', 'without a parent lease nothing goes beyond the limit');
+  const parentLanes = new RuntimeLaneAdmission();
+  const parent = parentLanes.tryAcquireTurn({ sessionId: 'parent', route: local });
+  assert.equal(parent.status, 'granted');
+  const attach = (sessionId, attachedTo = 'parent') => parentLanes.tryAcquireTurn({ sessionId, route: local, attachedTo });
+  const first = attach('h1');
+  assert.equal(first.status, 'granted');
+  const second = attach('h2');
+  assert.equal(second.status, 'granted');
+  assert.equal(attach('h1').reason, 'session_busy', 'per-session exclusion still applies');
+  assert.equal(attach('h3').status, 'granted');
+  assert.equal(attach('h4').reason, 'lane_capacity', 'never past three per parent');
+  assert.equal(attach('x', 'elsewhere').reason, 'lane_capacity', 'another parent has no lease here');
+  assert.equal(parentLanes.tryAcquireTurn({ sessionId: 'other', route: local }).reason, 'lane_capacity',
+    'attached turns are not ordinary holders, and they do not free the ordinary slot');
+  assert.equal(parentLanes.release(first.lease, { producerSettled: true }), true);
+  assert.equal(attach('h4').status, 'granted', 'a released attached slot is reusable');
+  // A quarantined parent lease admits no new attached helper.
+  assert.equal(parentLanes.release(parent.lease, { producerSettled: false }), false);
+  assert.equal(parentLanes.release(second.lease, { producerSettled: true }), true);
+  assert.equal(attach('h5').reason, 'lane_capacity', 'the parent lease is quarantined');
+  const tight = new RuntimeLaneAdmission({ maxRunnableTurns: 1 });
+  assert.equal(tight.tryAcquireTurn({ sessionId: 'parent', route: local }).status, 'granted');
+  assert.equal(tight.tryAcquireTurn({ sessionId: 'h', route: local, attachedTo: 'parent' }).reason, 'downstream_capacity');
+});
+
 test('inference limits are independent from runnable turns and bounded by downstream capacity', () => {
   const lanes = new RuntimeLaneAdmission({ maxInferenceRequests: 5 });
   const cloud = route('chatgpt', 'cloud');
@@ -357,9 +389,12 @@ test('a held request that does not poll is announced again when the grace can ha
   lanes.tryAcquireTurn({ sessionId: 'first', route: local });
   lanes.setFirstSession('first');
   const running = infer('first');
-  // While the first chat's request runs, its release is the announcement: no timer.
+  // While the first chat's request runs, its release is the announcement: no timer, even with a free slot.
+  assert.equal(infer('other', 'start_other', false).held_for_first, true);
+  lanes.setLimits({ local: { inference_requests: 2 } });
   assert.equal(infer('other', 'start_other', false).held_for_first, true);
   assert.equal(timers.length, 0);
+  lanes.setLimits({ local: { inference_requests: 1 } });
   done(running);
   clock.now += 10_000;
   // In the grace a reply's first request (unqueued) is held; one wake is set for the grace's end.
@@ -420,4 +455,134 @@ test('a pick made before the chat starts waits for that chat\'s own turn and sta
   // A pick on a running chat reports that it started, and the person's button path is unchanged.
   assert.equal(lanes.setFirstSession('first').started, true);
   lanes.release(turn.lease, { producerSettled: true });
+});
+
+// Row 257 checkpoint 1C: background work (a detached helper, a wake) yields the model to interactive work.
+function backgroundFixture(options = {}) {
+  const clock = { now: 1_000 };
+  const lanes = new RuntimeLaneAdmission({ now: () => clock.now, ...options });
+  const local = route();
+  const infer = (ownerId, background = null, queue = true) => lanes.tryAcquireInference({ ownerId, route: local, queue, background });
+  const helper = group => ({ group, wake: false });
+  const wake = group => ({ group, wake: true });
+  return { clock, lanes, local, infer, helper, wake, done: admission => lanes.release(admission.lease, { producerSettled: true }) };
+}
+
+test('a background request waits behind a queued interactive one, and an interactive one never waits behind it', () => {
+  const { clock, infer, helper, done } = backgroundFixture();
+  const running = infer('helper_call', helper('p|a'));
+  assert.equal(running.status, 'granted');
+  // The helper's next step queued first, the owner's request second.
+  assert.equal(infer('helper_next', helper('p|a')).reason, 'lane_capacity');
+  clock.now += 10;
+  assert.equal(infer('owner').reason, 'lane_capacity');
+  done(running);
+  assert.equal(infer('helper_next', helper('p|a')).reason, 'lane_capacity', 'the owner is queued: the helper yields');
+  const owner = infer('owner');
+  assert.equal(owner.status, 'granted');
+  done(owner);
+  assert.equal(infer('helper_next', helper('p|a')).status, 'granted', 'nothing was lost: the helper carries on');
+});
+
+test('a background first request yields to polling waiters and is retried when they can have gone', () => {
+  const timers = [];
+  const { clock, infer, wake, done } = backgroundFixture({
+    setTimer: (callback, delay) => { timers.push({ callback, delay }); return { unref() {} }; } });
+  const running = infer('busy');
+  assert.equal(infer('owner').reason, 'lane_capacity');
+  done(running);
+  assert.equal(infer('wake_start', wake('p|b'), false).reason, 'lane_capacity');
+  assert.deepEqual(timers.map(timer => timer.delay), [3_001]);
+  // The waiter stopped polling: once it has expired the background request is granted.
+  clock.now += 3_001;
+  assert.equal(infer('wake_start', wake('p|b'), false).status, 'granted');
+  // An interactive first request is never held by waiters.
+  const { infer: again, helper: h2, done: finish } = backgroundFixture();
+  const held = again('busy');
+  assert.equal(again('bg', h2('p|a')).reason, 'lane_capacity');
+  finish(held);
+  assert.equal(again('owner_start', null, false).status, 'granted');
+});
+
+test('the lane keeps its earliest wake: a sooner retry replaces a later pending one, a later one is dropped', () => {
+  const timers = [];
+  const cleared = [];
+  const { clock, lanes } = backgroundFixture({ clearTimer: timer => cleared.push(timer.delay),
+    setTimer: (callback, delay) => { const timer = { callback, delay, unref() {} }; timers.push(timer); return timer; } });
+  lanes._wakeAt(clock.now + 50_000);
+  lanes._wakeAt(clock.now + 3_000);
+  lanes._wakeAt(clock.now + 10_000);
+  assert.deepEqual(timers.map(timer => timer.delay), [50_001, 3_001]);
+  assert.deepEqual(cleared, [50_001]);
+  timers[1].callback();
+  lanes._wakeAt(clock.now + 10_000);
+  assert.deepEqual(timers.map(timer => timer.delay), [50_001, 3_001, 10_001], 'a fired wake leaves room for the next');
+});
+
+test('background requests take turns by chat, so one chat\'s helpers cannot starve another\'s', () => {
+  const { clock, infer, helper, done } = backgroundFixture();
+  let running = infer('a1', helper('p|a'));
+  for (const [owner, group] of [['a2', 'p|a'], ['a3', 'p|a'], ['b1', 'q|b']]) {
+    clock.now += 1;
+    assert.equal(infer(owner, helper(group)).reason, 'lane_capacity');
+  }
+  const order = [];
+  for (let step = 0; step < 3; step += 1) {
+    done(running);
+    const granted = ['a2', 'a3', 'b1'].filter(owner => !order.includes(owner))
+      .map(owner => [owner, infer(owner, helper(owner.startsWith('a') ? 'p|a' : 'q|b'))])
+      .filter(([, admission]) => admission.status === 'granted');
+    assert.equal(granted.length, 1);
+    order.push(granted[0][0]);
+    running = granted[0][1];
+  }
+  // Chat a was just served, so chat b's single helper goes before chat a's older second helper.
+  assert.deepEqual(order, ['b1', 'a2', 'a3']);
+});
+
+test('after two wake grants in a row past a waiting helper, the oldest helper goes next', () => {
+  const { clock, infer, helper, wake, done } = backgroundFixture();
+  const waiting = { h: helper('p|h'), w1: wake('p|w1'), w2: wake('p|w2'), w3: wake('p|w3') };
+  let running = infer('busy');
+  // Three wakes from chats never served queue before the helper of a chat that was just served.
+  done(running);
+  running = infer('h0', helper('p|h'));
+  for (const owner of ['w1', 'w2', 'w3', 'h']) { clock.now += 1; assert.equal(infer(owner, waiting[owner]).reason, 'lane_capacity'); }
+  const order = [];
+  for (let step = 0; step < 4; step += 1) {
+    done(running);
+    const granted = Object.keys(waiting).filter(owner => !order.includes(owner))
+      .map(owner => [owner, infer(owner, waiting[owner])]).filter(([, admission]) => admission.status === 'granted');
+    assert.equal(granted.length, 1);
+    order.push(granted[0][0]);
+    running = granted[0][1];
+  }
+  assert.deepEqual(order, ['w1', 'w2', 'h', 'w3']);
+});
+
+test('an owner-typed turn takes the priority slot only while every ordinary turn on the lane is background', () => {
+  const lanes = new RuntimeLaneAdmission();
+  const local = route();
+  const helper = lanes.tryAcquireTurn({ sessionId: 'helper', route: local, background: true });
+  assert.equal(helper.status, 'granted');
+  assert.equal(lanes.tryAcquireTurn({ sessionId: 'wake', route: local, background: true }).reason, 'lane_capacity');
+  assert.equal(lanes.tryAcquireTurn({ sessionId: 'owner_a', route: local }).reason, 'lane_capacity');
+  const owner = lanes.tryAcquireTurn({ sessionId: 'owner_a', route: local, owner: true });
+  assert.equal(owner.status, 'granted');
+  // One extra slot only: a second owner chat queues as it always has.
+  assert.equal(lanes.tryAcquireTurn({ sessionId: 'owner_b', route: local, owner: true }).reason, 'lane_capacity');
+  lanes.release(helper.lease, { producerSettled: true });
+  lanes.release(owner.lease, { producerSettled: true });
+  // JB-322: a helper that moves to the background while it runs counts as background from then on.
+  let detached = false;
+  const moving = lanes.tryAcquireTurn({ sessionId: 'helper', route: local, background: () => detached });
+  assert.equal(lanes.tryAcquireTurn({ sessionId: 'owner_a', route: local, owner: true }).reason, 'lane_capacity');
+  detached = true;
+  const passed = lanes.tryAcquireTurn({ sessionId: 'owner_a', route: local, owner: true });
+  assert.equal(passed.status, 'granted');
+  lanes.release(moving.lease, { producerSettled: true });
+  lanes.release(passed.lease, { producerSettled: true });
+  // Behind an interactive turn an owner-typed turn waits like before.
+  assert.equal(lanes.tryAcquireTurn({ sessionId: 'owner_a', route: local }).status, 'granted');
+  assert.equal(lanes.tryAcquireTurn({ sessionId: 'owner_b', route: local, owner: true }).reason, 'lane_capacity');
 });

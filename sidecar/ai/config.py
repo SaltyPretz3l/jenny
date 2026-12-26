@@ -171,7 +171,7 @@ _LIMIT_FIELDS: dict[str, Callable[[Any], Any]] = {
     # Owner 2026-11-11: the local chat, task, tool and web defaults match the
     # cloud profile so a capable local model can work a full turn. Lockstep
     # with config_models.py, iteration_limits.py and the engine-tuning schema.
-    # Row 261: 0 = explicit unlimited for local productive runs; explicit user caps 1..10_000 retained.
+    # Row 261: 0 = unlimited for local productive runs; explicit user caps 1..10_000 retained.
     "max_chat_loop_iterations": partial(
         _as_bounded_int, default=0, min_value=0, max_value=10_000
     ),

@@ -127,7 +127,8 @@ test('window-visible startup mark records whether the reveal used the timeout ba
     let timeoutCallback = null;
     const ipcMainRef = new FakeEmitter();
     const windowRef = new FakeEmitter();
-    windowRef.webContents = new FakeEmitter();
+    const url = require('node:url').pathToFileURL(require('../services/main/ipc-sender-authorization').MAIN_DOCUMENT_PATH).href;
+    windowRef.webContents = Object.assign(new FakeEmitter(), { mainFrame: { url }, getURL: () => url });
     windowRef.isDestroyed = () => false;
     windowRef.isVisible = () => false;
     windowRef.show = () => {};
@@ -143,7 +144,7 @@ test('window-visible startup mark records whether the reveal used the timeout ba
       timeoutCallback();
     } else {
       windowRef.emit('ready-to-show');
-      ipcMainRef.emit(readyChannel, { sender: windowRef.webContents });
+      ipcMainRef.emit(readyChannel, { sender: windowRef.webContents, senderFrame: windowRef.webContents.mainFrame });
     }
     return marks;
   }

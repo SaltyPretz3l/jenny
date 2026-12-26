@@ -577,3 +577,21 @@ test('dispose removes the load listener', async (t) => {
   assert.equal(away.length, 0);
   assert.equal(typeof load, 'function');
 });
+
+test('onPick builds a pointing document and hands on what was clicked, bounded and cleaned; without it a pick is ignored', async (t) => {
+  const { dom, host } = makeHost(t);
+  const { staged, stageDocument } = makeStageStub();
+  const picks = [];
+  const frame = createHtmlArtifactFrame(host, '<p>x</p>', { stageDocument, onPick: (pick) => picks.push(pick) });
+  await settleStaging();
+  assert.ok(staged[0].includes('{"pick":true}'));
+  const send = (data) => frameMessage(dom, host.querySelector('iframe'), { requestId: frame.requestId, ...data });
+  send({ type: 'pick', element: 'a.btn', inside: 7, text: 'Buy\u202e\n' + 'x'.repeat(500) });
+  send({ type: 'pick-cancel' });
+  assert.deepEqual(picks, [{ element: 'a.btn', inside: '', text: 'Buy ' + 'x'.repeat(76) }, null]);
+  const plain = createHtmlArtifactFrame(host, '<p>x</p>', { stageDocument });
+  await settleStaging();
+  assert.equal(staged[1].includes('"pick"'), false);
+  frameMessage(dom, host.querySelector('iframe'), { requestId: plain.requestId, type: 'pick', element: 'a' });
+  assert.equal(picks.length, 2);
+});

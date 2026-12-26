@@ -157,7 +157,7 @@
         ? (allowPathChips
           ? `<span class="tool-path-chip" data-chat-path-open="${escapeHtml(chipPath)}"${kindAttr}>${escapeHtml(path)}</span>`
           : `<span class="tool-path-text">${escapeHtml(path)}</span>`)
-        : `<span class="tool-path-chip" role="link" tabindex="0" data-chat-path-open="${escapeHtml(chipPath)}"${kindAttr} title="${escapeHtml(jt('chat.toolRow.openInIde', 'Open {path} in the IDE', { path: chipPath }))}">${escapeHtml(path)}</span>`;
+        : `<span class="tool-path-chip"${path.length < 7 ? ' data-path-short' : ''} role="link" tabindex="0" data-chat-path-open="${escapeHtml(chipPath)}"${kindAttr} title="${escapeHtml(jt('chat.toolRow.openInWorkspace', 'Open {path} in Workspace', { path: chipPath }))}">${escapeHtml(path)}</span>`;
       // Glob/grep summaries name the pattern, not the directory: the chip is added beside them.
       return { ...parts, pathMarkup: path && chipPath ? chipMarkup : '' };
     }
@@ -334,6 +334,7 @@
           escapeHtml,
           // Resolved per render: the bindings module owns the live-journal set.
           hasLiveJournalEntry: globalThis.rendererCalendarChatBindings?.hasLiveJournalEntry,
+          isUndoneJournalEntry: globalThis.rendererCalendarChatBindings?.isUndoneJournalEntry,
           isExpanded: globalThis.rendererCalendarChatBindings?.isCalendarBlockExpanded,
         }) : '';
       const notesBlockMarkup = untrustedCompact || !resultPayload ? ''

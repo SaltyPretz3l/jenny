@@ -184,7 +184,7 @@
     return actionButton({
       plain: true,
       className: 'artifact-file-preview-ide-btn',
-      label: jt('artifacts.actions.openInIde', 'Open in IDE'),
+      label: jt('artifacts.actions.openInWorkspace', 'Open in Workspace'),
       title: jt('artifacts.filePreview.openInIdeTitle', 'Open this file in the Workspace IDE'),
       dataset: { 'file-preview-open-ide': 'true' },
     });

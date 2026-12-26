@@ -21,7 +21,7 @@ const DEV = 'rdev_AAAAAAAAAAAAAAAAAAAA';
 const TS_ORIGIN = { origin: TS, transport: 'loopback_https', kind: 'tailscale' };
 
 const settings = (over = {}) => ({ enabled: true, port: 47820, allow_lan: false, lan_interface: null, custom_https_origin: '', keep_in_tray: false,
-  push_enabled: false, webhook_enabled: false, webhook_url: '', ...over });
+  push_enabled: false, webhook_enabled: false, webhook_url: '', files_enabled: true, ...over });
 const snap = (over = {}) => ({ loaded: true, phase: 'running', enabled: true, force_local: false, error_reason: '', settings: settings(), has_webhook_token: false,
   port: 47820, origins: [TS_ORIGIN], lan: { allowed: false, address: null, reason: '' }, devices: [], device_limit: 5, pairing: { open: false }, tray: { active: true, reason: '' },
   tailscale: { installed: true, running: true, dns_name: 'desk.tail1a2b.ts.net', serve: { active: true, https_origin: TS }, funnel: false, command: 'tailscale serve --bg http://127.0.0.1:47820', reason: '' }, ...over });
@@ -117,7 +117,7 @@ test('the first open loads the scripts and both stylesheets, asks for the detail
   const state = settingsState('remote');
   utils.syncRemoteSettingsSection({ state, windowRef: p.w, activeSection: 'remote' });
   await flush();
-  assert.deepEqual(p.requested, manifest.remoteSection.map(([src]) => src), 'the strings, the view, the pairing tray, then the page');
+  assert.deepEqual(p.requested, manifest.remoteSection.map(([src]) => src), 'the strings, Full control, the view, the pairing tray, then the page');
   assert.deepEqual([...p.w.document.querySelectorAll('link[rel="stylesheet"]')].map((l) => l.getAttribute('href')), ['styles/team-settings.css', 'styles/remote-settings.css']);
   assert.deepEqual(p.calls.map((c) => [c.method, c.payload]), [['getState', { detail: true }]]);
   assert.equal(p.subscribers.size, 1);
@@ -360,6 +360,23 @@ test('a phone that was already gone, and a call that never answers, each read as
   assert.ok(!/boom|CMP-/.test(p.say()));
 });
 
+test('the project files switch starts on and sends files_enabled; a refused change goes back with its sentence', async (t) => {
+  const p = page({ answers: { updateSettings: (payload) => (payload.files_enabled === false
+    ? { ok: true, state: snap({ settings: settings({ files_enabled: false }) }) } : { ok: false, reason: 'not_reachable' }) } });
+  t.after(p.restore);
+  await p.open();
+  const toggle = () => p.$('[data-inv-toggle="remoteFiles"]');
+  assert.equal(toggle().getAttribute('aria-checked'), 'true');
+  p.click('[data-inv-toggle="remoteFiles"]');
+  await flush();
+  assert.equal(toggle().getAttribute('aria-checked'), 'false');
+  p.click('[data-inv-toggle="remoteFiles"]');
+  await flush();
+  assert.deepEqual(p.sent('updateSettings').map((c) => c.payload), [{ files_enabled: false }, { files_enabled: true }]);
+  assert.equal(toggle().getAttribute('aria-checked'), 'false', 'still off');
+  assert.match(p.say(), /Remote Control is not answering\. Try again in a moment\./);
+});
+
 test('When you are away: the tray and alerts switches send their settings; Send a test alert shows its answer', async (t) => {
   const p = page({ answers: { sendTestAlert: { ok: true, result: { push: 2, webhook: false } } } });
   t.after(p.restore);
@@ -373,6 +390,26 @@ test('When you are away: the tray and alerts switches send their settings; Send 
   await flush();
   assert.equal(p.sent('sendTestAlert').length, 1);
   assert.match(p.say(), /Test alert sent to 2 phones\./);
+});
+
+test('Keep this PC awake saves updateSettings({ keep_awake }); a failed save goes back with a sentence in its row', async (t) => {
+  const p = page({ answers: { updateSettings: (payload) => (payload.keep_awake === 'always'
+    ? { ok: true, state: snap({ settings: settings({ keep_awake: 'always' }) }) } : { ok: false, reason: 'not_reachable' }) } });
+  t.after(p.restore);
+  await p.open();
+  const choose = async (value) => {
+    const select = p.$('#remoteKeepAwake');
+    select.value = value;
+    select.dispatchEvent(new p.w.Event('change', { bubbles: true }));
+    await flush();
+  };
+  await choose('always');
+  assert.equal(p.$('#remoteKeepAwake').value, 'always');
+  await choose('plugged_in');
+  assert.deepEqual(p.sent('updateSettings').map((c) => c.payload), [{ keep_awake: 'always' }, { keep_awake: 'plugged_in' }]);
+  assert.equal(p.$('#remoteKeepAwake').value, 'always', 'back to the saved choice');
+  const row = p.$('[data-settings-field="remoteAwakeRow"]');
+  assert.match(row.nextElementSibling.textContent, /Remote Control is not answering\./);
 });
 
 test('the own service: switch, address and a write-only token; the token field never receives a saved value', async (t) => {

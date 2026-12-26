@@ -113,6 +113,40 @@ test('health pill serves normal startup lifecycle without getJennyStatus, fetche
   assert.equal(statusCalls, 1, 'real failure fetches detailed diagnostics');
 });
 
+test('the title bar names a model that a turn, a wake or a helper loaded', () => {
+  const { mergeBackendStatusSnapshot } = require('../renderer/shell/renderer-health-pill-gpu');
+  const unloaded = { runtime: { engine: 'llama-server', model: '', model_loaded: false, lifecycle: { state: 'ready', model_state: 'unloaded' } } };
+  const push = (snapshot, stage) => mergeBackendStatusSnapshot(snapshot, {
+    phase: stage === 'ready' ? 'ready' : 'model_loading', model_state: stage, model_acquisition: { stage, requested_model: 'glimmer' },
+  }).snapshot;
+  const loading = push(unloaded, 'loading');
+  assert.equal(loading.runtime.model_loaded, false, 'not loaded while it loads');
+  const loaded = push(loading, 'ready');
+  assert.equal(loaded.runtime.model, 'glimmer');
+  assert.equal(loaded.runtime.model_loaded, true);
+  // A later push for the same load keeps the name a status read gave it.
+  const read = { runtime: { ...loaded.runtime, model: 'glimmer-canonical' } };
+  assert.equal(push(read, 'ready').runtime.model, 'glimmer-canonical');
+});
+
+test('the title bar moves to the engine a chat loaded: a local model is not shown as the cloud one before it', () => {
+  const { mergeBackendStatusSnapshot } = require('../renderer/shell/renderer-health-pill-gpu');
+  const { readModelResidency } = require('../renderer/shell/renderer-health-pill-markup-utils');
+  const cloud = { runtime: { engine: 'api-provider', model: 'api-provider/a/haiku', model_loaded: true,
+    local_runtime: { model: { residency: 'remote', configured: true } }, lifecycle: { state: 'ready', model_state: 'ready' } } };
+  const push = (snapshot, stage) => mergeBackendStatusSnapshot(snapshot, {
+    phase: stage === 'ready' ? 'ready' : 'model_loading', model_state: stage,
+    model_acquisition: { stage, requested_model: 'glimmer', engine: 'openai-compatible' },
+  }).snapshot;
+  const { runtime } = push(push(cloud, 'loading'), 'ready');
+  assert.deepEqual([runtime.engine, runtime.model, runtime.model_loaded], ['openai-compatible', 'glimmer', true]);
+  assert.equal(readModelResidency(runtime).isProvider, false);
+  // Two cloud chats in a row: the second model settles with no loading push between.
+  const cloudPush = (snapshot, model) => mergeBackendStatusSnapshot(snapshot, { phase: 'ready', model_state: 'ready',
+    model_acquisition: { stage: 'ready', requested_model: model, engine: 'api-provider' } }).snapshot;
+  assert.equal(cloudPush(cloudPush(cloud, 'api-provider/a/haiku'), 'api-provider/b/other').runtime.model, 'api-provider/b/other');
+});
+
 test('getJennyStatus coalesces equivalent concurrent reads and stays fresh on sequential calls', async () => {
   const { getJennyStatus } = require('../services/backend/jenny-status-composer');
   let residentReads = 0;
@@ -152,6 +186,7 @@ test('team:host-status answers absent host without loading services/team/host/ho
   const reg = registerTeam(
     { handle: (channel, fn) => handlers.set(channel, fn) },
     {
+      authorization: { authorize: () => true },
       featureFlags: { team: true },
       backendService: backend,
       userDataPath: dir,
@@ -184,6 +219,7 @@ test('listLocalGgufs coalesces overlapping scans into one filesystem pass', asyn
   registerLlamaServerIpcHandlers(
     { handle: (ch, fn) => handlers.set(ch, fn) },
     {
+      authorization: { authorize: () => true },
       getManager: () => ({
         firstLoad: {
           prepare: () => {
@@ -207,4 +243,15 @@ test('listLocalGgufs coalesces overlapping scans into one filesystem pass', asyn
   assert.equal(r2.ok, true);
   assert.equal(r1.entries.length, 1);
   assert.equal(r2.entries.length, 1);
+});
+
+test('a ready push drops the failure of a server that no longer matters; a load still failed keeps it', () => {
+  const { mergeBackendStatusSnapshot: merge } = require('../renderer/shell/renderer-health-pill-gpu');
+  const { deriveRuntimeHealthState } = require('../renderer/shell/renderer-runtime-health-utils');
+  const failed = { runtime: { lifecycle: { state: 'model_unavailable' }, managed_server: { kind: 'ninfer', state: 'stopped', last_error: 'vram_in_use' }, llama_server: { state: 'ready' } } };
+  const tone = (push) => deriveRuntimeHealthState(merge(failed, push).snapshot).tone;
+  assert.equal(tone({ phase: 'model_unavailable', model_state: 'unavailable' }), 'danger');
+  assert.equal(tone({ phase: 'model_loading', model_state: 'loading' }), 'danger');
+  assert.notEqual(tone({ phase: 'ready', model_state: 'ready' }), 'danger');
+  assert.deepEqual(merge(failed, { phase: 'ready', model_state: 'ready' }).snapshot.runtime.llama_server, { state: 'ready' });
 });

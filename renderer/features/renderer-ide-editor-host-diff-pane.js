@@ -10,9 +10,12 @@
   }
   root.rendererIdeEditorHostDiffPane = factory();
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  const stateNormalizers = (typeof globalThis !== 'undefined' && globalThis.rendererIdeStateNormalizers)
+    || require('./renderer-ide-state-normalizers');
+
   // deps: getDom; getMonaco() -> the Monaco API (null before boot); monacoUtils;
   // groupDiffUtils (revealFirstChangeOnce) + groupDiffs (getDiffSurface); fonts (the host's
-  // font binding); getWrapMode() -> 'on' | 'off'.
+  // font binding); getWrapMode() -> 'on' | 'off' | 'prose'.
   function createDiffPane(deps) {
     const { getDom, getMonaco, monacoUtils, groupDiffUtils, groupDiffs, fonts, getWrapMode } = deps;
     // One reused diff editor (created lazily on the first diff tab) swapped
@@ -22,6 +25,8 @@
     let diffPane = null;
     let diffEditorEl = null;
     let diffPlaceholderEl = null;
+    let shownLanguage = ''; // the file in the diff tab, which 'prose' wraps by
+    const wrapNow = () => stateNormalizers.effectiveWordWrap(getWrapMode(), shownLanguage);
 
     // ── Diff surface (Monaco mode) ──
     // The diff pane overlays the regular editor inside #ideEditorHost; it
@@ -58,7 +63,7 @@
         return null;
       }
       diffEditor = monacoApi.editor.createDiffEditor(diffEditorEl, fonts.withFont(
-        { ...monacoUtils.IDE_DIFF_EDITOR_OPTIONS, wordWrap: getWrapMode() }, diffEditorEl?.ownerDocument,
+        { ...monacoUtils.IDE_DIFF_EDITOR_OPTIONS, wordWrap: wrapNow() }, diffEditorEl?.ownerDocument,
       ));
       // A diff editor is a pair of editors behind one facade; register both
       // sides so a typography change retunes original as well as modified.
@@ -88,8 +93,9 @@
     // The Monaco branch of activating a diff document (the host handles the textarea fallback).
     function show(normalizedId, doc) {
       setDiffPaneVisible(true);
+      shownLanguage = doc.language;
       if (doc.placeholderText) {
-        diffPlaceholderEl.textContent = doc.placeholderText; diffPlaceholderEl.classList.toggle('nowrap', getWrapMode() === 'off');
+        diffPlaceholderEl.textContent = doc.placeholderText; diffPlaceholderEl.classList.toggle('nowrap', wrapNow() === 'off');
         diffPlaceholderEl.classList.remove('hidden');
         diffEditorEl.classList.add('hidden');
       } else if (ensureDiffEditor()) {
@@ -98,6 +104,7 @@
         // recheck 2026-10-06: the original pane showed another part of the
         // one-line file), so such a diff renders inline, in one pane.
         diffEditor.updateOptions?.({ renderSideBySide: doc.inlineDiff !== true });
+        if (getWrapMode() === 'prose') diffEditor.updateOptions?.({ wordWrap: wrapNow() });
         diffEditor.setModel({ original: doc.originalModel, modified: doc.modifiedModel });
         revealFirstDiffChange();
         diffPlaceholderEl.classList.add('hidden');
@@ -106,9 +113,9 @@
     }
 
     // The wrap toggle reaches the placeholder's wrapping and the diff editor.
-    function applyWrap(mode) {
-      diffPlaceholderEl?.classList.toggle('nowrap', mode === 'off');
-      diffEditor?.updateOptions?.({ wordWrap: mode });
+    function applyWrap() {
+      diffPlaceholderEl?.classList.toggle('nowrap', wrapNow() === 'off');
+      diffEditor?.updateOptions?.({ wordWrap: wrapNow() });
     }
 
     function updateFontSize(fontSize) {

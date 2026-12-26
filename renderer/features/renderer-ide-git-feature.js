@@ -396,6 +396,9 @@
       textField,
       store,
       getMountEl: options.getMountEl,
+      gitClient: client,
+      openTerminal: options.openTerminal,
+      getUnsavedPaths: unsavedPaths,
       isActivePanel: options.isActivePanel,
       appendClientLog,
       onStage: (paths) => mutateWithFeedback('stage', paths),
@@ -412,7 +415,7 @@
       // Jenny marker on rows (row 40 W6): both optional, supplied by the controller.
       getJennyChange: options.getJennyChange,
       onOpenJennyChange: options.onOpenJennyChange,
-      onCommit: (message, opts) => store && store.commit({ message, ...(opts?.amend === true ? { amend: true } : {}), ...(opts?.signoff === true ? { signoff: true } : {}) }),
+      onCommit: (message, opts) => store && store.commit({ message, ...(opts?.amend === true ? { amend: true } : {}), ...(opts?.signoff === true ? { signoff: true } : {}), ...(opts?.operationId ? { operationId: opts.operationId } : {}) }),
       gitActions: actions,
       onGetDiff: () => getStagedDiff(),
       onWriteMessage: (diff) => generateCommitMessage(diff),
@@ -428,6 +431,11 @@
       // switcher is built after this feature, so it is reached lazily.
       headerActions: headerActions(),
     };
+    // Unsaved editor buffers inside the workspace.
+    function unsavedPaths() {
+      const dirtyByPath = getIde().dirtyByPath || {};
+      return Object.keys(dirtyByPath).filter((key) => dirtyByPath[key] === true && !isOutsideKey(key));
+    }
     function headerActions() {
       const switcher = typeof options.getBranchSwitcher === 'function' ? () => options.getBranchSwitcher() : null;
       const out = { refresh: () => (store ? store.refreshNow() : Promise.resolve()) };
@@ -527,10 +535,7 @@
       getUncommittedCount: () => (store && store.getUncommittedCount?.()) || 0,
       // Unsaved editor buffers: the branch-switch guard counts them with the
       // git dirty count (a checkout would otherwise strand them silently).
-      getUnsavedCount: () => {
-        const dirtyByPath = getIde().dirtyByPath || {};
-        return Object.keys(dirtyByPath).filter((key) => dirtyByPath[key] === true && !isOutsideKey(key)).length;
-      },
+      getUnsavedCount: () => unsavedPaths().length,
       getAheadBehind: () => {
         const snap = store && typeof store.getSnapshot === 'function' ? store.getSnapshot() : null;
         return { ahead: snap ? snap.ahead : 0, behind: snap ? snap.behind : 0 };
@@ -545,6 +550,7 @@
       confirmDiscard,
       getActions: () => actions,
       commitFromPalette: (opts) => panel?.commitFromPalette?.(opts),
+      runNetworkStep: (op) => panel?.runNetworkStep?.(op),
       deleteUntracked,
       getStagedDiff,
       getCommitDiff,

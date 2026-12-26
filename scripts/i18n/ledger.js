@@ -291,4 +291,4 @@ function main(argv = process.argv.slice(2)) {
 
 if (require.main === module) process.exitCode = main();
 
-module.exports = { generate, main };
+module.exports = { HTML_FILES, OUTPUT_PATHS, generate, main };

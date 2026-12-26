@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 
+from sidecar.ai.context.messages import compact_semantic_messages_with_report
 from sidecar.runtime import chat_message_validation
 
 
@@ -12,6 +13,41 @@ def test_validate_chat_messages_rejects_message_count_over_cap() -> None:
 
     with pytest.raises(ValueError, match="at most"):
         chat_message_validation.validate_chat_messages(messages)
+
+
+def _tool_heavy_history(count: int) -> list[dict[str, object]]:
+    rows: list[dict[str, object]] = [{"role": "user", "content": "go"}]
+    while len(rows) < count:
+        call_id = f"call_{len(rows)}"
+        rows.append(
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [{"id": call_id, "name": "read_file", "arguments": {}}],
+            }
+        )
+        rows.append({"role": "tool", "tool_call_id": call_id, "content": "ok"})
+    return rows[:count]
+
+
+@pytest.mark.parametrize("count", [1023, 1024, 1025, 3801])
+def test_a_long_uncompacted_chat_reaches_the_model_whole(count: int) -> None:
+    # A chat.send refused past 1,024 entries stranded the chat: token-driven compaction runs
+    # only after this check. The admission behind it must not then drop the same rows.
+    history = _tool_heavy_history(count)
+    chat_message_validation.validate_chat_messages(history)
+
+    admitted = compact_semantic_messages_with_report(history)
+
+    assert admitted.input_complete is True
+    calls = [m["tool_calls"][0]["call_id"] for m in admitted.messages if m.get("tool_calls")]
+    assert calls == [m["tool_call_id"] for m in admitted.messages if m["role"] == "tool"]
+
+
+@pytest.mark.parametrize("below", [1, 0])
+def test_validate_chat_messages_accepts_counts_up_to_the_cap(below: int) -> None:
+    cap = chat_message_validation.MAX_CHAT_MESSAGES_PER_REQUEST
+    chat_message_validation.validate_chat_messages(_tool_heavy_history(cap - below))
 
 
 def test_validate_chat_messages_rejects_message_content_over_cap() -> None:
@@ -459,3 +495,12 @@ def test_validate_chat_messages_unknown_roles_still_rejected() -> None:
         chat_message_validation.validate_chat_messages(
             [{"role": "developer", "content": "x"}], session_messages_enabled=True
         )
+
+
+def test_compact_accepts_a_history_too_long_to_send() -> None:
+    # "Compact now" is the way back to whole sends once Electron narrows them by count.
+    history = _tool_heavy_history(chat_message_validation.MAX_CHAT_MESSAGES_PER_REQUEST + 1)
+
+    kept = chat_message_validation.validate_auxiliary_messages(history, method="chat.compact")
+
+    assert len(kept) == len(history)

@@ -16,7 +16,9 @@
 // Finished jobs stay as the chat's history (the Session rail's Background
 // tasks list): the newest MAX_FINISHED_PER_SESSION per session, evicted by
 // count, never by time, or hidden by the panel's Clear (`clearFinished`, an
-// in-memory dismissed flag). In-process subscribers (`onChanged`,
+// in-memory dismissed flag). `record` (background-job-record.js) keeps the live
+// ones on disk: a job that was running when Jenny closed comes back as finished
+// with `interrupted`, or as running if its process outlived Jenny. In-process subscribers (`onChanged`,
 // `onJobSettled`) let the rail invalidate without a second poll.
 
 const fs = require('fs');
@@ -107,6 +109,7 @@ function createBackgroundJobTracker({
   nowImpl = () => Date.now(),
   pollIntervalMs = POLL_INTERVAL_MS,
   platform = process.platform,
+  record = null, // background-job-record.js; null keeps nothing across a restart
 } = {}) {
   /** @type {Map<string, Object>} jobId -> tracked job record */
   const jobs = new Map();
@@ -135,6 +138,7 @@ function createBackgroundJobTracker({
       endedAtMs: job.endedAtMs,
       outputTruncated: job.outputTruncated === true,
       stopRequested: job.stopRequested === true,
+      ...(job.interrupted ? { interrupted: true, commandCut: job.commandCut === true } : {}),
       progress: isLive(job) ? job.progress : null,
       serving: isLive(job) && job.serving ? { ...job.serving } : null,
     };
@@ -173,7 +177,14 @@ function createBackgroundJobTracker({
     }
   }
 
+  function saveRecord() {
+    record?.save(Array.from(jobs.values())
+      .filter((job) => !job.unrecorded && (isLive(job) || (job.interrupted && isVisible(job))))
+      .map((job) => (job.unverified ? { ...job, endedAtMs: 0 } : job))); // still up, as far as we know: the next start asks again
+  }
+
   function emitChanged(sessionIds) {
+    saveRecord();
     emitBridgeState();
     const affected = Array.from(new Set(sessionIds)).filter(Boolean);
     notifyListeners(changeListeners, affected, 'background_jobs.change_listener_failed');
@@ -414,24 +425,39 @@ function createBackgroundJobTracker({
       jobs.delete(oldest.jobId);
       affected.add(oldest.sessionId);
     }
+    const fullCommand = String(command || '');
+    // Started again: the row of the run that stopped with Jenny gives way to the new one.
+    for (const job of finishedJobs(normalizedSessionId)) if (job.interrupted && !job.commandCut && job.command === fullCommand) jobs.delete(job.jobId);
+    const registered = trackJob({
+      jobId: normalizedJobId, sessionId: normalizedSessionId, toolCallId: String(toolCallId || '').trim(), workspaceRoot, pid: normalizePid(pid),
+      command: fullCommand.slice(0, MAX_COMMAND_CHARS), commandCut: fullCommand.length > MAX_COMMAND_CHARS,
+    });
+    if (registered.pid) {
+      registered.identityReady = lookupStartTime(registered.pid).then((value) => {
+        registered.processStartTime = value;
+        if (!disposed) saveRecord(); // the next start tells this process from a stranger with its pid
+      });
+    }
+    log('INFO', 'background_jobs.registered', { jobId: normalizedJobId });
+    emitChanged(affected);
+    ensurePolling();
+    return true;
+  }
+
+  function trackJob(fields) {
     registrationSeq += 1;
-    jobs.set(normalizedJobId, {
-      jobId: normalizedJobId,
+    const job = {
       seq: registrationSeq,
-      sessionId: normalizedSessionId,
-      command: String(command || '').slice(0, MAX_COMMAND_CHARS),
-      toolCallId: String(toolCallId || '').trim(),
       // The workspace root is captured at registration: a later root switch
       // must not redirect this job's status path to a different tree.
-      workspaceRoot,
-      statusPath: path.join(workspaceRoot, '.jenny', 'tool-results', normalizedJobId, 'status.json'),
+      statusPath: path.join(fields.workspaceRoot, '.jenny', 'tool-results', fields.jobId, 'status.json'),
       state: 'running',
       // Registration always starts live, so a settle is always a transition.
       settleReported: false,
       stopRequested: false,
       // Kill authority: ONLY the PID carried through the trusted registration
       // path (the sidecar tool result). Never assigned from status.json.
-      pid: normalizePid(pid),
+      pid: null,
       processStartTime: '',
       identityReady: null,
       statusFailures: 0,
@@ -444,15 +470,34 @@ function createBackgroundJobTracker({
       killEscalated: false,
       outputTruncated: false,
       progress: null,
-    });
-    const registered = jobs.get(normalizedJobId);
-    if (registered.pid) {
-      registered.identityReady = lookupStartTime(registered.pid).then((value) => { registered.processStartTime = value; });
+      ...fields,
+    };
+    jobs.set(job.jobId, job);
+    return job;
+  }
+
+  // The last run's live jobs, once at start. Each is listed as stopped with Jenny, without a settle
+  // (no notification, no wake); one whose own process is still up goes back to running.
+  function restoreRecord() {
+    for (const row of record?.load() || []) {
+      const interrupted = { state: 'failed', stopRequested: true, interrupted: true, settleReported: true };
+      const job = trackJob({ ...row, pid: normalizePid(row.pid), ...interrupted, endedAtMs: row.endedAtMs || nowImpl() });
+      if (row.endedAtMs) continue; // an earlier start already found it stopped
+      let status = null;
+      try { status = JSON.parse(readStatusFileImpl(job.statusPath).text); } catch { /* no readable status: it was running */ }
+      if (status?.state === 'completed') { jobs.delete(job.jobId); continue; } // it ended by itself just before
+      if (!job.pid || !job.processStartTime || !isPidAliveImpl(job.pid)) continue;
+      job.unverified = true;
+      job.identityReady = lookupStartTime(job.pid).then((current) => {
+        if (disposed || !current || !jobs.has(job.jobId)) return;
+        job.unverified = false;
+        if (current !== job.processStartTime || !isVisible(job)) { saveRecord(); return; }
+        Object.assign(job, { state: 'running', stopRequested: false, interrupted: false, settleReported: false, endedAtMs: 0 });
+        commit(new Set([job.sessionId]));
+        ensurePolling();
+      });
     }
-    log('INFO', 'background_jobs.registered', { jobId: normalizedJobId });
-    emitChanged(affected);
-    ensurePolling();
-    return true;
+    saveRecord();
   }
 
   async function killJob(jobId) {
@@ -520,6 +565,16 @@ function createBackgroundJobTracker({
   // Read-only: a chat's finished jobs with the root captured at registration, so deleting the chat can remove their output.
   const getSessionJobRoots = (sessionId) => finishedJobs(String(sessionId || '').trim()).map((job) => ({ jobId: job.jobId, workspaceRoot: job.workspaceRoot }));
 
+  // The chat is deleted: its commands leave the record, and its finished jobs the list.
+  function forgetSession(sessionId) {
+    const wanted = String(sessionId || '').trim();
+    const own = Array.from(jobs.values()).filter((job) => job.sessionId === wanted);
+    if (!own.length) return;
+    for (const job of own) job.unrecorded = true;
+    for (const job of finishedJobs(wanted)) jobs.delete(job.jobId);
+    emitChanged([wanted]);
+  }
+
   // The output view: a live job's live-output.json tail, a finished job's status.json tail.
   // Paths come ONLY from the root captured at registration (output.txt only when it
   // exists); both files are workspace-writable, so no path is ever taken from them.
@@ -561,12 +616,16 @@ function createBackgroundJobTracker({
 
   function dispose() { disposed = true; stopPolling(); servingWatcher.dispose(); foregroundTracker?.dispose?.(); jobs.clear(); changeListeners.clear(); settleListeners.clear(); }
 
+  restoreRecord();
+
   return {
     registerJob, attachForegroundTracker: (t) => { foregroundTracker = t || null; }, notifyForegroundChanged: (sids) => { if (!disposed) emitChanged(sids); }, killJob,
     getState,
     getSessionJobs,
     getRunningSessionJobs: (sessionId) => listRunningSessionJobs(jobs, sessionId, lookupStartTime),
     getSessionJobRoots,
+    forgetSession,
+    holdRecord: () => record?.hold(), // quitting starts: what it ends stays in the record
     readOutput,
     clearFinished,
     restoreFinished,

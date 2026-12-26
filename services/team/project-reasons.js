@@ -39,7 +39,7 @@ const HOST = Object.freeze([
   'team_rule_reason_invalid', 'team_rule_answer_invalid', 'team_rule_always_invalid', 'team_rule_tool_invalid',
   'team_rule_no_project', 'team_audit_unavailable',
   // Row 175 round 2b: regenerate, edit and resend, branch, ask a teammate, plan decisions.
-  'team_turn_not_latest', 'team_redo_forbidden', 'session_active', 'runtime_unavailable', 'runtime_submission_refused',
+  'team_turn_not_latest', 'team_redo_forbidden', 'team_redo_model_busy', 'session_active', 'runtime_unavailable', 'runtime_submission_refused',
   'operation_indeterminate', 'team_branch_refused', 'session_capacity', 'team_member_unavailable',
   'plan_decision_invalid', 'team_redo_attachments', 'application_turn_retry_refused', 'handoff_preparation_retry_refused',
   // Row 223 Phase 1: a teammate's message, the shared Next up queue, a stop, and a sent attachment.
@@ -70,6 +70,10 @@ const HOST = Object.freeze([
   'team_execution_unavailable', 'team_execution_off', 'team_dep_prepare_off', 'team_execution_busy', 'team_execution_invalid',
   'team_execution_no_projects_root', 'team_execution_write_failed', 'team_dep_busy', 'team_dep_no_manifests',
   'team_dep_manifest_ambiguous', 'team_dep_manifest_invalid', 'team_dep_manifests_too_large',
+  // Row 272: project tickets.
+  'team_tickets_off', 'team_tickets_unavailable', 'team_ticket_not_found', 'team_ticket_conflict', 'team_ticket_limit',
+  'team_ticket_comment_limit', 'team_ticket_not_author', 'team_ticket_assignee_invalid', 'team_ticket_source_invalid',
+  'team_ticket_write_failed', 'team_ticket_suggestion_closed',
 ]);
 
 const PROJECT_REASONS = Object.freeze([...new Set([...CLIENT, ...HOST, ...VIEW_ENDING])]);

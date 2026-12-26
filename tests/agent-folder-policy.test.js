@@ -94,3 +94,14 @@ test('a separate models folder, passed beside the profile, is closed to project 
   const nested = { ...WIN, protectedPaths: ['C:\\Users\\pat\\AppData\\Roaming\\jenny', 'D:\\Data\\JennyModels'] };
   assert.equal(agentFolderRefusal('D:\\Data', nested), 'protected_folder', 'a folder above the models folder');
 });
+
+test('JB-477: a .git or .jenny folder, and the whole of ~/.config, are refused on every platform', () => {
+  for (const [folder, how] of [['G:\\work\\app\\.git', WIN], ['G:\\work\\app\\.GIT.\\hooks', WIN], ['G:\\work\\app\\.jenny', WIN], ['/srv/app/.git', LINUX]]) {
+    assert.equal(agentFolderRefusal(folder, how), 'protected_folder', folder);
+  }
+  for (const [folder, how] of [['C:\\Users\\pat\\.config', WIN], ['C:\\Users\\pat\\.config\\tool', WIN], ['/Users/pat/.config', MAC], ['/Users/pat/.config/x', MAC], ['/home/pat/.config', LINUX]]) {
+    assert.equal(agentFolderRefusal(folder, how), 'protected_folder', folder);
+  }
+  assert.equal(agentFolderRefusal('G:\\work\\app\\.github', WIN), null);
+  assert.equal(agentFolderRefusal('G:\\work\\dotfiles\\.config', WIN), null, 'a project may keep its own .config');
+});

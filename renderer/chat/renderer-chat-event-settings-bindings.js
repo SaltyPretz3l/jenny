@@ -11,10 +11,6 @@
   root.rendererChatEventSettingsBindings = factory(root.modelCapabilityUtils, root.rendererAsyncFence, root.rendererComposerV2State, root.reasoningEffortProfiles, root.inventorySegmentedControl);
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (modelCapabilityUtils, asyncFence, composerState, reasoningEffortProfiles, segmentedControl) {
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
-  // Acknowledges this warning copy only; backend tool permissions remain separate.
-  // One acknowledgement per project (owner, 2026-09-28): v1 was one global key.
-  const AUTO_RUN_WARNING_ACK_PREFIX = 'jenny.auto-run-warning-ack.v2:';
-  const GENERAL_PROJECT_ID = 'project_general';
   function createSettingsEventBindings(deps) {
     const {
       // DOM
@@ -35,7 +31,6 @@
       showComposerActionError,
       setComposerStatusNotice,
       clearComposerStatusNotice,
-      getAutoRunWarningStorage = () => globalThis.localStorage,
     } = deps || {};
 
     const isPlanCapableModel = modelCapabilityUtils?.isPlanCapableModel;
@@ -51,9 +46,6 @@
       full_auto: jt('composer.runMode.fullAutoToast', 'Run mode: Full auto — Jenny acts without asking'),
     });
     let runModeControlRegistered = false;
-    const autoRunConfirmedProjects = new Set();
-    let autoRunConfirmInFlight = null;
-    let autoRunConfirmDialog = null;
     // Split view W2-2a: the preferences of the session `sessionId` names (a
     // pane's rail); no id, no reader or an unlisted session reads the current
     // (active) preferences exactly as before.
@@ -89,8 +81,11 @@
       ) {
         return;
       }
+      // The notice is keyed to the chat whose mode changed, so split view draws it under that chat's pane.
+      const noticeSessionId = String(sessionId || state.currentSessionId || '').trim();
       if (!planModeNext) {
-        if (typeof clearComposerStatusNotice === 'function') {
+        const shownFor = String(state.ui.composerStatusNoticeSessionId || '').trim();
+        if (typeof clearComposerStatusNotice === 'function' && (!shownFor || !noticeSessionId || shownFor === noticeSessionId)) {
           clearComposerStatusNotice({ owner: PLAN_MODE_HINT_OWNER });
         }
         return;
@@ -112,7 +107,7 @@
         : (modelName || jt('composer.runMode.currentModel', 'the current model'));
       setComposerStatusNotice(
         jt('composer.runMode.modelCapabilityWarning', 'Heads up — {model} may not follow a multi-step plan reliably. Plan mode works best with larger models.', { model: label }),
-        { owner: PLAN_MODE_HINT_OWNER, tone: 'warning' }
+        { owner: PLAN_MODE_HINT_OWNER, tone: 'warning', ...(noticeSessionId ? { sessionId: noticeSessionId } : {}) }
       );
     }
 
@@ -301,88 +296,6 @@
       return Boolean(chip && !chip.disabled);
     }
 
-    // The project the send's session belongs to; a session without one is in
-    // the General project.
-    function autoRunProjectId(sessionId) {
-      const id = String(sessionId || state?.currentSessionId || '').trim();
-      const session = id && Array.isArray(state?.sessions)
-        ? state.sessions.find((entry) => entry?.id === id) : null;
-      return String(session?.project_id || '').trim() || GENERAL_PROJECT_ID;
-    }
-
-    // Asked on the first Auto SEND in each project, never while switching
-    // modes (owner, dogfood FG-003); the acknowledgement persists per project.
-    async function confirmAutoRun(sessionId = '') {
-      if (fullAutoStatus(sessionId) === 'armed') return true; // already accepted the stronger warning
-      const projectId = autoRunProjectId(sessionId);
-      if (autoRunConfirmedProjects.has(projectId)) return Promise.resolve(true);
-      try {
-        if (getAutoRunWarningStorage()?.getItem(AUTO_RUN_WARNING_ACK_PREFIX + projectId) === '1') {
-          autoRunConfirmedProjects.add(projectId);
-          return true;
-        }
-      } catch (_error) { /* Unavailable storage keeps the warning enabled. */ }
-      if (autoRunConfirmInFlight) {
-        if (autoRunConfirmInFlight.projectId === projectId) return autoRunConfirmInFlight.promise;
-        // One dialog at a time: another project's prompt settles first.
-        const other = autoRunConfirmInFlight.promise;
-        return other.then(() => confirmAutoRun(sessionId));
-      }
-      const confirmDialogFactory = globalThis.rendererIdeConfirmDialog?.createIdeConfirmDialog;
-      const helpOverlayFactory = globalThis.inventoryHelpOverlay?.createHelpOverlay;
-      if (typeof confirmDialogFactory !== 'function' || typeof helpOverlayFactory !== 'function') {
-        if (autoRunConfirmDialog !== false) {
-          appendClientLog?.('WARN', 'run_mode.auto_confirm_unavailable', {
-            confirmDialogAvailable: typeof confirmDialogFactory === 'function',
-            helpOverlayAvailable: typeof helpOverlayFactory === 'function',
-          });
-          autoRunConfirmDialog?.dispose?.();
-          autoRunConfirmDialog = false;
-        }
-        return Promise.resolve(false);
-      }
-      if (!autoRunConfirmDialog) {
-        autoRunConfirmDialog = confirmDialogFactory({
-          document,
-          actionButton: globalThis.inventoryActionButton,
-          helpOverlayFactory,
-          hostId: 'composerAutoRunConfirmOverlay',
-        });
-      }
-      const pending = Promise.resolve(autoRunConfirmDialog.confirm({
-        title: jt('runMode.autoConfirm.title', 'Turn on Auto run?'),
-        message: jt('runMode.autoConfirm.bodyWithIdle', 'In Auto, tools run without asking, even file changes and project Python, which can reach beyond it. Denies ask; blocked commands are refused.') + ' ' + (Number(state.unattendedGuardMinutes) > 0
-          ? jt('runMode.autoConfirm.idleOn', 'Inactivity pause is enabled after {minutes} minutes without keyboard or mouse input.', { minutes: state.unattendedGuardMinutes })
-          : jt('runMode.autoConfirm.idleOff', 'Inactivity pause is off: Auto continues while you are away.')) + ' ' + jt('runMode.autoConfirm.idleSettingsPermissions', 'Change this in Settings > Permissions > Pause Auto when you are away.'),
-        confirmLabel: jt('runMode.autoConfirm.confirm', 'Turn on Auto'),
-        cancelLabel: jt('common.cancel', 'Cancel'),
-        variant: 'danger',
-      })).then((confirmed) => {
-        if (autoRunConfirmInFlight?.promise !== pending) return false;
-        if (confirmed === true) {
-          autoRunConfirmedProjects.add(projectId);
-          try {
-            getAutoRunWarningStorage()?.setItem(AUTO_RUN_WARNING_ACK_PREFIX + projectId, '1');
-          } catch (_error) { /* Keep the explicit acknowledgement for this renderer. */ }
-        }
-        return confirmed === true;
-      }, () => false).finally(() => {
-        if (autoRunConfirmInFlight?.promise === pending) autoRunConfirmInFlight = null;
-      });
-      autoRunConfirmInFlight = { projectId, promise: pending };
-      return pending;
-    }
-
-    // The send boundary's gate (renderer-send-utils startPromptSend): every send
-    // path -- composer, edit-and-resend, regenerate, Resume -- asks here, so the
-    // warning no longer depends on the chip having asked first (FG-003).
-    // A plain `true` when nothing needs asking keeps the send synchronous (its
-    // queued-context stash is atomic); a Promise only while the dialog is due.
-    function confirmAutoSend(sessionId = '') {
-      if (currentRunMode(sessionId) !== 'auto' || autoRunConfirmedProjects.has(autoRunProjectId(sessionId)) || fullAutoStatus(sessionId) === 'armed') return true;
-      return confirmAutoRun(sessionId);
-    }
-
     function persistRunMode(next, source, activityToken, sessionId) {
       const previousValue = getRuntimePreferenceSnapshot(sessionId);
       return runRuntimePreferenceActivity(withSession({
@@ -417,9 +330,7 @@
       if (next === previousRunMode) return fullAutoStatus(sessionId) === 'armed' && next === 'auto' ? turnOffFullAuto() : Promise.resolve(false);
       runModeActivityGate.bump();
       const activityToken = runModeActivityGate.capture();
-      // Switching modes never asks: the first Auto send in each project does
-      // (confirmAutoSend at the send boundary), so cycling Ask -> Auto ->
-      // Plan no longer stops on a dialog (owner, dogfood FG-003). The one
+      // Switching modes and sending in Auto never ask (owner, 2026-12-22). The one
       // exception: leaving Propose with suggestions still waiting asks Keep or
       // Discard (row 35); nothing is applied either way.
       if (previousRunMode !== 'propose') return persistRunMode(next, source, activityToken, sessionId);
@@ -533,8 +444,6 @@
       cycleRunMode,
       togglePlanMode,
       setRunMode,
-      confirmAutoRun,
-      confirmAutoSend,
       currentRunMode,
       fullAutoStatusForChip: (chip) => fullAutoStatus(chipSessionId(chip)),
       syncFullAutoChips,
@@ -542,10 +451,6 @@
 
     function dispose() {
       runModeActivityGate.bump();
-      autoRunConfirmedProjects.clear();
-      autoRunConfirmInFlight = null;
-      autoRunConfirmDialog?.dispose?.();
-      autoRunConfirmDialog = null;
       if (runModeControlRegistered && globalThis.rendererRunModeControl === runModeControl) {
         delete globalThis.rendererRunModeControl;
       }

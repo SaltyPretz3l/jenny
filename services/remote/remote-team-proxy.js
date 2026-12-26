@@ -7,8 +7,8 @@
 // decides what is allowed; this module adds no authority.
 //
 // - Every call to the team service goes through `call`, which refuses a method
-//   outside ALLOWED_TEAM_METHODS. Nothing here names a host, invite, member,
-//   rule, setting, model, board, file or attachment method.
+//   outside ALLOWED_TEAM_METHODS (remote-team-methods.js). What a phone with
+//   Full control adds goes through `door.callFull` and a closed list of its own.
 // - Every answer is rebuilt field by field into a fresh object with bounded
 //   strings; a team answer is data and is never spread into a phone answer.
 // - A conversation a phone opens holds one of Desktop's viewer slots; the slot
@@ -16,23 +16,12 @@
 // - "Know" facts (own role, project roles, names, ids) come from reads already
 //   made and are used to refuse early (deny only); the host still decides.
 const { remoteError, isRemoteError } = require('./remote-errors');
+const { ALLOWED_TEAM_METHODS, FULL_TEAM_METHODS, mapFullFailure } = require('./remote-team-methods');
 const {
   TEAM_ROLES, PROJECT_ROLES, JENNY_TOKEN, ids, isRecord, list, count, token, line, body, channelKind, projectOfChannel,
   mapFailure, askWire, conversationRow, publicRow, channelMessage, projectSnapshot, allowRefusal, refusalError,
   threadRows, threadView,
 } = require('./remote-team-projection');
-
-const ALLOWED_TEAM_METHODS = (() => {
-  const methods = new Set([
-    'status', 'chatOverview', 'chatHistory', 'chatThread', 'chatPost', 'chatReact', 'chatDmOpen', 'projectList',
-    'projectConversations', 'conversationOpen', 'conversationClose', 'conversationMessagePost', 'conversationSend',
-    'conversationQueueRemove', 'conversationThreadRead', 'conversationThreadPost', 'conversationDecide',
-  ]);
-  for (const name of ['add', 'delete', 'clear']) {
-    Object.defineProperty(methods, name, { value() { throw new TypeError('ALLOWED_TEAM_METHODS is frozen'); } });
-  }
-  return Object.freeze(methods);
-})();
 
 const CACHE_TTL_MS = 30 * 1000;
 const MIN_REFRESH_MS = 2 * 1000;
@@ -66,8 +55,8 @@ function createRemoteTeamProxy({ getService = () => null, isForceLocal = () => f
     if (!service()) throw remoteError('team_unavailable');
   }
 
-  async function call(method, payload) {
-    if (!ALLOWED_TEAM_METHODS.has(method)) throw new TypeError('team_method_not_allowed');
+  const through = (allowed, failure) => async (method, payload) => {
+    if (!allowed.has(method)) throw new TypeError('team_method_not_allowed');
     assertAvailable();
     let answer;
     try {
@@ -76,9 +65,13 @@ function createRemoteTeamProxy({ getService = () => null, isForceLocal = () => f
     } catch {
       throw remoteError('team_unavailable');
     }
-    if (!isRecord(answer) || answer.ok !== true) throw mapFailure(answer && answer.error);
+    if (failure === null && isRecord(answer)) return answer;
+    if (!isRecord(answer) || answer.ok !== true) throw failure ? failure(answer) : remoteError('team_unavailable');
     return answer;
-  }
+  };
+  const call = through(ALLOWED_TEAM_METHODS, (answer) => mapFailure(answer && answer.error));
+  // The same door, but a refusal is answered as said (for the caller that reads its reason).
+  const send = through(ALLOWED_TEAM_METHODS, null);
 
   const op = (fn) => async (actor, params) => {
     assertAvailable();
@@ -465,6 +458,17 @@ function createRemoteTeamProxy({ getService = () => null, isForceLocal = () => f
     return { reply_id: ids.printable(answer.reply_id), reply_count: count(answer.reply_count) };
   }
 
+  // `conversationOpen` does not wait for the view it sends, so the decision can reach the host first: it is sent again
+  // after a fresh look (a round trip behind that view), twice at most (JB-527).
+  async function decide(payload, look) {
+    for (let attempt = 0; ; attempt += 1) {
+      const answer = await send('conversationDecide', payload);
+      if (answer.ok === true) return;
+      if (answer.error?.reason !== 'approval_not_viewing' || attempt >= 2) throw mapFailure(answer.error);
+      await look();
+    }
+  }
+
   async function approvalResolve(actor, params) {
     if (params.decision !== 'approve_once' && params.decision !== 'deny' && params.decision !== 'deny_guided') {
       throw remoteError('desktop_only', 'always_allow');
@@ -472,28 +476,28 @@ function createRemoteTeamProxy({ getService = () => null, isForceLocal = () => f
     assertMayWrite(params.team_id, sessionProjects.get(slotKey(params.team_id, params.session_id)) || '');
     const { team_id, session_id, stream_id, approval_id, decision_revision } = params;
     const payload = { team_id, session_id, stream_id, approval_id, decision_revision, approved: params.decision === 'approve_once' };
-    if (params.decision === 'approve_once') {
-      // R5.2 (security review): Allow once is checked against the row as the host holds it now. A look opened only
-      // for the check is let go right after it: Desktop's own view is held apart (JB-004), so closing it ends nothing else.
-      const key = slotKey(params.team_id, params.session_id);
-      const open = await call('conversationOpen', { team_id: params.team_id, session_id: params.session_id });
-      // Read after the open: the phone may have opened or closed its own look meanwhile (JB-026).
-      const held = holds(actor.device_id, params.team_id, params.session_id);
-      let refusal;
-      try {
-        takeSlot(actor.device_id, params.team_id, params.session_id);
-        refusal = allowRefusal(open.snapshot, params.approval_id, params.decision_revision);
-      } finally {
-        if (!held) release(actor.device_id, key);
-      }
-      if (refusal) throw refusalError(refusal);
-    }
     if (params.decision === 'deny_guided') {
       const guidance = String(params.guidance || '').trim();
       if (Array.from(guidance).length > GUIDANCE_MAX_CHARS) throw remoteError('invalid_request', 'guidance_too_long');
       payload.guidance = guidance;
     }
-    await call('conversationDecide', payload);
+    // The host takes a decision only from a viewer; Allow once is also checked against its row now (R5.2). This look
+    // takes no viewer slot (it evicts no room) and is let go after: Desktop's own view is held apart (JB-004).
+    let looked = false;
+    const look = () => { looked = true; return call('conversationOpen', { team_id, session_id }); };
+    try {
+      if (params.decision === 'approve_once') {
+        const open = await look();
+        const refusal = allowRefusal(open.snapshot, approval_id, decision_revision, params.display_digest);
+        if (refusal) throw refusalError(refusal);
+      } else if (!holds(actor.device_id, team_id, session_id)) {
+        await look();
+      }
+      await decide(payload, look);
+    } finally {
+      // Read after the awaits: a phone may have opened or closed its own look meanwhile (JB-026).
+      if (looked && !slots.has(slotKey(team_id, session_id))) closeHost(slotKey(team_id, session_id));
+    }
     return { resolved: true, decision: params.decision };
   }
 
@@ -576,6 +580,10 @@ function createRemoteTeamProxy({ getService = () => null, isForceLocal = () => f
 
   return Object.freeze({
     handlers,
+    // For the adapters of Full control (remote-team-adapters.js), which share what is remembered here.
+    door: Object.freeze({
+      callFull: through(FULL_TEAM_METHODS, mapFullFailure), op, assertMayWrite, forget, forgetSlot, namesOf, identityOf, projectsOf,
+    }),
     summary,
     inboxItems,
     isJoined,

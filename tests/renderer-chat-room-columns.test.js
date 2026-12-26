@@ -1,46 +1,52 @@
+/* global document, window, getComputedStyle, requestAnimationFrame */
 'use strict';
 
 // new-test-file: row 206 wave 3 (C16, C17) makes Session a column of its own beside the detail pane: the fit rule,
 // Back, Close, Maximize and the waiting notice are a new surface, and tests/renderer-chat-right-rail.test.js is near
 // its line cap. The binding in JSDOM with the real workbench (tests/helpers/chat-workbench-rig.js).
 
+const path = require('node:path');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { solveRoom, SESSION_WIDTH } = require('../renderer/chat/renderer-chat-right-drawer');
+const { solveRoom, SESSION_WIDTH, CHAT_COMFORT } = require('../renderer/chat/renderer-chat-right-drawer');
 const { setup } = require('./helpers/chat-workbench-rig');
+const { SKIP, withBrowser } = require('./helpers/composer-layout-harness');
+
+const ROOT = path.resolve(__dirname, '..');
 
 const key = (rig, name) => rig.doc.activeElement.dispatchEvent(new rig.win.KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
 const action = (rig, name) => rig.q(`.chat-right-drawer [data-drawer-action="${name}"]`);
 
-test('the fit rule: both columns while the room holds them, then the pane takes Session\'s place, then it folds', () => {
-  assert.equal(SESSION_WIDTH, 280);
-  const at = (room, cls, open = {}) => solveRoom({
-    room, rail: 38, centreMin: 360, chatsStrip: 32, sessionWidth: 280, sessionOpen: open.session !== false, detailOpen: open.detail !== false,
-    wanted: cls === 'wide' ? 480 : 340, min: cls === 'wide' ? 320 : 280,
+test('the fit rule: Session shows while it leaves the chat its comfortable width; then the pane has its place, then folds', () => {
+  assert.deepEqual([SESSION_WIDTH, CHAT_COMFORT], [280, 480]);
+  const at = (room, cls, o = {}) => solveRoom({
+    room, rail: 38, centreMin: o.centreMin || 360, comfort: CHAT_COMFORT, chatsStrip: 32, chatsWidth: o.chats || 32, sessionWidth: 280,
+    sessionOpen: o.session !== false, detailOpen: o.detail !== false, wanted: o.wanted || (cls === 'wide' ? 480 : 340), min: cls === 'wide' ? 320 : 280,
   });
-  assert.deepEqual(at(1180, 'wide'), { session: 'inline', detail: { mode: 'inline', width: 470, max: 470 } }, '1180: the pane gets 470 and the chat sits at 360');
-  assert.deepEqual(at(1600, 'wide'), { session: 'inline', detail: { mode: 'inline', width: 480, max: 890 } });
-  // Both fit from 990 for a compact view and 1030 for a wide one.
-  assert.deepEqual(at(990, 'compact'), { session: 'inline', detail: { mode: 'inline', width: 280, max: 280 } });
-  assert.deepEqual(at(989, 'compact'), { session: 'covered', detail: { mode: 'inline', width: 340, max: 559 } }, 'below it the pane has Session\'s place');
-  assert.equal(at(1030, 'wide').session, 'inline');
-  assert.equal(at(1029, 'wide').session, 'covered');
-  // One column holds down to 710 and 750; below that nothing is docked.
+  // 38 + 32 + 280 + 480 leaves 770 of a 1600px room to the pane.
+  assert.deepEqual(at(1600, 'wide'), { session: 'inline', detail: { mode: 'inline', width: 480, max: 1170 } }, 'the pane may grow past Session');
+  assert.equal(at(1600, 'wide', { wanted: 770 }).session, 'inline');
+  assert.deepEqual(at(1600, 'wide', { wanted: 771 }), { session: 'covered', detail: { mode: 'inline', width: 771, max: 1170 } }, 'a wider pane sends Session away');
+  assert.equal(at(1310, 'wide').session, 'inline');
+  assert.equal(at(1309, 'wide').session, 'covered');
+  // Chats counts as wide as it is.
+  assert.equal(at(1600, 'wide', { chats: 320 }).session, 'inline');
+  assert.equal(at(1600, 'wide', { chats: 323 }).session, 'covered');
+  assert.equal(at(1118, 'wide', { chats: 320, detail: false }).session, 'inline');
+  assert.equal(at(1117, 'wide', { chats: 320, detail: false }).session, 'folded', 'Chats alone can send it away');
+  // Two chats keep their own floor.
+  assert.equal(at(1410, 'compact', { centreMin: 720 }).session, 'inline');
+  assert.equal(at(1409, 'compact', { centreMin: 720 }).session, 'covered');
+  // The pane alone beside the chat, then nothing docked.
   assert.deepEqual(at(710, 'compact'), { session: 'covered', detail: { mode: 'inline', width: 280, max: 280 } });
   assert.deepEqual(at(709, 'compact'), { session: 'folded', detail: { mode: 'folded', width: 0, max: 279 } });
-  assert.deepEqual(at(750, 'wide'), { session: 'covered', detail: { mode: 'inline', width: 320, max: 320 } });
-  assert.deepEqual(at(749, 'wide'), { session: 'inline', detail: { mode: 'folded', width: 0, max: 319 } }, 'Session alone still fits');
-  // Each alone.
-  assert.deepEqual(at(710, 'wide', { detail: false }), { session: 'inline', detail: { mode: 'closed', width: 0, max: 280 } });
-  assert.equal(at(709, 'wide', { detail: false }).session, 'folded');
-  assert.deepEqual(at(750, 'wide', { session: false }), { session: 'closed', detail: { mode: 'inline', width: 320, max: 320 } });
-  assert.equal(at(1180, 'wide', { session: false }).detail.width, 480);
+  assert.deepEqual(at(1600, 'wide', { session: false }), { session: 'closed', detail: { mode: 'inline', width: 480, max: 1170 } });
 });
 
-test('1180px: Session and the detail pane are both docked; narrower, the pane takes Session\'s place with Back', async () => {
+test('Session and the detail pane are both docked; in a narrower room the pane takes Session\'s place with Back', async () => {
   let shown = 0;
-  const rig = setup({ width: 1180, onSessionShown: () => { shown += 1; } });
+  const rig = setup({ width: 1600, onSessionShown: () => { shown += 1; } });
   rig.bench.mount();
   const session = rig.q('#chatSessionColumn');
   rig.icon('session').click();
@@ -49,15 +55,14 @@ test('1180px: Session and the detail pane are both docked; narrower, the pane ta
   assert.deepEqual(Array.from(rig.q('#chatWorkbench').children).map((c) => c.className.split(' ').pop()),
     ['chat-workbench-split', 'chat-session-column', 'chat-right-sash', 'chat-right-drawer', 'chat-right-rail'], 'Chats | Chat | Session | Detail | Rail');
   assert.equal(session.style.flex, '0 0 280px');
-  assert.equal(rig.basis(), 470, 'the pane gets what is left above the chat\'s 360px floor');
-  assert.equal(rig.q('.chat-workbench-split').getBoundingClientRect().width, 392, 'the folded Chats strip and the chat at its floor');
+  assert.equal(rig.basis(), 480);
   assert.deepEqual([rig.bench.isViewVisible('session'), rig.bench.isViewVisible('changes')], [true, true]);
   assert.deepEqual(rig.controls(), ['wide', 'maximize', 'close'], 'no Back while both show');
   assert.equal(session.querySelector('[data-drawer-action]'), null, 'Session has no header');
   assert.deepEqual([rig.saved().session.open, rig.saved().rightDrawer.open, rig.saved().rightDrawer.activeView], [true, true, 'changes']);
 
-  await rig.resize(1000);
-  assert.equal(session.hidden, true, 'a wide view and Session need 1030px');
+  await rig.resize(1590);
+  assert.equal(session.hidden, true, 'with Chats at 320px the chat would be under 480px');
   assert.deepEqual([rig.bench.getDrawerState().sessionMode, rig.bench.getDrawerState().mode], ['covered', 'inline']);
   assert.equal(rig.icon('session').getAttribute('aria-pressed'), 'false');
   assert.equal(rig.saved().session.open, true, 'Session stays open underneath');
@@ -74,14 +79,86 @@ test('1180px: Session and the detail pane are both docked; narrower, the pane ta
   assert.deepEqual([rig.bench.isViewVisible('session'), rig.bench.isViewVisible('changes')], [false, true], 'a view opened beside a Session that cannot stay takes its place');
   rig.icon('session').click();
   assert.deepEqual([rig.bench.isViewVisible('session'), rig.bench.isViewVisible('changes')], [true, false], 'the Session icon is Back too');
-
-  await rig.resize(1180);
-  rig.icon('project').click();
-  await rig.resize(990);
-  assert.deepEqual([rig.bench.isViewVisible('session'), rig.bench.isViewVisible('project'), rig.basis()], [true, true, 280], 'a compact view and Session fit from 990px');
-  await rig.resize(989);
-  assert.equal(rig.bench.getDrawerState().sessionMode, 'covered');
   assert.equal(shown, 3, 'a covered Session is not on screen again until it shows');
+});
+
+test('folding or widening Chats brings Session back or sends it away', () => {
+  const rig = setup({ width: 1500 });
+  rig.bench.mount();
+  rig.icon('session').click();
+  rig.icon('changes').click();
+  assert.equal(rig.bench.getDrawerState().sessionMode, 'covered');
+  rig.bench.toggle('chats');
+  assert.equal(rig.bench.getDrawerState().sessionMode, 'inline', 'Chats folded: there is room');
+  rig.bench.toggle('chats');
+  assert.equal(rig.bench.getDrawerState().sessionMode, 'covered');
+});
+
+test('dragging the pane wider sends Session away under the pointer and narrower brings it back; a cancelled drag undoes it', () => {
+  const rig = setup({ width: 1600 });
+  rig.bench.mount();
+  const session = rig.q('#chatSessionColumn');
+  rig.icon('session').click();
+  rig.icon('changes').click();
+  const pointer = (target, type, clientX) => target.dispatchEvent(new rig.win.MouseEvent(type, { bubbles: true, cancelable: true, clientX }));
+  const sash = () => rig.q('.chat-right-sash');
+  pointer(sash(), 'pointerdown', 1000);
+  pointer(rig.win, 'pointermove', 900);
+  assert.deepEqual([rig.basis(), session.hidden, session.dataset.fade], [580, true, 'true'], 'before the pointer is up');
+  pointer(rig.win, 'pointermove', 1000);
+  assert.deepEqual([rig.basis(), session.hidden], [480, false], 'back again');
+  pointer(rig.win, 'pointermove', 900);
+  pointer(sash(), 'pointercancel', 900);
+  assert.deepEqual([rig.basis(), session.hidden, rig.bench.getDrawerState().sessionMode], [480, false, 'inline'], 'cancelled');
+  pointer(sash(), 'pointerdown', 1000);
+  pointer(rig.win, 'pointermove', 900);
+  pointer(rig.win, 'pointerup', 900);
+  assert.deepEqual([rig.saved().rightDrawer.wideWidth, rig.bench.getDrawerState().sessionMode, rig.saved().session.open], [580, 'covered', true]);
+  assert.deepEqual(rig.controls(), ['back', 'wide', 'maximize', 'close']);
+});
+
+test('Session fades where it stood and the row takes its new shape at once; coming back it fades in; reduced motion does neither', { skip: SKIP }, async () => {
+  await withBrowser(async (browser) => {
+    const context = await browser.newContext({ viewport: { width: 1600, height: 600 } });
+    const page = await context.newPage();
+    await page.setContent('<!doctype html><html data-active-view="chat"><body style="margin:0"><div id="room" class="chat-workbench" style="height:600px"><div id="chat" class="chat-workbench-split"></div></div></body></html>');
+    for (const sheet of ['styles/foundation.css', 'styles/chat-workbench.css', 'styles/chat-right-rail.css']) await page.addStyleTag({ path: path.join(ROOT, sheet) });
+    for (const script of ['renderer/features/renderer-ide-workbench-sash.js', 'renderer/chat/renderer-chat-right-drawer.js']) await page.addScriptTag({ path: path.join(ROOT, script) });
+    await page.addStyleTag({ content: ':root { --motion-duration-regular: 400ms; }' }); // long enough to read half way
+    await page.evaluate(() => {
+      const room = document.getElementById('room');
+      window.drawer = window.rendererChatRightDrawer.createChatRightDrawer({
+        doc: document, win: window, sashLib: window.rendererIdeWorkbenchSash, actionButton: () => '<button></button>', labelOf: (id) => id,
+        state: { sessionOpen: true, open: true, activeView: 'changes', compactWidth: 340, wideWidth: 480, hiddenTools: [] },
+        getRoomWidth: () => 1600, getCentreMin: () => 360, chatsStrip: 32, getChatsWidth: () => 32, getFontScale: () => 1, isInside: () => true,
+      });
+      const rail = document.createElement('div');
+      rail.className = 'chat-right-rail';
+      room.append(window.drawer.session, window.drawer.drawer, rail);
+      window.drawer.layout();
+      window.read = () => {
+        const style = getComputedStyle(window.drawer.session);
+        const box = window.drawer.session.getBoundingClientRect();
+        return { display: style.display, opacity: Number(style.opacity), left: box.left, width: box.width, chat: document.getElementById('chat').getBoundingClientRect().width };
+      };
+      window.settle = () => Promise.all(window.drawer.session.getAnimations().map((a) => a.finished)).then(() => new Promise((done) => requestAnimationFrame(() => done(window.read()))));
+      window.halfWay = () => { const all = window.drawer.session.getAnimations(); all.forEach((a) => { a.pause(); a.currentTime = 200; }); const now = window.read(); all.forEach((a) => a.play()); return { ...now, running: all.length }; };
+    });
+    const docked = await page.evaluate(() => window.read());
+    assert.deepEqual([docked.opacity, docked.width], [1, 280], 'the first layout does not fade');
+    const leaving = await page.evaluate(() => { window.drawer.setWidth(900); return window.halfWay(); });
+    assert.ok(leaving.running > 0 && leaving.opacity > 0 && leaving.opacity < 1, `half way out: ${JSON.stringify(leaving)}`);
+    assert.ok(Math.abs(leaving.left - docked.left) <= 1 && leaving.width === 280, `where it stood: ${leaving.left} and ${docked.left}`);
+    assert.equal(leaving.chat, 1600 - 38 - 1 - 900, 'the chat has its final width already');
+    assert.equal((await page.evaluate(() => window.settle())).display, 'none');
+    const coming = await page.evaluate(() => { window.drawer.setWidth(480); return window.halfWay(); });
+    assert.ok(coming.running > 0 && coming.opacity > 0 && coming.opacity < 1, `half way in: ${JSON.stringify(coming)}`);
+    assert.equal(coming.chat, docked.chat);
+    assert.equal((await page.evaluate(() => window.settle())).opacity, 1);
+    assert.equal(await page.evaluate(() => window.drawer.session.dataset.fade), undefined, 'the mark leaves with the fade');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    assert.equal(await page.evaluate(() => { window.drawer.setWidth(900); return window.read().display; }), 'none');
+  });
 });
 
 test('narrower than one column: Session folds and stays open; its icon opens it over the chat', async () => {

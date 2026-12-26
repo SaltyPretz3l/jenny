@@ -183,7 +183,7 @@
 ::highlight(chat-search-match),
 ::highlight(chat-search-match-1) {
   background-color: var(--find-match-bg);
-  color: inherit;
+  color: var(--text-primary);
 }
 
 ::highlight(chat-search-current),

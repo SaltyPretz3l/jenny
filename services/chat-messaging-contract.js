@@ -38,6 +38,7 @@ const REASON_CLASSES = Object.freeze({
   invalid_request: [CODES.INVALID_REQUEST, false],
   not_found: [CODES.INVALID_REQUEST, false],
   self_send: [CODES.INVALID_REQUEST, false],
+  body_too_long: [CODES.INVALID_REQUEST, false], // row 257 Wave 6: a message between helpers is short
   source_ineligible: [CODES.INVALID_REQUEST, false],
   recipient_ineligible: [CODES.INVALID_REQUEST, false],
   unavailable: [CODES.UNAVAILABLE, false],

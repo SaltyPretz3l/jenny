@@ -35,7 +35,10 @@ from sidecar.ai.error_codes import (
     CMP_CHAT_STREAM_FAILED,
     CMP_PROTO_VERSION_MISMATCH,
 )
-from sidecar.ai.routing.iteration_limits import effective_max_tools_per_turn
+from sidecar.ai.routing.iteration_limits import (
+    UNLIMITED_LOCAL_SEGMENT_ITERATIONS,
+    effective_max_tools_per_turn,
+)
 from sidecar.ai.routing.plan_mode_transition import context_with_plan_decision
 from sidecar.ai.routing.route_policy_runtime import with_request_safety
 from sidecar.ai.routing.tool_resource_deferral import ToolLoopSuspended
@@ -225,8 +228,12 @@ def _fresh_build_budget(plan: Any, max_loop_wall_seconds: float, task_cap: int) 
         except (TypeError, ValueError, OverflowError):
             pass
     remaining = int(getattr(plan, "remaining_iterations", 0) or 0)
-    if remaining < task_cap:
-        updates["remaining_iterations"] = task_cap
+    # Completed plus remaining steps stay inside one execution segment, which the
+    # continuation checkpoint enforces; an unlimited (row 261) cap would overshoot it.
+    completed = max(int(getattr(plan, "completed_iterations", 0) or 0), 0)
+    target = min(task_cap, max(UNLIMITED_LOCAL_SEGMENT_ITERATIONS - completed, 0))
+    if remaining < target:
+        updates["remaining_iterations"] = target
     return replace(plan, **updates) if updates else plan
 
 

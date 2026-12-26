@@ -252,6 +252,19 @@ test('JENNY_WINDOW_OFFSCREEN places an agent window off every display; a normal 
   assert.notEqual(normalBW.created[0].options.x, -20000, 'only the inactive reveal of agent launches honours it');
 });
 
+test('an off-screen window stays off-screen when the profile was last maximized', () => {
+  const maximizedAfterReveal = (env) => {
+    const windowStateService = { getInitialWindowOptions: () => ({ width: 1600, height: 930, isMaximized: true }), attach() {} };
+    const { deps, FakeBrowserWindow } = makeDeps({ revealWindowInactive: true, windowStateService, env });
+    createMainWindowWithDeps(deps);
+    const [win] = FakeBrowserWindow.created;
+    for (const [event, fn] of win.onceHandlers) if (event === 'ready-to-show') fn();
+    return win.maximized;
+  };
+  assert.equal(maximizedAfterReveal({ JENNY_WINDOW_OFFSCREEN: '1' }), false);
+  assert.equal(maximizedAfterReveal({}), true, 'any other launch restores it');
+});
+
 test('registers the window via setMainWindow with the created instance and returns it', () => {
   const { deps, calls } = makeDeps();
   const returned = createMainWindowWithDeps(deps);

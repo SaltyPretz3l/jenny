@@ -13,7 +13,7 @@
 //   (`noteApprover`, from the router's Allow and the parked resume) or the rule that allowed it (`tool_use`'s
 //   `teamRuleSeq`), and its line counts; an unchanged file (a denied or failed call) adds nothing.
 //   `tool_approval_needed` takes the file's digest when a card opens, so an Allow can be checked against it
-//   (`targetChanged`, the router's live digest check).
+//   (`targetChanged`, the router's live digest check); a card that parks keeps the same digest (`cardDigest`, JB-441).
 // - `collisionFor`: whether a waiting write's file was changed in another conversation (or in Files) within
 //   COLLISION_WINDOW_MS and not reverted, or another approval waits on the same file (live cards and parked records).
 //   Computed from the snapshots and the approvals, so it holds across a restart.
@@ -158,10 +158,10 @@ function changeEntry({ id, sessionId = null, source, path, before, kept, after, 
  * approvals: team-approvals.js (projectOf, prompterFor). review: approval-review.js (targetPathOf). folders: the
  * confined read. snapshots: project-snapshots-store.js. backend(): lazily (pending approvals, session titles, the
  * running turn). parkedTargets(projectId): the open parked waits on files. onChanged(projectId, sessionId): a change
- * was added. enabled: the kill switch.
+ * was added. onRecorded(projectId, entry): the change itself, for a ticket's own copy (row 272). enabled: the kill switch.
  */
 function createProjectChangesTrack({
-  approvals, review, folders, snapshots, backend = () => null, parkedTargets = () => [], onChanged = () => {},
+  approvals, review, folders, snapshots, backend = () => null, parkedTargets = () => [], onChanged = () => {}, onRecorded = () => {},
   clock = Date.now, logger = null, enabled = true, randomBytes = crypto.randomBytes, heldMaxBytes = HELD_MAX_BYTES,
 }) {
   const log = safeLogger(logger);
@@ -255,7 +255,8 @@ function createProjectChangesTrack({
       after: now.bytes, postSha: now.sha256, prompter: record.prompter, approver, ruleSeq, at: clock() });
     const added = snapshots.add(record.projectId, entry, record.existed && record.kept ? record.bytes : null);
     if (added.ok !== true) { log('WARN', 'team_changes.record_failed', { project_id: record.projectId, reason: added.error?.reason }); return; }
-    attempt(() => onChanged(record.projectId, record.sessionId));
+    attempt(() => onChanged(record.projectId, record.sessionId, [entry.path]));
+    attempt(() => onRecorded(record.projectId, entry));
   }
 
   // A card opened: the file's digest now, for the live check at Allow.
@@ -291,7 +292,7 @@ function createProjectChangesTrack({
 
   /**
    * The router's live check at an Allow: true when the card's file is no longer what it was when the card opened (or
-   * can no longer be read). False when nothing was captured (not a file write, or the feature off).
+   * could not be read then or now, as for a card that waits). False when nothing was captured (not a file write, or the feature off).
    */
   async function targetChanged({ approvalId, projectId, toolName, input }) {
     if (!enabled || !isRuleTool(toolName) || typeof approvalId !== 'string') return false;
@@ -299,10 +300,16 @@ function createProjectChangesTrack({
     if (!captured) return false;
     const before = await captured;
     const target = targetOf(projectId, toolName, input);
-    if (!before?.ok || target === null || target !== before.path) return false;
+    if (!before?.ok || target === null || target !== before.path) return true;
     const now = await reader.digest(projectId, target);
     return !now.ok || now.existed !== before.existed || now.sha256 !== before.sha256;
   }
+
+  /**
+   * What the live card took of its file: a promise of { ok, path, existed, sha256 } ({ ok: false } for a file the read
+   * refused), or null when nothing was. A card withdrawn to wait durably reports no answer, so it is still here then.
+   */
+  const cardDigest = (approvalId) => digests.get(approvalId) ?? null;
 
   const titleOf = (sessionId) => {
     if (typeof sessionId !== 'string') return null;
@@ -360,7 +367,7 @@ function createProjectChangesTrack({
     return [() => { if (host.teamChanges === port) delete host.teamChanges; }, () => host.off?.('chat-stream', onStream)];
   }
 
-  return Object.freeze({ beforeWrite, onStream, noteApprover, targetChanged, collisionFor, titleOf, inFlight, attach,
+  return Object.freeze({ beforeWrite, onStream, noteApprover, targetChanged, cardDigest, collisionFor, titleOf, inFlight, attach,
     digestOf: reader.digest, waitingSession });
 }
 

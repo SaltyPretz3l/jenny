@@ -8,6 +8,10 @@ const { ROOT, waitFor, createBackend } = require('../helpers/session-runtime-std
 const { APPLICATION_TURN_SCHEDULED_CHECK } = require('../../services/backend/application-turns');
 const { RETENTION_MS } = require('../../services/session-runtime/terminal-retention-contract');
 const { projectTurn } = require('../../renderer/chat/renderer-stream-rehydrate');
+const { createChatMessagingService } = require('../../services/chat-messaging-wiring');
+const { closeReplacedRequests } = require('../../services/backend/parked-approval-service');
+const { createSessionMailStore } = require('../../services/backend/session-mail-store');
+const { makeSpawnedFrom } = require('../helpers/session-mail-fixtures');
 
 // Row 186 W0: the end-to-end scenario the parked-approval program builds against. A scheduled check asks
 // for read_file; nobody answers; the card parks; the app restarts; a later Approve runs the call once.
@@ -208,6 +212,69 @@ test('a parked approval survives a restart and Approve runs the call once withou
   } catch (error) { diagnose(t, env); throw error; } finally { await env.close(); }
 });
 
+// Row 212: a timed-out reply leaves its restart to the last reply still running, which may pause instead of ending.
+test('a reply that pauses makes the sidecar restart it was left, once, and is answered on the new process', { timeout: 55_000 }, async t => {
+  const env = await openCase(t);
+  env.open();
+  try {
+    const { sent } = await submitScheduledCheck(env, 'owed-restart');
+    const [approvalId] = await waitForCard(env.backend, sent.work_id);
+    const timedOut = env.backend.sidecarManager.process;
+    env.backend._restartWhenIdleProcess = timedOut;
+    const { parked } = await env.backend.parkToolApproval(approvalId, { trigger: 'timeout' });
+    await waitFor(() => env.backend.sessionRuntime.store.get(sent.work_id).status === 'paused');
+    assert.notEqual(env.backend.sidecarManager.process, timedOut);
+    const answered = await env.backend.answerParkedApproval({ parked_id: parked.parked_id, decision: 'approve' });
+    assert.equal(answered.ok, true, JSON.stringify(answered));
+    await waitFor(() => env.backend.sessionRuntime.store.get(sent.work_id).status === 'completed');
+    assert.deepEqual(env.logs.filter(row => row.event === 'sidecar.restart_requested').map(row => row.details?.reason ?? row.reason),
+      ['chat.timeout']);
+  } catch (error) { diagnose(t, env); throw error; } finally { await env.close(); }
+});
+
+// Row 248, defect 7: the start-up report repair took a turn that waits for the owner for one the restart ended.
+for (const [decision, report] of [
+  ['approve', ['completed', 'Finished after the approval.']],
+  ['deny', ['cancelled', 'The turn was cancelled before it produced an answer.']],
+]) {
+  test(`a linked chat that waits across a restart reports once, after the owner's ${decision}`, { timeout: 55_000 }, async t => {
+    const env = await openCase(t);
+    const open = env.open;
+    env.open = () => {
+      const backend = open();
+      backend.chatMessages = createChatMessagingService({ backendService: backend });
+      return backend;
+    };
+    env.open();
+    try {
+      await env.backend.start();
+      const parent = (await env.backend.createSession({ title: 'Parent' })).data.id;
+      const store = env.backend.sessionStore;
+      const child = store.createSessionWithId('sess_linked', { title: 'Linked', spawnedFrom: makeSpawnedFrom({
+        parent_session_id: parent, parent_session_incarnation: store.getSession(parent).session_incarnation }) }).id;
+      const project = env.backend.ensureWorkspaceProject(env.workspace, 'test_fixture').project;
+      assert.equal(env.backend.projectApplicationService.assignSessionProject({ session_id: child, project_id: project.id }).ok, true);
+      assert.ok(createSessionMailStore(store).mutate(child, ({ mail }) => ({ mail: { ...mail, reporting_enabled: true } })).ok);
+      const { sent } = await submitScheduledCheck(env, `linked_${decision}`, child);
+      const [approvalId] = await waitForCard(env.backend, sent.work_id);
+      const { parked } = await env.backend.parkToolApproval(approvalId, { trigger: 'timeout' });
+
+      await env.restart();
+      const mailOf = id => createSessionMailStore(env.backend.sessionStore).read(id).mail;
+      const reports = () => mailOf(parent).inbox.map(row => [row.envelope.report.outcome, row.envelope.body]);
+      env.backend.chatMessages.reconcileOnStartup();
+      assert.deepEqual(reports(), [], 'nothing is reported while the request waits');
+      assert.equal(mailOf(child).report_reservations.length, 1);
+
+      const answered = await env.backend.answerParkedApproval({ parked_id: parked.parked_id, decision });
+      assert.equal(answered.ok, true, JSON.stringify(answered));
+      await waitFor(() => reports().length > 0);
+      assert.deepEqual(reports(), [report]);
+      assert.equal(mailOf(child).report_reservations.length, 0);
+    } catch (error) { diagnose(t, env); throw error; } finally { await env.close(); }
+  });
+}
+
 // The idle guard's path: it flags the stream and the backend stores the card that is already waiting. Deny
 // then ends the paused turn without running anything, and only then records the outcome.
 test('a card stored when the owner is away is denied later: the turn ends, the outcome reads denied, nothing runs', { timeout: 55_000 }, async t => {
@@ -288,6 +355,31 @@ test('a Deny given while another turn runs in the chat is finished when that tur
     const work = runtime.store.get(sent.work_id);
     assert.deepEqual([work.status, work.transition.reason], ['cancelled', 'parked_approval_denied']);
     assert.deepEqual(resolutionsFor(env.backend, sessionId, waiter.callId), [['denied', '', false]]);
+  } catch (error) { diagnose(t, env); throw error; } finally { await env.close(); }
+});
+
+// Live look 2026-12-25: Regenerate cut the waiting turn's messages out of the chat, the checkpoint could no
+// longer be proven against them, and neither the sweep nor Discard could ever end the turn.
+test('a waiting turn whose message was edited or regenerated is ended, and its request goes with it', { timeout: 55_000 }, async t => {
+  const env = await openCase(t);
+  env.open();
+  try {
+    const { sessionId, sent } = await submitScheduledCheck(env, 'replaced');
+    const [ref] = await waitForCard(env.backend, sent.work_id);
+    const stored = await env.backend.parkToolApproval(ref, { trigger: 'timeout' });
+    assert.equal(stored.ok, true, JSON.stringify(stored));
+    const runtime = env.backend.sessionRuntime;
+    const store = env.backend.sessionStore;
+    const asked = store.getSessionMessages(sessionId).find(message => message.role === 'user');
+    assert.ok(store.truncateAfterMessage(sessionId, asked.id, { replaceMessageContent: 'Again.', replaceMessageTurnId: 'turn_replacement' }));
+    const paused = runtime.store.get(sent.work_id);
+    assert.throws(() => runtime.checkpointStore.read(paused.checkpoint_ref, paused), 'nothing can resume from it');
+
+    closeReplacedRequests(env.backend, sessionId);
+    assert.deepEqual(env.backend.listParkedApprovals().parked, [], 'it leaves the list at once');
+    await waitFor(() => closedRecords(env.backend).length === 0);
+    const work = runtime.store.get(sent.work_id);
+    assert.deepEqual([work.status, work.transition.reason], ['cancelled', 'parked_approval_changed']);
   } catch (error) { diagnose(t, env); throw error; } finally { await env.close(); }
 });
 

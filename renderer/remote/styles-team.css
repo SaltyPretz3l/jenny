@@ -1,0 +1,61 @@
+/* The Team stop, team rooms and side threads (row 229). Concatenated after styles-chat.css by
+ * scripts/build-remote-pwa.js. Tokens and logical properties only. */
+
+/* ---- Team stop & room parity ---- */
+.rp-titlebtn { display: inline-flex; align-items: center; gap: var(--space-2); max-inline-size: 100%; min-block-size: 44px; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
+.rp-titlebtn__caret { color: var(--text-muted); font-size: var(--font-size-footnote); }
+.rp-row .rp-count { flex: none; }
+.rp-tmsg { margin: 0 0 var(--space-6); font-size: var(--rp-prose-size); line-height: var(--rp-prose-leading); color: var(--rp-prose-color); overflow-wrap: anywhere; }
+.rp-tmsg__head { display: flex; align-items: center; gap: var(--space-3); margin-block-end: var(--space-2); }
+.rp-avatar { inline-size: 24px; block-size: 24px; border-radius: 50%; background: var(--bg-surface-2); color: var(--text-secondary); font-size: var(--font-size-caption); font-weight: 700; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.rp-avatar--jenny { background: color-mix(in srgb, var(--accent-primary) 22%, var(--bg-surface-2)); color: var(--accent-primary); }
+.rp-tmsg__who { margin: 0; color: var(--text-primary); font-size: var(--font-size-footnote); font-weight: 600; }
+.rp-tmsg__how { margin: 0 0 var(--space-2); }
+.rp-tmsg__text { margin: 0; white-space: pre-wrap; }
+.rp-threadlink { display: inline-flex; align-items: center; gap: var(--space-2); min-block-size: 44px; padding: 0; border: 0; background: none; color: var(--text-link); font: inherit; font-size: var(--font-size-footnote); text-align: start; cursor: pointer; }
+.rp-team__work { display: flex; align-items: center; gap: var(--space-3); }
+.rp-team__approval { margin-inline: 0; padding: var(--space-5); }
+.rp-team__approval .rp-tray__acts { padding: var(--space-3) 0 0; }
+.rp-team__readnote { padding-block: var(--space-4) max(var(--space-4), env(safe-area-inset-bottom)); }
+/* The host-visibility line above a direct message's field stays whatever is typed. */
+.rp-team__dmnote { margin-block: 0 var(--space-3); }
+
+/* ---- Live rooms: the conversation box and the field's place ---- */
+.rp-team__stream { position: relative; flex: 1; min-block-size: 0; display: flex; flex-direction: column; }
+/* The page keeps the reader's place itself (views/team-room-messages.js). */
+.rp-team__stream .rp-body { overflow-anchor: none; }
+/* The field and the line that replaces it share one cell while they cross-fade. */
+.rp-team__composerhost { flex: none; display: grid; grid-template-columns: minmax(0, 1fr); align-items: end; }
+.rp-team__composerhost > * { grid-area: 1 / 1; }
+/* A heading is the first child of its own section; the space above every section but the first stays. */
+.rp-team__section + .rp-team__section > .rp-heading { margin-block-start: var(--space-7); }
+.rp-team__approval + .rp-team__approval { margin-block-start: var(--space-4); }
+.rp-team__approval .rp-receipt { padding: var(--space-3) 0 0; }
+
+/* ---- Saved permissions (row 277): what a rule is about, whole and in the code font ---- */
+.rp-rule__subject { display: block; font-family: var(--font-family-mono); font-size: var(--font-size-code); white-space: pre-wrap; }
+
+/* ---- Reactions, files and the sheet behind a message (row 277) ---- */
+/* The long press is the page's own, so the phone must not select the text or raise its own menu; the sheet copies it. */
+.rp-tmsg[data-hold] { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.rp-reacts { display: flex; flex-wrap: wrap; gap: var(--space-3); margin-block-start: var(--space-2); }
+/* The pill is small; the button around it is the 44px a finger needs. */
+.rp-react { display: inline-flex; align-items: center; justify-content: center; min-inline-size: 44px; min-block-size: 44px; margin: 0; padding: 0; border: 0; background: none; color: var(--text-primary); font: inherit; font-size: var(--font-size-footnote); cursor: pointer; }
+.rp-react__t { padding: var(--space-2) var(--space-4); border-radius: var(--radius-pill); background: var(--bg-surface-2); }
+.rp-react[aria-pressed="true"] .rp-react__t { background: color-mix(in srgb, var(--accent-primary) 22%, var(--bg-surface-2)); }
+.rp-react:disabled { color: var(--text-muted); cursor: default; }
+.rp-react[aria-busy] { opacity: 0.6; }
+.rp-emojis { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: var(--space-2); padding-inline: var(--rp-gutter); margin-block-end: var(--space-6); }
+.rp-emoji { min-block-size: 44px; margin: 0; padding: 0; border: 0; border-radius: var(--radius-base); background: none; font: inherit; font-size: var(--font-size-heading); cursor: pointer; }
+.rp-emoji[aria-pressed="true"] { background: color-mix(in srgb, var(--accent-primary) 22%, var(--bg-surface-2)); }
+.rp-emoji:disabled { opacity: 0.36; cursor: default; }
+.rp-tfile, .rp-tpick { display: flex; align-items: center; gap: var(--space-4); min-block-size: 44px; min-inline-size: 0; color: var(--text-primary); font-size: var(--font-size-footnote); }
+.rp-tfile { inline-size: 100%; margin: 0; padding: 0; border: 0; background: none; font-family: inherit; text-align: start; cursor: pointer; }
+.rp-tfile__t { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rp-tfile__size { flex: none; color: var(--text-muted); }
+.rp-tfile__text { max-block-size: 50vh; overflow: auto; }
+.rp-tpicks:empty { display: none; }
+/* Eight files must leave the field on the screen. */
+.rp-tpicks { max-block-size: 30vh; overflow-y: auto; padding-inline: var(--space-4); }
+.rp-tpick .rp-quietbtn { flex: none; justify-content: center; min-inline-size: 44px; min-block-size: 44px; }
+.rp-team__approval .rp-tray__acts { flex-wrap: wrap; }

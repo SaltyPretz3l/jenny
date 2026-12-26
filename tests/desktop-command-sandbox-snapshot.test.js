@@ -23,6 +23,22 @@ test('snapshot copies Unicode files without modifying the canonical workspace', 
   assert.equal(await fs.readFile(path.join(result.directory, 'hello ü.txt'), 'utf8'), 'original');
   await removeSnapshot({ ...result, stagingRoot: setup.stagingRoot });
 });
+test('git history and .jenny stay out of the copy, whatever a git store is called', async (t) => {
+  const setup = await fixture(t);
+  const put = async (relative, text) => {
+    const file = path.join(setup.root, ...relative.split('/'));
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, text);
+  };
+  await put('src/a.js', 'a'); await put('.gitignore', 'x'); await put('refs/notes.md', 'kept');
+  await put('.git/objects/aa/bb', 'a committed key'); await put('.jenny/backups/.env.1', 'old');
+  await put('sub/.GIT', 'gitdir: ../.bare');
+  for (const name of ['HEAD', 'objects/cc/dd', 'refs/heads/main']) await put(`.bare/${name}`, 'x');
+  const result = await createWorkspaceSnapshot({ ...setup, omitSensitive: true });
+  assert.deepEqual((await fs.readdir(result.directory, { recursive: true })).map((item) => item.replaceAll('\\', '/')).sort(),
+    ['.gitignore', 'refs', 'refs/notes.md', 'src', 'src/a.js', 'sub']);
+  assert.equal(result.omittedCount, 0, 'the list names credential files only');
+});
 test('snapshot rejects quotas and removes partial stages', async (t) => {
   const setup = await fixture(t);
   await fs.writeFile(path.join(setup.root, 'large'), '1234');

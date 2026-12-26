@@ -64,7 +64,7 @@ test('normalizeLayout drops unknown and duplicate views (first wins)', () => {
   assertValid(out);
   assert.deepEqual(stackOf(out, 'explorer').views, ['explorer', 'search', 'source-control']);
   assert.deepEqual(stackOf(out, 'terminal').views, ['terminal', 'problems', 'run', 'test-runner', 'test-output', 'activity']);
-  assert.deepEqual(stackOf(out, 'chat').views, ['chat', 'changes']);
+  assert.deepEqual(stackOf(out, 'chat').views, ['chat', 'changes', 'project']);
 });
 
 test('normalizeLayout drops empty view stacks and collapses single-child splits', () => {
@@ -91,7 +91,7 @@ test('normalizeLayout drops empty view stacks and collapses single-child splits'
   // re-homed by the append rule.
   assert.equal(
     shape(out.root),
-    'row(explorer+search+source-control,col(E,terminal+problems+run+test-runner+test-output+activity),chat+changes!)',
+    'row(explorer+search+source-control,col(E,terminal+problems+run+test-runner+test-output+activity),chat+changes+project!)',
   );
 });
 
@@ -119,7 +119,7 @@ test('normalizeLayout creates missing home stacks (left edge, collapsed bottom, 
   assertValid(out);
   assert.equal(
     shape(out.root),
-    'row(explorer+search+source-control,col(E,terminal+problems+run+test-runner+test-output+activity!),chat+changes!)',
+    'row(explorer+search+source-control,col(E,terminal+problems+run+test-runner+test-output+activity!),chat+changes+project!)',
   );
   const out2 = normalizeLayout({
     v: 1,
@@ -128,7 +128,7 @@ test('normalizeLayout creates missing home stacks (left edge, collapsed bottom, 
   assertValid(out2);
   assert.equal(
     shape(out2.root),
-    'row(explorer+search+source-control,col(E,terminal+problems+run+test-runner+test-output+activity),chat+changes!)',
+    'row(explorer+search+source-control,col(E,terminal+problems+run+test-runner+test-output+activity),chat+changes+project!)',
   );
 });
 
@@ -390,11 +390,11 @@ test('normalizeLayout never throws on random junk and always returns valid layou
 
 const WORKSPACE_ONLY = ['explorer', 'search', 'source-control', 'terminal', 'problems', 'run', 'test-runner', 'test-output', 'activity'];
 
-test('board profile: the default layout is boards | canvas | chat + changes, with nothing from the Workspace', () => {
+test('board profile: the default layout is boards | canvas | chat + changes + project, with nothing from the Workspace', () => {
   const layout = createDefaultLayout('board');
   assert.equal(layout.profile, 'board');
-  assert.equal(shape(layout.root), 'row(boards,E,chat+changes)');
-  assert.deepEqual(model.listViews(layout), ['boards', 'chat', 'changes']);
+  assert.equal(shape(layout.root), 'row(boards,E,chat+changes+project)');
+  assert.deepEqual(model.listViews(layout), ['boards', 'chat', 'changes', 'project']);
   assert.equal(stackOf(layout, 'chat').collapsed, false, 'the chat is docked open on a new Board');
   assert.equal(layout.bind, undefined);
   assert.deepEqual(normalizeLayout(layout, 'board'), layout, 'normalize is idempotent');
@@ -412,7 +412,7 @@ test('board profile: normalizing never gains a Workspace view and drops any it i
   };
   const out = normalizeLayout(raw, 'board');
   assert.equal(out.profile, 'board');
-  assert.equal(shape(out.root), 'row(boards,E,chat+changes!)');
+  assert.equal(shape(out.root), 'row(boards,E,chat+changes+project!)');
   assert.equal(stackOf(out, 'boards').active, 'boards');
   assert.equal(stackOf(out, 'chat').active, 'chat');
   assert.equal(out.bind, undefined, 'a Board layout has no editor-group bindings');
@@ -421,14 +421,14 @@ test('board profile: normalizing never gains a Workspace view and drops any it i
 
 test('board profile: one canvas only, and a lost view is re-homed on its own side', () => {
   const twoEditors = normalizeLayout({ v: 1, root: spl('split-1', 'row', ch(editor('editor-1'), null), ch(editor('editor-2'), 400)) }, 'board');
-  assert.equal(shape(twoEditors.root), 'row(boards,E,chat+changes!)', 'the second canvas is dropped; boards left, chat right');
+  assert.equal(shape(twoEditors.root), 'row(boards,E,chat+changes+project!)', 'the second canvas is dropped; boards left, chat right');
   assert.equal(collectNodes(twoEditors.root).filter((n) => n.kind === 'editor').length, 1);
 
   const lostChanges = normalizeLayout({
     v: 1,
     root: spl('split-1', 'row', ch(stk('stack-1', ['boards']), 240), ch(editor(), null), ch(stk('stack-2', ['chat']), 380)),
   }, 'board');
-  assert.equal(shape(lostChanges.root), 'row(boards,E,chat+changes)', 'changes rejoins the chat stack');
+  assert.equal(shape(lostChanges.root), 'row(boards,E,chat+changes+project)', 'changes and project rejoin the chat stack (a layout saved before Project was always there)');
 });
 
 test('board profile: the Workspace normalizer ignores a profile field and Board-only views', () => {
@@ -527,6 +527,7 @@ test('row 190 Wave 4: side panel views are optional in the Workspace and the Boa
   assert.ok(findView(ops.addView(stored, 'project', 'artifacts'), 'project'));
   assert.equal(findView(ops.addView(stored, 'notes', 'artifacts'), 'notes'), null, 'row 195: Notes is inside Project');
   const board = createDefaultLayout('board');
+  assert.ok(findView(ops.removeView(board, 'project'), 'project'), 'row 195: Project is always beside a board');
   const boardArtifacts = normalizeLayout(JSON.parse(JSON.stringify(ops.addView(board, 'artifacts', 'chat'))), 'board');
   assert.ok(findView(boardArtifacts, 'artifacts'));
   assert.equal(findView(normalizeLayout(ops.addView(boardArtifacts, 'tasks', 'artifacts'), 'board'), 'tasks'), null, 'the Board has no Tasks view');

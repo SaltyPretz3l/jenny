@@ -13,7 +13,7 @@ const { branchNameIsSafe, baseRefIsSafe } = require('./worktree-service');
 const { normalizePathList } = require('./workspace-git-operation-context');
 const { probeHeadState } = require('./workspace-git-root-guard');
 const { buildResolveDeleteCommand } = require('./workspace-git-resolve-delete');
-const { trashUntracked } = require('./workspace-git-service-extras');
+const { discardRefusal, trashUntracked } = require('./workspace-git-service-extras');
 
 const writeMethods = {
   async stage({ paths = [], signal = null } = {}) {
@@ -108,13 +108,14 @@ const writeMethods = {
           return { skipExec: true, result: this._execFailure('discardFile', tracked) };
         }
         const isTracked = String(tracked.stdout || '').split('\0').filter(Boolean).includes(relPath);
-        if (isTracked) {
+        const blocked = isTracked ? await discardRefusal({ fs: this._fs, path: this._path, root, relPath }) : null;
+        if (isTracked && !blocked) {
           return ['restore', '--worktree', '--', literalPathspec(relPath)];
         }
         // `ls-files -- <dir>` lists the CHILDREN, never the directory itself, so a
         // folder whose files are tracked reads as "untracked" here: trashUntracked
         // refuses a directory (and an unreachable or failing recycle bin).
-        const trashed = await trashUntracked({ fs: this._fs, path: this._path, trashItemImpl: this._trashItemImpl, root, relPath });
+        const trashed = blocked || await trashUntracked({ fs: this._fs, path: this._path, trashItemImpl: this._trashItemImpl, root, relPath });
         if (!trashed.ok) {
           return {
             skipExec: true,
@@ -154,7 +155,8 @@ const writeMethods = {
           );
         }
       },
-      buildArgs: () => (createBranch ? ['checkout', '-b', refStr] : ['checkout', refStr]),
+      // Git writes over an ignored file (.env) that the other branch tracks, unless it is told not to.
+      buildArgs: () => (createBranch ? ['checkout', '-b', refStr] : ['checkout', '--no-overwrite-ignore', refStr]),
       signal,
     });
     if (!r.ok) return r;

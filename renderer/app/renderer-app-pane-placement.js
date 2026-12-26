@@ -8,6 +8,7 @@
  *       panes are open
  *   syncFocus()  the data-pane-focused attributes
  *   focusPaneInput(paneId), focusComposer(), handleChatDocked(docked)
+ *   focusSession(sessionId)  true when a pane already shows it and took the cursor
  *   getSessionPaneTarget(sessionId)  the side panel's jump target in a pane
  *       other than pane 0, else null
  *
@@ -95,6 +96,17 @@
       return !isDisposed() && layout.panes.length > 1 && focusPaneInput(layout.focusedPaneId);
     }
 
+    // A link to a chat that is already beside this one puts the cursor there: activating it would change nothing to see.
+    function focusSession(sessionId) {
+      var panesNow = layoutController.getLayout().panes;
+      var paneId = panesNow.findIndex(function (entry) { return Boolean(sessionId) && entry.sessionId === sessionId; });
+      if (isDisposed() || panesNow.length < 2 || paneId < 0) return false;
+      layoutController.setFocusedPane(paneId);
+      // Off screen (another room is open) nothing can take the cursor: the caller activates the chat instead.
+      var root = paneRootOf(paneId);
+      return focusPaneInput(paneId) && Boolean(root) && root.contains(doc.activeElement);
+    }
+
     var focusBeforeDock = -1;
     function handleChatDocked(docked) {
       if (isDisposed()) return false;
@@ -139,6 +151,7 @@
       syncFocus: syncFocus,
       focusPaneInput: focusPaneInput,
       focusComposer: focusComposer,
+      focusSession: focusSession,
       handleChatDocked: handleChatDocked,
       getSessionPaneTarget: getSessionPaneTarget,
     };

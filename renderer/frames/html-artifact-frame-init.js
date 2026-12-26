@@ -21,7 +21,11 @@
  *
  * Security posture: the frame registers NO message listener — there is no
  * parent->frame command surface at all (stronger than the mermaid frame's
- * source guard). Everything it posts targets '*' because a sandboxed frame
+ * source guard). "Pointing" (options.pick, Team's Live tab, row 271) keeps that:
+ * it is chosen when the document is built, never switched on by a message. In it
+ * a click acts on nothing; it posts {type:'pick'} with what was clicked, as text
+ * the artifact could forge, so the parent bounds it and only a person sends it.
+ * Everything it posts targets '*' because a sandboxed frame
  * without allow-same-origin runs at an opaque origin that cannot be addressed
  * by a real origin (see renderer-mermaid-utils.js createMermaidFrame).
  */
@@ -123,6 +127,88 @@
         ok: false,
         error: String(message || 'Artifact script error.'),
       });
+    }
+
+    function cutText(value, max) {
+      return String(value || '').replace(/\s+/g, ' ').trim().slice(0, max);
+    }
+
+    // "a.btn in section.hero": the element and its nearest ancestor that has an id or a class.
+    function nameOf(el) {
+      var name = el.localName || 'element';
+      if (el.id) {
+        return name + '#' + el.id;
+      }
+      var classes = typeof el.className === 'string' ? el.className.trim().split(/\s+/)[0] : '';
+      return classes ? name + '.' + classes : name;
+    }
+
+    function describePick(el) {
+      var parent = el.parentElement;
+      while (parent && parent !== document.body && !parent.id && !(typeof parent.className === 'string' && parent.className.trim())) {
+        parent = parent.parentElement;
+      }
+      var words = el.getAttribute('aria-label') || el.getAttribute('alt') || el.getAttribute('placeholder') || el.innerText || el.textContent;
+      return {
+        type: 'pick',
+        requestId: requestId,
+        element: cutText(nameOf(el), 80),
+        inside: parent && parent !== document.body && parent !== document.documentElement ? cutText(nameOf(parent), 80) : '',
+        text: cutText(words, 80),
+      };
+    }
+
+    function installPick() {
+      var box = document.createElement('div');
+      var style = document.createElement('style');
+      style.textContent = '*{cursor:crosshair !important}';
+      box.setAttribute('style', 'position:fixed;z-index:2147483647;pointer-events:none;display:none;box-sizing:border-box;'
+        + 'border:2px solid #2f7cf6;background:rgba(47,124,246,.12);border-radius:3px;margin:0;padding:0');
+      function targetOf(event) {
+        var el = event.target;
+        return el && el.nodeType === 1 && el !== document.documentElement ? el : document.body;
+      }
+      function outline(event) {
+        var rect = targetOf(event).getBoundingClientRect();
+        box.style.display = 'block';
+        box.style.left = rect.left + 'px';
+        box.style.top = rect.top + 'px';
+        box.style.width = rect.width + 'px';
+        box.style.height = rect.height + 'px';
+      }
+      function swallow(event) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+      function place() {
+        document.head.appendChild(style);
+        document.documentElement.appendChild(box);
+      }
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', place);
+      } else {
+        place();
+      }
+      ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'dblclick', 'submit', 'auxclick'].forEach(function (type) {
+        window.addEventListener(type, swallow, true);
+      });
+      window.addEventListener('mouseover', outline, true);
+      window.addEventListener('focusin', outline, true);
+      window.addEventListener('scroll', function () { box.style.display = 'none'; }, true);
+      window.addEventListener('click', function (event) {
+        swallow(event);
+        postToParent(describePick(targetOf(event)));
+      }, true);
+      window.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape') {
+          swallow(event);
+          postToParent({ type: 'pick-cancel', requestId: requestId });
+        }
+      }, true);
+    }
+
+    if (options && options.pick === true) {
+      installPick();
     }
 
     window.addEventListener('error', function (event) {

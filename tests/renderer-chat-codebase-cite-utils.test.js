@@ -527,3 +527,42 @@ test('a streaming article delta skips the cite walk until the article settles', 
   assert.equal(bubble.querySelectorAll('a.codebase-cite-link').length, 2, 'the settle links both cites');
   controller.dispose();
 });
+
+// JB-506: a citation in the second pane was plain text, because only #chatTimeline was watched.
+test('citations in a second pane become links that open for that pane, until the pane closes', async () => {
+  const dom = buildDom(assistantBubble('See a/b.js:1'));
+  const { window } = dom;
+  const doc = window.document;
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
+  const zero = doc.createElement('div');
+  zero.className = 'chat-pane';
+  zero.dataset.paneId = '0';
+  zero.append(doc.getElementById('chatTimeline'));
+  doc.getElementById('chatView').append(zero);
+  const controller = makeController(dom);
+  controller.attach();
+  const pane = doc.createElement('div');
+  pane.className = 'chat-pane';
+  pane.dataset.paneId = '1';
+  pane.innerHTML = `<div data-chat-node="chatTimeline">${assistantBubble('See c/d.js:7')}</div>`;
+  doc.getElementById('chatView').append(pane);
+  await settle();
+  const opened = [];
+  window.addEventListener('ide:open-file-at-line', (event) => { event.preventDefault(); opened.push([event.detail.path, event.detail.line, event.detail.pane]); });
+  const links = () => [...pane.querySelectorAll('a.codebase-cite-link')];
+  assert.equal(links().length, 1, 'what the pane already showed');
+  pane.firstChild.insertAdjacentHTML('beforeend', assistantBubble('And e/f.js:9'));
+  await settle();
+  assert.equal(links().length, 2, 'and what arrives later');
+  links()[0].click();
+  doc.querySelector('#chatTimeline a.codebase-cite-link').click();
+  assert.deepEqual(opened, [['c/d.js', 7, 1], ['a/b.js', 1, 0]]);
+  pane.remove();
+  await settle();
+  doc.getElementById('chatView').append(pane);
+  controller.dispose();
+  pane.firstChild.insertAdjacentHTML('beforeend', assistantBubble('Last g/h.js:2'));
+  await settle();
+  assert.equal(links().length, 2, 'a disposed controller watches no pane');
+  dom.window.close();
+});

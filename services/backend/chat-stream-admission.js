@@ -38,6 +38,14 @@ const MANAGED_LOCAL_MAX_LOOP_WALL_SECONDS = getConfiguredWithDefault(
   'maxLoopWallSeconds'
 );
 const CHAT_STREAM_SETTLEMENT_MARGIN_MS = 60_000;
+// Row 261: a working-time limit of 0 means unlimited. The idle stall guard still needs a
+// finite basis, so it uses the largest finite limit (24 hours; idle then caps at the activity
+// ceiling) instead of collapsing to a one-second wall. Unlimited turns get no absolute backstop.
+const LOCAL_UNLIMITED_WALL_BASIS_SECONDS = 86_400;
+
+function resolveLocalWallBasisSeconds(seconds) {
+  return Number(seconds) === 0 ? LOCAL_UNLIMITED_WALL_BASIS_SECONDS : seconds;
+}
 // 2026-08-30: idle/orphan detection is decoupled from the working-time budget
 // (two hours by default, up to twenty-four), so a wedged sidecar is caught in minutes, not
 // at the wall budget. The ceiling must still exceed every LEGITIMATE silent
@@ -49,7 +57,7 @@ const CHAT_STREAM_SETTLEMENT_MARGIN_MS = 60_000;
 const CHAT_STREAM_IDLE_ACTIVITY_CEILING_MS = 660_000;
 const CHAT_STREAM_IDLE_TIMEOUT_MS = (
   Math.min(
-    MANAGED_LOCAL_MAX_LOOP_WALL_SECONDS * 1_000,
+    resolveLocalWallBasisSeconds(MANAGED_LOCAL_MAX_LOOP_WALL_SECONDS) * 1_000,
     CHAT_STREAM_IDLE_ACTIVITY_CEILING_MS
   )
   + CHAT_STREAM_SETTLEMENT_MARGIN_MS
@@ -65,7 +73,7 @@ function resolveConfiguredLocalMaxLoopWallSeconds(service) {
 
 function resolveLocalChatStreamIdleTimeoutMs(service) {
   return Math.min(
-    resolveConfiguredLocalMaxLoopWallSeconds(service) * 1_000,
+    resolveLocalWallBasisSeconds(resolveConfiguredLocalMaxLoopWallSeconds(service)) * 1_000,
     CHAT_STREAM_IDLE_ACTIVITY_CEILING_MS
   ) + CHAT_STREAM_SETTLEMENT_MARGIN_MS;
 }
@@ -138,6 +146,7 @@ module.exports = {
   CHAT_STREAM_SETTLEMENT_MARGIN_MS,
   CHAT_STREAM_IDLE_ACTIVITY_CEILING_MS,
   CHAT_STREAM_IDLE_TIMEOUT_MS,
+  resolveLocalWallBasisSeconds,
   resolveConfiguredLocalMaxLoopWallSeconds,
   resolveLocalChatStreamIdleTimeoutMs,
   createSessionBusyError,

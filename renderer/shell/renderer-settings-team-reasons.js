@@ -1,5 +1,5 @@
 /* Settings > Team words, the second half (row 123, row 223): the sentences for the reasons of team chat, a project's
- * room (a teammate's message, Next up, side-threads, files staged for Jenny) and Jenny in channels, split out of
+ * room (a teammate's message, Next up, side-threads, files staged for Jenny), Jenny in channels and project tickets, split out of
  * renderer-settings-team-strings.js to keep it under its size cap. `reasons(jt)` answers reason -> (error) => sentence
  * with the strings module's own `jt`; the strings module merges it into its table. */
 (function (root, factory) {
@@ -76,7 +76,7 @@
       // Row 223 Phase 5: collaborative approvals (Second Eyes, protected paths, guidance, durable waits, Resume now).
       team_policy_needs_two_writers: () => jt('settings.team.reason.policyNeedsTwoWriters', 'Second Eyes needs at least two writers or admins in this project. Add a writer first.'),
       team_second_eyes_self_approval: () => jt('settings.team.reason.secondEyesSelfApproval', 'Second Eyes is on in this project: someone other than you must allow your turn’s changes.'),
-      team_second_eyes_single_writer: () => jt('settings.team.reason.secondEyesSingleWriter', 'Second Eyes is on, but you are the only writer in this project. Add another writer or switch Review policy to Standard in Project Settings.'),
+      team_second_eyes_single_writer: () => jt('settings.team.reason.secondEyesOneWriter', 'Second Eyes is on, but you are the only writer in this project. Add another writer, or let any writer allow changes (Changing files, in the project’s settings).'),
       team_protected_path: () => jt('settings.team.reason.protectedPath', 'That path is protected in this project, so no rule can always allow it.'),
       team_protected_path_invalid: () => jt('settings.team.reason.protectedPathInvalid', 'A protected path is a folder or file inside the project: no hidden folders (starting with a dot), no ~ short names, no .. and no absolute paths.'),
       team_approval_target_changed: () => jt('settings.team.reason.approvalTargetChanged', 'Not run: the file changed while this approval waited. Nothing was written and no GPU time was used.'),
@@ -108,6 +108,18 @@
       team_dep_manifest_ambiguous: () => jt('settings.team.reason.depManifestAmbiguous', 'More than one folder in this project has package files. Keep one, or move its package files to the project’s top folder.'),
       team_dep_manifest_invalid: () => jt('settings.team.reason.depManifestInvalid', 'A package list in this project could not be read safely, so nothing was downloaded.'),
       team_dep_manifests_too_large: () => jt('settings.team.reason.depManifestsTooLarge', 'This project’s package lists are too large to download from.'),
+      // Row 272: project tickets, said on the ticket pages.
+      team_tickets_off: () => jt('settings.team.reason.ticketsOff', 'Tickets are turned off on this host.'),
+      team_tickets_unavailable: () => jt('settings.team.reason.ticketsUnavailable', 'The team’s host can’t read this project’s tickets right now. Try again in a moment.'),
+      team_ticket_not_found: () => jt('settings.team.reason.ticketNotFound', 'This ticket was deleted.'),
+      team_ticket_conflict: () => jt('settings.team.reason.ticketConflict', 'Someone changed this ticket just now. Here is the latest.'),
+      team_ticket_limit: () => jt('settings.team.reason.ticketLimit', 'This project has 2,000 open tickets, the most it can hold.'),
+      team_ticket_comment_limit: () => jt('settings.team.reason.ticketCommentLimit', 'This ticket has 200 comments, the most it can hold.'),
+      team_ticket_not_author: () => jt('settings.team.reason.ticketNotAuthor', 'Only the person who wrote that comment can change it.'),
+      team_ticket_assignee_invalid: () => jt('settings.team.reason.ticketAssignee', 'Only a writer or admin of this project can be given a ticket.'),
+      team_ticket_source_invalid: () => jt('settings.team.reason.ticketSource', 'That message can’t be linked from a ticket.'),
+      team_ticket_write_failed: () => jt('settings.team.reason.ticketWriteFailed', 'The team’s host could not save that ticket change. Try again.'),
+      team_ticket_suggestion_closed: () => jt('settings.team.reason.ticketSuggestionClosed', 'That suggestion was already answered.'),
     };
   }
 

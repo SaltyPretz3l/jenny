@@ -36,4 +36,22 @@ function actionRuleDenial(service, { toolName, sessionId, turnId = null, input =
   }
 }
 
-module.exports = { actionRuleDenial, sessionRunMode };
+function messageAction(service, { sessionId, turnId, destinationId }) {
+  return { action: 'message', sessionId, turnId, target: { session_id: destinationId }, runMode: sessionRunMode(service, sessionId) };
+}
+
+/** The user's rule for a message the Jenny chat sends to `destinationId`: `{effect, rule_id}` or null. */
+function messageRule(service, about) {
+  return service?.primaryActionRules?.match?.(messageAction(service, about)) || null;
+}
+
+/**
+ * JB-447: does an "ask" rule cover this call? Then only the owner answers its card, Full auto included. Messages are the
+ * one action with an ask effect (PRIMARY_ACTION_RULE_SHAPES). A rule that cannot be read asks.
+ */
+function actionRuleAsks(service, { toolName, sessionId, turnId, input }) {
+  if (toolName !== 'session_message' || input?.action !== 'send') return false;
+  return service?.primaryActionRules?.asks?.(messageAction(service, { sessionId, turnId, destinationId: input.destination_session_id })) === true;
+}
+
+module.exports = { actionRuleAsks, actionRuleDenial, messageRule, sessionRunMode };

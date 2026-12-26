@@ -312,6 +312,10 @@ class MCPClient(client_prompts.ClientPromptsMixin, ClientReconnectMixin):
                 ) from error
             raise
         pending_descriptors: dict[str, MCPToolDescriptor] = {}
+        # Owner-disabled tools are dropped after the digest check above, which still covers
+        # the whole advertised surface: a disabled tool is never registered or callable.
+        disabled_tools = frozenset(getattr(config, "disabled_tools", None) or ())
+        skipped = 0
         for tool_payload in tools_payload:
             descriptor = client_support.descriptor_from_payload(
                 transport.server_name,
@@ -321,6 +325,9 @@ class MCPClient(client_prompts.ClientPromptsMixin, ClientReconnectMixin):
                 and getattr(config, "read_only_auto_allow", False) is True,
             )
             if descriptor is None:
+                continue
+            if descriptor.server_tool_name in disabled_tools:
+                skipped += 1
                 continue
             existing = pending_descriptors.get(descriptor.name) or self._tools_by_name.get(
                 descriptor.name
@@ -340,6 +347,16 @@ class MCPClient(client_prompts.ClientPromptsMixin, ClientReconnectMixin):
                     retryable=False,
                 )
             pending_descriptors[descriptor.name] = descriptor
+        if skipped:
+            log_event(
+                logger,
+                logging.INFO,
+                component="ai.mcp.client",
+                event="ai.mcp.disabled_tools_skipped",
+                message=f"MCP tools switched off by the owner skipped: {transport.server_name}",
+                status="skipped",
+                data={"server": transport.server_name, "skipped_count": skipped},
+            )
         self._tools_by_name.update(pending_descriptors)
         self._rebuild_compat_tool_index()
         self._transports[transport.server_name] = transport
@@ -400,7 +417,7 @@ class MCPClient(client_prompts.ClientPromptsMixin, ClientReconnectMixin):
                 request_timeout_seconds=remaining_timeout,
                 expected_transport=transport,
             )
-        if not (decision.retry and reconnected):
+        if not decision.retry or reconnected is not decision.reconnect:
             return None, reconnected
         return self._refreshed_replay_descriptor(descriptor, arguments), reconnected
 

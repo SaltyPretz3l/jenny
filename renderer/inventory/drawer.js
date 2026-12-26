@@ -8,7 +8,14 @@
   'use strict';
   var jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   var escapeHtml = stringUtils.escapeHtml;
-  var FOCUSABLE = 'button:not([disabled]),[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+  var FOCUSABLE = 'button:not([disabled]),[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),summary,[tabindex]:not([tabindex="-1"])';
+
+  var openDrawers = new Set(); // each open drawer's close()
+
+  // Shuts every open drawer, for a page that leaves the view they were opened from.
+  function closeAll() {
+    Array.from(openDrawers).forEach(function (closeOne) { closeOne(); });
+  }
 
   function createDrawer(deps) {
     var options = deps || {};
@@ -46,7 +53,7 @@
     }
 
     function focusables() {
-      return panel ? Array.from(panel.querySelectorAll(FOCUSABLE)) : [];
+      return panel ? Array.from(panel.querySelectorAll(FOCUSABLE)).filter(function (el) { return !el.checkVisibility || el.checkVisibility(); }) : [];
     }
 
     function onKeydown(event) {
@@ -70,10 +77,11 @@
     function close() {
       if (!isOpen) return;
       isOpen = false;
+      openDrawers.delete(close);
       if (managed) overlayManager.close(id);
       else doc.removeEventListener('keydown', onKeydown, true);
       managed = false;
-      if (host) { host.hidden = true; host.innerHTML = ''; }
+      if (host) { host.hidden = true; host.replaceChildren(); }
       panel = null;
       if (savedFocus?.isConnected) savedFocus.focus?.();
       options.onClose?.();
@@ -101,6 +109,7 @@
         node.addEventListener('click', close, { once: true });
       });
       isOpen = true;
+      openDrawers.add(close);
       managed = Boolean(overlayManager?.open?.({
         id: id, root: panel, restoreFocusTo: savedFocus,
         onRequestClose: close,
@@ -121,5 +130,5 @@
     return Object.freeze({ open: open, close: close, dispose: dispose, isOpen: function () { return isOpen; } });
   }
 
-  return Object.freeze({ createDrawer: createDrawer, FOCUSABLE_SELECTOR: FOCUSABLE });
+  return Object.freeze({ createDrawer: createDrawer, closeAll: closeAll, FOCUSABLE_SELECTOR: FOCUSABLE });
 });

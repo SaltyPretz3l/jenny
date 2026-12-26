@@ -193,16 +193,22 @@ function commandMatchesExact(command, exact) {
  * Returns {} when the rule names neither key, null when the keys are invalid
  * (both present, a non-canonical value, or a rule not scoped to run_command
  * alone), else { command_prefix } or { command_exact }.
+ * `command_start` (row 252, command-start.js) stands alone and is kept even when it cannot be read: a
+ * dropped restriction would allow, while the matcher answers `unclear` and asks. `command_cwd` narrows a
+ * command_exact rule to one folder.
  */
 function normalizeCommandMatchKeys(match, { toolId = '', action = null, pathPrefix = null } = {}) {
   const source = match && typeof match === 'object' ? match : {};
   const prefix = source.command_prefix ?? null;
   const exact = source.command_exact ?? null;
+  const cwd = source.command_cwd ?? null;
+  if ((source.command_start ?? null) !== null) return { command_start: String(source.command_start).slice(0, MAX_COMMAND_CHARS + 1) };
+  if (cwd !== null && (exact === null || typeof cwd !== 'string' || !cwd.trim())) return null;
   if (prefix === null && exact === null) return {};
   if (prefix !== null && exact !== null) return null;
   if (toolId !== 'run_command' || action || pathPrefix) return null;
   if (prefix !== null) return isCanonicalCommandPrefix(prefix) ? { command_prefix: prefix } : null;
-  return isCanonicalCommandExact(exact) ? { command_exact: exact } : null;
+  return isCanonicalCommandExact(exact) ? { command_exact: exact, ...(cwd !== null ? { command_cwd: cwd } : {}) } : null;
 }
 
 module.exports = {

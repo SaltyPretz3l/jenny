@@ -10,33 +10,35 @@
 const Ajv = require('ajv');
 const { REMOTE_LIMITS } = require('./remote-limits');
 const { remoteError } = require('./remote-errors');
+const {
+  ID, REF, DECISION_REVISION, DIGEST, ASSET_ID, REVISION, LIMIT, PHONE_OFF_FAMILIES, text, closed,
+} = require('./remote-contract-parts');
 const { TEAM_OPERATION_SCHEMAS, TEAM_BYTE_BOUNDS } = require('./remote-contracts-team');
+const { FULL_CONTROL_OPERATION_SCHEMAS } = require('./remote-contracts-full');
+const { PERMISSION_OPERATION_SCHEMAS, PC_TOOL_SWITCHES } = require('./remote-contracts-permissions');
+const { APP_OPERATION_SCHEMAS } = require('./remote-contracts-app');
+const { FILE_OPERATION_SCHEMAS, FILE_BYTE_BOUNDS } = require('./remote-contracts-files');
+const { CHAT_OPERATION_SCHEMAS, CHAT_BYTE_BOUNDS } = require('./remote-contracts-chats');
+const { HOME_OPERATION_SCHEMAS, HOME_BYTE_BOUNDS } = require('./remote-contracts-home');
+const { TEAM_FULL_OPERATION_SCHEMAS, TEAM_FULL_BYTE_BOUNDS } = require('./remote-contracts-team-full');
+const { CANONICAL_REASONING_EFFORTS, AUTOMATIC_REASONING_EFFORT } = require('../../shared/reasoning-effort-profiles');
+const { TOOL_CATEGORY_OVERRIDE_KEYS } = require('../backend/session-normalizers');
 
 const REMOTE_PROTOCOL_VERSION = 1;
 
-// Desktop ids: a session, stream, call, project or work id.
-const ID = { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$' };
-// A live approval or question key is built from a session, a stream and a call id.
-const REF = { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,511}$' };
-// Minted per waiting approval by server/decision-adapter.js; a different value means the card changed.
-const DECISION_REVISION = { type: 'string', pattern: '^dec_[A-Za-z0-9_-]{16,64}$' };
-const DIGEST = { type: 'string', pattern: '^[a-f0-9]{64}$' };
-const ASSET_ID = { type: 'string', pattern: '^rasset_[A-Za-z0-9]{16,40}$' };
-const REVISION = { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER };
-const LIMIT = { type: 'integer', minimum: 1, maximum: REMOTE_LIMITS.LIST_LIMIT_MAX };
+const QUERY = { type: 'string', minLength: REMOTE_LIMITS.SEARCH_QUERY_MIN, maxLength: REMOTE_LIMITS.SEARCH_QUERY_MAX };
 
-function text(maxBytes, minLength = 1) {
-  // maxLength counts UTF-16 units; the byte bound is checked after the schema.
-  return { type: 'string', minLength, maxLength: maxBytes };
-}
-
-function closed(properties, required = [], extra = {}) {
-  return { type: 'object', additionalProperties: false, properties, required, ...extra };
-}
-
-// The words a phone may send as a run mode. `auto` and `full_auto` are
-// admitted here only so the policy can answer desktop_only.
+// The words a phone may send as a run mode. `auto` needs Full control (remote-authority.js); `full_auto` is no stored
+// mode and is admitted only so the policy can answer desktop_only.
 const RUN_MODE_WORDS = Object.freeze(['ask', 'plan', 'plan_plus', 'auto', 'full_auto']);
+const EFFORT_WORDS = Object.freeze([...new Set([AUTOMATIC_REASONING_EFFORT, ...CANONICAL_REASONING_EFFORTS])]);
+// One chat's tool switches, without the two that drive the PC: those are `tools` and need a check.
+const TOOL_SWITCHES = Object.freeze({
+  type: 'object',
+  additionalProperties: false,
+  minProperties: 1,
+  properties: Object.fromEntries(TOOL_CATEGORY_OVERRIDE_KEYS.filter((family) => family !== 'local_browser' && !PHONE_OFF_FAMILIES.includes(family)).map((family) => [family, { type: 'boolean' }])),
+});
 const LIVE_DECISION_WORDS = Object.freeze([
   'approve_once', 'deny', 'deny_guided', 'always_allow', 'approved_auto', 'allow_rule',
 ]);
@@ -54,10 +56,15 @@ const OPERATION_SCHEMAS = Object.freeze({
   'sessions.create': closed({ project_id: ID, title: text(120) }, ['project_id']),
   'sessions.snapshot': closed({ session_id: ID, limit: LIMIT, before_message_id: ID }, ['session_id']),
   'sessions.preferences': closed(
-    { session_id: ID, preferred_model: text(200, 0), run_mode: { enum: RUN_MODE_WORDS } },
+    {
+      session_id: ID, preferred_model: text(200, 0), run_mode: { enum: RUN_MODE_WORDS }, tools: PC_TOOL_SWITCHES,
+      reasoning_effort: { enum: EFFORT_WORDS }, switches: TOOL_SWITCHES,
+    },
     ['session_id'],
     { minProperties: 2 },
   ),
+  'chats.search': closed({ query: QUERY }, ['query']),
+  // Read-only, and only inside the folder of the chat that is named (remote-files-adapter.js).
   'chat.send': closed(
     { session_id: ID, text: text(REMOTE_LIMITS.PROMPT_MAX_BYTES, 0), attachment_ids: ATTACHMENT_IDS },
     ['session_id', 'text'],
@@ -143,6 +150,8 @@ const OPERATION_SCHEMAS = Object.freeze({
       // approve_auto is admitted only so the policy can answer desktop_only.
       decision: { enum: PLAN_DECISION_WORDS },
       feedback: text(REMOTE_LIMITS.PLAN_FEEDBACK_MAX_BYTES),
+      // The plan that was on screen; building it in Auto needs it.
+      input_digest: DIGEST,
     },
     ['session_id', 'stream_id', 'approval_id', 'decision_revision', 'decision'],
   ),
@@ -162,7 +171,14 @@ const OPERATION_SCHEMAS = Object.freeze({
     ['endpoint', 'keys'],
   ),
   'push.unsubscribe': closed({}),
+  ...FULL_CONTROL_OPERATION_SCHEMAS,
+  ...PERMISSION_OPERATION_SCHEMAS,
+  ...CHAT_OPERATION_SCHEMAS,
+  ...APP_OPERATION_SCHEMAS,
+  ...FILE_OPERATION_SCHEMAS,
+  ...HOME_OPERATION_SCHEMAS,
   ...TEAM_OPERATION_SCHEMAS,
+  ...TEAM_FULL_OPERATION_SCHEMAS,
 });
 
 // Fields whose UTF-8 size is bounded, per operation: [path, byte cap].
@@ -173,6 +189,10 @@ const BYTE_BOUNDS = Object.freeze({
   'parked.resolve': [['guidance', REMOTE_LIMITS.GUIDANCE_MAX_BYTES]],
   'plan.decide': [['feedback', REMOTE_LIMITS.PLAN_FEEDBACK_MAX_BYTES]],
   ...TEAM_BYTE_BOUNDS,
+  ...TEAM_FULL_BYTE_BOUNDS,
+  ...HOME_BYTE_BOUNDS,
+  ...CHAT_BYTE_BOUNDS,
+  ...FILE_BYTE_BOUNDS,
 });
 
 const ENVELOPE_SCHEMA = closed(

@@ -1,6 +1,6 @@
 /* Subagent Monitor, one child's Transcript (the drill-in's second view): what
- * Jenny asked, the child's notes, its work folded into the chat's own run,
- * reasoning and tool rows, then its answer. Follows
+ * the Task row, the child's notes, one row per step and thought in the chat's
+ * own row headers, then a closing line. Follows
  * chat-subagent-monitor-detail.css in styles.css. Same rules: no cards, no
  * side bars; the rows borrow the chat's one-liner header (chat-machinery.css).
  */
@@ -12,26 +12,54 @@
 
 .subagent-transcript {
   display: grid;
-  gap: var(--space-2);
+  gap: var(--space-1);
   min-width: 0;
   margin: 0;
+  margin-block-start: var(--space-6);
   padding: 0;
   list-style: none;
 }
 
-.subagent-transcript--top {
-  gap: var(--space-4);
-  margin-block-start: var(--space-10);
+.subagent-transcript > :first-child .subagent-transcript-note {
+  margin-block-start: 0;
+}
+
+.subagent-transcript .tool-run-toggle,
+.subagent-transcript .reasoning-row-header {
+  padding-inline: 0;
+}
+
+.subagent-transcript .reasoning-row-name,
+.subagent-transcript .tool-call-name {
+  max-width: 70%;
+}
+
+.subagent-transcript .tool-call-meta {
+  color: var(--text-muted);
+}
+
+.subagent-transcript-end {
+  margin-block-start: var(--space-6);
+}
+
+.subagent-transcript-report {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-link);
+  font: inherit;
+  font-size: var(--font-size-footnote);
+  cursor: pointer;
 }
 
 .subagent-transcript-item {
   min-width: 0;
 }
 
-/* A note the child wrote between its steps reads like chat text. */
+/* A note the child wrote between its steps reads like chat text, and heads the steps under it. */
 .subagent-transcript-note {
-  padding-inline: var(--space-3);
-  color: var(--text-secondary);
+  margin-block: var(--space-6) var(--space-2);
+  color: var(--text-primary);
   font-size: var(--font-size-footnote);
   line-height: 1.55;
   overflow-wrap: anywhere;
@@ -45,16 +73,9 @@
   margin-block-end: 0;
 }
 
-/* Opened rows sit one step in, under their header's dot. */
-.subagent-transcript-run,
 .subagent-transcript-call-detail,
 .subagent-transcript-thought-body {
   min-width: 0;
-  padding-inline-start: var(--space-6);
-}
-
-.subagent-transcript-run {
-  padding-block: var(--space-1);
 }
 
 .subagent-transcript-thought-body {

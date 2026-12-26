@@ -37,15 +37,18 @@ function harness(t, options = {}) {
     <section class="settings-card settings-section-active" data-settings-section="models">
       <div id="modelLibrarySectionToolbarHost"></div>
       <div class="settings-note model-library-section-status" aria-live="polite"></div>
+      <div id="modelRunningHost"></div>
       <div id="modelLibrarySectionHost"></div>
     </section>
   </body>`, { pretendToBeVisual: true, url: 'http://localhost/' });
   const backend = { ready: false };
   const calls = [];
+  const tagReads = [];
+  const fileReads = [];
   const featureListeners = [];
   windowRef.rendererSettingsLazyRenderers = { mountModelRoles() { calls.push('mountModelRoles'); } };
   const state = {
-    features: { featureFlags: {} },
+    features: { featureFlags: options.featureFlags || {} },
     status: { model: '' },
     offline: { preferredLocalModel: '' },
     ui: { activeSettingsSection: 'models' },
@@ -54,10 +57,12 @@ function harness(t, options = {}) {
     models: {
       async list() {
         calls.push('list');
+        if (options.listHangs) return new Promise(() => {});
         return backend.ready ? { data: [{ id: 'installed:1b', size: 1024, engine_type: 'ollama' }] } : NOT_READY;
       },
-      async listOllamaTags() {
+      async listOllamaTags(options) {
         calls.push('listOllamaTags');
+        tagReads.push(options);
         return backend.ready ? { data: [] } : NOT_READY;
       },
     },
@@ -67,6 +72,10 @@ function harness(t, options = {}) {
         if (options.neverReady || !backend.ready) return { hardwareProfile: null, managedSidecar: { ready: false } };
         return readyDiagnostics();
       },
+    },
+    llamaServer: {
+      async listLocalGgufs(read) { fileReads.push(read); return { ok: true, entries: [] }; },
+      async getStatus() { return { ok: true, status: {} }; },
     },
     features: { onChanged(listener) { featureListeners.push(listener); return () => {}; } },
   };
@@ -85,12 +94,18 @@ function harness(t, options = {}) {
   return {
     controller,
     backend,
+    card,
+    tagReads,
+    fileReads,
     state,
     count: (name) => calls.filter((entry) => entry === name).length,
     emitFeatures: () => featureListeners.forEach((listener) => listener()),
     statusText: () => card.querySelector('.model-library-section-status').textContent,
-    // The card line is Running now's; this one speaks only while there is no verdict (null once hardware is detected).
-    hardwareText: () => card.querySelector('.model-library-hardware-summary')?.textContent ?? null,
+    // "Checking hardware" is said once, by Running now's card line; the toolbar's own line speaks only for a check that found none.
+    hardwareText: () => {
+      const said = [...card.querySelectorAll('.mm-gpu, .model-library-hardware-summary')].map((node) => node.textContent);
+      return said.filter((text) => /^Checking/.test(text)).join(' | ') || null;
+    },
     rows: () => card.querySelectorAll('.mrow').length,
     markAppReady() {
       backend.ready = true;
@@ -99,6 +114,17 @@ function harness(t, options = {}) {
     },
   };
 }
+
+test('a load at the start of the app is named before the first read of the list comes back', async (t) => {
+  const h = harness(t, { listHangs: true });
+  h.controller.bind();
+  await flush();
+  const running = () => h.card.querySelector('#modelRunningHost').textContent;
+  h.state.backend = { phase: 'model_loading', model_lifecycle: { requested_model: 'glimmer-30b' } };
+  h.controller.syncFromState();
+  assert.match(running(), /glimmer-30b/);
+  assert.doesNotMatch(running(), /Nothing loaded/);
+});
 
 test('a read taken before the sidecar was ready reports its reason once and clears when the backend is ready', async (t) => {
   const h = harness(t);
@@ -141,6 +167,26 @@ test('catch-up re-reads are bounded when the hardware probe never reports ready'
   }
   assert.equal(h.count('getDiagnostics'), before + 5);
   assert.equal(h.hardwareText(), 'Checking hardware…');
+});
+
+test('the boot read leaves a stopped Ollama stopped; opening the page starts it once', async (t) => {
+  const h = harness(t, { featureFlags: { llama_server_acceleration: true } });
+  h.card.classList.remove('settings-section-active');
+  h.controller.bind();
+  await flush();
+  assert.deepEqual(h.tagReads, [{ start: false }]);
+  assert.deepEqual(h.fileReads, [{ startOllama: false }]);
+
+  h.card.classList.add('settings-section-active');
+  await flush();
+  assert.deepEqual(h.tagReads, [{ start: false }, undefined]);
+  assert.deepEqual(h.fileReads, [{ startOllama: false }, undefined]);
+
+  h.card.classList.remove('settings-section-active');
+  await flush();
+  h.card.classList.add('settings-section-active');
+  await flush();
+  assert.equal(h.tagReads.length, 2, 'a page opened again reads nothing new');
 });
 
 // Row 179 P5: the Local helper's status (Starting -> Ready) is outside the

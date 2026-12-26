@@ -30,6 +30,9 @@ BODY_HEADINGS = (
 # main itself, which yields an empty changed set and a vacuous pass.
 DEFAULT_MERGE_BASE_REFS = ("origin/main", "main")
 CHANGED_FILES_ENV = "JENNYGC3_CHANGED_FILES"
+# Added, deleted or untracked. An edit to an existing file needs no manifest change
+# unless ownership or a public surface moved, which is the author's call (AGENTS.md).
+STRUCTURAL_STATUS_CODES = frozenset("AD?")
 LINK_PATTERN = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
 FRONTMATTER_PATTERN = re.compile(r"^---\r?\n(.*?)\r?\n---\r?\n?", re.DOTALL)
 FENCED_CODE_BLOCK_PATTERN = re.compile(r"(?ms)^[ \t]*```.*?^[ \t]*```[ \t]*$")
@@ -513,13 +516,17 @@ def _parse_changed_paths(lines: str) -> list[str]:
     return changed
 
 
-def _parse_status_paths(lines: str, *, root: Path | None = None) -> list[str]:
+def _parse_status_paths(
+    lines: str, *, root: Path | None = None, structural_only: bool = False
+) -> list[str]:
     root = ROOT if root is None else root
     changed: list[str] = []
     seen: set[str] = set()
     for raw_line in lines.splitlines():
         line = raw_line.rstrip("\n")
         if len(line) < 4:
+            continue
+        if structural_only and not STRUCTURAL_STATUS_CODES.intersection(line[:2]):
             continue
         path_text = line[3:].strip()
         if not path_text:
@@ -548,8 +555,13 @@ def _parse_status_paths(lines: str, *, root: Path | None = None) -> list[str]:
 def _collect_git_changed_files(
     base_ref: str | None, head_ref: str | None, *, root: Path | None = None,
     run_git: Callable[[Sequence[str]], tuple[int, str, str]] | None = None,
+    structural_only: bool = False,
 ) -> tuple[list[str], str | None]:
     root = ROOT if root is None else root
+    # A move is reported as its removal plus its addition, so both ends count.
+    diff_options = (["--no-renames", "--diff-filter=AD"] if structural_only
+                    else ["--diff-filter=ACDMR"])
+    status_options = ["--no-renames"] if structural_only else []
     if run_git is None:
         run_git = (_run_git_command if root is ROOT
                    else lambda args: _run_git_command(args, root=root))
@@ -565,7 +577,7 @@ def _collect_git_changed_files(
         base = (base_ref or "HEAD~1").strip() or "HEAD~1"
         head = (head_ref or "HEAD").strip() or "HEAD"
         return_code, stdout, stderr = run_git(
-            ["diff", "--name-only", "--diff-filter=ACDMR", f"{base}...{head}"]
+            ["diff", "--name-only", *diff_options, f"{base}...{head}"]
         )
         if return_code != 0:
             detail = stderr.strip() or stdout.strip() or "git diff failed"
@@ -588,7 +600,7 @@ def _collect_git_changed_files(
 
         merge_base_commit = merge_base_stdout.strip()
         diff_code, diff_stdout, diff_stderr = run_git(
-            ["diff", "--name-only", "--diff-filter=ACDMR", f"{merge_base_commit}...HEAD"]
+            ["diff", "--name-only", *diff_options, f"{merge_base_commit}...HEAD"]
         )
         if diff_code == 0:
             merge_base_changed = _parse_changed_paths(diff_stdout)
@@ -602,7 +614,7 @@ def _collect_git_changed_files(
     merge_base_error = "; ".join(merge_base_errors) or None
 
     status_code, status_stdout, status_stderr = run_git(
-        ["status", "--porcelain", "--untracked-files=normal"]
+        ["status", "--porcelain", "--untracked-files=normal", *status_options]
     )
     if status_code != 0:
         if merge_base_changed:
@@ -612,7 +624,7 @@ def _collect_git_changed_files(
             return [], f"{merge_base_error}; git status failed: {detail}"
         return [], f"git status failed: {detail}"
 
-    status_changed = _parse_status_paths(status_stdout, root=root)
+    status_changed = _parse_status_paths(status_stdout, root=root, structural_only=structural_only)
     if merge_base_changed:
         combined: list[str] = []
         seen: set[str] = set()
@@ -652,10 +664,24 @@ def _collect_changed_files(args: argparse.Namespace) -> tuple[str, list[str], st
     return "git", changed, fallback_reason
 
 
+def _structural_files(
+    args: argparse.Namespace, source: str, changed_files: list[str]
+) -> list[str]:
+    """The changed files that were added, moved or removed.
+
+    Explicit and environment lists carry no change kind, so each path in them counts.
+    """
+    if source != "git":
+        return changed_files
+    return _collect_git_changed_files(args.base_ref, args.head_ref, structural_only=True)[0]
+
+
 def _validate_freshness(
     domains: Sequence[DomainDocument],
     changed_files: Sequence[str],
+    structural_files: Sequence[str],
 ) -> list[str]:
+    """Pair a file added, moved or removed under a domain with an edit to its manifest."""
     violations: list[str] = []
     changed_set = set(changed_files)
     for domain in domains:
@@ -663,13 +689,13 @@ def _validate_freshness(
             continue
         matched_files = [
             path
-            for path in changed_files
+            for path in structural_files
             if any(_path_matches_target(path, target) for target in domain.tracked_paths)
         ]
         if matched_files and domain.manifest_path not in changed_set:
             joined_matches = ", ".join(matched_files[:3])
             violations.append(
-                f"{domain.domain} domain changed ({joined_matches}) but {domain.manifest_path} was not updated"
+                f"{domain.domain} domain gained, moved or lost files ({joined_matches}) but {domain.manifest_path} was not updated"
             )
     return violations
 
@@ -744,7 +770,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return 0
 
-    freshness_violations = _validate_freshness(domain_documents, changed_files)
+    freshness_violations = _validate_freshness(
+        domain_documents, changed_files, _structural_files(args, source, changed_files)
+    )
     if freshness_violations:
         print("FAIL: workspace manifest freshness")
         for violation in freshness_violations:

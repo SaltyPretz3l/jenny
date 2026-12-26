@@ -183,3 +183,26 @@ test('an open IME composition holds the filter until compositionend; an empty qu
   await settle(200);
   assert.deepEqual(h.paths().sort(), ['src', 'src/app.js']);
 });
+
+test('the filter sticks under the header at the height the header has, one row or two', async (t) => {
+  const h = await createHarness({ files: FILES });
+  t.after(() => h.dispose());
+  const { window } = h.dom;
+  let height = 61;
+  const observers = [];
+  window.ResizeObserver = class {
+    constructor(callback) { observers.push(callback); }
+    observe() {}
+    disconnect() {}
+  };
+  Object.defineProperty(window.HTMLElement.prototype, 'offsetHeight', {
+    configurable: true,
+    get() { return this.classList.contains('ide-tree-header') ? height : 0; },
+  });
+  h.toggle();
+  const host = () => h.panel.querySelector('[data-ide-tree-filter-host]');
+  assert.equal(host().style.top, '61px');
+  height = 35; // the column widened: the header is one row again
+  observers.forEach((callback) => callback());
+  assert.equal(host().style.top, '35px');
+});

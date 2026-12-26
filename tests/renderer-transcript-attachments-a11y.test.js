@@ -36,13 +36,10 @@ test('image attachments use figure/caption semantics and reject unusable media s
 
 test('image attachments with an id are keyboard-operable image viewer buttons', () => {
   const renderer = createTranscriptAttachmentsRenderer({ escapeHtml });
-  const html = renderer.renderMessageAttachments({
-    id: 'm1',
-    attachments: [
-      { id: 'att-1', kind: 'image', assetPath: '/managed/cat.png', displayName: 'Cat "1"' },
-      { kind: 'image', assetPath: '/managed/legacy.png', displayName: 'Legacy' },
-    ],
-  });
+  const html = [
+    { id: 'att-1', kind: 'image', assetPath: '/managed/cat.png', displayName: 'Cat "1"' },
+    { kind: 'image', assetPath: '/managed/legacy.png', displayName: 'Legacy' },
+  ].map((attachment) => renderer.renderMessageAttachments({ id: 'm1', attachments: [attachment] })).join('');
   const [cat, legacy] = new JSDOM(html).window.document.querySelectorAll('figure.inv-artifact-figure');
   const frame = cat.querySelector('button.inv-artifact-figure-frame');
   assert.deepEqual([frame.getAttribute('aria-label'), frame.dataset.imageViewerOpen, frame.dataset.imageId, frame.dataset.sessionId],
@@ -187,36 +184,35 @@ test('attached and tool-output image buttons open the chat gallery at that image
   assert.deepEqual(errors, [['Image unavailable', 'Artifact Action Failed'], ['Image unavailable', 'Artifact Action Failed']]);
 });
 
-test('an audio file reads "Audio · length" and a microphone clip still reads as a voice attachment', () => {
+test('an audio file says Jenny heard it and a microphone clip still reads as a voice attachment', () => {
   const renderer = createTranscriptAttachmentsRenderer({ escapeHtml });
   const meta = (attachment) => new JSDOM(renderer.renderMessageAttachments({
     id: 'm-audio-meta', attachments: [{ kind: 'audio', assetPath: 'C:\\managed\\clip.wav', displayName: 'Clip', ...attachment }],
   })).window.document.querySelector('[data-message-audio-meta]').textContent;
-  assert.equal(meta({ sourceKind: 'file' }), 'Audio');
-  assert.equal(meta({ sourceKind: 'file', durationMs: 83400 }), 'Audio · 1:23');
+  assert.equal(meta({ sourceKind: 'file' }), 'Jenny heard all of it');
+  assert.equal(meta({ sourceKind: 'file', durationMs: 83400 }), '1:23 · Jenny heard all of it');
   assert.equal(meta({ sourceKind: 'microphone' }), 'voice attachment');
   assert.equal(meta({ sourceKind: 'microphone', transcriptStatus: 'complete' }), 'voice attachment - transcript ready');
   assert.equal(meta({ sourceKind: 'microphone', transcriptStatus: 'error' }), 'voice attachment - transcript failed');
 });
 
-test('row 143 S4: a sent video is its first still in the sent-image frame that opens the viewer on the video', () => {
+test('row 143 S4: a sent video is the file tile with its first still, which opens the viewer on the video', () => {
   const renderer = createTranscriptAttachmentsRenderer({ escapeHtml });
   const figure = (attachment) => new JSDOM(renderer.renderMessageAttachments({
     id: 'm-video', attachments: [{ id: 'vid-1', kind: 'video', assetPath: 'C:\\managed\\clip_s01.jpg', displayName: 'Trip <b>.mp4', ...attachment }],
   })).window.document;
   const doc = figure({ durationMs: 83000, stillCount: 6 });
-  const frame = doc.querySelector('figure.inv-artifact-figure--attachment.inv-artifact-figure--video button.inv-artifact-figure-frame');
+  const frame = doc.querySelector('.message-video button.message-file-lead');
   assert.deepEqual([frame.dataset.imageViewerOpen, frame.dataset.imageId, frame.getAttribute('aria-label'), frame.getAttribute('title')],
     ['video', 'vid-1', 'View the 6 stills from Trip <b>.mp4', 'View the 6 stills']);
   assert.equal(frame.querySelector('img').getAttribute('src'), 'file:///C:/managed/clip_s01.jpg');
   assert.equal(doc.querySelector('[data-image-action]'), null, 'no copy or save-as on a video');
-  assert.equal(doc.querySelector('.inv-artifact-figure-title').getAttribute('title'), 'Trip <b>.mp4');
+  assert.equal(doc.querySelector('.message-file-name').getAttribute('title'), 'Trip <b>.mp4');
   assert.deepEqual([doc.querySelector('.attachment-name-stem').textContent, doc.querySelector('.attachment-name-ext').textContent], ['Trip <b>', '.mp4']);
-  assert.equal(doc.querySelector('.inv-artifact-figure-meta').textContent, '1:23 · 6 stills, no sound');
-  assert.equal(doc.querySelector('figcaption b'), null, 'the name is escaped');
-  assert.equal(figure({}).querySelector('.inv-artifact-figure-meta').textContent, '8 stills, no sound');
-  assert.equal(figure({ durationMs: 8000 }).querySelector('.inv-artifact-figure-meta').textContent, '0:08 · 8 stills, no sound');
-  assert.equal(figure({}).querySelector('.message-file'), null, 'not a document tile any more');
+  assert.equal(doc.querySelector('.message-file-meta').textContent, '1:23 · Jenny saw 6 stills, no sound');
+  assert.equal(doc.querySelector('.message-file b'), null, 'the name is escaped');
+  assert.equal(figure({}).querySelector('.message-file-meta').textContent, 'Jenny saw 8 stills, no sound');
+  assert.equal(figure({ durationMs: 8000 }).querySelector('.message-file-meta').textContent, '0:08 · Jenny saw 8 stills, no sound');
   const plain = figure({ id: '' });
   assert.equal(plain.querySelector('button'), null, 'a video without an id stays a plain framed still');
 
@@ -241,7 +237,25 @@ test('row 143 S4: sent tile names keep their extension in a span of their own; a
   assert.equal(doc.querySelector('.message-file-name i'), null);
 });
 
-test('row 143 S4: a sent audio file is a tile with Jenny\'s own play button and "Audio · 0:42"', () => {
+test('row 275: two or more pictures are one block; past four, +N shows the rest in place and a re-render keeps them', () => {
+  const renderer = createTranscriptAttachmentsRenderer({ escapeHtml });
+  const pictures = (count) => Array.from({ length: count }, (_, index) => ({ id: `image_${index}`, kind: 'image', assetPath: `C:\\m\\${index}.png`, displayName: `Picture ${index + 1} <b>` }));
+  const render = (count) => renderer.renderMessageAttachments({ id: `m-block-${count}`, attachments: [...pictures(count), { id: 't', kind: 'text', displayName: 'a.txt', sizeBytes: 9 }] });
+  const window = new JSDOM(`<div id="t">${render(3)}${render(8)}</div>`).window;
+  const [three, eight] = window.document.querySelectorAll('.message-pictures');
+  assert.equal(three.querySelector('[data-message-pictures-more]'), null);
+  assert.equal(window.document.querySelectorAll('.message-files .message-file').length, 2, 'the text file stays a tile');
+  const more = eight.querySelector('[data-message-pictures-more]');
+  assert.deepEqual([more.textContent, more.getAttribute('aria-label'), more.previousElementSibling.dataset.imageId, eight.dataset.expanded], ['+4', 'Show 4 more pictures', 'image_3', 'false']);
+  assert.equal(eight.querySelector('.message-picture').getAttribute('aria-label'), 'View Picture 1 <b>');
+  assert.equal(createMessageAudioController().handleClick({ target: more }), true);
+  assert.equal(eight.dataset.expanded, 'true');
+  assert.equal(window.document.activeElement.dataset.imageId, 'image_4', 'focus moves to the first picture it revealed');
+  const again = new JSDOM(render(8)).window.document;
+  assert.deepEqual([again.querySelector('.message-pictures').dataset.expanded, again.querySelector('[data-message-pictures-more]')], ['true', null]);
+});
+
+test('row 143 S4: a sent audio file is a tile with Jenny\'s own play button and what Jenny got of it', () => {
   const renderer = createTranscriptAttachmentsRenderer({ escapeHtml });
   const doc = new JSDOM(renderer.renderMessageAttachments({
     id: 'm-audio-red',
@@ -249,8 +263,8 @@ test('row 143 S4: a sent audio file is a tile with Jenny\'s own play button and 
   })).window.document;
   const tile = doc.querySelector('.message-audio');
   assert.ok(tile, 'the audio is a .message-audio tile');
-  assert.equal(tile.querySelector('button.message-audio-play').getAttribute('aria-label'), 'Play voice-note.m4a');
-  assert.equal(tile.querySelector('[data-message-audio-meta]').textContent, 'Audio · 0:42');
+  assert.equal(tile.querySelector('button.message-media-play').getAttribute('aria-label'), 'Play voice-note.m4a');
+  assert.equal(tile.querySelector('[data-message-audio-meta]').textContent, '0:42 · Jenny heard all of it');
 });
 
 // jsdom has no media playback: give each <audio> a small state machine and fire the media events ourselves.
@@ -321,7 +335,7 @@ test('row 143 S4: the play button toggles its clip and the tile follows the medi
   a.state.currentTime = 42;
   h.fire(a.audio, 'ended');
   assert.equal(a.state.currentTime, 0, 'the clip rewinds at the end');
-  assert.equal(a.meta.textContent, 'Audio · 0:42', 'the end returns to the stopped meta');
+  assert.equal(a.meta.textContent, '0:42 · Jenny heard all of it', 'the end returns to the stopped meta');
   assert.equal(parseFloat(a.fill.style.getPropertyValue('inline-size')), 0);
 });
 
@@ -366,7 +380,7 @@ test('row 143 S4: the seek line jumps on a click and moves 5 seconds, to the sta
 test('row 143 S4: a clip without a stored length takes it from the element once it loads', () => {
   const h = audioTimeline([AUDIO_FILE('a', { durationMs: undefined })]);
   const a = h.tile(0);
-  assert.equal(a.meta.textContent, 'Audio');
+  assert.equal(a.meta.textContent, 'Jenny heard all of it');
   assert.equal(a.track.getAttribute('aria-valuemax'), '0');
   h.click(a.play);
   a.state.duration = 30.2;
@@ -378,7 +392,7 @@ test('row 143 S4: a clip without a stored length takes it from the element once 
   h.fire(a.audio, 'pause');
   a.state.currentTime = 0;
   h.fire(a.audio, 'timeupdate');
-  assert.equal(a.meta.textContent, 'Audio', 'back at the start shows the stopped meta');
+  assert.equal(a.meta.textContent, 'Jenny heard all of it', 'back at the start shows the stopped meta');
 });
 
 test('row 143 S4: a re-rendered tile stops its clip on the next event, and dispose pauses everything', () => {
@@ -397,7 +411,7 @@ test('row 143 S4: a re-rendered tile stops its clip on the next event, and dispo
   assert.equal(b.state.paused, true, 'dispose pauses what it started');
   b.state.currentTime = 9;
   h.fire(b.audio, 'timeupdate');
-  assert.equal(b.meta.textContent, 'Audio · 0:42', 'a disposed controller no longer listens to the clip');
+  assert.equal(b.meta.textContent, '0:42 · Jenny heard all of it', 'a disposed controller no longer listens to the clip');
 });
 
 test('row 143 S4: the transcript bindings hand clicks and keys to the audio controller and dispose it with them', () => {

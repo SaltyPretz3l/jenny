@@ -33,6 +33,14 @@ test('the role field is primary-only and the kill switch drops it', () => {
   assert.equal(isPrimaryChatTurn({}, primary), true);
 });
 
+test('a turn under Force local tells the sidecar to download nothing (JB-387)', () => {
+  const fields = (mode) => buildChatSendOptionalFields({ featureFlags: {}, offlineIntelligenceService: { getMode: () => mode } }, {
+    sessionId: 's1', sessionSummary: { id: 's1' }, sessionMessages: [], planMode: false, workspaceRoot: '',
+  });
+  assert.equal(fields('local_only').downloads_blocked, true);
+  assert.equal('downloads_blocked' in fields('disabled'), false);
+});
+
 test('the optional fields compose plan, propose, role and safety without null placeholders', () => {
   const service = { featureFlags: {}, configService: { getChatUiState: () => ({ safetyMode: 'normal', autoApproveStreakCap: 2 }) } };
   const ordinary = buildChatSendOptionalFields(service, {

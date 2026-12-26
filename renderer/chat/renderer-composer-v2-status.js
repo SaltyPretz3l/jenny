@@ -7,6 +7,8 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, params); };
+  // All text files of one send together; services/attachment-budget.js MAX_TOTAL_CHARS, checked by a test.
+  const MAX_ATTACHED_TEXT_CHARS = 400_000;
   function createComposerV2StatusController(deps) {
     const { state } = deps;
     const {
@@ -64,7 +66,7 @@
     function buildAttachmentBudget(entries) {
       const accepted = [];
       const skipped = [];
-      let remaining = 40_000;
+      let remaining = MAX_ATTACHED_TEXT_CHARS;
 
       for (const entry of Array.isArray(entries) ? entries : []) {
         // Media goes whole (row 143: a video is its stills and has no text); its own caps applied at intake.
@@ -90,15 +92,19 @@
           });
           continue;
         }
-        if (text.length <= remaining) {
+        // A resent file already ends in the cut's marker, which is not file text.
+        const body = entry.truncated === true && text.endsWith('\n...[truncated]') ? text.slice(0, -'\n...[truncated]'.length) : text;
+        if (body.length <= remaining) {
           accepted.push({
             ...entry,
             budgetTruncated: false,
           });
-          remaining -= text.length;
+          remaining -= body.length;
           continue;
         }
-        const truncatedText = `${text.slice(0, remaining).trimEnd()}\n...[truncated]`;
+        // Never cut between the halves of a surrogate pair (an emoji).
+        const end = /^[\uD800-\uDBFF][\uDC00-\uDFFF]$/.test(body.slice(remaining - 1, remaining + 1)) ? remaining - 1 : remaining;
+        const truncatedText = `${body.slice(0, end).trimEnd()}\n...[truncated]`;
         accepted.push({
           ...entry,
           text: truncatedText,
@@ -129,21 +135,24 @@
 
     function buildAttachmentToastMessage(payload, droppedForCapacity, addedCount) {
       const parts = [];
-      const resolvedDropped = Number(droppedForCapacity) || 0;
+      // Files main turned away for the count alone are the same news as those the full tray dropped.
+      const overLimit = (entry) => /^Attachment limit reached/.test(String(entry?.reason || ''));
+      const rejected = Array.isArray(payload?.rejected) ? payload.rejected : [];
+      const resolvedDropped = (Number(droppedForCapacity) || 0) + rejected.filter(overLimit).length;
       const resolvedAdded = Number(addedCount) || 0;
 
       if (resolvedAdded > 0) {
         parts.push(jtn('composer.attachments.addedCount', resolvedAdded, { count: resolvedAdded }, 'Added {count} attachment.', 'Added {count} attachments.'));
       }
 
-      const summary = summarizeAttachmentPreparation(payload);
+      const summary = summarizeAttachmentPreparation({ ...payload, rejected: rejected.filter((entry) => !overLimit(entry)) });
       if (summary) {
         parts.push(summary);
       }
 
       if (resolvedDropped > 0) {
         parts.push(
-          jtn('composer.attachments.skippedQueueFull', resolvedDropped, { count: resolvedDropped }, '{count} attachment skipped because the queue is full.', '{count} attachments skipped because the queue is full.')
+          jtn('composer.attachments.skippedOverLimit', resolvedDropped, { count: resolvedDropped, limit: 20 }, '{count} file was not added: a message takes up to {limit}.', '{count} files were not added: a message takes up to {limit}.')
         );
       }
 
@@ -344,5 +353,5 @@
     return true;
   }
 
-  return { createComposerV2StatusController, registerComposerNoticeAction, runComposerNoticeAction, setActiveComposerStatusNotice };
+  return { MAX_ATTACHED_TEXT_CHARS, createComposerV2StatusController, registerComposerNoticeAction, runComposerNoticeAction, setActiveComposerStatusNotice };
 });

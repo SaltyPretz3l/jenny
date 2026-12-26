@@ -137,10 +137,20 @@
       return false;
     }
 
+    // The stream keeps the text before a plan as its open segment until the owner answers, but nothing is being written:
+    // it is drawn finished, so a mockup or diagram in it shows while the plan waits.
+    function waitsOnPlan(rows, rowIndex) {
+      for (let index = rowIndex + 1; index < rows?.length; index += 1) {
+        if (normalizeId(rows[index]?.kind) === 'plan_document') return normalizeId(rows[index].payload?.state) === 'pending';
+      }
+      return false;
+    }
+
     function buildRowWrapperMarkup(row, messages, options) {
       const renderOptions = options || {};
       const rowId = buildRowId(row);
-      const streaming = isStreamingRow(row, renderOptions);
+      const streaming = isStreamingRow(row, renderOptions)
+        && !(normalizeId(row?.kind) === 'assistant_text' && waitsOnPlan(renderOptions.siblingRows, renderOptions.rowIndex));
       const bodyMarkup = buildRowBodyMarkup(row, messages, {
         ...renderOptions,
         isStreaming: streaming,
@@ -406,6 +416,7 @@
       const summaryBefore = new Map();
       const stampByIndex = new Map(ledger && ledger.stampByIndex);
       const stamp = (index, attrs) => stampByIndex.set(index, stampByIndex.has(index) ? `${stampByIndex.get(index)} ${attrs}` : attrs);
+      for (let index = 0; index < headingSlot; index += 1) stamp(index, 'data-ledger-lead="true"');
       runs.forEach((run, i) => {
         const summaryRow = ledger
           ? { ...summaries[i], markup: stampRowAttributes(summaries[i].markup, ledger.runStamps.get(run.members[0])) }

@@ -3,12 +3,14 @@ from __future__ import annotations
 import hashlib
 import os
 import sys
+import time
 import zipfile
 from pathlib import Path
 
 import pytest
 
 import sidecar.ai.semantic.extract as extract_module
+from sidecar.ai.semantic import pdf_worker
 from sidecar.ai.semantic.extract import extract_document
 from sidecar.ai.tools.workspace import WorkspaceGuard
 from tests.sidecar._platform_skips import make_dir_link, requires_file_symlinks
@@ -124,6 +126,16 @@ def test_a_child_swapped_for_an_outside_link_after_validation_is_never_read(
     assert "outside secret" not in repr(result)
 
 
+def test_a_docx_part_packed_with_bzip2_or_lzma_is_not_inflated(root: Path) -> None:
+    """JB-461: zipfile bounds one read only for stored and deflated parts."""
+    for method in (zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA):
+        path = root / "doc.docx"
+        with zipfile.ZipFile(path, "w", method) as archive:
+            archive.writestr("word/document.xml", _DOCX_XML)
+        result = extract_document(path, WorkspaceGuard(str(root)))
+        assert (result.status, result.reason) == ("failed", "docx_unreadable")
+
+
 def test_docx_paragraphs_and_malformed_docx(root: Path) -> None:
     good = root / "doc.docx"
     with zipfile.ZipFile(good, "w") as archive:
@@ -149,9 +161,14 @@ def test_docx_xml_size_cap(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert extract_document(path, WorkspaceGuard(str(root))).reason == "too_large"
 
 
+def _never(*_args: object, **_kwargs: object) -> None:
+    pytest.fail("must not be called")
+
+
 def test_pdf_without_the_addon_is_skipped(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (root / "paper.pdf").write_bytes(b"%PDF-1.4\n")
-    monkeypatch.setattr(extract_module, "_load_fitz", lambda: None)
+    monkeypatch.setattr(extract_module, "_pdf_addon_present", lambda: False)
+    monkeypatch.setattr(pdf_worker.subprocess, "Popen", _never)
 
     result = extract_document(root / "paper.pdf", WorkspaceGuard(str(root)))
 
@@ -213,6 +230,7 @@ def test_pdf_extraction_stops_at_its_time_and_text_bounds(
 ) -> None:
     (root / "long.pdf").write_bytes(b"%PDF-1.4\n")
     clock = [0.0]
+    monkeypatch.setattr(extract_module, "_extract_pdf", extract_module._parse_pdf)
     monkeypatch.setattr(extract_module.time, "monotonic", lambda: clock[0])
     pdf = _FakePdf(50, "slow page text", clock)
     monkeypatch.setattr(
@@ -248,3 +266,106 @@ def test_malformed_pdf_diagnostics_cannot_corrupt_protocol_stdout():
     payload = json.loads(result.stdout)
     assert payload == {"status": "skipped", "reason": "needs_ocr"}
     assert "MuPDF" in result.stderr
+
+
+def _write_pdf(path: Path, kind: str) -> None:
+    import fitz
+
+    if kind == "damaged":
+        path.write_bytes(b"%PDF-1.4 broken")
+        return
+    document = fitz.open()
+    page = document.new_page()
+    if kind != "blank":
+        page.insert_text((72, 72), "Orbital mechanics notes, caf\u00e9")
+    if kind == "encrypted":
+        document.save(str(path), encryption=fitz.PDF_ENCRYPT_AES_256,
+                      owner_pw="owner", user_pw="user")
+    else:
+        document.save(str(path))
+    document.close()
+
+
+@pytest.mark.parametrize("kind", ["text", "blank", "encrypted", "damaged"])
+def test_the_child_answers_as_an_in_process_parse_would(root: Path, kind: str) -> None:
+    path = root / "doc.pdf"
+    _write_pdf(path, kind)
+
+    isolated = extract_document(path, WorkspaceGuard(str(root)))
+    in_process = extract_module._parse_pdf(path.read_bytes())
+
+    expected = {"text": None, "blank": "needs_ocr", "encrypted": "pdf_encrypted",
+                "damaged": "pdf_unreadable"}
+    assert isolated.reason == expected[kind]
+    assert (isolated.status, isolated.reason, isolated.sections, isolated.sha256) == (
+        in_process.status, in_process.reason, in_process.sections, in_process.sha256)
+    if in_process.extraction is not None:
+        assert isolated.extraction == in_process.extraction
+    else:
+        assert isolated.extraction["reason"] == isolated.reason
+
+
+@pytest.mark.parametrize(("body", "reason"), [
+    ("time.sleep(30)", "pdf_timeout"),
+    ("os.abort()", "pdf_unreadable"),
+], ids=["hang", "native_crash"])
+def test_a_parser_that_hangs_or_crashes_fails_only_that_document(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: str, reason: str
+) -> None:
+    # A stand-in ``fitz`` ahead of the real one, so the real child runs it.
+    fake = tmp_path / "fake"
+    fake.mkdir()
+    (fake / "fitz.py").write_text(
+        "import os, time\n"
+        "def set_messages(**_kw): pass\n"
+        "def set_log(**_kw): pass\n"
+        f"def open(**_kw): {body}\n", encoding="utf-8")
+    monkeypatch.setenv("PYTHONPATH", str(fake))
+    monkeypatch.setattr(pdf_worker, "PDF_CHILD_TIMEOUT_SECONDS", 5.0)
+    (root / "crafted.pdf").write_bytes(b"%PDF-1.4\n")
+    started = time.monotonic()
+
+    result = extract_document(root / "crafted.pdf", WorkspaceGuard(str(root)))
+
+    assert time.monotonic() - started < 20
+    assert (result.status, result.reason, result.sections) == ("failed", reason, [])
+    assert result.sha256 == hashlib.sha256(b"%PDF-1.4\n").hexdigest()
+    assert result.extraction is not None and result.extraction["reason"] == reason
+
+
+@pytest.mark.parametrize(("script", "reason"), [
+    ("import time; time.sleep(30)", "pdf_timeout"),
+    ("import sys; sys.exit(3)", "pdf_unreadable"),
+    ("print('{\"status\": \"ok\"}')", "pdf_unreadable"),
+    ("print('not json')", "pdf_unreadable"),
+    ("import json,sys; sys.stdin.buffer.read(); print(json.dumps(dict(status='ok',"
+     "reason=None, sections=[['p1', 'x' * 5000]], extraction=None)))", "pdf_unreadable"),
+    ("import json,sys; print(json.dumps(dict(status='ok', reason=None, sections=[],"
+     "extraction=None))); sys.exit(1)", "pdf_unreadable"),
+], ids=["hang_without_reading", "exit_code", "missing_fields", "not_json", "oversized",
+        "answer_then_failure"])
+def test_a_child_without_a_clean_bounded_answer_fails_the_document(
+    root: Path, monkeypatch: pytest.MonkeyPatch, script: str, reason: str
+) -> None:
+    monkeypatch.setattr(pdf_worker, "_pdf_worker_command", lambda: [sys.executable, "-c", script])
+    monkeypatch.setattr(pdf_worker, "PDF_CHILD_TIMEOUT_SECONDS", 5.0)
+    monkeypatch.setattr(pdf_worker, "MAX_PDF_ANSWER_BYTES", 1000)
+    # Larger than a pipe buffer: the parent's write must not outlast the child.
+    (root / "big.pdf").write_bytes(b"%PDF-1.4\n" + b"0" * (4 * 1024 * 1024))
+
+    result = extract_document(root / "big.pdf", WorkspaceGuard(str(root)))
+
+    assert (result.status, result.reason) == ("failed", reason)
+
+
+def test_a_child_that_cannot_start_never_parses_in_process(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        pdf_worker, "_pdf_worker_command", lambda: [str(root / "no-such-program")])
+    monkeypatch.setattr(extract_module, "_load_fitz", _never)
+    (root / "paper.pdf").write_bytes(b"%PDF-1.4\n")
+
+    result = extract_document(root / "paper.pdf", WorkspaceGuard(str(root)))
+
+    assert (result.status, result.reason) == ("failed", "pdf_worker_unavailable")

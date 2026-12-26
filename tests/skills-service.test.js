@@ -260,6 +260,22 @@ test('skills service dedupes skill files by real path across scopes', () => {
   assert.equal(state.scopes.find((scope) => scope.scope === 'user')?.entries.length, 0);
 });
 
+test('opening a project skills folder never follows a link the repository brought (JB-455)', () => {
+  const { createScopeFolder } = require('../services/skills-project-scope');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-skills-service-link-'));
+  trackDirectory(base);
+  const outside = path.join(base, 'outside');
+  const project = path.join(base, 'project');
+  fs.mkdirSync(outside);
+  fs.mkdirSync(project);
+  fs.symlinkSync(outside, path.join(project, '.jenny'), 'junction');
+  assert.throws(() => createScopeFolder(path.join(project, '.jenny', 'skills'), { project: true }), /resolved safely/);
+  assert.deepEqual(fs.readdirSync(outside), []);
+  fs.rmSync(path.join(project, '.jenny'));
+  createScopeFolder(path.join(project, '.jenny', 'skills'), { project: true });
+  assert.equal(fs.existsSync(path.join(project, '.jenny', 'skills')), true);
+});
+
 test('skills service creates missing user scope folders when opening them', async () => {
   const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-skills-service-open-'));
   trackDirectory(userDataPath);

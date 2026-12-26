@@ -79,12 +79,12 @@ test('pure-unit batch classifier accepts stateless unit tests and rejects statef
   assert.equal(pureBatch.isPureUnitTestSource(pureSource + "require('electron');\n"), false);
 
   const partitioned = pureBatch.partitionPureBatches(
-    ['tests/string-utils.test.js', 'tests/board-canvas-format.test.js', 'tests/run-node-tests-safe.test.js'],
+    ['tests/log-entry-normalizer.test.js', 'tests/board-canvas-format.test.js', 'tests/run-node-tests-safe.test.js'],
     { batchSize: 2, verifyOrder: true }
   );
-  assert.deepEqual(partitioned.pureFiles, ['tests/string-utils.test.js', 'tests/board-canvas-format.test.js']);
+  assert.deepEqual(partitioned.pureFiles, ['tests/log-entry-normalizer.test.js', 'tests/board-canvas-format.test.js']);
   assert.deepEqual(partitioned.remainingArgs, ['tests/run-node-tests-safe.test.js']);
   assert.equal(partitioned.batches.length, 2);
-  assert.deepEqual(partitioned.batches[0].files, ['tests/string-utils.test.js', 'tests/board-canvas-format.test.js']);
-  assert.deepEqual(partitioned.batches[1].files, ['tests/board-canvas-format.test.js', 'tests/string-utils.test.js']);
+  assert.deepEqual(partitioned.batches[0].files, ['tests/log-entry-normalizer.test.js', 'tests/board-canvas-format.test.js']);
+  assert.deepEqual(partitioned.batches[1].files, ['tests/board-canvas-format.test.js', 'tests/log-entry-normalizer.test.js']);
 });

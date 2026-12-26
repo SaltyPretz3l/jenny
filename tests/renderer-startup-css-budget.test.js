@@ -266,17 +266,21 @@ const PRE_W11_CASCADE = Object.freeze([
   'styles/chat-user-questions.css',
   'styles/activity.css',
   'styles/settings-model-library.css',
+  'styles/run-timeline.css', // row 270: a reply's timeline page, lazy with the Runs panel
   'styles/settings-knowledge-folders.css',
   'styles/settings-model-library-folders.css',
   'styles/settings-model-library-image-engine.css',
   'styles/settings-models-page.css',
   'styles/model-memory-meter.css',
+  'styles/chat-subagent-helpers.css', // row 257 Wave 2: Helpers list, launcher and navigator, lazy with their modules
   'styles/settings-mcp-servers.css',
   'styles/composer-model-picker-hint.css',
   'styles/settings-api-providers.css',
   'styles/settings-runs.css',
   'styles/settings-changed.css', // row 202: Changed settings, lazy with Settings, after the rows it reuses
   'styles/settings-file-access.css', // row 252: Permissions > File access, lazy with Settings
+  'styles/settings-project-hooks.css', // row 244: Permissions > Project hooks, lazy with Settings
+  'styles/settings-specialists.css', // row 257 Wave 5: Extensions > Specialists, lazy with Settings
   'styles/settings-appearance-picker.css', // row 260 D3 A: Settings > Appearance palette picker, lazy with Settings
   'styles/markdown.css',
   'styles/composer-workspace-nudge.css',

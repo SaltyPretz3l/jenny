@@ -65,6 +65,11 @@ def context_hash_projection(row: Mapping[str, Any]) -> dict[str, Any] | None:
     return _messages.session_message_hash_projection(row)
 
 
+def is_helper_guidance(row: Mapping[str, Any]) -> bool:
+    """A session message the in-scope helper's parent addressed to it (row 257 1D)."""
+    return _kind(row) != SESSION_HANDOFF_KIND and _messages.is_helper_guidance_row(row)
+
+
 def format_context_row_for_compaction(row: Mapping[str, Any]) -> tuple[str, str] | None:
     if _kind(row) == SESSION_HANDOFF_KIND:
         return _handoff.format_session_handoff_for_compaction(row)
@@ -80,6 +85,7 @@ __all__ = [
     "context_hash_projection",
     "context_row_error",
     "format_context_row_for_compaction",
+    "is_helper_guidance",
     "render_context_content",
     "render_context_entries",
     "sanitize_context_row",

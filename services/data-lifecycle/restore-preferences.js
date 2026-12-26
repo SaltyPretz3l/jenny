@@ -40,6 +40,10 @@ function projectRestoredPreference(entry, sourcePath) {
       throw archiveError(DATA_ERROR_CODES.ARCHIVE_CORRUPT, 'restore_state_invalid', 'Shell preferences use a newer schema version.');
     }
     projected = projectPortableShellConfig(source);
+    // A file never makes new chats run without asking: the owner picks Auto again in Settings (JB-363).
+    if (projected.defaultRunMode === 'auto') projected.defaultRunMode = 'ask';
+    // Nor does it settle that commands run without the sandbox: the owner is shown that choice again (JB-389).
+    if (projected.commandSandbox.enabled === false) projected.commandSandbox.intro = 'offer';
   }
   return projected ? Buffer.from(JSON.stringify(projected, null, 2)) : null;
 }

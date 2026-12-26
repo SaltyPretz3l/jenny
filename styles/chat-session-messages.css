@@ -90,6 +90,7 @@ button.session-message-from:focus-visible {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.session-message-body.chat-bubble-markdown { white-space: normal; }
 
 /* Status line: dot + state word (the receipt grammar of the other cards). */
 .session-message-status {

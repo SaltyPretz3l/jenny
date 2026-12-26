@@ -14,7 +14,7 @@ test('drawer traps focus, closes on Escape, restores focus, and disposes its hos
   const origin = documentRef.getElementById('origin');
   origin.focus();
   const drawer = createDrawer({ documentRef, id: 'testDrawer' });
-  assert.equal(drawer.open({ title: 'Details', bodyHtml: '<button id="first">First</button><button id="last">Last</button>',
+  assert.equal(drawer.open({ title: 'Details', bodyHtml: '<button id="first">First</button><details><summary id="last">Last</summary></details>',
     restoreFocusTo: origin }), true);
   assert.equal(documentRef.activeElement.getAttribute('aria-label'), 'Close details');
   assert.equal(documentRef.activeElement.getAttribute('title'), 'Close details');
@@ -77,4 +77,21 @@ test('API provider model rows wrap their details under the ID instead of one wid
   const unwrapped = css.rulesFor('.api-providers-model-meta').flatMap((rule) => rule.declarations).filter(([, value]) => /nowrap/.test(value));
   assert.deepEqual(unwrapped, []);
   assertDeclares(css, '.api-providers-models-foot', { 'flex-wrap': 'wrap' });
+});
+
+test('closeAll shuts every open drawer and leaves a closed one alone', () => {
+  const { closeAll } = require('../renderer/inventory/drawer');
+  const dom = new JSDOM('<!doctype html><body></body>', { pretendToBeVisual: true });
+  let closes = 0;
+  const make = (id) => createDrawer({ documentRef: dom.window.document, id, onClose: () => { closes += 1; } });
+  const first = make('firstDrawer');
+  const second = make('secondDrawer');
+  first.open({ title: 'A' });
+  second.open({ title: 'B' });
+  closeAll();
+  assert.equal(first.isOpen(), false);
+  assert.equal(second.isOpen(), false);
+  assert.equal(closes, 2);
+  closeAll();
+  assert.equal(closes, 2);
 });

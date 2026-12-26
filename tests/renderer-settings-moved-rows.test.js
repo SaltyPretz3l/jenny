@@ -126,7 +126,7 @@ test('Chat: Team chat density follows Transcript view in Layout; greyed with its
   await openSection(off.window, 'chat');
   const offLayout = card(off.window.document, 'chat').querySelector('[data-settings-field="transcriptViewDefaultSelect"]').closest('.settings-group');
   assert.deepEqual([...offLayout.querySelectorAll('[data-settings-field]')].map((row) => row.dataset.settingsField),
-    ['appearanceChatWidthSelect', 'transcriptViewDefaultSelect', 'appearanceTeamDensitySelect'], 'the row is drawn right after Transcript view with the Team flag off');
+    ['appearanceChatWidthSelect', 'transcriptViewDefaultSelect', 'appearanceTeamDensitySelect', 'promptEnhanceToggle'], 'the row is drawn right after Transcript view with the Team flag off');
   const offRow = offLayout.querySelector('[data-settings-field="appearanceTeamDensitySelect"]');
   assert.equal(offRow.querySelector('.settings-field-title').textContent, 'Team chat density');
   assert.match(offRow.querySelector('.settings-field-reason').textContent, /Join or host a team to use this\./);
@@ -258,4 +258,56 @@ test('Data & privacy holds the conversation transfer, About and setup moved out,
   await openSection(window, 'general');
   assert.ok(doc.getElementById('localProfileDisplayName'), 'the profile name field renders in General');
   assert.match(doc.getElementById('accountSummary').textContent, /Stored on this device as/);
+});
+
+test('Chat: Wake Jenny when helpers finish is the Helpers group, greyed with its reason per flag, and search still finds it', async (t) => {
+  const { window, shell, dispose } = await loadRendererApp();
+  t.after(dispose);
+  const doc = window.document;
+  await openSection(window, 'chat');
+  const chat = card(doc, 'chat');
+  const row = () => chat.querySelector('[data-settings-field="helpersWakeJennyToggle"]');
+  const heading = doc.getElementById('chatHelpersHeading');
+  assert.equal(heading.textContent, 'Helpers');
+  assert.equal(row().closest('.settings-group'), heading.closest('.settings-group'), 'the row is in the Helpers group');
+  assert.equal(chat.querySelector('[data-setting-mount="changePicturesToggle"]').closest('.settings-group').querySelector('[data-settings-field="helpersWakeJennyToggle"]'), null, 'it left Side panel');
+  const switchOf = () => row().querySelector('[data-inv-toggle="helpersWakeJennyToggle"]');
+  assert.equal(row().querySelector('.settings-field-reason'), null, 'usable by default');
+  assert.equal(switchOf().disabled, false);
+
+  const cases = [
+    [{ subagent_unified_runtime: false }, 'Helpers are turned off.'],
+    [{ subagent_background: false }, 'Background helpers are turned off.'],
+    [{ subagent_auto_wake: false }, 'Background helpers are turned off.'],
+  ];
+  for (const [flags, reason] of cases) {
+    await shell.__emitFeaturesChanged({ featureFlags: flags });
+    await waitForUi(window, 10);
+    assert.ok(row().querySelector('.settings-field-reason').textContent.startsWith(reason), JSON.stringify(flags));
+    assert.equal(switchOf().disabled, true, `${JSON.stringify(flags)}: greyed out, not hidden`);
+    await shell.__emitFeaturesChanged({ featureFlags: { subagent_unified_runtime: true, subagent_background: true, subagent_auto_wake: true } });
+    await waitForUi(window, 10);
+    assert.equal(row().querySelector('.settings-field-reason'), null, 'the reason leaves with the flag');
+    assert.equal(switchOf().disabled, false);
+  }
+  const search = require('../renderer/shell/renderer-settings-search');
+  assert.equal(search.buildSettingsSearchIndex().find((entry) => entry.id === 'helpersWakeJennyToggle')?.sectionId, 'chat');
+});
+
+test('Chat: the helper message switch is greyed with its reason per flag', async (t) => {
+  const { window, shell, dispose } = await loadRendererApp();
+  t.after(dispose);
+  await openSection(window, 'chat');
+  const row = (id) => card(window.document, 'chat').querySelector(`[data-settings-field="${id}"]`);
+  for (const [id, flag, reason] of [['helpersMessageToggle', 'subagent_sibling_messaging', 'Messages between helpers are turned off.']]) {
+    assert.equal(row(id).querySelector(`[data-inv-toggle="${id}"]`).getAttribute('aria-checked'), 'true', 'on by default');
+    for (const [flags, words] of [[{ [flag]: false }, reason], [{ subagent_unified_runtime: false }, 'Helpers are turned off.']]) {
+      await shell.__emitFeaturesChanged({ featureFlags: flags });
+      await waitForUi(window, 10);
+      assert.ok(row(id).querySelector('.settings-field-reason').textContent.startsWith(words), row(id).textContent);
+      await shell.__emitFeaturesChanged({ featureFlags: { subagent_unified_runtime: true, [flag]: true } });
+      await waitForUi(window, 10);
+      assert.equal(row(id).querySelector('.settings-field-reason'), null);
+    }
+  }
 });

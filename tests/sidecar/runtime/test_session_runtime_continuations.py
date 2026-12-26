@@ -6,10 +6,6 @@ import json
 
 import pytest
 
-from sidecar.runtime.chat_continuation_resume import (
-    ContinuationResumeError,
-    HydratedBeforeToolDispatchResume,
-)
 from sidecar.runtime.continuation_codec import (
     MAX_CONTINUATION_BODY_BYTES,
     ContinuationCodecError,
@@ -274,68 +270,8 @@ def test_input_is_not_mutated() -> None:
     assert value == before
 
 
-
-def _dependency_checkpoint():
+def test_the_retired_dependency_wait_is_refused():
+    # Older checkpoints of this kind stay on disk; Electron reads them and never sends one here.
     value = _checkpoint()
     value["kind"] = "before_dependency_wait"
-    value["completed_spawn_refs"] = [{"call_id": "spawn_1", "child_work_id": "child_work_1", "result_sha256": "e" * 64}]
-    value["position"].update(current_iteration=2, completed_iterations=2, remaining_iterations=6,
-                             ordered_call_ids=["call_1"], tool_calls_consumed=2)
-    value["pending_call"]["tool_id"] = "session_wait"
-    value["wait"].update(kind="dependency", resource_class=None, dependency_id="child_work_1")
-    value["eligibility"].update(prior_outcome_count=1, emitted_tool_execution_count=1)
-    return value
-
-
-def test_dependency_codec_keeps_prior_spawn_count_and_first_tool_rules():
-    value = _dependency_checkpoint()
-    assert decode_continuation_checkpoint(encode_continuation_checkpoint(value).body) == value
-    legacy = _checkpoint()
-    legacy["eligibility"]["prior_outcome_count"] = 1
-    _assert_error(legacy, "unsupported_continuation_state")
-    legacy["eligibility"]["prior_outcome_count"] = 0
-    legacy["completed_spawn_refs"] = value["completed_spawn_refs"]
-    _assert_error(legacy, "invalid_continuation_keys")
-
-
-@pytest.mark.parametrize("section,key,replacement", [
-    ("wait", "dependency_id", "foreign"),
-    ("wait", "kind", "resource"),
-    ("wait", "resource_class", "tool_operations"),
-    ("wait", "operation_id", "other"),
-    ("pending_call", "tool_id", "run_command"),
-    ("position", "tool_calls_consumed", 1),
-    ("position", "ordered_call_ids", ["call_1", "call_2"]),
-    ("eligibility", "prior_outcome_count", 0),
-    ("eligibility", "prior_outcome_count", True),
-    ("eligibility", "emitted_tool_execution_count", 0),
-    ("eligibility", "preview_count", 1),
-    ("eligibility", "approval_pending", True),
-    ("eligibility", "mutation_started", True),
-])
-def test_dependency_codec_rejects_unsupported_state(section, key, replacement):
-    value = _dependency_checkpoint()
-    value[section][key] = replacement
-    with pytest.raises(ContinuationCodecError):
-        encode_continuation_checkpoint(value)
-
-
-@pytest.mark.parametrize("replacement", [[], [{"call_id": "bad"}],
-    [{"call_id": "call_1", "child_work_id": "child_work_1", "result_sha256": "e" * 64}],
-    [{"call_id": "spawn_1", "child_work_id": "work_1", "result_sha256": "e" * 64}],
-])
-def test_dependency_codec_rejects_missing_or_unsafe_spawn_reference(replacement):
-    value = _dependency_checkpoint()
-    value["completed_spawn_refs"] = replacement
-    with pytest.raises(ContinuationCodecError):
-        encode_continuation_checkpoint(value)
-
-
-def test_first_tool_executor_refuses_dependency_boundary_before_artifact_hydration():
-    encoded = encode_continuation_checkpoint(_dependency_checkpoint())
-    with pytest.raises(ContinuationResumeError, match="continuation_resume_boundary_unsupported"):
-        HydratedBeforeToolDispatchResume.from_artifacts(
-            checkpoint_body=encoded.body, checkpoint_sha256=encoded.sha256,
-            checkpoint_ref={}, resolved_source_attempt={}, tool_batch_bytes=b"{}",
-            tool_batch_sha256="a" * 64, frozen_input_bytes=b"{}", frozen_input_sha256="a" * 64,
-        )
+    _assert_error(value, "unsupported_continuation_kind")

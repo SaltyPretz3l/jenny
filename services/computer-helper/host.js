@@ -25,6 +25,8 @@ const LOG_LINE_MAX = 500;
 const KILL_WAIT_MS = 2000;
 const RUN_STOP_EXTRA_MS = 8000;
 const DEFAULT_CLOSE_TIMEOUT_MS = 2000;
+// Timed-out run.start requests still watched for a late reply (JB-444).
+const LATE_STARTS_MAX = 32;
 const NAMED_EVENTS = new Set(['run.window', 'run.window_state', 'run.exited']);
 const HELPER_LOG_LEVELS = new Set(['info', 'warn', 'error']);
 const NOOP = () => {};
@@ -96,6 +98,7 @@ class ComputerHelperHost extends EventEmitter {
     });
     this._badLines = 0;
     this._runIds = new Set();
+    this._lateStarts = new Map(); // request id -> run id of a run.start that timed out
     this._stderr = createStderrTail(STDERR_TAIL_BYTES, (line) => {
       if (line !== '') this.opts.logger.debug(`jenny-computer stderr: ${bound(line)}`);
     });
@@ -270,12 +273,35 @@ class ComputerHelperHost extends EventEmitter {
         id,
         { resolve, reject, entry, op, runId: op === 'run.start' ? args.run_id : null, exitedEarly: false },
         timeoutMs,
-        () => reject(hostError('timeout', `${op} got no answer`)),
+        (pending) => {
+          if (pending.runId !== null) this._rememberLateStart(id, pending.runId);
+          reject(hostError('timeout', `${op} got no answer`));
+        },
       );
       try { entry.child.stdin.write(protocol.encodeRequest(id, op, args)); } catch (error) {
         this._settle(id, (pending) => pending.reject(hostError('helper_exited', error.message)));
       }
     });
+  }
+
+  _rememberLateStart(id, runId) {
+    this._lateStarts.set(id, runId);
+    if (this._lateStarts.size > LATE_STARTS_MAX) this._lateStarts.delete(this._lateStarts.keys().next().value);
+  }
+
+  // The helper answers one request at a time, so a run.start this host gave up on can still start its
+  // program later. The caller already treats that run as ended: stop it (JB-444).
+  _onLateReply(reply) {
+    const runId = this._lateStarts.get(reply.id);
+    if (runId === undefined) return false;
+    this._lateStarts.delete(reply.id);
+    if (!reply.ok) return true;
+    this.opts.logger.warn(`jenny-computer: stopping run ${bound(runId)}, which started after its request timed out`);
+    const args = { run_id: runId, close_timeout_ms: 0 };
+    this._send('run.stop', args, this._timeoutFor('run.stop', args)).catch((error) => {
+      this.opts.logger.warn(`jenny-computer could not stop a late run: ${bound(error.code)}`);
+    });
+    return true;
   }
 
   _settle(id, action) {
@@ -315,7 +341,7 @@ class ComputerHelperHost extends EventEmitter {
       this._trackRuns(pending, reply.result);
       pending.resolve(reply.result);
     });
-    if (!known) this.opts.logger.debug(`jenny-computer: dropped a reply for unknown id ${reply.id}`);
+    if (!known && !this._onLateReply(reply)) this.opts.logger.debug(`jenny-computer: dropped a reply for unknown id ${reply.id}`);
   }
 
   // A run whose exit event came before its start reply is already over: it never joins the active set.
@@ -364,6 +390,7 @@ class ComputerHelperHost extends EventEmitter {
     if (this._entry === entry) this._entry = null;
     entry.resolveClosed();
     this._rejectPending(entry, 'helper_exited');
+    this._lateStarts.clear();
     if (entry.intentional || this._state !== 'ready') return;
     this._startPromise = null;
     const runIds = [...this._runIds];

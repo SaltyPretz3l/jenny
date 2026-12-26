@@ -313,7 +313,7 @@
       return (byId.get(id) || {}).display_name || '';
     };
     return {
-      ...base, online: team.state === 'online', me, chatLoaded: Boolean(loaded), teamId, heldMessage,
+      ...base, online: team.state === 'online', me, chatLoaded: Boolean(loaded), teamId, teamName: team.team_name || '', heldMessage,
       soleOwner: team.role === 'owner' && people.length === 1, state: team.state, locked: chatStore.LOCKED_STATES.has(team.state),
       canWrite: team.role === 'owner' || team.role === 'member', isOwner: team.role === 'owner', people,
       ownerName: (people.find((m) => m.role === 'owner') || {}).display_name || '',

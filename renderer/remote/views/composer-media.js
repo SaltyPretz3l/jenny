@@ -1,16 +1,20 @@
 'use strict';
 
-// The + sheet & media capture for the phone's message field (row 229, phone C8 + v1.1 inline voice bar & thumbs):
-// Photo (with local object-URL thumbnail chip), File, Voice note (live level bar with Cancel, Attach chip, and
-// Record & Send), plus Model and Mode (also reachable in 1 tap via openModelModeSheet from the chat header, D3 A).
-// Mode offers Ask, Plan and Plan Plus only; Auto is set on the desktop. Nothing here is stored on phone.
+// The message box's sheets & media capture (row 229, phone C8 + v1.1 inline voice bar & thumbs; row 277). Add: Photo
+// (with local object-URL thumbnail chip), File and Voice note (live level bar with Cancel, Attach chip, and Record &
+// Send). Model and the mode have sheets of their own. Any phone picks Ask, Plan or Plan Plus; what needs Full control
+// is in chat-pc.js and greyed without it. Nothing here is stored on phone.
 const {
-  el, clear, button, rowButton, sheet,
+  el, clear, button, rowButton,
 } = require('../remote-dom');
+const { openSheet: openBottomSheet } = require('../remote-overlay');
+const { enter, collapse } = require('../remote-motion');
 const { icon } = require('../remote-icons');
+const { card, optionRow } = require('../remote-places');
 const inventoryFileInput = require('../../inventory/file-input.js');
 const { encodeWav16kMono, MAX_SECONDS } = require('../remote-wav');
 const { refusalText } = require('./inbox-view');
+const { cards: pcCards, shownMode } = require('./chat-pc');
 
 const MIB = 1024 * 1024;
 const SIZE_LIMITS = Object.freeze({ image: 12 * MIB, audio: 20 * MIB, file: 8 * MIB });
@@ -23,7 +27,8 @@ const voiceDisabledReason = (jt) => jt('remote.pwa.chat.voiceDisabled', 'Needs T
 function modeLabel(word, jt) {
   if (word === 'plan') return jt('remote.pwa.chat.modePlan', 'Plan');
   if (word === 'plan_plus') return jt('remote.pwa.chat.modePlanPlus', 'Plan Plus');
-  if (word === 'auto' || word === 'full_auto') return jt('remote.pwa.chat.modeAuto', 'Auto');
+  if (word === 'auto') return jt('remote.pwa.chat.modeAuto', 'Auto');
+  if (word === 'full_auto') return jt('remote.pwa.chat.modeFullAuto', 'Full Auto');
   return jt('remote.pwa.chat.modeAsk', 'Ask');
 }
 
@@ -31,6 +36,24 @@ function modelLabel(id, models, jt) {
   if (!id) return jt('remote.pwa.chat.modelDefault', 'Default');
   const known = (models || []).find((model) => model.id === id);
   return (known && known.label) || id;
+}
+
+// How a model file was packed (its quantization, its format): the end of a long name, and no help on a small button.
+const PACKING = /[-_.](?:i?q\d\w*|b?f(?:16|32)|gguf|ud)$/i;
+
+function withoutPacking(label) {
+  let text = label;
+  while (PACKING.test(text)) text = text.replace(PACKING, '');
+  return text || label;
+}
+
+// The name on the message box. Two models that differ only in how they were packed keep their full names.
+function shortModelLabel(id, models, jt) {
+  const label = modelLabel(id, models, jt);
+  if (!id) return label;
+  const short = withoutPacking(label);
+  const shared = (models || []).some((model) => model.id !== id && withoutPacking(model.label || model.id) === short);
+  return shared ? label : short;
 }
 
 function clock(seconds) {
@@ -51,13 +74,13 @@ function concat(parts) {
 }
 
 function createComposerMedia({
-  doc, host, state, transport, jt, sessionId, env = {}, getPreferences, onPreferences, onProblem, onChange, onVoiceSend,
+  doc, host, state, transport, jt, sessionId, env = {}, getPreferences, getSession = () => null, onPreferences, onProblem, onChange,
+  onVoiceSend,
 }) {
   const node = el(doc, 'div', { className: 'rp-chips', data: { role: 'media' } });
   const chips = [];
-  let sheetNode = null;
+  let openedSheet = null;
   let recording = null;
-  let uploading = 0;
   let disposed = false;
 
   function urlApi() {
@@ -90,35 +113,70 @@ function createComposerMedia({
     return Boolean(have.getUserMedia && have.Recorder && have.AudioContextClass);
   }
 
-  function renderChips() {
-    for (const old of [...node.querySelectorAll('[data-role="chip"]')]) old.remove();
-    for (const chip of chips) {
-      const remove = button(doc, {
-        id: 'chip-remove', plain: true, className: 'rp-chip__x', ariaLabel: jt('remote.pwa.chat.removeAttachment', 'Remove {name}', { name: chip.name }), children: ['×'],
-      });
-      remove.addEventListener('click', () => {
-        const at = chips.indexOf(chip);
-        if (at >= 0) {
-          revokeThumb(chip);
-          chips.splice(at, 1);
-        }
-        renderChips();
-        onChange();
-      });
-      let preview = null;
-      if (chip.thumbUrl) {
-        preview = doc.createElement('img');
-        preview.className = 'rp-chip__img';
-        preview.setAttribute('data-remote-thumb', '1');
-        preview.setAttribute('alt', '');
-        preview.src = chip.thumbUrl;
-      }
-      node.appendChild(el(doc, 'span', { className: 'rp-chip', data: { role: 'chip' } }, [
-        preview,
-        el(doc, 'span', { className: 'rp-chip__name', text: chip.name }),
-        remove,
-      ]));
+  // ---- chips: shown as soon as something is picked, busy until the PC has it ----
+
+  function createChip({ name, kind, thumbUrl }) {
+    const chip = { id: '', name, kind, thumbUrl };
+    let preview = null;
+    if (thumbUrl) {
+      preview = doc.createElement('img');
+      preview.className = 'rp-chip__img';
+      preview.setAttribute('data-remote-thumb', '1');
+      preview.setAttribute('alt', '');
+      preview.src = thumbUrl;
     }
+    chip.label = el(doc, 'span', { className: 'rp-chip__name' });
+    chip.ring = el(doc, 'span', { className: 'rp-chip__ring', aria: { hidden: 'true' } });
+    chip.remover = button(doc, { id: 'chip-remove', plain: true, className: 'rp-chip__x', children: ['×'] });
+    chip.remover.addEventListener('click', () => { removeChip(chip); onChange(); });
+    chip.node = el(doc, 'span', { className: 'rp-chip', data: { role: 'chip' } }, [preview, chip.label, chip.ring, chip.remover]);
+    paintChip(chip);
+    return chip;
+  }
+
+  function paintChip(chip) {
+    chip.label.textContent = chip.name;
+    chip.remover.setAttribute('aria-label', jt('remote.pwa.chat.removeAttachment', 'Remove {name}', { name: chip.name }));
+    if (chip.id) {
+      chip.ring.remove();
+      chip.node.removeAttribute('aria-busy');
+    } else {
+      chip.node.setAttribute('aria-busy', 'true');
+    }
+  }
+
+  // The recording bar stays last; chips line up before it.
+  function showChip(chip, before = node.querySelector('[data-role="recording"]')) {
+    node.insertBefore(chip.node, before);
+    enter(chip.node, 'pop');
+  }
+
+  function removeChip(chip) {
+    const at = chips.indexOf(chip);
+    if (at < 0) return;
+    chips.splice(at, 1);
+    revokeThumb(chip);
+    collapse(chip.node);
+  }
+
+  // The ready chips, taken off the field with their pictures: they go with a message that is on its way.
+  function takeAttachments() {
+    const taken = chips.filter((chip) => chip.id);
+    for (const chip of taken) {
+      chips.splice(chips.indexOf(chip), 1);
+      chip.node.remove();
+    }
+    return taken;
+  }
+
+  function restoreAttachments(taken) {
+    const first = node.firstChild;
+    chips.unshift(...taken);
+    for (const chip of taken) showChip(chip, first);
+  }
+
+  function releaseAttachments(taken) {
+    for (const chip of taken) revokeThumb(chip);
   }
 
   function uploadProblem(error) {
@@ -130,33 +188,45 @@ function createComposerMedia({
     return refusalText(reason, jt);
   }
 
-  async function uploadBytes(kind, name, bytes, { thumbUrl = '', sendImmediately = false } = {}) {
+  // A chip that was taken away (or a closed page) drops whatever arrives for it later.
+  function failChip(chip, text) {
+    if (disposed || !chips.includes(chip)) return null;
+    removeChip(chip);
+    onProblem(text);
+    onChange();
+    return null;
+  }
+
+  const uploadBytes = (kind, name, bytes) => transport.upload({
+    kind, name, scope: 'personal', targetId: sessionId, bytes,
+  });
+
+  async function attach(kind, name, load, { thumbUrl = '', sendImmediately = false } = {}) {
     if (chips.length >= MAX_ATTACHMENTS) {
-      if (thumbUrl) try { urlApi()?.revokeObjectURL?.(thumbUrl); } catch { /* ignore */ }
+      revokeThumb({ thumbUrl });
       onProblem(jt('remote.pwa.chat.tooManyAttachments', 'You can attach up to {count} things to one message.', { count: MAX_ATTACHMENTS }));
       return null;
     }
-    uploading += 1;
+    const chip = createChip({ name, kind, thumbUrl });
+    // Kept so it can be sent up again after the PC used up an upload and refused the message (JB-485).
+    chip.load = load;
+    chips.push(chip);
+    showChip(chip);
     onChange();
+    let bytes;
+    try { bytes = await load(); } catch { return failChip(chip, jt('remote.pwa.chat.unreadable', 'Could not read that file.')); }
+    if (!chips.includes(chip)) return null;
     try {
-      const answer = await transport.upload({
-        kind, name, scope: 'personal', targetId: sessionId, bytes,
-      });
-      if (disposed) {
-        if (thumbUrl) try { urlApi()?.revokeObjectURL?.(thumbUrl); } catch { /* ignore */ }
-        return null;
-      }
-      chips.push({ id: answer.asset_id, name: String(answer.name || name), kind, thumbUrl });
-      renderChips();
+      const answer = await uploadBytes(kind, name, bytes);
+      if (disposed || !chips.includes(chip)) return null;
+      chip.id = answer.asset_id;
+      chip.name = String(answer.name || name);
+      paintChip(chip);
+      onChange();
       if (sendImmediately && typeof onVoiceSend === 'function') onVoiceSend(answer.asset_id);
       return answer.asset_id;
     } catch (error) {
-      if (thumbUrl) try { urlApi()?.revokeObjectURL?.(thumbUrl); } catch { /* ignore */ }
-      if (!disposed) onProblem(uploadProblem(error));
-      return null;
-    } finally {
-      uploading -= 1;
-      if (!disposed) onChange();
+      return failChip(chip, uploadProblem(error));
     }
   }
 
@@ -167,13 +237,11 @@ function createComposerMedia({
       onProblem(jt('remote.pwa.chat.fileTooBig', 'That is too big. The limit is {size} MB.', { size: Math.round(limit / MIB) }));
       return;
     }
-    let bytes;
-    try { bytes = await readBytes(file); } catch { onProblem(jt('remote.pwa.chat.unreadable', 'Could not read that file.')); return; }
     let thumbUrl = '';
     if (kind === 'image' && typeof urlApi()?.createObjectURL === 'function') {
       try { thumbUrl = urlApi().createObjectURL(file); } catch { thumbUrl = ''; }
     }
-    await uploadBytes(kind, file.name, bytes, { thumbUrl });
+    await attach(kind, file.name, () => readBytes(file), { thumbUrl });
   }
 
   function fileChooser(pick, kind, accept) {
@@ -254,7 +322,7 @@ function createComposerMedia({
     cancel.addEventListener('click', () => stopRecording(rec, { cancelled: true, sendNow: false }));
     attach.addEventListener('click', () => stopRecording(rec, { cancelled: false, sendNow: false }));
     sendNow.addEventListener('click', () => stopRecording(rec, { cancelled: false, sendNow: true }));
-    node.appendChild(el(doc, 'div', { className: 'rp-field', data: { role: 'recording' } }, [
+    const bar = el(doc, 'div', { className: 'rp-field', data: { role: 'recording' } }, [
       el(doc, 'div', { className: 'rp-recbar' }, [
         cancel,
         el(doc, 'span', { className: 'rp-dot', data: { tone: 'waiting' } }),
@@ -263,7 +331,9 @@ function createComposerMedia({
         attach,
         sendNow,
       ]),
-    ]));
+    ]);
+    node.appendChild(bar);
+    enter(bar, 'rise', { duration: 'fast' });
     sampleMeter(rec, 0);
   }
 
@@ -297,7 +367,8 @@ function createComposerMedia({
       try { audio = await context.decodeAudioData(concat(parts).buffer); } finally { if (typeof context.close === 'function') void context.close(); }
       const channels = [];
       for (let i = 0; i < audio.numberOfChannels; i += 1) channels.push(audio.getChannelData(i));
-      await uploadBytes('audio', 'voice-note.wav', encodeWav16kMono(channels, audio.sampleRate), { sendImmediately: rec.sendNow === true });
+      const wav = encodeWav16kMono(channels, audio.sampleRate);
+      await attach('audio', 'voice-note.wav', async () => wav, { sendImmediately: rec.sendNow === true });
     } catch (error) {
       if (error && error.code === 'too_long') onProblem(jt('remote.pwa.chat.recTooLong', 'That recording is too long. Keep it under ten minutes.'));
       else if (error && error.code === 'empty') onProblem(jt('remote.pwa.chat.recEmpty', 'That recording was empty.'));
@@ -343,89 +414,77 @@ function createComposerMedia({
   // ---- sheets ----
 
   function closeSheet() {
-    if (sheetNode && sheetNode.parentNode) sheetNode.parentNode.removeChild(sheetNode);
-    sheetNode = null;
+    if (openedSheet) openedSheet.close();
+    openedSheet = null;
   }
 
   function showSheet(title, children) {
     closeSheet();
-    sheetNode = sheet(doc, { title, children, onDismiss: closeSheet });
-    host.appendChild(sheetNode);
+    openedSheet = openBottomSheet(doc, host, { title, children });
   }
 
-  function tick() {
-    return el(doc, 'span', { className: 'rp-tick', aria: { label: jt('remote.pwa.chat.selected', 'Selected') } });
-  }
-
-  async function choose(patch, applied) {
+  async function choose(patch, applied, operation = 'sessions.preferences') {
     closeSheet();
     try {
-      const answer = await transport.command('sessions.preferences', { session_id: sessionId, ...patch });
-      if (!disposed) onPreferences({ ...applied, ...((answer && answer.preferences) || {}) });
+      const answer = await transport.command(operation, { session_id: sessionId, ...patch });
+      if (disposed) return;
+      onPreferences({ ...applied, ...((answer && answer.preferences) || {}) });
     } catch (error) {
       const reason = (error && error.reason) || '';
-      if (!disposed) onProblem(reason === 'desktop_only' ? jt('remote.pwa.chat.changeOnPc', 'That can only be changed on your PC.') : refusalText(reason, jt));
+      // A check the person closed: nothing changed, and they know it.
+      if (!disposed && reason !== 'check_needed') onProblem(reason === 'desktop_only' ? jt('remote.pwa.chat.changeOnPc', 'That can only be changed on your PC.') : refusalText(reason, jt));
     }
   }
 
-  function modelRows() {
+  function openModels() {
     const current = getPreferences().model || '';
     const models = (state.get().bootstrap && state.get().bootstrap.models) || [];
-    const choices = [{ id: '', label: jt('remote.pwa.chat.modelDefault', 'Default'), available: true }, ...models];
-    return choices.map((model) => {
-      const row = rowButton(doc, {
-        title: model.label || model.id,
-        fact: model.available === false ? jt('remote.pwa.chat.modelOff', 'Not available') : '',
-        trailing: model.id === current ? tick() : null,
-        data: { model: model.id },
-      });
-      if (model.available === false) row.disabled = true;
-      row.addEventListener('click', () => { void choose({ preferred_model: model.id }, { model: model.id }); });
-      return el(doc, 'li', {}, [row]);
-    });
+    const choices = [{ id: '', label: jt('remote.pwa.chat.modelDefault', 'Default') }, ...models];
+    showSheet(jt('remote.pwa.chat.modelTitle', 'Model'), [card(doc, choices.map((model) => optionRow(doc, {
+      label: model.label || model.id,
+      note: model.available === false ? jt('remote.pwa.chat.modelOff', 'Not available') : '',
+      pressed: model.id === current,
+      disabled: model.available === false,
+      data: { model: model.id },
+      onPick: () => { void choose({ preferred_model: model.id }, { model: model.id }); },
+    })))]);
   }
 
-  function modeRows() {
-    const current = getPreferences().run_mode || 'ask';
-    return RUN_MODE_WORDS.map((word) => {
-      const row = rowButton(doc, { title: modeLabel(word, jt), trailing: word === current ? tick() : null, data: { mode: word } });
-      row.addEventListener('click', () => { void choose({ run_mode: word }, { run_mode: word }); });
-      return el(doc, 'li', {}, [row]);
-    });
-  }
-
-  function showModels() {
-    showSheet(jt('remote.pwa.chat.modelTitle', 'Model'), [el(doc, 'ul', { className: 'rp-list' }, modelRows())]);
-  }
-
-  function showModes() {
-    showSheet(jt('remote.pwa.chat.modeTitle', 'Mode'), [
-      el(doc, 'ul', { className: 'rp-list' }, modeRows()),
-      el(doc, 'p', { className: 'rp-note rp-note--block', text: jt('remote.pwa.chat.autoOnDesktop', 'Auto is set on the desktop.') }),
+  function openModes() {
+    const prefs = getPreferences();
+    const current = shownMode(prefs);
+    const notes = {
+      ask: jt('remote.pwa.chat.modeAskNote', 'Asks before each change or command'),
+      plan: jt('remote.pwa.chat.modePlanNote', 'Looks and plans, changes nothing'),
+      plan_plus: jt('remote.pwa.chat.modePlanPlusNote', 'Plans with you, then works through it'),
+    };
+    const picks = RUN_MODE_WORDS.map((word) => optionRow(doc, {
+      label: modeLabel(word, jt),
+      note: notes[word],
+      pressed: word === current,
+      data: { mode: word },
+      onPick: () => { void choose({ run_mode: word }, { run_mode: word }); },
+    }));
+    showSheet(jt('remote.pwa.chat.mayDoTitle', 'What Jenny may do'), [
+      card(doc, picks),
+      ...pcCards(doc, {
+        jt, prefs, desktopTools: getSession()?.desktop_only_tools, isJennyChat: getSession()?.is_primary_jenny === true, pick: pickOnPc,
+      }),
     ]);
   }
 
-  // D3 A: 1-tap Model & Mode sheet opened directly from the chat header subtitle.
-  function openModelModeSheet() {
-    showSheet(jt('remote.pwa.chat.modelModeTitle', 'Model & Mode'), [
-      el(doc, 'p', { className: 'rp-heading', text: jt('remote.pwa.chat.modelTitle', 'Model') }),
-      el(doc, 'ul', { className: 'rp-list' }, modelRows()),
-      el(doc, 'p', { className: 'rp-heading', text: jt('remote.pwa.chat.modeTitle', 'Mode') }),
-      el(doc, 'ul', { className: 'rp-list' }, modeRows()),
-      el(doc, 'p', { className: 'rp-note rp-note--block', text: jt('remote.pwa.chat.autoOnDesktop', 'Auto is set on the desktop.') }),
-    ]);
+  function pickOnPc(kind, value) {
+    if (kind === 'mode') void choose({ run_mode: value }, { run_mode: value });
+    else if (kind === 'full_auto') void choose({}, {}, 'full_auto.arm');
+    else void choose({ tools: { [kind]: value } }, {});
   }
 
   function openSheet() {
-    const prefs = getPreferences();
-    const models = (state.get().bootstrap && state.get().bootstrap.models) || [];
     const voice = voiceAvailable();
     const rows = [
       ['photo', jt('remote.pwa.chat.photo', 'Photo'), jt('remote.pwa.chat.photoFact', 'Camera or library'), () => { closeSheet(); photoInput.click(); }],
       ['file', jt('remote.pwa.chat.file', 'File'), jt('remote.pwa.chat.fileFact', 'Text or code, up to {size} MB', { size: SIZE_LIMITS.file / MIB }), () => { closeSheet(); fileInput.click(); }],
       ['voice', jt('remote.pwa.chat.voice', 'Voice note'), voice ? jt('remote.pwa.chat.voiceFact', 'Jenny hears it as text') : voiceDisabledReason(jt), () => { void startVoice(); }],
-      ['model', jt('remote.pwa.chat.model', 'Model'), modelLabel(prefs.model, models, jt), showModels],
-      ['mode', jt('remote.pwa.chat.mode', 'Mode'), modeLabel(prefs.run_mode, jt), showModes],
     ].map(([name, title, fact, act]) => {
       const row = rowButton(doc, { title, fact, data: { row: name } });
       if (name === 'voice' && !voice) {
@@ -436,19 +495,39 @@ function createComposerMedia({
       }
       return el(doc, 'li', {}, [row]);
     });
-    showSheet(jt('remote.pwa.chat.sheetTitle', 'Add or change'), [el(doc, 'ul', { className: 'rp-list' }, rows)]);
+    showSheet(jt('remote.pwa.chat.add', 'Add'), [el(doc, 'ul', { className: 'rp-list' }, rows)]);
   }
 
-  function clearAttachments() {
-    for (const chip of chips) revokeThumb(chip);
-    chips.length = 0;
-    renderChips();
+  // What has been sent leaves the field; anything added since stays (JB-520).
+  function clearAttachments(ids) {
+    for (const chip of chips.filter((other) => ids.includes(other.id))) removeChip(chip);
+  }
+
+  // The PC lets go of an upload when it reads it for a message, also one it then refuses: send those up again. A chip
+  // whose upload fails keeps its old id, so the next refusal tries once more.
+  async function renewAttachments(ids) {
+    for (const chip of chips.filter((other) => ids.includes(other.id))) {
+      const old = chip.id;
+      chip.id = '';
+      paintChip(chip);
+      onChange();
+      try {
+        chip.id = (await uploadBytes(chip.kind, chip.name, await chip.load())).asset_id;
+      } catch (error) {
+        chip.id = old;
+        if (!disposed && chips.includes(chip)) onProblem(uploadProblem(error));
+      }
+      if (disposed) return;
+      paintChip(chip);
+      onChange();
+    }
   }
 
   function dispose() {
     disposed = true;
     closeSheet();
-    clearAttachments();
+    releaseAttachments(chips);
+    chips.length = 0;
     const rec = recording;
     recording = null;
     if (rec) {
@@ -464,18 +543,25 @@ function createComposerMedia({
   return Object.freeze({
     node,
     openSheet,
-    openModelModeSheet,
+    openModels,
+    openModes,
     closeSheet,
     startVoice,
     voiceAvailable,
-    attachmentIds: () => chips.map((chip) => chip.id),
+    attachmentIds: () => chips.filter((chip) => chip.id).map((chip) => chip.id),
     clearAttachments,
-    isBusy: () => uploading > 0 || recording !== null,
+    renewAttachments,
+    // Only pictures can go with a change of course (JB-485).
+    hasFiles: () => chips.some((chip) => chip.kind !== 'image'),
+    takeAttachments,
+    restoreAttachments,
+    releaseAttachments,
+    isBusy: () => recording !== null || chips.some((chip) => !chip.id),
     isRecording: () => recording !== null,
     dispose,
   });
 }
 
 module.exports = {
-  createComposerMedia, modeLabel, modelLabel, voiceDisabledReason, RUN_MODE_WORDS,
+  createComposerMedia, modeLabel, modelLabel, shortModelLabel, voiceDisabledReason,
 };

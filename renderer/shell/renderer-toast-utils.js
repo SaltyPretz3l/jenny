@@ -57,6 +57,8 @@
     const cap = dRect ? Math.max(Math.floor(vh * 0.45), vh - 96) : Math.floor(vh * 0.45);
     return Math.min(Math.ceil(vh - top) + margin, Math.max(0, cap));
   };
+  // The empty chat's composer sits mid-screen, beside the stack: it lifts the stack only when it reaches under it.
+  const underStack = (r, box) => Boolean(r && box && r.left < box.right && r.right > box.left);
   const topVisible = (els, vh) => els.reduce((best, el) => {
     const r = bottomRect(el, vh);
     return r && (!best.rect || r.top < best.rect.top) ? { el, rect: r } : best;
@@ -72,6 +74,7 @@
     let overflowNode = null;
     let setInsetTrackingActive = null;
     let syncResizeTargets = null;
+    let settleTimer = null;
 
     function enqueueToast(input) {
       return toastStore.enqueue(input);
@@ -318,7 +321,19 @@
       else toastViewport.style.removeProperty(name);
     }
 
+    // A composer or drawer that slides changes no size and no attribute, so a read taken mid-slide would stand:
+    // read again after the motion, until two reads agree.
     function syncToastInsets() {
+      measureToastInsets();
+      clearTimeout(settleTimer);
+      settleTimer = setTimeout(() => {
+        const before = toastViewport.style.cssText;
+        measureToastInsets();
+        if (toastViewport.style.cssText !== before) syncToastInsets();
+      }, 320);
+    }
+
+    function measureToastInsets() {
       const doc = toastViewport.ownerDocument;
       const win = doc?.defaultView || (typeof globalThis !== 'undefined' ? globalThis.window : null);
       const root = doc?.documentElement;
@@ -340,9 +355,11 @@
           ? chatView.querySelector(chatView.dataset.splitFolded === 'true'
             ? '.chat-pane[data-pane-focused="true"]' : '.chat-pane[data-pane-id="1"]')
           : (chatView.querySelector('.chat-pane') || chatView));
-        const composer = heroLift || !pane ? null : pane.querySelector('.composer-wrap');
+        const composer = pane ? pane.querySelector('.composer-wrap') : null;
         const dock = pane ? pane.querySelector('[data-approval-dock]:not([hidden])') : null;
-        setInset('--toast-inset-bottom', pickBottomInset(bottomRect(composer, vh), bottomRect(dock, vh), vh, 12));
+        const composerRect = bottomRect(composer, vh);
+        const clear = heroLift && !(underStack(composerRect, toastViewport.getBoundingClientRect()) && composerRect.top > vh * 0.55);
+        setInset('--toast-inset-bottom', pickBottomInset(clear ? null : composerRect, bottomRect(dock, vh), vh, 12));
         syncResizeTargets?.([panel, composer, dock]);
         return;
       }
@@ -517,7 +534,9 @@
           String(actionButton.dataset.toastActionId || '').trim(), options.reportActionError);
       };
       const pause = () => { toastStore.pauseAll?.(); };
-      const resume = () => { toastStore.resumeAll?.(); };
+      // The pointer leaving does not end a keyboard hold, nor the other way round. A button focused by a mouse
+      // click is no hold (:focus-visible), so a click never keeps the stack up.
+      const resumeUnless = (hold) => () => { if (!toastViewport.querySelector(hold)) toastStore.resumeAll?.(); };
       const onKeyDown = (event) => {
         if (event.key !== 'Escape') return;
         const host = event.target && typeof event.target.closest === 'function'
@@ -528,7 +547,8 @@
         dismissToast(host.dataset.toastId);
       };
       const listeners = [
-        ['pointerenter', pause], ['pointerleave', resume], ['focusin', pause], ['focusout', resume],
+        ['pointerenter', pause], ['pointerleave', resumeUnless(':focus-visible')],
+        ['focusin', pause], ['focusout', resumeUnless(':hover')],
         ['keydown', onKeyDown], ['click', onClick],
       ];
       listeners.forEach(([type, listener]) => toastViewport.addEventListener(type, listener));
@@ -556,7 +576,7 @@
       setInsetTrackingActive = (on) => {
         if (on === active) return;
         active = on;
-        if (!on) { attrObserver?.disconnect(); syncResizeTargets([]); return; }
+        if (!on) { clearTimeout(settleTimer); attrObserver?.disconnect(); syncResizeTargets([]); return; }
         if (!attrObserver || !doc?.documentElement) return;
         attrObserver.observe(doc.documentElement, { attributes: true, attributeFilter: ['data-active-view', 'dir'] });
         const panel = doc.querySelector?.('.artifact-review-panel');
@@ -574,6 +594,7 @@
       if (win && typeof win.addEventListener === 'function') win.addEventListener('resize', syncIfVisible);
       return function disposeToastViewportListeners() {
         setInsetTrackingActive?.(false);
+        clearTimeout(settleTimer);
         setInsetTrackingActive = null;
         syncResizeTargets = null;
         listeners.forEach(([type, listener]) => toastViewport.removeEventListener(type, listener));

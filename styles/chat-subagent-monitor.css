@@ -3,17 +3,17 @@
  * `subagents` mode of the artifact review panel (renderer-subagent-rail.js),
  * in the Workspace chat dock the pane's in-stage aside. Both host the same
  * three regions (a fixed header, ONE scrolling body, a fixed footer). The
- * surface is intentionally quiet: state is a dot plus text, hierarchy comes
+ * surface is intentionally quiet: state is text (with a dot inside the detail), hierarchy comes
  * from whitespace and type (no cards, no side bars), and motion is limited to
  * focus/hover feedback.
  */
 
 .subagent-summary-trigger {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   grid-template-areas:
-    "dot label open"
-    "dot meta open";
+    "label open"
+    "meta open";
   align-items: center;
   gap: 2px var(--space-5);
   width: min(100%, 680px);
@@ -40,10 +40,6 @@
 .subagent-evidence-link:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
-}
-
-.subagent-summary-trigger .subagent-monitor-dot {
-  grid-area: dot;
 }
 
 .subagent-summary-label {
@@ -366,10 +362,10 @@
 
 .ide-chat-dock-body .subagent-summary-trigger {
   width: 100%;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   grid-template-areas:
-    "dot label"
-    "dot meta";
+    "label"
+    "meta";
 }
 
 .ide-chat-dock-body .subagent-summary-open-label {
@@ -394,7 +390,6 @@
   font-size: var(--tl-font-ui);
 }
 .turn-row-list .subagent-summary-trigger:hover { background: var(--tl-row-hover); color: var(--text-primary); }
-.turn-row-list .subagent-summary-trigger .subagent-monitor-dot--success { display: none; }
 /* In a narrow chat the name keeps its room; the state and time give way first. */
 .turn-row-list .subagent-summary-label { flex: 0 1 auto; min-width: min(14ch, 60%); font-weight: 400; }
 .turn-row-list .subagent-summary-meta { flex: 0 100 auto; min-width: 0; overflow: hidden; font-size: var(--tl-font-detail); text-overflow: ellipsis; white-space: nowrap; }
@@ -420,3 +415,14 @@
 }
 /* Live-only metadata shares the completed monitor's type scale and spacing. */
 .subagent-live-estimate { display: block; color: var(--text-muted); }
+
+/* Row 257 3D: the earlier attempts of a followed-up helper, under its row in the Helpers list. */
+.helpers-earlier {
+  display: grid;
+  padding-inline-start: var(--space-4);
+}
+
+.helpers-earlier .helpers-earlier-toggle {
+  justify-self: start;
+  margin-inline-start: 0;
+}

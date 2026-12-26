@@ -38,6 +38,7 @@ const MESSAGES = Object.freeze({
   unavailable: 'The browser is not available.',
   cancelled: 'The action was cancelled.',
   closed: 'Closed the browser page. Its sign-ins and site data are gone.',
+  offline: 'Refused: this chat may not use the internet now, because Force local or offline lockdown is on. Do not try again. Tell the user if the task needs a web page.',
   userHasPage: 'The user has the browser right now, so it was not closed. Ask them to close it or hand it back.',
   adBlockOn: 'Ad blocking is on for this chat. The page reloaded.',
   adBlockOff: 'Ad blocking is off for this chat. The page reloaded. The user can see that you turned it off.',
@@ -54,6 +55,7 @@ const NOTES = Object.freeze({
   userClosed: { status: 'browser_closed', reason: 'user', message: 'The user closed the browser page. Do not reopen it unless they ask.' },
   modelClosed: { status: 'browser_closed', reason: 'user', message: 'You closed the browser page. Use navigate to open a new one if the user asks.' },
   finished: { status: 'browser_closed', reason: 'user', message: 'The browser page is already closed: it was closed when this chat reported back, so nothing is left open. Use navigate to open a new one if the user asks.' },
+  offline: { status: 'browser_closed', reason: 'user', message: 'The browser page was closed because Force local or offline lockdown was turned on. Do not try to open it again. Tell the user if the task needs a web page.' },
   crashFatal: { status: 'browser_closed', reason: 'crash', message: 'The page crashed and could not be restarted. Use navigate to open a new one. Sign-ins are gone.' },
 });
 
@@ -136,6 +138,24 @@ function stepLimitFailure(entry, ctx, maxStepsPerTurn) {
   return null;
 }
 
+/** Downloads a person started, by chat. They outlive their page, so only going offline has to find and stop them. */
+function createDownloadList() {
+  const running = new Map();
+  return {
+    add(sessionId, item) {
+      running.set(item, sessionId);
+      item.once('done', () => running.delete(item));
+    },
+    cancel(matches = () => true) {
+      for (const [item, sessionId] of [...running]) {
+        if (!matches(sessionId)) continue;
+        running.delete(item);
+        try { item.cancel(); } catch (_error) { /* it ended by itself */ }
+      }
+    },
+  };
+}
+
 /** One chat's page, or the standard answer that it has none. */
 function createEntryLookup(entries) {
   const noPage = () => ({ ok: false, reason: 'no_page' });
@@ -147,6 +167,6 @@ function createEntryLookup(entries) {
 }
 
 module.exports = {
-  CLOSED_STATE, CUE_LABEL_KEYS, DEFAULT_CUE_LABELS, KNOWN_ACTIONS, MAX_TARGET_CHARS, MESSAGES, NOTES, createEntryLookup, hostnameOf, linkAbort, noop,
+  CLOSED_STATE, CUE_LABEL_KEYS, DEFAULT_CUE_LABELS, KNOWN_ACTIONS, MAX_TARGET_CHARS, MESSAGES, NOTES, createDownloadList, createEntryLookup, hostnameOf, linkAbort, noop,
   overrideResult, runAdBlockAction, stepLimitFailure, targetOf, validBounds,
 };

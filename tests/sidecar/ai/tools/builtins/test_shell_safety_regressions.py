@@ -15,6 +15,8 @@ from sidecar.ai.tools.builtins import shell_command_args, shell_command_output, 
 from sidecar.ai.tools.builtins import shell_command_split as split_module
 from sidecar.ai.tools.builtins import shell_security_tokens as tokens_module
 from sidecar.ai.tools.builtins.shell_security import (
+    CommandVerdict,
+    classify_command,
     find_destructive_executable,
     shell_command_for_tool,
 )
@@ -266,8 +268,12 @@ def test_posix_escaped_space_redirect_preserves_sensitive_suffix(
         ("dir 1>out.txt 2>&1", ["dir 1>out.txt 2>&1"]),
         ("echo error >&2", ["echo error >&2"]),
         ("read input <&0", ["read input <&0"]),
-        ("echo output &1", ["echo output &1"]),
-        ("echo error &2", ["echo error &2"]),
+        ("echo error 1>&2", ["echo error 1>&2"]),
+        # JB-422: a digit alone does not make a redirect, so the shell's `&` separates here.
+        ("echo output &1", ["echo output", "1"]),
+        ("echo error &2", ["echo error", "2"]),
+        # An escaped `>` is a plain character, not the start of a redirect.
+        ("echo ^>&2 more", ["echo ^>", "2 more"]),
         ("a & b", ["a", "b"]),
         ('echo "2>&1" & dir', ['echo "2>&1"', "dir"]),
     ],
@@ -279,6 +285,30 @@ def test_compound_splitter_preserves_file_descriptor_redirects(
 ) -> None:
     monkeypatch.setattr(split_module, "os", SimpleNamespace(name="nt"))
     assert split_module.split_compound_command(command) == expected
+
+
+@pytest.mark.parametrize(
+    ("platform", "command", "expected"),
+    [
+        ("nt", "echo ok &2>nul git push origin main", ["echo ok", "2>nul git push origin main"]),
+        (
+            "posix",
+            "echo ok &2>/dev/null git push origin main",
+            ["echo ok", "2>/dev/null git push origin main"],
+        ),
+        ("nt", "echo ^>&2>nul del important.txt", ["echo ^>", "2>nul del important.txt"]),
+        ("posix", r"echo \>&2>/dev/null rm x", [r"echo \>", "2>/dev/null rm x"]),
+    ],
+)
+def test_a_descriptor_digit_does_not_hide_a_command_from_the_classifier(
+    platform: str,
+    command: str,
+    expected: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(split_module, "os", SimpleNamespace(name=platform))
+    assert split_module.split_compound_command(command) == expected
+    assert classify_command(command).verdict is not CommandVerdict.ALLOWED
 
 
 def _guard(tmp_path: Path) -> WorkspaceGuard:

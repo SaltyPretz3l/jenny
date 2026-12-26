@@ -4,12 +4,19 @@
 // real router on the team project fixture); team-approvals.test.js is at the line cap.
 
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const { EventEmitter } = require('node:events');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const test = require('node:test');
 
 const { createApprovalReview } = require('../../server/team/approval-review');
 const { createProjectSettings } = require('../../server/team/project-settings');
 const { createProjectSettingsStore } = require('../../server/team/project-settings-store');
 const { effectiveProjectRole, roleAtLeast } = require('../../server/team/project-visibility');
+const { createReviewWiring } = require('../../server/team/review-wiring');
+const { createTeamParkedStore } = require('../../server/team/team-parked-store');
 const { BOUNDED, reasonOf, setup } = require('./helpers/team-approvals-fixture');
 
 // The review port the router reads, built from the real policy module as team-collab-host.js builds it: the real
@@ -46,4 +53,37 @@ test('Second Eyes through the real router: the proposer\'s own Allow is refused,
   assert.equal(decided[0].prompter_member_id, s.member('alice'));
   assert.equal(decided[0].actor_member_id, s.member('carl'));
   assert.equal(decided[0].decision, 'approved');
+});
+
+// JB-441 (a): the wiring hands the parked record the digest the live card took.
+test('a card that parks after its file changed keeps the file as it was when the card opened', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-review-wiring-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const files = new Map([['a.txt', 'one']]);
+  const sha = (text) => crypto.createHash('sha256').update(text).digest('hex');
+  const host = Object.assign(new EventEmitter(), { hostMode: 'server', hostRootBoundary: true, pendingToolApprovals: new Map(),
+    sessionStore: { peekSessionSummary: () => null } });
+  const wiring = createReviewWiring({ config: { userDataPath: dir }, settings: { policyOf: () => ({ ok: true, review_mode: 'any_writer', protected_paths: [] }) },
+    writersOf: () => 2, isWriter: () => true, nameOf: () => null, pool: () => null, backend: () => host, publish() {}, clock: Date.now, logger: null, env: {},
+    approvals: { projectOf: () => 'project_alpha', prompterFor: () => 'member_alice', append: () => ({ ok: true, seq: 1 }), log() {} },
+    folders: { serialized: (fn) => fn(), readListed: async (_project, rel) => { const bytes = Buffer.from(files.get(rel)); return { ok: true, size: bytes.length, bytes }; } },
+    directory: { activeMemberIds: () => [], memberActor: () => null } });
+  const detach = wiring.attach(host);
+  t.after(() => detach.forEach((stop) => stop()));
+  const store = createTeamParkedStore({ userDataPath: dir });
+  const park = async (call, rel, { opened = true } = {}) => {
+    const approvalId = `approval_sess_one_stream_1_${call}`;
+    const event = { sessionId: 'sess_one', streamId: 'stream_1', callId: call, approvalId, toolName: 'write_file', input: { path: rel } };
+    if (opened) host.emit('chat-stream', { type: 'tool_approval_needed', ...event });
+    await new Promise((resolve) => { setImmediate(resolve); });
+    files.set(rel, 'two');
+    host.emit('chat-stream', { type: 'tool_approval_withdrawn', ...event, reason: 'runtime_pause' });
+    host.teamParking.onParked({ approvalId, streamId: 'stream_1', toolInput: { path: rel }, parked: { parked_id: `parked_${call}`, session_id: 'sess_one',
+      call_id: call, tool_name: 'write_file', parked_at: Date.now(), expires_at: Date.now() + 60_000 } });
+    await new Promise((resolve) => { setTimeout(resolve, 20); });
+    store.open();
+    return store.get(approvalId);
+  };
+  assert.equal((await park('call_1', 'a.txt')).target_sha256, sha('one'));
+  assert.equal(await park('call_2', 'a.txt', { opened: false }), null, 'no digest was taken: no record');
 });

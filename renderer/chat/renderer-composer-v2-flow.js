@@ -70,22 +70,13 @@
       patchSessionSummary,
       queueInteractiveComposerFocus,
       renderComposerInteractivePanel,
-      startPromptSend: rawStartPromptSend,
+      startPromptSend,
       state,
       windowRef,
     } = deps;
     const now = typeof deps.now === 'function' ? deps.now : () => Date.now();
     // Split view W1-4b: the session this composer's pane holds (renderer-pane-session-context.js).
     const sessionContext = deps.sessionContext || (globalThis.rendererPaneSessionContext || require('./renderer-pane-session-context')).createPaneSessionContext({ state, paneId: deps.paneId });
-    const startPromptSend = async (prompt, options) => {
-      const runModeControl = globalThis.rendererRunModeControl;
-      const sessionId = sessionContext.getSessionId();
-      if (
-        runModeControl?.currentRunMode?.(sessionId) === 'auto'
-        && !await runModeControl.confirmAutoRun?.(sessionId)
-      ) return;
-      return rawStartPromptSend(prompt, options);
-    };
     function touchInteractiveDraft(draft) {
       if (!draft || typeof draft !== 'object') {
         return draft;

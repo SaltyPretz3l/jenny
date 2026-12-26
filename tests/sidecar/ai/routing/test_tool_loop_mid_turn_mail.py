@@ -121,3 +121,30 @@ def test_mail_consumed_serializes_as_the_ephemeral_notification() -> None:
         "message_ids": ["m-1"],
         "iteration": 3,
     }
+
+
+def _drain_as(request_context: Any, *, sub_agent: bool) -> tuple[list[dict[str, object]], list[Any]]:
+    from types import SimpleNamespace
+
+    from sidecar.ai.routing.tool_loop_run_lifecycle import _RunLifecycleMixin
+
+    events: list[Any] = []
+    loop = SimpleNamespace(
+        is_sub_agent_request=sub_agent, request_context=request_context, working_messages=[],
+        runtime=SimpleNamespace(emit=events.append), request_id="req_helper", session_id="sess_child_1",
+    )
+    pending = PendingMailQueue()
+    pending.push([mail_row(1, body="Owner guidance.")])
+    with bind_pending_mail(pending):
+        _RunLifecycleMixin._drain_pending_mail(loop, 2)  # type: ignore[arg-type]
+    return loop.working_messages, events
+
+
+def test_a_unified_helper_drains_its_own_mail_and_an_in_process_child_never_does() -> None:
+    from types import SimpleNamespace
+
+    helper_rows, helper_events = _drain_as(SimpleNamespace(runtime_helper=object()), sub_agent=True)
+    assert len(helper_rows) == 1 and "Owner guidance." in str(helper_rows[0].get("content"))
+    assert [type(event) for event in helper_events] == [MailConsumedEvent]
+    child_rows, child_events = _drain_as(SimpleNamespace(runtime_helper=None), sub_agent=True)
+    assert child_rows == [] and child_events == []

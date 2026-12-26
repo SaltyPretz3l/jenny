@@ -241,7 +241,7 @@ describe('commit --amend / -s (row 82 G1)', () => {
 });
 
 // docs/plans/WORKSPACE_GIT_PANEL_SPEC_2026-12-15.md C1: a commit runs hooks, so it
-// gets its own 60 s budget, and a failure carries a typed reason plus its output.
+// gets its own long budget, and a failure carries a typed reason plus its output.
 describe('commit failures and timeout (git panel C1)', () => {
   function failingCommit(repo, failure, seen = []) {
     return createService(repo, { exec: async (cwd, args, options) => {
@@ -252,13 +252,49 @@ describe('commit failures and timeout (git panel C1)', () => {
     } });
   }
 
-  test('only the commit passes the 60 s timeout to the write exec', async () => {
+  test('only the commit passes the 15-minute timeout to the write exec', async () => {
     const repo = await createGitRepo();
     const seen = [];
     const svc = failingCommit(repo, { success: true, stdout: '[main abc1234] m' }, seen);
     await svc.commit({ message: 'm' });
     await svc.stage({ paths: ['a.txt'] });
-    assert.deepEqual(seen.map((call) => [call.args[0], call.timeoutMs]), [['commit', 60000], ['add', undefined]]);
+    assert.deepEqual(seen.map((call) => [call.args[0], call.timeoutMs]), [['commit', 900000], ['add', undefined]]);
+  });
+
+  // Row 269: a stop during the hooks leaves everything as it was; a stop after the commit
+  // was made (post-commit) must say so, or the owner would commit the same work twice.
+  test('cancel reports a commit that was already made, and otherwise keeps the files staged', async () => {
+    const stopIn = async (hookName) => {
+      const repo = await createGitRepo();
+      const hook = path.join(repo, '.git', 'hooks', hookName);
+      await fs.mkdir(path.dirname(hook), { recursive: true });
+      await fs.writeFile(hook, '#!/bin/sh\necho "RUN [1/2] first"\nsleep 20\n', { mode: 0o755 });
+      await fs.writeFile(path.join(repo, 'a.txt'), 'changed\n', 'utf8');
+      await git(repo, ['add', 'a.txt']);
+      const before = await headHash(repo);
+      const controller = new AbortController();
+      let output = '';
+      const result = await createService(repo).commit({
+        message: 'm', signal: controller.signal, onOutput: (text) => { output += text; controller.abort(); },
+      });
+      assert.match(output, /RUN \[1\/2\] first/);
+      return { result, moved: before !== await headHash(repo), status: (await git(repo, ['status', '--porcelain'])).stdout };
+    };
+    const [early, late] = await Promise.all([stopIn('pre-commit'), stopIn('post-commit')]);
+    assert.deepEqual([early.result.ok, early.result.reason, early.moved, early.status], [false, 'aborted', false, 'M  a.txt\n']);
+    assert.deepEqual([late.result.committed, late.moved, late.status], [true, true, '']);
+    assert.match(late.result.shortSha, /^[0-9a-f]{9}$/);
+  });
+
+  test('a commit cancelled before it starts never runs git commit', async () => {
+    const repo = await createGitRepo();
+    const seen = [];
+    const controller = new AbortController();
+    controller.abort();
+    const result = await createService(repo, { exec: async (cwd, args, options) => { seen.push(args[0]); return runWorkspaceGit(cwd, args, options); } })
+      .commit({ message: 'm', signal: controller.signal });
+    assert.equal(result.reason, 'aborted');
+    assert.equal(seen.includes('commit'), false);
   });
 
   test('each failure is classified and keeps its multi-line output as detail', async () => {
@@ -271,6 +307,13 @@ describe('commit failures and timeout (git panel C1)', () => {
       [{ reason: 'git_failed', stderr: 'error: gpg failed to sign the data\nfatal: failed to write commit object' }, 'signing_failed'],
       [{ reason: 'git_failed', stderr: 'fatal: You have nothing to amend.' }, 'nothing_to_amend'],
       [{ reason: 'git_failed', stderr: 'fatal: something new' }, 'git_failed'],
+      [{ reason: 'git_failed', stdout: 'policy check failed\n' }, 'hook_failed'],
+      [{ reason: 'git_failed', stderr: 'Aborting commit due to empty commit message.' }, 'git_failed'],
+      [{ reason: 'git_failed', stderr: 'error: 3 lint problems\n' }, 'hook_failed'],
+      [{ reason: 'git_failed', stderr: "error: pathspec 'x' did not match any file(s) known to git" }, 'git_failed'],
+      [{ reason: 'git_failed', message: 'Git exited with code 1.' }, 'hook_failed'],
+      [{ reason: 'git_failed', message: 'Git exited with code 128.' }, 'git_failed'],
+      [{ reason: 'git_failed', message: 'Command failed' }, 'git_failed'],
     ];
     for (const [failure, reason] of cases) {
       const res = await failingCommit(repo, failure).commit({ message: 'm' });

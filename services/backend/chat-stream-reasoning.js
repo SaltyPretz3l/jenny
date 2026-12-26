@@ -12,7 +12,7 @@ const {
 } = require('./chat-stream-reasoning-sanitize');
 const { projectUserSkillInvocation, withSkillCommand } = require('./chat-skill-command-projection');
 const { projectUserImagePromptPin, withImagePromptPin } = require('./image-prompt-pin');
-const { projectUserAttachmentNote } = require('./chat-attachment-history-note');
+const { currentImageIdNote, projectUserAttachmentNote } = require('./chat-attachment-history-note');
 const { validateEnvelope } = require('./session-message-envelope');
 const { localIsoDateFromTimestamp } = require('./session-normalizers');
 const { validateHandoffRow } = require('./session-handoff-context');
@@ -267,6 +267,15 @@ function appendPersistedReasoningEntry(
   return { entries: nextEntries, entry, truncated, rawText: combinedRawText, sanitizedTailText: sanitizedText };
 }
 
+// Preserve tool pairing when a historical call exceeds the sidecar row budget.
+// Leave room for folded assistant text and the JSON envelope. Storage stays intact.
+function historyArguments(tc) {
+  const args = typeof tc.model_input_json === 'string' && tc.model_input_json.length
+    ? tc.model_input_json : tc.input_json || JSON.stringify(tc.input || {});
+  return Buffer.byteLength(JSON.stringify(args), 'utf8') > 1024 * 1024
+    ? '{"_omitted":"Historical tool input exceeded the message size limit"}' : args;
+}
+
 function convertToolUseToProviderMessage(message) {
   const tc = message.tool_call;
   if (!tc || !tc.call_id || !tc.tool_name) {
@@ -281,9 +290,7 @@ function convertToolUseToProviderMessage(message) {
         type: 'function',
         function: {
           name: tc.tool_name,
-          arguments: typeof tc.model_input_json === 'string' && tc.model_input_json.length
-            ? tc.model_input_json
-            : tc.input_json || JSON.stringify(tc.input || {}),
+          arguments: historyArguments(tc),
         },
       },
     ],
@@ -502,6 +509,7 @@ function buildPreparedContextHistory(messages, _contextPreferences, options = {}
       && typeof prev.content === 'string'
       && msg.role === 'assistant'
       && msg.tool_calls
+      && Buffer.byteLength(JSON.stringify(msg)) + Buffer.byteLength(JSON.stringify(prev.content)) <= 1_310_720
     ) {
       folded[folded.length - 1] = { ...msg, content: prev.content };
     } else {
@@ -524,7 +532,9 @@ function buildPreparedMessages(messages, prompt, options = {}) {
   const budget = options.attachmentBudget && typeof options.attachmentBudget === 'object'
     ? { historyTokens: estimateMessagesTokens(folded) + estimateMessagesTokens([{ role: 'user', content }]), ...options.attachmentBudget }
     : undefined;
-  const current = { role: 'user', content: buildPromptWithAttachments(content, options.attachments, budget) };
+  const withFiles = buildPromptWithAttachments(content, options.attachments, budget);
+  const imageNote = currentImageIdNote(options.imageAttachments);
+  const current = { role: 'user', content: imageNote ? (withFiles ? `${withFiles}\n\n${imageNote}` : imageNote) : withFiles };
   // Row 223: teammate messages just before the prompt join it, so the roles still alternate.
   const last = folded[folded.length - 1];
   if (isTeamRow(last) && typeof last.content === 'string' && typeof current.content === 'string') {

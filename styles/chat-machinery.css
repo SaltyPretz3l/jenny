@@ -1,22 +1,11 @@
-/* ============================================================================
- * Chat machinery — the ONE visual grammar for everything agentic on the
- * timeline: reasoning rows, tool calls (block + trace-row families), and
- * their expanded panels. Part of the quiet-typographic overhaul
- * (chat-timeline-tokens.css is the contract; this file is the component).
- *
- * Grammar (collapsed one-liner):
+/* Chat machinery: the ONE visual grammar for everything agentic on the timeline (reasoning rows, tool calls and
+ * their expanded panels). chat-timeline-tokens.css is the contract; this file is the component.
  *   [dot 6px] [name · 500] [summary · muted, truncated] …… [meta] [caret]
- * Rest state is transparent and borderless; hover paints --tl-row-hover;
- * expanded panels are flat insets; reasoning alone retains its hairline rule.
- *
- * Imported AFTER chat-tools.css / chat-tool-block-v2.css so its equal-
- * specificity declarations win the cascade over the legacy treatments.
- *
- * Typography: sizes resolve through --tl-font-*; family is inherited from
- * --font-family-body EXCEPT where a surface is genuinely code, which must
- * declare `font-family: var(--font-family-mono)` locally. Nothing in styles/
- * resets <pre>/<code>, so an undeclared <pre> falls to the UA fixed font.
- * ========================================================================= */
+ * At rest transparent and borderless; hover paints --tl-row-hover; expanded panels are flat insets; reasoning
+ * alone keeps its hairline rule. Imported AFTER chat-tools.css and chat-tool-block-v2.css, so its
+ * equal-specificity declarations win. A surface that is code must declare var(--font-family-mono) itself:
+ * nothing in styles/ resets <pre>/<code>.
+ */
 
 /* ── Shared one-liner header (reasoning + both tool families) ── */
 
@@ -671,8 +660,7 @@
   color: var(--text-muted);
   margin-bottom: 0;
 }
-.tool-call-section-kicker--error,
-.tool-call-section-label-error {
+.tool-call-section-kicker--error {
   color: var(--tl-status-error);
 }
 

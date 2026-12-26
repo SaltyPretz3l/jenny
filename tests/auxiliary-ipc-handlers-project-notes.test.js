@@ -10,6 +10,7 @@ const { getBridgeChannel } = require('../services/ipc-contract');
 function registerMinimalHandlers(overrides = {}) {
   const handlers = new Map();
   registerAuxiliaryIpcHandlers({
+    ipcAuthorization: { authorize: () => true },
     ipcMainLike: { handle(channel, handler) { handlers.set(channel, handler); } },
     personalityWorkspace: {},
     artifactService: {},

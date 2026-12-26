@@ -402,6 +402,8 @@
     model.rows = [
       { label: jt('chat.sessionRail.performance.splitWeights', 'Weights'), value: size(entry.weights_bytes), tip: jt('chat.sessionRail.performance.splitWeightsTip', 'The model itself. Fixed while it is loaded.') },
       { label: tokens ? jt('chat.sessionRail.performance.splitContext', 'Context \u00b7 {tokens} tokens', { tokens }) : jt('chat.sessionRail.performance.splitContextBare', 'Context'), value: size(entry.context_bytes), tip: jt('chat.sessionRail.performance.splitContextTip', 'Grows with the context size set for this model.') },
+      ...(finite(entry.draft_bytes) ? [{ label: jt('chat.sessionRail.performance.splitDraft', 'Draft model'), value: size(entry.draft_bytes), tip: jt('chat.sessionRail.performance.splitDraftTip', 'A small model that guesses ahead so replies come faster.') }] : []),
+      ...(finite(entry.vision_bytes) ? [{ label: jt('chat.sessionRail.performance.splitVision', 'Vision model'), value: size(entry.vision_bytes), tip: jt('chat.sessionRail.performance.splitVisionTip', 'Lets the model see pictures.') }] : []),
       { label: jt('chat.sessionRail.performance.splitOther', 'Other'), value: size(entry.other_bytes), tip: jt('chat.sessionRail.performance.splitOtherTip', "The rest of the measured total: the engine's working space.") },
     ];
     return model;

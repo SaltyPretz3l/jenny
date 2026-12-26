@@ -638,7 +638,7 @@ var jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18
     getSessionMessages, getVisibleSessionMessages, handleAttachmentPicker, hasPendingToolApprovalForSession,
     isActivityBusy, isSessionStreaming, lifecycleComposition, paneLayoutController, paneSharedStore,
     prepareDroppedAttachments, queueInlineImageAttachment, removeQueuedAttachment, renderAll, renderAttachmentTray,
-    renderComposerStatusNotice, renderMessages, resetAttachmentQueue, setFollowLatest, setSessionMessages,
+    renderComposerStatusNotice, renderMessages, resetAttachmentQueue, setComposerStatusNotice, setFollowLatest, setSessionMessages,
     setSessionTurnEventState, shellArtifactBridge, showToastMessage, state, suppressFileDropNavigation, surfaceDom,
     thinkingController, toErrorMessage, workspaceStateController,
     appendClientLog: (...a) => appendClientLog(...a), getPaneComposition: () => paneComposition,

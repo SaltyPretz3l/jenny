@@ -187,6 +187,12 @@ test('the row that opens first follows the spec order and a clicked row stays op
   picked.stubs.ollama.state.ready = true;
   picked.stubs.ollama.change();
   assert.equal(picked.openId(), 'server', 'the owner\'s pick wins over later changes');
+
+  const used = open(trio({ presence: 'absent' }, { presence: 'absent', detailHtml: '<button data-action="builtin.x">x</button>' }));
+  used.row('builtin').querySelector('button').click();
+  Object.assign(used.stubs.ollama.state, { presence: 'ready', ready: true });
+  used.stubs.ollama.change();
+  assert.equal(used.openId(), 'builtin', 'using a control in the open row chooses it');
 });
 
 test('acceptStart saves the accept, then the route, then finishes; a failed commit shows Retry and repeats only what is left', async (t) => {
@@ -568,7 +574,7 @@ test('D1 A: Docker sandbox toggle appears only on first variant when setupOffer 
     deps: {
       commandSandbox: {
         getState: async () => ({ setupOffer: true }),
-        setEnabled: async (payload) => { enabledCalls.push(payload); throw new Error('docker stopped'); },
+        setEnabled: async (payload) => { enabledCalls.push(payload); h.order.push('sandbox'); throw new Error('docker stopped'); },
       },
     },
   });
@@ -585,5 +591,5 @@ test('D1 A: Docker sandbox toggle appears only on first variant when setupOffer 
   h.root.querySelector('[data-step-modal-action="acceptStart"]').click();
   await settle();
   assert.deepEqual(enabledCalls, [{ enabled: false }]);
-  assert.deepEqual(h.order, ['save', 'commit', 'finish:true'], 'failing setEnabled never blocks setup finish');
+  assert.deepEqual(h.order, ['save', 'commit', 'finish:true', 'sandbox'], 'after finish, which needs the engine the sandbox restarts');
 });

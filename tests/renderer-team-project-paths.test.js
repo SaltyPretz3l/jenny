@@ -81,6 +81,23 @@ test('path chip opens the explorer: a tool row in Jenny\'s work opens the file i
   assert.equal(h.window.document.activeElement, h.view.q('.team-steps__more[data-turn-id="turn_1"]'));
 });
 
+test('a path with a line in an answer opens the file at that line', async (t) => {
+  const answer = [ask('u1', 'Where?', 'turn_1'), said('a1', 'See `src/app.js:55`.', 'turn_1')];
+  const { h } = await conversation(t, { answers: { conversationOpen: { ok: true, snapshot: snapshot({ messages: answer }) } } });
+  const [chip] = logChips(h);
+  assert.deepEqual([chip.dataset.teamPath, chip.textContent], ['src/app.js', 'src/app.js:55']);
+  const asked = [];
+  h.window.document.addEventListener('team:file-preview', (event) => asked.push(event.detail.line), true);
+  click(h, chip);
+  assert.deepEqual(asked, [55]);
+});
+
+test('a named link to a project file is a chip too; one that leaves the project opens nothing', async (t) => {
+  const answer = [ask('u1', 'Where?', 'turn_1'), said('a1', 'See [the entry](src/app.js:12) and [the other](../secret.txt).', 'turn_1')];
+  const { h } = await conversation(t, { answers: { conversationOpen: { ok: true, snapshot: snapshot({ messages: answer }) } } });
+  assert.deepEqual(logChips(h).map((el) => [el.dataset.teamPath, el.dataset.teamLine, el.textContent]), [['src/app.js', '12', 'the entry']]);
+});
+
 test('a path in Jenny\'s answer is a chip; a path outside the project, a drive, a hidden folder and a bare word stay code', async (t) => {
   const { h } = await conversation(t);
   assert.deepEqual(logChips(h).map((el) => [el.localName, el.dataset.teamPath, el.textContent]), [['code', 'src/app.js', 'src/app.js']]);

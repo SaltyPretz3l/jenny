@@ -281,3 +281,23 @@ test('beforeunload clears a pending scroll report', async (t) => {
   await wait(220);
   assert.equal(posted.filter((entry) => entry.payload?.type === 'scroll').length, 0);
 });
+
+test('pointing (options.pick): a click reports the element and reaches no page handler or link; Escape cancels; still no message listener', (t) => {
+  const { dom, windowRef, posted, addEventListenerCalls } = makeFrameWindow();
+  t.after(() => dom.window.close());
+  const doc = windowRef.document;
+  doc.body.innerHTML = '<section class="hero wide"><div><a class="btn" href="https://example.test">Buy\n  now</a></div></section><img id="logo" alt="Our logo">';
+  let ran = 0;
+  doc.querySelector('a').addEventListener('click', () => { ran += 1; });
+  runInitInWindow(dom, 'req-p', { pick: true });
+  const click = (el) => { const event = new windowRef.MouseEvent('click', { bubbles: true, cancelable: true }); el.dispatchEvent(event); return event.defaultPrevented; };
+  assert.equal(click(doc.querySelector('a')), true);
+  click(doc.getElementById('logo'));
+  doc.body.dispatchEvent(new windowRef.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  assert.equal(ran, 0, 'the page never saw the click');
+  assert.deepEqual(posted.map((one) => one.payload).filter((one) => /^(?:pick|link)/.test(one.type)).map((one) => ({ ...one })), [
+    { type: 'pick', requestId: 'req-p', element: 'a.btn', inside: 'section.hero', text: 'Buy now' },
+    { type: 'pick', requestId: 'req-p', element: 'img#logo', inside: '', text: 'Our logo' },
+    { type: 'pick-cancel', requestId: 'req-p' }]);
+  assert.equal(addEventListenerCalls.includes('message'), false);
+});

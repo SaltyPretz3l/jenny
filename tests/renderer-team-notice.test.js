@@ -152,7 +152,6 @@ test('a failed Admit keeps the person in the notice and says why there', async (
 for (const [name, options] of [
   ['a member of the team hosted here', { host: hostState(), teams: [snapshot({ role: 'member', member_id: DOT })] }],
   ['a member of a team hosted elsewhere', { teams: [memberTeam()] }],
-  ['an owner whose server is not running here', { teams: [snapshot()] }],
 ]) {
   test(`${name} never sees the notice, even when the roster carries someone waiting`, async (t) => {
     const h = harness({ show: false, ...options, answers: { members: { ok: true, members: active.concat(SAM) } } });
@@ -164,6 +163,15 @@ for (const [name, options] of [
     assert.equal(h.view.q('[data-team-action="admit"]'), null);
   });
 }
+
+test('an owner whose server runs elsewhere sees the notice', async (t) => {
+  const h = harness({ show: false, teams: [snapshot()], answers: { members: { ok: true, members: active.concat(SAM) } } });
+  t.after(h.restore);
+  layout(h);
+  h.showTab();
+  await flush();
+  assert.match(shownName(h), /^Sam/);
+});
 
 test('F6 moves between the column, the notice, the timeline and the composer', async (t) => {
   const h = await openOwner([SAM]);

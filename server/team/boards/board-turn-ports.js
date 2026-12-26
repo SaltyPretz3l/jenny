@@ -107,14 +107,17 @@ function createBoardTurnPorts({ boards, proposals, sessionProject, logger = null
     return projectId ? projectBoardService(boards, projectId) : null;
   }
 
-  // The member who sent the newest user message of the conversation, when that message is stamped with this board.
-  function prompterOf(backend, sessionId, boardId) {
+  // The member who started the turn on the newest prompt of the conversation (the caller of a redo, else its author),
+  // when that prompt is stamped with this board. A teammate's message has a `kind` and is no prompt (JB-500).
+  function prompterOf(backend, sessionId, boardId, author) {
     try {
       const store = backend.sessionStore;
       const messages = typeof store.peekSessionMessages === 'function' ? store.peekSessionMessages(sessionId)
         : store.getSession(sessionId)?.messages;
-      const sent = (messages || []).findLast((row) => row?.role === 'user');
-      return sent?.board_id === boardId ? memberAuthor(sent.author?.member_id)?.member_id ?? null : null;
+      const sent = (messages || []).findLast((row) => row?.role === 'user' && !row.kind);
+      if (sent?.board_id !== boardId) return null;
+      const caller = author?.member_id ?? backend.sessionTurnActors?.callerOf?.(sessionId, sent.id);
+      return memberAuthor(caller ?? sent.author?.member_id)?.member_id ?? null;
     } catch {
       return null;
     }
@@ -128,7 +131,7 @@ function createBoardTurnPorts({ boards, proposals, sessionProject, logger = null
       boardProposals: Object.freeze({
         record: async (args) => {
           const projectId = teamProjectOf(args?.sessionId);
-          const prompter = projectId ? prompterOf(backend, args.sessionId, args.boardId) : null;
+          const prompter = projectId ? prompterOf(backend, args.sessionId, args.boardId, args.author) : null;
           if (!prompter) {
             log('INFO', 'team_board.proposal_not_recorded', { reason: projectId ? 'no_prompter' : 'no_project' });
             return { ok: false, reason: 'invalid' };

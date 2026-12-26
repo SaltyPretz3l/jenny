@@ -53,6 +53,7 @@ test('registers nothing when enabled is false', () => {
     featureFlags: { ollama_tray_remediation: true },
   };
   const registered = registerOllamaTrayRemediationIpcHandlers(ipcMain, {
+    authorization: { authorize: () => true },
     backendService,
     log: makeLogSpy(),
     enabled: false,
@@ -64,6 +65,7 @@ test('registers nothing when enabled is false', () => {
 test('registers nothing when backendService is missing', () => {
   const ipcMain = fakeIpcMain();
   const registered = registerOllamaTrayRemediationIpcHandlers(ipcMain, {
+    authorization: { authorize: () => true },
     backendService: null,
     log: makeLogSpy(),
     enabled: true,
@@ -83,6 +85,7 @@ test('when enabled, all 4 channels register', () => {
     featureFlags: { ollama_tray_remediation: true },
   };
   const registered = registerOllamaTrayRemediationIpcHandlers(ipcMain, {
+    authorization: { authorize: () => true },
     backendService,
     log: makeLogSpy(),
     enabled: true,
@@ -108,6 +111,7 @@ test('ollamaTray.status returns the contract shape via the injected detectImpl',
     startupShortcuts: ['Ollama.lnk'],
   });
   registerOllamaTrayRemediationIpcHandlers(ipcMain, {
+    authorization: { authorize: () => true },
     backendService,
     log: makeLogSpy(),
     enabled: true,
@@ -132,6 +136,7 @@ test('ollamaTray.status awaits an async detector and fails soft when it rejects'
   };
   const ipcMain = fakeIpcMain();
   registerOllamaTrayRemediationIpcHandlers(ipcMain, {
+    authorization: { authorize: () => true },
     backendService,
     log: makeLogSpy(),
     enabled: true,
@@ -144,6 +149,7 @@ test('ollamaTray.status awaits an async detector and fails soft when it rejects'
 
   const failing = fakeIpcMain();
   registerOllamaTrayRemediationIpcHandlers(failing, {
+    authorization: { authorize: () => true },
     backendService,
     log: makeLogSpy(),
     enabled: true,
@@ -161,6 +167,7 @@ test('ollamaTray.quitTrayApp invokes the injected quitImpl and logs INFO on succ
   };
   const quitImpl = () => ({ ok: true, killedPids: [111, 222] });
   registerOllamaTrayRemediationIpcHandlers(ipcMain, {
+    authorization: { authorize: () => true },
     backendService,
     log,
     enabled: true,
@@ -184,6 +191,7 @@ test('ollamaTray.quitTrayApp logs WARN when the result is not ok', async () => {
   };
   const quitImpl = () => ({ ok: false, killedPids: [], reason: 'kill_failed' });
   registerOllamaTrayRemediationIpcHandlers(ipcMain, {
+    authorization: { authorize: () => true },
     backendService,
     log,
     enabled: true,
@@ -205,6 +213,7 @@ test('ollamaTray.quitTrayApp never throws across the IPC boundary', async () => 
   };
   const quitImpl = () => { throw new Error('boom'); };
   registerOllamaTrayRemediationIpcHandlers(ipcMain, {
+    authorization: { authorize: () => true },
     backendService,
     log,
     enabled: true,
@@ -225,6 +234,7 @@ test('ollamaTray.disableStartupShortcut invokes the injected disableImpl and log
   };
   const disableImpl = () => ({ ok: true, disabled: ['Ollama.lnk'], skipped: [] });
   registerOllamaTrayRemediationIpcHandlers(ipcMain, {
+    authorization: { authorize: () => true },
     backendService,
     log,
     enabled: true,
@@ -251,6 +261,7 @@ test('ollamaTray.restartEngine stops then starts the engine and reports running:
     featureFlags: { ollama_tray_remediation: true },
   };
   registerOllamaTrayRemediationIpcHandlers(ipcMain, {
+    authorization: { authorize: () => true },
     backendService,
     log,
     enabled: true,
@@ -276,6 +287,7 @@ test('ollamaTray.restartEngine reports running:false and WARN when the engine fa
     featureFlags: { ollama_tray_remediation: true },
   };
   registerOllamaTrayRemediationIpcHandlers(ipcMain, {
+    authorization: { authorize: () => true },
     backendService,
     log,
     enabled: true,
@@ -299,6 +311,7 @@ test('ollamaTray.restartEngine never throws across the IPC boundary', async () =
     featureFlags: { ollama_tray_remediation: true },
   };
   registerOllamaTrayRemediationIpcHandlers(ipcMain, {
+    authorization: { authorize: () => true },
     backendService,
     log,
     enabled: true,

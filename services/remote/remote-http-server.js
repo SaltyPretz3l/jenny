@@ -18,149 +18,27 @@
 // This module owns no policy: the command router, the pairing service, the
 // asset store and the event bus are handed in.
 const http = require('node:http');
-const net = require('node:net');
 const { REMOTE_LIMITS, createSlidingWindowLimiter } = require('./remote-limits');
-const { remoteError, toWireError } = require('./remote-errors');
+const { remoteError } = require('./remote-errors');
+const { capOf } = require('./remote-assets');
 const { parsePairRequest } = require('./remote-contracts');
 const { createDeviceActor, transportCapabilities } = require('./remote-policy');
 const { csrfMatches } = require('./remote-device-store');
 const { assertBindableAddress, isPrivateIpv4 } = require('./remote-lan-bind');
-const { readBodyBytes } = require('../host/http-primitives');
+const {
+  COOKIE_HTTPS, COOKIE_HTTP, LOOPBACK, PAGE_FRAME_HEADERS, baseHeaders, clientAddressOf, cookieNameFor, declaredLength, decodeName,
+  header, isJsonRequest, parseJsonBody, readBody, readCookie, sendError, sendJson, sessionCookie,
+} = require('./remote-http-parts');
 
-const LOOPBACK = '127.0.0.1';
 const API = REMOTE_LIMITS.API_PREFIX;
-const COOKIE_HTTPS = '__Host-jenny-remote';
-const COOKIE_HTTP = 'jenny-remote';
 const CSRF_HEADER = 'x-jenny-csrf';
-// Read on the Tailscale Serve entry only: Serve adds the tailnet client's address here (UNVERIFIED against its
-// source; absent means loopback). A custom HTTPS origin's proxy may pass a client's header through, so it is never read there (D3).
-const FORWARDED_FOR_HEADER = 'x-forwarded-for';
-const FORWARDED_FOR_MAX = 256;
+const FULL_HEADERS = Object.freeze({ key: 'x-jenny-full', check: 'x-jenny-check' }); // Full control (row 277): headers, never cookies
 const PAIR_BODY_MAX_BYTES = 4 * 1024;
-const COOKIE_HEADER_MAX = 4096;
 const HOST_MAX = 255;
 const MAX_CONNECTIONS = 64;
 const ASSET_ID_RE = /^rasset_[a-f0-9]{32}$/;
 const SESSION_ASSET_RE = /^\/sessions\/([A-Za-z0-9][A-Za-z0-9._:@-]{0,127})\/assets\/([A-Za-z0-9][A-Za-z0-9._:-]{0,127})$/;
-const TOKEN_RE = /^[A-Za-z0-9_-]{16,128}$/;
-const UPLOAD_KINDS = Object.freeze({
-  image: REMOTE_LIMITS.UPLOAD_IMAGE_MAX_BYTES,
-  audio: REMOTE_LIMITS.UPLOAD_AUDIO_MAX_BYTES,
-  file: REMOTE_LIMITS.UPLOAD_FILE_MAX_BYTES,
-});
-const CSP = [
-  "default-src 'self'", "img-src 'self' blob: data:", "media-src 'self' blob:", "connect-src 'self'",
-  "object-src 'none'", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
-].join('; ');
 const INLINE_MIMES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
-
-function baseHeaders() {
-  return {
-    'Cache-Control': 'no-store',
-    'X-Content-Type-Options': 'nosniff',
-    'X-Frame-Options': 'DENY',
-    'Referrer-Policy': 'no-referrer',
-    'Cross-Origin-Resource-Policy': 'same-origin',
-    'Cross-Origin-Opener-Policy': 'same-origin',
-    'Content-Security-Policy': CSP,
-  };
-}
-
-function header(request, name) {
-  const value = request.headers[name];
-  return typeof value === 'string' ? value : '';
-}
-
-// One cookie by exact name; a header that repeats the name is refused.
-function readCookie(request, name) {
-  const raw = header(request, 'cookie');
-  if (!raw || raw.length > COOKIE_HEADER_MAX) return '';
-  let found = '';
-  let count = 0;
-  for (const part of raw.split(';')) {
-    const at = part.indexOf('=');
-    if (at < 0 || part.slice(0, at).trim() !== name) continue;
-    count += 1;
-    found = part.slice(at + 1).trim();
-  }
-  return count === 1 && TOKEN_RE.test(found) ? found : '';
-}
-
-function cookieNameFor(entry) {
-  return entry.origin.startsWith('https://') ? COOKIE_HTTPS : COOKIE_HTTP;
-}
-
-function sessionCookie(entry, token) {
-  const secure = entry.origin.startsWith('https://');
-  const maxAge = token ? Math.floor(REMOTE_LIMITS.SESSION_TTL_MS / 1000) : 0;
-  return `${cookieNameFor(entry)}=${token || ''}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Strict${secure ? '; Secure' : ''}`;
-}
-
-function sendJson(response, status, body, extraHeaders) {
-  if (response.headersSent || response.destroyed) return;
-  const text = JSON.stringify(body);
-  response.writeHead(status, {
-    ...baseHeaders(),
-    ...extraHeaders,
-    'Content-Type': 'application/json; charset=utf-8',
-    'Content-Length': Buffer.byteLength(text, 'utf8'),
-  });
-  response.end(text);
-}
-
-function sendError(response, err, extraHeaders) {
-  const wire = toWireError(err);
-  sendJson(response, wire.status, wire.body, extraHeaders);
-}
-
-// Reads at most `limit` bytes. A body that declares or delivers more ends the
-// connection: the rest is never read.
-function readBody(request, limit) {
-  return readBodyBytes(request, limit, {
-    onTooLarge: () => remoteError('payload_too_large'),
-    onError: () => remoteError('invalid_request', 'body'),
-  });
-}
-
-function parseJsonBody(bytes) {
-  try {
-    return JSON.parse(bytes.toString('utf8'));
-  } catch {
-    throw remoteError('invalid_request', 'json');
-  }
-}
-
-function isJsonRequest(request) {
-  return /^application\/json(?:\s*;|$)/i.test(header(request, 'content-type'));
-}
-
-function decodeName(value) {
-  if (!value || value.length > REMOTE_LIMITS.UPLOAD_NAME_MAX * 9) return '';
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return '';
-  }
-}
-
-// The client a pairing attempt is counted against, for the origin entry it came in on: the socket's
-// address, except on loopback, where the peer is a local proxy. Behind Tailscale Serve the last hop of the
-// forwarded address names the client (missing or not an address: the loopback address is the key); behind
-// any other loopback origin every attempt shares one key per origin. The LAN listener never trusts a header.
-function clientAddressOf(request, entry) {
-  const direct = String(request.socket?.remoteAddress || '').replace(/^::ffff:/, '');
-  if (entry?.listener !== 'loopback' || (direct !== LOOPBACK && direct !== '::1')) return direct;
-  if (entry.kind !== 'tailscale') return `origin:${entry.origin}`;
-  const raw = header(request, FORWARDED_FOR_HEADER);
-  if (!raw || raw.length > FORWARDED_FOR_MAX) return direct;
-  const last = raw.split(',').pop().trim();
-  return net.isIP(last) ? last : direct;
-}
-
-function declaredLength(request) {
-  const declared = header(request, 'content-length');
-  return /^\d{1,12}$/.test(declared) ? Number(declared) : undefined;
-}
 
 function createRemoteHttpServer({
   getOrigins,
@@ -172,6 +50,7 @@ function createRemoteHttpServer({
   getStaticAssets = () => null,
   getSessionInfo = () => ({}),
   isAdmitted = () => true,
+  hasFullControl = () => false,
   now = Date.now,
   createServer = http.createServer,
   onError = () => {},
@@ -308,7 +187,7 @@ function createRemoteHttpServer({
     if (!isJsonRequest(request)) throw remoteError('invalid_request', 'content_type');
     const body = parseJsonBody(await readBody(request, REMOTE_LIMITS.COMMAND_BODY_MAX_BYTES));
     assertStillPaired(actor);
-    const result = await dispatch(actor, body);
+    const result = await dispatch(actor, body, { origin: entry.origin, phoneKey: header(request, FULL_HEADERS.key), checkToken: header(request, FULL_HEADERS.check) });
     // A device that signed itself out loses its cookie with the answer, and
     // its session once the answer has left (ending it first would cut the reply).
     const signedOut = result?.data?.signed_out === true;
@@ -318,7 +197,8 @@ function createRemoteHttpServer({
       const end = () => {
         if (ended) return;
         ended = true;
-        try { deviceStore.signOut(actor.device_id, entry.origin); } catch { /* already gone */ }
+        // JB-479: a write that fails has still ended the session: the store holds and announces it.
+        try { deviceStore.signOut(actor.device_id, entry.origin); } catch { /* held until a write succeeds */ }
       };
       if (response.destroyed || request.socket?.destroyed) end();
       else { response.once('finish', end); response.once('close', end); }
@@ -347,13 +227,21 @@ function createRemoteHttpServer({
     if (!response.headersSent) response.flushHeaders();
   }
 
+  // A whole file is carried only for a phone with Full control, shown by its key.
+  function assertMayCarry(request, entry, actor) {
+    if (!hasFullControl(actor, { origin: entry.origin, phoneKey: header(request, FULL_HEADERS.key) })) {
+      throw remoteError('desktop_only', 'full_off');
+    }
+  }
+
   // Everything the headers can settle is settled here, before one body byte is
   // read (R5.2): session, rate, kind, and a chat this phone may write to.
   function admitUpload(request, entry) {
     const { actor } = requireWrite(request, entry);
     if (!uploadLimiter.hit(actor.device_id)) throw remoteError('rate_limited');
     const kind = header(request, 'x-jenny-asset-kind');
-    if (!Object.prototype.hasOwnProperty.call(UPLOAD_KINDS, kind)) throw remoteError('invalid_request', 'kind');
+    if (capOf({ kind }) === undefined) throw remoteError('invalid_request', 'kind');
+    if (kind === 'raw') assertMayCarry(request, entry, actor);
     const meta = {
       kind,
       name: decodeName(header(request, 'x-jenny-asset-name')),
@@ -363,8 +251,8 @@ function createRemoteHttpServer({
     const size = declaredLength(request);
     assets.precheck(actor, meta, { size });
     // JB-012: the body's bytes count against the waiting-uploads cap while it is read.
-    const release = assets.reserve(actor.device_id, kind, size);
-    return { actor, kind, meta, release };
+    const release = assets.reserve(actor.device_id, meta, size);
+    return { actor, meta, release };
   }
 
   async function handleUpload(request, response, entry) {
@@ -375,13 +263,15 @@ function createRemoteHttpServer({
       unreadBodies.add(request);
       throw err;
     }
-    const { actor, kind, meta, release } = admitted;
+    const { actor, meta, release } = admitted;
     // Given back once: when the upload ends, fails, or the phone drops the connection.
     response.once('close', release);
     try {
-      const bytes = await readBody(request, UPLOAD_KINDS[kind]);
+      const bytes = await readBody(request, capOf(meta));
       if (bytes.length === 0) throw remoteError('invalid_request', 'empty');
       assertStillPaired(actor);
+      // JB-512: Full control may have gone while the bytes arrived.
+      if (meta.kind === 'raw') assertMayCarry(request, entry, actor);
       const stored = await assets.upload(actor, meta, bytes);
       sendJson(response, 200, { ok: true, data: stored });
     } finally {
@@ -392,13 +282,14 @@ function createRemoteHttpServer({
   async function handleAssetRead(request, response, entry, assetId) {
     if (!originOk(request, entry, false)) throw remoteError('unauthorized', 'origin');
     const { actor } = authenticate(request, entry);
-    const found = await assets.read(actor, assetId);
+    const found = await assets.read(actor, assetId, { origin: entry.origin });
     const inline = found.inline === true && INLINE_MIMES.has(found.mime);
     response.writeHead(200, {
       ...baseHeaders(),
       'Content-Type': inline ? found.mime : 'application/octet-stream',
       'Content-Length': found.bytes.length,
       'Content-Disposition': inline ? 'inline' : 'attachment',
+      ...(found.page === true ? PAGE_FRAME_HEADERS : {}),
     });
     response.end(found.bytes);
   }
@@ -418,17 +309,20 @@ function createRemoteHttpServer({
     response.end(found.bytes);
   }
 
-  function serveStatic(response, pathname, headOnly) {
+  function serveStatic(request, response, pathname) {
     let table;
     try { table = getStaticAssets(); } catch { table = null; }
     const asset = table && typeof table.get === 'function' ? table.get(pathname) : null;
     if (!asset) return false;
+    const packed = asset.packed && /\bgzip\b/i.test(header(request, 'accept-encoding') || '');
+    const body = packed ? asset.packed : asset.body;
     response.writeHead(200, {
       ...baseHeaders(),
       'Content-Type': asset.contentType,
-      'Content-Length': asset.body.length,
+      'Content-Length': body.length,
+      ...(packed ? { 'Content-Encoding': 'gzip' } : {}),
     });
-    response.end(headOnly ? undefined : asset.body);
+    response.end(request.method === 'HEAD' ? undefined : body);
     return true;
   }
 
@@ -469,7 +363,7 @@ function createRemoteHttpServer({
       }
       throw remoteError('not_found');
     }
-    if ((method === 'GET' || method === 'HEAD') && serveStatic(response, pathname, method === 'HEAD')) return undefined;
+    if ((method === 'GET' || method === 'HEAD') && serveStatic(request, response, pathname)) return undefined;
     throw remoteError('not_found');
   }
 

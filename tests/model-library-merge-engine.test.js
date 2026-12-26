@@ -283,4 +283,9 @@ test('a llama-server parked for an image render marks its card paused, not servi
   const serving = merge({ state: 'ready', alias: 'gemma4:12b', port: 8033 });
   assert.equal(serving.get('gemma4:12b').serving, true);
   assert.equal(serving.get('gemma4:12b').servingPaused, false);
+  assert.equal(serving.get('gemma4:12b').textOnly, false);
+  // Row 262 E: a load without its projector marks the card it serves, and no other.
+  const textOnly = merge({ state: 'ready', alias: 'gemma4:12b', port: 8033, textOnly: true });
+  assert.deepEqual([textOnly.get('gemma4:12b').textOnly, textOnly.get('gemma4:27b').textOnly], [true, false]);
+  assert.equal(merge({ state: 'stopped', alias: 'gemma4:12b', port: 8033, textOnly: true }).get('gemma4:12b').textOnly, false);
 });

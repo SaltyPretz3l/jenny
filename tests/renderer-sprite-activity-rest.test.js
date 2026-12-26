@@ -103,6 +103,19 @@ test('with no steady line drawn the sprite follows the note or answer that strea
   window.close();
 });
 
+test('a finished turn that ended on an error puts its mark beside the error card, and nowhere else', () => {
+  const { window, target, rows } = turnList({ withSteadyLine: false });
+  const list = target.querySelector('.turn-row-list');
+  list.removeAttribute('data-turn-live');
+  assert.equal(resolveSpriteRow(target), target, 'no error: the turn itself');
+  rows[1].innerHTML = '<div class="chat-error-row"><div class="chat-error-card chat-error-card--danger"><span>Model stopped</span></div></div>';
+  const card = rows[1].querySelector('.chat-error-card');
+  assert.equal(resolveSpriteRow(target), card);
+  card.classList.add('chat-error-card--settled');
+  assert.equal(resolveSpriteRow(target), target, 'a retry replaced it');
+  window.close();
+});
+
 test('the sprite is measured on the steady line itself, not on the thinking window under it', () => {
   const { window, rows } = turnList();
   const asked = [];

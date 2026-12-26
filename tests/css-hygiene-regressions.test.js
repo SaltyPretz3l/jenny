@@ -315,7 +315,6 @@ test('webkit line clamps retain the complete Chromium truncation trio', () => {
   // (.chat-pin-bubble-text died with the pin overlay branch).
   for (const relativePath of [
     'styles/artifacts-studio.css',
-    'styles/views-artifacts.css',
   ]) {
     const css = readRepoFile(relativePath);
     const clampedRules = Array.from(css.matchAll(/[^{}]+\{[^{}]*-webkit-box-orient:\s*vertical;[^{}]*\}/g), (match) => match[0]);
@@ -454,4 +453,11 @@ test('the Models services drawer carries the Settings row and control tokens it 
     assert.match(readRepoFile(file), /\.settings-view,\s*\n#modelServicesDrawer(?:,\s*\n[^{]+)? \{/, file);
   }
   assert.match(readRepoFile('renderer/shell/model-library/model-library-services.js'), /DRAWER_ID = 'modelServicesDrawer'/);
+});
+
+test('the script box on the permission card is sized from room the card itself cannot change', () => {
+  // Through --chat-thread-viewport-h, which the open card shrinks, it opened tall and stepped down for several frames.
+  const css = readRepoFile('styles/chat-approval-card.css');
+  assert.match(css, /max-height: clamp\([^;]*var\(--chat-dock-room-h/);
+  assert.doesNotMatch(css, /var\(--chat-thread-viewport-h/);
 });

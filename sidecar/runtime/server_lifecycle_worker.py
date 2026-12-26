@@ -11,6 +11,9 @@ it, and parks its outcome's ``initialized`` flag in a lock-guarded slot; the
 loop collects that slot on its next read, so the flag follows an offloaded
 ``initialize`` exactly as it follows an inline one.
 
+Slots: a request waits only for a load of the stack slot it names (row 212), so a
+turn on the first stack starts at once while the second one loads.
+
 Ordering: requests that would have waited in the stdin pipe behind an inline
 ``initialize`` queue in arrival order, interleaved with queued initializes,
 and are released to the loop's normal dispatch one at a time once nothing is
@@ -49,6 +52,7 @@ from sidecar.runtime.server_auxiliary_workers import (
     _cancelled_response,
     process_message_transport_options,
 )
+from sidecar.runtime.stack_slot_requests import slot_of
 
 POLL_SECONDS = 0.05
 LIFECYCLE_WORKER_THREAD_NAME = "sidecar-lifecycle-worker"
@@ -163,7 +167,7 @@ class LifecycleWorker:
             else:
                 self._submit(message, multiplexer, initialized)
             return True
-        if not self.busy or method in PASS_THROUGH_METHODS:
+        if method in PASS_THROUGH_METHODS or slot_of(message) not in self._loading_slots():
             return False
         self._pending.append((_DEFERRED, message, multiplexer))
         return True
@@ -221,14 +225,29 @@ class LifecycleWorker:
         current, self._flag = self._current(initialized), None
         return current
 
+    def _loading_slots(self) -> list[Any]:
+        """The stack slots a running or queued initialize will replace."""
+        loading = [message for kind, message, _transport in self._pending if kind == _INITIALIZE]
+        if self._inflight is not None:
+            loading.append(self._inflight.message)
+        return [slot_of(message) for message in loading]
+
     def _advance(self, initialized: bool) -> dict[str, Any] | None:
-        while self._inflight is None and self._pending and not self._closed:
-            kind, message, transport = self._pending.popleft()
+        # In arrival order, but a request waits only for a load of its own slot.
+        if self._closed:
+            return None
+        loading = [slot_of(self._inflight.message)] if self._inflight is not None else []
+        for entry in list(self._pending):
+            kind, message, transport = entry
             if kind == _INITIALIZE:
-                self._submit(message, transport, initialized)
-                return None
-            self._released = message
-            return message
+                if self._inflight is None:
+                    self._pending.remove(entry)
+                    self._submit(message, transport, initialized)
+                loading.append(slot_of(message))
+            elif slot_of(message) not in loading:
+                self._pending.remove(entry)
+                self._released = message
+                return message
         return None
 
     def _submit(self, message: dict[str, Any], transport: Any, initialized: bool) -> None:

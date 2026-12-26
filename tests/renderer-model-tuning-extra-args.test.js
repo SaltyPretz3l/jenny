@@ -67,7 +67,7 @@ function createHarness({ extraArgs, engine = 'llama-server', accept = true, brid
           if (!parsed.ok) return { ok: false, reason: parsed.reason, ...(parsed.flag ? { flag: parsed.flag } : {}) };
           return {
             ok: true, args: parsed.args, ownsPlacement: parsed.args.includes('-ngl'),
-            ownsDrafting: extraArgsOwnDrafting(parsed.args), confirmed: payload.confirm === true && accept,
+            ownsDrafting: extraArgsOwnDrafting(parsed.args), confirmed: payload.confirm === true && await accept,
           };
         },
       } : {}),
@@ -142,6 +142,20 @@ test('Apply asks main to confirm, then saves the list main returned', async () =
   assert.equal(h.calls.some((call) => call[0] === 'tuning'), false);
   assert.equal(h.row().querySelector('#modelTuningExtraArgs').value, '--load-mode mmap --lazy-mode on', 'reseeded from the saved list');
   assert.equal(h.saveButton().textContent, 'No changes');
+  h.controller.dispose();
+});
+
+test('a second Apply while the dialog is open opens no second dialog', async () => {
+  let answer;
+  const h = createHarness({ accept: new Promise((resolve) => { answer = resolve; }) });
+  await h.controller.open(MODEL);
+  await h.type('--lazy-mode on');
+  await h.apply();
+  await h.apply();
+  assert.equal(h.calls.filter((call) => call[0] === 'extraArgs' && call[1].confirm).length, 1);
+  answer(true);
+  await flush(20);
+  assert.equal(h.calls.filter((call) => call[0] === 'engine').length, 1);
   h.controller.dispose();
 });
 

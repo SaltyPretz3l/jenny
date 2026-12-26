@@ -334,9 +334,10 @@ const page = (entries, extra = {}) => ({ ok: true, manifest_id: 'manifest_1', pa
 const teamEntry = (name, text) => ({ index: 0, path: `site/${name}`, size: Buffer.byteLength(text), sha256: sha(text) });
 
 // The team's listing as the answer of `team.project.download.manifest`; `put` and `sendAdds` are the update's own test seams.
-function updater(t, w, { listing, put, sendAdds = async () => ({}), caps = null }) {
+function updater(t, w, { listing, put, sendAdds = async () => ({}), caps = null,
+  changes = async () => ({ ok: true, changes: [{ snapshot_id: 'snap_01ARZ3NDEKTSV4RRFFQ69G5FAV' }] }) }) {
   const manager = { snapshot: () => ({}), command: async (op) => {
-    if (op === 'team.project.changes.list') return { ok: true, changes: [{ snapshot_id: 'snap_01ARZ3NDEKTSV4RRFFQ69G5FAV' }] };
+    if (op === 'team.project.changes.list') return changes();
     return op === 'team.project.download.manifest' ? listing : { ok: false };
   } };
   return transfersOf(t, w, { manager, importCaps: () => caps, randomToken: () => 'a'.repeat(32),
@@ -415,6 +416,19 @@ test('JB-080: transient historyHead failure during a no-op updatePlan preserves 
   const plan = await one.call('updatePlan', { project_id: P });
   assert.equal(plan.ok, true);
   assert.equal(w.links.get(TEAM, P).host_mark, existingMark);
+});
+
+test('an update that leaves the team\'s changes alone keeps the host mark, so the card still counts them', async (t) => {
+  const mark = 'snap_01ARZ3NDEKTSV4RRFFQ69G5FAV';
+  const newest = 'snap_01ARZ3NDEKTSV4RRFFQ69G5FAW';
+  for (const [theirs, expected] of [['theirs', mark], ['same', newest]]) {
+    const w = world(t, { files: { 'a.txt': 'same' } });
+    w.links.set(TEAM, P, { folderPath: w.root, folder: 'site', leaveOut: false, hostMark: mark }, baseOn(w.root, ['a.txt']));
+    const { one } = updater(t, w, { listing: page([teamEntry('a.txt', theirs)]), put: async () => ({ ok: true }),
+      changes: async () => ({ ok: true, more: false, changes: [{ snapshot_id: newest, path: 'site/a.txt', source: 'edit', prompter_member_id: 'member_x' }] }) });
+    assert.equal((await one.call('updatePlan', { project_id: P })).team_changed, theirs === 'same' ? 0 : 1);
+    assert.equal(w.links.get(TEAM, P).host_mark, expected);
+  }
 });
 
 test('C3: projectLink answers last and git when it has them', async (t) => {

@@ -224,14 +224,18 @@ def test_background_job_with_flag_off_writes_nothing(tmp_path: Path, flags) -> N
 class FakeStore:
     def __init__(self, fail: bool = False) -> None:
         self.writes: list[tuple[str, dict[str, object], int]] = []
+        self.durable_flags: list[bool] = []
         self.fail = fail
 
     def child(self, ref: object, name: str) -> str:
         return f"{ref}/{name}"
 
-    def write_json_atomic(self, ref: str, body: dict[str, object], *, max_bytes: int) -> None:
+    def write_json_atomic(
+        self, ref: str, body: dict[str, object], *, max_bytes: int, durable: bool = True
+    ) -> None:
         if self.fail:
             raise OSError("disk full")
+        self.durable_flags.append(durable)
         self.writes.append((ref, body, max_bytes))
 
 
@@ -294,6 +298,7 @@ def test_the_reader_thread_only_buffers_chunks_and_arms_a_daemon_flush() -> None
     timer.fire()
     assert fed == ["collected 5 items", "tests/a.py::t PASSED  [ 20%]"]
     assert store.writes[-1][1]["done"] == 1
+    assert set(store.durable_flags) == {False}  # a display mirror: no fsync per tick
     tap.close()
     assert timer.cancelled is False  # already fired: nothing left to cancel
 

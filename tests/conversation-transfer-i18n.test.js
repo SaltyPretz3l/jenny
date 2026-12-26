@@ -63,7 +63,7 @@ test('a reason-bearing source_busy error renders through the translator', async 
 });
 
 test('every reason the transfer service can return renders translated; unknown reasons keep their message', async (t) => {
-  const reasons = ['source_busy', 'source_missing', 'source_changed', 'empty_source', 'preview_expired', 'transfer_busy',
+  const reasons = ['source_busy', 'source_locked', 'force_local', 'source_missing', 'source_changed', 'empty_source', 'preview_expired', 'transfer_busy',
     'unfinished_transfer', 'snapshot_unavailable', 'snapshot_write_failed', 'snapshot_too_large', 'asset_limit',
     'invalid_asset', 'unsafe_asset_path', 'invalid_request', 'destination_missing', 'destination_persist_failed',
     'receipt_store_unavailable', 'receipt_write_failed', 'receipt_limit', 'outcome_unknown', 'codex_import_failed',

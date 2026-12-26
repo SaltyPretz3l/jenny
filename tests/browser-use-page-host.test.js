@@ -461,7 +461,7 @@ test('logs carry event names and generic fields only', async () => {
   assert.doesNotMatch(text, /secret-host|path|q=1/);
 });
 
-test('only a localhost page the user allowed may reach this machine', async () => {
+test('only a localhost page may reach this machine, on its own port', async () => {
   const { session, wc } = setup();
   const local = { url: 'http://127.0.0.1:1234/v1/models', resourceType: 'xhr' };
   wc.state.url = 'https://example.com/';
@@ -470,7 +470,8 @@ test('only a localhost page the user allowed may reach this machine', async () =
   assert.deepEqual(await session.request({ url: 'https://cdn.example.com/a.js', resourceType: 'script' }), {}, 'public requests still pass');
   assert.deepEqual(await session.request({ url: 'http://localhost:3000/', resourceType: 'mainFrame' }), {}, 'navigation has its own ask');
   wc.state.url = 'http://localhost:3000/';
-  assert.deepEqual(await session.request(local), {});
+  assert.deepEqual(await session.request(local), { cancel: true }, 'another port is another application (JB-492)');
+  assert.deepEqual(await session.request({ ...local, url: 'http://127.0.0.1:3000/api' }), {});
   assert.deepEqual(await session.request({ url: 'http://127.0.0.1:11434/api/tags', resourceType: 'xhr' }), { cancel: true }, 'a reserved port stays refused');
   wc.state.url = 'about:blank';
   assert.deepEqual(await session.request(local), { cancel: true });
@@ -536,47 +537,61 @@ test('HTML fullscreen expands the view to the window only when user-held, ignore
   assert.equal(electron.window.listenerCount('enter-full-screen'), 0);
 });
 
-test('parking or disposing while fullscreen exits window fullscreen and detaches window listeners', async () => {
-  const { host, wc, electron } = setup({ isUserHolding: () => true });
-  host.place({ x: 10, y: 20, width: 640, height: 480 });
+// The page asks for fullscreen from a windowed state and the window then goes fullscreen on its behalf.
+function pageEntersFullscreen({ session, electron, wc }) {
+  session.permissionRequestHandler({}, 'fullscreen', () => {});
   electron.window.fullScreen = true;
+  electron.window.emit('enter-full-screen');
   wc.emit('enter-html-full-screen');
+}
+
+test('parking or disposing while fullscreen exits window fullscreen and detaches window listeners', async () => {
+  const world = setup({ isUserHolding: () => true });
+  const { host, wc, electron } = world;
+  host.place({ x: 10, y: 20, width: 640, height: 480 });
+  pageEntersFullscreen(world);
   host.offscreen({ width: 640, height: 480 });
   assert.equal(electron.window.fullScreen, false);
   assert.equal(electron.window.listenerCount('resize'), 0);
 
   host.place({ x: 10, y: 20, width: 640, height: 480 });
-  electron.window.fullScreen = true;
-  wc.emit('enter-html-full-screen');
+  pageEntersFullscreen(world);
   await host.dispose();
   assert.equal(electron.window.fullScreen, false);
   assert.equal(electron.window.listenerCount('resize'), 0);
   assert.equal(electron.window.listenerCount('enter-full-screen'), 0);
+  assert.equal(electron.window.listenerCount('leave-full-screen'), 0);
+});
+
+test('a refused HTML fullscreen request preserves existing user fullscreen', () => {
+  const { session, wc, electron } = setup({ isModelActing: () => true });
+  electron.window.fullScreen = true;
+  session.permissionRequestHandler({}, 'fullscreen', (allowed) => assert.equal(allowed, false));
+  wc.emit('enter-html-full-screen');
+  assert.equal(electron.window.fullScreen, true);
 });
 
 test('JB-192: enter-html-full-screen forces window out of fullscreen when not user-held or while model acts', () => {
   let holding = false;
   let acting = false;
-  const { host, view, wc, electron } = setup({
+  const world = setup({
     isUserHolding: () => holding,
     isModelActing: () => acting,
   });
+  const { host, view, electron } = world;
   host.place({ x: 900, y: 50, width: 640, height: 800 });
-  electron.window.fullScreen = true;
-  wc.emit('enter-html-full-screen');
+  pageEntersFullscreen(world);
   assert.equal(electron.window.fullScreen, false, 'forces window out of fullscreen when not user-held');
   assert.deepEqual(view.bounds, { x: 900, y: 50, width: 640, height: 800 });
 
   holding = true;
   acting = true;
-  electron.window.fullScreen = true;
-  wc.emit('enter-html-full-screen');
+  pageEntersFullscreen(world);
   assert.equal(electron.window.fullScreen, false, 'forces window out of fullscreen while model is acting');
 
   // Explicit leaveFullScreen exits an active fullscreen session and restores bounds.
   acting = false;
-  electron.window.fullScreen = true;
-  wc.emit('enter-html-full-screen');
+  pageEntersFullscreen(world);
   assert.deepEqual(view.bounds, { x: 0, y: 0, width: 1600, height: 900 });
   host.leaveFullScreen();
   assert.equal(electron.window.fullScreen, false);

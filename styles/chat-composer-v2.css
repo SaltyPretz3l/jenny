@@ -1,5 +1,4 @@
-/* Composer V2 chrome overrides layer on chat-composer.css; attachment styling
- * is owned by chat-attachments-v2.css. */
+/* Overrides on chat-composer.css. */
 
 .composer-send {
   transition:
@@ -17,13 +16,17 @@
     0 0 0 2px color-mix(in srgb, var(--accent) 28%, transparent);
 }
 
-.composer-send:focus-visible {
-  outline: 2px solid var(--focus-outline);
-  outline-offset: 2px;
-}
-
 .composer-send:active {
   transform: scale(0.97);
+}
+
+.composer-send:disabled {
+  background: color-mix(in srgb, var(--text-primary) 9%, transparent);
+  border-color: var(--border-subtle);
+  color: var(--text-muted);
+  box-shadow: none;
+  transform: none;
+  cursor: default;
 }
 
 .composer-jump-button {
@@ -58,13 +61,6 @@
   .composer-jump-button:active {
     transform: none;
   }
-}
-
-/* Density overrides; pointer-events must remain restricted to aria-hidden nodes. */
-.composer-meta {
-  padding-top: var(--space-2);
-  border-top-color: color-mix(in srgb, var(--widget-composer-signal-border) 16%, transparent);
-  font-variant-numeric: tabular-nums;
 }
 
 .composer-skill-chip {
@@ -112,13 +108,6 @@
   max-height: 320px;
   overflow-y: auto;
   padding: var(--space-2);
-}
-
-.slash-autocomplete-group {
-  padding: var(--space-2) var(--space-3) var(--space-1);
-  color: var(--text-muted);
-  font-size: var(--font-size-caption);
-  font-weight: 500;
 }
 
 .slash-autocomplete-row {

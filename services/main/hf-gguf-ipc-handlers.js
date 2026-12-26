@@ -15,7 +15,8 @@ const { freeBytes } = require('../hf-resumable-download');
 const { defaultFreshModelsDownloadDir } = require('../shell-config-storage');
 const { t } = require('../i18n-main');
 const { resolveModelsDirectory, suggestAlternateLocalDrive } = require('./storage-roots');
-const { scanExternalModelLocations } = require('./external-model-scan');
+const { normalizePathKey, scanExternalModelLocations } = require('./external-model-scan');
+const { localOnlyReader } = require('../ollama-local-only-gate');
 
 const REASON = /^[a-z][a-z0-9_]{0,79}$/;
 // The cap normalizeManagedLlamaServer (shell-config-engines.js) and the renderer's Add GGUF flow apply.
@@ -156,14 +157,22 @@ function registerHfGguf(ipcMainLike, {
   const { createHfGgufRepoLister } = require('../hf-gguf-repo');
   const { createHfGgufDownloadService } = require('../hf-gguf-download');
   const { managedModelKey } = require('../shell-config-engines');
-  const isLocalOnly = () => shellConfigService?.getState?.()?.offlineIntelligence?.mode === 'local_only';
+  const isLocalOnly = localOnlyReader(() => shellConfigService);
+  // A download folder the owner chose and that cannot be used now (its drive is unplugged, a link took its
+  // place): '' makes the download refuse. Saving 35 GB somewhere else instead would be a surprise.
+  const configuredDir = () => String(shellConfigService?.getState?.()?.storage?.modelsDownloadDir || '').trim();
+  const configuredDirProblem = () => {
+    const configured = configuredDir();
+    return Boolean(configured) && Boolean(
+      resolveModelsDirectory({ userDataPath, storageRoot: userDataPath, modelsDownloadDir: configured }).problem);
+  };
   const resolveModelsDir = () => {
+    if (configuredDirProblem()) return '';
     if (typeof getModelsRoot === 'function') {
       const resolved = String(getModelsRoot() || '').trim();
       if (resolved) return resolved;
     }
-    const configured = String(shellConfigService?.getState?.()?.storage?.modelsDownloadDir || '').trim();
-    const check = resolveModelsDirectory({ userDataPath, storageRoot: userDataPath, modelsDownloadDir: configured });
+    const check = resolveModelsDirectory({ userDataPath, storageRoot: userDataPath, modelsDownloadDir: configuredDir() });
     return !check.problem && check.dir ? check.dir : path.join(userDataPath, 'models');
   };
   const lister = createHfGgufRepoLister({
@@ -196,11 +205,16 @@ function registerHfGguf(ipcMainLike, {
     return freeBytes(fs.promises.statfs, probe || dir);
   };
   const allowedDestinations = new Set();
+  // Two folders whose names differ only in case are one folder on Windows alone.
+  const destinationKey = (dirPath) => normalizePathKey(dirPath, process.platform);
   const trackAllowedDestination = (dirPath) => {
     const clean = text(dirPath, 512).trim();
-    if (clean) allowedDestinations.add(path.resolve(clean).toLowerCase());
+    if (clean) allowedDestinations.add(destinationKey(clean));
   };
+  // The save step looks for the finished file in the folder the job started with.
+  const downloadRunning = () => service.status().state === 'running';
   const persistDownloadDestination = async (raw) => {
+    if (downloadRunning()) return { ok: false, reason: 'busy' };
     if (!raw) return { ok: false, reason: 'invalid_destination' };
     const check = resolveModelsDirectory({ userDataPath, storageRoot: userDataPath, modelsDownloadDir: raw });
     if (check.problem || !check.dir) return { ok: false, reason: 'folder_rejected', problem: check.problem || '' };
@@ -209,11 +223,12 @@ function registerHfGguf(ipcMainLike, {
     } else if (typeof shellConfigService?.updateStorageSettings === 'function') {
       shellConfigService.updateStorageSettings({ modelsDownloadDir: check.dir });
     }
+    if (configuredDir() !== check.dir) return { ok: false, reason: 'invalid_destination' }; // the settings file could not be written
     const free = await readFreeForDir(check.dir);
     return { ok: true, destination: check.dir, freeBytes: Number.isFinite(free) ? free : null };
   };
   const getDownloadDestination = async (payload = {}) => {
-    const destination = resolveModelsDir();
+    const destination = resolveModelsDir() || configuredDir();
     const requiredBytes = Number(payload?.requiredBytes) > 0 ? Number(payload.requiredBytes) : 0;
     const free = await readFreeForDir(destination);
     const headroom = 64 * 1024 * 1024;
@@ -231,7 +246,7 @@ function registerHfGguf(ipcMainLike, {
       requiredBytes,
       tight,
       suggestedDrive,
-      isDefault: Boolean(defaultDir && path.resolve(destination).toLowerCase() === path.resolve(defaultDir).toLowerCase()),
+      isDefault: Boolean(defaultDir && destinationKey(destination) === destinationKey(defaultDir)),
     };
   };
   const setDownloadDestination = async (payload = {}) => {
@@ -239,14 +254,15 @@ function registerHfGguf(ipcMainLike, {
     if (!raw) return { ok: false, reason: 'invalid_destination' };
     const defaultDir = defaultFreshModelsDownloadDir();
     if (defaultDir) trackAllowedDestination(defaultDir);
-    if (!allowedDestinations.has(path.resolve(raw).toLowerCase())) {
+    if (!allowedDestinations.has(destinationKey(raw))) {
       return { ok: false, reason: 'folder_rejected', problem: 'Use the folder picker to choose a custom destination.' };
     }
     return persistDownloadDestination(raw);
   };
   const chooseDownloadDestination = async () => {
+    if (downloadRunning()) return { ok: false, reason: 'busy' };
     if (!dialogImpl || typeof dialogImpl.showOpenDialog !== 'function') return { ok: false, reason: 'unavailable' };
-    const current = resolveModelsDir();
+    const current = resolveModelsDir() || configuredDir();
     const picked = await dialogImpl.showOpenDialog(getMainWindow(), {
       title: t('main.hfGguf.chooseDestinationTitle', 'Choose where Jenny saves downloaded models'),
       defaultPath: fs.existsSync(current) ? current : path.dirname(current),
@@ -257,7 +273,7 @@ function registerHfGguf(ipcMainLike, {
     return saved.ok ? { ...saved, picked: true } : saved;
   };
   const scanExternalModels = async () => {
-    const result = scanExternalModelLocations();
+    const result = await scanExternalModelLocations();
     if (result?.ok === true && Array.isArray(result.candidates) && typeof recordScannedModelPath === 'function') {
       for (const candidate of result.candidates) {
         if (candidate?.path) recordScannedModelPath(candidate.path);

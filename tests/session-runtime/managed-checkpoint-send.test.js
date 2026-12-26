@@ -107,6 +107,12 @@ test('production managed send publishes and pauses without running terminal fina
   assert.equal(f.service.sessionStore.getActiveTurn(f.work.session_id), null);
   assert.equal(f.service.activeStreams.size, 0);
   assert.equal(f.service.sessionStore.getSessionMessages(f.work.session_id).length, 1);
+  // The window hears once that this stream is over, and hears no end of the turn.
+  const heard = f.service.emittedEvents.filter(row => row.eventName === 'chat-stream').map(row => row.payload);
+  const over = heard.filter(event => event.type === 'runtime_paused');
+  assert.deepEqual(over.map(event => [event.streamId, event.sessionId, event.turnId]), [[stream.streamId, f.work.session_id, 'turn_1']]);
+  assert.equal(heard.at(-1), over[0]);
+  assert.equal(heard.some(event => event.type === 'complete' || event.type === 'error'), false);
   controller._runtimeSettlementUnregister?.();
   f.service.sessionExecutionAuthority.close(f.binding);
 });
@@ -129,6 +135,7 @@ for (const failure of ['stale_reply', 'quarantined_tool']) test(`unproven pause 
   assert.equal(f.service.serviceLogs.some(row => row.event === 'session_runtime.attention_required'), true);
   const notice = f.service.emittedEvents.find(row => row.eventName === 'chat-stream' && row.payload?.type === 'error');
   assert.equal(notice?.payload.terminal_status, 'unknown');
+  assert.equal(f.service.emittedEvents.some(row => row.payload?.type === 'runtime_paused'), false);
   assert.equal(notice.payload.retryable, false);
   assert.match(notice.payload.message, /needs attention/i);
   assert.equal(f.service.sessionStore.getActiveTurn(f.work.session_id)?.stream_id, stream.streamId);

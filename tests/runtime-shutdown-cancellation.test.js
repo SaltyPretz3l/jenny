@@ -154,13 +154,15 @@ for (const [label, cleanupConfirmed, expected] of [
     // The awaited quit path always requests the runtime shutdown first, so the
     // emergency stage used to read "requested" and report unconfirmed on every quit.
     const logs = [];
+    let held = 0;
+    const backgroundJobTracker = { holdRecord: () => { held += 1; } };
     const sessionRuntime = {
-      beginShutdown: () => ({ requested: true, completion: Promise.resolve({ ok: cleanupConfirmed }) }),
+      beginShutdown: () => ({ requested: held === 1, completion: Promise.resolve({ ok: cleanupConfirmed }) }),
       isCleanupConfirmed: () => cleanupConfirmed,
     };
     const controller = createRuntimeShutdownController({
       app: { getPath: () => '' },
-      getBackendService: () => ({ sessionRuntime }),
+      getBackendService: () => ({ sessionRuntime, backgroundJobTracker }),
       llamaServerManager: { stopSync() {} },
       shutdownManagedSidecarSyncImpl: () => ({ hadState: false }),
       shutdownLlamaServerSyncImpl: () => ({ hadState: false }),
@@ -170,6 +172,7 @@ for (const [label, cleanupConfirmed, expected] of [
     controller.runEmergencyRuntimeShutdownSync();
     const terminal = logs.find(({ fields }) => fields?.stage === 'emergency_fallback');
     assert.equal(terminal.fields.runtimeShutdownRequested, true);
+    assert.equal(held, 1, 'the record of running jobs is held before anything is ended');
     assert.equal(terminal.fields.runtimeCleanupConfirmed, cleanupConfirmed);
     assert.equal(terminal.fields.confirmed, expected);
     assert.equal(terminal.level, expected ? 'INFO' : 'WARN');

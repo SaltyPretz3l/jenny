@@ -61,6 +61,7 @@
   // hostile artifact must not be able to grow the iframe without bound.
   const MAX_HEIGHT_PX = 10000;
   // Same untrusted-child bound for scroll offsets (reported and restored).
+  const SCHEMES = new Set(['light', 'dark']);
   const MAX_SCROLL_Y = 10_000_000;
   const DEFAULT_TIMEOUT_MS = 8000;
   const disconnectRegistries = new WeakMap();
@@ -74,6 +75,13 @@
   function clampHeight(value, fallback) {
     const floored = Math.max(Math.ceil(toFiniteNumber(value, fallback)), Math.ceil(toFiniteNumber(fallback, DEFAULT_HEIGHT_PX)));
     return Math.min(floored, MAX_HEIGHT_PX);
+  }
+
+  // What a pointed-at element says of itself: one line, bounded, no control or bidi characters (the child is untrusted).
+  function pickText(value) {
+    return typeof value === 'string'
+      ? value.slice(0, 400).replace(/[\p{Cc}\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 80)
+      : '';
   }
 
   function sanitizeToken(value, fallback) {
@@ -113,12 +121,16 @@
     const restoreY = typeof restoreRaw === 'number' && Number.isFinite(restoreRaw) && restoreRaw > 0
       ? Math.min(Math.floor(restoreRaw), MAX_SCROLL_Y)
       : 0;
-    const initArgs = restoreY
-      ? `${JSON.stringify(safeRequestId)}, ${JSON.stringify({ restoreScrollY: restoreY })}`
+    // The page's own scheme, when it must sit on the chat's background: a frame whose scheme is not its host element's is
+    // painted on an opaque white sheet.
+    const scheme = SCHEMES.has(documentOptions && documentOptions.colorScheme) ? documentOptions.colorScheme : '';
+    const initOptions = { ...(restoreY ? { restoreScrollY: restoreY } : {}), ...(documentOptions && documentOptions.pick === true ? { pick: true } : {}) };
+    const initArgs = Object.keys(initOptions).length
+      ? `${JSON.stringify(safeRequestId)}, ${JSON.stringify(initOptions)}`
       : JSON.stringify(safeRequestId);
     return '<!DOCTYPE html>\n<html>\n<head>\n<meta charset="UTF-8">\n'
       + `<meta http-equiv="Content-Security-Policy" content="${HTML_ARTIFACT_FRAME_CSP}">\n`
-      + '<style>html, body { margin: 0; padding: 0; background: transparent; }</style>\n'
+      + `<style>${scheme ? `:root { color-scheme: ${scheme}; } ` : ''}html, body { margin: 0; padding: 0; background: transparent; }</style>\n`
       + `<script>(${initFn.toString()})(${initArgs});</script>\n`
       + '</head>\n<body>\n'
       + String(htmlBody || '')
@@ -187,6 +199,8 @@
     const onLinkBlocked = typeof options.onLinkBlocked === 'function' ? options.onLinkBlocked : null;
     const onScroll = typeof options.onScroll === 'function' ? options.onScroll : null;
     const onNavigatedAway = typeof options.onNavigatedAway === 'function' ? options.onNavigatedAway : null;
+    // Pointing mode (Team's Live tab): onPick({ element, inside, text }) for a click, onPick(null) for Escape.
+    const onPick = typeof options.onPick === 'function' ? options.onPick : null;
 
     function failedHandle(error) {
       if (onFailure) {
@@ -213,7 +227,7 @@
     }
 
     const requestId = `html-artifact-frame-${++requestSequence}-${sanitizeToken(options.requestKey || '', 'preview')}`;
-    const documentHtml = buildHtmlArtifactDocument(body, requestId, { restoreScrollY: options.restoreScrollY });
+    const documentHtml = buildHtmlArtifactDocument(body, requestId, { restoreScrollY: options.restoreScrollY, pick: Boolean(onPick), colorScheme: options.colorScheme });
     if (!documentHtml) {
       return failedHandle(jt('artifacts.htmlFrame.initUnavailable', 'HTML preview frame init is unavailable.'));
     }
@@ -239,7 +253,7 @@
     let srcAssigned = false;
     let loadsSinceSrc = 0;
 
-    host.innerHTML = '';
+    host.replaceChildren();
 
     const iframe = ownerDocument.createElement('iframe');
     // sandbox (not the URL scheme) pins the opaque origin; src is assigned
@@ -252,6 +266,7 @@
     iframe.style.border = '0';
     iframe.style.display = 'block';
     iframe.style.background = 'transparent';
+    if (SCHEMES.has(options.colorScheme)) iframe.style.colorScheme = options.colorScheme; // the page's own, so its sheet stays clear
     if (sizing === 'fill') {
       iframe.style.height = '100%';
       iframe.style.minHeight = '0';
@@ -341,6 +356,10 @@
       }
       if (payload.type === 'link-blocked') {
         onLinkBlocked?.();
+        return;
+      }
+      if (payload.type === 'pick' || payload.type === 'pick-cancel') {
+        onPick?.(payload.type === 'pick' ? { element: pickText(payload.element), inside: pickText(payload.inside), text: pickText(payload.text) } : null);
         return;
       }
       if (payload.type === 'scroll') {

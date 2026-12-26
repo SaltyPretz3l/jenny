@@ -251,6 +251,8 @@ function createChatProposalService({
     emit,
     log: (level, event, details) => log(level, event, details),
   });
+  // Plan withholds Run and the records do not change with the mode: a chat with cards reads them again.
+  service.noteRunMode = (sessionId) => emit({ schema_version: 1, session_id: sessionId });
   backendService.on?.('chat-stream', (event) => service.handleChatStreamEvent(event));
   backendService.on?.('command-proposal-progress', (event) => service.handleCommandProgress(event));
   backendService.on?.('command-proposal-outcome', (event) => service.handleCommandOutcome(event));

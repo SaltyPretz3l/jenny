@@ -32,13 +32,14 @@ function setup(t, segments) {
   t.after(() => dom.window.close());
   const document = dom.window.document;
   const list = document.getElementById('list');
-  const apply = (next) => {
+  const applyStats = (next) => {
     let record;
     assert.equal(patch.reconcileKeyedRowList(list, next, { onOutcome: (result) => { record = result; } }), true);
-    return [record.stats.kept, record.stats.morphed];
+    return record.stats;
   };
+  const apply = (next) => { const stats = applyStats(next); return [stats.kept, stats.morphed]; };
   apply(segments);
-  return { dom, document, list, apply };
+  return { dom, document, list, apply, applyStats };
 }
 
 test('an identical reconcile keeps every settled row without querying its subtree', (t) => {
@@ -92,4 +93,39 @@ test('writes through the dom-patch entry points flag the row; a row whose live m
   b.querySelector('.tool-card').setAttribute('data-decorated', 'true');
   assert.deepEqual(apply(segments), [2, 0], 'no live descendant left: kept, as the subtree query decided');
   assert.equal(b.querySelector('.tool-card').getAttribute('data-decorated'), 'true', 'the kept row is not re-morphed');
+});
+
+// Row 239 F5: a row inserted before the now line restyled every row of the turn (200 ms at 1,978 rows,
+// 8 ms for an append), so the line steps out of the list while rows land. jsdom has no moveBefore; the
+// stand-in moves like insertBefore and, as Chromium does, drops the scroll of what it moves.
+test('new rows are appended with the now line stepped out, and the line keeps its place and scroll', (t) => {
+  const nowLine = (words) => ({ kind: 'row', id: 't:now_line', markup: `<div class="chat-row" data-row-id="t:now_line" data-row-kind="now_line"><span>${words}</span><div class="now-window">thought</div></div>` });
+  const { dom, document, list, applyStats } = setup(t, [toolRow('a', 'A'), nowLine('one')]);
+  const { Node } = dom.window;
+  assert.equal(document.body.contains(list), true);
+  const line = list.lastElementChild;
+  const win = line.querySelector('.now-window');
+  Node.prototype.moveBefore = function moveBefore(node, before) { this.insertBefore(node, before); win.scrollTop = 0; };
+  const insertBefore = Node.prototype.insertBefore;
+  const midListInserts = [];
+  list.insertBefore = function spied(node, before) {
+    if (before) midListInserts.push(node.getAttribute('data-row-id'));
+    return insertBefore.call(this, node, before);
+  };
+  win.scrollTop = 33;
+  const ids = () => [...list.children].map((node) => node.getAttribute('data-row-id'));
+
+  const grown = applyStats([toolRow('a', 'A'), toolRow('b', 'B'), toolRow('c', 'C'), nowLine('two')]);
+  assert.deepEqual([grown.added, grown.kept, grown.morphed, grown.removed], [2, 1, 1, 0]);
+  assert.deepEqual(ids(), ['a', 'b', 'c', 't:now_line']);
+  assert.deepEqual(midListInserts, [], 'no row was inserted before a sibling');
+  assert.strictEqual(list.lastElementChild, line, 'the line keeps its node');
+  assert.equal(line.querySelector('span').textContent, 'two');
+  assert.equal(win.scrollTop, 33, 'the thinking window keeps its scroll');
+
+  // The turn ends as a row lands: the line's segment is gone, and so is the line, wherever it stood.
+  const ended = applyStats([toolRow('a', 'A'), toolRow('b', 'B'), toolRow('c', 'C'), toolRow('d', 'D')]);
+  assert.deepEqual([ended.added, ended.removed], [1, 1]);
+  assert.deepEqual(ids(), ['a', 'b', 'c', 'd']);
+  assert.equal(line.isConnected, false);
 });

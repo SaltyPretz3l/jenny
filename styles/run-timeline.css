@@ -1,0 +1,172 @@
+/* Row 270: long replies in Runs and a reply's timeline page (renderer-run-timeline-view.js). Lazy: loaded with the panel. */
+.background-tasks-more {
+  display: block;
+  margin: var(--space-2) 0 var(--space-3) var(--space-3);
+}
+
+/* The strip and the totals stay; the rows scroll. */
+.run-timeline {
+  flex: 1;
+  min-block-size: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.run-timeline-head {
+  flex: none;
+}
+
+.run-timeline-strip {
+  display: flex;
+  gap: 1px;
+  block-size: 14px;
+  margin-block-end: var(--space-2);
+}
+
+.run-timeline-seg {
+  flex: 1 1 0;
+  min-inline-size: 3px;
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.run-timeline-seg[data-lit],
+.run-timeline-seg[aria-current="true"] {
+  position: relative;
+  z-index: 1;
+  box-shadow: 0 0 0 1px var(--bg-base), 0 0 0 3px var(--text-primary);
+}
+
+.run-timeline-axis {
+  display: flex;
+  justify-content: space-between;
+  color: var(--text-muted);
+  font-size: var(--font-size-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.run-timeline-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-secondary);
+  font-size: var(--font-size-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.run-timeline-key li {
+  white-space: nowrap;
+}
+
+.run-timeline-note {
+  margin: var(--space-3) 0 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-caption);
+}
+
+/* Kept in the tree while empty, so a screen reader hears the words arrive. */
+.run-timeline-note:empty {
+  margin: 0;
+}
+
+/* Only waiting for a person takes the attention colour. Each mix keeps 3:1 on the panel in every theme. */
+.run-timeline [data-kind="jenny"] {
+  --run-kind: color-mix(in srgb, var(--text-muted) 85%, var(--bg-base));
+}
+
+.run-timeline [data-kind="helper"] {
+  --run-kind: var(--accent-strong);
+}
+
+.run-timeline [data-kind="command"],
+.run-timeline [data-kind="tool"] {
+  --run-kind: var(--text-primary);
+}
+
+.run-timeline [data-kind="you"] {
+  --run-kind: color-mix(in srgb, var(--accent-amber) 60%, var(--text-primary));
+}
+
+.run-timeline-fill {
+  background: var(--run-kind);
+}
+
+.run-timeline-fill[data-kind="quiet"],
+.run-timeline [data-kind="quiet"] .run-timeline-fill {
+  background: repeating-linear-gradient(90deg, var(--text-muted) 0 3px, transparent 3px 6px);
+}
+
+.run-timeline-chip {
+  display: inline-block;
+  inline-size: 8px;
+  block-size: 8px;
+  margin-inline-end: var(--space-3);
+  border-radius: 2px;
+}
+
+.run-timeline-rows {
+  flex: 1;
+  min-block-size: 0;
+  overflow-y: auto;
+  margin-inline: calc(-1 * var(--space-3));
+}
+
+.run-timeline-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 var(--space-4);
+  inline-size: 100%;
+  padding: var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--font-size-footnote);
+  text-align: start;
+  cursor: pointer;
+}
+
+.run-timeline-row:hover,
+.run-timeline-row[aria-current="true"] {
+  background: var(--rail-hover-bg, var(--bg-surface-2));
+}
+
+/* Inset: the rows scroll, so an outer ring would be cut off. */
+.run-timeline-row:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: calc(-1 * var(--focus-ring-width));
+}
+
+.run-timeline-name,
+.run-timeline-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.run-timeline-name {
+  color: var(--text-primary);
+}
+
+.run-timeline-time {
+  font-variant-numeric: tabular-nums;
+}
+
+.run-timeline-sub {
+  grid-column: 1 / -1;
+  padding-inline-start: calc(8px + var(--space-3));
+  color: var(--text-muted);
+  font-size: var(--font-size-caption);
+}
+
+@media (forced-colors: active) {
+  .run-timeline .run-timeline-fill {
+    background: CanvasText;
+    forced-color-adjust: none;
+  }
+}

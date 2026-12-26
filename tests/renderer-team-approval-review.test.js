@@ -251,7 +251,7 @@ test('Second Eyes greys Allow on your own turn’s write, says why, and offers A
 test('Second Eyes with one writer says so, and nobody can be asked', async (t) => {
   const m = mount(t, { open: opened({ pending_approvals: [live({ prompter_member_id: DOT })], review: { mode: 'second_eyes', sole_writer: true } }) });
   await flush();
-  const why = 'Second Eyes is on, but you are the only writer in this project. Add another writer or switch Review policy to Standard in Project Settings.';
+  const why = 'Second Eyes is on, but you are the only writer in this project. Add another writer, or let any writer allow changes (Changing files, in the project’s settings).';
   assert.equal(text(m, '[data-review-note="lock"]'), why);
   assert.equal(q(m, '.tool-approve-btn[data-approval-scope="once"]').title, why);
   assert.equal(text(m, '.tool-approval-who'), 'Your turn asked. Nobody else can allow it yet; you can still deny it.');
@@ -310,6 +310,8 @@ test('a card that waits durably joins the dock after the live ones: its head, it
   assert.equal(text(m, '[data-review-note="waiting"]'), 'Waiting since ' + review.stamp('time', ASKED_AT) + '. Kept until ' + review.stamp('date', KEPT_UNTIL)
     + '; after that nothing runs. No team GPU is held while it waits.');
   assert.equal(text(m, '.tool-approval-who'), 'Maya’s turn asked. Anyone who can write in this project can answer, now or later, even after the host restarts.');
+  assert.match(card(m).textContent, /Workspace files/);
+  assert.doesNotMatch(card(m).textContent, /Review requested input/, 'the same policy words as the live card');
   assert.equal(q(m, '.tool-approve-caret'), null, 'no Always on a waiting card');
   assert.equal(q(m, '.tool-deny-btn').textContent, 'Deny…');
   await press(m, '.tool-approve-btn[data-approval-scope="once"]');
@@ -569,7 +571,7 @@ test('Second Eyes on your own command greys Allow and says a command, while an e
   const edit = await openCommand(t, live({ prompter_member_id: DOT }), second);
   assert.equal(text(edit, '[data-review-note="lock"]'), 'Second Eyes is on in jenny-site: someone other than you must allow your turn’s changes.');
   const sole = await openCommand(t, command(exec(), { prompter_member_id: DOT }), { review: { mode: 'second_eyes', sole_writer: true } });
-  assert.equal(text(sole, '[data-review-note="lock"]'), 'Second Eyes is on, but you are the only writer in this project. Add another writer or switch Review policy to Standard in Project Settings.');
+  assert.equal(text(sole, '[data-review-note="lock"]'), 'Second Eyes is on, but you are the only writer in this project. Add another writer, or let any writer allow changes (Changing files, in the project’s settings).');
 });
 
 test('a command’s folder and protected paths are text: a hostile name makes no element', async (t) => {

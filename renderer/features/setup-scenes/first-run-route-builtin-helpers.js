@@ -21,6 +21,52 @@
       }) : d;
     };
 
+  var NAME = /^[A-Za-z0-9._-]{1,96}$/;
+  var FITS = { fits: true, small_card: true, unknown_card: true };
+
+  function positive(value) {
+    var number = Number(value);
+    return Number.isFinite(number) && number > 0 ? number : 0;
+  }
+
+  function lastSegment(value) {
+    var parts = String(value || '').split(/[\\/]+/).filter(Boolean);
+    return parts.length ? parts[parts.length - 1] : '';
+  }
+
+  // Copied from renderer/shell/renderer-model-library-folders.js: llama.cpp loads a split model from its
+  // first shard, so any shard stands for its "-00001-of-NNNNN" sibling.
+  function firstShardPath(filePath) {
+    return String(filePath == null ? '' : filePath).replace(/-\d{5}(-of-\d{5}\.gguf)$/i, '-00001$1');
+  }
+
+  // Copied from the same file: main keeps lastPickDir only for an absolute folder.
+  function usableFolder(dir) {
+    var value = typeof dir === 'string' ? dir.trim() : '';
+    return /^(?:[a-z]:[\\/]|[\\/])/i.test(value) ? value : '';
+  }
+
+  // "owner/repo", also from "hf.co/owner/repo" or "https://huggingface.co/owner/repo" (as model-library-hf.js reads it).
+  function repoOf(address) {
+    var rest = String(address == null ? '' : address).trim().replace(/^https?:\/\//i, '').replace(/^(?:hf\.co|huggingface\.co)\//i, '').replace(/\/$/, '');
+    var parts = rest.split('/');
+    return parts.length === 2 && parts.every(function (part) { return NAME.test(part) && !/^\.+$/.test(part); }) ? parts.join('/') : '';
+  }
+
+  // The offer as the row reads it, or null: untrusted fields typed and bounded.
+  function cleanPick(raw) {
+    var source = raw && typeof raw === 'object' ? raw : null;
+    if (!source) return null;
+    var repo = repoOf(source.hfAddress);
+    var versionId = typeof source.versionId === 'string' && NAME.test(source.versionId) ? source.versionId : '';
+    if (!repo || !versionId) return null;
+    var label = typeof source.label === 'string' ? source.label.trim().slice(0, 96) : '';
+    return {
+      label: label || String(source.id || versionId).slice(0, 96), repo: repo, versionId: versionId,
+      downloadBytes: positive(source.downloadBytes), fit: FITS[source.fit] ? source.fit : 'unknown_card', cardBytes: positive(source.vramBytes),
+    };
+  }
+
   function refusalMessage(refusal, modelLabel, formatSize) {
     var r = refusal && typeof refusal === 'object' ? refusal : {};
     var reason = String(r.reason || '').trim();
@@ -54,10 +100,23 @@
         'The chosen download folder could not be used. Pick a regular local folder and try again.'
       );
     }
-    if (reason === 'hash_mismatch' || reason === 'size_mismatch' || reason === 'no_checksum') {
+    if (reason === 'sha256_mismatch' || reason === 'size_mismatch' || reason === 'no_checksum') {
       return jt(
         'setup.firstRun.builtin.refuseIntegrity',
         'The downloaded file for {model} did not pass verification. Try again.',
+        { model: modelLabel }
+      );
+    }
+    if (reason === 'library_full') {
+      return jt(
+        'setup.firstRun.builtin.refuseLibraryFull',
+        'Your model library is full. Remove a model in Settings, then try again.'
+      );
+    }
+    if (reason === 'save_failed') {
+      return jt(
+        'setup.firstRun.builtin.refuseSaveFailed',
+        'Jenny downloaded {model} but could not add it to your library. The file is kept in the download folder.',
         { model: modelLabel }
       );
     }
@@ -266,6 +325,13 @@
   }
 
   return {
+    NAME: NAME,
+    positive: positive,
+    cleanPick: cleanPick,
+    firstShardPath: firstShardPath,
+    lastSegment: lastSegment,
+    repoOf: repoOf,
+    usableFolder: usableFolder,
     createDestinationAndScanController: createDestinationAndScanController,
     destinationNoteHtml: destinationNoteHtml,
     externalScanHtml: externalScanHtml,

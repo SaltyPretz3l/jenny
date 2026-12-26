@@ -5,7 +5,7 @@ const {
   MAX_CONTINUATION_EVENTS_BYTES, MAX_CONTINUATION_PARK_EVENTS_BYTES, MAX_CONTINUATION_TURN_EVENTS,
   isContinuationEvent, isContinuationTextProjection,
 } = require('../session-runtime/continuation-events');
-const { approvedPendingDecision, decisionProjection } = require('./runtime-continuation-effects');
+const { approvedPendingDecision, decisionProjection, visibleCallArguments } = require('./runtime-continuation-effects');
 const { stableJson } = require('../session-runtime/contracts');
 const { hasDurableProof } = require('./conversation-store-port');
 
@@ -16,7 +16,7 @@ function fail(code) {
 }
 
 function persistRuntimeContinuationPrefix({ collector, conversationStore, sessionId, turnId, streamId,
-  assertCurrent, validateDependency = null, pendingCalls = [], validateDecision = null, decision = null } = {}) {
+  assertCurrent, pendingCalls = [], validateDecision = null, decision = null } = {}) {
   if (!collector || collector.canonicalPrimary !== true || collector.sessionId !== sessionId
     || collector.turnId !== turnId || collector.attemptId !== streamId
     || typeof collector.flushJournalEvents !== 'function'
@@ -26,7 +26,6 @@ function persistRuntimeContinuationPrefix({ collector, conversationStore, sessio
   }
   const captured = collector.capturedEvents;
   if (captured.length > MAX_CONTINUATION_TURN_EVENTS) fail('runtime_continuation_prefix_capacity');
-  const dependencyProven = typeof validateDependency === 'function' && validateDependency(captured) === true;
   const decisionProven = typeof validateDecision === 'function' && validateDecision(captured) === true;
   const decisionContext = { decision: decision || approvedPendingDecision({ events: captured, pendingCalls, streamId }),
     sessionId, turnId, streamId, pendingCalls, events: captured };
@@ -34,19 +33,18 @@ function persistRuntimeContinuationPrefix({ collector, conversationStore, sessio
   for (const event of captured) {
     const pending = pendingCalls.find(call => call.call_id === event.tool_call_id);
     const announcement = pending && event.kind === 'tool_use' && event.payload?.canonical_event_type === 'tool_call_requested'
-      && event.payload.tool_name === pending.tool_id && stableJson(event.payload.tool_input) === stableJson(pending.arguments)
+      && event.payload.tool_name === pending.tool_id && stableJson(event.payload.tool_input) === stableJson(visibleCallArguments(pending, decisionContext))
       && !announced.has(pending.call_id) && String(event.event_id || '').startsWith(`${streamId}:`);
     if (announcement) announced.add(pending.call_id);
-    if (event.turn_id !== turnId || (!SAFE_PREFIX_KINDS.has(event.kind) && !dependencyProven && !decisionProven && !announcement)
-      || (!isContinuationEvent(event) && !dependencyProven && !(decisionProven && decisionProjection(event, decisionContext)))) {
+    if (event.turn_id !== turnId || (!SAFE_PREFIX_KINDS.has(event.kind) && !decisionProven && !announcement)
+      || (!isContinuationEvent(event) && !(decisionProven && decisionProjection(event, decisionContext)))) {
       fail('runtime_continuation_prefix_ineligible');
     }
   }
   const events = captured.map(buildCapturedTurnEventForStorage);
-  // A dependency proof (dependency checkpoint) or a decision proof (decision or resource
-  // checkpoint) marks the kinds whose resume carries these events whole: refuse them here
+  // A decision proof (decision or resource checkpoint) marks the kinds whose resume carries these events whole: refuse them here
   // above the resume cap, not later at resume. A plain park keeps the larger park cap.
-  const carriesEvents = typeof validateDependency === 'function' || typeof validateDecision === 'function';
+  const carriesEvents = typeof validateDecision === 'function';
   const cap = carriesEvents ? MAX_CONTINUATION_EVENTS_BYTES : MAX_CONTINUATION_PARK_EVENTS_BYTES;
   if (Buffer.byteLength(JSON.stringify(events)) > cap) fail('runtime_continuation_prefix_capacity');
   // A tools-only generation legitimately has an empty canonical event prefix.

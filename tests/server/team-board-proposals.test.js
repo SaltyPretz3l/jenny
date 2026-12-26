@@ -389,3 +389,20 @@ test('OD-9: a file line is a proposal when project files are on, for a path insi
     text: block('file src/auth/tokens.ts'), sentWhole: [], prompter: ALICE }))).proposal;
   assert.deepEqual(gone.changes.map((change) => [change.state, change.reason]), [['refused', 'no_root']]);
 });
+
+test('JB-549: a file line naming a hidden or absolute path is refused without looking for the file', async (t) => {
+  const h = await setup(t);
+  const root = path.join(h.profile, 'project-files');
+  fs.mkdirSync(path.join(root, '.git'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'src'));
+  for (const name of ['.env', '.git/config', 'src/a.ts']) fs.writeFileSync(path.join(root, name), 'x');
+  const host = createHostProposals({ boards: h.boards, audit: () => ({ ok: true }), batchRefusal: () => null, projectRoot: () => root });
+  const out = await host.record({ projectId: P, boardId: h.board.id, sessionId: SESSION, messageId: 'm_files',
+    sentWhole: [], prompter: ALICE, text: block('file src/a.ts', 'file .env', 'file .GIT/config', 'file src/.env.',
+      `file ${path.join(root, 'src', 'a.ts')}`, 'file /etc/passwd', 'file .env.missing/.env') });
+  assert.equal(out.ok, true, JSON.stringify(out));
+  assert.deepEqual(out.proposal.changes.map((change) => change.state),
+    ['pending', 'refused', 'refused', 'refused', 'refused', 'refused', 'refused']);
+  // One word whether or not the file is there: nothing about the disk is told.
+  assert.equal(new Set(out.proposal.changes.slice(1, 4).map((change) => change.reason)).size, 1);
+});

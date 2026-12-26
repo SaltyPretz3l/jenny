@@ -5,29 +5,17 @@
 // resources\app.asar. Without that PE resource, enableEmbeddedAsarIntegrityValidation
 // makes Jenny.exe fail immediately at startup.
 
-const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const asar = require('@electron/asar');
-const { FuseV1Options, FuseVersion, getCurrentFuseWire } = require('@electron/fuses');
 const { NtExecutable, NtExecutableResource } = require('resedit');
 
-const FUSE_ENABLE = '1'.charCodeAt(0);
-const FUSE_DISABLE = '0'.charCodeAt(0);
-
-const EXPECTED_FUSES = Object.freeze([
-  ['RunAsNode', FuseV1Options.RunAsNode, FUSE_ENABLE],
-  ['EnableNodeOptionsEnvironmentVariable', FuseV1Options.EnableNodeOptionsEnvironmentVariable, FUSE_DISABLE],
-  ['EnableNodeCliInspectArguments', FuseV1Options.EnableNodeCliInspectArguments, FUSE_DISABLE],
-  ['EnableEmbeddedAsarIntegrityValidation', FuseV1Options.EnableEmbeddedAsarIntegrityValidation, FUSE_ENABLE],
-  ['OnlyLoadAppFromAsar', FuseV1Options.OnlyLoadAppFromAsar, FUSE_ENABLE],
-]);
-
-function computeAsarHeaderSha256(asarPath) {
-  const raw = asar.getRawHeader(asarPath);
-  return crypto.createHash('sha256').update(raw.headerString).digest('hex');
-}
+// The fuse table and the asar header hash are shared with the Linux/macOS check (JB-293).
+const {
+  EXPECTED_FUSES,
+  computeAsarHeaderSha256,
+  verifyElectronFuses,
+} = require('./verify-package-fuses');
 
 function readEmbeddedAsarIntegrity(executablePath) {
   const buffer = fs.readFileSync(executablePath);
@@ -78,17 +66,7 @@ async function verifyWindowsPackage(unpackedDir, { executableName = 'Jenny.exe' 
     );
   }
 
-  const fuseWire = await getCurrentFuseWire(exePath);
-  if (!fuseWire || fuseWire.version !== FuseVersion.V1) {
-    throw new Error(`Missing Electron V1 fuse wire in ${exePath}`);
-  }
-  for (const [label, option, expectedState] of EXPECTED_FUSES) {
-    if (fuseWire[option] !== expectedState) {
-      throw new Error(
-        `Electron fuse ${label} mismatch in ${exePath}: got ${fuseWire[option]}, expected ${expectedState}`,
-      );
-    }
-  }
+  await verifyElectronFuses(exePath);
   return { ok: true, asarHash: expectedHash, exePath, asarPath };
 }
 

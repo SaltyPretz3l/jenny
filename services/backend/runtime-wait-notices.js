@@ -192,11 +192,9 @@ function createRuntimeWaitNotices({ emit, broker, isTracked, getWork, incarnatio
     const workId = normalizeId(work?.work_id);
     const sessionId = normalizeId(work?.session_id);
     const streamId = normalizeId(work?.attempt?.stream_id);
-    // Only this process's attempts have a live stream to report on, and a
-    // dependency wait (a reply waiting for its own child) is not a resource wait.
+    // Only this process's attempts have a live stream to report on.
     if (disposed || !workId || !sessionId || !streamId || work.attempt?.incarnation !== incarnation
-      || !Array.isArray(waitResources) || !waitResources.length
-      || waitResources.some(resource => resource?.type === 'dependency')) return false;
+      || !Array.isArray(waitResources) || !waitResources.length) return false;
     notices.delete(workId);
     notices.set(workId, { revision: getWork(workId)?.revision, resources: waitResources, sessionId, streamId,
       turnId: normalizeId(work.turn_id), key: '', pendingSince: null, described: null, since: null });

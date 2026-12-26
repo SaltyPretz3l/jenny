@@ -1,7 +1,8 @@
-"""Check generated renderer catalogs and validate translations.
+"""Validate the locale catalogs.
 
-The per-commit run checks that the catalog scripts are fresh and that every
-translation present is well-formed; a key a language does not have yet falls
+The app reads `locales/<tag>.json` directly (row 263 retired the generated
+`<tag>.catalog.js` copies). The per-commit run checks that no script copy is back
+and that every translation present is well-formed; a key a language does not have yet falls
 back to English and is only counted. `--strict` is the public-release gate:
 every language covers every English key and English has not moved since the
 last translation pass (`scripts/i18n/translation-pass.js`).
@@ -10,7 +11,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -70,20 +70,13 @@ def _print_validation(validation: subprocess.CompletedProcess[str]) -> None:
         )
 
 
-def _script_drift(generated_dir: Path) -> list[str]:
-    rebuild = "run `node scripts/i18n/build-catalogs.js`"
-    expected = {item.name: item for item in generated_dir.glob("*.catalog.js")}
-    actual = {item.name: item for item in LOCALES.glob("*.catalog.js")}
-    missing = sorted(expected.keys() - actual.keys())
-    orphaned = sorted(actual.keys() - expected.keys())
-    drift = [f"locales/{name} is missing; {rebuild}" for name in missing]
-    drift += [f"locales/{name} is orphaned; {rebuild}" for name in orphaned]
-    drift += [
-        f"locales/{name} differs from regeneration"
-        for name in sorted(expected.keys() & actual.keys())
-        if expected[name].read_bytes() != actual[name].read_bytes()
+def _non_catalog_files() -> list[str]:
+    """Anything in locales/ but the JSON catalogs: the app ships one copy of each locale."""
+    return [
+        f"locales/{item.name} is not a JSON catalog; locales/ holds only <tag>.json"
+        for item in sorted(LOCALES.iterdir())
+        if item.suffix != ".json"
     ]
-    return drift
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -95,24 +88,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    failures: list[str] = []
+    failures: list[str] = _non_catalog_files()
     with tempfile.TemporaryDirectory(prefix="jenny-i18n-catalogs-") as temporary:
-        generated_dir = Path(temporary) / "locales"
-        generated_dir.mkdir()
-        for source in LOCALES.glob("*.json"):
-            shutil.copyfile(source, generated_dir / source.name)
-        build = _run(
-            "scripts/i18n/build-catalogs.js",
-            "--locales-dir",
-            str(generated_dir),
-        )
-        if build.returncode != 0:
-            print(build.stdout, end="")
-            print(build.stderr, end="")
-            return build.returncode
-
-        failures.extend(_script_drift(generated_dir))
-
         if args.strict:
             mode = ["--strict"]
         else:
@@ -135,7 +112,7 @@ def main(argv: list[str] | None = None) -> int:
         for failure in failures:
             print(f"  - {failure}")
         return 1
-    print("PASS: i18n catalog scripts are fresh and valid")
+    print("PASS: i18n catalogs are valid")
     return 0
 
 

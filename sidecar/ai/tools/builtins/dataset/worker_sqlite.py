@@ -23,6 +23,7 @@ else:
 
 SQLITE_HEADER = b"SQLite format 3\x00"
 MAX_SUB_ITEMS_INSPECTED = 50
+_WAL_HEADER_BYTES = 32
 MAX_WAL_SNAPSHOT_BYTES = 128 * 1024 * 1024
 _PROGRESS_HANDLER_VM_STEPS = 10_000
 _XINFO_HIDDEN_COL = 6
@@ -183,6 +184,46 @@ def _wal_snapshot(
         raise
 
 
+_MIN_PAGE_SIZE = 512
+_MAX_PAGE_SIZE = 65536
+
+
+def _checkpointed_wal(path: str, deadline: float | None) -> bool:
+    """Skip the copy only when the final committed page images already match the DB."""
+    before = _snapshot_stamp(path)
+    db, wal = before[:2]
+    if not db or not wal or wal[2] > MAX_WAL_SNAPSHOT_BYTES:
+        return False
+    with open(path, "rb") as source, open(path + "-wal", "rb") as log:
+        header = log.read(32)
+        size = int.from_bytes(header[8:12], "big")
+        if (header[:4] not in (b"\x37\x7f\x06\x82", b"\x37\x7f\x06\x83")
+                or not _MIN_PAGE_SIZE <= size <= _MAX_PAGE_SIZE or size & (size - 1)
+                or (wal[2] - 32) % (size + 24)):
+            return False
+        source.seek(16)
+        if int.from_bytes(source.read(2), "big") != (1 if size == _MAX_PAGE_SIZE else size):
+            return False
+        # Walk backwards so repeated writes to the same page only count once.
+        seen: set[int] = set()
+        for offset in range(wal[2] - size - 24, 31, -(size + 24)):
+            if deadline is not None and time.monotonic() >= deadline:
+                raise _stage.StagingTimeout("SQLite checkpoint check timed out")
+            log.seek(offset)
+            frame = log.read(24)
+            page = int.from_bytes(frame[:4], "big")
+            wrong_length = not seen and int.from_bytes(frame[4:8], "big") * size != db[2]
+            if wrong_length or frame[8:16] != header[16:24] or not 1 <= page <= db[2] // size:
+                return False
+            if page in seen:
+                continue
+            seen.add(page)
+            source.seek((page - 1) * size)
+            if source.read(size) != log.read(size):
+                return False
+    return bool(seen) and before == _snapshot_stamp(path) and not Path(path + "-shm").exists()
+
+
 def _open_source(
     path: str,
     deadline: float | None,
@@ -194,7 +235,9 @@ def _open_source(
     # JB-187: an idle cleanly-closed WAL database (no -wal and no -shm) has no
     # uncheckpointed frames — open in place with immutable=1 so multi-GB DBs
     # are never copied into temp storage and no -wal/-shm sidecars are created.
-    if wal and not journal and not has_wal and not has_shm:
+    # A truncated WAL (or just its 32-byte header) cannot contain a frame.
+    empty_wal = not has_wal or Path(f"{path}-wal").stat().st_size <= _WAL_HEADER_BYTES
+    if wal and not journal and not has_shm and (empty_wal or _checkpointed_wal(path, deadline)):
         uri = Path(path).resolve().as_uri() + "?mode=ro&immutable=1"
         return sqlite3.connect(uri, uri=True, check_same_thread=False)
     if wal and not journal and has_wal and not has_shm:

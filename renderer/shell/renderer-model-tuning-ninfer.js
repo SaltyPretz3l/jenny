@@ -116,7 +116,7 @@
         return jt('models.tuning.ninfer.servingOn', 'Serving on :{port}', { port: manager.port || 8034 })
           + (manager.mtp === true ? jt('models.library.tuning.mtpOnSuffix', ' · MTP on') : '');
       }
-      return jt('models.tuning.ninfer.startsOnUse', 'Starts when you press Use');
+      return jt('models.tuning.ninfer.startsOnUse', 'Starts when you press Load');
     }
 
     // Rows in the drawer's grammar (ctx.rowHtml / ctx.sectionHtml from renderer-model-tuning-rows.js).

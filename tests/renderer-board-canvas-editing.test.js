@@ -335,17 +335,18 @@ test('a link\'s editor changes its address and title, and fetches a title only w
 });
 
 test('Fetch title says why it cannot: refused addresses, no title, a source with no fetch', async (t) => {
-  const answers = [{ ok: false, reason: 'refused' }, { ok: false, reason: 'no_title' }, { ok: false, reason: 'timeout' }, { ok: false, reason: 'disabled' }, { ok: false, reason: 'whatever' }];
+  const answers = [{ ok: false, reason: 'refused' }, { ok: false, reason: 'no_title' }, { ok: false, reason: 'timeout' }, { ok: false, reason: 'disabled' }, { ok: false, reason: 'whatever' }, { ok: false, reason: 'force_local' }];
   const h = await env(t, { fetchLinkTitle: async () => answers.shift() });
   await h.dbl(h.el(C), 150, 320);
   const texts = [];
-  for (let i = 0; i < 5; i += 1) {
+  for (let i = 0; i < 6; i += 1) {
     h.doc.querySelector('[data-board-fetch-title]').click();
     await flush();
     texts.push(h.doc.querySelector('[data-board-editor-status]').textContent);
     assert.equal(h.doc.querySelector('[data-board-use-title]').disabled, true);
   }
-  assert.equal(new Set(texts).size, 5, 'each reason has its own words');
+  assert.equal(new Set(texts).size, 6, 'each reason has its own words');
+  assert.match(texts[5], /Force local/); // JB-454
   assert.match(texts[0], /not allowed|private/i);
   const plain = await env(t, { plainSource: true });
   await plain.dbl(plain.el(C), 150, 320);

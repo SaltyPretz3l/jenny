@@ -61,7 +61,8 @@ function chatOperations({ BRAIN }) {
 // Slice 3-9: the host operation each project method sends (services/team/team-projects.js). Marked local: a close
 // releases a lease this client holds, a control `release` sends control.release, a cancel stops a transfer (an
 // upload's then discarded), and an upload or a download starts with its begin or its first manifest page.
-function projectOperations({ IMPORT, BRAIN, CHANGES, HUB, APPROVALS }) {
+// Row 272: the ticket methods (ipc-methods-tickets.js) are plain host calls.
+function projectOperations({ IMPORT, BRAIN, CHANGES, HUB, APPROVALS, TICKETS }) {
   return Object.freeze({
     projectList: 'projects.list',
     projectCreate: 'team.project.create',
@@ -122,6 +123,7 @@ function projectOperations({ IMPORT, BRAIN, CHANGES, HUB, APPROVALS }) {
     ...CHANGES.operations,
     ...HUB.operations,
     ...APPROVALS.operations,
+    ...TICKETS.operations,
   });
 }
 

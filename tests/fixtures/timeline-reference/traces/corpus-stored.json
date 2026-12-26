@@ -1,0 +1,1068 @@
+{
+  "01-simple-turn": {
+    "rows": [
+      {
+        "kind": "user_bubble",
+        "drawn_from": "row",
+        "row_id": "row:stream_01:user_prompt:0",
+        "turn_id": "stream_01",
+        "message_id": "user_stream_01",
+        "text": "Hello there"
+      },
+      {
+        "kind": "assistant_text",
+        "drawn_from": "row",
+        "row_id": "row:assistant_text:stream_01:0",
+        "turn_id": "stream_01",
+        "message_id": "assistant_stream_01",
+        "assistant_phase": "final_answer",
+        "segment": 0,
+        "text": "Hi. How can I help?"
+      }
+    ]
+  },
+  "02-one-tool-pre-post-reasoning": {
+    "rows": [
+      {
+        "kind": "user_bubble",
+        "drawn_from": "row",
+        "row_id": "row:stream_02:user_prompt:0",
+        "turn_id": "stream_02",
+        "message_id": "user_stream_02",
+        "text": "Check the file and summarize it"
+      },
+      {
+        "kind": "reasoning",
+        "drawn_from": "row",
+        "row_id": "row:reasoning:stream_02:phase_reasoning_pre_02",
+        "turn_id": "stream_02",
+        "message_id": "assistant_stream_02",
+        "phase_id": "phase_reasoning_pre_02",
+        "text": "I should inspect the file first."
+      },
+      {
+        "kind": "assistant_text",
+        "drawn_from": "row",
+        "row_id": "row:assistant_text:stream_02:0",
+        "turn_id": "stream_02",
+        "message_id": "assistant_stream_02",
+        "assistant_phase": "commentary",
+        "segment": 0,
+        "text": "I am going to inspect the file. "
+      },
+      {
+        "kind": "tool_call",
+        "drawn_from": "row",
+        "row_id": "row:tool_call:stream_02:call_02",
+        "turn_id": "stream_02",
+        "message_id": "tool_use_stream_02",
+        "tool_call_id": "call_02",
+        "status": "completed",
+        "tool_name": "Read",
+        "raw_terminal": "completed",
+        "duplicate_tool_use_count": 0,
+        "text": "File contents"
+      },
+      {
+        "kind": "reasoning",
+        "drawn_from": "row",
+        "row_id": "row:reasoning:stream_02:phase_reasoning_post_02",
+        "turn_id": "stream_02",
+        "message_id": "assistant_stream_02_seg1",
+        "phase_id": "phase_reasoning_post_02",
+        "text": "Now I can summarize the result."
+      },
+      {
+        "kind": "assistant_text",
+        "drawn_from": "row",
+        "row_id": "row:assistant_text:stream_02:1",
+        "turn_id": "stream_02",
+        "message_id": "assistant_stream_02_seg1",
+        "assistant_phase": "final_answer",
+        "segment": 1,
+        "text": "The file contains the requested summary."
+      }
+    ]
+  },
+  "03-approval-approved": {
+    "rows": [
+      {
+        "kind": "user_bubble",
+        "drawn_from": "row",
+        "row_id": "row:stream_03:user_prompt:0",
+        "turn_id": "stream_03",
+        "message_id": "user_stream_03",
+        "text": "Please read the approved file"
+      },
+      {
+        "kind": "tool_call",
+        "drawn_from": "row",
+        "row_id": "row:tool_call:stream_03:call_03",
+        "turn_id": "stream_03",
+        "message_id": "tool_use_stream_03",
+        "tool_call_id": "call_03",
+        "status": "completed",
+        "tool_name": "Read",
+        "raw_terminal": "completed",
+        "duplicate_tool_use_count": 0,
+        "input": "{\"path\":\"approved.txt\"}",
+        "text": "Approved file contents",
+        "approval_resolutions": [
+          {
+            "status": "approved",
+            "approval_state": "approved"
+          }
+        ]
+      },
+      {
+        "kind": "approval_gap",
+        "drawn_from": "row",
+        "row_id": "row:approval_gap:stream_03:call_03",
+        "turn_id": "stream_03",
+        "message_id": "tool_use_stream_03",
+        "tool_call_id": "call_03",
+        "status": "resolved",
+        "tool_name": "Read",
+        "decision": "allowed",
+        "input": "{\"path\":\"approved.txt\"}"
+      },
+      {
+        "kind": "assistant_text",
+        "drawn_from": "row",
+        "row_id": "row:assistant_text:stream_03:0",
+        "turn_id": "stream_03",
+        "message_id": "assistant_stream_03",
+        "assistant_phase": "final_answer",
+        "segment": 0,
+        "text": "The approved file has been read."
+      }
+    ]
+  },
+  "04-interleaved-tools": {
+    "rows": [
+      {
+        "kind": "user_bubble",
+        "drawn_from": "row",
+        "row_id": "row:stream_04:user_prompt:0",
+        "turn_id": "stream_04",
+        "message_id": "user_stream_04",
+        "text": "Check both items"
+      },
+      {
+        "kind": "assistant_text",
+        "drawn_from": "row",
+        "row_id": "row:assistant_text:stream_04:0",
+        "turn_id": "stream_04",
+        "message_id": "assistant_stream_04",
+        "assistant_phase": "commentary",
+        "segment": 0,
+        "text": "I will inspect both items. "
+      },
+      {
+        "kind": "tool_call",
+        "drawn_from": "row",
+        "row_id": "row:tool_call:stream_04:call_04_a",
+        "turn_id": "stream_04",
+        "message_id": "tool_use_stream_04_a",
+        "tool_call_id": "call_04_a",
+        "status": "completed",
+        "tool_name": "Read",
+        "raw_terminal": "completed",
+        "duplicate_tool_use_count": 0,
+        "text": "Item A checked",
+        "approval_requests": [
+          {
+            "status": "pending_approval",
+            "approval_state": "pending"
+          }
+        ]
+      },
+      {
+        "kind": "approval_gap",
+        "drawn_from": "row",
+        "row_id": "row:approval_gap:stream_04:call_04_a",
+        "turn_id": "stream_04",
+        "message_id": "tool_use_stream_04_a",
+        "tool_call_id": "call_04_a",
+        "status": "resolved",
+        "tool_name": "Read",
+        "decision": "allowed"
+      },
+      {
+        "kind": "tool_call",
+        "drawn_from": "row",
+        "row_id": "row:tool_call:stream_04:call_04_b",
+        "turn_id": "stream_04",
+        "message_id": "tool_use_stream_04_b",
+        "tool_call_id": "call_04_b",
+        "status": "completed",
+        "tool_name": "Search",
+        "raw_terminal": "completed",
+        "duplicate_tool_use_count": 0,
+        "text": "Item B checked"
+      },
+      {
+        "kind": "assistant_text",
+        "drawn_from": "row",
+        "row_id": "row:assistant_text:stream_04:1",
+        "turn_id": "stream_04",
+        "message_id": "assistant_stream_04_seg1",
+        "assistant_phase": "final_answer",
+        "segment": 1,
+        "text": "Both checks are complete."
+      }
+    ]
+  },
+  "05-approval-denied": {
+    "rows": [
+      {
+        "kind": "user_bubble",
+        "drawn_from": "row",
+        "row_id": "row:stream_05:user_prompt:0",
+        "turn_id": "stream_05",
+        "message_id": "user_stream_05",
+        "text": "Try the risky action"
+      },
+      {
+        "kind": "tool_call",
+        "drawn_from": "row",
+        "row_id": "row:tool_call:stream_05:call_05",
+        "turn_id": "stream_05",
+        "message_id": "tool_use_stream_05",
+        "tool_call_id": "call_05",
+        "status": "denied",
+        "tool_name": "Write",
+        "raw_terminal": "denied",
+        "duplicate_tool_use_count": 0,
+        "input": "{\"path\":\"secret.txt\"}",
+        "approval_resolutions": [
+          {
+            "status": "denied",
+            "approval_state": "denied"
+          }
+        ]
+      },
+      {
+        "kind": "approval_gap",
+        "drawn_from": "row",
+        "row_id": "row:approval_gap:stream_05:call_05",
+        "turn_id": "stream_05",
+        "message_id": "tool_use_stream_05",
+        "tool_call_id": "call_05",
+        "status": "resolved",
+        "tool_name": "Write",
+        "decision": "denied",
+        "input": "{\"path\":\"secret.txt\"}"
+      },
+      {
+        "kind": "assistant_text",
+        "drawn_from": "row",
+        "row_id": "row:assistant_text:stream_05:0",
+        "turn_id": "stream_05",
+        "message_id": "assistant_stream_05",
+        "assistant_phase": "final_answer",
+        "segment": 0,
+        "text": "I could not proceed because approval was denied."
+      }
+    ]
+  },
+  "06-inline-artifacts": {
+    "rows": [
+      {
+        "kind": "user_bubble",
+        "drawn_from": "row",
+        "row_id": "row:stream_06:user_prompt:0",
+        "turn_id": "stream_06",
+        "message_id": "user_stream_06",
+        "text": "Generate a plan artifact"
+      },
+      {
+        "kind": "tool_call",
+        "drawn_from": "row",
+        "row_id": "row:tool_call:stream_06:call_06",
+        "turn_id": "stream_06",
+        "message_id": "tool_use_stream_06",
+        "tool_call_id": "call_06",
+        "status": "completed",
+        "tool_name": "CreateArtifact",
+        "raw_terminal": "completed",
+        "duplicate_tool_use_count": 0,
+        "input": "{\"title\":\"Plan\"}",
+        "generated_artifacts": {
+          "sha256": "ee3df45b9cc7ca833d8866a6a2bff8fa803bc81eab55eb292ac2b844977a5941",
+          "length": 345
+        },
+        "text": "Created plan artifact"
+      },
+      {
+        "kind": "assistant_text",
+        "drawn_from": "row",
+        "row_id": "row:assistant_text:stream_06:0",
+        "turn_id": "stream_06",
+        "message_id": "assistant_stream_06",
+        "assistant_phase": "final_answer",
+        "segment": 0,
+        "text": "The plan artifact is ready."
+      }
+    ]
+  },
+  "07-tool-use-error-invalid-args": {
+    "rows": [
+      {
+        "kind": "user_bubble",
+        "drawn_from": "row",
+        "row_id": "row:stream_07:user_prompt:0",
+        "turn_id": "stream_07",
+        "message_id": "user_stream_07",
+        "text": "Run the command"
+      },
+      {
+        "kind": "tool_call",
+        "drawn_from": "row",
+        "row_id": "row:tool_call:stream_07:call_07",
+        "turn_id": "stream_07",
+        "message_id": "tool_use_stream_07",
+        "tool_call_id": "call_07",
+        "status": "errored",
+        "tool_name": "Shell",
+        "error_code": "CMP-ARGS-0001",
+        "raw_terminal": "errored",
+        "result_is_error": true,
+        "duplicate_tool_use_count": 0,
+        "text": "Invalid arguments"
+      }
+    ]
+  },
+  "08-stream-reset-after-text": {
+    "rows": [
+      {
+        "kind": "user_bubble",
+        "drawn_from": "row",
+        "row_id": "row:stream_08:user_prompt:0",
+        "turn_id": "stream_08",
+        "message_id": "user_stream_08",
+        "text": "Tell me twice"
+      },
+      {
+        "kind": "assistant_text",
+        "drawn_from": "row",
+        "row_id": "row:assistant_text:stream_08:0",
+        "turn_id": "stream_08",
+        "message_id": "assistant_stream_08",
+        "assistant_phase": "final_answer",
+        "segment": 0,
+        "text": "Starting the first attempt. "
+      },
+      {
+        "kind": "system_notice",
+        "drawn_from": "row",
+        "row_id": "row:stream_08:system_notice:0",
+        "turn_id": "stream_08",
+        "message_id": "notice_stream_reset_08",
+        "subkind": "unknown_kind",
+        "text": "stream reset"
+      },
+      {
+        "kind": "assistant_text",
+        "drawn_from": "row",
+        "row_id": "row:assistant_text:stream_08:1",
+        "turn_id": "stream_08",
+        "message_id": "assistant_stream_08_seg1",
+        "assistant_phase": "final_answer",
+        "segment": 1,
+        "text": "Restarted answer."
+      }
+    ]
+  },
+  "09-agent-progress": {
+    "rows": [
+      {
+        "kind": "user_bubble",
+        "drawn_from": "row",
+        "row_id": "row:stream_09:user_prompt:0",
+        "turn_id": "stream_09",
+        "message_id": "user_stream_09",
+        "text": "Run the agent"
+      },
+      {
+        "kind": "agent_progress",
+        "drawn_from": "row",
+        "row_id": "row:stream_09:agent_progress:0",
+        "turn_id": "stream_09",
+        "message_id": "assistant_stream_09",
+        "steps": "[{\"label\":\"Investigating\",\"status\":\"completed\"},{\"label\":\"Editing\",\"status\":\"running\"}]"
+      },
+      {
+        "kind": "assistant_text",
+        "drawn_from": "row",
+        "row_id": "row:assistant_text:stream_09:0",
+        "turn_id": "stream_09",
+        "message_id": "assistant_stream_09",
+        "assistant_phase": "final_answer",
+        "segment": 0,
+        "text": "Done."
+      }
+    ]
+  },
+  "11-branched-retry": {
+    "rows": [
+      {
+        "kind": "user_bubble",
+        "drawn_from": "row",
+        "row_id": "row:stream_11a:user_prompt:0",
+        "turn_id": "stream_11a",
+        "message_id": "user_stream_11a",
+        "text": "First try"
+      },
+      {
+        "kind": "assistant_text",
+        "drawn_from": "row",
+        "row_id": "row:assistant_text:stream_11a:0",
+        "turn_id": "stream_11a",
+        "message_id": "assistant_stream_11a",
+        "assistant_phase": "final_answer",
+        "segment": 0,
+        "text": "Initial answer."
+      },
+      {
+        "kind": "user_bubble",
+        "drawn_from": "row",
+        "row_id": "row:stream_11b:user_prompt:0",
+        "turn_id": "stream_11b",
+        "message_id": "user_stream_11b",
+        "text": "Try again with more detail"
+      },
+      {
+        "kind": "assistant_text",
+        "drawn_from": "row",
+        "row_id": "row:assistant_text:stream_11b:0",
+        "turn_id": "stream_11b",
+        "message_id": "assistant_stream_11b",
+        "assistant_phase": "final_answer",
+        "segment": 0,
+        "text": "Retry answer."
+      }
+    ]
+  },
+  "12-legacy-no-phases": {
+    "rows": [
+      {
+        "kind": "user_bubble",
+        "drawn_from": "row",
+        "row_id": "row:stream_12:user_prompt:0",
+        "turn_id": "stream_12",
+        "message_id": "user_stream_12",
+        "text": "Legacy transcript please"
+      },
+      {
+        "kind": "tool_call",
+        "drawn_from": "row",
+        "row_id": "row:tool_call:stream_12:call_12",
+        "turn_id": "stream_12",
+        "message_id": "tool_use_stream_12",
+        "tool_call_id": "call_12",
+        "status": "completed",
+        "tool_name": "Read",
+        "raw_terminal": "completed",
+        "duplicate_tool_use_count": 0,
+        "text": "Legacy tool output"
+      },
+      {
+        "kind": "reasoning",
+        "drawn_from": "row",
+        "row_id": "row:reasoning:stream_12:legacy_phase_legacy_12_a",
+        "turn_id": "stream_12",
+        "message_id": "assistant_stream_12",
+        "phase_id": "legacy_phase_legacy_12_a",
+        "completed": true,
+        "text": "Legacy reasoning one."
+      },
+      {
+        "kind": "reasoning",
+        "drawn_from": "row",
+        "row_id": "row:reasoning:stream_12:legacy_phase_legacy_12_b",
+        "turn_id": "stream_12",
+        "message_id": "assistant_stream_12",
+        "phase_id": "legacy_phase_legacy_12_b",
+        "completed": true,
+        "text": "Legacy reasoning two."
+      },
+      {
+        "kind": "assistant_text",
+        "drawn_from": "row",
+        "row_id": "row:assistant_text:stream_12:0",
+        "turn_id": "stream_12",
+        "message_id": "assistant_stream_12",
+        "assistant_phase": "final_answer",
+        "segment": 0,
+        "text": "Legacy final answer."
+      }
+    ]
+  },
+  "13-slash-output": {
+    "rows": [
+      {
+        "kind": "user_bubble",
+        "drawn_from": "row",
+        "row_id": "row:stream_13:user_prompt:0",
+        "turn_id": "stream_13",
+        "message_id": "user_stream_13",
+        "text": "/help"
+      },
+      {
+        "kind": "slash_output",
+        "drawn_from": "row",
+        "row_id": "row:turn_slash_output_stream_13:slash_output:0",
+        "turn_id": "turn_slash_output_stream_13",
+        "message_id": "slash_output_stream_13",
+        "text": "Available commands: /help, /clear"
+      }
+    ]
+  },
+  "14-attachment-cluster": {
+    "rows": [
+      {
+        "kind": "user_bubble",
+        "drawn_from": "row",
+        "row_id": "row:stream_14:user_prompt:0",
+        "turn_id": "stream_14",
+        "message_id": "user_stream_14",
+        "attachments": "[{\"id\":\"att1\",\"name\":\"a.png\",\"kind\":\"image\"},{\"id\":\"att2\",\"name\":\"b.txt\",\"kind\":\"text\"}]",
+        "text": "Look at these files"
+      },
+      {
+        "kind": "assistant_text",
+        "drawn_from": "row",
+        "row_id": "row:assistant_text:stream_14:0",
+        "turn_id": "stream_14",
+        "message_id": "assistant_stream_14",
+        "assistant_phase": "final_answer",
+        "segment": 0,
+        "text": "I see two files."
+      }
+    ]
+  },
+  "15-interactive-batch-recap": {
+    "rows": [
+      {
+        "kind": "user_bubble",
+        "drawn_from": "row",
+        "row_id": "row:stream_15:user_prompt:0",
+        "turn_id": "stream_15",
+        "message_id": "user_stream_15",
+        "text": "Help me decide"
+      },
+      {
+        "kind": "batch",
+        "drawn_from": "row",
+        "row_id": "row:stream_15:interactive_batch:0",
+        "turn_id": "stream_15",
+        "message_id": "question_batch_stream_15",
+        "text": "A couple of questions"
+      },
+      {
+        "kind": "recap",
+        "drawn_from": "row",
+        "row_id": "row:stream_15:interactive_recap:0",
+        "turn_id": "stream_15",
+        "message_id": "interactive_round_recap_stream_15"
+      }
+    ]
+  },
+  "16-reload-mid-running-tool": {
+    "rows": [
+      {
+        "kind": "user_bubble",
+        "drawn_from": "row",
+        "row_id": "row:stream_16:user_prompt:0",
+        "turn_id": "stream_16",
+        "message_id": "user_stream_16",
+        "text": "Resume the tool"
+      },
+      {
+        "kind": "tool_call",
+        "drawn_from": "row",
+        "row_id": "row:tool_call:stream_16:call_16",
+        "turn_id": "stream_16",
+        "message_id": "tool_use_stream_16",
+        "tool_call_id": "call_16",
+        "status": "interrupted",
+        "tool_name": "Read",
+        "raw_terminal": "interrupted",
+        "duplicate_tool_use_count": 0
+      }
+    ]
+  },
+  "17-system-notice-subkinds": {
+    "rows": [
+      {
+        "kind": "user_bubble",
+        "drawn_from": "row",
+        "row_id": "row:stream_17:user_prompt:0",
+        "turn_id": "stream_17",
+        "message_id": "user_stream_17",
+        "text": "Long convo"
+      },
+      {
+        "kind": "system_notice",
+        "drawn_from": "row",
+        "row_id": "row:context_compacted:stream_17",
+        "turn_id": "stream_17",
+        "message_id": "assistant_stream_17",
+        "subkind": "context_compacted",
+        "context_compacted": "{\"summary\":\"compacted\",\"token_count\":1234}"
+      },
+      {
+        "kind": "assistant_text",
+        "drawn_from": "row",
+        "row_id": "row:assistant_text:stream_17:0",
+        "turn_id": "stream_17",
+        "message_id": "assistant_stream_17",
+        "assistant_phase": "final_answer",
+        "segment": 0,
+        "text": "Continuing."
+      }
+    ]
+  },
+  "18-stream-events-tool-call-trace": {
+    "rows": [
+      {
+        "kind": "user_bubble",
+        "drawn_from": "row",
+        "row_id": "row:stream_18:user_prompt:0",
+        "turn_id": "stream_18",
+        "message_id": "user_stream_18",
+        "text": "Read the project config"
+      },
+      {
+        "kind": "tool_call",
+        "drawn_from": "row",
+        "row_id": "row:tool_call:stream_18:call_18",
+        "turn_id": "stream_18",
+        "message_id": "tool_use_stream_18",
+        "tool_call_id": "call_18",
+        "status": "completed",
+        "tool_name": "Read",
+        "raw_terminal": "completed",
+        "duplicate_tool_use_count": 0,
+        "text": "config: {\"port\":8080}"
+      }
+    ]
+  },
+  "19-normal-turn-question-batch": {
+    "rows": [
+      {
+        "kind": "user_bubble",
+        "drawn_from": "row",
+        "row_id": "row:stream_19:user_prompt:0",
+        "turn_id": "stream_19",
+        "message_id": "user_stream_19",
+        "text": "Plan my week for me"
+      },
+      {
+        "kind": "assistant_text",
+        "drawn_from": "row",
+        "row_id": "row:assistant_text:stream_19:0",
+        "turn_id": "stream_19",
+        "message_id": "assistant_stream_19",
+        "assistant_phase": "final_answer",
+        "segment": 0,
+        "text": "Here's a focused plan for your week."
+      },
+      {
+        "kind": "batch",
+        "drawn_from": "row",
+        "row_id": "row:stream_19:interactive_batch:0",
+        "turn_id": "stream_19",
+        "message_id": "question_batch_stream_19",
+        "text": "One quick thing to tailor this."
+      }
+    ]
+  },
+  "20-plan-proposal": {
+    "rows": [
+      {
+        "kind": "user_bubble",
+        "drawn_from": "row",
+        "row_id": "row:stream_20:user_prompt:0",
+        "turn_id": "stream_20",
+        "message_id": "user_stream_20",
+        "text": "Can you organize my photo library?"
+      },
+      {
+        "kind": "assistant_text",
+        "drawn_from": "row",
+        "row_id": "row:assistant_text:stream_20:0",
+        "turn_id": "stream_20",
+        "message_id": "assistant_stream_20",
+        "assistant_phase": "final_answer",
+        "segment": 0,
+        "text": "Happy to - here's what I'd do."
+      },
+      {
+        "kind": "plan_proposal",
+        "drawn_from": "row",
+        "row_id": "row:stream_20:plan_proposal:0",
+        "turn_id": "stream_20",
+        "message_id": "plan_proposal_stream_20",
+        "text": "Here's the plan I'd follow."
+      }
+    ]
+  },
+  "21-jenny-write-edit-diff-metadata": {
+    "rows": [
+      {
+        "kind": "user_bubble",
+        "drawn_from": "row",
+        "row_id": "row:stream_21:user_prompt:0",
+        "turn_id": "stream_21",
+        "message_id": "user_stream_21",
+        "text": "Create README.md then update its heading"
+      },
+      {
+        "kind": "tool_call",
+        "drawn_from": "row",
+        "row_id": "row:tool_call:stream_21:call_21_write",
+        "turn_id": "stream_21",
+        "message_id": "tool_use_stream_21_write",
+        "tool_call_id": "call_21_write",
+        "status": "completed",
+        "tool_name": "Write",
+        "raw_terminal": "completed",
+        "duplicate_tool_use_count": 0,
+        "input": "{\"path\":\"README.md\"}",
+        "text": "Wrote README.md"
+      },
+      {
+        "kind": "tool_call",
+        "drawn_from": "row",
+        "row_id": "row:tool_call:stream_21:call_21_edit",
+        "turn_id": "stream_21",
+        "message_id": "tool_use_stream_21_edit",
+        "tool_call_id": "call_21_edit",
+        "status": "completed",
+        "tool_name": "Edit",
+        "raw_terminal": "completed",
+        "duplicate_tool_use_count": 0,
+        "input": "{\"path\":\"README.md\"}",
+        "text": "Edited README.md"
+      },
+      {
+        "kind": "assistant_text",
+        "drawn_from": "row",
+        "row_id": "row:assistant_text:stream_21:0",
+        "turn_id": "stream_21",
+        "message_id": "assistant_stream_21_final",
+        "assistant_phase": "final_answer",
+        "segment": 0,
+        "text": "Done — README.md created and heading updated."
+      }
+    ]
+  },
+  "22-approval-pending": {
+    "rows": [
+      {
+        "kind": "user_bubble",
+        "drawn_from": "row",
+        "row_id": "row:stream_22:user_prompt:0",
+        "turn_id": "stream_22",
+        "message_id": "user_stream_22",
+        "text": "Update test.py to add a docstring"
+      },
+      {
+        "kind": "tool_call",
+        "drawn_from": "row",
+        "row_id": "row:tool_call:stream_22:call_22",
+        "turn_id": "stream_22",
+        "message_id": "tool_use_stream_22",
+        "tool_call_id": "call_22",
+        "status": "awaiting_approval",
+        "tool_name": "edit_file",
+        "duplicate_tool_use_count": 0,
+        "input": "{\"file_path\":\"test.py\"}",
+        "approval_requests": [
+          {
+            "status": "pending_approval",
+            "approval_state": "pending"
+          }
+        ]
+      },
+      {
+        "kind": "approval_gap",
+        "drawn_from": "row",
+        "row_id": "row:approval_gap:stream_22:call_22",
+        "turn_id": "stream_22",
+        "message_id": "tool_use_stream_22",
+        "tool_call_id": "call_22",
+        "status": "awaiting_approval",
+        "tool_name": "edit_file",
+        "input": "{\"file_path\":\"test.py\"}"
+      }
+    ]
+  },
+  "23-approval-pending-status-mismatch": {
+    "rows": [
+      {
+        "kind": "user_bubble",
+        "drawn_from": "row",
+        "row_id": "row:stream_23:user_prompt:0",
+        "turn_id": "stream_23",
+        "message_id": "user_stream_23",
+        "text": "Edit test.py"
+      },
+      {
+        "kind": "tool_call",
+        "drawn_from": "row",
+        "row_id": "row:tool_call:stream_23:call_23",
+        "turn_id": "stream_23",
+        "message_id": "tool_use_stream_23",
+        "tool_call_id": "call_23",
+        "status": "interrupted",
+        "tool_name": "edit_file",
+        "raw_terminal": "interrupted",
+        "duplicate_tool_use_count": 0,
+        "input": "{\"file_path\":\"test.py\"}",
+        "approval_requests": [
+          {
+            "status": "pending_approval",
+            "approval_state": "pending"
+          }
+        ]
+      },
+      {
+        "kind": "approval_gap",
+        "drawn_from": "row",
+        "row_id": "row:approval_gap:stream_23:call_23",
+        "turn_id": "stream_23",
+        "message_id": "tool_use_stream_23",
+        "tool_call_id": "call_23",
+        "status": "interrupted",
+        "tool_name": "edit_file",
+        "input": "{\"file_path\":\"test.py\"}"
+      }
+    ]
+  },
+  "24-settled-tool-no-assistant-text": {
+    "rows": [
+      {
+        "kind": "user_bubble",
+        "drawn_from": "row",
+        "row_id": "row:stream_24:user_prompt:0",
+        "turn_id": "stream_24",
+        "message_id": "user_stream_24",
+        "text": "Write my notes file"
+      },
+      {
+        "kind": "tool_call",
+        "drawn_from": "row",
+        "row_id": "row:tool_call:stream_24:call_24",
+        "turn_id": "stream_24",
+        "message_id": "tool_use_stream_24",
+        "tool_call_id": "call_24",
+        "status": "denied",
+        "tool_name": "Write",
+        "raw_terminal": "denied",
+        "duplicate_tool_use_count": 0,
+        "input": "{\"path\":\"notes.txt\"}",
+        "approval_resolutions": [
+          {
+            "status": "denied",
+            "approval_state": "denied"
+          }
+        ]
+      },
+      {
+        "kind": "approval_gap",
+        "drawn_from": "row",
+        "row_id": "row:approval_gap:stream_24:call_24",
+        "turn_id": "stream_24",
+        "message_id": "tool_use_stream_24",
+        "tool_call_id": "call_24",
+        "status": "resolved",
+        "tool_name": "Write",
+        "decision": "denied",
+        "input": "{\"path\":\"notes.txt\"}"
+      }
+    ]
+  },
+  "25-stream-error": {
+    "rows": [
+      {
+        "kind": "user_bubble",
+        "drawn_from": "row",
+        "row_id": "row:stream_25:user_prompt:0",
+        "turn_id": "stream_25",
+        "message_id": "user_stream_25",
+        "text": "Summarize the workspace"
+      },
+      {
+        "kind": "assistant_text",
+        "drawn_from": "row",
+        "row_id": "row:assistant_text:stream_25:0",
+        "turn_id": "stream_25",
+        "message_id": "assistant_stream_25",
+        "assistant_phase": "final_answer",
+        "segment": 0,
+        "text": "I inspected the first module before the connection dropped."
+      },
+      {
+        "kind": "system_notice",
+        "drawn_from": "row",
+        "row_id": "row:stream_25:assistant_error:0",
+        "turn_id": "stream_25",
+        "message_id": "assistant_stream_25",
+        "subkind": "assistant_error",
+        "terminal_status": "runtime_error",
+        "terminal_subcode": "CMP-AI-0002",
+        "stream_error": "Local engine connection dropped mid-stream.",
+        "text": "I inspected the first module before the connection dropped."
+      }
+    ]
+  },
+  "26-tool-timed-out": {
+    "rows": [
+      {
+        "kind": "user_bubble",
+        "drawn_from": "row",
+        "row_id": "row:stream_26:user_prompt:0",
+        "turn_id": "stream_26",
+        "message_id": "user_stream_26",
+        "text": "Run the bounded workspace check"
+      },
+      {
+        "kind": "tool_call",
+        "drawn_from": "row",
+        "row_id": "row:tool_call:stream_26:call_26",
+        "turn_id": "stream_26",
+        "message_id": "tool_use_stream_26",
+        "tool_call_id": "call_26",
+        "status": "timed_out",
+        "tool_name": "run_command",
+        "raw_terminal": "timeout",
+        "duplicate_tool_use_count": 0,
+        "input": "{\"command\":\"npm test\"}",
+        "approval_resolutions": [
+          {
+            "status": "timed_out",
+            "approval_state": "timed_out"
+          }
+        ]
+      }
+    ]
+  },
+  "27-long-reasoning-summary": {
+    "rows": [
+      {
+        "kind": "user_bubble",
+        "drawn_from": "row",
+        "row_id": "row:stream_27:user_prompt:0",
+        "turn_id": "stream_27",
+        "message_id": "user_stream_27",
+        "text": "Review the renderer architecture and give me the result"
+      },
+      {
+        "kind": "reasoning",
+        "drawn_from": "row",
+        "row_id": "row:reasoning:stream_27:phase_reasoning_27",
+        "turn_id": "stream_27",
+        "message_id": "assistant_stream_27",
+        "phase_id": "phase_reasoning_27",
+        "text": {
+          "sha256": "caa0ba42f202e0aef466bc96b75ec042a3a608b4c4a93519ad6e5453ca6708d6",
+          "length": 626
+        }
+      },
+      {
+        "kind": "assistant_text",
+        "drawn_from": "row",
+        "row_id": "row:assistant_text:stream_27:0",
+        "turn_id": "stream_27",
+        "message_id": "assistant_stream_27",
+        "assistant_phase": "final_answer",
+        "segment": 0,
+        "text": "The renderer boundaries are coherent and the acceptance risks are captured."
+      }
+    ]
+  },
+  "28-reasoning-replay-after-text": {
+    "rows": [
+      {
+        "kind": "user_bubble",
+        "drawn_from": "row",
+        "row_id": "row:stream_28:user_prompt:0",
+        "turn_id": "stream_28",
+        "message_id": "user_stream_28",
+        "text": "Explain the result"
+      },
+      {
+        "kind": "reasoning",
+        "drawn_from": "row",
+        "row_id": "row:reasoning:stream_28:phase_reasoning_28",
+        "turn_id": "stream_28",
+        "message_id": "assistant_stream_28",
+        "phase_id": "phase_reasoning_28",
+        "text": "Working through the answer."
+      },
+      {
+        "kind": "assistant_text",
+        "drawn_from": "row",
+        "row_id": "row:assistant_text:stream_28:0",
+        "turn_id": "stream_28",
+        "message_id": "assistant_stream_28",
+        "assistant_phase": "final_answer",
+        "segment": 0,
+        "text": "Here is the answer."
+      }
+    ]
+  },
+  "29-plan-approval-document": {
+    "rows": [
+      {
+        "kind": "user_bubble",
+        "drawn_from": "row",
+        "row_id": "row:stream_29:user_prompt:0",
+        "turn_id": "stream_29",
+        "message_id": "user_stream_29",
+        "text": "Prepare the implementation plan for approval"
+      },
+      {
+        "kind": "tool_call",
+        "drawn_from": "row",
+        "row_id": "row:tool_call:stream_29:call-29-1",
+        "turn_id": "stream_29",
+        "message_id": "tool_use_stream_29",
+        "tool_call_id": "call-29-1",
+        "status": "completed",
+        "tool_name": "exit_plan_mode",
+        "raw_terminal": "completed",
+        "duplicate_tool_use_count": 0,
+        "input": {
+          "sha256": "526d6ab9808dc0957cb20b44cc38ebebed89f4737cbc5202f7e2fe7a219e15d3",
+          "length": 335
+        },
+        "text": "Plan approved.",
+        "approval_requests": [
+          {
+            "status": "pending_approval",
+            "approval_state": "pending"
+          }
+        ]
+      },
+      {
+        "kind": "plan_document",
+        "drawn_from": "row",
+        "row_id": "row:plan_document:stream_29:plan-29-1",
+        "turn_id": "stream_29",
+        "message_id": "plan_document_plan-29-1",
+        "tool_call_id": "call-29-1",
+        "status": "approved",
+        "approval_id": "approval-29-1",
+        "plan_id": "plan-29-1",
+        "title": "Pin plan approval parity",
+        "steps": "[\"Author scenario 29 fixture\",\"Verify live and hydrated row parity\",\"Run focused timeline regressions\"]",
+        "transitions": "[\"pending\",\"approved\"]",
+        "text": "Lock the live and hydrated plan card to one terminal row."
+      }
+    ]
+  }
+}

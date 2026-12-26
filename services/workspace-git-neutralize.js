@@ -23,6 +23,9 @@
  * (workspace-git-sandbox-checkpoint), which runs EVERY verb, its checkpoint
  * writes included, through this wrapper with `ignoreSubmodules: 'all'`: no
  * repository program runs on the host for a sandboxed command's restore point.
+ *
+ * A checkout Jenny makes herself (a helper's worktree, taking one back, the merge preview) is no write of the
+ * user's either: `createCheckoutGitExec` below (JB-501).
  */
 
 const fsPromises = require('fs/promises');
@@ -44,10 +47,14 @@ const ALWAYS_NEUTRAL_CONFIG = Object.freeze([
   ['credential.helper', ''],
   ['core.pager', 'cat'],
   ['log.showSignature', 'false'],
+  // `diff` would show a submodule's own files, under its config's programs (JB-426).
+  ['diff.submodule', 'short'],
 ]);
-const EXECUTABLE_CONFIG_KEY = /^(?:filter\..+\.(?:clean|smudge|process|required)|diff\..+\.(?:command|textconv)|credential\..+\.helper)$/is;
+// The name between the dots may be empty: `[filter ""]` is a driver Git runs (JB-501).
+const EXECUTABLE_CONFIG_KEY = /^(?:filter\..*\.(?:clean|smudge|process|required)|diff\..*\.(?:command|textconv)|credential\..*\.helper)$/is;
 // `-c` splits at the first "=", so a key whose name contains one cannot be
-// overridden on the command line; such a config refuses the read instead.
+// overridden on the command line; such a config refuses the read instead. So does
+// a name that is not valid UTF-8: it is read back with U+FFFD, which is another key.
 const MAX_DYNAMIC_KEYS = 256;
 const DISCOVERY_ARGS = Object.freeze(['config', '--list', '-z', '--name-only']);
 const READ_FLAGS_BY_VERB = new Map([
@@ -62,6 +69,24 @@ const ALL_SUBMODULES_READ_FLAGS = new Map([...READ_FLAGS_BY_VERB].map(([verb, fl
   verb, flags.map((flag) => (flag === '--ignore-submodules=dirty' ? '--ignore-submodules=all' : flag)),
 ]));
 const ALL_SUBMODULES_CONFIG = Object.freeze(['-c', 'diff.ignoreSubmodules=all', '-c', 'submodule.recurse=false']);
+
+// A checkout (JB-501): nothing is fetched, since a remote's config can name programs too, and nobody is asked for a password.
+const CHECKOUT_ENV = Object.freeze({ GIT_ALLOW_PROTOCOL: 'none', GIT_TERMINAL_PROMPT: '0' });
+// What `git lfs install` writes. These alone may run in a checkout, and only as the owner's own settings define them.
+const STOCK_LFS = Object.freeze({
+  'filter.lfs.clean': 'git-lfs clean -- %f', 'filter.lfs.smudge': 'git-lfs smudge -- %f', 'filter.lfs.process': 'git-lfs filter-process',
+});
+// Git LFS does not read GIT_ALLOW_PROTOCOL and takes its server's address from the repository. With a transfer agent that
+// nobody defines it asks no server at all (JB-579): a file this PC has is written out, any other stays a pointer instead
+// of failing the checkout. (`lfs.fetchexclude` and GIT_LFS_SKIP_SMUDGE would leave the files it has as pointers too.)
+const LFS_ON_CONFIG = Object.freeze([...Object.entries(STOCK_LFS), ['filter.lfs.required', 'true'], ['lfs.skipdownloaderrors', 'true'],
+  ['lfs.standalonetransferagent', 'jenny-none'], ['lfs.url', 'file:///dev/null/none']]
+  .flatMap(([key, value]) => ['-c', `${key}=${value}`]));
+const LFS_LISTING_ARGS = Object.freeze(['config', '-z', '--show-scope', '--get-regexp', '^(filter\\.lfs|lfs)\\.']);
+const OWNER_SCOPES = new Set(['system', 'global']);
+// git-lfs runs programs its own settings name (`lfs.extension.*`, `lfs.customtransfer.*`, a transfer agent), so a
+// repository that sets anything but these goes without LFS.
+const PLAIN_LFS_KEY = /^lfs\.(?:repositoryformatversion|url|pushurl|fetchinclude|fetchexclude|locksverify|concurrenttransfers|skipdownloaderrors|.+\.(?:access|locksverify))$/is;
 
 const CONFIG_KEYS_TTL_MS = 30_000;
 const CONFIG_KEYS_CACHE_LIMIT = 64;
@@ -87,8 +112,21 @@ function neutralizingConfigArguments(configuredKeys) {
 function unneutralizableReason(keys) {
   const dynamic = keys.filter((key) => EXECUTABLE_CONFIG_KEY.test(key));
   if (dynamic.length > MAX_DYNAMIC_KEYS) return 'too_many_executable_keys';
-  if (dynamic.some((key) => key.includes('='))) return 'unoverridable_key';
+  if (dynamic.some((key) => key.includes('=') || key.includes('\uFFFD'))) return 'unoverridable_key';
   return null;
+}
+
+// Whether this listing (`scope\0key\nvalue\0` ...) leaves the owner's stock git-lfs as the only program in play.
+function ownerLfsIsStock(listing) {
+  const owned = {};
+  const fields = listing.split('\0');
+  for (let at = 0; at + 1 < fields.length; at += 2) {
+    const [key, ...value] = fields[at + 1].split('\n');
+    if (!OWNER_SCOPES.has(fields[at])) {
+      if (/^lfs\./i.test(key) && !PLAIN_LFS_KEY.test(key)) return false;
+    } else if (Object.hasOwn(STOCK_LFS, key)) owned[key] = value.join('\n');
+  }
+  return Object.entries(STOCK_LFS).every(([key, command]) => owned[key] === command);
 }
 
 function withReadFlags(args, flagsByVerb = READ_FLAGS_BY_VERB) {
@@ -163,7 +201,11 @@ async function configCacheKey({ fs, path, env }, root) {
  * Wrap a workspace git executor `(cwd, args, options) => result` so every call
  * runs neutralized. Use the wrapped function for reads only; writes keep the
  * unwrapped executor (except the sandbox restore point, see the header).
- * `ignoreSubmodules: 'all'` also skips submodules entirely.
+ * `ignoreSubmodules: 'all'` also skips submodules entirely. `ownerLfs` leaves the
+ * owner's stock git-lfs on (see createCheckoutGitExec). A call's `configRoot` option
+ * names the checkout whose config its programs come from when that is not `root`: an
+ * `includeIf` or a `config.worktree` can show a linked worktree keys the main
+ * checkout does not list (JB-501).
  */
 function createReadOnlyGitExec(exec, {
   fs = fsPromises,
@@ -171,6 +213,7 @@ function createReadOnlyGitExec(exec, {
   env = process.env,
   now = () => Date.now(),
   ignoreSubmodules = 'dirty',
+  ownerLfs = false,
 } = {}) {
   if (typeof exec !== 'function') throw new TypeError('Workspace Git executor must be a function.');
   const cache = new Map();
@@ -187,32 +230,40 @@ function createReadOnlyGitExec(exec, {
     }
     cache.delete(key);
     cache.set(key, entry);
-    return entry.keys;
+    return entry;
   }
 
-  function store(key, keys) {
+  function store(key, keys, lfs) {
     // An included file can change without touching any stat-keyed file.
     if (key === null || keys.some((name) => /^include(?:if)?\./i.test(name))) return;
-    cache.set(key, { at: now(), keys });
+    cache.set(key, { at: now(), keys, lfs });
     while (cache.size > CONFIG_KEYS_CACHE_LIMIT) cache.delete(cache.keys().next().value);
+  }
+
+  async function lfsStaysOn(root, keys, signal) {
+    if (!ownerLfs || !keys.some((key) => /^filter\.lfs\./.test(key))) return false;
+    const listed = await exec(root, [...LFS_LISTING_ARGS], { signal });
+    return listed?.success === true && listed.truncated !== true && ownerLfsIsStock(String(listed.stdout));
   }
 
   async function configuredKeys(root, signal) {
     const key = await configCacheKey({ fs, path, env }, root);
     const hit = cached(key);
-    if (hit) return { keys: hit };
+    if (hit) return hit;
     const listed = await exec(root, [...DISCOVERY_ARGS], { signal });
     if (!listed?.success || listed.truncated === true || typeof listed.stdout !== 'string') {
       return { refused: true, listed };
     }
     const keys = listed.stdout.split('\0').filter(Boolean);
     if (unneutralizableReason(keys)) return { refused: true, listed };
-    store(key, keys);
-    return { keys };
+    const lfs = await lfsStaysOn(root, keys, signal);
+    store(key, keys, lfs);
+    return { keys, lfs };
   }
 
-  return async function readOnlyGit(root, args, options = {}) {
-    const discovered = await configuredKeys(root, options?.signal || null);
+  return async function readOnlyGit(root, args, callOptions = {}) {
+    const { configRoot = root, ...options } = callOptions || {};
+    const discovered = await configuredKeys(configRoot, options.signal || null);
     if (discovered.refused) {
       const listed = discovered.listed || {};
       return {
@@ -228,20 +279,38 @@ function createReadOnlyGitExec(exec, {
     }
     const overrides = [
       ...neutralizingConfigArguments(discovered.keys),
+      ...(discovered.lfs ? LFS_ON_CONFIG : []), // the last value of a key is the one Git takes
       ...(allSubmodules ? ALL_SUBMODULES_CONFIG : []),
     ];
     const result = await exec(root, [...overrides, ...withReadFlags(args, flagsByVerb)], options);
-    if (result?.success !== false || typeof result.message !== 'string') return result;
-    // A spawn failure message echoes the argv ("Command failed: git ..."); keep
-    // it as callers (and the user) saw it before the overrides.
-    return { ...result, message: result.message.split(`git ${overrides.join(' ')} `).join('git ') };
+    return withoutOverridesInMessage(result, overrides);
   };
+}
+
+// A spawn failure message echoes the argv ("Command failed: git ..."); keep
+// it as callers (and the user) saw it before the overrides.
+function withoutOverridesInMessage(result, overrides) {
+  if (result?.success !== false || typeof result.message !== 'string') return result;
+  return { ...result, message: result.message.split(`git ${overrides.join(' ')} `).join('git ') };
+}
+
+/**
+ * The executor for a checkout Jenny makes or takes back herself: `worktree add`, `reset --hard`, and the filtered
+ * reads a merge compares with. No hook, filter, submodule or remote of the repository runs a program; the one that
+ * may is the owner's own stock Git LFS, so an LFS repository checks out real files (`ownerLfs: false`: not even
+ * that). `exec` must pass its options on to `runGit`.
+ */
+function createCheckoutGitExec(exec, { ownerLfs = true, ...options } = {}) {
+  return createReadOnlyGitExec((root, args, callOptions) => exec(root, args, { ...callOptions, scrubEnv: true, extraEnv: CHECKOUT_ENV }),
+    { ...options, ignoreSubmodules: 'all', ownerLfs });
 }
 
 // Checkpoint transactions share one executor for reads and writes; their writes
 // (CHECKPOINT_WRITE_VERBS, after the `-c user.*` identity prefix) keep the
 // repository's filters like any other write, so restored content matches what
-// `git add` would have stored.
+// `git add` would have stored. Its hooks and file monitor never shape content, and Jenny takes a checkpoint
+// before an edit without being asked, so those stay off in the writes too (2026-12-25).
+const FIXED_OVERRIDES = Object.freeze(neutralizingConfigArguments([]));
 
 function checkpointVerb(args) {
   let index = 0;
@@ -250,7 +319,10 @@ function checkpointVerb(args) {
 }
 
 function createCheckpointGitExec({ read, write }) {
-  return (root, args, options) => (CHECKPOINT_WRITE_VERBS.has(checkpointVerb(args)) ? write : read)(root, args, options);
+  return async (root, args, options) => {
+    if (!CHECKPOINT_WRITE_VERBS.has(checkpointVerb(args))) return read(root, args, options);
+    return withoutOverridesInMessage(await write(root, [...FIXED_OVERRIDES, ...args], options), FIXED_OVERRIDES);
+  };
 }
 
 module.exports = {
@@ -258,6 +330,7 @@ module.exports = {
   CONFIG_KEYS_TTL_MS,
   DISCOVERY_ARGS,
   READ_FLAGS_BY_VERB,
+  createCheckoutGitExec,
   createCheckpointGitExec,
   createReadOnlyGitExec,
   neutralizingConfigArguments,

@@ -30,7 +30,6 @@
     || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
   const SVG = (paths) => '<svg viewBox="0 0 16 16" aria-hidden="true">' + paths + '</svg>';
   const PEN = SVG('<path d="M10.6 3.2l2.2 2.2L6 12.2l-2.7.5.5-2.7z"/>');
-  const DOWN = SVG('<path d="M8 3.5v9M4 8.5l4 4 4-4"/>');
   const CHECK = SVG('<path d="M3.5 8.5l3 3 6-7"/>');
   const COPIED_MS = 1500;
   const REMEMBERED = 64;
@@ -39,6 +38,7 @@
   const PROJECT_CHEVRON = SVG('<path d="M6.5 4.5L10 8l-3.5 3.5"/>');
 
   const inv = () => globalThis.inventory || {};
+  const logView = () => globalThis.rendererTeamLogView || require('./renderer-team-log-view');
   const teamModal = () => globalThis.rendererTeamModal || (typeof module === 'object' && module.exports ? require('./renderer-team-modal') : null);
   const remember = (map, key, value, cap = REMEMBERED) => { map.delete(key); map.set(key, value); while (map.size > cap) map.delete(map.keys().next().value); };
   const noteLine = (text) => (text ? '<p class="team-note-line" role="status">' + escapeHtml(text) + '</p>' : '');
@@ -86,13 +86,14 @@
   // under the box here, and in the head on the Board's column, which has no room there. Composer spec C4 (D1 A): outside the Board the
   // footer under the box holds the rule (`hintId`, the field's description, written by `paintRule`) and the readers' line beside it; the
   // bar's two groups are the left (insert icons, Jenny's chips) and the right (model, Ask Jenny, Send). `keysHtml`: the field's second description (X3).
+  // The log is no live region: `arrivals` says each new message once (renderer-team-log-view.js).
   function channelShellHtml({ board, fieldHtml, standing, hintId = '', keysHtml = '' }) {
     const jump = jt('team.conv.latest', 'Jump to the latest message');
     // Row 221 C5: the work panel's host is a column of the conversation (beside the chat, the dock and the box), not a box over the stage.
     return '<div class="team-conv team-conv--channel" data-board="' + Boolean(board) + '"><div data-conv-region="head"></div><div class="team-conv__stage">'
-      + '<div class="team-conv__scroll team-scroll" role="log"><div data-conv-region="log"></div><div data-conv-region="live"></div></div>'
-      + inv().actionButton({ plain: true, className: 'chat-jump-latest', ariaLabel: jump, title: jump, dataset: { 'project-action': 'latest', visible: 'false' }, trustedHtml: DOWN })
-      + '</div><div class="sr-only" aria-live="polite" data-conv-region="announce"></div>' + keysHtml
+      + '<div class="team-conv__scroll team-scroll" role="log" aria-live="off"><div data-conv-region="log"></div><div data-conv-region="live"></div></div>'
+      + inv().actionButton({ plain: true, className: 'chat-jump-latest', ariaLabel: jump, title: jump, dataset: { 'project-action': 'latest', visible: 'false' }, trustedHtml: logView().jumpHtml() })
+      + '</div><div class="sr-only" aria-live="polite" data-conv-region="announce"></div><div class="sr-only" aria-live="polite" data-conv-region="arrivals"></div>' + keysHtml
       + '<div class="team-conv__box" data-conv-region="box"><div data-conv-box="recap" aria-live="polite"></div><div data-conv-box="above"></div><div data-conv-box="next"></div><div class="team-composer-root">'
       + '<div class="team-typing" aria-live="polite" data-conv-box="typing"></div>'
       + '<div class="team-composer" data-conv-box="shell" data-send-lifecycle="idle" hidden><div data-conv-box="staged"></div>'
@@ -468,7 +469,7 @@
   // `files` (item 1): the Files button's markup from renderer-team-project-paths.js ('' on the Board), before the magnifier;
   // `acts` (F13): Ask a teammate from renderer-team-project-actions.js ('' on the Board), before it.
   // `list`: "Show the list" while the Team tab's list is hidden (row 221), after Back.
-  function headHtml({ board, projectId, projectName, titleHtml, standing, find = { open: false, html: '' }, files = '', acts = '', list = '' }) {
+  function headHtml({ board, projectId, projectName, titleHtml, standing, find = { open: false, html: '' }, files = '', acts = '', list = '', ticket = '' }) {
     const back = jt('team.chat.back', 'Back to the list');
     const sub = board ? (typeof board.viewers === 'function' ? String(board.viewers() || '') : '') : projectName;
     const lead = board ? '' : inv().actionButton({ plain: true, className: 'team-icon-btn team-back', ariaLabel: back, title: back, dataset: { 'team-tab-action': 'back' }, trustedHtml: BACK }) + list + titleHtml();
@@ -483,7 +484,7 @@
         })
       : (sub ? '<span class="team-head__sub" dir="auto">' + escapeHtml(sub) + '</span>' : '');
     const actsHtml = acts ? '<div class="team-head__actions">' + acts + '</div>' : '';
-    return '<header class="team-head"' + (find.open ? ' data-find-open' : '') + '>' + lead + subHtml
+    return '<header class="team-head"' + (find.open ? ' data-find-open' : '') + '>' + lead + subHtml + ticket
       + actsHtml + files + (board ? '<span class="team-head__sub" data-standing="true" dir="auto">' + escapeHtml(standing) + '</span>' : find.html) + '</header>';
   }
 

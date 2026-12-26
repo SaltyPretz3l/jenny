@@ -2,6 +2,7 @@ const { registerIpcInvokeHandlers } = require('../../ipc-contract');
 const { createEmptyCalendarSnapshot } = require('../../calendar-service');
 const { resolveTimeZone } = require('../../proactive/briefing');
 const { assertProactiveReminderIpcPayload } = require('../../ipc-validation-helpers');
+const { cancelEnhancePrompt, enhancePrompt } = require('../../backend/prompt-enhance');
 const { prepareReminderUpsert, reminderDeleteEvent } = require('../proactive-reminder-upsert');
 
 // Home, companion and proactive domain IPC: the Home dashboard reads (scheduler,
@@ -187,6 +188,8 @@ function registerCompanionIpcHandlers(ipcMainLike, {
         return { ok: false, reason: 'generate_failed' };
       }
     },
+    'prompt.enhance': (_, payload) => enhancePrompt(backendService, payload),
+    'prompt.cancelEnhance': (_, requestId) => cancelEnhancePrompt(requestId),
   }, ipcAuthorization);
 }
 

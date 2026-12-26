@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import math
 import re
+import threading
 from typing import Any
 
 from sidecar.ai.engines.provider_http import (
@@ -201,11 +202,15 @@ def _requested_limit(payload: dict[str, Any], field: str) -> int:
 
 
 class OutputFit:
-    """Per-engine fit state: the last request's estimate and the learned ratio."""
+    """Per-engine fit state: the learned ratio, and each request's estimate until learned.
+
+    Several requests run at once on one engine, each on its own thread from ``fit`` to
+    ``learn``, so the estimate is kept per thread (JB-535).
+    """
 
     def __init__(self) -> None:
         self.scale: float | None = None
-        self._pending_estimate = 0
+        self._pending = threading.local()
 
     def fit(self, payload: dict[str, Any], window: int | None, *, field: str = "max_tokens") -> int:
         """Clamp ``payload[field]`` to the room the prompt leaves; return the value sent.
@@ -216,7 +221,7 @@ class OutputFit:
         requested = _requested_limit(payload, field)
         try:
             estimate = estimate_payload_tokens({k: v for k, v in payload.items() if k != field})
-            self._pending_estimate = estimate
+            self._pending.estimate = estimate
             if (
                 isinstance(window, bool)
                 or not isinstance(window, (int, float))
@@ -228,14 +233,15 @@ class OutputFit:
             room = int(window) - prompt - max(MARGIN_TOKENS, prompt // _MARGIN_SHARE)
             fitted = min(requested, max(room, MIN_REPLY_TOKENS))
         except Exception:  # noqa: BLE001 - the fit is advisory; a failure sends the request as is.
-            self._pending_estimate = 0
+            self._pending.estimate = 0
             return requested
         payload[field] = fitted
         return fitted
 
     def learn(self, provider_prompt_tokens: Any) -> None:
         """Take the provider's whole-prompt count for the request just fitted."""
-        estimate, self._pending_estimate = self._pending_estimate, 0
+        estimate = getattr(self._pending, "estimate", 0)
+        self._pending.estimate = 0
         provider = provider_prompt_tokens
         if isinstance(provider, bool) or not isinstance(provider, int):
             return

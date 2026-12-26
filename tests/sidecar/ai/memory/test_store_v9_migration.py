@@ -100,9 +100,8 @@ def test_v8_rebuild_maps_kinds_collapses_duplicates_and_drops_legacy_state(
     with caplog.at_level(logging.INFO, logger="sidecar.ai.memory.store_v9_migration"):
         store = MemoryStore(db_path)
     try:
-        # The v9 rebuild chains straight into the additive v10 step on open.
-        assert SCHEMA_VERSION == 10
-        assert _rows(db_path, "PRAGMA user_version") == [(10,)]
+        # The v9 rebuild chains straight into the additive v10 and v11 steps on open.
+        assert _rows(db_path, "PRAGMA user_version") == [(SCHEMA_VERSION,)]
         rows = {
             row[0]: row[1:]
             for row in _rows(
@@ -156,7 +155,7 @@ def test_v8_rebuild_maps_kinds_collapses_duplicates_and_drops_legacy_state(
 
         recalled = store.recall_memories("ripgrep", limit=3, project_id="project_alpha")
         assert [memory.id for memory in recalled] == [9]
-        assert store.status_snapshot()["schema_version"] == 10
+        assert store.status_snapshot()["schema_version"] == SCHEMA_VERSION
         messages = " ".join(record.getMessage() for record in caplog.records)
         assert "suppressions_dropped=1" in messages
         assert "collapsed=1" in messages
@@ -205,6 +204,7 @@ def test_fresh_database_is_created_at_the_current_schema(tmp_path: Path) -> None
         assert triggers == {
             "memory_fts_insert", "memory_fts_delete", "memory_fts_update",
             "memory_vectors_invalidate", "memory_vectors_delete",
+            "specialist_memory_vectors_invalidate", "specialist_memory_vectors_delete",
         }
     finally:
         store.close()

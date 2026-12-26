@@ -22,6 +22,7 @@ module.exports = Object.freeze({
   'remote.closePairing': invokeMethod('remote:close-pairing'),
   'remote.revokeDevice': invokeMethod('remote:revoke-device'),
   'remote.renameDevice': invokeMethod('remote:rename-device'),
+  'remote.setFullControl': invokeMethod('remote:set-full-control'),
   'remote.forgetAll': invokeMethod('remote:forget-all'),
   'remote.probeTailscale': invokeMethod('remote:probe-tailscale'),
   'remote.listLanInterfaces': invokeMethod('remote:list-lan-interfaces'),

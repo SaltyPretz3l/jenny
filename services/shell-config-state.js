@@ -223,6 +223,11 @@ function normalizeState(value = {}, options = {}) {
     browserUseActionCues: source.browserUseActionCues !== false, // row 227: additive, default on, no version bump
     uiLanguage: normalizeUiLanguage(source.uiLanguage),
     use24HourTime: source.use24HourTime === true,
+    helpersWakeJenny: source.helpersWakeJenny !== false, // row 257 1E: additive, default on (stored false only when turned off), no version bump
+    helpersModelResume: source.helpersModelResume !== false, // row 257 3D: additive, default on (stored false only when turned off), no version bump
+    helpersWrite: source.helpersWrite !== false, // row 257 Wave 4: additive, default on (stored false only when turned off), no version bump
+    helpersMessage: source.helpersMessage !== false, // row 257 Wave 6: additive, default on, no version bump
+    specialistMemoryReview: source.specialistMemoryReview === true, // row 257 Wave 5: additive, default off, no version bump
     drawingInstructions: normalizeDrawingInstructions(source.drawingInstructions),
     safetyMode: normalizeSafetyMode(source.safetyMode),
     autoApproveStreakCap: normalizeAutoApproveStreakCap(source.autoApproveStreakCap),
@@ -300,6 +305,11 @@ function cloneState(state) {
     browserUseActionCues: state.browserUseActionCues !== false,
     uiLanguage: normalizeUiLanguage(state.uiLanguage),
     use24HourTime: state.use24HourTime === true,
+    helpersWakeJenny: state.helpersWakeJenny !== false,
+    helpersModelResume: state.helpersModelResume !== false,
+    helpersWrite: state.helpersWrite !== false,
+    helpersMessage: state.helpersMessage !== false,
+    specialistMemoryReview: state.specialistMemoryReview === true,
     drawingInstructions: normalizeDrawingInstructions(state.drawingInstructions),
     safetyMode: normalizeSafetyMode(state.safetyMode),
     autoApproveStreakCap: normalizeAutoApproveStreakCap(state.autoApproveStreakCap),
@@ -377,6 +387,11 @@ function serializeState(state) {
     browserUseActionCues: state.browserUseActionCues !== false,
     uiLanguage: normalizeUiLanguage(state.uiLanguage),
     use24HourTime: state.use24HourTime === true,
+    helpersWakeJenny: state.helpersWakeJenny !== false,
+    helpersModelResume: state.helpersModelResume !== false,
+    helpersWrite: state.helpersWrite !== false,
+    helpersMessage: state.helpersMessage !== false,
+    specialistMemoryReview: state.specialistMemoryReview === true,
     drawingInstructions: normalizeDrawingInstructions(state.drawingInstructions),
     safetyMode: normalizeSafetyMode(state.safetyMode),
     autoApproveStreakCap: normalizeAutoApproveStreakCap(state.autoApproveStreakCap),

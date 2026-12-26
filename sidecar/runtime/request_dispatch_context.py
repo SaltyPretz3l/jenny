@@ -91,6 +91,11 @@ def process_context_preview(
         history = params.get("messages")
         if not isinstance(history, list) or any(not isinstance(row, dict) for row in history):
             raise ValueError("invalid preview history")
+        history = [
+            {**row, "role": row["role"].strip().lower()}
+            if isinstance(row.get("role"), str) else row
+            for row in history
+        ]
         # The rows chat.send un-defers tool_search loads from (row 242); absent reads as none.
         canonical = params.get("canonical_session_messages")
         if canonical is not None and (

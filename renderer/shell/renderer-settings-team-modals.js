@@ -35,6 +35,10 @@
   const teamModal = () => globalThis.rendererTeamModal
     || (typeof module === 'object' && module.exports ? require('../team/renderer-team-modal') : null);
   const NO_LEAVE = new Set(['pending', 'deleted', 'revoked', 'needs_repair']);
+  // No removal from the offline window: the row is online again (the ordinary Leave), or has its own Remove.
+  const NO_OFFLINE_REMOVAL = new Set(['online', 'deleted', 'revoked', 'needs_repair']);
+  // The team this PC's own server holds: it is stopped or deleted from here, never dropped from under itself.
+  const hostsIt = (host, teamId) => Boolean(host && host.deployed === true && host.team_id === teamId);
 
   function escAttr(value) {
     return String(value == null ? '' : value).replace(/["\\\n\r\f]/g, (c) => '\\' + c.charCodeAt(0).toString(16) + ' ');
@@ -86,7 +90,55 @@
     };
   }
 
+  // Leave while the host cannot be reached (C1): it cannot be told, so what goes is this PC's copy and key.
+  function offlineLeaveSpec(vm, ctx, m, team) {
+    const name = words.teamName(team);
+    // An owner has nobody to invite them back: a server that is only off would be left without its owner here.
+    const owner = team.role === 'owner';
+    return {
+      key: 'leave-offline:' + team.team_id,
+      tone: 'danger',
+      title: jt('settings.team.joined.leaveAction', 'Leave {team}', { team: name }),
+      summary: owner ? jt('settings.team.joined.offlineLeaveOwner', 'You own {team} and it is offline. Remove it only if its host is gone for good.', { team: name })
+        : jt('settings.team.joined.offlineLeave', '{team} is offline, so it cannot be told that you left. If its host is only switched off, wait and leave later.', { team: name }),
+      bodyHtml: '<p>' + escapeHtml(owner ? jt('settings.team.joined.offlineRemovalOwner', 'Removing it takes its channels, shared projects and your owner key for it off this PC. If the host comes back, nobody can invite you in again.')
+        : jt('settings.team.joined.offlineRemoval', 'Removing it takes its channels, shared projects and your key for it off this PC. You stay on its member list until its owner removes you, and you can only come back with a new invite.')) + '</p>',
+      actions: [m.cancel(), m.action('confirm-remove-offline', jt('settings.team.joined.removeAction', 'Remove from this PC'), { variant: 'primary', busyKey: 'leave:' + team.team_id })],
+      initialFocus: 'cancel',
+      onAction: actHandler(ctx, 'confirm-remove-offline', { teamId: team.team_id }),
+      restoreFocus: m.focusAny(['[data-team-action="leave"][data-team-id="' + escAttr(team.team_id) + '"]', '[data-team-action="cancel-request"][data-team-id="' + escAttr(team.team_id) + '"]', '[data-team-joined] button', '#teamGroup-joined']),
+    };
+  }
+
+  // The two Settings actions that end with a team's record: Cancel request (which offers the offline removal when the
+  // host cannot be reached) and that removal. True when `action` was one of them.
+  function leaveAction(action, teamId, ctx) {
+    if (action !== 'cancel-request' && action !== 'confirm-remove-offline') return false;
+    const snap = ctx.data();
+    const done = async () => { ctx.setConfirm(''); await ctx.refreshAll(); };
+    const key = 'leave:' + teamId;
+    if (action === 'cancel-request') {
+      let reply = null;
+      void ctx.run(key, 'joined', async () => (reply = await ctx.call('leave', { team_id: teamId }))).then((answer) => {
+        if (answer) return done();
+        // A CMP-TEAM failure is this PC's own: the host never answered. Its refusals carry other codes.
+        const error = reply && reply.error;
+        if (!error || !String(error.code).startsWith('CMP-TEAM-') || error.reason === 'team_busy') return undefined;
+        ctx.setConfirm('unreachable:' + teamId);
+        ctx.render();
+        return undefined;
+      });
+      return true;
+    }
+    const row = snap.teams.find((team) => team.team_id === teamId);
+    const asked = ctx.confirm() === key || ctx.confirm() === 'unreachable:' + teamId;
+    if (!asked || !row || NO_OFFLINE_REMOVAL.has(row.state) || hostsIt(snap.host, teamId)) { ctx.cancelConfirm(); return true; }
+    void ctx.run(key, 'joined', () => ctx.call('removeTeam', { team_id: teamId })).then((answer) => (answer ? done() : undefined));
+    return true;
+  }
+
   function leaveSpec(vm, ctx, m, team) {
+    if (team.state !== 'online' && !hostsIt(vm.host, team.team_id)) return offlineLeaveSpec(vm, ctx, m, team);
     const name = words.teamName(team);
     const ids = { teamId: team.team_id };
     const run = vm.leaveExport && vm.leaveExport.teamId === team.team_id ? vm.leaveExport : null;
@@ -133,10 +185,10 @@
       };
     }
     if (confirm.startsWith('decline:')) {
-      if (!vm.hosted || !vm.hosted.owner) return null;
       const memberId = confirm.slice('decline:'.length);
-      const member = (vm.hosted.roster || []).find((item) => item.state === 'pending' && item.member_id === memberId);
-      if (!member) return null;
+      const found = view.managedMember(vm, (item) => item.state === 'pending' && item.member_id === memberId);
+      if (!found) return null;
+      const { member, entry } = found;
       const label = jt('settings.team.people.declineAction', 'Decline {name}', { name: member.display_name });
       return {
         key: confirm,
@@ -145,23 +197,24 @@
         summary: jt('settings.team.people.declineConfirm', 'Decline {name}? Their invite is used up; invite them again to let them in.', { name: member.display_name }),
         actions: [m.cancel(), m.action('confirm-decline', label, { variant: 'primary', busyKey: 'decline:' + memberId })],
         initialFocus: 'cancel',
-        onAction: actHandler(ctx, 'confirm-decline', { memberId }),
+        onAction: actHandler(ctx, 'confirm-decline', { memberId, teamId: entry.team.team_id }),
         restoreFocus: m.focusAny(['[data-team-action="decline"][data-member-id="' + escAttr(memberId) + '"]', '[data-team-people] button', '#teamGroup-people']),
       };
     }
     if (confirm.startsWith('remove:') || confirm.startsWith('owner:')) {
-      if (!vm.hosted || !vm.hosted.owner) return null;
       const isRemove = confirm.startsWith('remove:');
       const memberId = confirm.slice(isRemove ? 'remove:'.length : 'owner:'.length);
-      const member = (vm.hosted.roster || []).find((item) => item.state === 'active' && item.role !== 'owner' && item.member_id === memberId);
-      if (!member) return null;
+      const found = view.managedMember(vm, (item) => item.state === 'active' && item.role !== 'owner' && item.member_id === memberId);
+      if (!found) return null;
+      const { member, entry } = found;
       const actionId = isRemove ? 'confirm-remove' : 'confirm-owner';
       const label = isRemove
         ? jt('settings.team.people.removeAction', 'Remove {name}', { name: member.display_name })
         : jt('settings.team.people.ownerAction', 'Make {name} the owner', { name: member.display_name });
       const summary = isRemove
         ? jt('settings.team.people.removeConfirm', 'Remove {name} from the team? Their devices are disconnected at once and they lose the team’s channels and shared projects. They can only come back with a new invite.', { name: member.display_name })
-        : jt('settings.team.people.ownerConfirm', 'Make {name} the owner? You become a member. Only the owner can invite, admit, remove people and change roles, and only {name} can hand ownership back. The server keeps running on this PC.', { name: member.display_name });
+        : entry.remote ? jt('settings.team.people.ownerConfirmElsewhere', 'Make {name} the owner? You become a member. Only the owner can invite, admit, remove people and change roles, and only {name} can hand ownership back. The server stays where it runs.', { name: member.display_name })
+          : jt('settings.team.people.ownerConfirm', 'Make {name} the owner? You become a member. Only the owner can invite, admit, remove people and change roles, and only {name} can hand ownership back. The server keeps running on this PC.', { name: member.display_name });
       return {
         key: confirm,
         tone: isRemove ? 'danger' : 'default',
@@ -169,7 +222,7 @@
         summary,
         actions: [m.cancel(), m.action(actionId, label, { variant: 'primary', busyKey: confirm })],
         initialFocus: 'cancel',
-        onAction: actHandler(ctx, actionId, { memberId }),
+        onAction: actHandler(ctx, actionId, { memberId, teamId: entry.team.team_id }),
         restoreFocus: m.focusAny(['[data-team-action="more"][data-member-id="' + escAttr(memberId) + '"]', '[data-team-people] button', '#teamGroup-people']),
       };
     }
@@ -200,9 +253,10 @@
         restoreFocus: m.focusAny(['[data-team-action="device-revoke"][data-device-id="' + escAttr(deviceId) + '"]', '[data-team-action="device-revoke"]', '[data-team-action="device-invite"]', '#teamGroup-devices']),
       };
     }
-    if (confirm.startsWith('leave:')) {
-      const teamId = confirm.slice('leave:'.length);
-      const team = (vm.joined || []).find((item) => item.team_id === teamId && !NO_LEAVE.has(item.state));
+    if (confirm.startsWith('leave:') || confirm.startsWith('unreachable:')) {
+      const teamId = confirm.slice(confirm.indexOf(':') + 1);
+      const gone = confirm.startsWith('unreachable:'); // a cancel the host never answered: a pending row may be dropped
+      const team = (vm.joined || []).find((item) => item.team_id === teamId && !(gone ? NO_OFFLINE_REMOVAL : NO_LEAVE).has(item.state));
       return team ? leaveSpec(vm, ctx, m, team) : null;
     }
     if (confirm.startsWith('remove-team:')) {
@@ -243,7 +297,7 @@
     const reveal = vm.reveal;
     if (!reveal) return null;
     if (reveal.kind === 'invite') {
-      if (!vm.hosted || !vm.hosted.owner || reveal.teamId !== vm.hosted.team.team_id) return null;
+      if (!view.managedViews(vm).some((entry) => entry.team.team_id === reveal.teamId)) return null;
       return {
         key: 'reveal:invite',
         title: jt('settings.team.invite.heading', 'Invite someone'),
@@ -251,7 +305,7 @@
         actions: [m.close()],
         initialFocus: 'copy',
         onClose: () => { ctx.closeReveal(); },
-        restoreFocus: m.focusAny(['[data-team-action="invite-create"]', '#teamGroup-invite']),
+        restoreFocus: m.focusAny(['[data-team-action="invite-create"][data-team-id="' + escAttr(reveal.teamId) + '"]', '[data-team-action="invite-create"]', '#teamGroup-invite']),
       };
     }
     if (reveal.kind === 'device') {
@@ -315,5 +369,5 @@
     }
   }
 
-  return { createHost, sync };
+  return { createHost, sync, leaveAction };
 });

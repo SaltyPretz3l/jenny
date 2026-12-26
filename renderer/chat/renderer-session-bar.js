@@ -16,7 +16,8 @@
    Session rail need not be showing.
    The rail also tells the bar when this chat's worktree state changes (window `jenny:session-worktree-changed`,
    { sessionId, status }): `missing` drops the stale branch and hides the control at once (spec C8); any other
-   change re-reads once, so the bar follows a worktree that comes back or a chat that moves.
+   change re-reads once, so the bar follows a worktree that comes back or a chat that moves. The Changes page's
+   Undo and Redo (renderer-changes-undo.js) send the same event with status `changed`.
    Returns { sync, dispose }. sync() re-reads the session. It re-syncs on the events the session rail uses:
    `jenny:focused-chat-changed` (window) and `transcript-view-rendered` (the pane's timeline); the pane
    composition's header sync calls syncAll(). A pane hosted in the IDE dock gets no bar and reads nothing.

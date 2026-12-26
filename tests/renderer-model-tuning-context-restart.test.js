@@ -37,6 +37,7 @@ function createHarness(options = {}) {
   const restartCalls = [];
   const confirmCalls = [];
   const tuningCalls = [];
+  const contextApplied = [];
   const engineType = options.engineType || 'openai-compatible';
   const status = options.status || { ok: true, state: 'ready', alias: 'gemma3', port: 8033 };
   const restart = options.restart || (async (...args) => {
@@ -77,6 +78,7 @@ function createHarness(options = {}) {
     drawerFactory,
     inventory: { selectField, textField, actionButton, segmentedControl, toggleSwitch },
     getStreamingSessionIds: () => options.streamingSessionIds || [],
+    onContextApplied: () => contextApplied.push(tuningCalls.length),
     confirmDialog: {
       async confirm(spec) {
         confirmCalls.push(spec);
@@ -84,7 +86,7 @@ function createHarness(options = {}) {
       },
     },
   });
-  return { dom, controller, restartCalls, confirmCalls, tuningCalls };
+  return { dom, controller, restartCalls, confirmCalls, tuningCalls, contextApplied };
 }
 
 async function waitFor(predicate) {
@@ -106,6 +108,17 @@ async function applyContext(harness) {
     && !/Applying|Restarting/.test(host.querySelector('.model-tuning-drawer-status').textContent));
   return host;
 }
+
+test('an applied context change tells the Library, a rolled-back one does not', async () => {
+  const applied = createHarness();
+  await applyContext(applied);
+  assert.deepEqual(applied.contextApplied, [1]);
+  applied.controller.dispose();
+  const refused = createHarness({ updateResult: { status: 'rolled_back', reason: 'llama_server_restart_failed', restored: true, state: tuningState() } });
+  await applyContext(refused);
+  assert.deepEqual(refused.contextApplied, []);
+  refused.controller.dispose();
+});
 
 test('context window renders for openai-compatible and Ollama, but not unsupported engines', async () => {
   for (const [engineType, expected] of [['openai-compatible', true], ['ollama', true], ['vllm', false]]) {
@@ -129,7 +142,7 @@ test('a serving managed model restarts once without arguments and reports the li
   harness.controller.dispose();
 });
 
-test('a live stream requires confirmation and Not now defers the saved context', async () => {
+test('a live stream requires confirmation and Cancel defers the saved context', async () => {
   const harness = createHarness({ streamingSessionIds: ['session-1'], confirmResult: false });
   const host = await applyContext(harness);
 
@@ -138,7 +151,7 @@ test('a live stream requires confirmation and Not now defers the saved context',
     title: 'Restart llama-server?',
     message: 'A chat is still streaming. Restarting llama-server will end that response. The new context window only takes effect after a restart.',
     confirmLabel: 'Restart anyway',
-    cancelLabel: 'Not now',
+    cancelLabel: 'Cancel',
     variant: 'danger',
   });
   assert.equal(harness.restartCalls.length, 0);

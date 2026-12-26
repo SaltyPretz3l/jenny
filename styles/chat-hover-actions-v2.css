@@ -56,6 +56,33 @@
   opacity: 1;
 }
 
+/* Row 270: how long the reply took, with the split in its tooltip. A button where Runs can open its timeline. */
+.run-timeline-worked {
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: var(--tl-font-ui);
+  font-variant-numeric: tabular-nums;
+  text-align: start;
+  color: var(--text-muted);
+}
+
+button.run-timeline-worked {
+  display: block;
+  cursor: pointer;
+}
+
+button.run-timeline-worked:hover {
+  color: var(--text-primary);
+}
+
+button.run-timeline-worked:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
 /* Row 192 C8: what a settled turn left behind, one line of quiet text links under the answer. */
 .turn-outcomes {
   display: flex;
@@ -110,7 +137,7 @@
   visibility: hidden;
 }
 
-.chat-entry.assistant[data-message-status="error"] .chat-hover-meta {
+.chat-entry.assistant[data-message-status="error"] .chat-hover-meta:not(.chat-hover-meta--stopped) {
   color: var(--widget-chat-meta-error-color);
 }
 

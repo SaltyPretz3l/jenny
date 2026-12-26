@@ -82,3 +82,22 @@ def test_jb126_lru_eviction_keeps_recently_active_first_inserted_request() -> No
     engine_liveness.record_engine_activity(request_id="overflow-req")
     assert engine_liveness.seconds_since_request_activity("hot-req") is not None
     assert engine_liveness.seconds_since_request_activity("idle-0") is None
+
+
+def test_a_cloud_stream_neither_counts_as_a_local_generation_nor_borrows_the_local_clock() -> None:
+    from sidecar.ai.routing import generation_runtime_stream as streams
+    from sidecar.ai.routing import generation_runtime_stream_phases as phases
+
+    before = engine_liveness.active_generation_count()
+    reader = streams._StreamReader(iter(()), on_this_pc=False)
+    assert engine_liveness.active_generation_count() == before
+    reader.join()
+    assert engine_liveness.active_generation_count() == before
+
+    engine_liveness.record_engine_activity()
+    assert phases._fresh_engine_activity_age(200.0) is not None
+    assert phases._fresh_engine_activity_age(200.0, on_this_pc=False) is None
+    engine_liveness.record_engine_activity(request_id="cloud-turn")
+    age = phases._fresh_engine_activity_age(200.0, request_id="cloud-turn", on_this_pc=False)
+    assert age is not None, "its own activity still counts"
+    engine_liveness.clear_request_activity("cloud-turn")

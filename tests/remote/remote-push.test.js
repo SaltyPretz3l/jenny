@@ -165,10 +165,10 @@ function refusal(fn) {
 
 const FCM = 'https://fcm.googleapis.com/fcm/send/abc';
 
-test('Web Push body carries exactly four keys and nothing from the input', async () => {
+test('Web Push body carries its named fields, the chat id and number waiting included, and nothing else from the input', async () => {
   const sub = makeSubscription(ACTOR.device_id, FCM);
   const ctx = setup({ subs: [sub] });
-  const result = await ctx.push.notify({ event: 'approval_waiting', count: 3, surface: 'personal', ...EXTRAS });
+  const result = await ctx.push.notify({ event: 'approval_waiting', count: 3, surface: 'personal', waiting: 4, ...EXTRAS });
   assert.deepEqual(result, { push: 1, webhook: false });
   assert.equal(ctx.fetchImpl.calls.length, 1);
   const call = ctx.fetchImpl.calls[0];
@@ -177,8 +177,8 @@ test('Web Push body carries exactly four keys and nothing from the input', async
   assert.equal(call.init.redirect, 'error');
   assert.ok(call.init.signal instanceof AbortSignal);
   const text = decryptPush(call, sub);
-  assert.deepEqual(Object.keys(JSON.parse(text)), ['event', 'count', 'surface', 'timestamp']);
-  assert.deepEqual(JSON.parse(text), { event: 'approval_waiting', count: 3, surface: 'personal', timestamp: AT });
+  assert.deepEqual(Object.keys(JSON.parse(text)), ['event', 'count', 'surface', 'timestamp', 'session_id', 'waiting']);
+  assert.deepEqual(JSON.parse(text), { event: 'approval_waiting', count: 3, surface: 'personal', timestamp: AT, session_id: EXTRAS.session_id, waiting: 4 });
   const headers = call.init.headers;
   assert.equal(headers['Content-Encoding'], 'aes128gcm');
   assert.equal(headers['Content-Type'], 'application/octet-stream');

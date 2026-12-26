@@ -128,9 +128,8 @@ async function executeResolvedTool(executor, call, context, {
       };
       trustedExecution?.assertCurrent();
       // Decisions retain their live waiter; verify acquires its complete resource
-      // set at the test runner. Child coordination owns bounded publication and
-      // idempotence; child inference acquires its own lane and budget.
-      if (!handoffCompletion && !['ask_user', 'exit_plan_mode', 'verify', 'session_spawn', 'session_wait', 'session_result'].includes(toolName)) {
+      // set at the test runner.
+      if (!handoffCompletion && !['ask_user', 'exit_plan_mode', 'verify'].includes(toolName)) {
         resourceClaim = createToolResourceClaim({ binding: context.executionAuthority,
           operationId: callId, toolName, input, required: !!context.backendService?.sessionRuntime });
         await resourceClaim?.admit();
@@ -160,7 +159,7 @@ async function executeResolvedTool(executor, call, context, {
         durationMs,
         metadata: executor._mergePolicyDecisionMetadata(result.metadata, policyDecision),
         // F27: an image_generate picture reaches a vision chat model like a preview_test screenshot.
-        ...((toolName === 'image_generate' || toolName === 'run_view_look' || toolName === 'computer' || (toolName === 'preview_test' && input.screenshot === true)
+        ...((toolName === 'image_generate' || toolName === 'run_view_look' || toolName === 'view_picture' || toolName === 'computer' || (toolName === 'preview_test' && input.screenshot === true)
           || (toolName === 'browser' && (input.action === 'screenshot' || input.action === 'wait')))
           && tool.category === 'builtin' && !isError ? { previewImage: result.previewImage } : {}),
         // Row 237: mid-turn per-chat worktree root rebinding crosses the bridge transiently.

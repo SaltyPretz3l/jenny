@@ -19,6 +19,7 @@ const {
 } = require('./managed-server-lifecycle-utils');
 const { spawnOffMainThread } = require('./ninfer-spawn-worker'); // CreateProcess can stall on the main thread (Defender)
 const { isOutOfMemoryLine } = require('./backend/llama-server-memory-fit');
+const { refusedArgument } = require('./llama-server-extra-args');
 const {
   DEFAULT_EXISTING_PROBE_TIMEOUT_MS,
   DEFAULT_READINESS_POLL_INTERVAL_MS,
@@ -82,6 +83,20 @@ const UNSUPPORTED_MODEL_PATTERNS = [
   /^(?:\d+(?:\.\d+){3} )?(?:[IWED] )?llama_model_load: error loading model: (?:error loading model architecture: )?unknown model architecture: '/,
   /^(?:\d+(?:\.\d+){3} )?(?:[IWED] )?llama_model_load: error loading model: error loading model vocabulary: unknown pre-tokenizer type: '/,
 ];
+// The weights loaded but the build's Jinja parser refused the file's own chat
+// template (a test such as `sameas` that an older build lacks). A newer build
+// usually reads it, so this joins the unsupported-model family with its own tail.
+const CHAT_TEMPLATE_PATTERNS = [
+  /^(?:\d+(?:\.\d+){3} )?(?:[IWED] )?common_chat_templates_init: failed to initialize chat template/,
+  /^(?:\d+(?:\.\d+){3} )?(?:[IWED] )?srv +init: init: chat template parsing error:/,
+];
+// Row 262: the weights loaded but the build cannot read the vision projector's
+// type (Muse Glimmer 1.5's `muse-glimmer-1.5` on bundled b10749). Counted only
+// for a launch that passed a projector. The earlier memory-estimate line
+// ("mtmd_get_memory_usage: ... Failed to load CLIP model") names no cause and
+// never matches. The capture is the type, bounded where it is used.
+const UNKNOWN_PROJECTOR_PATTERN = /^(?:\d+(?:\.\d+){3} )?(?:[IWED] )?clip_init: failed to load model '.*': load_hparams: unknown projector type: (\S{1,80})\s*$/;
+const PROJECTOR_TYPE = /^[a-z0-9][a-z0-9_.-]{0,39}$/i;
 // eslint-disable-next-line no-control-regex -- llama.cpp's --log-colors codes.
 const LOG_COLOR_CODES = /\u001b\[[\d;]*m/g;
 const MAX_LOAD_FAILURE_LINES = 2_000;
@@ -400,6 +415,7 @@ async function startLlamaServer({
     });
   }
   let loadFailure = '';
+  let projectorType = '';
   let inspectedLines = 0;
   const forwardEngineActivity = createEngineActivityForwarder({ onEngineActivity });
   const redactFolder = runtimeFolderRedactor(resolvedBinary, platform);
@@ -425,8 +441,14 @@ async function startLlamaServer({
       }
       inspectedLines += 1;
       const plain = line.replace(LOG_COLOR_CODES, '');
+      const projector = projectorPath ? UNKNOWN_PROJECTOR_PATTERN.exec(plain) : null;
       if (UNSUPPORTED_MODEL_PATTERNS.some((pattern) => pattern.test(plain))) loadFailure = 'model_unsupported';
+      else if (projector) {
+        loadFailure = 'projector';
+        projectorType = PROJECTOR_TYPE.test(projector[1]) ? projector[1].toLowerCase() : '';
+      } else if (CHAT_TEMPLATE_PATTERNS.some((pattern) => pattern.test(plain))) loadFailure = 'chat_template';
       else if (isOutOfMemoryLine(plain)) loadFailure = 'out_of_memory';
+      else loadFailure = refusedArgument(plain);
     },
   });
 
@@ -485,11 +507,19 @@ async function startLlamaServer({
       }
       // An out-of-memory exit keeps its message; the flag lets a launch on a remembered plan retry live.
       if (loadFailure === 'out_of_memory') error.loadFailure = loadFailure;
-      if (loadFailure === 'model_unsupported') {
+      if (loadFailure.startsWith('bad_argument:')) error.message = `llama_server_${loadFailure}`; // the same each time until Tune changes
+      if (loadFailure === 'model_unsupported' || loadFailure === 'chat_template' || loadFailure === 'projector') {
         // Names whose build could not read the file; never the path.
         const blamed = runtimeSource === 'bundled' || (!runtimeSource && !binaryPath) ? 'bundled' : 'custom';
-        log('WARN', 'llama.server.model_unsupported', { runtime: runtimeLabel || blamed });
-        const loadError = new Error(`llama_server_${loadFailure}:${blamed}`, { cause: error });
+        const part = loadFailure === 'model_unsupported' ? '' : loadFailure;
+        log('WARN', 'llama.server.model_unsupported', {
+          runtime: runtimeLabel || blamed,
+          ...(part ? { part } : {}),
+          ...(projectorType ? { projectorType } : {}),
+        });
+        const loadError = new Error(`llama_server_model_unsupported:${blamed}${part ? `:${part}` : ''}`, { cause: error });
+        if (projectorType) loadError.projectorType = projectorType;
+        if (Number.isSafeInteger(exitInfo?.code)) loadError.exitCode = exitInfo.code;
         if (!cleanupConfirmed) loadError.cleanupUnconfirmed = true;
         throw loadError;
       }

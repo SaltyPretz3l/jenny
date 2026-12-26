@@ -210,35 +210,20 @@
   }
 
   function resolveVisibleMessageDomTarget(container, messageId, options = {}) {
-    const rowMatches = getRowMatchesForMessageId(container, messageId, options);
-    if (options && options.preferRow === true && rowMatches.length) {
-      return rowMatches[0];
+    const preferRow = options?.preferRow === true;
+    const preferredRow = preferRow ? getRowMatchesForMessageId(container, messageId, options)[0] : null;
+    if (preferredRow) {
+      return preferredRow;
     }
     const matches = getMessageIdMatches(container, messageId);
-    if (!matches.length) {
-      const row = rowMatches[0] || null;
-      return options && options.preferRow === true
-        ? row
-        : (row?.closest?.('[data-message-id]:not(.thread-compat-anchor)') || row);
-    }
-    const directVisibleMatch = matches.find(function findVisibleMatch(node) {
-      return !isThreadCompatAnchor(node);
-    });
+    const directVisibleMatch = matches.find((node) => !isThreadCompatAnchor(node));
     if (directVisibleMatch) {
-      if (options && options.preferRow === true) {
-        const nestedRow = rowMatches.find(function findNestedRow(row) {
-          return directVisibleMatch.contains(row);
-        });
-        if (nestedRow) {
-          return nestedRow;
-        }
-      }
       return directVisibleMatch;
     }
-    if (rowMatches.length) {
-      return options && options.preferRow === true
-        ? rowMatches[0]
-        : (rowMatches[0].closest?.('[data-message-id]:not(.thread-compat-anchor)') || rowMatches[0]);
+    // Row 239 F5: the row scan reads every row of the timeline; without preferRow it runs only when no node shows the message.
+    const row = preferRow ? null : getRowMatchesForMessageId(container, messageId, options)[0];
+    if (row) {
+      return row.closest?.('[data-message-id]:not(.thread-compat-anchor)') || row;
     }
     let threadNode = matches[0]?.closest?.('.chat-thread-node') || null;
     while (threadNode) {

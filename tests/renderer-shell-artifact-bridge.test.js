@@ -207,7 +207,7 @@ describe("renderer-shell-artifact-bridge: new artifacts for the Chat rail’s Ar
   function countingBridge() {
     const events = [];
     class CustomEvent { constructor(type, init) { this.type = type; this.detail = init && init.detail; } }
-    const windowRef = { localStorage: { getItem: () => null }, CustomEvent, dispatchEvent: (event) => { events.push([event.type, event.detail.sessionId]); } };
+    const windowRef = { localStorage: { getItem: () => null }, CustomEvent, dispatchEvent: (event) => { if (event.type === 'jenny:artifacts-arrived') events.push([event.type, event.detail.sessionId]); } };
     const bridge = createShellArtifactBridge({
       state: { ui: {}, artifacts: {}, messagesBySession: new Map() }, windowRef, constants: { ARTIFACT_REVIEW_STORAGE_KEY: STORAGE_KEY },
       buildArtifactsFromMessages: (messages) => messages.filter((message) => message.artifact).map((message) => ({ id: message.artifact })),

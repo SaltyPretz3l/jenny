@@ -96,6 +96,28 @@
     return false;
   }
 
+  /* A stack shown over the page because the window has no room for it beside the centre. At each split around it the other
+   * side stacks of a row keep their strips (`strips`) and everything else, the editor included, leaves (`away`: node ids);
+   * the way down to it takes the room (`path`: node ids). null when the stack is gone, collapsed or an editor. */
+  function coverPlan(idx, stackId) {
+    const entry = stackId ? idx.nodes.get(stackId) : null;
+    if (!entry || entry.node.t !== 'stack' || entry.node.kind !== 'views' || entry.node.collapsed) return null;
+    const plan = { id: stackId, path: new Set([stackId]), away: new Set(), strips: new Set() };
+    const stacksOf = function (node) { return node.t === 'split' ? node.children.flatMap(function (c) { return stacksOf(c.node); }) : [node]; };
+    for (let at = entry; at.parentId; at = idx.nodes.get(at.parentId)) {
+      const parent = idx.nodes.get(at.parentId).node;
+      const own = at.node.id;
+      plan.path.add(parent.id);
+      parent.children.forEach(function (child) {
+        if (child.node.id === own) return;
+        const stacks = stacksOf(child.node);
+        if (parent.dir !== 'row' || stacks.some(function (s) { return s.kind === 'editor'; })) plan.away.add(child.node.id);
+        else stacks.forEach(function (s) { plan.strips.add(s.id); });
+      });
+    }
+    return plan;
+  }
+
   function stackState(node, folded, mx) {
     if (node.kind === 'editor') return 'open';
     if (node.id === mx) return 'maximized';
@@ -257,6 +279,7 @@
     isAtEdge: isAtEdge,
     isMaximizable: isMaximizable,
     isAway: isAway,
+    coverPlan: coverPlan,
     stackState: stackState,
     chromeAxis: chromeAxis,
     computeShown: computeShown,

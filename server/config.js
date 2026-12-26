@@ -1,11 +1,12 @@
 'use strict';
 
 const fs = require('node:fs');
+const { defaultRuntimeHome, defaultIsContainer } = require('../services/host/sidecar-environment');
 const os = require('node:os');
 const path = require('node:path');
 
 const { requireBoundedInteger } = require('./resource-limits');
-const { createBrowserAccessPolicy, PRIVATE_HTTPS, LOCALHOST_HTTP } = require('./browser-access-policy');
+const { canonicalIp, normalizeTrustedProxyAddresses, createBrowserAccessPolicy, PRIVATE_HTTPS, LOCALHOST_HTTP } = require('./browser-access-policy');
 const { isCleanText } = require('./team/member-schema');
 const { parsePublicAddress } = require('./team/invites');
 const { isCanonicalRelayUrl } = require('./team/transport/relay-url');
@@ -21,8 +22,9 @@ const HOST_CONFIG_SCHEMA_VERSION = 3;
 const TEAM_MAX_CONCURRENT_REQUESTS = 64;
 const HOST_EXECUTION_POLICY_VERSION = 2;
 const MAX_CONFIG_BYTES = 128 * 1024;
-const DEFAULT_RUNTIME_HOME = path.join(os.tmpdir(), 'jenny-host-runtime');
 const LISTEN_HOSTS = new Set(['0.0.0.0', '127.0.0.1', '::1']);
+const LOOPBACK_LISTEN_HOSTS = new Set(['127.0.0.1', '::1']);
+const DEFAULT_RUNTIME_HOME = defaultRuntimeHome();
 
 const DEFAULT_RESOURCE_LIMITS = Object.freeze({
   maxBodyBytes: 1024 * 1024,
@@ -58,6 +60,7 @@ const TOP_LEVEL_FIELDS = new Set([
   'python_executable',
   'browser_access_mode',
   'execution',
+  'trusted_proxy_addresses',
 ]);
 const TEAM_TOP_LEVEL_FIELDS = new Set([...TOP_LEVEL_FIELDS, 'team']);
 const TEAM_FIELDS = new Set(['name', 'key_source', 'direct_port']);
@@ -86,7 +89,7 @@ const TEAM_POOL_CONTEXT_MIN = 2048;
 const TEAM_POOL_CONTEXT_MAX = 1048576;
 const TEAM_KEY_SOURCES = new Set(['parent_channel', 'secret_file']);
 const LEGACY_TOP_LEVEL_FIELDS = new Set([...TOP_LEVEL_FIELDS].filter((field) => (
-  field !== 'browser_access_mode' && field !== 'execution'
+  field !== 'browser_access_mode' && field !== 'execution' && field !== 'trusted_proxy_addresses'
 )));
 const MODEL_FIELDS = new Set(['engine', 'model', 'api_url']);
 const RESOURCE_FIELDS = new Set(Object.keys(RESOURCE_LIMITS));
@@ -260,7 +263,7 @@ function normalizeModelEndpoint(value, teamHost = false) {
     throw invalid(engine === 'replay' ? 'replay_engine_forbidden' : 'model_engine_unsupported');
   }
   const model = normalizeString(value.model, 'model_name', { max: 240 });
-  if (teamHost && require('../services/cli-host/local-only-providers').isCloudModelName(model)) throw invalid('team_model_not_local');
+  if (teamHost && require('../services/model-size-class').isCloudModelName(model)) throw invalid('team_model_not_local');
   const apiUrl = normalizeString(value.api_url, 'model_api_url', { max: 2048 });
   let parsed;
   try { parsed = new URL(apiUrl); } catch (_error) { throw invalid('model_api_url_invalid'); }
@@ -359,6 +362,7 @@ function assertTeamHostSource(source) {
   if (source.listen_host !== '127.0.0.1') throw invalid('team_listen_host_loopback_required');
   if (carries('execution')) throw invalid('team_execution_forbidden');
   if (carries('browser_access_mode')) throw invalid('browser_access_mode_invalid');
+  if (source.trusted_proxy_addresses !== undefined) throw invalid('trusted_proxy_addresses_invalid');
   if (carries('canonical_origin')) throw invalid('canonical_origin_invalid');
   if (source.workspace_root !== null) throw invalid('team_workspace_forbidden');
 }
@@ -432,12 +436,12 @@ function readConfig(filePath) {
 }
 
 function loadHostConfig(filePath, { allowPendingSetup = false, platform = process.platform,
-  windowsFileToolsReviewed = TEAM_FILE_TOOLS_WINDOWS_REVIEWED } = {}) {
+  windowsFileToolsReviewed = TEAM_FILE_TOOLS_WINDOWS_REVIEWED, isContainer = defaultIsContainer } = {}) {
   if (!allowPendingSetup && typeof filePath === 'string'
     && fs.existsSync(path.join(path.dirname(filePath), SETUP_PENDING_FILE))) {
     throw invalid('setup_incomplete');
   }
-  const config = normalizeHostConfig(readConfig(filePath), { platform, windowsFileToolsReviewed });
+  const config = normalizeHostConfig(readConfig(filePath), { platform, windowsFileToolsReviewed, isContainer });
   // The desktop rule, which only a config file can carry: a parent_channel host's projects root is
   // exactly `<directory of the config file>/projects`.
   if (config.team?.keySource === 'parent_channel' && config.team.projectsRoot) {
@@ -451,7 +455,7 @@ function loadHostConfig(filePath, { allowPendingSetup = false, platform = proces
 }
 
 function normalizeHostConfig(source, { platform = process.platform,
-  windowsFileToolsReviewed = TEAM_FILE_TOOLS_WINDOWS_REVIEWED } = {}) {
+  windowsFileToolsReviewed = TEAM_FILE_TOOLS_WINDOWS_REVIEWED, isContainer = defaultIsContainer } = {}) {
   const schemaVersion = source?.schema_version;
   assertClosed(source, topLevelFields(schemaVersion), 'config_unknown_field');
   if (schemaVersion !== 1 && schemaVersion !== 2 && schemaVersion !== HOST_CONFIG_SCHEMA_VERSION) {
@@ -480,6 +484,12 @@ function normalizeHostConfig(source, { platform = process.platform,
   }
   const listenHost = normalizeString(source.listen_host, 'listen_host', { max: 64 });
   if (!LISTEN_HOSTS.has(listenHost)) throw invalid('listen_host_invalid');
+  // JB-248: a plain-HTTP host outside a container binds loopback only; the container's own 0.0.0.0 is published
+  // by Compose on the host's loopback address alone.
+  if (browserAccessMode === LOCALHOST_HTTP && !LOOPBACK_LISTEN_HOSTS.has(listenHost)
+    && !(typeof isContainer === 'function' ? isContainer(platform) : isContainer === true)) {
+    throw invalid('localhost_http_listen_host_loopback_required');
+  }
   const port = team && source.port === 0 ? 0 : boundedInteger(source.port, 65535);
   const canonicalOrigin = team ? null : normalizeBrowserOrigin(source.canonical_origin, browserAccessMode, port);
   const userDataPath = normalizePath(source.user_data_path, 'user_data_path');
@@ -546,6 +556,9 @@ function normalizeHostConfig(source, { platform = process.platform,
     modelEndpoint: team && !Object.hasOwn(source, 'model_endpoint') ? null : normalizeModelEndpoint(source.model_endpoint, team !== null),
     resourceLimits: Object.freeze(normalizeResourceLimits(source.resource_limits, team !== null)),
     ...(pythonExecutable ? { pythonExecutable } : {}),
+    // Carried only when the file names it, so every other host's normalized shape is unchanged.
+    ...(source.trusted_proxy_addresses === undefined ? {}
+      : { trustedProxyAddresses: normalizeTrustedProxyAddresses(source.trusted_proxy_addresses, invalid) }),
     ...(team ? { team: projectsRoot || Object.keys(mounts).length
       ? Object.freeze({ ...team, ...(projectsRoot ? { projectsRoot } : {}), ...mounts }) : team } : {}),
   });
@@ -559,6 +572,8 @@ const TEAM_PYTHON_MISSING = 'team_python_missing';
 module.exports = {
   DEFAULT_PYTHON,
   DEFAULT_RUNTIME_HOME,
+  defaultRuntimeHome,
+  canonicalIp,
   DEFAULT_RESOURCE_LIMITS,
   HOST_CONFIG_SCHEMA_VERSION,
   HOST_EXECUTION_POLICY_VERSION,

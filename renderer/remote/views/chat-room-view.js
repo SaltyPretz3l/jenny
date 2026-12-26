@@ -1,22 +1,35 @@
 'use strict';
 
-// The chat room on the phone (row 229, phone C6/C7 + v1.1 polish): coordinates snapshot sync, SSE streaming,
-// composer (Quick Steer + Stop-to-Steer + offline drafting), header (Model/Mode + Changes), and inline cards.
-// Presentational card/sheet renderers live in chat-cards.js; keyed messages and settled-block streaming live in chat-messages.js.
-const { clear, button } = require('../remote-dom');
+// The chat room on the phone (row 229, phone C6/C7 + v1.1): keeps the snapshot and the live turn, sends what the person
+// writes, and hands each part of the screen what to show. The conversation and the scroll place are in chat-messages.js,
+// the live reply in chat-stream.js, the message field in chat-composer.js, unsent text and messages on their way in
+// chat-drafts.js, the work line and its sheet in chat-activity.js, cards and header in chat-cards.js, and where a chat
+// opens in chat-find-message.js.
+const { oneAtATime } = require('../remote-state');
+const { el, clear } = require('../remote-dom');
 const { renderDiff } = require('./diff-view');
-const { describeItem, answerRequest, sendAnswer, noticeText, refusalText, toolWords } = require('./inbox-view');
-const { createComposerMedia, modeLabel, modelLabel } = require('./composer-media');
+const { refusalText, toolWords } = require('./inbox-view');
+const { createComposerMedia, modeLabel, modelLabel, shortModelLabel } = require('./composer-media');
 const {
-  renderWorkLine, renderApprovalTray, openChangesSheet, chatProblemText, buildChatHeader,
+  createApprovalTray, openLightbox, createFilesEntry, chatProblemText, createChatMenu, buildChatHeader,
 } = require('./chat-cards');
+const { createQueue } = require('./chat-queue');
+const { createMessageActions } = require('./message-actions');
+const { createWorkLines } = require('./chat-activity');
+const { shownMode, openPicture, createPcLine } = require('./chat-pc');
+const { createMessageFinder } = require('./chat-find-message');
 const {
-  renderMessageList, createLiveStreamRenderer, collectTurnSteps, buildChatDom, renderWorkSlotNode, syncComposerField, applyStreamDelta,
+  createMessageList, collectTurnSteps, finishedTurn, createHello, createWorkSlot, createScrollKeeper, buildChatDom,
 } = require('./chat-messages');
+const {
+  newLive, applyStreamDelta, closePiece, noteStep, dropStored, discardDraft, liveLineModel, createRenderPacer, createLiveStreamRenderer,
+} = require('./chat-stream');
+const { createComposer } = require('./chat-composer');
+const {
+  keepChatDraft, readChatDraft, forgetChatDraft, draftKeeper, takeReturns, createOutbox,
+} = require('./chat-drafts');
 
 const PAGE = 30;
-const MAX_FIELD_PX = 144;
-const NEAR_BOTTOM_PX = 80;
 // Matches server TAIL_COALESCE_MS (50 ms) for smooth ~16–20 fps streaming instead of choppy 4 fps jumps.
 const DELTA_RENDER_MS = 55;
 
@@ -35,17 +48,35 @@ function createChatRoomView({
   let container = null;
   let doc = null;
   let alive = false;
-  let tailTimer = null;
-  let tailRaf = null;
-  let tailDrawnAt = -Infinity;
+  let gone = false;
   let clockTimer = null;
   const deltaRenderMs = Number.isSafeInteger(env.deltaRenderMs) && env.deltaRenderMs >= 0 ? env.deltaRenderMs : DELTA_RENDER_MS;
   const liveRenderer = createLiveStreamRenderer(jt);
+  const pacer = createRenderPacer({
+    getWindow: () => doc && doc.defaultView,
+    delayMs: deltaRenderMs,
+    render: () => { if (alive) renderTail(); },
+  });
   let sessionId = '';
   let unsubscribe = null;
   let media = null;
   let closeOverlay = null;
+  // The parts of the screen, made by build().
   let nodes = {};
+  let composer = null;
+  let keeper = null;
+  let lines = null;
+  let list = null;
+  let slot = null;
+  let hello = null;
+  let tray = null;
+  let outbox = null;
+  let finder = null; // where the chat opens, when not at its end
+  let files = null;
+  let pcLine = null;
+  let queueView = null;
+  let menu = null; // the header's More button and its sheets
+  let actions = null; // the sheet of one message
   // Snapshot truth
   let loaded = false;
   let failed = false;
@@ -57,34 +88,35 @@ function createChatRoomView({
   let prefs = { model: '', run_mode: 'ask' };
   let active = null;
   let work = { id: '', revision: -1, paused: false };
+  let queue = [];
+  let hadFull = false;
   // Live streaming & UI state
   let live = null;
   let liveSteps = new Map();
   let finishedStream = '';
   let forcedRunning = false;
-  let pinnedToBottom = true;
-  const expanded = new Set();
-  const answering = new Set();
   const nextStepPicked = new Map();
-  const msgNodeCache = new Map();
-  let cardNote = '';
   let sending = false;
-  let reading = false;
-  let readAgain = false;
-  let paging = false;
-  let shownInbox = null;
+  // A new message is on its way: the turn shows as working before the PC has answered.
+  let posting = false;
+  // The field's text while it is on its way as a steer: it is not a draft unless the steer fails.
+  let steering = '';
+  let stopTaking = null;
+  let paging = null;
   let lastConnection = 'open';
 
   const connected = () => state.get().connection === 'open';
+  const fullOn = () => state.get().full?.state === 'on';
+  const problemText = (error) => chatProblemText(error, refusalText, jt);
   const running = () => active !== null || live !== null || forcedRunning;
-  const hasDraft = () => Boolean((nodes.control && nodes.control.value.trim()) || (media && media.attachmentIds().length > 0));
+  const hasDraft = () => Boolean((composer && composer.value().trim()) || (media && media.attachmentIds().length > 0));
   const assetUrl = (sid, aid) => (typeof transport.sessionAssetUrl === 'function'
     ? transport.sessionAssetUrl(sid, aid)
     : `/api/remote/v1/sessions/${encodeURIComponent(sid)}/assets/${encodeURIComponent(aid)}`);
-  const newLive = (streamId) => ({ streamId: streamId || '', text: '', thinking: '', seq: null, startedAt: Date.now() });
 
   function clearOverlays() {
     if (closeOverlay) { closeOverlay(); closeOverlay = null; }
+    for (const part of [lines, menu, actions, queueView]) part?.close();
   }
 
   function syncClockTimer() {
@@ -98,30 +130,23 @@ function createChatRoomView({
     }
   }
 
-  function cancelTailSchedule() {
-    if (tailTimer !== null) { clearTimeout(tailTimer); tailTimer = null; }
-    const win = doc && doc.defaultView;
-    if (tailRaf !== null && win && typeof win.cancelAnimationFrame === 'function') {
-      win.cancelAnimationFrame(tailRaf);
-    }
-    tailRaf = null;
-  }
-
   // ---- reading ----
 
   function applySnapshot(snap) {
     const recent = Array.isArray(snap.messages) ? snap.messages : [];
     const first = recent.length ? recent[0].message_id : '';
-    const at = loaded && first ? messages.findIndex((row) => row.message_id === first) : -1;
+    // A page with nothing before it is the whole chat: rows held in front of it are ones the PC dropped.
+    const at = loaded && first && snap.has_more === true ? messages.findIndex((row) => row.message_id === first) : -1;
     messages = at >= 0 ? messages.slice(0, at).concat(recent) : recent;
     hasMore = at >= 0 ? hasMore : snap.has_more === true;
     session = snap.session || session;
     proposals = Array.isArray(snap.proposals) ? snap.proposals : [];
     sessionChanges = Array.isArray(snap.session_changes) ? snap.session_changes : [];
     const stored = snap.preferences || {};
-    prefs = { model: stored.model ?? (session && session.model) ?? '', run_mode: stored.run_mode ?? (session && session.run_mode) ?? 'ask' };
+    prefs = { ...stored, model: stored.model ?? (session && session.model) ?? '', run_mode: stored.run_mode ?? (session && session.run_mode) ?? 'ask' };
     active = snap.active_turn && snap.active_turn.stream_id !== finishedStream ? snap.active_turn : null;
     work = readWork(snap);
+    queue = Array.isArray(snap.queue) ? snap.queue : [];
     forcedRunning = false;
     liveSteps = new Map();
     if (active) {
@@ -132,7 +157,6 @@ function createChatRoomView({
       }
     } else {
       live = null;
-      liveRenderer.reset();
     }
     loaded = true;
     failed = false;
@@ -140,6 +164,7 @@ function createChatRoomView({
   }
 
   async function readOnce() {
+    const first = !loaded;
     try {
       const snap = await transport.command('sessions.snapshot', { session_id: sessionId, limit: PAGE });
       if (!alive) return;
@@ -150,105 +175,65 @@ function createChatRoomView({
       if (loaded) setProblem(refusalText(error && error.reason, jt));
     }
     renderAll();
+    if (!loaded) return;
+    if (first) void finder.ready({ ...nodes, has: (id) => messages.some((row) => row.message_id === id), hasMore: () => hasMore, loadEarlier });
+    files.ask();
   }
 
-  async function requestRead() {
-    if (!alive) return;
-    if (reading) { readAgain = true; return; }
-    reading = true;
-    try {
-      do { readAgain = false; await readOnce(); } while (readAgain && alive);
-    } finally { reading = false; }
+  const requestRead = oneAtATime(readOnce, () => alive);
+
+  // One read at a time, a second ask joins it. Resolves false when the page could not be read.
+  function loadEarlier(limit = PAGE) {
+    if (messages.length) paging = paging || readEarlier(limit).finally(() => { paging = null; });
+    return paging || Promise.resolve(false);
   }
 
-  async function loadEarlier() {
-    if (paging || !messages.length) return;
-    paging = true;
+  async function readEarlier(limit) {
+    list.setLoadingEarlier(true);
     try {
-      const snap = await transport.command('sessions.snapshot', { session_id: sessionId, limit: PAGE, before_message_id: messages[0].message_id });
-      if (!alive) return;
+      const snap = await transport.command('sessions.snapshot', { session_id: sessionId, limit, before_message_id: messages[0].message_id });
+      if (!alive) return false;
       messages = (Array.isArray(snap.messages) ? snap.messages : []).concat(messages);
       hasMore = snap.has_more === true;
-      renderMessages(true);
+      keeper.holdAt(nodes.list.querySelector('[data-msg-id]'), () => renderMessages({ quiet: true }));
+      return true;
     } catch (error) {
       if (alive) setProblem(refusalText(error && error.reason, jt));
-    } finally { paging = false; }
-  }
-
-  // ---- scroll management ----
-
-  function isNearBottom() {
-    if (!nodes.body) return true;
-    return nodes.body.scrollHeight - nodes.body.scrollTop - nodes.body.clientHeight < NEAR_BOTTOM_PX;
-  }
-
-  function updateJumpPill() {
-    if (!nodes.jump || !nodes.body) return;
-    const scrollable = nodes.body.scrollHeight - nodes.body.clientHeight > NEAR_BOTTOM_PX;
-    nodes.jump.hidden = !scrollable || isNearBottom();
-  }
-
-  function stickScroll() {
-    if (pinnedToBottom && nodes.body) nodes.body.scrollTop = nodes.body.scrollHeight;
-    updateJumpPill();
-  }
-
-  // ---- work line, messages & live tail ----
-
-  function workLine(steps, { key, current, thinking = '' }) {
-    const elapsedSec = live && live.startedAt ? Math.max(0, Math.floor((Date.now() - live.startedAt) / 1000)) : 0;
-    return renderWorkLine(doc, {
-      steps,
-      current,
-      thinking,
-      open: expanded.has(key),
-      elapsedSec,
-      hasLiveText: Boolean(live && live.text),
-      hasLiveThinking: Boolean(live && live.thinking),
-      pauseDisabled: !work.id || work.revision < 0,
-      pauseAriaDesc: work.id ? '' : jt('remote.pwa.chat.pauseOff', 'Pausing is not available for this turn.'),
-      jt,
-      toolWords,
-      renderDiff,
-      onToggle: () => {
-        if (expanded.has(key)) expanded.delete(key); else expanded.add(key);
-        if (key === 'live') renderWorkSlot();
-        else renderMessages();
-      },
-      onPause: () => { void control('chat.pause'); },
-    });
-  }
-
-  async function pickNextStep(callId, action) {
-    if (sending || !connected() || running()) return;
-    nextStepPicked.set(callId, action.label);
-    renderMessages();
-    try {
-      const reply = await transport.command('chat.send', { session_id: sessionId, text: action.message });
-      if (!alive) return;
-      finishedStream = '';
-      live = newLive(reply && reply.stream_id);
-      active = { stream_id: live.streamId };
-      syncClockTimer();
-      renderAll();
-      void requestRead();
-    } catch (error) {
-      if (!alive) return;
-      nextStepPicked.delete(callId);
-      setProblem(chatProblemText(error, refusalText, jt));
-      renderMessages();
+      return false;
+    } finally {
+      if (alive) list.setLoadingEarlier(false);
     }
   }
 
-  function renderMessages(keepScroll = false) {
+  // ---- work line, messages & live reply ----
+
+  function renderWorkSlot() {
     if (!container) return;
-    const body = nodes.body;
-    const before = body.scrollHeight;
-    renderMessageList(doc, {
-      listNode: nodes.list,
-      earlierNode: nodes.earlier,
-      proposalsNode: nodes.proposals,
-      container,
+    const shown = loaded && (running() || work.paused || posting);
+    const line = shown ? liveLineModel({
+      live, work, jt, starting: posting && !running(), steps: collectTurnSteps(messages, liveSteps),
+    }) : null;
+    slot.render({ loaded, failed, line });
+  }
+
+  function renderTail() {
+    pacer.drew();
+    if (!container) return;
+    if (live) dropStored(live, messages);
+    renderWorkSlot();
+    liveRenderer.render(doc, nodes.liveWrap, {
+      loaded,
+      active: running() || work.paused,
+      text: live && live.text ? live.text : '',
+    });
+    keeper.stick();
+  }
+
+  // `quiet` draws an earlier page, where nothing arrives and the reader's place is the caller's to keep.
+  function renderMessages({ quiet = false } = {}) {
+    if (!container) return;
+    const taken = outbox.settle(messages);
+    list.render({
       messages,
       proposals,
       hasMore,
@@ -257,174 +242,107 @@ function createChatRoomView({
       paused: work.paused,
       sending,
       connected: connected(),
-      sessionId,
-      assetUrl,
-      jt,
-      expanded,
-      nextStepPicked,
-      msgNodeCache,
-      workLine,
-      onLoadEarlier: () => { void loadEarlier(); },
-      onPickNextStep: (callId, action) => { void pickNextStep(callId, action); },
-      onOpenLightbox: (close) => { clearOverlays(); closeOverlay = close; },
+      full: fullOn(),
+      quiet,
+      taken,
+      hadLive: !nodes.liveWrap.hidden,
     });
-    if (keepScroll) body.scrollTop += body.scrollHeight - before;
-    else stickScroll();
-  }
-
-  function renderWorkSlot() {
-    if (!container) return;
-    renderWorkSlotNode(doc, nodes.work, {
-      loaded,
-      failed,
-      running: running(),
-      paused: work.paused,
-      steps: collectTurnSteps(messages, liveSteps),
-      thinking: live && live.thinking ? live.thinking : '',
-      jt,
-      workLine,
-      onRetry: () => { failed = false; renderWorkSlot(); void requestRead(); },
-    });
-  }
-
-  function renderTail() {
-    cancelTailSchedule();
-    tailDrawnAt = Date.now();
-    if (!container) return;
-    renderWorkSlot();
-    liveRenderer.render(doc, nodes.liveWrap, {
-      loaded,
-      active: running() || work.paused,
-      text: live && live.text ? live.text : '',
-    });
-    renderCards();
-    stickScroll();
-  }
-
-  function scheduleTailRender() {
-    const wait = tailDrawnAt + deltaRenderMs - Date.now();
-    const fire = () => { tailTimer = null; tailRaf = null; if (alive) renderTail(); };
-    const win = doc && doc.defaultView;
-    const raf = win && typeof win.requestAnimationFrame === 'function' ? win.requestAnimationFrame.bind(win) : null;
-    if (wait <= 0) {
-      if (deltaRenderMs === 0 || !raf) { renderTail(); return; }
-      if (tailRaf === null) tailRaf = raf(fire);
-    } else if (tailTimer === null && tailRaf === null) {
-      tailTimer = setTimeout(() => {
-        tailTimer = null;
-        if (raf) tailRaf = raf(fire);
-        else fire();
-      }, wait);
-    }
-  }
-
-  // ---- approval cards ----
-
-  async function answer(item, info, decision) {
-    if (answering.has(info.key)) return;
-    answering.add(info.key);
-    cardNote = '';
-    renderCards();
-    const outcome = await sendAnswer({ state, transport }, item, answerRequest(item, decision));
-    answering.delete(info.key);
-    if (!alive) return;
-    if (outcome.stale) cardNote = noticeText('answered', jt);
-    else if (!outcome.ok) cardNote = refusalText(outcome.reason, jt);
-    else nav.refresh(['inbox', 'sessions']);
-    renderCards();
-  }
-
-  function renderCards() {
-    if (!container) return;
-    const items = state.get().inbox.filter((item) => item.session_id === sessionId);
-    shownInbox = state.get().inbox;
-    renderApprovalTray(doc, nodes.cards, {
-      items,
-      answering,
-      cardNote,
-      jt,
-      describeItem,
-      onOpenItem: (info) => nav.go(info.route, { key: info.key }),
-      onAnswer: (item, info, decision) => { void answer(item, info, decision); },
-    });
+    if (!quiet) keeper.stick();
   }
 
   // ---- composer, Quick Steer & Stop-to-Steer ----
 
   function setProblem(text, offer = false) {
-    nodes.problem.textContent = text;
-    if (nodes.offer) { nodes.offer.remove(); nodes.offer = null; }
-    if (offer && text) {
-      nodes.offer = button(doc, { id: 'steer-offer', variant: 'ghost', size: 'sm', label: jt('remote.pwa.chat.steerInstead', 'Send it as a change of course') });
-      nodes.offer.addEventListener('click', () => { void deliver('chat.steer'); });
-      nodes.problem.after(nodes.offer);
-    }
-  }
-
-  function autosize() {
-    const control = nodes.control;
-    control.style.height = '';
-    if (control.value && control.scrollHeight > 0) {
-      control.style.height = `${Math.min(control.scrollHeight, MAX_FIELD_PX)}px`;
-    }
-    syncField();
+    composer.setProblem(text, offer ? { steer: () => { void deliver('chat.steer'); }, queue: () => { void deliver('chat.queue_add'); } } : null);
   }
 
   function syncField() {
     if (!container) return;
-    syncComposerField(doc, nodes, {
+    // Nothing said yet, nothing running and nothing on its way: the chat greets.
+    const fresh = loaded && !messages.length && !running() && !work.paused && !sending && !nodes.pending.childElementCount;
+    hello(fresh);
+    composer.sync({
       connected: connected(),
+      loaded,
+      fresh,
+      model: modelLabel(prefs.model, state.get().bootstrap?.models, jt),
+      modelShort: shortModelLabel(prefs.model, state.get().bootstrap?.models, jt),
+      mode: modeLabel(shownMode(prefs), jt),
+      runMode: shownMode(prefs),
       running: running(),
       paused: work.paused,
       sending,
+      posting,
       recording: Boolean(media && media.isRecording()),
       typed: hasDraft(),
       mediaBusy: media.isBusy(),
+      queuesOnly: media.hasFiles(),
       voiceAvailable: media.voiceAvailable(),
-      workId: work.id, workRevision: work.revision, desktopOnlyTools: session && session.desktop_only_tools,
-      jt,
-      onResume: () => { void control('chat.resume'); },
-      onStop: () => { void stopTurn(); },
-      onVoice: () => { void media.startVoice(); },
-      onSteer: (label) => { void deliver('chat.steer', label); },
+      workId: work.id,
+      workRevision: work.revision,
+      // With Full control this phone may use them.
+      desktopOnlyTools: prefs.pc_tools ? [] : session && session.desktop_only_tools,
     });
+    pcLine.sync(prefs, connected());
+    queueView.sync(queue, connected());
+    actions.sync();
   }
 
+  function turnStarted(reply) {
+    finishedStream = '';
+    keeper.pin();
+    const streamId = reply && reply.stream_id;
+    if (!live || !streamId || live.streamId !== streamId) live = newLive(streamId);
+    active = { stream_id: live.streamId };
+    syncClockTimer();
+    renderAll();
+    void requestRead();
+  }
+
+  // Sends the field's text (or `overrideText`) as a new message, a steer or a waiting message. Resolves true when the PC took it.
   async function deliver(operation, overrideText = null) {
-    const text = overrideText !== null ? String(overrideText).trim() : nodes.control.value.trim();
-    const ids = overrideText !== null ? [] : media.attachmentIds();
-    if (sending || !connected() || (!text && ids.length === 0)) return;
+    const typed = overrideText === null;
+    const text = String(typed ? composer.value() : overrideText).trim();
+    const ids = typed ? media.attachmentIds() : [];
+    if (sending || !connected() || (!text && ids.length === 0) || (typed && media.isBusy())) return false; // nor while one uploads (JB-521)
+    if (operation === 'chat.steer' && typed && media.hasFiles()) operation = 'chat.queue_add'; // only pictures steer (JB-485)
+    finder.stop(); // sending goes to the end, so a message still being looked for is left
     sending = true;
+    posting = operation === 'chat.send';
     setProblem('');
+    const sent = posting ? outbox.post(text, { typed, messages, loaded }) : null;
+    steering = typed && !posting ? text : '';
+    const toDraft = steering ? draftKeeper(sessionId, text) : (sent && sent.toDraft);
+    renderWorkSlot();
     syncField();
+    keeper.stick();
     try {
       const reply = await transport.command(operation, { session_id: sessionId, text, ...(ids.length ? { attachment_ids: ids } : {}) });
-      if (!alive) return;
-      if (overrideText === null) {
-        nodes.control.value = '';
-        nodes.control.style.height = '';
-        media.clearAttachments();
-      }
-      if (operation === 'chat.send') {
-        finishedStream = '';
-        pinnedToBottom = true;
-        live = newLive(reply && reply.stream_id);
-        active = { stream_id: live.streamId };
-        syncClockTimer();
-        renderAll();
-        void requestRead();
-      }
+      if (!alive) return true;
+      if (sent) turnStarted(reply);
+      else if (typed) outbox.steerTaken(text, ids);
+      if (operation === 'chat.queue_add') void requestRead();
+      return true;
     } catch (error) {
-      if (!alive) return;
-      const busy = error && error.reason === 'session_busy';
-      if (busy) { forcedRunning = true; void requestRead(); }
-      if (ids.length && !['network', 'session_busy'].includes(error && error.reason)) media.clearAttachments();
-      setProblem(chatProblemText(error, refusalText, jt), busy && operation === 'chat.send');
-      if (error && error.reason === 'stale_approval') void requestRead();
+      if (alive) outbox.failed(error, { operation, sent, typed, ids });
+      else if (toDraft && !(sent && sent.arrived())) toDraft(problemText(error));
+      return false;
     } finally {
       sending = false;
-      syncField();
+      posting = false;
+      steering = '';
+      if (alive) { renderWorkSlot(); syncField(); }
     }
+  }
+
+  async function pickNextStep(callId, action) {
+    if (sending || !connected() || running()) return;
+    nextStepPicked.set(callId, action.label);
+    renderMessages();
+    const taken = await deliver('chat.send', action.message);
+    if (taken || !alive) return;
+    nextStepPicked.delete(callId);
+    renderMessages();
   }
 
   async function stopTurn() {
@@ -433,7 +351,7 @@ function createChatRoomView({
     try {
       await transport.command('chat.stop', { session_id: sessionId, ...(streamId ? { stream_id: streamId } : {}) });
     } catch (error) {
-      if (alive) { setProblem(chatProblemText(error, refusalText, jt)); void requestRead(); }
+      if (alive) { setProblem(problemText(error)); void requestRead(); }
     }
   }
 
@@ -442,9 +360,19 @@ function createChatRoomView({
     try {
       await transport.command(operation, { session_id: sessionId, work_id: work.id, expected_revision: work.revision });
     } catch (error) {
-      if (alive) setProblem(chatProblemText(error, refusalText, jt));
+      if (alive) setProblem(problemText(error));
     }
     void requestRead();
+  }
+
+  async function disarm() {
+    try {
+      const answer = await transport.command('full_auto.disarm', { session_id: sessionId });
+      prefs = { ...prefs, full_auto: answer.full_auto };
+    } catch (error) {
+      if (alive) setProblem(refusalText(error && error.reason, jt));
+    }
+    if (alive) syncField();
   }
 
   // ---- events ----
@@ -455,16 +383,26 @@ function createChatRoomView({
     live = applied.live;
     if (applied.gap) void requestRead();
     syncClockTimer();
-    scheduleTailRender();
+    pacer.schedule();
   }
 
   function onEvent(event) {
     if (!alive) return;
-    if (event.type === 'resync_required') { void requestRead(); return; }
-    if (event.session_id !== sessionId) return;
+    if (event.type === 'resync_required') { files.turnFinished(); void requestRead(); return; }
     const data = event.data || {};
-    if (event.type === 'session_gone') { alive = false; clearOverlays(); if (media) media.dispose(); return; }
+    // Its settings or its waiting messages changed, here, at the PC or on another phone.
+    if (event.type === 'sessions_changed' && data.session_ids?.includes(sessionId)) void requestRead();
+    if (event.session_id !== sessionId) return;
+    if (event.type === 'session_gone') {
+      alive = false;
+      gone = true;
+      forgetChatDraft(sessionId);
+      clearOverlays();
+      if (media) media.dispose();
+      return;
+    }
     if (event.type === 'delta') onDelta(data);
+    else if (event.type === 'draft_discarded') { discardDraft(live, data.stream_id); void requestRead(); }
     else if (event.type === 'turn_started') {
       finishedStream = '';
       if (!live || live.streamId !== data.stream_id) live = newLive(data.stream_id);
@@ -473,18 +411,19 @@ function createChatRoomView({
       void requestRead();
     } else if (event.type === 'tool_changed') {
       if (!live) { live = newLive(data.stream_id); void requestRead(); }
+      noteStep(live, String(data.call_id));
       liveSteps.set(String(data.call_id), { call_id: String(data.call_id), tool_name: data.tool_name, status: data.status });
       renderWorkSlot();
-      stickScroll();
+      keeper.stick();
     } else if (event.type === 'turn_finished') {
       finishedStream = String(data.stream_id || '');
+      files.turnFinished();
       void requestRead();
-    } else if (event.type === 'pending_changed') renderCards();
-    else if (event.type === 'steer_changed' || (event.type === 'message_changed' && !running())) void requestRead();
+    } else if (event.type === 'pending_changed') tray.render();
+    else if (event.type === 'steer_changed') { closePiece(live); void requestRead(); } else if (event.type === 'message_changed' && !running()) void requestRead();
   }
 
   // ---- header, build & lifecycle ----
-
   function updateHeader() {
     const snap = state.get();
     nav.setHeader(buildChatHeader(doc, {
@@ -492,24 +431,22 @@ function createChatRoomView({
       sessionId,
       sessions: snap.sessions,
       bootstrap: snap.bootstrap,
-      prefs,
       loaded,
       sessionChanges,
       jt,
-      modelLabel,
-      modeLabel,
-      onOpenModelMode: () => media.openModelModeSheet(),
-      onOpenChanges: () => {
-        clearOverlays();
-        closeOverlay = openChangesSheet(doc, container, sessionChanges, { jt, renderDiff });
-      },
+      more: fullOn() ? menu.node : null,
+      ...files.header(session, sessionChanges),
     }));
   }
 
+  // The finished reply replaces the live one here, in one task, so no frame shows both or neither.
   function renderAll() {
     if (!container) return;
+    const restorePlace = keeper.holdReply(nodes);
     renderMessages();
     renderTail();
+    restorePlace();
+    tray.render();
     syncField();
     updateHeader();
   }
@@ -524,21 +461,76 @@ function createChatRoomView({
       sessionId,
       env,
       getPreferences: () => prefs,
-      onPreferences: (next) => { prefs = { ...prefs, ...next }; updateHeader(); },
+      getSession: () => session,
+      onPreferences: (next) => { prefs = { ...prefs, ...next }; syncField(); },
       onProblem: (text) => setProblem(text),
       onChange: () => syncField(),
       onVoiceSend: () => { void deliver(running() ? 'chat.steer' : 'chat.send'); },
     });
-    const sendNow = () => { void deliver(running() ? 'chat.steer' : 'chat.send'); };
-    nodes = buildChatDom(doc, container, {
+    nodes = buildChatDom(doc);
+    queueView = createQueue(doc, {
+      jt, transport, sessionId, host: container, wanted: () => alive, reread: requestRead, onProblem: (text) => setProblem(text), problemText,
+    });
+    menu = createChatMenu(doc, {
+      jt, state, transport, nav, sessionId, host: container, env, beforeOpen: clearOverlays, busy: running,
+      getSession: () => session, getPreferences: () => prefs, onPreferences: (next) => { prefs = { ...prefs, ...next }; syncField(); },
+    });
+    actions = createMessageActions(doc, {
+      jt, transport, state, nav, sessionId, host: container, wanted: () => alive, running, onTurn: turnStarted, onProblem: (text) => setProblem(text), problemText,
+    });
+    pcLine = createPcLine(doc, {
       jt,
+      onDisarm: () => { void disarm(); },
+      onLook: () => {
+        clearOverlays();
+        closeOverlay = openPicture(doc, container, { jt, transport, sessionId, canStop: running, onStop: () => { void stopTurn(); } });
+      },
+    });
+    composer = createComposer(doc, {
+      jt,
+      pcLine: pcLine.node,
+      queueLine: queueView.node,
       mediaNode: media.node,
-      onScroll: () => { pinnedToBottom = isNearBottom(); updateJumpPill(); },
-      onJump: () => { pinnedToBottom = true; nodes.body.scrollTop = nodes.body.scrollHeight; updateJumpPill(); },
       onPlus: () => media.openSheet(),
-      onInput: autosize,
-      onSubmit: sendNow,
-      onSend: sendNow,
+      onModel: () => media.openModels(),
+      onMode: () => media.openModes(),
+      onInput: () => { keeper.hold(() => composer.autosize()); syncField(); },
+      onSend: () => { void deliver(running() ? 'chat.steer' : 'chat.send'); },
+      onQueue: () => { void deliver('chat.queue_add'); },
+      onStop: () => { void stopTurn(); },
+      onResume: () => { void control('chat.resume'); },
+      onVoice: () => { void media.startVoice(); },
+      onSteer: (label) => { void deliver('chat.steer', label); },
+    });
+    keeper = createScrollKeeper(doc, {
+      jt, body: nodes.body, watched: [nodes.earlier, nodes.list, nodes.proposals, nodes.pending, nodes.tail],
+    });
+    container.appendChild(el(doc, 'div', { className: 'rp-stage' }, [nodes.body, keeper.pill]));
+    container.appendChild(composer.node);
+    lines = createWorkLines(doc, {
+      jt, toolWords, renderDiff, host: container, finished: () => finishedTurn(messages), onPause: () => { void control('chat.pause'); },
+    });
+    list = createMessageList(doc, {
+      nodes,
+      jt,
+      sessionId,
+      assetUrl,
+      lines,
+      menu: actions,
+      picked: nextStepPicked,
+      onPickNextStep: (callId, action) => { void pickNextStep(callId, action); },
+      onOpenImage: ({ src, name }) => { clearOverlays(); closeOverlay = openLightbox(doc, container, { src, name, jt }); },
+      onLoadEarlier: () => { void loadEarlier(); },
+    });
+    slot = createWorkSlot(doc, nodes.work, {
+      jt, lines, onRetry: () => { failed = false; renderWorkSlot(); void requestRead(); },
+    });
+    hello = createHello(doc, nodes.body, jt);
+    tray = createApprovalTray(doc, nodes.cards, {
+      jt, state, transport, nav, sessionId, wanted: () => alive,
+    });
+    outbox = createOutbox(doc, nodes.pending, {
+      jt, sessionId, composer, media, keeper, problemText, onProblem: setProblem, onChange: syncField, reread: requestRead, onBusy: () => { forcedRunning = true; },
     });
   }
 
@@ -547,17 +539,30 @@ function createChatRoomView({
     doc = host.ownerDocument;
     sessionId = String(params.session_id || '');
     alive = true;
-    pinnedToBottom = true;
-    msgNodeCache.clear();
+    gone = false;
     nextStepPicked.clear();
     liveRenderer.reset();
     clear(host);
     build();
-    shownInbox = state.get().inbox;
+    finder = createMessageFinder({ doc, state, sessionId, jt, at: params.at });
+    files = createFilesEntry({
+      state, transport, nav, sessionId, wanted: () => alive, busy: running, onAnswer: updateHeader, beforeOpen: () => finder.keep(nodes),
+    });
+    const draft = readChatDraft(sessionId);
+    if (draft) composer.setValue(draft);
+    stopTaking = takeReturns(sessionId, outbox.takeBack);
     lastConnection = state.get().connection;
+    hadFull = fullOn();
     unsubscribe = state.subscribe((next) => {
       if (!alive || !container) return;
-      if (next.inbox !== shownInbox) renderCards();
+      tray.follow(next.inbox);
+      if (fullOn() !== hadFull) {
+        // Which rows may be acted on is the PC's answer, so it is asked again.
+        hadFull = fullOn();
+        if (!hadFull) { menu.close(); actions.close(); }
+        renderAll();
+        void requestRead();
+      }
       if (next.connection !== lastConnection) {
         const back = lastConnection !== 'open' && next.connection === 'open';
         lastConnection = next.connection;
@@ -566,26 +571,24 @@ function createChatRoomView({
       }
     });
     renderAll();
-    const vv = doc && doc.defaultView && doc.defaultView.visualViewport;
-    if (vv && typeof vv.addEventListener === 'function') {
-      const onVv = () => { if (alive) stickScroll(); };
-      vv.addEventListener('resize', onVv);
-      nodes.unbindVv = () => vv.removeEventListener('resize', onVv);
-    }
     void requestRead();
   }
 
   function unmount() {
     alive = false;
-    if (nodes.unbindVv) nodes.unbindVv();
-    cancelTailSchedule();
+    if (finder) finder.dispose();
+    pacer.cancel();
     if (clockTimer !== null) { clearInterval(clockTimer); clockTimer = null; }
     clearOverlays();
     if (unsubscribe) unsubscribe();
     unsubscribe = null;
+    if (stopTaking) stopTaking();
+    if (composer && !gone) keepChatDraft(sessionId, steering && composer.value().trim() === steering ? '' : composer.value());
+    if (outbox) outbox.dispose();
+    if (keeper) keeper.dispose();
     if (media) media.dispose();
     media = null;
-    msgNodeCache.clear();
+    composer = null;
     if (container) clear(container);
     container = null;
     nodes = {};
@@ -594,4 +597,4 @@ function createChatRoomView({
   return Object.freeze({ mount, unmount, onEvent });
 }
 
-module.exports = { createChatRoomView, readWork };
+module.exports = { createChatRoomView };

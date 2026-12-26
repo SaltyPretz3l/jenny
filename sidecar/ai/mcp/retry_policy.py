@@ -24,7 +24,9 @@ def should_retry_tool_call(
 ) -> MCPRetryDecision:
     """Decide whether a failed MCP tool call may be replayed.
 
-    Retryable transport failures can trigger a bounded reconnect. The actual
+    Retryable transport failures can trigger a bounded reconnect. An error the
+    server itself answered is not one: it is alive, and restarting it would kill
+    what it runs (the local tools server owns every background job). The actual
     call is replayed only for read-only tools, where repeating the request does
     not create duplicate side effects.
     """
@@ -32,6 +34,7 @@ def should_retry_tool_call(
         return MCPRetryDecision(retry=False, reconnect=False)
     if attempts_completed >= max(1, max_attempts):
         return MCPRetryDecision(retry=False, reconnect=False)
-    if side_effecting is not False:
-        return MCPRetryDecision(retry=False, reconnect=True)
-    return MCPRetryDecision(retry=True, reconnect=True)
+    return MCPRetryDecision(
+        retry=side_effecting is False,
+        reconnect=not error.response_received,
+    )

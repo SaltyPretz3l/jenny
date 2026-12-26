@@ -230,8 +230,11 @@ function createUnifiedSearch({
         if (!can('project.files.read', resource)) continue;
         const names = await fileNames(projectId).catch(() => null);
         if (!Array.isArray(names) || !can('project.files.read', resource)) continue; // again: the walk awaited
+        const before = files.length;
         for (const entry of names) {
           await tick();
+          // Again, as of now (JB-470): a project the caller lost during the walk gives none of its names.
+          if (!can('project.files.read', resource)) { files.length = before; break; }
           if (partial || spent() || files.length >= room) break;
           const filePath = textOf(entry?.path);
           const name = filePath.slice(filePath.lastIndexOf('/') + 1);

@@ -43,6 +43,9 @@ test('plain words and the matching recovery follow the cause', () => {
   assert.equal(causeSentence(other), 'Ollama: unexpected EOF');
   assert.equal(causePhrase(other), 'unexpected EOF');
   assert.deepEqual(recoveryActions(other), ['retry', 'copyDetails']);
+  // Row 262 E: a build that could not read the projector also offers the model's text without it.
+  assert.deepEqual(recoveryActions({ ...other, message: 'llama_server_model_unsupported:bundled:projector' }), ['retry', 'textOnce', 'copyDetails']);
+  assert.deepEqual(recoveryActions({ ...other, message: 'llama_server_model_unsupported:custom:chat_template' }), ['retry', 'copyDetails']);
   assert.equal(causeSentence({ ...other, message: '', engine: 'openai-compatible' }), 'llama-server could not load it.');
   // Row 54: a stamped record names the managed server it belonged to on every surface.
   assert.equal(causeSentence({ ...other, message: '', engine: 'openai-compatible', managed: 'ninfer' }), 'NInfer could not load it.');
@@ -89,6 +92,17 @@ test('engineLabel names NInfer for the openai-compatible engine only when the sn
   assert.equal(engineLabel('openai-compatible', { runtime: { managed_server: { kind: 'strata', state: 'ready' } } }), 'Strata');
 });
 
+test('a load refused because other programs hold the card names them, and offers a retry before models that fit', () => {
+  const read = readModelLoadFailure(backend({ ...OOM, gpu_holders: [{ program: 'llama-server.exe', mb: 11082 }, { program: 'game.exe', mb: 2048 }, { program: '', mb: 9 }] }));
+  assert.equal(causeSentence(read), 'Other programs are using the GPU memory it needs: llama-server.exe (10.8 GB), game.exe (2.0 GB). Close them, then load it again.');
+  assert.equal(causePhrase(read), 'llama-server.exe is using the GPU memory');
+  assert.deepEqual(recoveryActions(read), ['retry', 'showFits']);
+  assert.match(failureDetails(read), /\ngpu_holders: llama-server\.exe \(10\.8 GB\), game\.exe \(2\.0 GB\)$/);
+  for (const gpu_holders of [null, 'x', [], [{}], [{ program: 'a', mb: 'b' }]]) {
+    assert.deepEqual(recoveryActions(readModelLoadFailure(backend({ ...OOM, gpu_holders }))), ['loadSmaller', 'showFits']);
+  }
+});
+
 test('row 197 R3b: a failure the Live tab caused names the program and offers to stop it before a retry', () => {
   const live = { ...OOM, engine: 'openai-compatible', live_run: { project_id: 'proj-1', program: 'game.exe' } };
   const read = readModelLoadFailure(backend(live));
@@ -108,4 +122,40 @@ test('row 197 R3b: a failure the Live tab caused names the program and offers to
     assert.equal(Object.hasOwn(plain, 'liveRun'), false, JSON.stringify(live_run));
     assert.deepEqual(recoveryActions(plain), ['loadSmaller', 'showFits']);
   }
+});
+
+test('row 262 D: copy details adds the managed build facts that survive the reader, after the base facts', () => {
+  const failure = {
+    cause: 'other', message: 'llama_server_model_unsupported:bundled:projector', at: '2026-12-21T13:51:15.000Z',
+    engine: 'openai-compatible', model: 'muse-glimmer-1.5-30b-uncensored-q5_k_m',
+    detail: { runtime_source: 'bundled', runtime_build: 10749, projector_type: 'muse-glimmer-1.5', exit_code: 1, path: 'C:\\x' },
+  };
+  const read = readModelLoadFailure(backend(failure));
+  assert.deepEqual(read.detail, { runtime_source: 'bundled', runtime_build: 10749, projector_type: 'muse-glimmer-1.5', exit_code: 1 });
+  assert.equal(failureDetails(read), [
+    'model: muse-glimmer-1.5-30b-uncensored-q5_k_m', 'engine: openai-compatible', 'cause: other',
+    'at: 2026-12-21T13:51:15.000Z', 'message: llama_server_model_unsupported:bundled:projector',
+    'runtime_source: bundled', 'runtime_build: 10749', 'projector_type: muse-glimmer-1.5', 'exit_code: 1',
+  ].join('\n'));
+  assert.equal(readModelLoadFailure(backend({ ...failure, detail: { projector_type: '<b>' } })).detail, undefined);
+  // A build reviewed to reject the chat template too: Copy details says so, and text only is not offered.
+  const template = readModelLoadFailure(backend({ ...failure, detail: { runtime_build: 10749, chat_template: 'rejects' } }));
+  assert.deepEqual(template.detail, { runtime_build: 10749, chat_template: 'rejects' });
+  assert.match(failureDetails(template), /\nchat_template: rejects$/);
+  assert.deepEqual(recoveryActions(template), ['retry', 'copyDetails']);
+  assert.deepEqual(recoveryActions(read), ['retry', 'textOnce', 'copyDetails']);
+  assert.equal(readModelLoadFailure(backend({ ...failure, detail: { chat_template: 'reads' } })).detail, undefined);
+});
+
+test('a cloud engine is named as a person names it, and its model without the routing prefix (owner, 2026-12-25)', () => {
+  const { cloudEngineName, plainModelId } = require('../renderer/shared/model-load-failure');
+  const { API_PROVIDER_PRESETS } = require('../services/backend/api-provider-presets');
+  for (const preset of API_PROVIDER_PRESETS) {
+    assert.equal(cloudEngineName('api-provider', `api-provider/${preset.id}/some/model`), preset.label, 'the renderer copy equals the preset');
+  }
+  assert.equal(cloudEngineName('api-provider', 'api-provider/gate-endpoint/gate-model'), 'Gate endpoint', 'a custom endpoint');
+  assert.equal(cloudEngineName('api-provider', ''), 'API provider');
+  assert.deepEqual(['chatgpt', 'codex-cli', 'ollama', ''].map((engine) => cloudEngineName(engine)), ['ChatGPT', 'Codex CLI', '', '']);
+  assert.equal(plainModelId('api-provider/openrouter/openai/gpt-6-luna'), 'openai/gpt-6-luna');
+  assert.equal(plainModelId('qwen3:8b'), 'qwen3:8b');
 });

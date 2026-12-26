@@ -264,7 +264,6 @@ test('a redraw keeps the People column where it was scrolled', async (t) => {
 
 for (const [name, options] of [
   ['a member of a team hosted here', { host: hostState(), teams: [snapshot({ role: 'member', member_id: DOT })] }],
-  ['an owner whose team is hosted elsewhere', { teams: [snapshot({ team_id: OTHER })] }],
   ['an owner who is not connected to the team hosted here', { host: hostState(), teams: [snapshot({ state: 'reconnecting' })] }],
   ['an owner whose server is not running', { host: hostState({ state: 'stopping' }), teams: [snapshot()] }],
 ]) {
@@ -278,6 +277,14 @@ for (const [name, options] of [
     assert.equal(h.view.qa('.team-people .team-row__name').some((el) => /Maya/.test(el.textContent)), false, 'a pending person is not listed under People');
   });
 }
+
+test('an owner whose team is hosted elsewhere lets people in from the Team tab', async (t) => {
+  const h = await open({ teams: [snapshot({ team_id: OTHER })] });
+  t.after(h.restore);
+  h.view.q('[data-team-action="admit"]').click();
+  await flush();
+  assert.deepEqual(h.sent('memberAdmit').map((call) => call.payload), [{ team_id: OTHER, member_id: MAYA }]);
+});
 
 // ---------------------------------------------------------------- switcher
 

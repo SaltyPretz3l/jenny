@@ -250,7 +250,8 @@ def wrap_fenced_operation_admission(admission: Any, record: ChildControlRecord |
             )
         return admission(**fields)
 
-    for attr in ("acquire_resource", "helper_worktree", "set_execution_context"):
+    for attr in ("acquire_resource", "helper_worktree", "helper_batch", "set_execution_context",
+                 "tool_hook"):
         value = getattr(admission, attr, None)
         if value is not None:
             setattr(_fenced_admit, attr, value)

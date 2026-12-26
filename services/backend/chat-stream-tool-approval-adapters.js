@@ -155,6 +155,7 @@ const PROJECT_REFUSAL_REASONS = new Set([
   'invalid_input', 'missing', 'invalid_folder', 'root_folder', 'home_folder', 'protected_folder',
   'credential_folder', 'resolves_elsewhere', 'exists', 'not_allowed', 'disabled', 'unavailable',
 ]);
+const PROJECT_EXISTS_MESSAGE = 'The folder already has this project. Use it instead of making another one.';
 const REFUSAL_EXTRAS = Object.freeze(['folder', 'project_id', 'project_name']);
 
 const refusalExtras = (answer) => Object.fromEntries(
@@ -178,6 +179,7 @@ async function projectCreateRefusal(service, sessionId, callId, input) {
     ok: false,
     reason,
     ...refusalExtras(answer),
+    ...(reason === 'exists' ? { message: PROJECT_EXISTS_MESSAGE } : {}),
     note: 'The app refused this before asking the user; nothing was created.',
   });
 }

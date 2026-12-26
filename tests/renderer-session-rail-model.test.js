@@ -315,6 +315,20 @@ test('Context: a next-send estimate is a percent of the window, not of the auto-
   assert.deepEqual(model.buildSection('context', wrapper(estimate), jtPlain, { hub }).rows[0].ui, { open: ['skills'] });
 });
 
+test('Context: while a reply runs, the head, the bar and the table follow the ring\'s live count', () => {
+  const estimate = { used_tokens: 15000, capacity_tokens: 30000, compact_at_tokens: 24600, scope: 'next_send', breakdown: { messages: 15000 },
+    breakdown_detail: { version: 1, categories: [{ key: 'messages', tokens: 15000 }] }, auto_compact_ratio: 0.85 };
+  const at = (liveTokens, streaming = true) => model.buildSection('context', wrapper(estimate), jtPlain, { hub: { streaming, contextTable: { liveTokens } } });
+  assert.deepEqual([at(21000).valueText, at(21000).rows[0].amountText], ['70%', 'about 21k / 30k']);
+  assert.equal(at(21000).rows[0].projection.draft, 6000, 'the growth reads as Since last update, so the rows still add up');
+  assert.deepEqual([at(14600).valueText, at(14600).rows[0].projection.detail !== null], ['49%', true], 'the ring\'s own count; an estimate a little high is not a compaction');
+  const typing = model.buildSection('context', wrapper({ ...estimate, used_tokens: 16000, draft_tokens: 1000 }), jtPlain, { hub: { streaming: true, contextTable: { liveTokens: 15300 } } }).rows[0].projection;
+  assert.deepEqual([typing.used, typing.draft, typing.detail !== null], [15300, 300, true], 'the text being typed is not in the running request');
+  assert.deepEqual([at(9000).valueText, at(9000).rows[0].projection.detail], ['30%', null], 'compacted mid-turn: no old categories');
+  assert.equal(at(21000, false).valueText, '50%', 'a live count left over from an ended reply is not used');
+  assert.equal(at(null).valueText, '50%');
+});
+
 test('Context: Compact now says why it is off: busy, no seam, already running, too short; nothing says Summariz', () => {
   const off = (hub) => model.buildSection('context', wrapper({ used_tokens: 100, capacity_tokens: 1000, measurement: 'actual', scope: 'request' }), jtPlain, { hub }).rows[0].summarize;
   const ready = { seams: { compact: true }, messageCount: 4 };

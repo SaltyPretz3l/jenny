@@ -421,7 +421,7 @@ test('a stale attachment token whose origin is the CURRENT session becomes visib
 
 test('a background origin releases managed assets rejected by its queue capacity', async (t) => {
   const env = buildEnv();
-  env.state.attachments.queued = Array.from({ length: 8 }, (_, index) => ({
+  env.state.attachments.queued = Array.from({ length: 20 }, (_, index) => ({
     id: `full-${index}`, assetPath: `/tmp/full-${index}`,
   }));
   await withGlobalController(env.composerSessionStateController, async () => {
@@ -582,14 +582,14 @@ test('dropping the active session clears its live attachment queue', () => {
 
 // --- module-level: pure merge helper --------------------------------------
 
-test('mergeAttachmentsInto dedupes by identity and caps at 8', () => {
-  const existing = Array.from({ length: 7 }, (_, i) => ({ id: `existing-${i}`, path: `/p/${i}` }));
+test('mergeAttachmentsInto dedupes by identity and caps at 20', () => {
+  const existing = Array.from({ length: 19 }, (_, i) => ({ id: `existing-${i}`, path: `/p/${i}` }));
   const { next, droppedForCapacity, addedCount } = mergeAttachmentsInto(existing, [
     { id: 'existing-0', path: '/p/0' }, // duplicate, ignored
     { id: 'new-1', path: '/p/new1' },
-    { id: 'new-2', path: '/p/new2' }, // exceeds cap of 8
+    { id: 'new-2', path: '/p/new2' }, // exceeds the cap
   ]);
-  assert.equal(next.length, 8);
+  assert.equal(next.length, 20);
   assert.equal(addedCount, 1);
   assert.equal(droppedForCapacity, 1);
 });

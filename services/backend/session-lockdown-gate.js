@@ -4,8 +4,15 @@ const net = require('node:net');
 const toolManifest = require('../tools/tool-manifest.json');
 const { inferEngineTypeFromModel, resolveRequestedEngineType } = require('./backend-service-utils');
 const { isReservedTeamModelId, liveTeamSelection } = require('./team-engine-models');
+const { forcedLocalInference } = require('./api-provider-sidecar-config');
+const { isCloudModelName } = require('../model-size-class');
+const { DIGEST_NO_TOOLS_MARKER: NO_TOOLS_MARKER } = require('./application-turns');
+const { AI_ERROR_CODES } = require('./error-codes');
 
 const LOCKDOWN_REMOTE_ENGINE = 'lockdown_remote_engine';
+// What Force local turns off besides cloud models (owner, 2026-12-24); remote MCP servers are left out of the
+// sidecar's config (mcp-discovery-service.js). Commands, Python and local MCP servers keep their usual approvals.
+const FORCE_LOCAL_DENIED_TOOLS = Object.freeze(['browser', 'fetch_url', 'web_search']);
 const NETWORK_NONE = 'none';
 const NETWORK_POSSIBLE = 'possible';
 // What the openai-compatible endpoint counts as while a team model is live: the team engine port is a
@@ -57,9 +64,6 @@ const TOOL_NETWORK_CLASSIFICATION = Object.freeze({
   conversation_open: NETWORK_NONE,
   conversations_search: NETWORK_NONE,
   delegate: NETWORK_POSSIBLE,
-  session_spawn: NETWORK_POSSIBLE,
-  session_wait: NETWORK_NONE,
-  session_result: NETWORK_NONE,
   python_execute: NETWORK_POSSIBLE,
   dataset_inspect: NETWORK_NONE,
   dataset_query: NETWORK_NONE,
@@ -78,6 +82,7 @@ const TOOL_NETWORK_CLASSIFICATION = Object.freeze({
   exit_plan_mode: NETWORK_NONE,
   ask_user: NETWORK_NONE,
   suggest_next_step: NETWORK_NONE,
+  message_helper: NETWORK_NONE,
   propose_git_action: NETWORK_NONE,
   propose_command: NETWORK_NONE,
   propose_session: NETWORK_NONE,
@@ -88,6 +93,7 @@ const TOOL_NETWORK_CLASSIFICATION = Object.freeze({
   computer: NETWORK_POSSIBLE,
   // Row 197: a picture of a local window through the helper; the restart runs a build and a program like run_command.
   run_view_look: NETWORK_NONE,
+  view_picture: NETWORK_NONE, // the chat's own attachment store
   run_view_restart: NETWORK_POSSIBLE,
   // Session directory (row 69): local session index, runtime store and transcript reads only.
   sessions_list: NETWORK_NONE,
@@ -147,7 +153,9 @@ function isToolAvailableDuringSessionLockdown(toolName, active) {
 function applySessionLockdownToToolPreferences(toolPreferences, active) {
   if (!active) return toolPreferences;
   const source = toolPreferences && typeof toolPreferences === 'object' ? toolPreferences : {};
-  const explicitlyEnabled = Array.isArray(source.enabled_tools) ? source.enabled_tools : null;
+  // An empty allowlist means "no restriction" everywhere, so one that lockdown empties names a tool that does not exist
+  // (JB-436). The marker is never denied by name: the sidecar takes the denied names off the allowlist first.
+  const explicitlyEnabled = Array.isArray(source.enabled_tools) && source.enabled_tools.length ? source.enabled_tools : null;
   const allowedTools = Object.keys(TOOL_NETWORK_CLASSIFICATION)
     .filter((name) => TOOL_NETWORK_CLASSIFICATION[name] === NETWORK_NONE);
   const enabledTools = explicitlyEnabled
@@ -158,10 +166,10 @@ function applySessionLockdownToToolPreferences(toolPreferences, active) {
     if (classification === NETWORK_POSSIBLE) deniedTools.add(name);
   }
   for (const name of explicitlyEnabled || []) {
-    if (!isToolAvailableDuringSessionLockdown(name, true)) deniedTools.add(name);
+    if (name !== NO_TOOLS_MARKER && !isToolAvailableDuringSessionLockdown(name, true)) deniedTools.add(name);
   }
   return {
-    enabled_tools: [...new Set(enabledTools)].sort(),
+    enabled_tools: enabledTools.length ? [...new Set(enabledTools)].sort() : [NO_TOOLS_MARKER],
     disabled_tools: [...deniedTools].sort(),
     disabled_tool_families: Array.isArray(source.disabled_tool_families)
       ? [...source.disabled_tool_families] : [],
@@ -179,8 +187,10 @@ function isLoopbackUrl(value) {
   }
 }
 
-function isLocalEngine(engineType, openAiCompatibleApiUrl = '') {
+// `model` matters only to Ollama, which sends its `-cloud` models to its own hosted service.
+function isLocalEngine(engineType, openAiCompatibleApiUrl = '', model = '') {
   const normalized = String(engineType || '').trim().toLowerCase();
+  if (normalized === 'ollama' && isCloudModelName(model)) return false;
   if (['ollama', 'vllm', 'mock', 'replay'].includes(normalized)) return true;
   if (normalized !== 'openai-compatible') return false;
   return !String(openAiCompatibleApiUrl || '').trim() || isLoopbackUrl(openAiCompatibleApiUrl);
@@ -206,11 +216,51 @@ function assertSessionLockdownAllowsEngine({
   active,
   engineType,
   openAiCompatibleApiUrl = '',
+  model = '',
 } = {}) {
-  if (active && !isLocalEngine(engineType, openAiCompatibleApiUrl)) {
+  if (active && !isLocalEngine(engineType, openAiCompatibleApiUrl, model)) {
     throw lockdownRemoteEngineError(engineType);
   }
 }
+
+/** Whether the model `service` has loaded runs on this PC. */
+function loadedEngineIsLocal(service) {
+  return isLocalEngine(service?.currentEngineType, openAiCompatibleUrlFromService(service), service?.currentModel);
+}
+
+const forceLocalBlocks = (service, engineType, model = '') => forcedLocalInference(service)
+  && !isLocalEngine(engineType, openAiCompatibleUrlFromService(service), model);
+
+/** Force local, for a route already picked: a queued, paused or background request keeps the one it was given. */
+function assertForceLocalAllows(service, { engineType, model = '' }) {
+  if (!forceLocalBlocks(service, engineType, model)) return;
+  throw Object.assign(new Error('Force local inference is on, so only a model on this PC can be used.'), {
+    code: 'force_local_inference', error_code: AI_ERROR_CODES.ENGINE_CONNECTION, category: 'setup', retryable: false,
+  });
+}
+
+/** Whether an MCP server is a program on this PC. One reached by an address counts as elsewhere, a local address too (JB-404). */
+const mcpServerRunsHere = (server) => (String(server?.transport || '').trim().toLowerCase() || 'stdio') === 'stdio';
+
+const forceLocalRefusesMcpServer = (service, server) => Boolean(service) && !mcpServerRunsHere(server) && forcedLocalInference(service);
+
+/** The MCP tools of these that Force local refuses: all but those only programs on this PC can own, so on a doubt too (JB-503). */
+function remoteMcpToolNames(service, names) {
+  const mcpNames = names.filter((name) => name.startsWith('mcp__'));
+  if (!mcpNames.length) return [];
+  let servers = [];
+  try { servers = service.mcpDiscoveryService.toolServers(); } catch (_error) { /* nothing says which run here */ }
+  const { mcpToolPrefix } = require('../mcp-config-store');
+  const owners = servers.map((server) => ({ prefix: mcpToolPrefix(server.name), here: mcpServerRunsHere(server) }));
+  return mcpNames.filter((name) => {
+    const own = owners.filter(({ prefix }) => name.startsWith(prefix));
+    return !own.length || own.some(({ here }) => !here);
+  });
+}
+
+/** The tools no turn may call while Force local is on. */
+const forceLocalDeniedTools = (service) => (forcedLocalInference(service)
+  ? [...FORCE_LOCAL_DENIED_TOOLS, ...remoteMcpToolNames(service, Object.keys(service.currentStatus?.tools_status || {}))] : []);
 
 // Per-send reads use the config service's narrow getters instead of cloning the
 // whole config; a duck-typed config service that only has getState still works.
@@ -223,13 +273,14 @@ function readConfigValue(service, getter, ...keys) {
 
 // The OpenAI-compatible endpoint the sidecar really talks to, in the same order as
 // resolveOpenAICompatibleApiUrl (managed-sidecar-config-model.js): a hosted server's endpoint, a team
-// model, managed NInfer while it is ready (its own loopback origin, whatever URL is saved), then the saved URL.
+// model, managed Strata or NInfer while it is ready (its own loopback origin, whatever URL is saved), then the saved URL.
 function openAiCompatibleUrlFromService(service) {
   const hosted = require('./managed-sidecar-config-readers').getHostedModelEndpoint(service);
   if (hosted?.engine === 'openai-compatible' && hosted.apiUrl) return String(hosted.apiUrl).trim();
   if (liveTeamSelection(service)) return TEAM_ENGINE_REMOTE_URL;
-  const ninfer = require('./managed-server-owner').ninferManagedOrigin(service);
-  if (ninfer) return ninfer;
+  const { ninferManagedOrigin, strataManagedOrigin } = require('./managed-server-owner');
+  const managedOrigin = strataManagedOrigin(service) || ninferManagedOrigin(service);
+  if (managedOrigin) return managedOrigin;
   const engines = readConfigValue(service, 'getLocalEngines', 'localEngines', 'local_engines') || {};
   const settings = engines.openaiCompatible || engines.openai_compatible || {};
   return String(settings.apiUrl || settings.api_url || '').trim();
@@ -257,16 +308,20 @@ function resolveSessionLockdownRequest(service, session, { requestedEngine, requ
   if (active && isReservedTeamModelId(service, model)) throw lockdownRemoteEngineError('openai-compatible');
   const openAiCompatibleApiUrl = openAiCompatibleUrlFromService(service);
   for (const engineType of candidates.length ? candidates : ['']) {
-    assertSessionLockdownAllowsEngine({ active, engineType, openAiCompatibleApiUrl });
+    assertSessionLockdownAllowsEngine({ active, engineType, openAiCompatibleApiUrl, model });
   }
+  // An unpinned turn is judged once its model is resolved: the model loaded now may be the cloud one it is leaving.
+  if (pinned) assertForceLocalAllows(service, { engineType: pinned, model });
   return {
     active,
     toolPreferences: applySessionLockdownToToolPreferences(toolPreferences, active),
-    assertResolvedEngine: () => assertSessionLockdownAllowsEngine({
-      active,
-      engineType: String(service?.currentEngineType || '').trim().toLowerCase(),
-      openAiCompatibleApiUrl: openAiCompatibleUrlFromService(service),
-    }),
+    assertResolvedEngine: () => {
+      const loaded = { engineType: String(service?.currentEngineType || '').trim().toLowerCase(), model: service?.currentModel };
+      // Lockdown may have gone on while the model was being chosen or loaded (JB-435).
+      const lockedNow = active || isSessionOfflineLockdownActive(service?.featureFlags, service?.sessionStore?.getSessionSummary?.(session?.id));
+      assertSessionLockdownAllowsEngine({ active: lockedNow, ...loaded, openAiCompatibleApiUrl: openAiCompatibleUrlFromService(service) });
+      assertForceLocalAllows(service, loaded);
+    },
   };
 }
 
@@ -276,10 +331,17 @@ module.exports = {
   NETWORK_POSSIBLE,
   TOOL_NETWORK_CLASSIFICATION,
   applySessionLockdownToToolPreferences,
+  assertForceLocalAllows,
+  forceLocalBlocks,
   assertSessionLockdownAllowsEngine,
+  forceLocalDeniedTools,
+  forceLocalRefusesMcpServer,
   isLocalEngine,
   isSessionOfflineLockdownActive,
   isToolAvailableDuringSessionLockdown,
+  loadedEngineIsLocal,
+  mcpServerRunsHere,
   openAiCompatibleUrlFromService,
+  remoteMcpToolNames,
   resolveSessionLockdownRequest,
 };

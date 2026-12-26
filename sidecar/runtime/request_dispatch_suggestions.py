@@ -71,7 +71,6 @@ def process_suggestions_method(  # uniform request-dispatch hook contract
         "framing_hint": str(safe_params.get("framing_hint", "")),
         "briefing_summary": str(safe_params.get("briefing_summary", "")),
         "recent_memory_titles": safe_params.get("recent_memory_titles", []),
-        "recent_session_titles": safe_params.get("recent_session_titles", []),
         "personality_name": str(safe_params.get("personality_name", "")),
     }
 

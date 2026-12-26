@@ -9,7 +9,7 @@ from sidecar.ai.error_codes import CMP_MEMORY_FAILED, CMP_MEMORY_SCHEMA_MIGRATIO
 from sidecar.ai.memory.store_shared import _transaction
 from sidecar.exceptions import MemoryStoreError
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 _LEGACY_MIGRATION_CUTOFF_VERSION = 7
 
 
@@ -61,11 +61,13 @@ def run_migrations(connection: sqlite3.Connection) -> bool:
     from sidecar.ai.memory.store_project_migration import migrate_v7_to_v8
     from sidecar.ai.memory.store_v9_migration import migrate_v8_to_v9
     from sidecar.ai.memory.store_v10_migration import migrate_v9_to_v10
+    from sidecar.ai.memory.store_v11_migration import migrate_v10_to_v11
 
     migrations: dict[int, Callable[[sqlite3.Connection], None]] = {
         7: _rebuild(migrate_v7_to_v8),
         8: _rebuild(migrate_v8_to_v9),
         9: _rebuild(migrate_v9_to_v10),
+        10: _rebuild(migrate_v10_to_v11),
     }
     if 0 < current_version < _LEGACY_MIGRATION_CUTOFF_VERSION:
         from sidecar.ai.memory import store_migrations_legacy as legacy
@@ -123,10 +125,10 @@ def run_migrations(connection: sqlite3.Connection) -> bool:
 
 
 def _migrate_from_empty(connection: sqlite3.Connection) -> None:
-    from sidecar.ai.memory.store_v10_migration import v10_schema_script
+    from sidecar.ai.memory.store_v11_migration import v11_schema_script
 
     try:
-        _execute_schema_script(connection, v10_schema_script(), version=SCHEMA_VERSION)
+        _execute_schema_script(connection, v11_schema_script(), version=SCHEMA_VERSION)
     except sqlite3.DatabaseError as error:
         raise MemoryStoreError(CMP_MEMORY_FAILED, "failed to migrate memory database") from error
 

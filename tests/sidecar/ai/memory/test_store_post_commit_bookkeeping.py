@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 import pytest
 
@@ -21,6 +21,8 @@ from sidecar.ai.memory.contracts import GENERAL_PROJECT_ID, build_text_digest
 from sidecar.ai.memory.store import MemoryStore
 from sidecar.ai.memory.store_reflection import ReflectionCursor
 from sidecar.ai.memory.store_shared import MEMORY_MAINTENANCE_MUTATION_INTERVAL
+from sidecar.ai.memory.store_specialist import SpecialistAuthor, SpecialistNamespace, SpecialistRows
+from sidecar.ai.memory.store_vectors import pack_vectors
 from tests.sidecar.ai.memory.memory_v9_helpers import (
     OTHER_PROJECT,
     WallClock,
@@ -230,6 +232,11 @@ def test_an_error_inside_the_transaction_still_fails_the_write_and_rolls_back(
 # Row 236 W2.4: every public mutating method bumps write_revision inside its transaction,
 # so the vector matrix cache never serves rows read before a write.
 _MEMORY_READERS = {
+    "specialist_active",
+    "specialist_count_vector_targets",
+    "specialist_list",
+    "specialist_vector_targets",
+    "specialist_vectors",
     "active_memories_by_id",
     "always_on_rows",
     "chat_sessions",
@@ -272,6 +279,32 @@ def _pending_fingerprint(store: MemoryStore, text: str) -> str:
     )
     rows, _cursor = store.get_pending_candidates_page(limit=10, project_id=PROJECT_ALPHA)
     return next(row.content_fingerprint for row in rows if row.lesson_text == text)
+
+
+def _drive_specialist_writes(store: MemoryStore, bump: Any) -> None:
+    """Each specialist memory write (row 257 Wave 5) goes through the same bookkeeping."""
+
+    old = SpecialistNamespace("project", "reviewer", PROJECT_ALPHA, "project")
+    new = SpecialistNamespace("project", "checker", PROJECT_ALPHA, "project")
+    rows = SpecialistRows(store)
+    author = SpecialistAuthor("a" * 64, "local", "attempt-1", "helper-1")
+    _status, row = bump(
+        "specialist_remember",
+        lambda: rows.specialist_remember(old, "A note.", author=author, needs_approval=True),
+    )
+    bump("specialist_approve", lambda: rows.specialist_approve(row.id))
+    targets = rows.specialist_vector_targets(model_key="m", dims=0, limit=4)
+    bump(
+        "specialist_store_vectors",
+        lambda: rows.specialist_store_vectors(
+            model_key="m", packed=pack_vectors([(targets[0], [1.0, 0.0])])
+        ),
+    )
+    bump("specialist_keep", lambda: rows.specialist_keep(old, "b" * 64))
+    bump("specialist_relink", lambda: rows.specialist_relink(old, new))
+    bump("specialist_delete", lambda: rows.specialist_delete(row.id))
+    bump("specialist_clear", lambda: rows.specialist_clear(new))
+    bump("specialist_purge", lambda: rows.specialist_purge("project", "checker", PROJECT_ALPHA))
 
 
 def test_every_mutating_method_bumps_the_write_revision(tmp_path: Path) -> None:
@@ -372,6 +405,7 @@ def test_every_mutating_method_bumps_the_write_revision(tmp_path: Path) -> None:
                 notes=[{"text": "Imported tea fact.", "kind": "fact", "origin": "jenny"}],
             ),
         )
+        _drive_specialist_writes(store, bump)
         bump("clear_suppressions", lambda: store.clear_suppressions(project_id=PROJECT_ALPHA))
         bump("purge_session", lambda: store.purge_session("imported"))
         erased = saved_id(remember(store, "Erase this fact."))
@@ -389,7 +423,10 @@ def test_every_mutating_method_bumps_the_write_revision(tmp_path: Path) -> None:
         )
         bump("unarchive_project", lambda: store.unarchive_project(PROJECT_ALPHA))
 
-        public = {name for name in dir(MemoryStore) if not name.startswith("_")}
+        public = {
+            name for owner in (MemoryStore, SpecialistRows) for name in dir(owner)
+            if not name.startswith("_")
+        }
         assert public - _MEMORY_READERS == driven, "classify each new public method"
     finally:
         store.close()

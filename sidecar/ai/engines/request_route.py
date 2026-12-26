@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
+import urllib.parse
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import wraps
@@ -83,6 +84,19 @@ def is_loopback_ip_literal(url: str) -> bool:
     if isinstance(address, ipaddress.IPv4Address):
         return address in _IPV4_LOOPBACK
     return address == _IPV6_LOOPBACK and address.scope_id is None
+
+
+def is_localhost_name(url: str) -> bool:
+    """True for ``localhost`` or a ``*.localhost`` name, which resolve to loopback.
+
+    Used only to keep such an endpoint off environment proxies; the route token still
+    goes to loopback literals alone (``is_loopback_ip_literal``).
+    """
+    try:
+        host = (urllib.parse.urlsplit(str(url)).hostname or "").rstrip(".").lower()
+    except ValueError:
+        return False
+    return host == "localhost" or host.endswith(".localhost")
 
 
 def route_token_headers(base_url: str) -> dict[str, str] | None:

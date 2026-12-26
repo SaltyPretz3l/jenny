@@ -577,10 +577,10 @@ test('busy ends on a status read begun after the call settled, never an older on
 const TEAM_RUNTIME = { engine: 'openai-compatible', model: 'team/team_alpha1/qwen3:8b', model_loaded: true };
 
 test('the title-bar words for a team model are its formatted name', () => {
-  const snapshot = { runtime: { ...TEAM_RUNTIME, lifecycle: { available: true, state: 'ready', model_state: 'ready' } } };
-  const signal = gpuModule.nameSignal(combineHealthSignal(snapshot, { now: 12_000 }), snapshot);
-  assert.equal(signal.words, 'qwen3:8b');
-  assert.equal(signal.kind, 'team');
+  const signalOf = (runtime) => { const snapshot = { runtime: { ...runtime, lifecycle: { available: true, state: 'ready', model_state: 'ready' } } }; return gpuModule.nameSignal(combineHealthSignal(snapshot, { now: 12_000 }), snapshot); };
+  assert.deepEqual([signalOf(TEAM_RUNTIME).words, signalOf(TEAM_RUNTIME).kind], ['qwen3:8b', 'team']);
+  // An API model is named as its provider names it, not by Jenny's routing id.
+  assert.equal(signalOf({ engine: 'api-provider', model: 'api-provider/anthropic-api/claude-haiku-5-5', model_loaded: true }).words, 'Anthropic API · claude-haiku-5-5');
 });
 
 test('row 201: facts ask for team names only after the pill named a team model, so a Team-off PC builds no Team service', async () => {

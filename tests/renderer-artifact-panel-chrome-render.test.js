@@ -2,7 +2,7 @@
 
 // Coverage for renderer/features/renderer-artifact-panel-chrome-render.js —
 // the pure string builders for the Artifact Panel V3 Canvas chrome — plus the
-// header "Open in IDE" affordance added on 2026-08-20.
+// header "Open in Workspace" affordance added on 2026-08-20.
 //
 // Contract pinned here:
 //   - the button is rendered by the inventory action-button primitive (never a
@@ -78,7 +78,7 @@ function makeManagerHarness(t, { mode = 'artifact', previewPath = '' } = {}) {
   return { dom, panel, manager, state, button: () => panel.querySelector('.artifact-panel-open-ide') };
 }
 
-describe('chrome-render — header Open in IDE markup', () => {
+describe('chrome-render — header Open in Workspace markup', () => {
   test('the multi-artifact title switcher describes its selection action', () => {
     const html = chromeRender.buildTitleHtml({ artifact: { title: 'Chart' }, artifactCount: 2 });
     const dom = new JSDOM('<!doctype html><body><div id="host"></div></body>');
@@ -101,8 +101,8 @@ describe('chrome-render — header Open in IDE markup', () => {
     assert.ok(button, 'the button is in the header markup');
     assert.equal(button.tagName, 'BUTTON');
     assert.equal(button.getAttribute('type'), 'button');
-    assert.equal(button.title, 'Open in IDE');
-    assert.equal(button.getAttribute('aria-label'), 'Open in IDE');
+    assert.equal(button.title, 'Open in Workspace');
+    assert.equal(button.getAttribute('aria-label'), 'Open in Workspace');
     assert.equal(button.classList.contains('hidden'), true, 'hidden until file_preview mode');
     assert.equal(button.disabled, true);
     assert.equal(button.classList.contains('artifact-panel-icon-btn'), true, 'shares the sibling icon-button chrome');
@@ -117,7 +117,7 @@ describe('chrome-render — header Open in IDE markup', () => {
   });
 });
 
-describe('manager wiring — the header Open in IDE button follows the rail mode', () => {
+describe('manager wiring — the header Open in Workspace button follows the rail mode', () => {
   test('file_preview mode with a target enables and shows it', (t) => {
     const h = makeManagerHarness(t, { mode: 'file_preview', previewPath: 'renderer/app.js' });
     h.manager.renderArtifactReviewPanel();

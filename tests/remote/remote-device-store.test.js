@@ -15,6 +15,7 @@ const {
 } = require('../../services/remote/remote-device-store');
 const { REMOTE_LIMITS } = require('../../services/remote/remote-limits');
 const { RemoteError } = require('../../services/remote/remote-errors');
+const { createFakeAuthenticator } = require('./helpers/fake-authenticator');
 
 const HTTPS = 'https://pc.tail1234.ts.net';
 const LAN = 'http://192.168.1.20:41720';
@@ -323,6 +324,20 @@ test('JB-011: a revoke whose write failed is not undone by the next request, and
   assert.ok(reread.authenticate(kept.token, HTTPS));
 });
 
+test('Full control whose removal could not be written stays away, and the next read writes it', (t) => {
+  const { store, secureStore } = setup(t);
+  const key = createFakeAuthenticator();
+  const id = store.addSession({ label: 'Phone', origin: HTTPS, transport: 'loopback_https' }).device.device_id;
+  const made = key.create({ challenge: 'AQID', rp_id: 'pc.tail1234.ts.net' });
+  store.setFullControl(id, { credentialId: made.credential_id, publicKey: made.public_key, algorithm: made.algorithm, keyHash: 'a'.repeat(64), origin: HTTPS, confirmedAt: 5 });
+  assert.ok(store.fullControl(id));
+  failOnce(secureStore);
+  assert.equal(refusal(() => store.setFullControl(id, null)), 'not_reachable/secure_store');
+  assert.equal(store.listDevices()[0].full_control, null, 'Settings shows what holds');
+  assert.equal(store.fullControl(id), null);
+  assert.equal(parseRecord(secureStore.get(RECORD_KEY)).devices[0].full_control, null, 'a restart does not bring it back');
+});
+
 test('JB-011: a Forget All whose delete failed signs every phone out; one paired after it is kept', (t) => {
   const { store, secureStore, clock } = setup(t);
   const old = store.addSession({ label: 'Old', origin: HTTPS, transport: 'loopback_https' });
@@ -434,4 +449,85 @@ test('the service answers renameDevice with the new snapshot, and refuses a bad 
     assert.equal((await service.handle('renameDevice', payload)).reason, 'invalid_request', JSON.stringify(payload).slice(0, 60));
   }
   assert.equal((await service.handle('getState', {})).state.devices[0].label, 'Kitchen tablet');
+});
+
+// A secure store that refuses every write and delete until `open()` is called.
+function lockStore(secureStore) {
+  const real = { set: secureStore.set.bind(secureStore), delete: secureStore.delete.bind(secureStore) };
+  secureStore.set = () => { throw new Error('file locked'); };
+  secureStore.delete = secureStore.set;
+  return () => { Object.assign(secureStore, real); };
+}
+
+function fullPair(store) {
+  const key = createFakeAuthenticator();
+  const paired = store.addSession({ label: 'Phone', origin: HTTPS, transport: 'loopback_https' });
+  const made = key.create({ challenge: 'AQID', rp_id: 'pc.tail1234.ts.net' });
+  store.setFullControl(paired.device.device_id, { credentialId: made.credential_id, publicKey: made.public_key, algorithm: made.algorithm, keyHash: 'a'.repeat(64), origin: HTTPS, confirmedAt: 5 });
+  return paired;
+}
+
+test('JB-478: a removal whose retry also fails on the same tick is written by a later load', (t) => {
+  const removals = {
+    revoke: (store, id) => store.revokeDevice(id),
+    'forget all': (store) => store.forgetAll(),
+    'full control': (store, id) => store.setFullControl(id, null),
+  };
+  for (const [name, remove] of Object.entries(removals)) {
+    const { store, secureStore } = setup(t);
+    const paired = fullPair(store);
+    const id = paired.device.device_id;
+    const events = [];
+    // As the service does: a listener lists the devices while the store is still locked.
+    store.onChange((event) => { events.push(event.type); store.listDevices(); });
+    const unlock = lockStore(secureStore);
+    assert.equal(refusal(() => remove(store, id)), 'not_reachable/secure_store', name);
+    assert.equal(events.length, 1, `${name} is announced`);
+    unlock();
+    store.listDevices();
+    const stored = parseRecord(secureStore.get(RECORD_KEY)).devices;
+    assert.equal(stored.filter((device) => name !== 'full control' || device.full_control).length, 0, `${name} reaches the disk, so a restart does not bring it back`);
+  }
+});
+
+test('Full control taken away is said by the store, also when there is nothing to write yet', (t) => {
+  const { store } = setup(t);
+  const id = fullPair(store).device.device_id;
+  const events = [];
+  store.onChange((event) => events.push(event));
+  store.setFullControl(id, null);
+  assert.deepEqual(events, [{ type: 'full_control_removed', device_id: id }]);
+});
+
+test('JB-479: a sign-out that could not be written holds at once, is announced, and is written later', (t) => {
+  const { store, secureStore } = setup(t);
+  const a = store.addSession({ label: 'Phone', origin: HTTPS, transport: 'loopback_https' });
+  const id = a.device.device_id;
+  const lan = store.addSession({ label: 'Phone', origin: LAN, transport: 'lan_http', forDeviceId: id });
+  const events = [];
+  store.onChange((event) => { events.push(event); store.listDevices(); });
+
+  let unlock = lockStore(secureStore);
+  assert.equal(refusal(() => store.signOut(id, LAN)), 'not_reachable/secure_store');
+  assert.deepEqual(events, [{ type: 'signed_out', device_id: id, origin: LAN }]);
+  assert.equal(store.authenticate(lan.token, LAN), null, 'the copied cookie is refused');
+  assert.ok(store.authenticate(a.token, HTTPS), 'the other address stays signed in');
+  assert.equal(refusal(() => store.signOut(id, HTTPS)), 'not_reachable/secure_store');
+  assert.deepEqual(events[1], { type: 'revoked', device_id: id }, 'no address left');
+  assert.equal(store.authenticate(a.token, HTTPS), null);
+  assert.deepEqual(store.listDevices(), []);
+  unlock();
+  store.listDevices();
+  assert.equal(parseRecord(secureStore.get(RECORD_KEY)).devices.length, 0);
+
+  // A fresh sign-in of the same phone on the same address after a failed sign-out is not caught by the hold.
+  const b = store.addSession({ label: 'Phone', origin: HTTPS, transport: 'loopback_https' });
+  const second = store.addSession({ label: 'Phone', origin: LAN, transport: 'lan_http', forDeviceId: b.device.device_id });
+  unlock = lockStore(secureStore);
+  assert.equal(refusal(() => store.signOut(b.device.device_id, LAN)), 'not_reachable/secure_store');
+  unlock();
+  const again = store.addSession({ label: 'Phone', origin: LAN, transport: 'lan_http', forDeviceId: b.device.device_id });
+  assert.ok(store.authenticate(again.token, LAN));
+  assert.equal(store.authenticate(second.token, LAN), null);
+  assert.ok(store.authenticate(b.token, HTTPS));
 });

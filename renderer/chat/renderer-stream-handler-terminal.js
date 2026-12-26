@@ -799,6 +799,24 @@
       return { buffered: false, terminal: true };
     }
 
+    // A model that would not load is said in plain words; the engine's own text stays on the bubble and in the log.
+    function showStreamErrorToast(payload, raw) {
+      const load = /^(?:Model "([^"]+)"|llama-server|NInfer|Strata) is unavailable: ([\s\S]*)$/.exec(raw);
+      const model = load?.[1] || (/(?:for|Model) "([^"]+)"/.exec(raw) || [])[1];
+      const code = /\bllama_server_[a-z]/.test(raw) || /^(?:[a-z]+|[a-z]+(?:_[a-z0-9]+)+(?::.*)?)$/.test(load?.[2] || '');
+      const format = globalThis.rendererModelLibraryFormatUtils || require('../shell/renderer-model-library-format-utils');
+      const words = format.llamaServerFailureText(raw, model || jt('chat.streamTerminal.theModel', 'the model'))
+        || (load?.[1] ? jt('chat.streamTerminal.modelLoadFailed', '{model} could not be loaded.', { model })
+          : code ? jt('chat.streamTerminal.unnamedModelLoadFailed', 'The model could not be loaded.') : raw);
+      showToastMessage(words, {
+        title: load || code ? jt('chat.streamTerminal.modelNotStartedTitle', 'Model did not start') : jt('chat.streamTerminal.streamingErrorTitle', 'Streaming Error'),
+        tone: 'danger',
+        sticky: true,
+        source: TOAST_SOURCE.chatStream, sessionId: payload.sessionId,
+        dedupeKey: `${TOAST_SOURCE.chatStream}:${String(payload.sessionId || payload.streamId || 'active')}`,
+      });
+    }
+
     async function handleError(payload, callOptions = {}) {
       releaseOfferedSteers(payload);
       resetThinkingIndicator(payload.sessionId, payload.streamId);
@@ -817,7 +835,8 @@
       // User-intent terminals (stop/deny) settle via the calm timeline card;
       // suppress the danger toast for them — a red "Streaming Error" for the
       // user's own Stop click reads as a failure (GUI finding 2026-07-20).
-      const isUserIntentTerminal = terminalStatusValue === 'cancelled' || terminalStatusValue === 'denied';
+      const isUserIntentTerminal = terminalStatusValue === 'cancelled' || terminalStatusValue === 'denied'
+        || /: run_mode_changed$/.test(streamErrorMessage); // the person switched the chat's mode
       // The user's own Stop or Deny is logged as information, not as an error to triage.
       appendClientLog(isUserIntentTerminal ? 'INFO' : 'ERROR', 'stream.handle_error', {
         streamId: payload.streamId, sessionId: String(payload.sessionId || '').trim(),
@@ -841,6 +860,7 @@
             stream_error: streamErrorMessage,
             streamId: streamIdStr,
             session_id: String(payload.sessionId || payload.session_id || ''),
+            ...(payload.turnId || payload.turn_id ? { turn_id: String(payload.turnId || payload.turn_id) } : {}),
             finalizedAt: new Date().toISOString(),
             ...(payload.error_code ? { error_code: String(payload.error_code) } : {}),
             ...(typeof payload.retryable === 'boolean' ? { retryable: payload.retryable } : {}),
@@ -911,13 +931,7 @@
           payload.streamId
         );
         if (!isUserIntentTerminal) {
-          showToastMessage(streamErrorMessage, {
-            title: jt('chat.streamTerminal.streamingErrorTitle', 'Streaming Error'),
-            tone: 'danger',
-            sticky: true,
-            source: TOAST_SOURCE.chatStream, sessionId: payload.sessionId,
-            dedupeKey: `${TOAST_SOURCE.chatStream}:${String(payload.sessionId || payload.streamId || 'active')}`,
-          });
+          showStreamErrorToast(payload, streamErrorMessage);
         }
         return { buffered: false, terminal: true };
       }
@@ -944,13 +958,7 @@
             payload.streamId
           );
           if (continuationGuard.isCurrent() && !isUserIntentTerminal) {
-            showToastMessage(streamErrorMessage, {
-              title: jt('chat.streamTerminal.streamingErrorTitle', 'Streaming Error'),
-              tone: 'danger',
-              sticky: true,
-              source: TOAST_SOURCE.chatStream, sessionId: payload.sessionId,
-              dedupeKey: `${TOAST_SOURCE.chatStream}:${String(payload.sessionId || payload.streamId || 'active')}`,
-            });
+            showStreamErrorToast(payload, streamErrorMessage);
           }
           // CTL-006: the error path's metadata refresh gets the same bounded
           // deadline as the complete path's group.

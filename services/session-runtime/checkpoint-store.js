@@ -301,6 +301,12 @@ class CheckpointStore {
 
   readHistorical(reference, work) { return this._readCommitted(reference, work, { historical: true }); }
 
+  /**
+   * A paused turn's checkpoint once Regenerate or an edit took its messages out of the chat. Good only for
+   * cancelling that turn: nothing can resume from it. Every proof but the transcript's still holds.
+   */
+  readReplaced(reference, work) { return this._readCommitted(reference, work, { replaced: true }); }
+
   _readCommitted(reference, work, options = {}) {
     const normalized = normalizeCheckpointRef(reference);
     if (!normalized) throw failure('checkpoint_reference_invalid');
@@ -310,7 +316,7 @@ class CheckpointStore {
     if (stableJson(saved.reference) !== stableJson(normalized)) throw failure('checkpoint_digest_mismatch');
     if (saved.state !== 'committed') throw failure('checkpoint_not_committed');
     this._assertWork(saved.continuation, normalized, work);
-    if (this._assertCanonical(saved.continuation, work, options) !== saved.canonicalBytes) {
+    if (!options.replaced && this._assertCanonical(saved.continuation, work, options) !== saved.canonicalBytes) {
       throw failure('checkpoint_canonical_footprint_changed');
     }
     return saved.continuation;
@@ -319,6 +325,11 @@ class CheckpointStore {
   validate(work, reference) {
     if (this.readOnly) return false;
     try { this.read(reference, work); return true; } catch (_error) { return false; }
+  }
+
+  validateReplaced(work, reference) {
+    if (this.readOnly) return false;
+    try { this.readReplaced(reference, work); return true; } catch (_error) { return false; }
   }
 
   canDiscardWorkContext(workId) {
@@ -338,6 +349,26 @@ class CheckpointStore {
       // Retired checkpoints stay on disk and still crosslink work_id in portable archives.
       return ![...this.records.values()].some(record => record.workId === workId);
     } catch (error) { this._block(error); return false; }
+  }
+
+  /** Removes every checkpoint of a finished work whose session is deleted, just before its record goes (row 257 Wave 4). */
+  discardWorkCheckpoints(workId) {
+    if (this.readOnly) throw failure(this.reason || 'checkpoint_store_read_only');
+    let busy = null;
+    try {
+      for (const [id, record] of [...this.records]) {
+        if (record.workId !== workId) continue;
+        const saved = this._read(id);
+        // A file that is in use for a moment stays whole and counted: a cleanup that can be tried again never
+        // closes the store for everyone else (JB-358).
+        try { this.io.remove(this._file(id)); } catch (error) { busy = error; continue; }
+        this.records.delete(id);
+        this.totalBytes -= saved.chargedBytes;
+        // An empty folder is what the next start clears away.
+        try { fs.rmdirSync(this._directory(id)); } catch { /* left for the next start */ }
+      }
+    } catch (error) { this._block(error); throw error; }
+    if (busy) throw busy;
   }
 
   findCommittedForWork(work) {
@@ -409,11 +440,11 @@ class CheckpointStore {
     if (saved.state !== 'committed' || stableJson(saved.reference) !== stableJson(normalized)) {
       throw failure('checkpoint_inspection_unavailable');
     }
-    const { position, wait } = saved.continuation;
+    const { position, wait, prior_checkpoint_ref: prior = null } = saved.continuation;
     return { progress: { completed_iterations: position.completed_iterations,
       remaining_iterations: position.remaining_iterations, tool_calls_consumed: position.tool_calls_consumed,
       tool_call_limit: position.tool_call_limit }, wait: { kind: wait.kind,
-      resource_class: wait.resource_class, dependency_id: wait.dependency_id } };
+      resource_class: wait.resource_class, dependency_id: wait.dependency_id }, prior_checkpoint_ref: prior };
   }
 
   beginRetirement(reference, work, at) { return beginRetirement(this, reference, work, at); }

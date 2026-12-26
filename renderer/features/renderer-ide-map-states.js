@@ -187,7 +187,7 @@
       if (disposed || !hostEl) {
         return;
       }
-      hostEl.innerHTML = '';
+      hostEl.replaceChildren();
       currentState = null;
       // No state to show → the opaque cover must get out of the map's way.
       if (hostEl.classList) {
@@ -204,7 +204,7 @@
         hostEl.removeEventListener('click', handleClick);
       }
       if (hostEl) {
-        hostEl.innerHTML = '';
+        hostEl.replaceChildren();
       }
       currentState = null;
     }

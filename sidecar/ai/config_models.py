@@ -193,6 +193,9 @@ class MCPServerConfig:
     # Owner decision 9 (row 53): approved tools whose server claims readOnlyHint,
     # and neither openWorldHint nor destructiveHint, register as not side-effecting.
     read_only_auto_allow: bool = False
+    # The server's own tool names the owner switched off. Narrowing only: the tools digest
+    # still covers the whole advertised surface, and a listed tool is never registered.
+    disabled_tools: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

@@ -238,7 +238,7 @@
     function clear() {
       if (disposed || !hostEl) return;
       clearHighlight();
-      hostEl.innerHTML = '';
+      hostEl.replaceChildren();
       liveRegionEl = null;
       currentFindings = { hubs: [], cycles: [], orphans: [] };
     }
@@ -250,7 +250,7 @@
         hostEl.removeEventListener('click', handleClick);
       }
       if (hostEl) {
-        hostEl.innerHTML = '';
+        hostEl.replaceChildren();
       }
       liveRegionEl = null;
       activeChipId = null;

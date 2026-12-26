@@ -345,7 +345,7 @@
       if (disposed) return;
       var target = host();
       if (!target) return;
-      if (!isEnabled() || !eligible()) { target.innerHTML = ''; return; }
+      if (!isEnabled() || !eligible()) { target.replaceChildren(); return; }
       var active = documentRef && documentRef.activeElement;
       var key = active && target.contains(active) ? focusKeyOf(active) : '';
       if (key) lastFocusKey = key;

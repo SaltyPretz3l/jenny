@@ -48,6 +48,7 @@ def _plan() -> Any:
             plan_mode=False, read_only=False, execution_context=None, logical_turn_id="turn-x1"
         ),
         tool_resolution_context=None,
+        outcomes=(),
         tool_contract_hash="contract",
         model_identity_fingerprint="model",
         sampling_params_hash="sampling",
@@ -306,10 +307,14 @@ def test_plan_parked_across_the_budget_raise_is_tool_budget_drift_and_says_limit
 def test_plan_recorded_on_the_current_limit_still_resumes_after_the_raise(
     live_context: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from sidecar.ai.routing.iteration_limits import UNLIMITED_LOCAL_SEGMENT_TOOLS
+
     monkeypatch.setattr(chat_resume, "_approval_resume_tool_budget", _REAL_RESUME_BUDGET)
     monkeypatch.setattr(chat_hub, "describe_approval_plan_changes", describe_approval_plan_changes)
     live_context["brain"].stack.config = RuntimeConfig(engine_type="mock", max_tokens=1024)
-    live_context["plan"] = _parked_plan(limit=500, remaining=480)
+    live_context["plan"] = _parked_plan(
+        limit=UNLIMITED_LOCAL_SEGMENT_TOOLS, remaining=UNLIMITED_LOCAL_SEGMENT_TOOLS - 20
+    )
 
     _validate(live_context, None)  # no drift: the plan froze today's limit
 

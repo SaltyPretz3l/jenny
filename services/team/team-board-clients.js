@@ -29,6 +29,7 @@
 const { ENTRIES_MAX } = require('../../server/team/boards/board-host-index');
 const ids = require('../boards/board-ids');
 const { createBoardClient } = require('./board-client');
+const { HELD_BOARD_METHODS, remoteBoardCall } = require('./board-remote');
 const { importBoard } = require('./board-import');
 const { BOARD_OPERATIONS, isCardId } = require('./board-ipc');
 const { addPicture, readPicture } = require('./board-pictures');
@@ -243,13 +244,24 @@ function createTeamBoardClients({ managerOf, isHeld = () => false, push = () => 
     return ANSWERS[method](answer);
   }
 
-  async function call(method, value) {
+  // Remote Control holds no board open here (services/team/board-remote.js).
+  async function remote(manager, entry, method, value) {
+    const key = keyOf(value.project_id, value.board_id);
+    const answer = await remoteBoardCall(method, value, {
+      read: () => readSnapshot(manager, value.project_id, value.board_id), send: (operation, params) => manager.command(operation, params),
+      plain: () => plain(manager, method, value), isOpenHere: () => entry.open.has(key),
+    });
+    return answer.ok === true ? answer : refusal(answer);
+  }
+
+  async function call(method, value, { holder } = {}) {
     if (isHeld()) return forceLocalFailure();
     if (stopped) return invalidRequest('team_disposed');
     const manager = managerOf(value.team_id);
     if (!manager) return invalidRequest('team_not_found');
     // The first board call for a team starts its listener, so a list the page shows hears `list_changed`.
     const entry = entryFor(value.team_id, manager);
+    if (holder === 'remote' && HELD_BOARD_METHODS.has(method)) return remote(manager, entry, method, value);
     if (BOARD_OPERATIONS[method]) return plain(manager, method, value);
     if (method === 'boardAssetAdd' || method === 'boardAssetRead') return picture(manager, method, value);
     if (method === 'boardImport') return copyIn(manager, value);

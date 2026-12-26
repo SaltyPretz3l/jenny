@@ -7,16 +7,22 @@
 // The host decides every write: its refusal is shown as it came. Team text lives in this closure and the DOM only; the
 // scroll place of a conversation is kept in memory (never stored) while its side thread is open, and so is an unsent
 // draft (team-room-drafts.js).
+const { oneAtATime } = require('../remote-state');
 const {
   el, clear, button,
 } = require('../remote-dom');
-const { renderMarkdown } = require('../remote-markdown');
-const { icon } = require('../remote-icons');
-const { noticeText } = require('./inbox-view');
+const { reconcileList } = require('../remote-list');
+const { enter } = require('../remote-motion');
 const {
-  teamProblem, readerText, buildComposer, startSubmission, restoreDraft,
+  teamProblem, roomProblem, readerText, buildComposer, createComposerHost, markBusy, startSubmission, restoreDraft,
 } = require('./team-room-composer');
-const { allowBlocked, approvalTitle } = require('./team-room-approvals');
+const { createReactions } = require('./team-room-reactions');
+const { createRoomFiles } = require('./team-room-files');
+const { fullOn } = require('./files-parts');
+const { createApprovalTray } = require('./team-room-approvals');
+const {
+  createMessageList, createLoadState, createFollow,
+} = require('./team-room-messages');
 const {
   draftKey, keepDraftOnLeave, forgetDraft, forgetTeamDrafts, clearDrafts, unsealDrafts,
 } = require('./team-room-drafts');
@@ -25,7 +31,6 @@ const {
 } = require('./team-room-access');
 
 const PAGE = 30;
-const NEAR_BOTTOM_PX = 80;
 const SCROLL_MEMORY_MAX = 24;
 // The server's own rule for typing her name: at a word start, not inside an address or a longer name.
 const TYPED_JENNY = /(?<![\p{L}\p{N}_@])@jenny(?![\p{L}\p{N}_])/iu;
@@ -54,49 +59,6 @@ function takeScroll(key) {
   return top;
 }
 
-function initialOf(name) {
-  const clean = String(name || '').trim();
-  return clean ? clean[0].toUpperCase() : '?';
-}
-
-// A message: circular avatar + writer's name, then the text. Jenny's reply is Markdown with who asked and whose PC served it.
-function messageNode(doc, row, jt) {
-  const jenny = Boolean(row.jenny) || row.role === 'assistant';
-  if (row.role === 'system_note') return el(doc, 'p', { className: 'rp-note', data: { role: 'msg', from: 'note' }, text: row.text });
-  if (!row.text && row.deleted !== true) return null;
-  const parts = [];
-  const who = jenny ? jt('remote.pwa.team.jenny', 'Jenny') : (row.author_name || '');
-  if (who) {
-    parts.push(el(doc, 'div', { className: 'rp-tmsg__head' }, [
-      el(doc, 'span', { className: jenny ? 'rp-avatar rp-avatar--jenny' : 'rp-avatar', aria: { hidden: 'true' }, text: initialOf(who) }),
-      el(doc, 'p', { className: 'rp-tmsg__who', text: who }),
-    ]));
-  }
-  if (row.jenny && (row.jenny.asked_by || row.jenny.served_by)) {
-    const how = row.jenny.asked_by && row.jenny.served_by
-      ? jt('remote.pwa.team.askedServed', 'asked by {asker} · served by {server}’s PC', { asker: row.jenny.asked_by, server: row.jenny.served_by })
-      : (row.jenny.asked_by ? jt('remote.pwa.team.askedBy', 'asked by {asker}', { asker: row.jenny.asked_by })
-        : jt('remote.pwa.team.servedBy', 'served by {server}’s PC', { server: row.jenny.served_by }));
-    parts.push(el(doc, 'p', { className: 'rp-note rp-tmsg__how', text: how }));
-  }
-  if (row.deleted === true) {
-    parts.push(el(doc, 'p', { className: 'rp-note', text: jt('remote.pwa.team.deleted', 'This message was deleted.') }));
-  } else if (jenny) {
-    const body = el(doc, 'div', { className: 'rp-md' });
-    body.appendChild(renderMarkdown(doc, row.text, { jt }));
-    parts.push(body);
-  } else {
-    parts.push(el(doc, 'p', { className: 'rp-tmsg__text', text: row.text }));
-  }
-  return el(doc, 'div', { className: 'rp-tmsg', data: { role: 'msg', from: jenny ? 'jenny' : 'member' } }, parts);
-}
-
-function repliesText(count, jt) {
-  return count === 1
-    ? jt('remote.pwa.team.oneReply', '1 reply in a side thread ›')
-    : jt('remote.pwa.team.replies', '{count} replies in a side thread ›', { count });
-}
-
 function createTeamRoomView({
   state, transport, nav, jt,
 }) {
@@ -106,6 +68,9 @@ function createTeamRoomView({
   let unsubscribe = null;
   let params = {};
   let nodes = {};
+  // The parts that live as long as the mount: the message list, the approval tray, the loading shape and the scroll keeper.
+  let parts = {};
+  let filled = false;
   let loaded = false;
   let failed = false;
   let messages = [];
@@ -114,11 +79,8 @@ function createTeamRoomView({
   let snap = null;
   let closed = false;
   let jennyBusy = false;
-  let reading = false;
-  let readAgain = false;
   let paging = false;
   let sending = false;
-  let approvalNote = '';
   let pendingScroll = null;
   let composerMode = '';
   let lastConnection = 'open';
@@ -128,7 +90,6 @@ function createTeamRoomView({
   let lastWritable = true;
   let lastHeader = '';
   let discardDraft = false;
-  const answering = new Set();
 
   const project = () => params.kind === 'project';
   const connected = () => state.get().connection === 'open';
@@ -173,15 +134,7 @@ function createTeamRoomView({
     renderAll();
   }
 
-  // Reads never overlap: a request that arrives during a read asks for one more after it.
-  async function requestRead() {
-    if (!alive) return;
-    if (reading) { readAgain = true; return; }
-    reading = true;
-    try {
-      do { readAgain = false; await readOnce(); } while (readAgain && alive);
-    } finally { reading = false; }
-  }
+  const requestRead = oneAtATime(readOnce, () => alive);
 
   async function loadEarlier() {
     if (paging || !messages.length) return;
@@ -189,6 +142,7 @@ function createTeamRoomView({
     const before = cursor || messages[0].message_id || '';
     if (project() && !before) return;
     paging = true;
+    syncEarlier();
     try {
       const data = project()
         ? await transport.command('team.project.conversation.snapshot', { team_id: params.team_id, session_id: params.session_id, before_message_id: before })
@@ -199,10 +153,13 @@ function createTeamRoomView({
       messages = (Array.isArray(data.messages) ? data.messages : []).concat(messages);
       hasMore = data.has_more === true;
       cursor = typeof data.next_before_message_id === 'string' ? data.next_before_message_id : '';
-      renderMessages(true);
+      renderMessages({ earlier: true });
     } catch (error) {
       if (alive) setProblem(teamProblem(error, jt));
-    } finally { paging = false; }
+    } finally {
+      paging = false;
+      if (alive) syncEarlier();
+    }
   }
 
   // ---- messages ----
@@ -232,139 +189,75 @@ function createTeamRoomView({
       });
   }
 
-  function renderMessages(keepScroll = false) {
-    if (!container) return;
-    const body = nodes.body;
-    const before = body.scrollHeight;
-    const stick = body.scrollHeight - body.scrollTop - body.clientHeight < NEAR_BOTTOM_PX;
-    clear(nodes.earlier);
-    if (hasMore) {
-      const more = button(doc, { id: 'earlier', variant: 'ghost', size: 'sm', label: jt('remote.pwa.team.earlier', 'Earlier messages') });
-      more.addEventListener('click', () => { void loadEarlier(); });
-      nodes.earlier.appendChild(more);
-    }
-    clear(nodes.list);
-    for (const row of messages) {
-      // A reply in a channel thread is read in its thread, not in the channel.
-      if (row.tool_calls || row.thread_root_id) continue;
-      const node = messageNode(doc, row, jt);
-      if (!node) continue;
-      const count = threadCount(row);
-      if (count > 0) {
-        const link = button(doc, { id: 'open-thread', plain: true, className: 'rp-threadlink', label: repliesText(count, jt) });
-        link.addEventListener('click', () => openThread(row));
-        node.appendChild(link);
-      }
-      nodes.list.appendChild(node);
-    }
-    if (keepScroll) body.scrollTop += body.scrollHeight - before;
-    else if (stick) body.scrollTop = body.scrollHeight;
-    updateJumpPill();
+  // "Earlier messages" is one button for the whole visit: there while there is more, busy while it loads.
+  function syncEarlier() {
+    if (!loaded || !hasMore) { if (nodes.more) nodes.more.remove(); return; }
+    markBusy(nodes.more, paging);
+    if (!nodes.more.isConnected) nodes.earlier.appendChild(nodes.more);
   }
 
-  function updateJumpPill() {
-    if (!nodes.jump || !nodes.body) return;
-    const body = nodes.body;
-    const scrollable = body.scrollHeight - body.clientHeight > NEAR_BOTTOM_PX;
-    const nearBottom = body.scrollHeight - body.scrollTop - body.clientHeight < NEAR_BOTTOM_PX;
-    nodes.jump.hidden = !scrollable || nearBottom;
+  // `earlier`: rows put in above the reader, who stays where they are; they do not move in.
+  function renderMessages({ earlier = false } = {}) {
+    if (!container || !loaded) return;
+    parts.follow.change(() => {
+      syncEarlier();
+      // A reply in a channel thread is read in its thread, not in the channel.
+      parts.list.render(messages.filter((row) => !row.tool_calls && !row.thread_root_id), { motion: !earlier });
+    }, { keepPlace: earlier });
   }
 
   // ---- the tail: the quiet lines and the approval tray ----
 
-  async function decide(row, decision) {
-    if (answering.has(row.approval_id)) return;
-    answering.add(row.approval_id);
-    approvalNote = '';
-    renderTail();
-    try {
-      await transport.command('team.project.approval.resolve', {
-        team_id: params.team_id,
-        session_id: params.session_id,
-        stream_id: row.stream_id,
-        approval_id: row.approval_id,
-        decision_revision: row.decision_revision,
-        decision,
-      });
-    } catch (error) {
-      approvalNote = error && error.reason === 'stale_approval' ? noticeText('answered', jt) : teamProblem(error, jt);
-    }
-    answering.delete(row.approval_id);
+  function sendDecision(row, decision, guidance) {
+    return transport.command('team.project.approval.resolve', {
+      team_id: params.team_id,
+      session_id: params.session_id,
+      stream_id: row.stream_id,
+      approval_id: row.approval_id,
+      decision_revision: row.decision_revision,
+      decision,
+      ...(guidance ? { guidance } : {}),
+      // JB-240: the digest of the text this card showed; the host checks it again before an Allow is spent.
+      ...(row.display_digest ? { display_digest: row.display_digest } : {}),
+    });
+  }
+
+  function afterDecision() {
     if (!alive) return;
     renderTail();
     void requestRead();
   }
 
-  function approvalCard(row) {
-    const busy = answering.has(row.approval_id);
-    const parts = [el(doc, 'p', { className: 'rp-what', text: approvalTitle(row, jt) })];
-    if (row.exact && Array.isArray(row.exact.fields) && row.exact.fields.length) {
-      for (const item of row.exact.fields) {
-        if (row.exact.fields.length > 1) parts.push(el(doc, 'p', { className: 'rp-note', text: item.name }));
-        parts.push(el(doc, 'pre', { className: 'rp-code', text: item.text }));
-      }
-    } else if (row.summary) {
-      parts.push(el(doc, 'p', { className: 'rp-why', text: row.summary }));
+  function quietLine({ key, count }) {
+    if (key === 'working') {
+      return el(doc, 'p', { className: 'rp-note rp-team__work', data: { role: 'working' } }, [
+        el(doc, 'span', { className: 'rp-dot', data: { tone: 'running' } }),
+        el(doc, 'span', { text: jt('remote.pwa.team.working', 'Jenny is working') }),
+      ]);
     }
-    const member = row.asked_by || jt('remote.pwa.team.someone', 'someone');
-    parts.push(el(doc, 'p', {
+    return el(doc, 'p', {
       className: 'rp-note',
-      data: { role: 'asked-by' },
-      // Under Second Eyes not any writer can answer, so the line says only who asked.
-      text: row.second_eyes ? jt('remote.pwa.team.askedByOnly', 'Asked by {member}', { member }) : jt('remote.pwa.team.askedByAny', 'Asked by {member} · any writer can answer', { member }),
-    }));
-    if (row.second_eyes) {
-      parts.push(el(doc, 'p', { className: 'rp-note', data: { role: 'second-eyes' }, text: jt('remote.pwa.team.secondEyes', 'A second person has to answer this one.') }));
-    } else if (row.can_answer !== false) {
-      const deny = button(doc, { id: 'deny', label: jt('remote.pwa.inbox.deny', 'Deny'), size: 'sm', disabled: busy });
-      const allow = button(doc, {
-        id: 'allow-once',
-        label: jt('remote.pwa.inbox.allowOnce', 'Allow once'),
-        variant: 'primary',
-        size: 'sm',
-        disabled: busy || allowBlocked(row),
-        ariaDescription: allowBlocked(row) ? jt('remote.pwa.team.allowOnPc', 'This one can only be allowed on your PC.') : '',
-      });
-      deny.addEventListener('click', () => { void decide(row, 'deny'); });
-      allow.addEventListener('click', () => { void decide(row, 'approve_once'); });
-      parts.push(el(doc, 'div', { className: 'rp-tray__acts' }, [deny, allow]));
-    }
-    return el(doc, 'div', { className: 'rp-tray rp-team__approval', data: { role: 'approval', 'approval-id': row.approval_id } }, parts);
+      data: { role: 'next-up' },
+      text: count === 1
+        ? jt('remote.pwa.team.nextUpOne', 'Next up: 1 question waiting for Jenny')
+        : jt('remote.pwa.team.nextUp', 'Next up: {count} questions waiting for Jenny', { count }),
+    });
   }
 
   function renderTail() {
     if (!container) return;
-    const stick = nodes.body.scrollHeight - nodes.body.scrollTop - nodes.body.clientHeight < NEAR_BOTTOM_PX;
-    clear(nodes.tail);
-    if (!loaded) {
-      nodes.tail.appendChild(el(doc, 'p', { className: 'rp-note', data: { role: 'status' }, text: failed ? jt('remote.pwa.team.loadFailed', 'Could not load this conversation.') : jt('remote.pwa.team.loading', 'Loading…') }));
-      if (failed) {
-        const retry = button(doc, { id: 'retry', variant: 'ghost', size: 'sm', label: jt('remote.pwa.team.retry', 'Try again') });
-        retry.addEventListener('click', () => { failed = false; renderTail(); void requestRead(); });
-        nodes.tail.appendChild(retry);
-      }
-      return;
-    }
-    const working = jennyBusy || Boolean(snap && snap.active_turn && snap.active_turn.running);
-    if (working) {
-      nodes.tail.appendChild(el(doc, 'p', { className: 'rp-note rp-team__work', data: { role: 'working' } }, [
-        el(doc, 'span', { className: 'rp-dot', data: { tone: 'running' } }),
-        el(doc, 'span', { text: jt('remote.pwa.team.working', 'Jenny is working') }),
-      ]));
-    }
-    const waiting = snap && Array.isArray(snap.queue) ? snap.queue.length : 0;
-    if (waiting > 0) {
-      nodes.tail.appendChild(el(doc, 'p', {
-        className: 'rp-note',
-        data: { role: 'next-up' },
-        text: waiting === 1
-          ? jt('remote.pwa.team.nextUpOne', 'Next up: 1 question waiting for Jenny')
-          : jt('remote.pwa.team.nextUp', 'Next up: {count} questions waiting for Jenny', { count: waiting }),
-      }));
-    }
-    for (const row of (snap && Array.isArray(snap.approvals) ? snap.approvals : [])) nodes.tail.appendChild(approvalCard(row));
-    if (approvalNote) nodes.tail.appendChild(el(doc, 'p', { className: 'rp-note rp-notice', data: { role: 'approval-note' }, attrs: { role: 'status' }, text: approvalNote }));
-    if (stick) nodes.body.scrollTop = nodes.body.scrollHeight;
+    parts.follow.change(() => {
+      let loadState = 'none';
+      if (!loaded) loadState = failed ? 'failed' : 'loading';
+      parts.load.show(loadState);
+      if (!loaded) return;
+      const lines = [];
+      if (jennyBusy || Boolean(snap && snap.active_turn && snap.active_turn.running)) lines.push({ key: 'working' });
+      const waiting = snap && Array.isArray(snap.queue) ? snap.queue.length : 0;
+      if (waiting > 0) lines.push({ key: 'next-up', count: waiting });
+      reconcileList(nodes.lines, lines, { key: (line) => line.key, signature: (line) => line.count || 0, build: quietLine });
+      parts.tray.render(snap && Array.isArray(snap.approvals) ? snap.approvals : []);
+    });
   }
 
   // ---- the message field ----
@@ -378,14 +271,15 @@ function createTeamRoomView({
     const mode = closed ? 'closed' : (readerNow() ? 'reader' : 'field');
     if (mode !== composerMode) {
       composerMode = mode;
-      clear(nodes.composerHost);
       if (mode === 'field') {
-        nodes.composerHost.appendChild(nodes.composer.node);
+        parts.composerHost.show(nodes.composer.node);
       } else {
         const text = mode === 'closed' ? jt('remote.pwa.team.closed', 'This conversation was closed.') : readerText(params.kind, jt);
-        nodes.composerHost.appendChild(el(doc, 'p', { className: 'rp-note rp-notice rp-team__readnote', data: { role: mode }, text }));
+        parts.composerHost.show(el(doc, 'p', { className: 'rp-note rp-notice rp-team__readnote', data: { role: mode }, text }));
       }
     }
+    markBusy(nodes.composer.send, sending);
+    if (parts.files) parts.files.sync(sending);
     if (mode !== 'field') {
       // A field that is no longer for writing keeps its text out of reach, and nothing it dispatches goes anywhere.
       nodes.composer.control.disabled = true;
@@ -405,11 +299,15 @@ function createTeamRoomView({
     const mine = mountToken;
     const here = () => alive && mine === mountToken;
     const submission = startSubmission(composer, draftKey(params), text, here);
+    const files = parts.files;
+    const withFiles = Boolean(files && files.picked());
     sending = true;
     setProblem('');
     syncComposer();
     try {
-      if (!project()) {
+      if (withFiles) {
+        await files.send(text, {}, (step) => { if (here()) setProblem(step); });
+      } else if (!project()) {
         await transport.command('team.channel.post', { team_id: params.team_id, channel_id: params.channel_id, text });
       } else if (isAsk(text)) {
         await transport.command('team.project.ask_jenny', { ...room(), prompt: text });
@@ -418,10 +316,13 @@ function createTeamRoomView({
       }
       // Only the text that was sent, still unedited in this room's own field, is cleared.
       submission.succeeded();
-      if (here()) void requestRead();
+      if (here()) {
+        if (withFiles) { files.clear(); setProblem(''); }
+        void requestRead();
+      }
     } catch (error) {
       submission.failed();
-      if (here()) setProblem(teamProblem(error, jt));
+      if (here()) setProblem(roomProblem(error, jt));
     } finally {
       if (mine === mountToken) {
         sending = false;
@@ -445,6 +346,7 @@ function createTeamRoomView({
         discardDraft = true;
         forgetDraft(draftKey(params));
         syncComposer();
+        renderMessages();
         return;
       }
       if (event.type === 'team_conversation' || event.type === 'team_activity') void requestRead();
@@ -474,8 +376,13 @@ function createTeamRoomView({
     renderMessages();
     renderTail();
     syncComposer();
+    if (loaded && !filled) {
+      // The first fill moves in as one.
+      filled = true;
+      for (const node of [parts.list.node, nodes.tail]) enter(node, 'fade');
+    }
     if (loaded && pendingScroll !== null) {
-      nodes.body.scrollTop = pendingScroll;
+      parts.follow.restore(pendingScroll);
       pendingScroll = null;
     }
     lastHeader = '';
@@ -494,22 +401,41 @@ function createTeamRoomView({
 
   function build() {
     nodes.earlier = el(doc, 'div', { className: 'rp-earlier' });
-    nodes.list = el(doc, 'div', { data: { role: 'messages' } });
-    nodes.tail = el(doc, 'div', { data: { role: 'tail' } });
-    nodes.body = el(doc, 'div', { className: 'rp-body rp-chat' }, [nodes.earlier, nodes.list, nodes.tail]);
-    nodes.body.addEventListener('scroll', updateJumpPill);
-    nodes.jump = button(doc, {
-      id: 'jump-latest',
-      plain: true,
-      className: 'rp-jump',
-      ariaLabel: jt('remote.pwa.chat.jumpLatest', 'Jump to latest'),
-      children: [icon(doc, 'arrowDown'), el(doc, 'span', { text: jt('remote.pwa.chat.latest', 'Latest') })],
+    nodes.more = button(doc, { id: 'earlier', variant: 'ghost', size: 'sm', label: jt('remote.pwa.team.earlier', 'Earlier messages') });
+    nodes.more.addEventListener('click', () => { void loadEarlier(); });
+    parts.load = createLoadState(doc, jt, {
+      failedText: jt('remote.pwa.team.loadFailed', 'Could not load this conversation.'),
+      onRetry: () => { failed = false; renderTail(); void requestRead(); },
     });
-    nodes.jump.hidden = true;
-    nodes.jump.addEventListener('click', () => {
-      nodes.body.scrollTop = nodes.body.scrollHeight;
-      updateJumpPill();
+    // A project chat takes no files.
+    parts.files = project() ? null : createRoomFiles(doc, {
+      jt, state, transport, host: () => container, where: () => ({ team_id: params.team_id, channel_id: params.channel_id }),
     });
+    parts.reactions = createReactions(doc, {
+      jt,
+      state,
+      transport,
+      host: () => container,
+      project: project(),
+      where: () => (project() ? room() : { team_id: params.team_id, channel_id: params.channel_id }),
+      canPress: () => !closed && !readerNow(),
+      readOnlyText: () => readerText(params.kind, jt),
+      find: (id) => messages.find((row) => row.message_id === id),
+      redraw: () => renderMessages(),
+      say: setProblem,
+      threadOf: (row) => (threadCount(row) > 0 ? () => openThread(row) : null),
+    });
+    parts.list = createMessageList(doc, jt, {
+      countOf: threadCount,
+      onOpenThread: openThread,
+      decorate: parts.reactions.decorate,
+      ...(parts.files ? { filesOf: parts.files.filesOf, fileRow: parts.files.fileRow } : {}),
+    });
+    parts.tray = createApprovalTray(doc, jt, { send: sendDecision, redraw: afterDecision, host: () => container });
+    nodes.lines = el(doc, 'div', { data: { role: 'lines' } });
+    nodes.tail = el(doc, 'div', { data: { role: 'tail' } }, [nodes.lines, parts.tray.cards, parts.tray.note]);
+    nodes.body = el(doc, 'div', { className: 'rp-body rp-chat' }, [nodes.earlier, parts.load.node, parts.list.node, nodes.tail]);
+    parts.follow = createFollow(doc, jt, nodes.body, { list: parts.list.node, watched: [nodes.earlier, parts.list.node, nodes.tail] });
     // The host reads direct messages: the line stays above the field whatever is typed.
     const note = params.kind === 'dm'
       ? el(doc, 'p', { className: 'rp-note rp-notice rp-team__dmnote', data: { role: 'dm-host-note' }, text: dmHostNote(jt) })
@@ -520,10 +446,10 @@ function createTeamRoomView({
       onSubmit: () => { void deliver(); },
     });
     nodes.composer.send.addEventListener('click', () => { void deliver(); });
-    nodes.composerHost = el(doc, 'div', { data: { role: 'composer-host' } });
-    container.appendChild(nodes.body);
-    container.appendChild(nodes.jump);
-    container.appendChild(nodes.composerHost);
+    if (parts.files) parts.files.attach(nodes.composer, syncComposer);
+    parts.composerHost = createComposerHost(doc);
+    container.appendChild(el(doc, 'div', { className: 'rp-team__stream' }, [nodes.body, parts.follow.pill]));
+    container.appendChild(parts.composerHost.node);
   }
 
   function mount(host, given = {}) {
@@ -538,6 +464,7 @@ function createTeamRoomView({
     composerMode = '';
     closed = false;
     loaded = false;
+    filled = false;
     failed = false;
     messages = [];
     snap = null;
@@ -553,6 +480,7 @@ function createTeamRoomView({
     else forgetTeamDrafts(params.team_id);
     pendingScroll = takeScroll(conversationKey());
     lastConnection = state.get().connection;
+    let lastFull = fullOn(state);
     unsubscribe = state.subscribe((next) => {
       if (!alive || !container) return;
       if (!teamAccessible(state, params.team_id)) forgetTeamDrafts(params.team_id);
@@ -561,6 +489,10 @@ function createTeamRoomView({
       const writableNow = access();
       const changed = writableNow !== lastWritable;
       lastWritable = writableNow;
+      // Files, reactions and what may be pressed follow both.
+      const fullNow = fullOn(state);
+      if (changed || fullNow !== lastFull) renderMessages();
+      lastFull = fullNow;
       syncComposer();
       updateHeader();
       if (back) { jennyBusy = false; void requestRead(); } else if (changed && project()) void requestRead();
@@ -579,14 +511,20 @@ function createTeamRoomView({
     }
     if (unsubscribe) unsubscribe();
     unsubscribe = null;
+    if (parts.follow) {
+      parts.follow.dispose();
+      // Their sheets lie outside this screen, so they do not go with it.
+      for (const part of [parts.reactions, parts.files, parts.tray]) part?.close();
+    }
     if (container) clear(container);
     container = null;
     nodes = {};
+    parts = {};
   }
 
   return Object.freeze({ mount, unmount, onEvent });
 }
 
 module.exports = {
-  createTeamRoomView, isAsk, teamProblem, readerText, buildComposer, messageNode, rememberScroll, takeScroll, clearScrollMemory, allowBlocked, approvalTitle,
+  createTeamRoomView, rememberScroll, takeScroll, clearScrollMemory,
 };

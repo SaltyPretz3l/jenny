@@ -64,7 +64,7 @@ async function setup(t, overrides = {}) {
         prechecks.push({ actor, meta });
         if (meta.targetId === 'hidden') throw remoteError('not_found');
       },
-      reserve: (deviceId, kind, size) => {
+      reserve: (deviceId, { kind }, size) => {
         const held = { deviceId, kind, size, released: false };
         reservations.push(held);
         return () => { held.released = true; };
@@ -81,7 +81,7 @@ async function setup(t, overrides = {}) {
     },
     getStaticAssets: () => new Map([
       ['/', { body: Buffer.from('<!doctype html><title>Jenny</title>'), contentType: 'text/html; charset=utf-8' }],
-      ['/app.js', { body: Buffer.from('void 0;'), contentType: 'text/javascript; charset=utf-8' }],
+      ['/app.js', { body: Buffer.from('void 0;'), packed: Buffer.from('packed'), contentType: 'text/javascript; charset=utf-8' }],
     ]),
     isAdmitted: () => state.admitted,
     ...overrides,
@@ -158,7 +158,7 @@ test('static files come from the fixed table with strict headers', async (t) => 
   assert.equal(index.headers['x-frame-options'], 'DENY');
   assert.match(index.headers['content-security-policy'], /default-src 'self'/);
   assert.match(index.headers['content-security-policy'], /frame-ancestors 'none'/);
-  assert.equal((await call(ctx.port, { path: '/app.js' })).status, 200);
+  for (const [headers, body] of [[{}, 'void 0;'], [{ 'Accept-Encoding': 'gzip, br' }, 'packed']]) assert.equal(String((await call(ctx.port, { path: '/app.js', headers })).raw), body);
   for (const path of ['/package.json', '/../package.json', '/%2e%2e/main.js', '/app.js/', '//app.js', '/locales/..%2fx', '/a\\b']) {
     const answer = await call(ctx.port, { path });
     assert.equal(answer.status, 404, path);
@@ -251,8 +251,8 @@ test('a command body over the cap is refused before it is read', async (t) => {
   const session = await pair(ctx);
   const answer = await call(ctx.port, {
     method: 'POST', path: `${API}/command`,
-    headers: { ...JSON_POST, Cookie: session.cookie, [CSRF_HEADER]: session.csrf },
-    body: JSON.stringify({ v: 1, request_id: 'r', operation: 'x', params: { text: 'a'.repeat(REMOTE_LIMITS.COMMAND_BODY_MAX_BYTES) } }),
+    headers: { ...JSON_POST, Cookie: session.cookie, [CSRF_HEADER]: session.csrf, 'Content-Length': REMOTE_LIMITS.COMMAND_BODY_MAX_BYTES + 1 },
+    body: '{', // Its stated size is enough to refuse it: the rest is never waited for.
   });
   assert.equal(answer.status, 413);
   const broken = await call(ctx.port, {
@@ -542,18 +542,32 @@ test('R5.2: pairing failures are counted per forwarded client address on the loo
   assert.equal((await pairAs('100.64.0.6', { token: window.token })).status, 200);
 });
 
-test('D3: a custom HTTPS origin counts its pairing failures on one key, whatever X-Forwarded-For says', async (t) => {
+test('JB-241: a custom HTTPS origin counts pairing failures per forwarded client, so one client cannot lock the window for the rest', async (t) => {
   const ctx = await setup(t);
   const window = ctx.pairing.open({ origin: CUSTOM_ENTRY.origin, transport: 'loopback_https' });
   const pairAs = (forwarded, proof) => call(ctx.port, {
     method: 'POST', path: `${API}/pair`, host: CUSTOM_HOST,
-    headers: { ...JSON_POST, Origin: CUSTOM_ENTRY.origin, 'X-Forwarded-For': forwarded }, body: { ...proof, device_label: 'Phone' },
+    headers: { ...JSON_POST, Origin: CUSTOM_ENTRY.origin, ...(forwarded ? { 'X-Forwarded-For': forwarded } : {}) }, body: { ...proof, device_label: 'Phone' },
   });
   for (let i = 0; i < REMOTE_LIMITS.PAIRING_MAX_FAILURES; i += 1) {
-    assert.equal((await pairAs(`100.64.0.${10 + i}`, { code: 'AAAAAAAA' })).status, 403);
+    assert.equal((await pairAs('100.64.0.10', { code: 'AAAAAAAA' })).status, 403);
   }
-  assert.equal((await pairAs('100.64.0.99', { token: window.token })).status, 429);
+  assert.equal((await pairAs('100.64.0.10', { token: window.token })).status, 429);
   assert.equal(ctx.pairing.status().open, true);
+  assert.equal((await pairAs('100.64.0.11', { token: window.token })).status, 200);
+});
+
+test('JB-241: a rotating forwarded address still meets the global ceiling, which closes the window for everyone', async (t) => {
+  const ctx = await setup(t);
+  ctx.pairing.open({ origin: CUSTOM_ENTRY.origin, transport: 'loopback_https' });
+  for (let i = 0; i < REMOTE_LIMITS.PAIRING_MAX_FAILURES_TOTAL; i += 1) {
+    const res = await call(ctx.port, {
+      method: 'POST', path: `${API}/pair`, host: CUSTOM_HOST,
+      headers: { ...JSON_POST, Origin: CUSTOM_ENTRY.origin, 'X-Forwarded-For': `100.64.1.${i + 1}` }, body: { code: 'AAAAAAAA', device_label: 'Phone' },
+    });
+    assert.equal(res.status, 403);
+  }
+  assert.equal(ctx.pairing.status().open, false);
 });
 
 test('R5.2: the client address is the socket, except a forwarded one on loopback', () => {
@@ -567,9 +581,18 @@ test('R5.2: the client address is the socket, except a forwarded one on loopback
   assert.equal(clientAddressOf(req('127.0.0.1'), SERVE_ENTRY), '127.0.0.1');
   assert.equal(clientAddressOf(req('127.0.0.1', 'not an address'), SERVE_ENTRY), '127.0.0.1');
   assert.equal(clientAddressOf(req('127.0.0.1', ''), SERVE_ENTRY), '127.0.0.1');
-  // D3: a custom origin's proxy is not trusted to set the header; one key per origin.
-  assert.equal(clientAddressOf(req('127.0.0.1', '100.64.0.5'), CUSTOM_ENTRY), `origin:${CUSTOM_ENTRY.origin}`);
+  // JB-241: a custom origin's proxy names the client by its forwarded address (last hop); with none, one key per origin.
+  assert.equal(clientAddressOf(req('127.0.0.1', '100.64.0.5'), CUSTOM_ENTRY), '100.64.0.5');
+  assert.equal(clientAddressOf(req('127.0.0.1', '1.1.1.1, 100.64.0.5'), CUSTOM_ENTRY), '100.64.0.5');
+  assert.equal(clientAddressOf(req('127.0.0.1'), CUSTOM_ENTRY), `origin:${CUSTOM_ENTRY.origin}`);
+  assert.equal(clientAddressOf(req('127.0.0.1', 'not an address'), CUSTOM_ENTRY), `origin:${CUSTOM_ENTRY.origin}`);
   assert.equal(clientAddressOf(req('127.0.0.1'), { ...SERVE_ENTRY, kind: undefined }), `origin:${ORIGIN}`);
+  // Tailscale Serve names the signed-in user: preferred over the address; a custom origin never trusts that header.
+  const login = (value, forwarded) => ({ socket: { remoteAddress: '127.0.0.1' }, headers: { 'tailscale-user-login': value, ...(forwarded ? { 'x-forwarded-for': forwarded } : {}) } });
+  assert.equal(clientAddressOf(login('ana@example.com', '100.64.0.5'), SERVE_ENTRY), 'login:ana@example.com');
+  assert.notEqual(clientAddressOf(login('ana@example.com', '100.64.0.5'), CUSTOM_ENTRY), 'login:ana@example.com');
+  assert.equal(clientAddressOf(login('', '100.64.0.5'), SERVE_ENTRY), '100.64.0.5');
+  assert.equal(clientAddressOf({ socket: { remoteAddress: '192.168.1.44' }, headers: { 'tailscale-user-login': 'x@y.z' } }, lan), '192.168.1.44');
   // Never trusted on the LAN listener.
   assert.equal(clientAddressOf(req('192.168.1.44', '100.64.0.5'), lan), '192.168.1.44');
   assert.equal(clientAddressOf(req('::ffff:192.168.1.44', '100.64.0.5'), lan), '192.168.1.44');

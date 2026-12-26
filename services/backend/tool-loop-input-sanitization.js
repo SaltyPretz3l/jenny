@@ -13,6 +13,13 @@ const MAX_TOOL_INPUT_OBJECT_KEYS = 64;
 const MAX_TOOL_INPUT_ARRAY_ITEMS = 64;
 const MAX_APPROVAL_POLICY_TEXT_CHARS = 120;
 const MAX_APPROVAL_REASON_CHARS = 512;
+// What the message store keeps of a saved tool call's approval; a clipped reason ends in '...'.
+const SAVED_APPROVAL_TEXT_LIMITS = Object.entries({
+  approval_id: 512,
+  reason: MAX_APPROVAL_REASON_CHARS + 3,
+  policy_scope: MAX_APPROVAL_POLICY_TEXT_CHARS,
+  policy_consequence: MAX_APPROVAL_POLICY_TEXT_CHARS,
+});
 const WINDOWS_PATH_RE = /\b[A-Za-z]:[\\/][^\s"'`<>|]+/g;
 const UNIX_PATH_RE = /(^|[\s(])\/[^\s"'`<>|]+/g;
 // Platform parity: file:// URLs carry a host filesystem path on every OS, but
@@ -72,9 +79,10 @@ function redactPathLikeText(value) {
 }
 
 function redactSecretLikeText(value) {
+  // Bearer first: in `Authorization: Bearer <token>` the assignment rule would take the word and leave the token.
   return redactExactSecrets(String(value || ''))
-    .replace(SENSITIVE_ASSIGNMENT_RE, `$1"${REDACTED_VALUE_TOKEN}"`)
     .replace(BEARER_TOKEN_RE, REDACTED_VALUE_TOKEN)
+    .replace(SENSITIVE_ASSIGNMENT_RE, `$1"${REDACTED_VALUE_TOKEN}"`)
     .replace(SENSITIVE_VALUE_RE, REDACTED_VALUE_TOKEN);
 }
 
@@ -187,12 +195,16 @@ function withoutComputerTypedText(source) {
   return { ...source, text: COMPUTER_TYPED_PLACEHOLDER };
 }
 
-function buildPersistedToolInputSnapshot(input, sensitiveOptions = {}) {
+// A call's arguments without what no card may show: a credential file's contents, and what was typed on the screen.
+function withoutUnshownInput(input, sensitiveOptions = {}) {
   const plain = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
   // Row 214 Q7: the stored row of a credential-file write never holds its contents. With `rootPath` a link
   // to such a file is seen too.
-  const source = withoutComputerTypedText(isSensitiveWriteInput(plain, sensitiveOptions) ? hideSensitiveWriteInput(plain) : plain);
-  const sanitizedInput = sanitizeToolInputValue(source);
+  return withoutComputerTypedText(isSensitiveWriteInput(plain, sensitiveOptions) ? hideSensitiveWriteInput(plain) : plain);
+}
+
+function buildPersistedToolInputSnapshot(input, sensitiveOptions = {}) {
+  const sanitizedInput = sanitizeToolInputValue(withoutUnshownInput(input, sensitiveOptions));
   let inputJson;
   try {
     inputJson = JSON.stringify(sanitizedInput);
@@ -261,8 +273,22 @@ function normalizeGeneratedArtifactsFromToolResult(result) {
     ));
 }
 
+// What a waiting approval asks and why, so a reopened chat can still say it. The sanitizers above
+// ran when the call was built; this only bounds the fields and drops any other shape.
+function boundSavedApprovalFields(toolCall) {
+  const fields = {};
+  for (const [key, limit] of SAVED_APPROVAL_TEXT_LIMITS) {
+    const text = typeof toolCall[key] === 'string' ? toolCall[key].trim().slice(0, limit) : '';
+    if (text) fields[key] = text;
+  }
+  if (toolCall.one_off_only === true) fields.one_off_only = true;
+  return fields;
+}
+
 module.exports = {
+  boundSavedApprovalFields,
   REDACTED_PATH_TOKEN,
+  SENSITIVE_INPUT_KEY_RE,
   redactPathLikeText,
   redactSensitiveLikeText,
   redactSecretLikeText,
@@ -271,6 +297,8 @@ module.exports = {
   sanitizeToolSummary,
   sanitizeToolInputValue,
   buildPersistedToolInputSnapshot,
+  withoutUnshownInput,
+  REDACTED_VALUE_TOKEN,
   buildRedactedRawArgumentsPreview,
   buildInvalidToolArgumentsMessage,
   normalizeGeneratedArtifactsFromToolResult,

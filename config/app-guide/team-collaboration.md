@@ -1,6 +1,6 @@
 # Team collaboration
 
-This page covers how members work together inside a team project: multiplayer Project Chats, side-threads, sub-channels, the shared Project Brief and Decisions, review policies (Second Eyes, protected paths, Deny with guidance, asking a teammate and parked approvals), safe file revert, and optional confined command execution. For hosting, joining, roles, channels, daily briefs, GPUs, file uploads and export, see team.
+This page covers how members work together inside a team project: multiplayer Project Chats, side-threads, sub-channels, the shared Project Brief and Decisions, tickets, review policies (Second Eyes, protected paths, Deny with guidance, asking a teammate and parked approvals), safe file revert, and optional confined command execution. For hosting, joining, roles, channels, daily summarys, GPUs, file uploads and export, see team.
 
 ## Multiplayer Project Chats
 
@@ -22,9 +22,20 @@ Every team project has a shared brain stored on the host and governed by project
 - Project Brief: an editable summary of the project (up to 12,000 characters) shown on project Home and sent as project context when Jenny answers in the project.
 - Project Decisions: up to 30 curated decisions (each with a title, body and optional link to its source message or thread). Writers can add, update and archive decisions; project admins can delete or restore archived decisions.
 
+## Tickets
+
+A project's Tickets page (Home, Tickets, Settings at the top of the project) is the list of what needs doing. Every member of the project can see it, and the host can read it.
+
+- A ticket has a number that never changes, a title, a description, a state (To do, Doing, In review, Done, Won't do), who has it, one label, a due date and comments. Show them as a list or as a board, and drag a card to move it.
+- Who may do what: writers make and change tickets; readers can follow and, unless they are read-only in the team, comment. Project admins delete a ticket, and can bring it back for 7 days.
+- Make a ticket from a message: right-click it, or use its menu, and choose "Make a ticket...". The ticket links back to the message only when everyone in the project can read that conversation, so never from a direct conversation.
+- My tickets, under Overview, lists what you have in every project and what you follow that has news.
+- Work on this starts a Project Chat about the ticket. Jenny has read the ticket there, and the ticket shows the chats and the files they changed under Work so far.
+- Jenny never changes a ticket. She may suggest moving one, or draft new ones under her reply; a member who can write in the project accepts or refuses. In a project's own channels @Jenny reads the open tickets only when your message is about tickets, and the line under her reply says so.
+
 ## Review policies and approvals
 
-Project admins configure how Jenny's changes are reviewed in the project's Settings.
+The project's Settings is one page of short lines in five parts: What Jenny knows, What Jenny may do, Running commands, People and This project. Each line says how it is set now; "Change" opens it in place. Project admins set there how Jenny's changes are reviewed:
 
 - Second Eyes: when Second Eyes is on, the member who prompted Jenny cannot approve Jenny's own writes (edit_file, write_file) or commands (run_command); a different writer on the project must allow them. Always allowed rules are paused while Second Eyes is on. If the project currently has only one writer, self-approval stays blocked until another writer joins or an admin changes the review mode.
 - Protected paths: project admins can mark up to 32 protected paths per project. Writes touching a protected path always require a person's approval and can never be answered by Always allowed rules.

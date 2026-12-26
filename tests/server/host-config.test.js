@@ -95,7 +95,8 @@ test('accepts only the exact configured loopback HTTP origin in schema two', () 
   }
   write({ schema_version: 2, browser_access_mode: 'localhost_http', canonical_origin: 'http://127.0.0.1:8080',
     listen_host: '0.0.0.0', workspace_root: null });
-  assert.equal(loadHostConfig(configPath).listenHost, '0.0.0.0');
+  assert.throws(() => loadHostConfig(configPath, { isContainer: false }), { reason: 'localhost_http_listen_host_loopback_required' });
+  assert.equal(loadHostConfig(configPath, { isContainer: true }).listenHost, '0.0.0.0');
 }));
 
 test('requires the closed offline-copy execution contract and policy version two', () => withFixture(({ configPath, write }) => {
@@ -238,3 +239,21 @@ test('preserves an operator-selected virtualenv interpreter symlink', { skip: fi
   write({ python_executable: 'relative/python' });
   assert.throws(() => loadHostConfig(configPath), (error) => error.reason === 'python_executable_must_be_absolute');
 }));
+
+test('host config limits trusted proxies to IP addresses', () => withFixture(({ write, configPath }) => {
+  write({ schema_version: 2, browser_access_mode: 'private_https', trusted_proxy_addresses: ['::ffff:127.0.0.1', '127.0.0.1'] });
+  assert.deepEqual(loadHostConfig(configPath).trustedProxyAddresses, ['127.0.0.1']);
+  write({ schema_version: 2, browser_access_mode: 'private_https', trusted_proxy_addresses: ['*'] });
+  assert.throws(() => loadHostConfig(configPath), { reason: 'trusted_proxy_addresses_invalid' });
+}));
+
+test('POSIX runtime homes reject a foreign owner and tighten owner permissions', () => {
+  const { assertRuntimeHomeSafe } = require('../../services/host/sidecar-environment');
+  const stat = { uid: 2, mode: 0o755, isSymbolicLink: () => false, isDirectory: () => true };
+  const fsImpl = { mkdirSync() {}, lstatSync: () => stat, chmodSync: (_, mode) => { stat.mode = mode; } };
+  const check = (uid) => assertRuntimeHomeSafe('/runtime', { platform: 'linux', getuid: () => uid, fsImpl });
+  assert.throws(() => check(1), { reason: 'runtime_home_not_owned' });
+  assert.equal(stat.mode, 0o755);
+  check(2);
+  assert.equal(stat.mode, 0o700);
+});

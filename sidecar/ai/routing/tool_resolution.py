@@ -33,7 +33,7 @@ from sidecar.ai.tools.catalog import (
     electron_owned_manifest_entries,
     manifest_tool_entry,
 )
-from sidecar.ai.tools.tool_search import hidden_unexposed_tool_names, runtime_child_tools_offered
+from sidecar.ai.tools.tool_search import hidden_unexposed_tool_names
 from sidecar.runtime.chat_models import ChatRequestContext
 from sidecar.runtime.diagnostics import log_event
 
@@ -81,16 +81,7 @@ def _config_bool(config: Any, key: str) -> bool:
     return False
 
 
-_RUNTIME_CHILD_TOOL_NAMES = frozenset({"session_spawn", "session_wait", "session_result"})
-# Owner decision 2026-11-10 (tool review, row 129): no chat called these in a month and
-# ``delegate`` does the same job in one call, so they are no longer offered. The runtime
-# behind them stays; ``JENNY_ENABLE_RUNTIME_CHILD_TOOLS=1`` offers them again (the flag
-# lives in ``tool_search.RUNTIME_CHILD_TOOLS_FLAG``).
-
-
-def _electron_bridge_runtime_descriptors(
-    config: Any, *, runtime_children_enabled: bool = False,
-) -> tuple[Any, ...]:
+def _electron_bridge_runtime_descriptors(config: Any) -> tuple[Any, ...]:
     """Bridge descriptors for every Electron-owned tool the config enables.
 
     Derived from the manifest instead of a hand-maintained name list. A tool
@@ -115,10 +106,6 @@ def _electron_bridge_runtime_descriptors(
     for entry in entries:
         name = str(entry.get("name") or "").strip()
         if not name:
-            continue
-        if name in _RUNTIME_CHILD_TOOL_NAMES and not (
-            runtime_children_enabled and runtime_child_tools_offered()
-        ):
             continue
         availability = entry.get("availability")
         config_flag = (
@@ -174,17 +161,14 @@ def _electron_bridge_runtime_descriptors(
     return tuple(descriptors)
 
 
-def _catalog_for_kernel(
-    kernel: Any, *, config: Any | None = None, runtime_children_enabled: bool = False,
-) -> tuple[Any, ...]:
+def _catalog_for_kernel(kernel: Any, *, config: Any | None = None) -> tuple[Any, ...]:
     effective_config = config if config is not None else kernel._config
     runtime_descriptors = tuple(getattr(kernel._mcp_client, "available_tools", ()) or ())
     return build_tool_catalog(
         config=effective_config,
         runtime_descriptors=(
             *runtime_descriptors,
-            *_electron_bridge_runtime_descriptors(
-                effective_config, runtime_children_enabled=runtime_children_enabled),
+            *_electron_bridge_runtime_descriptors(effective_config),
         ),
     )
 
@@ -303,9 +287,7 @@ def assemble_tool_contract(
     include_deferred_tools: bool = True,
 ):
     scoped_config = _request_scoped_config(kernel._config, request_context)
-    catalog = _catalog_for_kernel(kernel, config=scoped_config,
-        runtime_children_enabled=(
-            getattr(request_context, "runtime_children_enabled", False) is True))
+    catalog = _catalog_for_kernel(kernel, config=scoped_config)
     lockdown_disabled_tools = frozenset(
         descriptor.name
         for descriptor in catalog

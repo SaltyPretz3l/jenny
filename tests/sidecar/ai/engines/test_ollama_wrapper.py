@@ -765,20 +765,21 @@ def test_generate_can_disable_thinking_via_request_scoped_debug_override(monkeyp
     engine.clear_request_context(request_id="req_disable_thinking")
 
 
-def test_build_options_adds_repetition_controls_only_for_thinking() -> None:
+def test_build_options_leaves_unprofiled_repetition_to_the_model_defaults() -> None:
     engine = _build_engine()
     engine.model_name = "qwen3.5:9b"
 
     thinking_options = engine._build_options(16384, 0.7, thinking=True)
     plain_options = engine._build_options(16384, 0.7, thinking=False)
 
-    assert thinking_options["repeat_penalty"] == 1.15
-    assert thinking_options["repeat_last_n"] == 256
-    assert "repeat_penalty" not in plain_options
-    assert "repeat_last_n" not in plain_options
+    # No profile: the model's own Modelfile values apply (LM Studio parity,
+    # 2026-12-21); Jenny no longer forces 1.15/256 on thinking requests.
+    for options in (thinking_options, plain_options):
+        assert "repeat_penalty" not in options
+        assert "repeat_last_n" not in options
 
 
-def test_build_options_profile_repeat_penalty_wins_over_thinking_fallback() -> None:
+def test_build_options_sends_profile_repeat_penalty() -> None:
     engine = _build_engine()
     engine.model_name = "qwen3.5:9b"
 
@@ -790,11 +791,13 @@ def test_build_options_profile_repeat_penalty_wins_over_thinking_fallback() -> N
         16384, 0.7, thinking=False, repeat_penalty=1.05
     )
 
-    # Profile guidance (Qwen thinking models prescribe 1.0) beats the
-    # safe-thinking hardcode; 1.15 stays the no-profile fallback.
+    # Profile guidance (Qwen thinking models prescribe 1.0) is sent as is,
+    # with the 256-token window while thinking; no profile sends neither.
     assert profiled["repeat_penalty"] == 1.0
-    assert unprofiled["repeat_penalty"] == 1.15
+    assert profiled["repeat_last_n"] == 256
+    assert "repeat_penalty" not in unprofiled
     assert plain_profiled["repeat_penalty"] == 1.05
+    assert "repeat_last_n" not in plain_profiled
 
 
 def test_build_options_passes_profile_top_p_min_p() -> None:
@@ -2015,8 +2018,8 @@ def test_generate_sends_think_true_for_default_effort(monkeypatch) -> None:
 
     assert result == "Quick answer"
     assert captured["data"]["think"] is True
-    assert captured["data"]["options"]["repeat_penalty"] == 1.15
-    assert captured["data"]["options"]["repeat_last_n"] == 256
+    assert "repeat_penalty" not in captured["data"]["options"]
+    assert "repeat_last_n" not in captured["data"]["options"]
     assert snapshot["think_enabled"] is True
 
 

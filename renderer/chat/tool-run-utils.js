@@ -26,23 +26,12 @@
     const TOOL_RUN_VERB_BY_KIND = Object.freeze({
       Read: 'read',
       list_dir: 'list',
-      Glob: 'search',
-      Grep: 'search',
-      knowledge_search: 'search',
-      Edit: 'edit',
-      Write: 'edit',
-      Move: 'edit',
-      delete_file: 'edit',
-      Bash: 'run',
-      python_execute: 'run',
+      Glob: 'search', Grep: 'search', knowledge_search: 'search',
+      Edit: 'edit', Write: 'edit', Move: 'edit', delete_file: 'edit',
+      Bash: 'run', python_execute: 'run',
       dataset_inspect: 'data', dataset_query: 'data', // row 238
-      run_temp_script: 'run',
-      web_search: 'web',
-      fetch_url: 'fetch',
-      git_status: 'git',
-      git_log: 'git',
-      git_diff: 'git',
-      git_show: 'git',
+      run_temp_script: 'run', web_search: 'web', fetch_url: 'fetch',
+      git_status: 'git', git_log: 'git', git_diff: 'git', git_show: 'git',
       todo_write: 'checklist',
       browser: 'browser',
     });
@@ -182,7 +171,8 @@
       const list = Array.isArray(members) ? members.filter(Boolean) : [];
       const verbs = new Map();
       const notRun = { denied: 0, blocked: 0, stopped: 0, timedOut: 0 };
-      let failedCount = 0;
+      const notRunTools = { denied: [], blocked: [] };
+      let failedCount = 0, neverRan = false;
       let durationMs = 0;
       let liveMember = null;
       let doneCount = 0;
@@ -201,13 +191,19 @@
         const bucket = scope === 'ledger' ? TOOL_RUN_NOT_RUN_BUCKET[status] : ''; // an Answers run counts every step, as it did
         if (bucket) {
           notRun[bucket] += 1;
+          notRunTools[bucket]?.push(normalizeString(member.toolLabel) || getToolDisplayName(member.tool));
+          // A command that was stopped, or that ran into its own time limit (member.ran), did run.
+          neverRan = neverRan || toolRunVerb(member.tool) !== 'run' || !(bucket === 'stopped' || (bucket === 'timedOut' && member.ran === true));
           return;
         }
         const verb = toolRunVerb(member.tool);
         const toolLabel = normalizeString(member.toolLabel) || getToolDisplayName(member.tool);
         const key = verb || `used:${toolLabel}`;
-        const entry = verbs.get(key) || { verb, toolLabel, count: 0 };
-        entry.count += 1;
+        const entry = verbs.get(key) || { verb, toolLabel, count: 0, files: new Set() };
+        // Edits count files, not steps (as the reply's "N files changed" does); a step with no known file counts.
+        const file = verb === 'edit' ? normalizeString(member.path).replace(/\\/g, '/') : '';
+        if (!file || !entry.files.has(file)) entry.count += 1;
+        if (file) entry.files.add(file);
         verbs.set(key, entry);
         if (isToolRunMemberFailed(member, status)) failedCount += 1;
       });
@@ -215,11 +211,18 @@
       const last = list[list.length - 1];
       const phrases = Array.from(verbs.values()).map((entry) => toolRunVerbPhrase(entry.verb, entry.count, entry.toolLabel));
       const joined = phrases.join(jt('chat.toolRun.separator', ', '));
+      // Only commands that were cut short: they ran, so the sentence says it, not "Nothing ran" beside a count.
+      const cutShort = joined || neverRan || !notRunCount ? '' : notRun.stopped ? 'stopped' : 'timedOut';
+      const commands = cutShort ? notRun[cutShort] : 0;
+      if (cutShort) notRun[cutShort] = 0;
       return {
         memberCount: list.length,
-        sentence: joined ? joined.charAt(0).toLocaleUpperCase() + joined.slice(1) : (notRunCount > 0 ? jt('chat.toolRun.nothingRan', 'Nothing ran') : ''),
+        sentence: joined ? joined.charAt(0).toLocaleUpperCase() + joined.slice(1)
+          : cutShort === 'timedOut' ? jtn('chat.toolRun.commandTimedOut', commands, { count: commands }, '{count} command timed out', '{count} commands timed out')
+          : cutShort ? jtn('chat.toolRun.commandStopped', commands, { count: commands }, '{count} command stopped', '{count} commands stopped')
+            : (notRunCount > 0 ? jt('chat.toolRun.nothingRan', 'Nothing ran') : ''),
         failedCount,
-        notRun,
+        notRun, notRunTools,
         notRunCount,
         drawn: doneCount > 0,
         lines: sumToolRunLines(list),
@@ -267,14 +270,17 @@
     }
 
     // The words for steps that ended without running, after the sentence: "1 denied", "2 timed out".
-    function buildToolRunNotRunMarkup(notRun, esc) {
+    function buildToolRunNotRunMarkup(notRun, esc, tools) {
       const count = (key) => ({ count: notRun[key] });
+      // A denied or blocked count names its tools: the sentence beside it names only the steps that ran.
+      const named = (key, words) => (tools?.[key]?.length
+        ? jt('chat.toolRun.notRunTools', '{words}: {tools}', { words, tools: [...new Set(tools[key])].join(jt('chat.toolRun.separator', ', ')) }) : words);
       return [['denied', () => jt('chat.toolRun.denied', '{count} denied', count('denied'))],
         ['blocked', () => jt('chat.toolRun.blocked', '{count} blocked', count('blocked'))],
         ['stopped', () => jt('chat.toolRun.stopped', '{count} stopped', count('stopped'))],
         ['timedOut', () => jt('chat.toolRun.timedOut', '{count} timed out', count('timedOut'))]]
         .filter(([key]) => notRun && notRun[key] > 0)
-        .map(([key, words]) => `<span class="tool-run-notrun" data-not-run="${key}">${esc(words())}</span>`)
+        .map(([key, words]) => `<span class="tool-run-notrun" data-not-run="${key}">${esc(named(key, words()))}</span>`)
         .join(' ');
     }
 
@@ -291,7 +297,7 @@
         `<span class="tool-run-summary" title="${esc(model.sentence)}">${esc(model.sentence)}</span>`,
         buildToolRunLinesMarkup(model.lines, esc),
         buildToolRunFailedMarkup(model, esc),
-        buildToolRunNotRunMarkup(model.notRun, esc),
+        buildToolRunNotRunMarkup(model.notRun, esc, model.notRunTools),
         buildToolRunThoughtsMarkup(model.thoughtCount, esc),
         `<span class="tool-call-status-cluster">${metaMarkup}<span class="tool-call-disclosure inv-disclosure-chevron inv-disclosure-chevron--trailing" aria-hidden="true"></span></span>`,
       ].filter(Boolean).join(' ');
@@ -340,7 +346,9 @@
       const p = prefix === 'ledger' ? 'ledger' : 'run';
       const lines = p === 'ledger' ? toolRunLinesStamp(model.lines) : '';
       return `data-${p}-member="step" data-${p}-tool="${esc(model.tool)}" data-${p}-tool-label="${esc(model.toolLabel)}"`
+        + (model.path ? ` data-${p}-path="${esc(model.path)}"` : '')
         + ` data-${p}-label="${esc(model.label)}" data-${p}-duration-ms="${esc(String(Number(model.durationMs) || 0))}"`
+        + (p === 'ledger' && model.ran ? ' data-ledger-ran="true"' : '')
         + (lines ? ` data-ledger-lines="${esc(lines)}"` : '');
     }
 
@@ -350,7 +358,9 @@
         tool: node.getAttribute(`data-${p}-tool`) || '',
         toolLabel: node.getAttribute(`data-${p}-tool-label`) || '',
         label: node.getAttribute(`data-${p}-label`) || '',
+        path: node.getAttribute(`data-${p}-path`) || '',
         durationMs: Number(node.getAttribute(`data-${p}-duration-ms`)) || 0,
+        ran: node.getAttribute('data-ledger-ran') === 'true',
         ...(p === 'ledger' ? { lines: parseToolRunLinesStamp(node.getAttribute('data-ledger-lines')) } : {}),
       };
     }
@@ -360,11 +370,8 @@
     // the steps between notes fold into run lines (C15). Render, toggles and
     // patch lane share these reducers.
 
-    /**
-     * What a closed heading keeps in view. Pinned rows always; with no text everything folds under the heading
-     * (except the first finished opening thought when options.drawn is false); with text, run lines, lone steps,
-     * standalone finished thoughts, and a run's rows (while it is open) stay in view.
-     */
+    // What a closed heading keeps in view: pinned rows always; with no text everything folds (but the first finished opening
+    // thought while options.drawn is false); with text, run lines, lone steps, finished thoughts and an open run's rows stay.
     function workLedgerTail(members, options) {
       const list = Array.isArray(members) ? members : [];
       const tail = list.map((member) => Boolean(member && member.pinned));
@@ -384,11 +391,12 @@
       return tail;
     }
 
-    // A member in view, and nested one indent in (a step of an opened run line).
+    // A member in view, nested one indent in (a step of an opened run line), or on the turn's edge (a closed heading
+    // only nests). The row says so itself: a rule that looked for the heading restyled the whole turn per row (row 268).
     function workLedgerShow(member, expanded) {
-      if (expanded) return { show: member.kind !== 'run', nested: false };
+      if (expanded) return { show: member.kind !== 'run', nested: false, edge: false };
       const open = Boolean(member.inRun && member.runExpanded && member.tail);
-      return member.inRun ? { show: open, nested: open } : { show: Boolean(member.tail), nested: false };
+      return { show: member.inRun ? open : Boolean(member.tail), nested: open, edge: !open };
     }
 
     // Re-derives a member row's view from its stamps; true when one changed.
@@ -396,7 +404,7 @@
       const view = workLedgerShow({ kind: node.getAttribute('data-ledger-member'), tail, inRun: node.hasAttribute('data-run-member'),
         runExpanded: node.getAttribute('data-run-expanded') === 'true' }, expanded);
       let changed = false;
-      for (const [name, on] of [['data-ledger-tail', tail], ['data-ledger-show', view.show], ['data-ledger-nested', view.nested]]) {
+      for (const [name, on] of [['data-ledger-tail', tail], ['data-ledger-show', view.show], ['data-ledger-nested', view.nested], ['data-ledger-edge', view.edge]]) {
         if (on === (node.getAttribute(name) === 'true')) continue;
         if (on) node.setAttribute(name, 'true'); else node.removeAttribute(name);
         changed = true;
@@ -474,7 +482,7 @@
         const empty = entry.markup.slice(0, entry.markup.indexOf('>') + 1).includes('data-row-visually-empty="true"');
         const status = readMarkupAttribute(entry.markup, 'data-approval-status');
         // An open card (or one paused for Resume, or one stored for the owner) is always in view; an answered one renders empty.
-        return { kind: 'note', pinned: empty || status === 'pending' || status === 'paused' || status === 'parked' };
+        return { kind: 'note', empty, pinned: empty || status === 'pending' || status === 'paused' || status === 'parked' };
       }
       if (kind === 'reasoning') return { kind: 'note', reasoning: true, streaming: readMarkupAttribute(entry.markup, 'data-reasoning-status') === 'streaming' };
       if (kind === 'tool_result') return { kind: 'note' };
@@ -487,8 +495,7 @@
       return null;
     }
 
-    // A settled turn reads failed or stopped when it carries an error card, or
-    // when it ends on a stopped step with no reply after it.
+    // A settled turn reads failed or stopped with an error card, or when it ends on a stopped step with no reply after it.
     function isLedgerTurnFailed(entries, lastStepStatus, lastStepIndex, normalizeId) {
       const rowOf = (entry) => entry.row || {};
       if (entries.some((entry) => normalizeId(rowOf(entry).kind) === 'system_notice'
@@ -497,7 +504,7 @@
       return !answered && LEDGER_STOP_STATES.has(normalizeId(lastStepStatus).toLowerCase());
     }
 
-    // The running heading's elapsed anchor: the earliest step start or message time of the turn's work.
+    // The running heading's elapsed anchor: the earliest step start or message time of the work.
     function ledgerStartedAtMs(entries, memberIndexes, descriptors, messageById, normalizeId) {
       let earliest = 0;
       const consider = (ms) => { if (ms > 0 && (!earliest || ms < earliest)) earliest = ms; };
@@ -510,10 +517,8 @@
       return earliest;
     }
 
-    // The heading row, emitted first; members are stamped data-ledger-*. Only a
-    // whole turn of the projected chat timeline gets one (turnId +
-    // projectionContext), never a single-row re-render or another list. `runs`:
-    // groupToolRuns runs with `expanded`; their summary rows get runStamps.
+    // The heading row, emitted first; members are stamped data-ledger-*. Only a whole turn of the projected chat timeline
+    // gets one (turnId + projectionContext). `runs`: groupToolRuns runs with `expanded`; their summary rows get runStamps.
     function buildWorkLedger(entries, renderOptions, messageById, host, runs = []) {
       const { normalizeId, escapeHtml, getExpansion } = host;
       const view = normalizeId(renderOptions.transcriptView);
@@ -546,16 +551,23 @@
         rows.push({ ...members[position], index, inRun: Boolean(run), runExpanded: Boolean(run && run.expanded) });
       });
       const tail = workLedgerTail(rows, { drawn: model.drawn });
+      // Said once (owner 2026-12-25): a settled turn drops the line of its only run, or of a first one the heading already words.
+      const sep = jt('chat.toolRun.separator', ', ');
+      if (!live) rows.forEach(({ kind, run }, at) => {
+        if (kind !== 'run' || run.expanded) return;
+        const line = summarizeToolRun(run.members.map((index) => descriptors[index].member), 'ledger');
+        const first = () => !rows.slice(0, at).some((above, i) => tail[i] && !above.text && !above.empty)
+          && !line.failedCount && !line.notRunCount && `${model.sentence}${sep}`.startsWith(`${line.sentence}${sep}`);
+        if (line.memberCount === model.memberCount || first()) tail[at] = false;
+      });
       const stampByIndex = new Map();
       const runStamps = new Map();
       rows.forEach((row, position) => {
         const shown = workLedgerShow({ ...row, tail: tail[position] }, expanded);
         const attrs = [row.kind === 'step'
           ? buildToolRunMemberAttributes(row.member, escapeHtml, 'ledger') : `data-ledger-member="${row.kind}"`];
-        if (row.pinned) attrs.push('data-ledger-pin="true"');
-        if (tail[position]) attrs.push('data-ledger-tail="true"');
-        if (shown.show) attrs.push('data-ledger-show="true"');
-        if (shown.nested) attrs.push('data-ledger-nested="true"');
+        const flags = { pin: row.pinned, tail: tail[position], ...shown };
+        for (const name of Object.keys(flags)) if (flags[name]) attrs.push(`data-ledger-${name}="true"`);
         if (row.kind === 'run') runStamps.set(row.run.members[0], attrs.join(' '));
         else stampByIndex.set(row.index, attrs.join(' '));
       });

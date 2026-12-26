@@ -9,6 +9,7 @@
 // what the browser itself can do (service worker, Web Push, live microphone).
 const { remoteError } = require('./remote-errors');
 const { isKnownOperation } = require('./remote-contracts');
+const { PHONE_OFF_FAMILIES } = require('./remote-contract-parts');
 const { REMOTE_LIMITS } = require('./remote-limits');
 
 const AUTH_KINDS = Object.freeze(['cookie', 'relay_e2ee', 'bridge_key']);
@@ -16,21 +17,24 @@ const TRANSPORTS = Object.freeze(['loopback_https', 'lan_http', 'relay', 'iroh']
 const SECURE_TRANSPORTS = new Set(['loopback_https', 'relay', 'iroh']);
 const DEVICE_ID_RE = /^rdev_[A-Za-z0-9]{16,32}$/;
 
-// Tools whose approval card stays on the desktop: Computer Use and Browser Use,
-// the terminal panel, and the tools that change settings, schedules, projects,
-// other chats or a chat's own configuration. A phone may still deny them.
+// Tools whose approval card stays on the desktop unless the phone has Full control
+// and its check: Computer Use and Browser Use, the terminal panel, and the tools
+// that change settings, schedules, projects, other chats or a chat's own
+// configuration. Any phone may still deny them.
 const DESKTOP_ONLY_TOOLS = Object.freeze([
   'computer', 'browser', 'settings_change', 'schedule_change', 'project_create', 'chat_configure',
   'chat_organize', 'session_export', 'terminal_run', 'session_stop', 'session_message', 'app_view',
   'run_view_restart',
 ]);
+// The tools of the two families that drive this PC.
+const PC_TOOL_NAMES = Object.freeze(['computer', 'browser']);
 const DESKTOP_ONLY_TOOL_SET = new Set(DESKTOP_ONLY_TOOLS);
 
 // Operation families that exist on the desktop and are never offered to a
 // paired device. They answer desktop_only; any other unknown name is invalid.
 // (Every `team.` name outside the closed table is refused by prefix, below.)
 const DESKTOP_ONLY_OPERATION_RE = new RegExp(`^(?:${[
-  'settings', 'credentials', 'secrets', 'full_auto', 'computer', 'rules', 'schedule', 'projects\\.create',
+  'settings', 'credentials', 'secrets', 'full_auto', 'computer', 'rules', 'schedule',
   'device\\.revoke', 'device\\.forget', 'pairing',
 ].join('|')})(?:\\.|$)`);
 
@@ -48,6 +52,8 @@ const RUN_MODE_INTENTS = Object.freeze({
   plan: Object.freeze({ run_mode: 'plan', plan_mode: true }),
   plan_plus: Object.freeze({ run_mode: 'propose', plan_mode: false }),
 });
+
+const AUTO_INTENT = Object.freeze({ run_mode: 'auto', plan_mode: false });
 
 function createDeviceActor({ deviceId, label, authKind = 'cookie', transport, sessionEpoch }) {
   if (!DEVICE_ID_RE.test(String(deviceId || ''))) throw remoteError('unauthorized');
@@ -87,10 +93,11 @@ function assertOperationAllowed(actor, operation) {
   }
 }
 
-// Called after the params passed their schema.
-function assertParamsAllowed(operation, params) {
+// Called after the params passed their schema. `full` when the router has just checked that this phone may give the
+// stronger answer these params hold (remote-authority.js `contentRules`).
+function assertParamsAllowed(operation, params, { full = false } = {}) {
   if (RESOLVE_OPERATIONS.has(operation)) {
-    if (FORBIDDEN_DECISIONS.has(params.decision)) throw remoteError('desktop_only', 'always_allow');
+    if (FORBIDDEN_DECISIONS.has(params.decision) && !(full && params.decision === 'always_allow')) throw remoteError('desktop_only', 'always_allow');
     if (params.decision === 'deny_guided' && !String(params.guidance || '').trim()) {
       throw remoteError('invalid_request', 'guidance_required');
     }
@@ -99,11 +106,11 @@ function assertParamsAllowed(operation, params) {
     }
   }
   if (operation === 'sessions.preferences' && params.run_mode !== undefined) {
-    if (FORBIDDEN_RUN_MODES.has(params.run_mode)) throw remoteError('desktop_only', 'run_mode');
+    if (FORBIDDEN_RUN_MODES.has(params.run_mode) && !(full && params.run_mode === 'auto')) throw remoteError('desktop_only', 'run_mode');
   }
   if (operation === 'plan.decide') {
     // Approving a plan into Auto makes the desktop run the chat in `auto`: a run-mode escalation.
-    if (params.decision === 'approve_auto') throw remoteError('desktop_only', 'run_mode');
+    if (params.decision === 'approve_auto' && !full) throw remoteError('desktop_only', 'run_mode');
     if (params.decision === 'revise' && !String(params.feedback || '').trim()) {
       throw remoteError('invalid_request', 'feedback_required');
     }
@@ -117,34 +124,32 @@ function isDesktopOnlyTool(toolName) {
   return DESKTOP_ONLY_TOOL_SET.has(String(toolName || ''));
 }
 
-// A phone may answer a card only for a tool below the ceiling.
-function assertToolAnswerable(toolName) {
-  if (isDesktopOnlyTool(toolName)) throw remoteError('desktop_only', 'tool');
-}
-
 // Tools a phone may allow only over their whole exact text (or, for a file change, its whole diff):
 // the decision adapter and the Team projection both read this one list.
 const COMMAND_TOOLS = Object.freeze(['run_command', 'run_temp_script', 'python_execute', 'monitor', 'terminal_run']);
 const FILE_TOOLS = Object.freeze(['write_file', 'edit_file']);
 
-// Families a phone never drives: Computer Use and the browser. A phone-started turn never offers them,
-// and in a chat that has either switched on a phone may not steer, resume, give guidance or allow, since
+// Families only a phone with Full control drives: Computer Use and the browser. A turn any other phone starts never
+// offers them, and in a chat that has either switched on it may not steer, resume, give guidance or allow, since
 // the turn it would move on may drive the mouse or a browser (R5.2 security review). It may still read,
 // stop, pause, deny, answer a question and decide a plan.
-const PHONE_OFF_FAMILIES = Object.freeze(['computer_use', 'browser_use']);
+
+// Whether a saved turn may still use one of them. What the chat's switches said when it was queued went with it as a list
+// of tools that are off; one with no list has every tool.
+function mayDrivePc(request) {
+  const off = request?.toolPreferences?.disabled_tools;
+  return !Array.isArray(off) || PC_TOOL_NAMES.some((name) => !off.includes(name));
+}
 
 function usesDesktopOnlyFamily(summary) {
   const overrides = summary && typeof summary === 'object' ? summary.tool_category_overrides : null;
   return Boolean(overrides && typeof overrides === 'object' && PHONE_OFF_FAMILIES.some((family) => overrides[family] === true));
 }
 
-function assertNoDesktopOnlyFamily(summary) {
-  if (usesDesktopOnlyFamily(summary)) throw remoteError('desktop_only', 'computer_use');
-}
-
-// The stored fields a run-mode word asks for. Going down from `auto` is
-// allowed; asking for `auto` or Full Auto never reaches here unrefused.
-function runModeIntent(word) {
+// The stored fields a run-mode word asks for. Going down from `auto` is allowed; `auto` itself only for a phone with
+// Full control, whose check the router has asked for.
+function runModeIntent(word, { full = false } = {}) {
+  if (full && word === 'auto') return AUTO_INTENT;
   if (FORBIDDEN_RUN_MODES.has(word)) throw remoteError('desktop_only', 'run_mode');
   const intent = RUN_MODE_INTENTS[word];
   if (!intent) throw remoteError('invalid_request', 'bad_params');
@@ -200,12 +205,11 @@ module.exports = {
   assertOperationAllowed,
   assertParamsAllowed,
   isDesktopOnlyTool,
-  assertToolAnswerable,
   PHONE_OFF_FAMILIES,
   COMMAND_TOOLS,
   FILE_TOOLS,
   usesDesktopOnlyFamily,
-  assertNoDesktopOnlyFamily,
+  mayDrivePc,
   runModeIntent,
   runModeWord,
   isSessionVisible,

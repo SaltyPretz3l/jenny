@@ -1,0 +1,44 @@
+/* Settings > Permissions > Project hooks (row 244). The rows reuse the File access ones; this adds the in-place review.
+ * Loaded after settings-file-access.css so the prose detail line wins over its one-line path. */
+
+.hk-rule .tools-approval-rule-detail {
+  overflow: visible;
+  font-family: inherit;
+  white-space: normal;
+}
+
+.hk-review {
+  padding: var(--space-3) var(--space-2) var(--space-6);
+}
+
+.hk-review + .hk-rule {
+  border-top: 1px solid var(--settings-row-hairline);
+}
+
+.hk-review-label {
+  margin: var(--space-5) 0 var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--font-size-footnote);
+  overflow-wrap: anywhere;
+}
+
+.hk-code {
+  max-height: 220px;
+  margin: 0;
+  overflow: auto;
+  padding: var(--space-5);
+  border: 1px solid var(--settings-shell-muted-border);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-footnote);
+  line-height: 1.5;
+  white-space: pre;
+}
+
+.hk-review-note {
+  margin: var(--space-4) 0;
+  color: var(--text-secondary);
+  font-size: var(--font-size-footnote);
+  line-height: 1.5;
+}

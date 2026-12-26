@@ -52,6 +52,11 @@
   const AT_ONCE = 3;
   const NEAR_PX = 600;
   const FILE_GLYPH = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 1.8h5l3.2 3.2v9.2H4z"/><path d="M9 1.8V5h3.2"/></svg>';
+  // The file sheet of the local chat's own card, with the type on it; the plain glyph where that module is absent.
+  function fileIcon(name) {
+    const local = globalThis.rendererTranscriptAttachmentsUtils;
+    return local?.fileIconHtml ? local.fileIconHtml(local.attachmentTypeLabel({ displayName: name })) : FILE_GLYPH;
+  }
   const DL_GLYPH = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v8M4.8 7.4 8 10.6l3.2-3.2M3 13.5h10"/></svg>';
 
   // ------------------------------------------------------------ words for a file
@@ -96,6 +101,7 @@
   // "84 KB", "1.2 MB", the way Jenny writes sizes elsewhere; the host's 4 MiB cap reads "4 MB".
   function sizeText(bytes) {
     const n = Math.max(0, Number(bytes) || 0);
+    if (n < 1024) return jt('team.files.sizeB', '{size} B', { size: Math.round(n) });
     if (n < 1024 * 1024) return jt('team.files.sizeKb', '{size} KB', { size: Math.max(1, Math.round(n / 1024)) });
     const mb = n / (1024 * 1024);
     return jt('team.files.sizeMb', '{size} MB', { size: mb >= 10 ? Math.round(mb) : Math.round(mb * 10) / 10 });
@@ -348,7 +354,7 @@
         ? inv().actionButton({ plain: true, className: 'team-file__open', dataset: { 'team-file': 'preview', 'team-att': a.id }, ariaLabel: open, title: open,
           trustedHtml: '<span dir="auto">' + escapeHtml(shown) + '</span>' })
         : '<span class="team-file__name" dir="auto" title="' + escapeHtml(shown) + '">' + escapeHtml(shown) + '</span>';
-      return '<div class="team-file"' + (gone ? ' data-gone="true"' : '') + ' data-team-att="' + a.id + '"><span class="team-file__glyph" aria-hidden="true">' + FILE_GLYPH + '</span>'
+      return '<div class="team-file"' + (gone ? ' data-gone="true"' : '') + ' data-team-att="' + a.id + '"><span class="team-file__glyph" aria-hidden="true">' + fileIcon(shown) + '</span>'
         + '<span class="team-file__text">' + name + '<span class="team-file__meta">' + escapeHtml(meta) + '</span></span><span class="team-file__dl">' + button + after + '</span></div>'
         + peekHtml(a, c);
     }
@@ -576,5 +582,5 @@
   function disposeAll() { dropTeam(); }
   function forgetTeam(teamId) { if (team && team.teamId === teamId) dropTeam(); }
 
-  return { createFiles, disposeAll, forgetTeam, shownName, typeWord, sizeText, previewable, FILE_GLYPH, CACHE_MAX, AT_ONCE };
+  return { createFiles, disposeAll, forgetTeam, shownName, typeWord, sizeText, previewable, fileIcon, FILE_GLYPH, CACHE_MAX, AT_ONCE };
 });

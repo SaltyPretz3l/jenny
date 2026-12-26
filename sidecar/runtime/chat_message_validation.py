@@ -13,7 +13,14 @@ from sidecar.ai.context.context_rows import (
 
 _ALLOWED_MESSAGE_ROLES = frozenset({"system", "user", "assistant", "tool"})
 _AUXILIARY_MESSAGE_ROLES = _ALLOWED_MESSAGE_ROLES | frozenset({CONTEXT_ROLE})
-MAX_CHAT_MESSAGES_PER_REQUEST = 1024
+# Work bound, not a history policy: compaction is token-driven and runs after this check, so a
+# cap a real chat can reach strands it. 16,384 rows fill the 2 MiB semantic byte ceiling at
+# 128 bytes each. Electron narrows a longer history before it sends
+# (MAX_CHAT_SEND_MESSAGES in services/backend/chat-send-frame-budget.js, kept equal by test).
+MAX_CHAT_MESSAGES_PER_REQUEST = 16_384
+# Compact and handoff read untrimmed history, still bounded by the transport frame. Higher than
+# the chat.send cap so that "Compact now" still works on a chat whose sends are being narrowed.
+MAX_AUXILIARY_MESSAGES = 65_536
 # 1 MiB (owner, 2026-11-24, row 200 S3): a pasted ~100K-token document is about 434 KB, which the
 # 256 KiB cap refused; the stdio frame cap (sidecar/server.py, 10 MiB) still bounds the request.
 MAX_MESSAGE_CONTENT_BYTES = 1024 * 1024
@@ -71,6 +78,30 @@ def _content_size_bytes(value: Any) -> int:
     return len(encoded.encode("utf-8"))
 
 
+def _validate_single_assistant_tool_call(raw_call: Any, index: int, call_index: int) -> None:
+    call_path = _message_path(index, f"tool_calls[{call_index}]")
+    if not isinstance(raw_call, dict):
+        raise ValueError(f"{call_path} must be an object.")
+    if _tool_call_name(raw_call) is None:
+        raise ValueError(f"{call_path} must include a tool name.")
+    if _tool_call_identifier(raw_call) is None:
+        raise ValueError(f"{call_path} must include a non-empty call id.")
+    for key in ("id", "call_id", "tool_id", "name"):
+        _validate_string_when_present(raw_call, key=key, path=f"{call_path}.{key}")
+    function = raw_call.get("function")
+    if function is not None and not isinstance(function, dict):
+        raise ValueError(f"{call_path}.function must be an object when provided.")
+    if isinstance(function, dict):
+        _validate_string_when_present(function, key="name", path=f"{call_path}.function.name")
+    raw_arguments = raw_call.get("arguments")
+    if raw_arguments is None and isinstance(function, dict):
+        raw_arguments = function.get("arguments")
+    if raw_arguments is not None and not isinstance(raw_arguments, (dict, str)):
+        raise ValueError(f"{call_path}.arguments must be an object or string when provided.")
+    if _content_size_bytes(raw_arguments) > MAX_MESSAGE_CONTENT_BYTES:
+        raise ValueError(f"{call_path}.arguments must be at most {MAX_MESSAGE_CONTENT_BYTES} bytes.")
+
+
 def _validate_assistant_tool_calls(tool_calls: Any, index: int) -> None:
     if not isinstance(tool_calls, list):
         raise ValueError(f"{_message_path(index, 'tool_calls')} must be a list when provided.")
@@ -80,47 +111,7 @@ def _validate_assistant_tool_calls(tool_calls: Any, index: int) -> None:
             f"{MAX_TOOL_CALLS_PER_MESSAGE} entries."
         )
     for call_index, raw_call in enumerate(tool_calls):
-        if not isinstance(raw_call, dict):
-            raise ValueError(
-                f"{_message_path(index, f'tool_calls[{call_index}]')} must be an object."
-            )
-        if _tool_call_name(raw_call) is None:
-            raise ValueError(
-                f"{_message_path(index, f'tool_calls[{call_index}]')} must include a tool name."
-            )
-        if _tool_call_identifier(raw_call) is None:
-            raise ValueError(
-                f"{_message_path(index, f'tool_calls[{call_index}]')} must include a non-empty call id."
-            )
-        for key in ("id", "call_id", "tool_id", "name"):
-            _validate_string_when_present(
-                raw_call,
-                key=key,
-                path=_message_path(index, f"tool_calls[{call_index}].{key}"),
-            )
-        function = raw_call.get("function")
-        if function is not None and not isinstance(function, dict):
-            raise ValueError(
-                f"{_message_path(index, f'tool_calls[{call_index}].function')} must be an object when provided."
-            )
-        if isinstance(function, dict):
-            _validate_string_when_present(
-                function,
-                key="name",
-                path=_message_path(index, f"tool_calls[{call_index}].function.name"),
-            )
-        raw_arguments = raw_call.get("arguments")
-        if raw_arguments is None and isinstance(function, dict):
-            raw_arguments = function.get("arguments")
-        if raw_arguments is not None and not isinstance(raw_arguments, (dict, str)):
-            raise ValueError(
-                f"{_message_path(index, f'tool_calls[{call_index}].arguments')} must be an object or string when provided."
-            )
-        if _content_size_bytes(raw_arguments) > MAX_MESSAGE_CONTENT_BYTES:
-            raise ValueError(
-                f"{_message_path(index, f'tool_calls[{call_index}].arguments')} must be at most "
-                f"{MAX_MESSAGE_CONTENT_BYTES} bytes."
-            )
+        _validate_single_assistant_tool_call(raw_call, index, call_index)
 
 
 def _validate_tool_message(message: dict[str, Any], index: int) -> None:
@@ -176,6 +167,7 @@ def validate_chat_messages(
         if role is None:
             raise ValueError(f"{_message_path(index, 'role')} is required.")
         normalized_role = role.lower()
+        raw_message["role"] = normalized_role
         if normalized_role == CONTEXT_ROLE:
             _validate_context_message(
                 raw_message,
@@ -197,9 +189,9 @@ def validate_auxiliary_messages(messages: Any, *, method: str) -> list[dict[str,
     """Validate count, role, and size bounds for auxiliary RPC message lists (JB-208)."""
     if not isinstance(messages, list):
         return []
-    if len(messages) > MAX_CHAT_MESSAGES_PER_REQUEST:
+    if len(messages) > MAX_AUXILIARY_MESSAGES:
         raise ValueError(
-            f"{method} params.messages must include at most {MAX_CHAT_MESSAGES_PER_REQUEST} entries."
+            f"{method} params.messages must include at most {MAX_AUXILIARY_MESSAGES} entries."
         )
     valid: list[dict[str, Any]] = []
     for index, raw_message in enumerate(messages):
@@ -219,5 +211,5 @@ def validate_auxiliary_messages(messages: Any, *, method: str) -> list[dict[str,
         if role is None or role.lower() not in _AUXILIARY_MESSAGE_ROLES:
             allowed = ", ".join(sorted(_AUXILIARY_MESSAGE_ROLES))
             raise ValueError(f"{method} params.messages[{index}].role must be one of: {allowed}.")
-        valid.append(raw_message)
+        valid.append({**raw_message, "role": role.lower()})
     return valid

@@ -56,6 +56,8 @@ function createGitExecStub(resolveStdout) {
   const calls = [];
   return {
     calls,
+    // The git commands asked for, without the config listing that goes before them (JB-425).
+    reads: () => calls.filter((argv) => !argv.includes('config')),
     execFileImpl(_command, argv, _options, callback) {
       const call = argv.slice();
       calls.push(call);
@@ -300,7 +302,7 @@ test('companion service surfaces explicit empty states and utility actions when 
 });
 
 test('companion service caches and coalesces the daily briefing snapshot', async () => {
-  const { calls, execFileImpl } = createGitExecStub(({ joined }) => (
+  const { reads, execFileImpl } = createGitExecStub(({ joined }) => (
     joined.includes('rev-parse')
       ? 'main\n'
       : joined.includes('status')
@@ -328,7 +330,7 @@ test('companion service caches and coalesces the daily briefing snapshot', async
   ]);
   const thirdPayload = await companionService.getState();
 
-  assert.equal(calls.length, 3);
+  assert.equal(reads().length, 3);
   assert.equal(firstPayload.briefing.items.find((item) => item.id === 'git')?.value,
     'Git: branch main; 2 changed, 0 staged, 1 untracked.');
   assert.equal(secondPayload.briefing.items.find((item) => item.id === 'git')?.value,
@@ -339,7 +341,7 @@ test('companion service caches and coalesces the daily briefing snapshot', async
 
 test('companion service keeps long-term notes fresh while reusing the git snapshot', async () => {
   let notes = 'First note.';
-  const { calls, execFileImpl } = createGitExecStub(({ joined }) => (
+  const { reads, execFileImpl } = createGitExecStub(({ joined }) => (
     joined.includes('rev-parse')
       ? 'main\n'
       : joined.includes('status')
@@ -371,7 +373,7 @@ test('companion service keeps long-term notes fresh while reusing the git snapsh
   notes = 'Second note.';
   const secondPayload = await companionService.getState();
 
-  assert.equal(calls.length, 3);
+  assert.equal(reads().length, 3);
   assert.equal(
     firstPayload.briefing.items.find((item) => item.id === 'notes')?.value,
     'First note.'
@@ -390,7 +392,7 @@ test('companion service keeps long-term notes fresh while reusing the git snapsh
 });
 
 test('companion service invalidates the briefing cache when workspace root changes', async () => {
-  const { calls, execFileImpl } = createGitExecStub(({ joined, workspaceRoot }) => (
+  const { reads, execFileImpl } = createGitExecStub(({ joined, workspaceRoot }) => (
     joined.includes('rev-parse')
       ? `${workspaceRoot.includes('project-b') ? 'release' : 'main'}\n`
       : joined.includes('status')
@@ -432,7 +434,7 @@ test('companion service invalidates the briefing cache when workspace root chang
   workspaceRoot = 'G:/workspace/project-b';
   const payload = await companionService.getState();
 
-  assert.equal(calls.length, 6);
+  assert.equal(reads().length, 6);
   assert.equal(
     payload.briefing.items.find((item) => item.id === 'git')?.value,
     'Git: branch release; 0 changed, 0 staged, 0 untracked.'
@@ -901,4 +903,30 @@ test('companion service shows no ready-to-resume card when there are no open loo
   const payload = await companionService.getState();
 
   assert.equal(payload.todayCards.some((card) => card.id === 'ready-to-resume'), false);
+});
+
+test('row 257: a helper session never appears in Home as a recent card or a continue action', async () => {
+  const companionService = new CompanionService({
+    configService: createConfigService({
+      activeSessionId: 'helper-1',
+      openSessionIds: ['helper-1'],
+      workspaceRootStatus: { state: 'ready', message: 'Workspace root is configured.' },
+    }),
+    personalityWorkspace: createPersonalityWorkspace(),
+    listSessionSummaries: () => ([
+      { id: 'helper-1', title: 'Secret helper title', session_type: 'helper', updated_at: '2026-03-19T15:00:00.000Z', last_message_preview: 'Helper preview' },
+      { id: 'session-1', title: 'First', session_type: 'chat', updated_at: '2026-03-19T14:00:00.000Z', last_message_preview: 'First preview' },
+    ]),
+    nowProvider: () => new Date('2026-03-19T14:30:00.000Z'),
+    formatDateKey,
+  });
+
+  const payload = await companionService.getState();
+  const recentActivity = payload.todayCards.find((card) => card.id === 'recent-commitments');
+  assert.deepEqual(recentActivity.items.map((item) => item.label), ['First']);
+  assert.equal(payload.todayCards.some((card) => card.id === 'active-sessions'), false, 'a helper is not an open session either');
+  const continues = payload.suggestedActions.filter((action) => action.type === 'continue_session');
+  assert.deepEqual(continues.map((action) => action.sessionId), ['session-1']);
+  assert.equal(JSON.stringify(payload).includes('Secret helper title'), false);
+  assert.equal(payload.workspaceSnapshot.sessionCount, 1);
 });

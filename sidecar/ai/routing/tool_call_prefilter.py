@@ -221,12 +221,20 @@ def _computer_look_first(call: Any, tool_result: Any, changed: bool) -> tuple[An
         return tool_result, changed
     if not changed:
         return None, True
-    return _blocked_outcome(
-        call,
-        output=(
+    action = call.arguments.get("action") if isinstance(call.arguments, dict) else None
+    if action in {"open", "focus"}:
+        message = (
+            "Tool 'computer' was not executed: send one open or focus step at a time "
+            "and check the result first."
+        )
+    else:
+        message = (
             "Tool 'computer' was not executed: look at the new picture before acting again. "
             "Send one changing step at a time."
-        ),
+        )
+    return _blocked_outcome(
+        call,
+        output=message,
         error_code=CMP_TOOL_COMPUTER_LOOK_FIRST,
         metadata={"computer_look_first": True},
     ), True

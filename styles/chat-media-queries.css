@@ -150,22 +150,6 @@
     height: 13px;
   }
 
-  .chat-view .composer-meta {
-    grid-template-columns: 1fr;
-    gap: var(--space-3);
-    padding-top: 0;
-    margin-top: var(--space-3);
-  }
-
-  .chat-view .composer-meta .composer-select-model select {
-    width: 104px;
-    min-width: 104px;
-  }
-
-  .chat-view .composer-meta .composer-select-effort select {
-    max-width: 76px;
-  }
-
   .chat-view .composer-jump-tools {
     width: auto;
     gap: var(--space-2);

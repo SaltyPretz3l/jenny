@@ -227,7 +227,7 @@
     }
     let name = typed.toolName;
     try {
-      name = String(resolveDisplayName(typed.toolName) || typed.toolName);
+      name = typed.toolName === 'list_dir' ? jt('chat.toolCall.listing', 'Listing') : String(resolveDisplayName(typed.toolName) || typed.toolName);
     } catch (_error) { /* raw id fallback */ }
     return { name, copy: typed.path || composing, isPath: Boolean(typed.path) };
   }

@@ -29,7 +29,8 @@ function replyAfterStampedTurn(messages, boardId) {
   const list = Array.isArray(messages) ? messages : [];
   let start = -1;
   for (let i = list.length - 1; i >= 0; i--) {
-    if (list[i] && list[i].role === 'user') { start = i; break; }
+    // A teammate's message is a user row with a `kind`: it is not the prompt (JB-500).
+    if (list[i] && list[i].role === 'user' && !list[i].kind) { start = i; break; }
   }
   if (start < 0 || list[start].board_id !== boardId) return null;
   const replies = list.slice(start + 1).filter((message) => message && message.role === 'assistant'
@@ -38,7 +39,7 @@ function replyAfterStampedTurn(messages, boardId) {
   return { text: replies.map((message) => message.content).join('\n\n'), messageId: String(replies[replies.length - 1].id) };
 }
 
-async function readBoardReply(service, { sessionId, streamId, executionAuthority } = {}) {
+async function readBoardReply(service, { sessionId, streamId, executionAuthority, author = null } = {}) {
   let auto;
   try { auto = fullAutoApproves(service, { toolName: AUTO_SCOPE, sessionId, executionAuthority }) === true; } catch (_error) { auto = false; }
   try {
@@ -50,7 +51,7 @@ async function readBoardReply(service, { sessionId, streamId, executionAuthority
     const reply = replyAfterStampedTurn(session && session.messages, record.boardId);
     if (!reply || reply.text.toLowerCase().indexOf('board') < 0) return null;
     const result = await proposals.record({ boardId: record.boardId, sessionId: String(sessionId), messageId: reply.messageId,
-      text: reply.text, sentWhole: record.sentWhole });
+      text: reply.text, sentWhole: record.sentWhole, ...(author ? { author } : {}) });
     if (!result || result.ok !== true) return null;
     const fresh = result.duplicate !== true && result.proposal && result.proposal.counts && result.proposal.counts.additions > 0;
     if (auto && fresh && typeof proposals.applyAuto === 'function') {

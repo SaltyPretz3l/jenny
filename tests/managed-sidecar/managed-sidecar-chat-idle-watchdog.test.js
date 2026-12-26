@@ -13,10 +13,11 @@ const { resolveChatStreamCeilings } = require('../../services/backend/managed-si
 // The watchdog starts on the local ceilings (engine unknown until the turn
 // resolves); read them from the helper so a ceiling change cannot strand a
 // literal here (the local absolute cap already grew past 1_800_000 once).
-const {
-  idleTimeoutMs: IDLE_TIMEOUT_MS,
-  absoluteTimeoutMs: ABSOLUTE_TIMEOUT_MS,
-} = resolveChatStreamCeilings('');
+const { idleTimeoutMs: IDLE_TIMEOUT_MS } = resolveChatStreamCeilings('');
+// The default local working time is unlimited, which arms no absolute backstop (owner,
+// 2026-12-19); the backstop case sets a finite limit to exercise it.
+const FINITE_WALL_SECONDS = 7_200;
+const { absoluteTimeoutMs: ABSOLUTE_TIMEOUT_MS } = resolveChatStreamCeilings('', FINITE_WALL_SECONDS);
 
 function buildChatRequest(overrides = {}) {
   const prompt = String(overrides.prompt || 'Idle watchdog request');
@@ -102,9 +103,10 @@ test('idle watchdog re-arms on each stream event and only one idle timer stays a
     const stream = await startManagedSidecarChatStream(service, buildChatRequest());
     await ready;
 
-    // Exactly one absolute timer; exactly one *surviving* idle timer (older
-    // arms were cleared), but it was armed more than once (initial + activity).
-    assert.equal(vt.timersWithDelay(ABSOLUTE_TIMEOUT_MS).length, 1);
+    // No absolute timer at the unlimited default; exactly one *surviving* idle timer
+    // (older arms were cleared), but it was armed more than once (initial + activity).
+    assert.equal(vt.timersWithDelay(ABSOLUTE_TIMEOUT_MS).length, 0);
+    assert.equal(vt.timersWithDelay(Infinity).length, 0);
     assert.equal(vt.timersWithDelay(IDLE_TIMEOUT_MS).length, 1);
     assert.ok(vt.getIdleArmCount() >= 4, 'idle timer should re-arm on initial leg + each activity event');
 
@@ -127,9 +129,10 @@ test('idle watchdog re-arms on each stream event and only one idle timer stays a
   }
 });
 
-test('absolute backstop aborts the turn regardless of ongoing activity', async () => {
+test('with a finite working-time limit the absolute backstop aborts the turn regardless of activity', async () => {
   const vt = installVirtualTimers();
   const service = createManagedChatServiceStub();
+  service.configService = { getState: () => ({ maxLoopWallSeconds: FINITE_WALL_SECONDS }) };
   let signalReady;
   const ready = new Promise((resolve) => { signalReady = resolve; });
   service.sidecarClient = {

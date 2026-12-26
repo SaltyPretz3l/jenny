@@ -74,6 +74,27 @@ test('a turn whose runtime work the restart paused reads "Jenny closed" with Res
   assert.equal(service.sessionStore.getActiveTurn(sessionId), null);
 });
 
+test('row 212: an interrupted cloud reply keeps its own model while a local one is loaded', async () => {
+  const request = { runtimePreferredModel: 'gpt-cloud' };
+  for (const [label, work, preferred, expected] of [
+    ['restart-paused', { input: { request } }, '', 'gpt-cloud'],
+    ['sidecar crash', { input: { request }, status: 'running', recovery: null }, '', 'gpt-cloud'],
+    ['no work, the chat has a model', null, 'gpt-chat', 'gpt-chat'],
+    ['nothing names one', {}, '', 'qwen-local'],
+  ]) {
+    const { service, sessionId } = createKilledTurn(`model-${label.replace(/\W/g, '-')}`);
+    service.currentModel = 'qwen-local';
+    service.currentEngineType = 'ollama';
+    if (preferred) service.sessionStore.setSessionPreferences(sessionId, { preferred_model: preferred });
+    service.sessionRuntime = runtimeWith(work ? [restartPausedWork(sessionId, work)] : []);
+    const events = [];
+    service.on('chat-stream', (event) => events.push(event));
+    await reconcileManagedSidecarActiveTurns(service, { emitChatStream: true });
+    assert.equal(failureRow(service, sessionId).model_used, expected, label);
+    assert.deepEqual(events.map((event) => event.model), [expected], label);
+  }
+});
+
 // Astra review: the scheduler refuses to resume paused work without a checkpoint
 // for its attempt, so such a reply offers Run again, never a Resume that fails.
 test('restart-paused work with no checkpoint for its attempt offers Run again, not Resume', async () => {

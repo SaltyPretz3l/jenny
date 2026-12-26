@@ -321,6 +321,47 @@ def test_idle_wal_snapshot_isolated_from_new_writer(tmp_path: Path) -> None:
         reader.close()
 
 
+def test_checkpointed_wal_needs_no_copy_but_newer_frames_do(tmp_path: Path) -> None:
+    db = tmp_path / "checkpoint.db"
+    wal = Path(f"{db}-wal")
+    writer = sqlite3.connect(db)
+    try:
+        writer.execute("PRAGMA journal_mode=WAL")
+        writer.execute("CREATE TABLE items (id INTEGER)")
+        writer.execute("INSERT INTO items VALUES (1)")
+        writer.commit()
+        writer.execute("PRAGMA wal_checkpoint(FULL)").fetchall()
+        frames = wal.read_bytes()
+        baseline = db.read_bytes()
+        writer.execute("INSERT INTO items VALUES (2)")
+        writer.commit()
+        newer = wal.read_bytes()
+    finally:
+        writer.close()
+    db.write_bytes(baseline)
+    wal.write_bytes(frames)
+    reader = worker_sqlite._open_source(str(db), None, snapshot_budget=[0])
+    try:
+        assert reader.execute("SELECT * FROM items").fetchall() == [(1,)]
+    finally:
+        reader.close()
+    wal.write_bytes(newer)
+    with pytest.raises(worker_sqlite.SqliteRefused):
+        worker_sqlite._open_source(str(db), None, snapshot_budget=[0])
+
+
+def test_truncated_wal_needs_no_snapshot_space(tmp_path: Path) -> None:
+    db = tmp_path / "truncated.db"
+    _write_sample_sqlite(db, wal_mode=True)
+    Path(f"{db}-wal").touch()
+    reader = worker_sqlite._open_source(str(db), None, snapshot_budget=[0])
+    try:
+        assert not isinstance(reader, worker_sqlite._SnapshotConnection)
+        assert reader.execute("SELECT count(*) FROM sqlite_master").fetchone()[0]
+    finally:
+        reader.close()
+
+
 def test_jb187_wal_snapshot_enforces_size_cap_and_uses_spill_dir(tmp_path: Path) -> None:
     db = tmp_path / "active.db"
     writer = sqlite3.connect(db)

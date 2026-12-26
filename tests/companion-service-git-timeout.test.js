@@ -27,7 +27,8 @@ test('HOM-15 Home core state loads after Git times out, and the timeout is not c
     execFileImpl: (_cmd, _args, opts) => { calls += 1; options = opts; return { kill() {} }; },
   });
   const pending = service.getState();
-  await new Promise((resolve) => setImmediate(resolve));
+  // Git is started a few turns after the call: the snapshot looks at the config files first.
+  while (calls < 1) await new Promise((resolve) => setImmediate(resolve));
   assert.equal(options.timeout, 10000);
   t.mock.timers.tick(10000);
   const state = await pending;
@@ -35,7 +36,7 @@ test('HOM-15 Home core state loads after Git times out, and the timeout is not c
   assert.equal(state.reminders[0].label, 'Keep visible');
   assert.ok(state.openLoopsBoard);
   const retry = service.getState();
-  await new Promise((resolve) => setImmediate(resolve));
+  while (calls < 2) await new Promise((resolve) => setImmediate(resolve));
   t.mock.timers.tick(10000);
   assert.equal((await retry).workspaceGit.available, false);
   assert.equal(calls, 2);

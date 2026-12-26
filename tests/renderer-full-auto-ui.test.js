@@ -332,11 +332,6 @@ test('picking Auto while armed turns Full auto off and keeps Auto', async (t) =>
   assert.equal(h.prefs.runMode, 'auto');
 });
 
-test('an armed chat never gets the plain Auto send warning', (t) => {
-  const h = fullAutoHarness(t, { status: 'armed' });
-  assert.equal(h.control.confirmAutoSend(), true);
-});
-
 test('Shift+Tab never lands on Full auto', () => {
   const seen = new Set();
   let mode = 'ask';

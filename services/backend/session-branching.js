@@ -18,6 +18,7 @@ const {
   normalizeGeneratedArtifactMetadataList,
 } = require('../artifact-metadata-utils');
 const { isPrimaryRole } = require('./primary-session');
+const { isHelperSession } = require('./session-type');
 const { settleCopiedPendingApprovals } = require('./chat-terminal-tool-repair-planner');
 
 // The record fields an internal caller may set on a new branch (row 94 P2: a primary-chat proposal's fork
@@ -238,7 +239,8 @@ function forkSession(sessionStore, sourceSessionId, atMessageId, options = {}) {
   }
   // Row 69: the primary Jenny chat's transcript spans every project; a branch would copy it into an
   // ordinary General chat that every General chat may read.
-  if (isPrimaryRole(sourceSession)) {
+  // Row 257: a helper's transcript is spawned work; it is never forked into an ordinary chat.
+  if (isPrimaryRole(sourceSession) || isHelperSession(sourceSession)) {
     return null;
   }
 
@@ -401,6 +403,8 @@ async function forkSessionWithArtifacts(sessionStore, sourceSessionId, atMessage
     && (requestedBranchId === String(sourceSessionId) || sessionStore.getSession(requestedBranchId))) {
     return null;
   }
+  // Refused before any artifact is cloned under the new branch id (forkSession refuses it too).
+  if (isHelperSession(sessionStore.peekSessionSummary?.(sourceSessionId))) return null;
   const carriedEntries = collectCarriedArtifactEntries(sessionStore, sourceSessionId, atMessageId);
   const carryableEntries = normalizeGeneratedArtifactMetadataList(carriedEntries);
   if (

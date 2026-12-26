@@ -359,6 +359,12 @@
     description: jt('settings.changePictures.description', 'When a turn changes a web page, Jenny takes a picture of the page before and after and shows both in Changes. Off takes no pictures and shows none.'),
     keywords: [jt('settings.changePictures.keywords.beforeAfter', 'before and after'), jt('settings.changePictures.keywords.pictures', 'pictures'), jt('settings.changePictures.keywords.screenshot', 'screenshot'), jt('settings.changePictures.keywords.compare', 'compare')],
   } });
+  // Row 247: the Enhance prompt button in the message box (a Chat layout row).
+  bool('promptEnhanceToggle', 'chat', 'features', 'featureFlags.prompt_enhance', true, { copy: {
+    label: jt('settings.promptEnhance.label', 'Enhance prompt button'),
+    description: jt('settings.promptEnhance.description', 'Shows a button in the message box that rewrites your draft more clearly with the loaded model. You can undo it, and nothing is sent.'),
+    keywords: [jt('settings.promptEnhance.keywords.rewrite', 'rewrite'), jt('settings.promptEnhance.keywords.improve', 'improve'), jt('settings.promptEnhance.keywords.draft', 'draft'), jt('settings.promptEnhance.keywords.prompt', 'prompt')],
+  } });
   def({ id: 'appearanceAppZoomSelect', sectionId: 'appearance', kind: 'enum', default: 110, adapterId: 'windowUi', key: 'appZoomPercent', options: 'source:appZoomPresets' });
   def({ id: 'appearanceTeamDensitySelect', sectionId: 'chat', kind: 'enum', default: 'comfortable', adapterId: 'appearance', key: 'teamDensityId',
     options: [{ value: 'comfortable', label: jt('appearance.teamDensity.comfortable', 'Comfortable') }, { value: 'compact', label: jt('appearance.teamDensity.compact', 'Compact') }] });
@@ -374,6 +380,37 @@
       description: jt('settings.drawingInstructions.description', "What Jenny's model is told about drawing diagrams. Short suits small local models. Full adds charts, sequences, molecules, maps and free pictures. Mermaid tells it to write Mermaid instead."),
       keywords: [jt('settings.drawingInstructions.keywords.diagram', 'diagram'), jt('settings.drawingInstructions.keywords.sketch', 'sketch'), jt('settings.drawingInstructions.keywords.mermaid', 'mermaid'), jt('settings.drawingInstructions.keywords.drawing', 'drawing')],
     } });
+  // Row 257 1E: a finished background helper wakes Jenny to read its result; off leaves results for the next message.
+  // Row 257 2H: the row sits in Settings > Chat > Helpers; the mount (renderer-settings-utils.js) greys it with its reason while the helper flags are off.
+  bool('helpersWakeJennyToggle', 'chat', 'chatUi', 'helpersWakeJenny', true, { copy: {
+    label: jt('settings.chat.helpersWakeJenny.label', 'Wake Jenny when helpers finish'),
+    description: jt('settings.chat.helpersWakeJenny.description', 'When a background helper finishes, Jenny reads its result and replies. Turn off to have results wait for your next message.'),
+    keywords: [jt('settings.chat.helpersWakeJenny.keywords.helpers', 'helpers'), jt('settings.chat.helpersWakeJenny.keywords.background', 'background'), jt('settings.chat.helpersWakeJenny.keywords.wake', 'wake'), jt('settings.chat.helpersWakeJenny.keywords.subagents', 'subagents')],
+  } });
+  // Row 257 3D: Jenny may continue a finished helper where it left off; off makes it always start a new one (read by the model-resume policy in main).
+  bool('helpersModelResumeToggle', 'chat', 'chatUi', 'helpersModelResume', true, { copy: {
+    label: jt('settings.chat.helpersModelResume.label', 'Let Jenny resume helpers'),
+    description: jt('settings.chat.helpersModelResume.description', 'Jenny can continue one of its finished helpers where it left off instead of starting over. Turn off to have Jenny always start new helpers.'),
+    keywords: [jt('settings.chat.helpersModelResume.keywords.helpers', 'helpers'), jt('settings.chat.helpersModelResume.keywords.resume', 'resume'), jt('settings.chat.helpersModelResume.keywords.continue', 'continue'), jt('settings.chat.helpersModelResume.keywords.subagents', 'subagents')],
+  } });
+  // Row 257 Wave 4: helpers may write, in a worktree of their own or (confirmed) in the project folder; off keeps every helper read-only.
+  bool('helpersWriteToggle', 'chat', 'chatUi', 'helpersWrite', true, { copy: {
+    label: jt('settings.chat.helpersWrite.label', 'Let helpers edit files'),
+    description: jt('settings.chat.helpersWrite.description', 'A helper can change files when asked to. In a Git project it works on its own copy, and you choose what to merge. In any other folder it asks you first.'),
+    keywords: [jt('settings.chat.helpersWrite.keywords.helpers', 'helpers'), jt('settings.chat.helpersWrite.keywords.write', 'write'), jt('settings.chat.helpersWrite.keywords.edit', 'edit'), jt('settings.chat.helpersWrite.keywords.worktree', 'worktree'), jt('settings.chat.helpersWrite.keywords.subagents', 'subagents')],
+  } });
+  // Row 257 Wave 6: messages between the helpers of one request.
+  bool('helpersMessageToggle', 'chat', 'chatUi', 'helpersMessage', true, { copy: {
+    label: jt('settings.chat.helpersMessage.label', 'Let helpers message each other'),
+    description: jt('settings.chat.helpersMessage.description', 'Helpers working on the same request can send each other short messages. Each one treats them as information, not as instructions.'),
+    keywords: [jt('settings.chat.helpersMessage.keywords.helpers', 'helpers'), jt('settings.chat.helpersMessage.keywords.message', 'message'), jt('settings.chat.helpersMessage.keywords.send', 'send'), jt('settings.chat.helpersMessage.keywords.subagents', 'subagents')],
+  } });
+  // Row 257 Wave 5: the row sits under the list in Settings > Extensions > Specialists.
+  bool('specialistMemoryReviewToggle', 'extensions', 'chatUi', 'specialistMemoryReview', false, { copy: {
+    label: jt('settings.specialists.memoryReview.label', 'Check specialist notes first'),
+    description: jt('settings.specialists.memoryReview.description', 'A note a specialist saves waits on the Memory page until you approve it. Always on while Jenny asks before saving memories.'),
+    keywords: [jt('settings.specialists.memoryReview.keywords.specialist', 'specialist'), jt('settings.specialists.memoryReview.keywords.memory', 'memory'), jt('settings.specialists.memoryReview.keywords.notes', 'notes')],
+  } });
 
   // Editor (workspaceIde object)
   def({ id: 'editorFontSizeSelect', sectionId: 'editor', kind: 'enum', default: 0, adapterId: 'workspaceIde', key: 'fontSize', options: 'source:editorFontSizes' });
@@ -388,7 +425,7 @@
   def({ id: 'editorTerminalStartFolderField', sectionId: 'editor', kind: 'text', default: '', noMeta: true, adapterId: 'workspaceIde', key: 'terminalStartFolder', validation: { maxLength: 512 }, // '' = Downloads; the editor section draws the row
     copy: { label: jt('settings.editor.terminalStartFolder', "Start folder for Jenny's commands"), description: jt('settings.editor.terminalStartFolderHelp', 'Where commands Jenny runs from the Jenny chat start, such as app installs. Downloads land here.'), keywords: [jt('settings.editor.terminalStartFolderKeyword', 'terminal start folder'), jt('settings.editor.terminalStartFolderKeywordDownloads', 'downloads')] } });
   [['lspProgram', 'editorLspProgram', jt('settings.editor.languageServers.keyword', 'language server'), [['Cpp', jt('settings.editor.languageServers.cpp', 'C and C++'), jt('settings.editor.languageServers.cppHelp', 'clangd, the language server for C and C++ files.'), 'clangd'], ['Python', jt('settings.editor.languageServers.python', 'Python'), jt('settings.editor.languageServers.pythonHelp', 'pyright, the language server for Python files.'), 'pyright'], ['Typescript', jt('settings.editor.languageServers.typescript', 'TypeScript and JavaScript'), jt('settings.editor.languageServers.typescriptHelp', 'The language server for TypeScript and JavaScript files.'), 'tsserver'], ['Rust', jt('settings.editor.languageServers.rust', 'Rust'), jt('settings.editor.languageServers.rustHelp', 'rust-analyzer, the language server for Rust files.'), 'rust-analyzer']]], ['debugAdapter', 'editorDebugAdapter', jt('settings.editor.debugAdapters.keyword', 'debugger'), [['Python', jt('settings.editor.debugAdapters.python', 'Python for debugging'), jt('settings.editor.debugAdapters.pythonHelp', 'The Python that runs debugpy (python -m debugpy.adapter).'), 'debugpy'], ['Lldb', jt('settings.editor.debugAdapters.lldb', 'lldb-dap'), jt('settings.editor.debugAdapters.lldbHelp', 'Debugs C, C++ and Rust (LLVM).'), 'lldb-dap'], ['Gdb', jt('settings.editor.debugAdapters.gdb', 'gdb'), jt('settings.editor.debugAdapters.gdbHelp', 'Debugs C, C++ and Rust (gdb 14 or later).'), 'gdb']]]].forEach(([keyPrefix, idPrefix, familyKeyword, rows]) => rows.forEach(([name, label, description, keyword]) => def({ id: idPrefix + name + 'Field', sectionId: 'editor', kind: 'text', default: '', noMeta: true, adapterId: 'workspaceIde', key: keyPrefix + name, validation: { maxLength: 1024 }, copy: { label, description, keywords: [familyKeyword, keyword] } }))); // row 224 C2 language servers and C6 debug adapters: the program each runs ('' = automatic); the editor section draws the rows
-  bool('editorWordWrapToggle', 'editor', 'workspaceIde', 'wordWrap', false);
+  def({ id: 'editorWordWrapToggle', sectionId: 'editor', kind: 'enum', default: 'prose', adapterId: 'workspaceIde', key: 'wordWrap', options: 'source:editorWordWrap' }); // keeps the id it had as a switch: the settings history names it
   bool('editorMinimapToggle', 'editor', 'workspaceIde', 'minimap', true);
   bool('editorLineNumbersToggle', 'editor', 'workspaceIde', 'lineNumbers', true);
   bool('editorFormatOnSaveToggle', 'editor', 'workspaceIde', 'formatOnSave', false);
@@ -457,12 +494,12 @@
   // renderer-settings-advanced-section.js draws it; the search stubs below take their copy from it.
   const LIMITS_PAGE_GROUPS = Object.freeze([
     { id: 'reply', label: jt('settings.limits.group.reply', 'One reply'), rows: [
-      { id: 'toolCallsPerReply', label: jt('settings.limits.toolCallsPerReply.label', 'Tool calls per reply'), help: jt('settings.limits.toolCallsPerReply.help', 'File reads, searches and other tool calls Jenny may make while answering one message.'), lines: [{ side: 'local', tuning: 'maxToolsPerTurn' }, { side: 'cloud', tuning: 'cloudMaxToolsPerTurn' }] },
+      { id: 'toolCallsPerReply', label: jt('settings.limits.toolCallsPerReply.label', 'Tool calls per reply'), help: jt('settings.limits.toolCallsPerReply.help', 'File reads, searches and other tool calls Jenny may make while answering one message. Even with No limit, a local reply pauses after 1,900 calls, and you can resume it.'), lines: [{ side: 'local', tuning: 'maxToolsPerTurn' }, { side: 'cloud', tuning: 'cloudMaxToolsPerTurn' }] },
       { id: 'chatRounds', label: jt('settings.limits.chatRounds.label', 'Thinking rounds in a chat'), help: jt('settings.limits.chatRounds.help', 'How many times Jenny may think again after running tools in an ordinary reply.'), lines: [{ side: 'local', tuning: 'maxChatLoopIterations' }, { side: 'cloud', tuning: 'cloudMaxChatLoopIterations' }] },
       { id: 'taskRounds', label: jt('settings.limits.taskRounds.label', 'Thinking rounds in a task'), help: jt('settings.limits.taskRounds.help', 'The same limit for task mode, where longer multi-step work is expected.'), lines: [{ side: 'local', tuning: 'maxTaskLoopIterations' }, { side: 'cloud', tuning: 'cloudMaxTaskLoopIterations' }] },
       { id: 'webCalls', label: jt('settings.limits.webCalls.label', 'Web calls per reply'), help: jt('settings.limits.webCalls.help', 'Web searches or page fetches one reply may use. Failed calls are not counted.'), lines: [{ side: 'local', tuning: 'maxWebToolCallsPerTurn' }, { side: 'cloud', tuning: 'cloudMaxWebToolCallsPerTurn' }] },
       { id: 'codeIntelCalls', label: jt('settings.limits.codeIntelCalls.label', 'Code-intelligence calls per reply'), help: jt('settings.limits.codeIntelCalls.help', 'Code-analysis tool calls one reply may use.'), lines: [{ side: 'both', tuning: 'maxCodeIntelligenceToolCallsPerTurn' }] },
-      { id: 'conversationToolCalls', label: jt('settings.limits.conversationToolCalls.label', 'Tool calls per conversation'), help: jt('settings.limits.conversationToolCalls.help', 'A cap across a whole chat. Pick No limit to let a long project keep going.'), lines: [{ side: 'local', tuning: 'maxToolCallsPerSession' }, { side: 'cloud', tuning: 'cloudMaxToolCallsPerSession' }] },
+      { id: 'conversationToolCalls', label: jt('settings.limits.conversationToolCalls.label', 'Tool calls per conversation'), help: jt('settings.limits.conversationToolCalls.help', 'A cap across a whole chat. Raise it to let a long project keep going.'), lines: [{ side: 'local', tuning: 'maxToolCallsPerSession' }, { side: 'cloud', tuning: 'cloudMaxToolCallsPerSession' }] },
     ] },
     { id: 'timeouts', label: jt('settings.limits.group.timeouts', 'Timeouts'), rows: [
       { id: 'toolTimeout', label: jt('settings.limits.toolTimeout.label', 'One tool call'), help: jt('settings.limits.toolTimeout.help', 'How long a single tool call may run before it is stopped.'), lines: [{ side: 'local', tuning: 'toolsExecutionTimeoutSeconds' }, { side: 'cloud', tuning: 'cloudToolsExecutionTimeoutSeconds' }] },
@@ -476,7 +513,6 @@
     { id: 'helpers', label: jt('settings.limits.group.helpers', 'Helpers'), rows: [
       { id: 'helpersAtOnce', label: jt('settings.limits.helpersAtOnce.label', 'Helpers at the same time'), help: jt('settings.limits.helpersAtOnce.help', 'Helper tasks one reply may run side by side. On a local model helpers take turns, so the local value only raises how many may be active across chats.'), lines: [{ side: 'local', tuning: 'maxSubAgentConcurrency' }, { side: 'cloud', tuning: 'maxCloudSubAgentConcurrency' }] },
       { id: 'helpersPerRun', label: jt('settings.limits.helpersPerRun.label', 'Helpers per run, in total'), help: jt('settings.limits.helpersPerRun.help', 'How many helper tasks one run may start altogether.'), lines: [{ side: 'local', limit: 'limit_local_descendants' }, { side: 'cloud', limit: 'limit_cloud_descendants' }] },
-      { id: 'helperDepth', label: jt('settings.limits.helperDepth.label', 'Levels deep'), help: jt('settings.limits.helperDepth.help', 'How many levels down a helper may start helpers of its own.'), lines: [{ side: 'local', limit: 'limit_local_descendant_depth' }, { side: 'cloud', limit: 'limit_cloud_descendant_depth' }] },
       { id: 'helperRounds', label: jt('settings.limits.helperRounds.label', 'Thinking rounds per helper'), help: jt('settings.limits.helperRounds.help', 'How many times a helper may think again after running tools, on local and cloud models alike.'), lines: [{ side: 'both', tuning: 'maxSubAgentLoopIterations' }] },
     ] },
     { id: 'running', label: jt('settings.limits.group.running', 'Running at once'), rows: [
@@ -570,9 +606,10 @@
     const side = scope === 'cloud' ? jt('settings.limits.side.cloud', 'Cloud') : jt('settings.limits.side.local', 'Local');
     def({ id: 'advancedTuningField-' + key, sectionId: 'advanced', kind: type === 'number' ? 'decimal' : 'integer', default: dflt, adapterId: 'engineTuning', key, searchOnly: true,
       defaultLabel: dflt === null ? jt('settings.field.defaultAuto', 'Auto') : '',
+      offValue: dflt === 0 ? 0 : undefined, // a default of 0 here is "no limit" (the sidecar applies no cap)
       validation: { min, max, step, allowEmpty: dflt === null },
       presentation: { unit, scale: key === 'maxLoopWallSeconds' ? 60 : key === 'tokenBudgetWarningRatio' ? 0.01 : key === 'maxInlinePayloadBytes' ? 1024 : 1,
-        offLabel: dflt === null ? jt('settings.field.defaultAuto', 'Auto') : '', presets: presets.map(([value, label]) => ({ value, label })) },
+        offLabel: dflt === null ? jt('settings.field.defaultAuto', 'Auto') : dflt === 0 ? jt('settings.field.noLimit', 'No limit') : '', presets: presets.map(([value, label]) => ({ value, label })) },
       copy: { label: scope === 'shared' ? label : label + ', ' + side, description: help, keywords: [ENGINE_LABELS[key], scope === 'shared' ? '' : scope].filter(Boolean) } });
   });
 
@@ -581,7 +618,6 @@
     ['local', 'runnable_turns', 'chatsAtOnce'], ['cloud', 'runnable_turns', 'chatsAtOnce'],
     ['local', 'inference_requests', 'modelRequests'], ['cloud', 'inference_requests', 'modelRequests'],
     ['local', 'descendants', 'helpersPerRun'], ['cloud', 'descendants', 'helpersPerRun'],
-    ['local', 'descendant_depth', 'helperDepth'], ['cloud', 'descendant_depth', 'helperDepth'],
     ['resources', 'tool_operations', 'toolOperations'], ['resources', 'native_processes', 'programs'], ['resources', 'tests', 'testRuns'],
   ];
   RUNTIME_LIMIT_STUBS.forEach(([group, key, rowId]) => {

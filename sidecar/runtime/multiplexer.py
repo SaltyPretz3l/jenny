@@ -892,8 +892,8 @@ class StdioTransportMultiplexer:
             from sidecar.runtime.turn_tool_cancels import admit_tool_call_cancelled as _admit
             _admit(p, self._session_turn, self._logger, lookup_request=self.lookup_request_handle)
         elif (session_handler := _SESSION_TURN_NOTIFICATIONS.get(method)) is not None:
-            from sidecar.runtime.chat_workspace_capabilities import dispatch_gated_session_notification
-            dispatch_gated_session_notification(method, session_handler, p, self._session_turn, self._logger, self)
+            from sidecar.runtime import chat_workspace_capabilities as _caps
+            _caps.dispatch_gated_session_notification(method, session_handler, p, self)
         elif envelope.kind != "response" or not self._route_approval_response(message):
             return message
         return None

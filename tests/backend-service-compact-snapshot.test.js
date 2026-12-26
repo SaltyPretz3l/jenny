@@ -211,6 +211,57 @@ test('compact now -> next chat.send substitutes the persisted snapshot for the s
   service.dispose();
 });
 
+// The sidecar's own count bound, read from its source so this gate is the real one.
+function sidecarMessageCap() {
+  const source = fs.readFileSync(path.join(__dirname, '../sidecar/runtime/chat_message_validation.py'), 'utf8');
+  return Number(/^MAX_CHAT_MESSAGES_PER_REQUEST = ([\d_]+)$/m.exec(source)[1].replaceAll('_', ''));
+}
+
+test('a never-compacted, tool-heavy chat of more than 1,024 messages sends whole', async () => {
+  const service = createManagedService();
+  const capturedRequests = [];
+  stubCompactingSidecar(service, capturedRequests);
+  const accept = service.sidecarClient.chatSend;
+  service.sidecarClient.chatSend = async (params, options) => {
+    if (params.messages.length > sidecarMessageCap()) {
+      throw new Error(`chat.send params.messages must include at most ${sidecarMessageCap()} entries.`);
+    }
+    return accept(params, options);
+  };
+  const sessionId = 'sess-long';
+  service.sessionStore.createSessionWithId(sessionId, { title: 'Long chat' });
+  service.sessionStore.setSessionPreferences(sessionId, { context_preferences: LEAN_CONTEXT_PREFERENCES });
+  // 260 turns x (prompt, call, result, answer) = 1,040 saved rows, one wire message each.
+  const rows = Array.from({ length: 260 }, (_, i) => [
+    { id: `u${i}`, role: 'user', content: `question ${i}` },
+    { id: `c${i}`, role: 'assistant', kind: 'tool_use', content: 'read_file',
+      tool_call: { call_id: `call-${i}`, tool_name: 'read_file', input_json: '{"path":"a.txt"}' } },
+    { id: `r${i}`, role: 'tool', kind: 'tool_result', content: 'read a.txt',
+      tool_result: { call_id: `call-${i}`, tool_name: 'read_file', summary: 'read a.txt', output_text: 'A' } },
+    { id: `a${i}`, role: 'assistant', content: `answer ${i}` },
+  ]).flat();
+  service.sessionStore.replaceMessages(sessionId, rows);
+
+  const settled = new Promise((resolve) => {
+    service.on('chat-stream', (event) => {
+      if (event.type === 'complete' || event.type === 'error') resolve(event);
+    });
+  });
+  await service.startChatStream({ sessionId, prompt: 'Carry on.' });
+  const terminal = await settled;
+  assert.equal(terminal.type, 'complete', JSON.stringify(terminal));
+
+  const { messages } = capturedRequests.find((entry) => entry.method === 'chat.send').params;
+  assert.equal(messages.length, rows.length + 1, 'every saved row reaches the sidecar, plus the prompt');
+  const calls = messages.flatMap((message) => (message.tool_calls || []).map((call) => call.id));
+  const results = messages.filter((message) => message.role === 'tool').map((message) => message.tool_call_id);
+  assert.equal(calls.length, 260);
+  assert.deepEqual(results, calls);
+  assert.ok(service.sessionStore.getSessionMessages(sessionId).length >= rows.length, 'the saved chat stays whole');
+  service.sidecarClient = null;
+  service.dispose();
+});
+
 test('compact now persists a summary-only snapshot when the latest round used tools', async () => {
   const service = createManagedService();
   const capturedRequests = [];

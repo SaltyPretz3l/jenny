@@ -116,7 +116,7 @@ test('engine section obeys the feature and engine gates', async () => {
   // A greyed-out llama-server option must say what unlocks it.
   assert.equal(host.querySelector('[data-value="llama-server"]').disabled, true);
   assert.equal(host.querySelector('[data-model-tuning-engine] [data-model-tuning-section-status]').textContent,
-    'Choose… the .gguf for this model, then Apply, then Use');
+    'Choose… the .gguf for this model, then Apply, then Load');
   ollama.controller.dispose();
 });
 
@@ -197,7 +197,7 @@ test('engine selection updates the drawer in place and exposes eligible MTP', as
   assert.equal(harness.dom.window.document.getElementById('modelTuningDrawer'), host);
   assert.equal(harness.dom.window.document.activeElement, active);
   assert.equal(host.querySelector('[data-model-tuning-row="mtp"]').hidden, false);
-  assert.equal(host.querySelector('[data-model-tuning-engine] [data-model-tuning-section-status]').textContent, 'Starts when you press Use');
+  assert.equal(host.querySelector('[data-model-tuning-engine] [data-model-tuning-section-status]').textContent, 'Starts when you press Load');
   assert.equal(host.querySelector('[data-model-tuning-row="mtp"] [data-model-tuning-note]').textContent, 'MTP uses about 0.5 GB more VRAM');
   assert.equal(host.querySelector('[data-action="save-model-tuning"]').textContent, 'Apply 1 change');
   harness.controller.dispose();
@@ -222,7 +222,7 @@ test('MTP save persists managed settings without writing model tuning', async ()
   } } }]]);
   assert.equal(harness.changed.length, 1);
   assert.deepEqual(harness.changed[0], { openaiCompatible: { managed: harness.calls[0][1].managed } });
-  assert.match(host.textContent, /Applied\. Press Use on this model to run it with these settings\./);
+  assert.match(host.textContent, /Applied\. Press Load on this model to run it with these settings\./);
   harness.controller.dispose();
 });
 
@@ -281,7 +281,7 @@ test('GGUF picker enables llama-server and cancellation is a no-op', async () =>
   assert.equal(host.querySelector('[data-value="llama-server"]').getAttribute('aria-checked'), 'true');
   assert.equal(host.querySelector('[data-model-tuning-row="mtp"]').hidden, false);
   assert.equal(host.querySelector('[data-model-tuning-engine] [data-model-tuning-section-status]').textContent,
-    'Starts when you press Use');
+    'Starts when you press Load');
   assert.equal(host.querySelector('[data-action="save-model-tuning"]').textContent, 'Apply 2 changes');
   // The picked folder has no mtp-* drafter: the MTP note must say so now.
   assert.equal(host.querySelector('[data-model-tuning-row="mtp"] [data-model-tuning-note]').textContent,

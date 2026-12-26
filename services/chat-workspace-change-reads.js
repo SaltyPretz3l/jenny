@@ -62,6 +62,7 @@ async function getChangeDiff(service, raw) {
   const fingerprint = typeof result.fingerprint === 'string' ? result.fingerprint : null;
   return succeed({
     path: result.path,
+    ...(result.orig_path ? { orig_path: result.orig_path } : {}),
     change: result.change,
     binary: result.binary === true,
     truncated: result.truncated === true,

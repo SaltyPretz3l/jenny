@@ -9,6 +9,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
+const { rowsHtml } = require('./helpers/team-project-brain-harness');
 
 const commandsModule = require('../renderer/team/renderer-team-project-commands');
 const { openProjects, projectRow, pageSection, region, flush: pageFlush, P2, P1, MAYA } = require('./helpers/team-project-renderer-host');
@@ -60,9 +61,9 @@ function open(t, { admin = true, settingsOver = {}, execution = EXEC(), answers 
   const hostFeed = { read: () => entry, listen: (fn) => { feeds.add(fn); return () => feeds.delete(fn); } };
   const pushHost = (next) => { entry = next; for (const fn of [...feeds]) fn(); };
   const commands = commandsModule.createCommands({ teamId: TEAM, projectId: PROJECT, call, isAdmin: () => admin, projectName: () => name, nameOf: (id) => ({ member_maya: 'Maya' })[id] || '',
-    errorText: (error) => words.errorText(error), hostFeed, onChange: () => { root.innerHTML = commands.html(); } });
+    errorText: (error) => words.errorText(error), hostFeed, onChange: () => { root.innerHTML = rowsHtml(commands.rows()); } });
   t.after(() => commands.dispose());
-  root.innerHTML = commands.html();
+  root.innerHTML = rowsHtml(commands.rows());
   root.addEventListener('click', (event) => commands.onClick(event));
   root.addEventListener('keydown', (event) => commands.onKeydown(event));
   const q = (selector) => root.querySelector(selector);
@@ -158,6 +159,18 @@ test('a writer sees both rows greyed with the admins sentence, their saved value
   prepare(h).click();
   await flush();
   assert.deepEqual([h.sentOf('projectExecutionSet'), h.sentOf('projectEnvPrepare')], [[], []]);
+});
+
+test('a member who is not an admin reads that commands are paused while the host has them off, never "On"', async (t) => {
+  for (const admin of [true, false]) {
+    const now = async (execution) => {
+      const h = open(t, { admin, execution, settingsOver: { execution_mode: 'synced' } });
+      await flush();
+      return h.commands.rows().commands.now;
+    };
+    assert.equal(await now(EXEC({ enabled: false, state: 'disabled' })), 'Off on the host'); // the long reason is in the opened row
+    assert.equal(await now(EXEC()), 'On, and they can change this project’s files');
+  }
 });
 
 test('each reason outside the project greys both rows with its own sentence, and keeps the saved values', async (t) => {
@@ -322,8 +335,6 @@ async function openPage(t, { id = P2, settingsFn = null, exec = EXEC(), answers 
   await pageFlush();
   region(opened.h).querySelector('.team-page-switch [data-value="settings"]').click();
   await pageFlush();
-  region(opened.h).querySelector('.team-group-tabs [data-value="workspace"]').click();
-  await pageFlush();
   return opened;
 }
 const text = (el) => el.textContent.replace(/\s+/g, ' ').trim();
@@ -365,7 +376,7 @@ test('on the page: the Synced modal keeps the saved segment selected, survives a
 test('on the page: a settings push redraws the Dependencies row from running to ready', async (t) => {
   let deps = DEPS({ state: 'running' });
   const { h, push } = await openPage(t, { settingsFn: () => { const s = settings(4, { execution_mode: 'copy', deps }); s.settings.project_id = P2; return s; } });
-  const section = () => pageSection(h, 'commands');
+  const section = () => pageSection(h, 'deps');
   assert.equal(text(section().querySelector('[data-project-action="commands-prepare"]')), 'Preparing…');
   deps = DEPS({ state: 'ready', prepared_at: Date.now(), prepared_by: MAYA });
   push({ kind: 'settings_changed', project_id: P2, rev: 5 });
@@ -377,6 +388,6 @@ test('on the page: a settings push redraws the Dependencies row from running to 
 test('on the page: a writer sees the rows greyed with the admins sentence', async (t) => {
   const { h } = await openPage(t, { id: P1 });
   const section = pageSection(h, 'commands');
-  assert.deepEqual([...section.querySelectorAll('.settings-field--row')].map((row) => row.classList.contains('settings-field--unavailable')), [true, true]);
+  assert.deepEqual([...section.querySelectorAll('.settings-field--row'), ...pageSection(h, 'deps').querySelectorAll('.settings-field--row')].map((row) => row.classList.contains('settings-field--unavailable')), [true, true]);
   assert.equal(section.querySelector('#teamProjectCommandsHelp').firstChild.textContent, ADMINS);
 });

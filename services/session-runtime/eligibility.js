@@ -1,13 +1,13 @@
 'use strict';
 
-const { stableJson, validId } = require('./contracts');
+const { stableJson } = require('./contracts');
 const ELIGIBILITY_ADMISSIONS = new WeakMap();
 
 // Live resource waits inherit the original Send authorization. This registry is
 // intentionally empty after restart and never discovers paused work on disk.
 class RuntimeEligibilityCoordinator {
   constructor({ broker, incarnation, getWork, resume, enabled = true, canDispatch = () => true, onAttention = null,
-    maxWaits = 256, dependencyReady = null } = {}) {
+    maxWaits = 256 } = {}) {
     if (typeof broker?.canAcquire !== 'function'
       || typeof broker?.onAvailabilityChange !== 'function'
       || typeof incarnation !== 'string' || !incarnation
@@ -17,7 +17,6 @@ class RuntimeEligibilityCoordinator {
       throw new TypeError('runtime_eligibility_dependencies_invalid');
     }
     Object.assign(this, { broker, incarnation, getWork, resume, enabled, canDispatch, maxWaits });
-    this.dependencyReady = dependencyReady;
     this.onAttention = typeof onAttention === 'function' ? onAttention : null;
     this.waits = new Map();
     this.admissions = new Map();
@@ -66,18 +65,11 @@ class RuntimeEligibilityCoordinator {
     if (this.waits.size >= this.maxWaits) return this._rejected('runtime_wait_capacity');
     // The broker validates descriptors; this probe never reserves a physical
     // resource. Descriptors originate at the application-owned wait operation.
-    const dependency = resources?.length === 1 && resources[0]?.type === 'dependency' ? resources[0] : null;
-    if (dependency) {
-      if (Object.keys(dependency).sort().join(',') !== 'type,work_id' || !validId(dependency.work_id)
-        || dependency.work_id === workId || typeof this.dependencyReady !== 'function') {
-        return this._rejected('runtime_dependency_wait_invalid');
-      }
-    } else this.broker.canAcquire(resources);
+    this.broker.canAcquire(resources);
     // Keep branded immutable physical identities. Serialization/cloning would
     // erase their provenance; retain only the broker's supported descriptor fields.
     const captured = Object.freeze(resources.map(resource => Object.freeze(
-      resource.type === 'dependency' ? { type: 'dependency', work_id: resource.work_id }
-        : resource.type === 'capacity'
+      resource.type === 'capacity'
         ? { type: 'capacity', key: resource.key, units: resource.units ?? 1 }
         : resource.type === 'work'
         ? { type: 'work', leaseRoot: resource.leaseRoot, key: resource.key, units: resource.units,
@@ -85,7 +77,7 @@ class RuntimeEligibilityCoordinator {
         : { type: 'filesystem', identity: resource.identity }
     )));
     this.waits.set(workId, { revision: work.revision,
-      checkpoint: stableJson(work.checkpoint_ref), resources: captured, dependencyId: dependency?.work_id || null,
+      checkpoint: stableJson(work.checkpoint_ref), resources: captured,
       sequence: work.submission_sequence, sessionId: work.session_id,
       streamId: work.attempt.stream_id });
     this.wake();
@@ -164,8 +156,7 @@ class RuntimeEligibilityCoordinator {
           this.waits.delete(workId);
           continue;
         }
-        if (wait.dependencyId ? this.dependencyReady(work, wait.dependencyId) !== true
-          : !this.broker.canAcquire(wait.resources)) continue;
+        if (!this.broker.canAcquire(wait.resources)) continue;
         // Remove before calling the existing admission owner: it may complete or
         // checkpoint synchronously through a test/embedded provider.
         this.waits.delete(workId);

@@ -1,7 +1,8 @@
-/* ---------------------------------------------------- project Settings in groups (row 231, owner picks D1 B, D2 A, D3 A, D4 A) */
+/* ---------------------------------------------------- project Settings: one page of lines in groups (row 273, owner pick D2 A) */
 
 /* The Settings row's tokens: settings-rows.css sets them on .settings-view, which the Team tab is not inside. */
 .team-page,
+.team-brief-root,
 .team-modal {
   --settings-row-control-width: calc(164px * var(--font-scale, 1.2) / 1.2);
   --settings-row-control-wide: calc(260px * var(--font-scale, 1.2) / 1.2);
@@ -9,80 +10,14 @@
   --settings-row-text-basis: max(15rem, 46%);
 }
 
-/* The strip of groups (the inventory segmented control). It never scrolls, so no group is out of sight. P5 (Team UI audit): a
- * stacked list unless the view is wide, so "Leave or delete" never sits alone on a wrapped capsule line; it stays the last row,
- * set apart, and the selected group keeps the control's own mark and its 8/6 px corners (row 250). A waiting rule request is the rail's pending mark on
- * Approvals: the dot and the number. */
-.team-group-tabs.inv-segmented {
-  align-self: stretch;
-  max-inline-size: 100%;
-  flex-direction: column;
-  row-gap: var(--space-1);
-}
-
-.team-group-tabs .inv-segmented-option {
-  flex: none;
-  max-inline-size: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-start;
-  text-align: start;
-  gap: var(--space-2);
-  padding-block: var(--space-3);
-  padding-inline: var(--space-5);
-}
-
-/* A flex option would lay the bold-width reserve out as an item; these tabs are flex: none anyway. */
-.team-group-tabs .inv-segmented-option::after { display: none; }
-
-.team-group-tabs .inv-segmented-option[data-value="leave"] {
-  margin-block-start: var(--space-4);
-}
-
-.team-group-tabs .inv-segmented-count {
-  margin-inline-start: auto;
-}
-
-@container teamview (min-width: 1100px) {
-  .team-group-tabs.inv-segmented {
-    align-self: flex-start;
-    flex-direction: row;
-    flex-wrap: wrap;
-  }
-
-  .team-group-tabs .inv-segmented-option {
-    padding-block: var(--space-1);
-    padding-inline: var(--space-3);
-  }
-
-  .team-group-tabs .inv-segmented-option[data-value="leave"] {
-    margin-block-start: 0;
-  }
-}
-
-.team-group-tabs .inv-segmented-count {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: var(--font-size-caption);
-  font-weight: 600;
-  color: var(--text-secondary);
-  font-variant-numeric: tabular-nums;
-}
-
-.team-group-tabs .inv-segmented-count::before {
-  content: "";
-  inline-size: 6px;
-  block-size: 6px;
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--accent) 60%, var(--text-muted));
-}
-
-/* A group: its heading is for screen readers (the strip names it); its who-line is its first, quiet line. */
+/* A group, set apart the way Settings sets its own apart: space, a full rule, a heading above the text size. Its lines sit on lighter
+ * hairlines that start under the heading, so the eye finds the five groups first. */
 .team-group {
   display: flex;
   flex-direction: column;
-  gap: var(--space-8);
+  margin-block-start: var(--space-8);
+  padding-block-start: var(--space-12);
+  border-block-start: 1px solid var(--line-strong, var(--line));
 }
 
 .team-group[hidden] {
@@ -91,12 +26,19 @@
 
 .team-group__head {
   display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-6);
+  margin-block-end: var(--space-5);
 }
 
-.team-group__head:not(:has(.team-group__who)) {
-  position: absolute;
+.team-page .team-group__heading {
+  margin: 0;
+  font-size: var(--font-size-heading);
+  font-weight: 600;
+  line-height: 1.3;
 }
-/* out of the flow; its heading stays for screen readers */
 
 .team-group__who {
   margin: 0;
@@ -372,6 +314,7 @@
 
 .team-change__stat {
   display: inline-flex;
+  align-items: baseline;
   gap: var(--space-2);
   font-variant-numeric: tabular-nums;
   font-size: var(--font-size-footnote);

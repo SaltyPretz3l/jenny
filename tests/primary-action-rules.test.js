@@ -246,6 +246,9 @@ test('matcher: only the primary chat, only with the flag on; missing or throwing
   });
   assert.equal(broken.match(args), null);
   assert.equal(logs[0][1], 'primary_action_rules.match_failed');
+  assert.equal(broken.asks(args), true, 'rules that cannot be read ask the owner (JB-447)');
+  assert.equal(createPrimaryActionRules({ controls: () => { throw new Error('x'); } }).asks(args), true);
+  assert.equal(createPrimaryActionRules().asks(args), false, 'no controls service: no rules');
 });
 
 test('isLive(): a live rule with the flag on; revoked, unknown or flag off is not', () => {

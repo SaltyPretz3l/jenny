@@ -291,7 +291,9 @@ def test_diminishing_returns_regenerates_without_reusing_pre_tool_text(
         ),
     )
     usage = GenerationUsage(output_tokens=100)
-    tool_names = ("no_progress_one", "no_progress_two", "no_progress_three")
+    # Three failed rounds bring the one recovery note (row 261); three more end the turn.
+    tool_names = tuple(f"early_{n}" for n in range(3)) + (
+        "no_progress_one", "no_progress_two", "no_progress_three")
     engine = _ToolLoopEngine(
         plans=[
             _ToolPlan(
@@ -346,14 +348,16 @@ def test_diminishing_returns_regenerates_without_reusing_pre_tool_text(
         runtime=LoopRuntime(
             emit=events.append,
             request_id="req_diminishing_returns",
-            max_iterations=5,
+            max_iterations=10,
         ),
     )
 
     assert not decision.response_text.startswith("Let me check the file.")
     assert decision.response_text.count("Let me check the file.") == 0
     assert decision.response_text.endswith(_SHARED_FAILURE_FOOTER)
-    assert engine.call_count == 4
+    assert engine.call_count == 7
+    recovery_rounds = ["System recovery note" in str(call["messages"][-1]) for call in engine.requests]
+    assert recovery_rounds.index(True) == 3 and recovery_rounds.count(True) == 1
     assert engine.requests[-1]["tools"] == []
     wind_down_notes = [
         str(message.get("content", ""))
@@ -377,7 +381,7 @@ def test_diminishing_returns_regenerates_without_reusing_pre_tool_text(
     assert stop_records[0].levelno == logging.INFO
     assert stop_records[0].__dict__["data"] == {
         "consecutive_no_progress_window_size": 3,
-        "tool_calls_used": 3,
+        "tool_calls_used": 6,
         "error_code": "CMP-TOOL-0008",
     }
 

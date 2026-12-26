@@ -19,7 +19,7 @@ Scope is set by Jenny's trusted context, not by what the model claims. A project
 ## How memories get made
 
 - You ask. Tell Jenny "remember that ..." in a chat, or type /remember followed by the text. /remember is your explicit action, so it works even when saving is paused or the chat is opted out.
-- Jenny's memory tool. Jenny can remember, update, forget, recall and list memories on its own. Each change shows in the chat as a "Memory updated" receipt with Undo. It is allowed in Plan mode for remembering, and the memory tool is not available to helper tasks or in offline lockdown.
+- Jenny's memory tool. Jenny can remember, update, forget, recall and list memories on its own. Each change shows in the chat as a "Memory updated" receipt with Undo. It is allowed in Plan mode for remembering, and the memory tool is not available to helper tasks (a specialist can keep notes of its own, see the specialists page) or in offline lockdown.
 - Jenny takes notes automatically. When this is on and Jenny is idle, your local model reads your recent messages and saves lasting facts and preferences. It only runs on local engines, never on a cloud engine, waits for a quiet moment so it does not slow a chat, and each note shows in the chat with Undo. Diagnostics shows a Note taking line (Off, Idle, Taking notes, Waiting for a quiet moment, and run counts).
 - Other composer commands: /forget removes a memory by id or unique text, and /memory shows what Jenny remembers here.
 

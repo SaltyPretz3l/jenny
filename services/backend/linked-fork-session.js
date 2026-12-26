@@ -12,6 +12,7 @@ const { buildSessionPreferencesPatch } = require('./session-preferences-patch');
 const { forkSessionWithArtifacts } = require('./session-branching');
 const { readForkSource } = require('./session-fork-source');
 const { inheritedToolCategoryOverrides } = require('./spawned-child-tool-switches');
+const { isHelperSession } = require('./session-type');
 
 const CHILD_ID_RE = /^sess_[0-9]+_[0-9a-f]{12}$/;
 const INCARNATION_RE = /^inc_[0-9a-f]{32}$/;
@@ -50,7 +51,9 @@ async function createLinkedForkSession(service, spec = {}) {
   const provenance = normalizeSpawnedFrom(spec.spawnedFrom);
   if (typeof childSessionId !== 'string' || !CHILD_ID_RE.test(childSessionId)
     || typeof childIncarnation !== 'string' || !INCARNATION_RE.test(childIncarnation)
-    || provenance?.schema_version !== 1 || typeof forkOfSessionId !== 'string' || !forkOfSessionId) {
+    || provenance?.schema_version !== 1 || typeof forkOfSessionId !== 'string' || !forkOfSessionId
+    // Row 257: a fork is never launched from a helper chat, nor forks one.
+    || isHelperSession(service.sessionStore?.getSessionSummary?.(provenance.parent_session_id))) {
     return { ok: false, code: 'invalid_request' };
   }
   const store = service.sessionStore;
@@ -61,7 +64,7 @@ async function createLinkedForkSession(service, spec = {}) {
       : { ok: false, code: 'proof_mismatch' };
   }
   const source = readForkSource(store, forkOfSessionId);
-  if (!source.ok) return { ok: false, code: 'fork_source_unavailable' };
+  if (!source.ok || isHelperSession(store?.peekSessionSummary?.(forkOfSessionId))) return { ok: false, code: 'fork_source_unavailable' };
   // Permissions and deny rules were checked against the source's project when the proposal was made.
   if ((projectId ?? null) !== source.project_id) return { ok: false, code: 'fork_project_changed' };
   let summary;

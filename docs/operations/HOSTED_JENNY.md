@@ -36,6 +36,16 @@ the canonical Host and stream SSE without buffering. Jenny ignores forwarded
 identity and still requires its own owner login. Keep public Funnel/ingress and
 host networking disabled. See [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve).
 
+For a private HTTPS host on schema 2 or later, the optional
+`trusted_proxy_addresses` array accepts up to 16 literal IP addresses. List
+only proxies that append the connecting address to `X-Forwarded-For`. Jenny
+uses the first untrusted address from the right for login rate limits only.
+Without this setting, clients behind a proxy share its login limit.
+
+On POSIX, use a private runtime home owned by the host user. Give mounted
+secrets mode `0600` and the host user's UID. Root-owned, read-only container
+secrets are also accepted. Jenny refuses other owners or group/other write access.
+
 Existing schema-1 configurations remain private HTTPS with policy 1 and command
 execution disabled. Repeated setup does not silently downgrade access or enable
 commands. Stopped `configure` upgrades to schema 2; an access mode/origin change
@@ -272,7 +282,10 @@ and offline-network capability. Doctor probes the real worker when configured.
 Required qualification: `npm run build:browser`, `npm run test:host`,
 `npm run test:host:browser`, focused
 Python policy/descriptor tests, desktop seam regressions and contract checks;
-then `.github/workflows/hosted.yml` on Linux and a real image build/run. The
+then the steps of `.github/workflows/hosted.yml`, run by the owner on their own
+Linux (or WSL) machine with Docker and on Windows, never on GitHub Actions
+(owner, 2026-12-20), including a real image build and run. The file is the step
+list, in order; its `${{ github.workspace }}` is the checkout root. The
 workflow runs `bash scripts/packaging/smoke-host-container.sh jenny-host:ci`: a
 fresh named volume, interactive owner CLI, actual image entrypoint, readiness,
 login, authenticated bootstrap and one SSE frame. Readiness proves the sidecar

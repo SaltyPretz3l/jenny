@@ -27,14 +27,16 @@ function countStarts(t) {
   return counts;
 }
 
-function createWiring() {
+function createWiring(configure = () => {}) {
   const userDataPath = createTrackedTempDir('jenny-post-window-wiring-');
+  const shellConfigService = new ShellConfigService({ userDataPath, env: {} });
+  configure(shellConfigService);
   return createBackendServiceWithDeps({
     app: { getVersion: () => '0.0.0-test', getPath: () => userDataPath, isReady: () => true, isPackaged: false },
     processRef: { env: {}, argv: [], platform: process.platform, resourcesPath: '', cwd: () => userDataPath },
     safeStorage: createFakeSafeStorage(),
     dialog: {},
-    shellConfigService: new ShellConfigService({ userDataPath, env: {} }),
+    shellConfigService,
     personalityWorkspace: {},
     worktreeService: { describeStatus: () => ({ ok: true }) },
     skillsService: { getBundledRoot: () => '', on: () => {} },
@@ -93,6 +95,24 @@ test('the sidecar-gated memory workers start with the deferred refreshes, once',
       [service.memoryReflectionScheduler, service.conversationIndexPump, service.memoryPurgeReconcile],
       first,
     );
+  } finally {
+    disposeWiring(created);
+  }
+});
+
+test('every downloader reads the live Local only setting', (t) => {
+  countStarts(t);
+  let mode = 'disabled';
+  const created = createWiring((shell) => {
+    shell.getOfflineMode = () => mode;
+  });
+  try {
+    const service = created.backendService;
+    const readers = [service.pdfAddon, service.imageEngine, service.dictation, service.ninferRuntime.install,
+      service.ninferRuntime.artifacts, created.modelCatalogService].map((owner) => owner.isLocalOnly);
+    assert.deepEqual(readers.map((read) => read()), readers.map(() => false));
+    mode = 'local_only';
+    assert.deepEqual(readers.map((read) => read()), readers.map(() => true));
   } finally {
     disposeWiring(created);
   }

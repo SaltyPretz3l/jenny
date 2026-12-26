@@ -174,7 +174,7 @@ class TestSanitizeToolOutputPipeline:
             "<|im_start|>", "<|im_end|>", "<|endoftext|>", "[INST]", "[/INST]",
             "<s>", "</s>", "<|system|>", "<|user|>", "<|assistant|>",
             "<|tool_response>", "<|tool_response|>", "<|tool_call>", "<|tool_call|>",
-            "<|eot_id|>", "<|start_header_id|>", "<|end_header_id|>", "<|end|>", "<|pad|>",
+            "<|eot|>", "<|eot_id|>", "<|start_header_id|>", "<|end_header_id|>", "<|end|>", "<|pad|>",
             "<eos>", "<bos>", "<pad>", "<end_of_turn>", "<start_of_turn>",
             "<channel|>", "<|channel|>",
         )
@@ -565,6 +565,7 @@ class TestBoundVisibleReply:
 
         assert kept == "Answer.\n\nMore."
         assert was_cut is False
+        assert sanitize_visible_reply("Last line<|eot|>", max_chars=1000) == ("Last line", False)
 
     def test_sanitize_visible_reply_never_emits_the_tool_output_marker(self) -> None:
         from sidecar.ai.tools.sanitization import _TRUNCATED_SUFFIX, sanitize_visible_reply

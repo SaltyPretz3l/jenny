@@ -13,7 +13,7 @@ const { createInboxView, describeItem, itemKey } = require('../../renderer/remot
 const {
   createApprovalView, createQuestionView, createPlanView,
 } = require('../../renderer/remote/views/approval-view');
-const { renderDiff } = require('../../renderer/remote/views/diff-view');
+const { renderDiff, fileRow } = require('../../renderer/remote/views/diff-view');
 
 const DIGEST = 'ab'.repeat(32);
 const REV = 'dec_abcdefghijklmnopqrst';
@@ -43,7 +43,7 @@ const QUESTION = {
   kind: 'question', session_id: 's1', session_title: 'Tax notes', question_ref: 'q1', stream_id: 'st1', call_id: 'c4',
   questions: [{ id: 'qa', prompt: 'Which year?', options: [{ id: '2025', label: '2025' }, { id: '2026', label: '2026' }] }],
 };
-const PLAN = { ...COMMAND, approval_id: 'pl1', call_id: 'c5', tool_name: 'exit_plan_mode', summary: 'Plan: split the totals', is_plan: true };
+const PLAN = { ...COMMAND, approval_id: 'pl1', call_id: 'c5', tool_name: 'exit_plan_mode', summary: 'Plan: split the totals', exact: null, is_plan: true };
 
 function rig(items, { command } = {}) {
   const dom = new JSDOM('<!doctype html><body><div id="host"></div></body>');
@@ -203,11 +203,11 @@ test('the approval screen shows the command, where, the desktop-only line and th
 
 test('an edit shows as a unified diff with added and removed lines marked and no wrapping', () => {
   const screen = mountScreen(createApprovalView, EDIT);
-  const lines = screen.all('.rp-code .rp-line');
-  const byText = (value) => lines.find((node) => node.textContent === value);
-  assert.ok(byText('+new line').classList.contains('rp-add'));
-  assert.ok(byText('-old line').classList.contains('rp-del'));
-  assert.equal(byText(' keep').classList.contains('rp-add'), false);
+  const lines = screen.all('.file-diff-body .diff-line');
+  const byText = (value) => lines.find((node) => node.querySelector('.diff-content').textContent === value);
+  assert.ok(byText('new line').classList.contains('diff-line-add'));
+  assert.ok(byText('old line').classList.contains('diff-line-remove'));
+  assert.ok(byText('keep').classList.contains('diff-line-context'));
   assert.match(screen.host.textContent, /\+3 −1/);
 });
 
@@ -378,13 +378,19 @@ test('the diff view renders every line as text and keeps spaces and long lines u
   doc.body.appendChild(node);
   assert.equal(doc.querySelectorAll('img').length, 0);
   assert.ok(node.textContent.includes(hostile));
-  assert.equal(node.querySelector('.rp-del').textContent, `-${hostile}`);
-  assert.equal(node.querySelector('.rp-add').textContent.length, 401);
+  assert.equal(node.querySelector('.diff-line-remove .diff-content').textContent, hostile);
+  assert.equal(node.querySelector('.diff-line-add .diff-content').textContent, 'x'.repeat(400));
   assert.match(node.textContent, /The rest of the change is not shown/);
   // Row 214 Q7: a change to a credentials file says so instead.
   const hidden = renderDiff(doc, { path_label: '.env', unified: '', added: 2, removed: 0, truncated: true, sensitive: true }, jt);
   assert.match(hidden.textContent, /^Contents hidden \(sensitive file\)\.$/);
-  assert.ok(node.classList.contains('rp-code'));
+  assert.equal(node.hasAttribute('data-wrap'), false, 'long lines are not wrapped until asked');
+  // A file row escapes a path the same way, and nothing it writes into the page carries a style attribute.
+  const row = fileRow(doc, { path: `${hostile}/${hostile}.js`, added: 1, removed: 0, note: hostile }, jt);
+  doc.body.appendChild(row);
+  assert.equal(doc.querySelectorAll('img, [style]:not(.file-diff-language-dot)').length, 0);
+  assert.equal(row.querySelector('.file-diff-basename').textContent, '<img src=x onerror=alert(1)>.js');
+  assert.ok(row.textContent.includes(hostile));
 });
 
 test('v1.1: the plan screen renders Markdown safely and the approval diff offers a Wrap lines toggle', () => {
@@ -402,9 +408,9 @@ test('v1.1: the plan screen renders Markdown safely and the approval diff offers
   const editScreen = mountScreen(createApprovalView, EDIT);
   const toggle = editScreen.q('[data-action="toggle-wrap"]');
   assert.ok(toggle);
-  assert.equal(editScreen.q('.rp-code').getAttribute('data-wrap'), null);
+  assert.equal(editScreen.q('.file-diff-body').getAttribute('data-wrap'), null);
   toggle.click();
-  assert.equal(editScreen.q('.rp-code').getAttribute('data-wrap'), 'true');
+  assert.equal(editScreen.q('.file-diff-body').getAttribute('data-wrap'), 'true');
 });
 
 test('row 214 S7: hidden-contents writes (live and parked) show counts, no contents, and enable Allow once on the phone', async () => {
@@ -446,4 +452,148 @@ test('row 214 S7: hidden-contents writes (live and parked) show counts, no conte
   await parkedScreen.settle();
   assert.equal(parkedScreen.sent[0].operation, 'parked.resolve');
   assert.equal(parkedScreen.sent[0].params.decision, 'approve_once');
+});
+
+test('the approval screen prints the counts once and keeps the file name under the diff', () => {
+  const screen = mountScreen(createApprovalView, EDIT);
+  assert.equal(screen.host.textContent.split('+3').length - 1, 1);
+  assert.ok(screen.all('.rp-note').some((node) => node.textContent === 'notes/budget.md'));
+});
+
+test('a tray card stays the same node across an unrelated refresh, and only the pressed button is busy', async () => {
+  let answer;
+  const tray = mountTray([COMMAND, EDIT], { command: () => new Promise((resolve) => { answer = resolve; }) });
+  const card = tray.q('[data-item-key]');
+  const allow = card.querySelector('[data-action="allow-once"]');
+  tray.state.set({ inbox: [{ ...COMMAND }, { ...EDIT }] });
+  assert.equal(tray.q('[data-item-key]'), card, 'identical items keep their nodes');
+  allow.click();
+  assert.equal(allow.isConnected, true);
+  assert.equal(allow.getAttribute('aria-busy'), 'true');
+  assert.equal(allow.disabled, true);
+  const deny = card.querySelector('[data-action="deny"]');
+  assert.equal(deny.disabled, true);
+  assert.equal(deny.getAttribute('aria-busy'), null);
+  tray.state.set({ inbox: [{ ...COMMAND }, { ...EDIT }, { ...PARKED }] });
+  assert.equal(tray.q('[data-item-key]'), card);
+  assert.equal(allow.getAttribute('aria-busy'), 'true');
+  answer({ resolved: true });
+  await tray.settle();
+  assert.equal(tray.all('[data-item-key]').length, 2);
+});
+
+test('a refusal gives the buttons back and the card stays; a changed digest draws a new card', async () => {
+  const refusal = Object.assign(new Error('no'), { reason: 'network' });
+  const tray = mountTray([COMMAND], { command: () => { throw refusal; } });
+  const card = tray.q('[data-item-key]');
+  card.querySelector('[data-action="deny"]').click();
+  await tray.settle();
+  assert.equal(tray.q('[data-item-key]'), card);
+  for (const node of card.querySelectorAll('.rp-tray__acts button')) {
+    assert.equal(node.disabled, false);
+    assert.equal(node.getAttribute('aria-busy'), null);
+  }
+  assert.match(tray.q('[data-role="notice"]').textContent, /Could not reach your PC/);
+  tray.state.set({ inbox: [{ ...COMMAND, input_digest: 'cd'.repeat(32) }] });
+  assert.notEqual(tray.q('[data-item-key]'), card);
+  assert.equal(tray.q('.rp-heading').textContent, 'Needs you');
+});
+
+test('the heading and the tray leave together with the last card', async () => {
+  const tray = mountTray([COMMAND]);
+  tray.q('[data-action="allow-once"]').click();
+  await tray.settle();
+  assert.equal(tray.q('[data-role="tray"]'), null);
+  assert.equal(tray.q('.rp-heading'), null);
+  tray.state.set({ inbox: [EDIT] });
+  assert.ok(tray.q('[data-role="tray"] [data-item-key]'));
+});
+
+test('the pressed answer on a screen is busy while it is on its way and the others are only disabled', async () => {
+  let fail;
+  const screen = mountScreen(createApprovalView, COMMAND, { command: () => new Promise((resolve, reject) => { fail = reject; }) });
+  screen.q('[data-action="deny"]').click();
+  assert.equal(screen.q('[data-action="deny"]').getAttribute('aria-busy'), 'true');
+  assert.equal(screen.q('[data-action="allow-once"]').getAttribute('aria-busy'), null);
+  assert.equal(screen.q('[data-action="allow-once"]').disabled, true);
+  fail(Object.assign(new Error('no'), { reason: 'network' }));
+  await screen.settle();
+  assert.equal(screen.q('[data-action="deny"]').getAttribute('aria-busy'), null);
+  assert.equal(screen.q('[data-action="deny"]').disabled, false);
+});
+
+test('picking another option while answers are on their way leaves Send off', () => {
+  const screen = mountScreen(createQuestionView, QUESTION, { command: () => new Promise(() => {}) });
+  screen.q('[data-option-id="2026"]').click();
+  screen.q('[data-action="send-answers"]').click();
+  assert.equal(screen.q('[data-action="send-answers"]').getAttribute('aria-busy'), 'true');
+  screen.q('[data-option-id="2025"]').click();
+  assert.equal(screen.q('[data-action="send-answers"]').disabled, true);
+});
+
+test('Wrap lines keeps the screen where it was', () => {
+  const screen = mountScreen(createApprovalView, EDIT);
+  const body = screen.q('.rp-body');
+  let top = 120;
+  Object.defineProperty(body, 'scrollTop', { configurable: true, get: () => top, set: (value) => { top = value; } });
+  const block = screen.q('.file-diff-body');
+  const set = block.setAttribute.bind(block);
+  block.setAttribute = (name, value) => { set(name, value); top = 0; };
+  screen.q('[data-action="toggle-wrap"]').click();
+  assert.equal(top, 120);
+});
+
+// Motion on: every animation waits until the test ends it.
+function moving(items) {
+  const r = rig(items);
+  const runs = [];
+  r.dom.window.Element.prototype.animate = function play(frames, options) {
+    const run = { node: this, frames, options, cancel() {} };
+    runs.push(run);
+    return run;
+  };
+  const view = createInboxView({ state: r.state, transport: r.transport, nav: r.nav, jt });
+  view.mount(r.host, {});
+  return { ...r, runs };
+}
+
+test('an answered card holds what was sent before it closes; one answered elsewhere just closes', async () => {
+  const tray = moving([COMMAND, EDIT, PARKED]);
+  const [first, second] = tray.all('[data-item-key]');
+  const spoken = tray.dom.window.document.body.appendChild(tray.dom.window.document.createElement('p'));
+  spoken.dataset.role = 'announcer';
+  first.querySelector('[data-action="deny"]').click();
+  await tray.settle();
+  assert.equal(first.querySelector('[data-role="receipt"]').textContent, 'Denied');
+  assert.equal(spoken.textContent, 'Denied', 'and a screen reader says it');
+  const held = tray.runs.find((run) => run.node === first);
+  assert.ok(held.options.delay > 0);
+  held.onfinish();
+  assert.equal(first.isConnected, false);
+  tray.state.set({ inbox: [PARKED] });
+  assert.equal(second.querySelector('[data-role="receipt"]'), null);
+  assert.equal(tray.runs.find((run) => run.node === second).options.delay, 0);
+});
+
+test('the last card closes together with its heading and tray', async () => {
+  const tray = moving([COMMAND]);
+  const needs = tray.q('.rp-needs');
+  tray.q('[data-action="allow-once"]').click();
+  await tray.settle();
+  assert.equal(needs.querySelector('[data-role="receipt"]').textContent, 'Allowed once');
+  assert.ok(needs.querySelector('.rp-heading') && needs.querySelector('[data-item-key]'), 'nothing has left on its own');
+  const closing = tray.runs.find((run) => run.node === needs);
+  assert.ok(closing.options.delay > 0);
+  assert.equal(tray.runs.length, 1, 'one movement');
+  closing.onfinish();
+  assert.equal(tray.q('.rp-needs'), null);
+});
+
+// The desktop puts Allow once first; a habit from one page must give the same answer on the other.
+test('Allow once comes before Deny on a Needs you card and on the approval screen', () => {
+  const order = (root) => [...root.querySelectorAll('[data-action="allow-once"], [data-action="deny"]')].map((node) => node.getAttribute('data-action'));
+  assert.deepEqual(order(mountTray([COMMAND]).host), ['allow-once', 'deny']);
+  const screen = mountScreen(createApprovalView, COMMAND);
+  assert.deepEqual(order(screen.host), ['allow-once', 'deny']);
+  assert.equal(screen.doc.activeElement, screen.doc.body, 'no button is focused by default');
 });

@@ -25,7 +25,7 @@ const { singleFileTimeoutMs } = require('./http-client');
 const { failureAnswer, isFailureAnswer } = require('./team-errors');
 const { TransferEnd, liveLink } = require('./transfer-common');
 const { readManifest } = require('./transfer-download');
-const { planImport, runImport } = require('./transfer-import');
+const { chosen, planImport, runImport } = require('./transfer-import');
 const { hashFile } = require('./transfer-upload');
 
 const REPLACE_MAX = 500;
@@ -45,7 +45,7 @@ function protectedCount(paths, protectedPaths) {
 }
 
 /**
- * deps: { manager, projectId, link: { path, folder, leave_out }, base: Map(path -> { sha256, size, mtime_ms }), signal,
+ * deps: { manager, projectId, link: { path, folder, leave_out, skip }, base: Map(path -> { sha256, size, mtime_ms }), signal,
  * protectedPaths, caps: { files, bytes } | null, plan, manifest } (`plan` and `manifest` are test seams for planImport and
  * readManifest). Answers { ok: true, add, replace, later, teamChanged, conflict, gone, same, protectedFiles, base, paths,
  * room } with `add` and `replace` as file lists ({ path, abs, size, sha256 }; a replacement also `expected`), `paths` as
@@ -56,9 +56,8 @@ async function planUpdate({ manager, projectId, link, base, signal, protectedPat
   if (!ownDirectory(link.path)) return refuse('team_link_folder_missing');
   const planned = await plan(link.path, { caps: NO_CAPS, carried }).catch(() => null);
   if (!planned || !planned.ok || planned.folderName !== link.folder) return refuse(planned && !planned.ok ? planned.reason : 'team_link_folder_missing');
-  const choice = link.leave_out ? planned.on : planned.off;
+  const choice = chosen(link.leave_out ? planned.on : planned.off, link.skip);
   if (choice.reason !== null && choice.reason !== 'team_upload_empty') return refuse(choice.reason);
-  if (choice.count > choice.files.length) return refuse('team_import_file_limit');
 
   const pages = await manifest(manager, { project_id: projectId }, signal);
   if (pages.some((page) => page.capped)) return refuse('team_update_listing_capped');
@@ -148,14 +147,16 @@ async function runUpdate({ manager, projectId, folderName, plan, signal, progres
   }
   let refused = 0;
   let replaced = 0;
+  const ended = (reason) => Object.assign(new TransferEnd(reason), { landed: plan.add.length + replaced > 0 });
   for (const file of plan.replace) {
-    if (signal.aborted) throw new TransferEnd('aborted');
+    if (signal.aborted) throw ended('aborted');
     report('running', false);
-    const answer = await put({ manager, projectId, path: `${folderName}/${file.path}`, file, signal });
+    const answer = await put({ manager, projectId, path: `${folderName}/${file.path}`, file, signal })
+      .catch((error) => { throw error instanceof TransferEnd ? ended(error.reason) : error; });
     if (answer.ok === true) { replaced += 1; plan.base.set(file.path, entryOf(file)); } else if (answer.error?.reason === 'team_change_conflict') {
       refused += 1; // the team's copy is still what the base says: the entry stays as it is
       if (!plan.base.has(file.path)) plan.base.set(file.path, { sha256: file.expected, size: null, mtime_ms: null });
-    } else throw new TransferEnd(answer.error?.reason || 'team_transfer_failed');
+    } else throw ended(answer.error?.reason || 'team_transfer_failed');
     done.files += 1;
     done.bytes += file.size;
   }

@@ -150,6 +150,19 @@ function createMediaWorker({
     return new Response('', { status: 404 });
   }
 
+  // Streamed, never held whole in main; the read stops at the source cap even if the file grows. Opened without
+  // blocking and checked again: a named pipe put in the file's place would hold a file thread for good (JB-366).
+  async function openSource(job) {
+    let handle = null;
+    try {
+      const { O_RDONLY, O_NONBLOCK = 0 } = fs.constants;
+      handle = await fsImpl.promises.open(job.filePath, O_RDONLY | O_NONBLOCK);
+      if ((await handle.stat()).isFile()) return handle.createReadStream({ start: 0, end: SOURCE_CAP[job.kind] - 1 });
+    } catch (_error) { /* answered below */ }
+    await handle?.close().catch(() => {});
+    return null;
+  }
+
   async function handleRequest(request) {
     let url;
     try {
@@ -172,8 +185,11 @@ function createMediaWorker({
     }
     if (route === 'job' && request.method === 'GET' && !job.served) {
       job.served = true;
-      // Streamed, never held whole in main; the read stops at the source cap even if the file grows.
-      const stream = fsImpl.createReadStream(job.filePath, { start: 0, end: SOURCE_CAP[job.kind] - 1 });
+      const stream = await openSource(job);
+      if (!stream) {
+        settle(job, workerError('decode_failed'));
+        return notFound();
+      }
       return new Response(Readable.toWeb(stream), {
         status: 200, headers: { 'content-type': 'application/octet-stream' },
       });

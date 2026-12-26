@@ -491,6 +491,7 @@ function validateStagedRuntimeEntries(manifest, dataRoot) {
 }
 
 module.exports = {
+  CALENDAR_LOGICAL_PATH,
   MAX_RUNTIME_PAYLOAD_BYTES,
   additionalRuntimeDestinations,
   RUNTIME_ARCHIVE_ENTRIES,

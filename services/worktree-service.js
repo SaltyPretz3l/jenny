@@ -11,13 +11,14 @@ const {
   branchNameIsSafe,
   canonicalRepositoryRootFromWorktreeList,
   clipText,
-  dirtySummaryHasChanges,
   normalizeBaseRef,
   normalizeBranchName,
   parseGitStatusPorcelainSummary,
   parsePorcelainWorktreeList,
   slugify,
 } = require('./worktree-service-git');
+const { findLocalChanges } = require('./worktree-local-changes');
+const { createCheckoutGitExec, createReadOnlyGitExec } = require('./workspace-git-neutralize');
 const {
   WorktreePathPolicy,
   normalizeComparablePath,
@@ -81,6 +82,10 @@ class WorktreeService {
       : DEFAULT_GIT_TIMEOUT_MS;
     this._logger = typeof logger === 'function' ? logger : () => {};
     this._deletePromisesByWorktreeId = new Map();
+    // For the delete path: `status`, and the `status` that `worktree remove` runs itself, start no program the
+    // repository's config names, and never look into a submodule's files (JB-426).
+    this._neutralGit = createReadOnlyGitExec((cwd, args, options) => this._runGit(cwd, args, options));
+    this._checkoutGit = createCheckoutGitExec((cwd, args, options) => this._runGit(cwd, args, options));
   }
 
   async listWorktrees({ workspaceRoot, currentRoot = '', signal = null, abortSignal = null } = {}) {
@@ -197,14 +202,7 @@ class WorktreeService {
       return collision;
     }
 
-    const gitResult = await this._runGit(repo.repository_root, [
-      'worktree',
-      'add',
-      '-b',
-      resolvedBranch,
-      target.targetPath,
-      base,
-    ], { signal: gitSignal });
+    const gitResult = await this._addWorktree(repo.repository_root, target.targetPath, resolvedBranch, base, gitSignal);
     if (!gitResult.success) {
       const reconciliation = await this._runGit(
         repo.repository_root,
@@ -395,7 +393,7 @@ class WorktreeService {
         });
       }
 
-      const status = await this._runGit(
+      const status = await this._neutralGit(
         entry.worktree_path,
         ['status', '--porcelain=v1', '--untracked-files=normal', '--ignored=matching'],
         { signal: gitSignal }
@@ -406,15 +404,15 @@ class WorktreeService {
           details: status.message,
         });
       }
-      const dirtySummary = parseGitStatusPorcelainSummary(status.stdout);
-      if (dirtySummaryHasChanges(dirtySummary)) {
+      const localChanges = await findLocalChanges(entry.worktree_path, status.stdout);
+      if (localChanges) {
         return {
-          ...this._failure('Worktree has local changes; refusing to delete.', {
+          ...this._failure(localChanges.refusal, {
             reason: 'dirty_worktree',
             errorCode: TOOL_ERROR_CODES.DISABLED,
           }),
           result_kind: 'worktree_delete',
-          dirty_summary: dirtySummary,
+          dirty_summary: localChanges.dirtySummary,
         };
       }
 
@@ -430,10 +428,10 @@ class WorktreeService {
         });
       }
 
-      const removed = await this._runGit(
+      const removed = await this._neutralGit(
         repo.repository_root,
         ['worktree', 'remove', entry.worktree_path],
-        { signal: gitSignal }
+        { signal: gitSignal, configRoot: entry.worktree_path }
       );
       if (!removed.success) {
         const registryRestored = this._restoreRegistryEntry(entry);
@@ -468,6 +466,23 @@ class WorktreeService {
         this._deletePromisesByWorktreeId.delete(normalizedId);
       }
     }
+  }
+
+  // Made empty, then filled: the config a checkout runs under is the new worktree's own (an `includeIf` can name its
+  // folder or its branch), so it can be read, and its programs switched off, only once the worktree exists (JB-501).
+  async _addWorktree(repositoryRoot, targetPath, branch, base, signal) {
+    const added = await this._checkoutGit(
+      repositoryRoot,
+      ['worktree', 'add', '--no-checkout', '-b', branch, targetPath, base],
+      { signal }
+    );
+    if (!added.success) return added;
+    const filled = await this._checkoutGit(targetPath, ['reset', '--hard', '--quiet'], { signal });
+    if (filled.success) return added;
+    // Taken back whole, also after a Stop: an empty worktree reads as one whose every file was deleted.
+    const removed = await this._checkoutGit(repositoryRoot, ['worktree', 'remove', '--force', targetPath]);
+    if (removed.success) await this._checkoutGit(repositoryRoot, ['branch', '-D', '--', branch]);
+    return filled;
   }
 
   // Re-read the registry synchronously after the awaits above so a concurrent
@@ -756,18 +771,21 @@ class WorktreeService {
   }
 
   // Thin delegate to the shared git-runner primitive. The worktree surface
-  // keeps its own WARN logging vocabulary and inherits process.env (no scrub),
-  // preserving byte-for-byte the result shape callers already depend on.
-  _runGit(cwd, args, { logFailure = true, signal = null } = {}) {
+  // keeps its own WARN logging vocabulary and inherits process.env (no scrub,
+  // except for a checkout), preserving byte-for-byte the result shape callers
+  // already depend on.
+  _runGit(cwd, args, { logFailure = true, signal = null, scrubEnv = false, extraEnv = null } = {}) {
     // Status runs on worktrees a writing helper edited (row 184 W3): never start a configured fsmonitor.
     return runGit(cwd, ['-c', 'core.fsmonitor=false', ...args], {
       signal,
+      scrubEnv,
+      extraEnv,
       timeoutMs: this._gitTimeoutMs,
       maxBuffer: GIT_OUTPUT_LIMIT_BYTES,
     }).then((result) => {
       if (!result.success && result.reason !== 'aborted' && logFailure) {
         this._logger('WARN', 'worktree.git_failed', {
-          args: args.slice(0, 3),
+          args: args.filter((arg, at) => arg !== '-c' && args[at - 1] !== '-c').slice(0, 3),
           message: result.message,
         });
       }

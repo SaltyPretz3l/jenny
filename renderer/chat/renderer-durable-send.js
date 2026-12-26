@@ -38,6 +38,15 @@
       forget() {}, sessionOf: () => '', watching: () => false, hasSession: () => false, dispose() {} };
   }
   function createController({ state, shell, receipts, callbacks: c, helpers, multiStreamController, isDisposed, sessionContext: sc = (globalThis.rendererPaneSessionContext || require('./renderer-pane-session-context')).createPaneSessionContext({ state }) }) {
+    // Every chat's sends live in this one controller, which the stream, the reloads and the queue ask through the state
+    // slot; a second pane sends through it with its own composer, receipts and paint (JB-505).
+    if (Number(sc.paneId) > 0 && state.runtimeSendController?.attachPane) return state.runtimeSendController.attachPane({ sc, receipts, c });
+    const main = { sc, receipts, c, sending: 0, afterSending: null };
+    const owners = [main];
+    const ownerShowing = sessionId => owners.find(owner => owner.sc.isCurrent(sessionId)) || null;
+    const shownSessions = () => [...new Set(owners.map(owner => owner.sc.getSessionId()))].filter(Boolean);
+    // A notice without a chat is pane 0's; one about a chat in another pane names it, so that pane shows it.
+    const noticeChat = sessionId => ((ownerShowing(sessionId) || main) === main ? {} : { sessionId });
     const pending = new Map();
     const creations = new Map();
     const admitted = new Set();
@@ -49,16 +58,32 @@
     // FG-007: a detached row's prompt preview by work_id ('' = none or in flight), kept in this
     // renderer only: one work read per paused row, never repeated once answered; a failure retries.
     const previews = new Map();
+    // Read again once its revision moved: another device may have rewritten it (row 277 G8).
     function readPreviews(sessionId, rows) {
-      for (const { work_id: id } of rows.filter(row => row.status === 'paused' && !previews.has(row.work_id)).slice(0, 8)) {
-        previews.set(id, '');
+      for (const { work_id: id, revision } of rows.filter(row => ['paused', 'pending'].includes(row.status) && previews.get(row.work_id)?.revision !== row.revision && !ownsWork(row.work_id)).slice(0, 8)) {
+        previews.set(id, { ...previews.get(id), revision });
         Promise.resolve().then(() => shell.sessionRuntime.getWork({ work_id: id })).then(read => {
-          const text = read?.ok === true ? String(read.work?.prompt_preview || '').trim() : null;
-          if (text === null || closed()) previews.delete(id); else if (text) { previews.set(id, text); render(sessionId); }
+          if (previews.get(id)?.revision !== revision) return;
+          if (read?.ok !== true || closed()) { previews.delete(id); return; }
+          const seen = { revision, text: String(read.work?.prompt_preview || '').trim(), message: read.work?.user_message === true, whole: read.work?.waiting_text };
+          previews.set(id, seen);
+          if (seen.text || seen.message) render(sessionId); // a work with nothing to show repaints nothing
         }, () => previews.delete(id));
       }
       while (previews.size > 64) previews.delete(previews.keys().next().value);
     }
+    const ownsWork = workId => [...pending.values()].some(entry => entry.workId === workId);
+    // Work this window sent that has left its line, by starting or by being taken back: the rows may still say pending.
+    const left = new Set();
+    function leave(workId) {
+      if (workId) left.add(workId);
+      if (left.size > 256) left.delete(left.values().next().value);
+    }
+    // Row 277 G8: a message another device put in this chat's line. One of our own that has no work id yet could be any
+    // of them, so they wait for its answer. Work the app queued for itself is no message and gets no row.
+    const waitingElsewhere = sessionId => ([...pending.values()].some(entry => entry.sessionId === sessionId && !entry.workId) ? []
+      : (sessionWork.get(sessionId)?.rows || []).filter(row => row.status === 'pending' && !ownsWork(row.work_id)
+        && !left.has(row.work_id) && previews.get(row.work_id)?.message === true));
     let readSequence = 0;
     let disposed = false;
     let pollTimer = null;
@@ -75,14 +100,29 @@
     function render(sessionId) {
       if (closed()) return;
       c.renderSessions();
-      if (sc.isCurrent(sessionId)) { c.renderMessages(); c.renderHeader(); c.renderComposerState(); }
+      const shown = ownerShowing(sessionId)?.c;
+      if (shown) { shown.renderMessages(); shown.renderHeader(); shown.renderComposerState(); }
+      else globalThis.rendererAppPaneComposition?.getPaneComposition?.()?.renderSessionPane?.(sessionId, 'messages'); // a chat in the other pane
     }
     function retire(entry) {
+      leave(entry.workId);
+      release(entry);
+    }
+    function release(entry) {
       pending.delete(entry.key);
       const messages = c.getSessionMessages(entry.sessionId).filter(row => row.id !== entry.userId);
       c.setSessionMessages(entry.sessionId, messages, `session_${entry.sessionId}`);
       // Durable work remains the media owner; renderer retirement never deletes it.
       render(entry.sessionId);
+    }
+    // Another device rewrote a message this window sent. Its words here are the old ones, so the message becomes a row
+    // like any other device's; taking it back must not put the old words in the composer.
+    function handOverIfRewritten(entry, revision) {
+      Promise.resolve().then(() => shell.sessionRuntime.getWork({ work_id: entry.workId })).then(read => {
+        if (closed() || pending.get(entry.key) !== entry || read?.work?.rewritten !== true || read.work.revision < revision) return;
+        release(entry);
+        void refreshSessionRows(entry.sessionId, { fresh: true });
+      }, () => {});
     }
     function reconcileWork(work) {
       if (closed() || !work) return;
@@ -90,7 +130,7 @@
       for (const entry of pending.values()) {
         if (entry.workId !== work.work_id || entry.sessionId !== work.session_id || entry.turnId !== work.turn_id) continue;
         // Why it has not started yet: the runtime's own reason, or none.
-        if (terminal) retire(entry);
+        if (terminal) { retire(entry); if (work.status === 'cancelled') entry.onWithdrawn?.(); }
         else { entry.admissionWait = work.admission_wait || null; entry.resumable = work.resumable !== false; }
       }
     }
@@ -106,11 +146,11 @@
         return owner?.describeRuntimeRefusal?.(source) || null;
       } catch (_error) { return null; }
     }
-    function noticeRefusal(source, owner) {
+    function noticeRefusal(source, owner, sessionId = '') {
       const refusal = refusalFor(source);
       if (!refusal) return null;
       c.setComposerStatusNotice(`${refusal.title} ${refusal.hint}`,
-        { owner, tone: refusal.severity === 'danger' ? 'danger' : 'warning' });
+        { owner, tone: refusal.severity === 'danger' ? 'danger' : 'warning', ...noticeChat(sessionId) });
       return refusal;
     }
     function orderOf(entry) {
@@ -122,8 +162,8 @@
     // A snapshot row carries only `purpose`: its work read names the prompt (FG-007).
     function detachedPrompt(row) {
       const purpose = String(row?.purpose || '').trim();
-      return previews.get(row?.work_id) || (purpose && !FIXED_PURPOSES.includes(purpose)
-        ? purpose : jt('chat.runtimeQueue.pausedReply', 'Paused reply'));
+      return previews.get(row?.work_id)?.text || (purpose && !FIXED_PURPOSES.includes(purpose)
+        ? purpose : (row?.status === 'pending' ? jt('chat.runtimeQueue.waitingMessage', 'Waiting message') : jt('chat.runtimeQueue.pausedReply', 'Paused reply')));
     }
     function listPending(sessionId) {
       const id = String(sessionId || '').trim();
@@ -141,19 +181,21 @@
       const entries = [...pending.values()].filter(entry => entry.sessionId === id && !interrupted.has(entry.workId))
         .sort((left, right) => orderOf(left) - orderOf(right))
         .map((entry, index) => ({ entry, index, wait: waitOf(entry) }))
-        .map(({ entry, index, wait }) => Object.freeze({ key: entry.key, workId: entry.workId, turnId: entry.turnId,
+        .map(({ entry, index, wait }) => Object.freeze({ key: entry.key, sessionId: id, workId: entry.workId, turnId: entry.turnId,
           userId: entry.userId, prompt: entry.prompt, position: entry.position, status: entry.workStatus, admitted: entry.admitted, wait,
           resumable: entry.resumable !== false,
           // A direct Send that has waited past its grace joins the strip, which says why.
           queued: entry.queued === true || index > 0 || busy || Boolean(wait)
             || (Number.isSafeInteger(entry.position) && entry.position > 1) || RECOVERY_STATUSES.has(entry.workStatus) }));
       const owned = new Set(entries.map(row => row.workId).filter(Boolean));
+      // A reply that waits for the person's answer is asked for on its own card (row 186), not queued here.
+      const asked = new Set([...(state.parkedToolApprovals?.values?.() || [])].map(view => view?.work_id));
       // Paused work the composer never queued (it was running when it paused) needs a row: Resume is the only
       // way it moves again, or Discard alone when the runtime says it cannot continue (`resumable: false`; a
       // runtime that omits the field keeps Resume). A reply waiting by itself moves again unasked and says so
       // in the chat instead.
       const detached = rows
-        .filter(row => row.status === 'paused' && !owned.has(row.work_id) && state.streamWaits?.isWaitingWork?.(row.work_id) !== true)
+        .filter(row => row.status === 'paused' && !owned.has(row.work_id) && !asked.has(row.work_id) && state.streamWaits?.isWaitingWork?.(row.work_id) !== true)
         .sort((left, right) => sequenceOf(left) - sequenceOf(right))
         .map(row => Object.freeze({ key: DETACHED_PREFIX + row.work_id, workId: row.work_id,
           turnId: String(row.turn_id || ''), prompt: detachedPrompt(row), position: null,
@@ -161,7 +203,11 @@
           // `queued` keeps the strip's membership flag; `interrupted` is what the row says it is.
           admitted: true, detached: true, queued: true,
           ...(interrupted.has(row.work_id) ? { interrupted: true, recoveryKind: row.recovery_kind || null } : {}) }));
-      return detached.length ? [...entries, ...detached] : entries;
+      const elsewhere = waitingElsewhere(id).sort((left, right) => sequenceOf(left) - sequenceOf(right))
+        .map(row => Object.freeze({ key: DETACHED_PREFIX + row.work_id, workId: row.work_id, turnId: String(row.turn_id || ''),
+          prompt: previews.get(row.work_id)?.whole || detachedPrompt(row), position: null, status: detachedWithdrawing.has(row.work_id) ? 'withdrawing' : 'pending',
+          resumable: true, admitted: true, detached: true, elsewhere: true }));
+      return detached.length || elsewhere.length ? [...entries, ...elsewhere, ...detached] : entries;
     }
     function getSessionRuntimeState(sessionId) {
       const id = String(sessionId || '').trim();
@@ -181,7 +227,7 @@
       if ((sessionWork.get(sessionId)?.sequence || 0) > sequence) return true;
       const rows = result.work.filter(row => row?.session_id === sessionId);
       // A paused turn's approval card reads the paused rows, so a change repaints.
-      const pausedTurns = list => (list || []).filter(row => row.status === 'paused').map(row => row.turn_id).sort().join();
+      const pausedTurns = list => (list || []).filter(row => ['paused', 'pending'].includes(row.status)).map(row => row.status + row.turn_id).sort().join();
       const pausedChanged = pausedTurns(sessionWork.get(sessionId)?.rows) !== pausedTurns(rows);
       // Bounded retained state: the newest few conversations keep their rows,
       // and re-inserting moves this session to the young end of the map.
@@ -210,6 +256,7 @@
         const position = numbered && row.status === 'pending'
           ? 1 + ahead.filter(item => item.submission_sequence < row.submission_sequence).length : null;
         const resumable = row.resumable !== false;
+        if (entry.revision && entry.revision !== row.revision && entry.workStatus === row.status && typeof shell.sessionRuntime?.getWork === 'function') handOverIfRewritten(entry, row.revision);
         changed = changed || entry.workStatus !== status || entry.position !== position
           || entry.revision !== row.revision || entry.submissionSequence !== row.submission_sequence
           || (entry.resumable !== false) !== resumable;
@@ -222,15 +269,16 @@
     }
     // One in-flight read per session, no timer: the chrome asks for rows when
     // the visible session has none, and the 2-second poller stays the only clock.
-    function refreshSessionRows(sessionId) {
+    function refreshSessionRows(sessionId, { fresh = false } = {}) {
       const id = String(sessionId || '').trim();
       if (closed() || !id || typeof shell.sessionRuntime?.getSnapshot !== 'function') return Promise.resolve(false);
       const inflight = sessionReads.get(id);
-      if (inflight) return inflight;
+      // A read that began before the change may not show it, so `fresh` reads once more after it.
+      if (inflight) return fresh ? inflight.then(() => refreshSessionRows(id, { fresh })) : inflight;
       const cached = sessionWork.get(id);
-      if (cached && Date.now() - cached.at < ROWS_MAX_AGE_MS) return Promise.resolve(true);
+      if (!fresh && cached && Date.now() - cached.at < ROWS_MAX_AGE_MS) return Promise.resolve(true);
       const read = Promise.resolve(refreshSessionQueue(id))
-        .then(covered => { if (sessionReads.get(id) === read) sessionReads.delete(id); return covered; },
+        .then(covered => { if (sessionReads.get(id) === read) sessionReads.delete(id); schedulePoll(); return covered; },
           () => { if (sessionReads.get(id) === read) sessionReads.delete(id); return false; });
       sessionReads.set(id, read);
       return read;
@@ -249,33 +297,36 @@
           render(entry.sessionId);
         } else if (result?.ok === false && result.acceptance === 'rejected') {
           retire(entry);
-          noticeRefusal(result, 'runtime:refusal');
+          noticeRefusal(result, 'runtime:refusal', entry.sessionId);
         }
       }
     }
+    const shownWaitElsewhere = () => shownSessions().some(id => waitingElsewhere(id).length > 0);
     async function refreshPending() {
       if (closed() || polling || typeof shell.sessionRuntime?.getWork !== 'function') return;
       const rows = [...pending.values()].filter(entry => entry.workId || entry.payload);
       // An outstanding pause request is watched on the same clock: no second timer.
-      const watching = pauses.watching();
+      const watching = pauses.watching() || shownWaitElsewhere();
       // A hidden window shows no queue; the next visible tick reads it.
       if ((!rows.length && !watching) || globalThis.document?.visibilityState === 'hidden') return;
       polling = true;
       try {
-        const sessionId = sc.getSessionId();
+        const shown = shownSessions();
         await confirmUnacknowledged(rows.filter(entry => !entry.workId && entry.payload));
         if (closed()) return;
         const tracked = rows.filter(entry => entry.workId);
-        const shared = typeof shell.sessionRuntime.getSnapshot === 'function'
-          && (tracked.some(entry => entry.sessionId === sessionId)
-            || pauses.hasSession(sessionId));
-        const covered = shared ? await refreshSessionQueue(sessionId) : false;
+        const covered = new Set();
+        for (const id of typeof shell.sessionRuntime.getSnapshot === 'function' ? shown : []) {
+          const asks = tracked.some(entry => entry.sessionId === id) || pauses.hasSession(id) || waitingElsewhere(id).length > 0;
+          if (asks && await refreshSessionQueue(id)) covered.add(id);
+          if (closed()) return;
+        }
         await pauses.settleAll();
         if (closed()) return;
-        // Entries parked in other conversations have no visible queue, and a
+        // Entries parked in conversations no pane shows have no visible queue, and a
         // failed snapshot read covers nothing: one bounded batch of work reads
         // still retires them.
-        const batchable = covered ? tracked.filter(entry => entry.sessionId !== sessionId) : tracked;
+        const batchable = tracked.filter(entry => !covered.has(entry.sessionId));
         if (!batchable.length || closed()) return;
         const batch = Array.from({ length: Math.min(8, batchable.length) }, (_, i) => batchable[(pollOffset + i) % batchable.length]);
         pollOffset = (pollOffset + batch.length) % batchable.length;
@@ -324,18 +375,25 @@
       entry.revision = revision;
       return result;
     }
-    async function withdraw(key) {
+    // True only once the runtime confirmed the message is out of the line: its words go back to the composer on that
+    // word alone (JB-507). Confirmed after this has answered, `onLate` runs instead.
+    async function withdraw(key, onLate) {
       if (typeof shell.sessionRuntime?.cancel !== 'function') return false;
       const id = String(key || '').trim();
       if (id.startsWith(DETACHED_PREFIX)) return discardDetached(id.slice(DETACHED_PREFIX.length));
-      const result = await control(key, 'runtime:withdraw', payload => shell.sessionRuntime.cancel(payload));
-      if (!result || closed()) return false;
-      const entry = pending.get(String(key || '').trim());
-      if (!entry) return true;
+      const entry = pending.get(id);
+      let gone = false; // a poll may see it cancelled before the cancel call answers
+      if (entry) entry.onWithdrawn = () => { gone = true; };
+      const result = await control(id, 'runtime:withdraw', payload => shell.sessionRuntime.cancel(payload));
+      if (closed()) return false;
+      if (gone) return true;
+      if (!result) { if (entry) entry.onWithdrawn = null; return false; }
+      const confirmed = result.cleanup_confirmed === true;
+      if (!pending.has(id)) return confirmed;
       // Nothing is withdrawn until the runtime confirms cleanup; until then the
       // row stays visible and says it is still being withdrawn.
-      if (result.cleanup_confirmed === true) retire(entry); else render(entry.sessionId);
-      return true;
+      if (confirmed) retire(entry); else { entry.onWithdrawn = onLate; render(entry.sessionId); }
+      return confirmed;
     }
     // Durable work is never controlled at a guessed revision, whether or not
     // this renderer owns a pending entry for it.
@@ -352,7 +410,7 @@
         if (result?.ok !== true) throw Object.assign(new Error('runtime_control_refused'), { refusal: result });
         return result;
       } catch (error) {
-        if (!closed()) noticeRefusal(error?.refusal || error, owner);
+        if (!closed()) noticeRefusal(error?.refusal || error, owner, sessionOf(workId));
         return null;
       }
     }
@@ -377,6 +435,7 @@
       }
     }
     function sessionOf(workId) {
+      for (const entry of pending.values()) if (entry.workId === workId) return entry.sessionId;
       for (const [sessionId, cached] of sessionWork) {
         if (cached.rows?.some(row => row.work_id === workId)) return sessionId;
       }
@@ -403,7 +462,7 @@
     function schedulePoll() {
       if (closed() || pollTimer) return;
       if (![...pending.values()].some(entry => entry.workId || entry.payload)
-        && !pauses.watching()) return;
+        && !pauses.watching() && !shownWaitElsewhere()) return;
       pollTimer = setTimeout(async () => {
         pollTimer = null;
         await refreshPending();
@@ -424,7 +483,7 @@
           const session = result?.data;
           if (!session?.id) throw new Error('session_create_failed');
           if (!closed()) {
-            c.rekeySessionState(origin, session.id); c.rekeySessionOrigin(origin, session.id);
+            c.rekeySessionState(origin, session.id); entry.owner.c.rekeySessionOrigin(origin, session.id);
             c.upsertSessionSummary({ ...session, optimistic_local: false, local_draft: false });
           }
           for (const row of pending.values()) if (row.sessionId === origin) row.sessionId = session.id;
@@ -437,10 +496,10 @@
       try { return await creation; }
       finally { if (creations.get(origin) === creation) creations.delete(origin); }
     }
-    function initial(context) {
+    function initial(context, owner) {
       const { optimisticSessionId, createdOptimisticSession, visiblePrompt, acceptedAttachments, sendReceipt } = context;
       const entry = { key: `durable_${sendReceipt.id}`, sessionId: optimisticSessionId, workId: '', turnId: '',
-        userId: `user_${sendReceipt.id}`, message: null, admitted: false,
+        userId: `user_${sendReceipt.id}`, message: null, admitted: false, owner,
         // Queue projection: the place in line stays unknown until the runtime
         // reports it, so the strip can say "queued" without inventing a number.
         prompt: String(visiblePrompt || ''), position: null, workStatus: 'pending',
@@ -457,7 +516,7 @@
         c.upsertSessionSummary({ id: optimisticSessionId, title: helpers.clipSessionTitle(visiblePrompt),
           session_type: 'chat', created_at: now, updated_at: now, message_count: 0, optimistic_local: true, local_draft: false,
           ...(context.requestedSession?.project_id ? { project_id: context.requestedSession.project_id } : {}) }, { prepend: true });
-        sc.setSessionId(optimisticSessionId); c.attachPendingOriginToSession(optimisticSessionId);
+        owner.sc.setSessionId(optimisticSessionId); owner.c.attachPendingOriginToSession(optimisticSessionId);
       }
       c.optimisticAppend(optimisticSessionId, 'user', visiblePrompt, { id: entry.userId,
         attachments: helpers.buildOptimisticAttachmentMetadata(acceptedAttachments),
@@ -465,8 +524,10 @@
         // the persisted message hydrates at the end of the turn.
         ...(context.skillInvocation?.id ? { skill_invocation: context.skillInvocation } : {}),
         ...(context.imagePromptPin ? { image_prompt_pin: context.imagePromptPin } : {}), ...(context.boardId ? { board_id: context.boardId } : {}) });
+      // As on the direct path: an untitled chat is named after this message now, not when the turn ends.
+      c.onUserSendStarted?.({ sessionId: optimisticSessionId, prompt: visiblePrompt, attachmentCount: acceptedAttachments.length });
       entry.message = c.getSessionMessages(optimisticSessionId).find(row => row.id === entry.userId);
-      if (!context.preserveComposerDraft) c.syncComposerInputHeight();
+      if (!context.preserveComposerDraft) owner.c.syncComposerInputHeight();
       render(entry.sessionId);
       return entry;
     }
@@ -490,11 +551,17 @@
       try { return { result: await shell.sessionRuntime.submit(payload), retried: false }; }
       catch (_error) { return { result: await shell.sessionRuntime.submit(payload), retried: true }; }
     }
-    async function send(context) {
+    async function send(context, owner = main) {
+      owner.sending += 1;
+      try { return await submit(context, owner); }
+      finally { owner.sending -= 1; if (!owner.sending) owner.afterSending?.(); }
+    }
+    async function submit(context, owner) {
+      const { receipts, c } = owner; // the sending pane's; its callbacks take the chat's id, so they outlive the pane
       if (closed() || pending.size >= 128) return null;
       // Send-phase timing for chat.performance_turn_summary, as the direct path ships it.
       const sendStartedAtMs = Date.now();
-      const entry = initial(context);
+      const entry = initial(context, owner);
       const optimisticRenderedAtMs = Date.now();
       context = { ...context, clientTiming: { send_started_at_ms: sendStartedAtMs,
         optimistic_rendered_at_ms: optimisticRenderedAtMs, local_render_latency_ms: optimisticRenderedAtMs - sendStartedAtMs } };
@@ -545,7 +612,7 @@
           schedulePoll();
           if (!closed()) {
             receipts.settleAccepted(context.sendReceipt, { sessionId: entry.sessionId });
-            if (sc.isCurrent(entry.sessionId)) c.setComposerStatusNotice(jt('runtime.ui.acceptanceUnknown', 'Acceptance is not confirmed. Check the work list before sending again.'), { owner: 'runtime:acceptance', tone: 'warning' });
+            if (ownerShowing(entry.sessionId)) c.setComposerStatusNotice(jt('runtime.ui.acceptanceUnknown', 'Acceptance is not confirmed. Check the work list before sending again.'), { owner: 'runtime:acceptance', tone: 'warning', ...noticeChat(entry.sessionId) });
           }
         } else {
           pending.delete(entry.key);
@@ -566,6 +633,11 @@
             }
           }
           receipts.settleFailed(context.sendReceipt, { sessionId: entry.sessionId });
+          // The receipt writes the words into the box it was sent from; a chat now in another pane gets them in its own.
+          const shown = ownerShowing(entry.sessionId);
+          if (!closed() && shown && shown !== owner && !context.preserveComposerDraft) {
+            globalThis.rendererComposerSessionStateController?.returnDraft?.(entry.sessionId, [context.visiblePrompt]);
+          }
         }
         render(entry.sessionId); return { durable: true, acceptanceUnknown: attempted, sessionId: entry.sessionId };
       }
@@ -589,12 +661,12 @@
       entry.admitted = true; entry.workId = receipt.work_id; entry.turnId = receipt.turn_id;
       const onAdmission = entry.onAdmission; entry.onAdmission = null;
       if (onAdmission) { try { onAdmission({ ...receipt }); } catch (_error) { /* an observer never blocks admission */ } }
-      pending.delete(entry.key);
+      pending.delete(entry.key); leave(entry.workId);
       helpers.adoptPersistedUserMessageIdInStore(entry.sessionId, entry.userId, receipt.user_message_id);
       const messages = c.getSessionMessages(entry.sessionId).map(row => row.id === receipt.user_message_id
         ? { ...row, turn_id: receipt.turn_id, request_id: receipt.stream_id } : row);
       c.setSessionMessages(entry.sessionId, messages, `session_${entry.sessionId}`);
-      multiStreamController?.registerStream?.(entry.sessionId, receipt.stream_id);
+      multiStreamController?.registerStream?.(entry.sessionId, receipt.stream_id); state.turnClockBySession?.set(entry.sessionId, { startedAt: Date.now(), endedAt: null }); // the composer's turn timer
       return true;
     }
     function mergePending(sessionId, messages) {
@@ -603,17 +675,28 @@
         && !rows.some(message => message.id === row.userId || (row.turnId && message.role === 'user' && message.turn_id === row.turnId)));
       return additions.length ? [...rows, ...additions.map(row => row.message)] : messages;
     }
-    function dispose() { disposed = true; clearTimeout(pollTimer); pending.clear(); creations.clear(); admitted.clear();
+    // Closing the pane drops only its paint: what it sent stays here, and its receipts live until its last send settled.
+    function attachPane(pane) {
+      const owner = { ...pane, sending: 0, afterSending: null };
+      owners.push(owner);
+      return { send: context => send(context, owner), hasCapacity, dispose(after) {
+        owners.splice(owners.indexOf(owner), 1);
+        if (owner.sending) owner.afterSending = after; else after?.();
+      } };
+    }
+    const hasCapacity = () => pending.size < 128;
+    function dispose(after) { disposed = true; clearTimeout(pollTimer); pending.clear(); creations.clear(); admitted.clear();
       sessionWork.clear(); sessionReads.clear(); pauses.dispose(); detachedWithdrawing.clear(); previews.clear();
-      if (state.runtimeSendController === api) state.runtimeSendController = null; }
+      if (state.runtimeSendController === api) state.runtimeSendController = null;
+      after?.(); }
     // Only a stream the runtime admitted through this controller can be paused.
     const ownsStream = streamId => admitted.has(String(streamId || '').trim());
-    const api = { send, acceptAdmission, mergePending, refreshPending, reconcileWork, listPending,
+    const api = { send: context => send(context), attachPane, acceptAdmission, mergePending, refreshPending, reconcileWork, listPending,
       withdraw, resume, pauseSession: sessionId => pauses.pauseSession(sessionId), // F9: the key of the run a restart paused for a stream
       interruptedReplyKey: async (id, stream) => { const workId = await pauses.pausedWorkForStream(id, stream); return workId ? DETACHED_PREFIX + workId : ''; },
       refreshSessionRows, getSessionRuntimeState, ownsStream, listStuckSends, restartEngine,
-      openChat: sessionId => (sessionId ? c.activateWorkspaceSession?.(sessionId) : undefined), stopChat: sessionId => (sessionId ? c.stopSessionStream?.(sessionId) : undefined),
-      dispose, hasCapacity: () => pending.size < 128 };
+      openChat: sessionId => (!sessionId || globalThis.rendererAppPaneComposition?.getPaneComposition?.()?.focusSession?.(sessionId) ? undefined : c.activateWorkspaceSession?.(sessionId)), stopChat: sessionId => (sessionId ? c.stopSessionStream?.(sessionId) : undefined),
+      dispose, hasCapacity };
     state.runtimeSendController = api;
     return api;
   }

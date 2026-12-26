@@ -90,3 +90,13 @@ test('connected cards that appear together on a shown board arrive in the order 
   timers.forEach((run) => run());
   assert.deepEqual([h.el(D).hasAttribute('data-board-arriving'), h.conn(K3).hasAttribute('data-arriving'), h.conn(K3).querySelectorAll('[data-connector-trace]').length], [false, false, 0]);
 });
+
+// Also the view's other rule for cards that appear: the first one on a shown, empty board is brought into view.
+test('the first card to land on a shown empty board is brought into view', (t) => {
+  const h = env(t);
+  h.canvas.surface.element.getBoundingClientRect = () => ({ left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600 });
+  h.apply([{ op: 'board.rename', name: 'Plan' }]);
+  h.apply([note(A, -500, -500)]);
+  const view = h.canvas.surface.getView();
+  assert.ok(-500 * view.zoom + view.x >= 0 && -500 * view.zoom + view.y >= 0, JSON.stringify(view));
+});

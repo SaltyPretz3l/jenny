@@ -107,15 +107,21 @@ function createArchitectureCache({ fsImpl = fs, max = 512, readArch = readGgufAr
   };
 }
 
-// Shares one in-flight scan across overlapping callers unless `force: true`.
+// Shares one in-flight scan across overlapping callers. `force: true` needs a scan that starts after it was asked
+// for: while one runs, every forced caller shares the one follow-up (JB-335), so clicks never stack scans.
 function createCoalescedScan(runScan, onForce = null) {
   let inflight = null;
-  return async ({ force = false } = {}) => {
-    if (force) onForce?.();
-    if (!force && inflight) return inflight;
+  let followUp = null;
+  const start = () => {
     const active = runScan().finally(() => { if (inflight === active) inflight = null; });
     inflight = active;
     return active;
+  };
+  return async ({ force = false } = {}) => {
+    if (!inflight && !followUp) { if (force) onForce?.(); return start(); }
+    if (!force) return followUp || inflight;
+    followUp = followUp || inflight.catch(() => {}).then(() => { followUp = null; onForce?.(); return start(); });
+    return followUp;
   };
 }
 

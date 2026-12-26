@@ -192,7 +192,9 @@
       p(jt('composer.dictation.setup.how', 'Hold the mic or Ctrl+Space, speak, and let go. Your words appear in the message box for you to edit and send.'));
       p(jt('composer.dictation.setup.privacy', 'Speech is turned into text on this PC by a free model that runs on your processor. Audio never leaves your computer and is not saved.'));
       if (kind === 'failed') {
-        parts.push(el(doc, 'p', 'composer-dictation-popover-error', jt('composer.dictation.setup.failed', 'The last download did not finish. Try again.')));
+        parts.push(el(doc, 'p', 'composer-dictation-popover-error', state.error?.reason === 'local_only'
+          ? jt('models.library.runtime.localOnly', 'Local only is on, so Jenny downloads nothing.')
+          : jt('composer.dictation.setup.failed', 'The last download did not finish. Try again.')));
       }
       meta(jt('composer.dictation.setup.size', 'One-time download: {size} MB', { size: Math.round((Number(state && state.totalBytes) || MODEL_BYTES) / MB) }));
       buttons = [['dismiss', jt('composer.dictation.setup.notNow', 'Not now')], ['download', kind === 'failed' ? jt('composer.dictation.setup.retry', 'Try again') : jt('composer.dictation.setup.download', 'Download')]];

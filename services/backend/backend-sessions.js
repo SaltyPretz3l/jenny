@@ -1,5 +1,6 @@
 const { isDeepStrictEqual } = require('node:util');
 const { createSessionId } = require('./electron-session-store');
+const { isHelperSession } = require('./session-type');
 const { validateAssetAttachmentsForManagedSend, createSessionWithImageAdmission } = require('./managed-sidecar-attachments');
 const {
   collectAssetPaths,
@@ -10,16 +11,17 @@ const {
   listCanonicalSessionIds,
   readStoreMessages,
 } = require('./backend-session-reference-scan');
-const { hydrateMessagesWithTerminalRepairs } = require('./terminal-repair-service');
-const { viewWithCurrentAssetPaths } = require('./session-asset-path-view');
+const { buildSessionMessagesView } = require('./session-messages-view');
 const { purgeSessionTodoList } = require('./session-todo-list-purge');
 const { beginFreedTally, runSessionPurges } = require('./session-delete-purges');
-const { resolveCanonicalTextMessageOwners } = require('./canonical-text-message-ownership');
 const { editUserMessageAndTruncate } = require('./backend-session-truncate');
 const { normalizeLinkedTaskId } = require('./session-store-migrations');
 const { normalizeRunMode } = require('./session-preferences-patch');
 const { inheritedToolCategoryOverrides } = require('./spawned-child-tool-switches');
 const { resolveSessionToolDenyList } = require('./backend-service-utils');
+const { helpersOf } = require('./helper-session-list');
+const { isSessionOfflineLockdownActive, isToolAvailableDuringSessionLockdown } = require('./session-lockdown-gate');
+const { cancelCloudReplies } = require('./turn-stack-slot');
 const { resolveDefaultSessionProjectId } = require('../projects/workspace-project-provisioner');
 const { createWorkspaceViewStore, normalizeSpawnedFrom } = require('./session-coordination-records');
 const { updateLinkedSessionIds } = require('./session-branching');
@@ -45,13 +47,10 @@ function normalizeLockdownPreferencePatch(preferences) {
   return { ...preferences, lockdown: preferences.lockdown === true };
 }
 
+// Row 257: helpers never appear in the ordinary list; listHelperSessions (helper-session-list.js) returns them.
 async function listSessions(service) {
-    const data = service.sessionStore.listSessions();
-    return {
-      object: 'list',
-      data,
-      total: data.length,
-    };
+  const data = service.sessionStore.listSessions().filter((summary) => !isHelperSession(summary));
+  return { object: 'list', data, total: data.length };
 }
 
 // /handoff: the new, empty chat links to its source as a fork does (both sides'
@@ -173,7 +172,8 @@ function createLinkedChildSession(service, spec = {}) {
   const spawnedFrom = normalizeSpawnedFrom(spec.spawnedFrom);
   if (typeof childSessionId !== 'string' || !/^sess_[0-9]+_[0-9a-f]{12}$/.test(childSessionId)
     || typeof childIncarnation !== 'string' || !/^inc_[0-9a-f]{32}$/.test(childIncarnation)
-    || spawnedFrom?.schema_version !== 1) return { ok: false, code: 'invalid_request' };
+    || spawnedFrom?.schema_version !== 1 // a child is never linked from a helper (row 257)
+    || isHelperSession(service.sessionStore.getSessionSummary?.(spawnedFrom.parent_session_id))) return { ok: false, code: 'invalid_request' };
   const store = service.sessionStore;
   const existing = store.getSession(childSessionId);
   if (existing) {
@@ -548,51 +548,45 @@ async function deleteSession(service, sessionId) {
 }
 
 async function getSessionMessages(service, sessionId) {
-    const session = service.sessionStore.getSession(sessionId);
-    const messages = Array.isArray(session?.messages) ? [...session.messages] : [];
-    const turnEvents = Array.isArray(session?.turn_events) ? [...session.turn_events] : [];
-    // Runtime state is a read-time view, never a rewrite of transcript history.
-    // Page the scoped index so old paused turns receive the same authority.
-    const runtimeStatuses = new Map();
-    const runtimeStore = service.sessionRuntime?.store;
-    if (session && typeof runtimeStore?.listSummaries === 'function') {
-      let cursor = null;
-      const activeTurnId = typeof session.active_turn?.turn_id === 'string'
-        ? session.active_turn.turn_id.trim() : '';
-      do {
-        const page = runtimeStore.listSummaries({ sessionId, cursor, limit: 100 });
-        for (const work of page.items) {
-          // A terminal response clears active_turn before the scheduler settles its work.
-          // Drop that gap's stale running label instead of persisting it in the UI.
-          if (
-            work.status === 'running'
-            && (!session.active_turn || (activeTurnId && activeTurnId !== work.turn_id))
-          ) continue;
-          if (work.session_id === sessionId) runtimeStatuses.set(work.turn_id, work.status);
-        }
-        cursor = page.next_cursor;
-      } while (cursor);
-    }
-    return {
-      object: 'list',
-      // Saved attachment paths from an older profile root read as current-root
-      // paths (row 216), also a read-time view.
-      data: viewWithCurrentAssetPaths(hydrateMessagesWithTerminalRepairs(
-        service,
-        sessionId,
-        messages
-      ).map(message => runtimeStatuses.has(message.turn_id)
-        ? { ...message, runtime_status: runtimeStatuses.get(message.turn_id) }
-        : message), service.attachmentAssetStore),
-      turn_event_log_version: Number(session?.turn_event_log_version || 0),
-      turn_events: viewWithCurrentAssetPaths(resolveCanonicalTextMessageOwners(turnEvents, messages), service.attachmentAssetStore),
-      // Authoritative in-flight signal for the renderer's rehydrate gate: a
-      // settled turn has active_turn === null (clearActiveTurn always persists),
-      // so reopening it does not resurrect a phantom Active Turn deck
-      // (session-persistence audit #2).
-      active_turn: session?.active_turn || null,
-      has_more: false,
-    };
+  return buildSessionMessagesView(service, sessionId, service.sessionStore.getSession(sessionId));
+}
+
+// The stream of the chat's running turn, or '' when none is live.
+function liveStreamId(service, sessionId) {
+  const activeTurn = service.sessionStore.getActiveTurn?.(sessionId);
+  const streamId = String(activeTurn?.stream_id || activeTurn?.request_id || '').trim();
+  return streamId && service.activeStreams?.has?.(streamId) ? streamId : '';
+}
+
+function denyOpenCards(service, sessionId, refuses) {
+  let denied = 0;
+  for (const [approvalId, pending] of service.pendingToolApprovals || []) {
+    if (pending.sessionId === sessionId && refuses(pending.toolName) && service.denyToolCall(approvalId)) denied += 1;
+  }
+  return denied;
+}
+
+// A page left open would go on loading (JB-504). The rest of the lockdown does not wait for it, or fail with it.
+function closeBrowserPage(service, sessionId) {
+  try {
+    Promise.resolve(service.toolExecutor?.browserUse?.closeSession?.(sessionId, { offline: true })).catch(() => null);
+  } catch (_error) { /* same */ }
+}
+
+// Offline lockdown went on (JB-435). A reply on a model that is not on this PC stops; a local one goes on without the
+// tools lockdown refuses. The chat's helpers follow, one still waiting to start too: it reads its own session then.
+function enforceLockdownNow(service, sessionId) {
+  service.sessionExecutionAuthority?.lockDownSession?.(sessionId);
+  closeBrowserPage(service, sessionId);
+  const streamId = liveStreamId(service, sessionId);
+  const cloudReplyStopped = Boolean(streamId) && cancelCloudReplies(service, streamId) > 0;
+  const pendingApprovalsDenied = denyOpenCards(service, sessionId, (name) => !isToolAvailableDuringSessionLockdown(name, true));
+  if (streamId) service._emitServiceLog?.('INFO', 'session.lockdown_enforced', { sessionId, streamId, cloudReplyStopped, pendingApprovalsDenied });
+  for (const helper of helpersOf(service.sessionStore, sessionId)) {
+    if (helper.lockdown === true) continue;
+    service.sessionStore.setSessionPreferences(helper.id, { lockdown: true });
+    enforceLockdownNow(service, helper.id);
+  }
 }
 
 function pushSessionToolPreferences(service, sessionId, streamId, previous, stored) {
@@ -602,11 +596,7 @@ function pushSessionToolPreferences(service, sessionId, streamId, previous, stor
   const previousDenies = new Set(resolveSessionToolDenyList(previous, catalog));
   const deniedTools = new Set(denyList);
   service.sessionExecutionAuthority.disableToolsForSession(sessionId, denyList);
-  let pendingApprovalsDenied = 0;
-  for (const [approvalId, pending] of service.pendingToolApprovals || []) {
-    if (pending.sessionId !== sessionId || !deniedTools.has(pending.toolName)) continue;
-    if (service.denyToolCall(approvalId)) pendingApprovalsDenied += 1;
-  }
+  const pendingApprovalsDenied = denyOpenCards(service, sessionId, (name) => deniedTools.has(name));
   service._emitServiceLog?.('INFO', 'session.tool_preferences_pushed', {
     sessionId,
     streamId,
@@ -630,13 +620,13 @@ async function setSessionPreferences(service, sessionId, preferences = {}) {
     ? ['run_mode', 'plan_mode'].filter((key) => stored[key] !== previous?.[key])
     : [];
   const modeChanged = changedKeys.length > 0;
+  if (modeChanged) service.chatProposals?.noteRunMode?.(sessionId);
   if (changedKeys.includes('run_mode')) service.primaryFullAuto?.noteRunMode?.(sessionId, stored.run_mode);
   const toolPreferencesChanged = stored && ['tool_category_overrides', 'tool_connection_overrides']
     .some(key => !isDeepStrictEqual(stored[key], previous?.[key]));
-  const activeTurn = modeChanged || toolPreferencesChanged
-    ? service.sessionStore.getActiveTurn?.(sessionId) : null;
-  const streamId = String(activeTurn?.stream_id || activeTurn?.request_id || '').trim();
-  const hasActiveStream = Boolean(streamId && service.activeStreams?.has?.(streamId));
+  if (previous?.lockdown !== true && isSessionOfflineLockdownActive(service.featureFlags, stored)) enforceLockdownNow(service, sessionId);
+  const streamId = modeChanged || toolPreferencesChanged ? liveStreamId(service, sessionId) : '';
+  const hasActiveStream = Boolean(streamId);
   if (
     modeChanged && hasActiveStream
     && typeof service.sidecarClient?.notifySessionRunModeUpdated === 'function'

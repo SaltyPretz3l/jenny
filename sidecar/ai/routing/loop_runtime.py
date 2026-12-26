@@ -79,6 +79,8 @@ class LoopRuntime:
     request_context: Any | None = None
     # Pixels never enter outcomes, events, or persisted messages.
     preview_images: dict[str, Any] = field(default_factory=dict, repr=False)
+    # The most tokens one of them takes on this turn's engine (set before each generation).
+    image_token_limit: int = 4096
     # Row 237: transient Electron worktree transition consumed by the tool loop.
     pending_worktree_transition: dict[str, Any] | None = field(default=None, repr=False)
     # Row 237: initial ExecutionContext under which system_prompt/leading overlays
@@ -104,7 +106,6 @@ class LoopRuntime:
     # an id-less engine minted ``call_1`` every turn, so a later turn's id matched an older
     # row's and the cold-trim mark and the mid-turn snapshot cut resolved to the wrong one.
     history_call_ids_seeded: bool = False
-    dependency_resume: dict[str, Any] | None = field(default=None, repr=False)
     emitted_tool_calls: dict[str, dict[str, Any]] = field(default_factory=dict)
     tool_result_emitted_call_ids: set[str] = field(default_factory=set)
     # Most-recent iteration's visible-text deltas buffered without flushing

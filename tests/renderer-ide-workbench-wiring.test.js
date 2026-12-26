@@ -73,7 +73,7 @@ test('view registry covers every catalog view with a label function and a strip 
   const h = setup(t);
   assert.deepEqual(Object.keys(h.wiring.views).sort(), [...ALL_VIEWS].sort());
   const instances = [2, 3, 4].map((n) => model.terminalViewId(n));
-  assert.deepEqual([...ALL_VIEWS].sort(), [...Object.keys(model.VIEW_CATALOG), ...model.OPTIONAL_VIEW_IDS, ...instances].sort(), 'wiring registry matches the layout catalog plus the optional views and the terminal instances');
+  assert.deepEqual([...ALL_VIEWS].sort(), [...Object.keys(model.VIEW_CATALOG).filter((id) => id !== 'project'), ...model.OPTIONAL_VIEW_IDS, ...instances].sort(), 'wiring registry matches the layout catalog plus the optional views and the terminal instances; Project comes with the side panel');
   const expected = {
     explorer: 'Files', search: 'Search', 'source-control': 'Git', outline: 'Outline', terminal: 'Terminal',
     problems: 'Problems', run: 'Run', 'test-runner': 'Tests', 'test-output': 'Test output', activity: 'Activity', chat: 'Chat', changes: 'Changes', debug: 'Debug',
@@ -358,4 +358,149 @@ test('palette layout rows appear only for the wired actions and run them', () =>
   assert.equal(ids.includes('ide:toggle-chat'), false, 'unwired rows stay hidden');
   const bare = createIdeCommands({ getActiveView: () => 'ide' });
   assert.equal(bare.getCommandItems().some((item) => item.id === 'ide:reset-layout'), false);
+});
+
+test("another room's Runs tab carries what is running, and repaints when that changes", () => {
+  const { window } = new JSDOM('');
+  let running = 0;
+  let renders = 0;
+  window.rendererBackgroundTasksPanel = { runningCount: () => running };
+  let layout = model.createDefaultLayout();
+  const stack = require('../renderer/chat/renderer-chat-right-stack').createRoomStack({
+    workbench: { hostFor: () => null, isViewVisible: () => false, render: () => { renders += 1; } },
+    getLayout: () => layout, commit: (next) => { layout = next; }, model, ops, doc: window.document,
+    modeViews: { artifact: 'artifacts', background_tasks: 'runs' }, near: ['changes', 'chat'],
+  });
+  layout = ops.addView(layout, 'runs', 'chat');
+  const changed = () => window.dispatchEvent(new window.Event('jenny:side-signals-changed'));
+  changed();
+  const idle = renders;
+  running = 2;
+  changed();
+  changed();
+  assert.equal(stack.views().runs.count(), 2);
+  assert.equal(stack.views().artifacts.count, undefined);
+  assert.equal(renders, idle + 1, 'one repaint for one change');
+  stack.dispose();
+  running = 0;
+  changed();
+  assert.equal(renders, idle + 1);
+});
+
+// The Board's own binding, with the shared side panel: what its right column shows.
+function boardBench(t, { team = false, saved = null, sidePanel = true } = {}) {
+  const { window } = new JSDOM('<!doctype html><body><section id="chatView"><aside id="artifactReviewPanel" class="hidden"></aside></section><div id="root"></div></body>', { pretendToBeVisual: true });
+  const doc = window.document;
+  const rightStackUtils = require('../renderer/chat/renderer-chat-right-stack');
+  const rig = { doc, team, runs: [], rail: { visible: false, mode: 'artifact', collapse() { this.visible = false; } }, layout: saved || model.createDefaultLayout('board') };
+  window.rendererBackgroundTasksPanel = { runningCount: () => rig.runs.length, runningIds: () => rig.runs };
+  const panel = doc.getElementById('artifactReviewPanel');
+  const room = () => rightStackUtils.roomStack('board');
+  rig.present = (explicit) => room().present({ visible: rig.rail.visible, mode: rig.rail.mode, panel, explicit });
+  rightStackUtils.setPanelAccess({ rail: () => rig.rail, openMode: (mode) => { Object.assign(rig.rail, { visible: true, mode }); rig.present(true); return true; } });
+  rig.page = require('../renderer/features/board/board-page-workbench').createBoardPageWorkbench({
+    workbenchUtils: require('../renderer/features/renderer-ide-workbench'), layoutModel: model, layoutOps: ops, rightStackUtils: sidePanel ? rightStackUtils : {},
+    store: { loadLayout: () => rig.layout, saveLayout: (next) => { rig.layout = next; } },
+    rootEl: doc.getElementById('root'), centreEl: doc.createElement('div'), listEl: doc.createElement('div'), jt: (key, fallback, vars) => String(fallback).replace('{name}', vars?.name), isTeam: () => rig.team,
+  });
+  rig.page.render();
+  rig.room = room;
+  rig.panel = panel;
+  rig.tabs = () => [...doc.querySelectorAll('#root [data-wb-tab]')].map((el) => el.getAttribute('data-wb-tab')).slice(1);
+  rig.front = () => ['chat', 'changes', 'project', 'runs'].find((id) => model.findView(rig.layout, id)?.active);
+  rig.signal = () => window.dispatchEvent(new window.Event('jenny:side-signals-changed'));
+  t.after(() => { rig.page.dispose(); rightStackUtils.setPanelAccess({ rail: () => null, openMode: () => false }); window.close(); });
+  return rig;
+}
+
+test('the Workspace loads the side panel before the wiring that hosts it', () => {
+  const names = require('../renderer/shell/renderer-ide-script-manifest').map(([, name]) => name);
+  assert.ok(names.indexOf('rendererChatRightStack') >= 0 && names.indexOf('rendererChatRightStack') < names.indexOf('rendererIdeWorkbenchWiring'));
+});
+
+test('Workspace: Project is always a tab beside the chat, has no Close, and goes when the chat does', (t) => {
+  globalThis.rendererChatRightStack = require('../renderer/chat/renderer-chat-right-stack');
+  t.after(() => { delete globalThis.rendererChatRightStack; });
+  const h = setup(t);
+  h.wiring.workbench.revealView('chat');
+  const tabs = () => ['chat', 'changes', 'project'].filter((id) => h.q(`[data-wb-tab="${id}"]`));
+  assert.deepEqual(tabs(), ['chat', 'changes', 'project']);
+  assert.equal(h.activeTab('project'), 'chat');
+  assert.deepEqual(h.wiring.views.project.actions(), []);
+  assert.match(h.wiring.workbench.hostFor('project').textContent, /Pick or start a chat/);
+  h.unavailable.add('chat').add('changes');
+  h.wiring.render();
+  assert.deepEqual(tabs(), []);
+});
+
+test('Board: the side panel loads with the page, and its tabs stay away without it', (t) => {
+  const names = require('../renderer/shell/renderer-board-script-manifest').map(([, name]) => name);
+  assert.ok(names.indexOf('rendererChatRightStack') >= 0 && names.indexOf('rendererChatRightStack') < names.indexOf('rendererBoardPage'));
+  assert.deepEqual(boardBench(t, { sidePanel: false }).tabs(), ['chat', 'changes']);
+});
+
+test('Board: Project is always a tab, has no Close, and gives way to the chat when its panel closes', (t) => {
+  const rig = boardBench(t);
+  assert.deepEqual(rig.tabs(), ['chat', 'changes', 'project']);
+  rig.doc.querySelector('#root [data-wb-tab="project"]').click();
+  assert.equal(rig.front(), 'project');
+  assert.equal(rig.panel.parentNode, rig.page.workbench.hostFor('project'));
+  assert.equal(rig.panel.classList.contains('hidden'), false);
+  assert.deepEqual(rig.room().views().project.actions(), []);
+  assert.equal(rig.room().closeView('project'), false);
+  rig.rail.visible = false;
+  rig.present(false);
+  assert.equal(rig.front(), 'chat');
+  assert.equal(rig.page.isChatOpen(), true, 'the column stays open');
+  // Left open in Chat: coming back to the Board does not cover the chat with it.
+  Object.assign(rig.rail, { visible: true, mode: 'tasks' });
+  rig.present(false);
+  assert.equal(rig.front(), 'chat');
+});
+
+test('Board: a layout saved with Project in front starts on the chat, and a team board has no Project', (t) => {
+  const rig = boardBench(t, { saved: model.setActiveView(model.createDefaultLayout('board'), 'project') });
+  assert.equal(rig.front(), 'chat');
+  rig.team = true;
+  rig.runs = ['r1'];
+  rig.signal();
+  rig.page.render();
+  assert.deepEqual(rig.tabs(), ['chat', 'changes']);
+  assert.equal(rig.room().serves('tasks'), false, 'so opening it goes to Chat');
+  assert.equal(rig.room().serves('artifact'), true);
+});
+
+test('Board: with Project open, a switch to a team board and back never takes the side panel out of the page', (t) => {
+  const rig = boardBench(t);
+  rig.doc.querySelector('#root [data-wb-tab="project"]').click();
+  rig.team = true;
+  rig.page.render();
+  assert.equal(rig.panel.parentNode, rig.doc.getElementById('chatView'), 'back in Chat, where every room finds it');
+  assert.equal(rig.panel.classList.contains('hidden'), true);
+  rig.team = false;
+  rig.page.render();
+  rig.doc.querySelector('#root [data-wb-tab="project"]').click();
+  assert.equal(rig.panel.parentNode, rig.page.workbench.hostFor('project'));
+});
+
+test('Board: a run that starts brings Runs in behind the view on screen, once per run', (t) => {
+  const rig = boardBench(t);
+  rig.runs = ['r1'];
+  rig.signal();
+  assert.deepEqual(rig.tabs(), ['chat', 'changes', 'project', 'runs']);
+  assert.equal(rig.front(), 'chat', 'the chat stays in front');
+  Object.assign(rig.rail, { visible: true, mode: 'background_tasks' }); // Chat left its own Runs open
+  rig.present(false);
+  assert.equal(rig.front(), 'chat', 'also when Chat had Runs open');
+  assert.match(rig.doc.querySelector('#root [data-wb-tab="runs"]').textContent, /1/);
+  rig.doc.querySelector('#root [data-wb-tab="runs"]').click();
+  rig.room().closeView('runs');
+  assert.equal(rig.front(), 'chat', 'its Close goes back to the chat');
+  rig.signal();
+  assert.equal(rig.tabs().includes('runs'), false, 'closed stays closed for a run already shown');
+  rig.page.setChatOpen(false);
+  rig.runs = ['r1', 'r2'];
+  rig.signal();
+  assert.ok(model.findView(rig.layout, 'runs'), 'the next run brings it back');
+  assert.equal(rig.page.isChatOpen(), false, 'and a folded column stays folded');
 });

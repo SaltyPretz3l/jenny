@@ -223,13 +223,26 @@ def test_disabled_time_preference_does_not_add_clock_context() -> None:
     assert "Time display preference" not in messages[0]
 
 
-def _authority(root: Path | None) -> ExecutionContext:
+def _authority(root: Path | None, scratch: str | None = None) -> ExecutionContext:
     return ExecutionContext(
         schema_version=1, authority_revision="revision", project_id="project_audit",
         root_path=str(root) if root else None, root_id="root" if root else None,
         root_revision=1 if root else 0, device_id=None, inode=None,
         tool_policy_snapshot=ToolPolicySnapshot(), knowledge_roots=(),
+        general_scratch_root=scratch,
     )
+
+
+def test_a_chat_with_its_own_folder_is_not_told_its_tools_are_blocked(tmp_path: Path) -> None:
+    messages: list[str] = []
+    append_session_environment_runtime_system_message(
+        messages, config=_config(), context_builder=ContextBuilder(None), tool_schemas=_SCHEMAS,
+        session_id="general", log_context=_log_context(),
+        execution_context=_authority(None, str(tmp_path / "general")),
+    )
+    assert "workspace_root: <none" in messages[0]
+    assert "take relative paths in a folder of its own" in messages[0]
+    assert "blocked" not in messages[0].split("path_style:")[0]
 
 
 def test_request_authority_replaces_history_without_mutating_shared_builder(tmp_path: Path) -> None:
@@ -294,6 +307,8 @@ def test_desktop_context_states_concise_path_policy_only_with_shell_tool(tmp_pat
         workspace_root=tmp_path,
         schemas=[*_SCHEMAS, {"name": "run_command", "parameters": {"type": "object"}}],
     )[0]
+    assert "--no-ext-diff" in with_shell
+    assert ("Use cmd.exe syntax" in with_shell) == (_shell_name() == "cmd.exe")
     assert (
         "tool_path_policy: shell commands get standard dev tools (git, python, node, npm, "
         "cargo, etc.) on PATH; use an absolute path for other binaries."

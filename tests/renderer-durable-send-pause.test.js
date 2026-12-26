@@ -356,3 +356,24 @@ test('a paused row that never started keeps the queued bubble, Resume and Withdr
   assert.deepEqual([row.key.startsWith('durable_'), Boolean(row.userId), row.queued, row.detached, row.interrupted],
     [true, true, true, undefined, undefined]);
 });
+
+test('a reply that waits for the person\'s answer has its card, not a strip row', async t => {
+  const { h } = queueHarness(t, { snapshot: () => ({ ok: true, next_cursor: null, work: [summary(1, { status: 'paused', started: true })] }) });
+  const controller = h.state.runtimeSendController;
+  await controller.refreshSessionRows('session-1', { fresh: true });
+  assert.equal(controller.listPending('session-1').length, 1);
+  h.state.parkedToolApprovals = new Map([['parked_1', { parked_id: 'parked_1', session_id: 'session-1', work_id: 'work_1' }]]);
+  assert.deepEqual(controller.listPending('session-1'), []);
+});
+
+test('a fresh read that finds the reply paused ends "Pause requested" without waiting for the poll', async t => {
+  let row = running(1);
+  const { h } = queueHarness(t, { snapshot: () => ({ ok: true, next_cursor: null, work: [row] }), getWork: workRead('running', 7),
+    pause: () => ({ ok: true, work_id: 'work_1', status: 'requested' }) });
+  const controller = h.state.runtimeSendController;
+  await controller.pauseSession('session-1');
+  row = summary(1, { status: 'paused', started: true });
+  await controller.refreshSessionRows('session-1', { fresh: true });
+  assert.equal(controller.getSessionRuntimeState('session-1').pause.status, 'paused');
+  assert.match(h.calls.composerNotices.at(-1).message, /^Paused\./);
+});

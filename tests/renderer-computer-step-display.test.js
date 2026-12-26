@@ -148,9 +148,20 @@ test('the pause line mounts once under the running computer step while the chat 
   assert.ok(line.querySelector('.status-dot--warn'));
   assert.match(line.textContent, /Paused while you use the mouse or keyboard\./);
   const buttons = [...line.querySelectorAll('button')];
-  assert.deepEqual(buttons.map((b) => b.textContent), ['Resume', 'Stop']);
+  assert.deepEqual(buttons.map((b) => b.textContent), ['Resume Jenny', 'End turn']);
   assert.ok(buttons[0].matches('.btn.btn--sm.btn--primary'));
   assert.ok(buttons[1].matches('.btn.btn--sm'));
+});
+
+test('stopped_by_user shows "Stopped by you" and neither pause nor stop is counted as a failed step', () => {
+  const stopped = display.computerStepDisplay({ result_kind: 'computer', status: 'stopped_by_user' });
+  assert.deepEqual(stopped, { tone: 'warn', failureSummary: 'Stopped by you' });
+  const counts = display.countComputerSteps([
+    { kind: 'tool_result', payload: { metadata: { result_kind: 'computer', status: 'done' } } },
+    { kind: 'tool_result', payload: { metadata: { result_kind: 'computer', status: 'paused_by_user' } } },
+    { kind: 'tool_result', payload: { metadata: { result_kind: 'computer', status: 'stopped_by_user' } } },
+  ]);
+  assert.deepEqual(counts, { failed: 0, total: 3 });
 });
 
 test('Resume and Stop call the bridge with the chat id and disable while in flight', async () => {

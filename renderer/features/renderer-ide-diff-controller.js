@@ -359,7 +359,7 @@
       if (!ctx) {
         if (suggestionDiff?.renderToolbarFor(el, activeId)) return true;
         if (el.__diffToolbarMarkup || el.__suggestionBarMarkup) {
-          el.innerHTML = '';
+          el.replaceChildren();
           el.__diffToolbarMarkup = '';
           el.__suggestionBarMarkup = '';
         }
@@ -427,7 +427,7 @@
       contexts.clear();
       const el = getDom().ideDiffToolbar;
       if (el) {
-        el.innerHTML = '';
+        el.replaceChildren();
         el.__diffToolbarMarkup = '';
         el.classList.add('hidden');
       }

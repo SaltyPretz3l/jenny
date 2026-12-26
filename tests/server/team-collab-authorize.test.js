@@ -69,6 +69,12 @@ const EXPECTED_ALPHA = {
   'project.runner.read': READER_ROW,
   'project.runner': WRITER_ROW,
   'project.runner.admin': ADMIN_ROW,
+  // Row 272: project tickets. A reader comments; the team read-only member reads and follows only.
+  'project.tickets.read': READER_ROW,
+  'project.tickets.comment': [OK, OK, OK, OK, OK, FORBIDDEN, PENDING, REVOKED, FORBIDDEN, NOT_FOUND],
+  'project.tickets': WRITER_ROW,
+  'project.tickets.admin': ADMIN_ROW,
+  'tickets.mine': TEAM_READ_ROW,
 };
 
 // A collab action's natural resource in project_alpha.
@@ -161,7 +167,7 @@ test('2: the outsider is not found in alpha and the alpha people are not found i
 test('3: a deleting project is not found for every active member, on every project-resource reserved action', () => {
   const cast = createCollabCast();
   const projectActions = COLLAB_ACTIONS.filter((action) => ACTIONS[action].resource === 'project');
-  assert.equal(projectActions.length, 16); // row 226: chat.brief.project
+  assert.equal(projectActions.length, 20); // row 226: chat.brief.project; row 272: the four ticket rows
   const gone = cast.resources.project('project_gone');
   for (const action of projectActions) {
     for (const persona of ['owner', 'admin', 'writer', 'writer2', 'reader', 'read_only', 'outsider']) {
@@ -341,6 +347,13 @@ const OPERATION_ROWS = [
   ['team.execution.set', 'execution.manage'],
   ['team.project.execution.set', 'project.settings'],
   ['team.project.env.prepare', 'project.env.prepare'],
+  // Row 272: project tickets.
+  ...['list', 'get', 'activity', 'seen', 'follow'].map((name) => [`team.project.tickets.${name}`, 'project.tickets.read']),
+  ...['comment', 'comment_edit', 'comment_delete'].map((name) => [`team.project.tickets.${name}`, 'project.tickets.comment']),
+  ...['create', 'update', 'suggestion'].map((name) => [`team.project.tickets.${name}`, 'project.tickets']),
+  ...['delete', 'restore', 'trash'].map((name) => [`team.project.tickets.${name}`, 'project.tickets.admin']),
+  ['team.tickets.mine', 'tickets.mine'],
+  ['team.tickets.sources', 'tickets.mine'],
 ];
 
 // The command a client sends for `operation`, aimed at project_alpha (its conversation or project channel).

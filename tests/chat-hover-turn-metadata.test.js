@@ -305,3 +305,10 @@ test('invalid terminal date is not presented as a completion time', () => {
   assert.doesNotMatch(label, /invalid/);
   assert.match(label, /unknown/i);
 });
+
+test('a reply with its "Worked for" line above shows no second time in the short label; the full label keeps it', () => {
+  const reply = { id: 'r', role: 'assistant', status: 'complete', content: 'x', model_used: 'one', timestamp: '2026-09-08T10:00:00Z', finalizedAt: '2026-09-08T10:02:05Z' };
+  assert.match(buildShortAssistantMetaLabel(reply, format, [reply], null, '9 tokens'), /^one · .+ · 9 tokens · 2026-/);
+  assert.equal(buildShortAssistantMetaLabel(reply, format, [reply], null, '9 tokens', true), 'one · 9 tokens · 2026-09-08T10:02:05Z');
+  assert.match(buildAssistantMetaLabel(reply, format, [reply], null), /took /);
+});

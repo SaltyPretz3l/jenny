@@ -20,6 +20,7 @@ const METHODS = Object.freeze({
   'chatWorkspace.writeInstructionFile': 'writeInstructionFile',
   'chatWorkspace.listWorktrees': 'listWorktrees',
   'chatWorkspace.selectWorktree': 'selectWorktree',
+  'chatWorkspace.deleteHelperWorktree': 'deleteHelperWorktree',
 });
 
 function registerChatWorkspaceIpc(ipcMain, { backendService, authorization }) {

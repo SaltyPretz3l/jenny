@@ -1,75 +1,84 @@
-/* Team tab: the groups of a shared project's Settings (row 231, C2). Settings draws one group at a time, chosen in a strip (the
- * inventory segmented control, id `teamProjectGroup`): What Jenny knows (brief and decisions), People, Approvals (always allowed,
- * review), Model, channel and files, Activity (project admins), and Leave or delete. Each group has a heading and one line saying
- * who changes it; every group is drawn all the time and only the chosen one is shown, so each part keeps its write-only-when-changed
- * redraw and a field being typed in keeps its node.
+/* Team tab: a shared project's Settings as one page of short lines (row 273; before that, six tabs, row 231). Five groups under their own
+ * headings: What Jenny knows, What Jenny may do, Running commands, People, This project. A line says how one thing is set now and opens in
+ * place (renderer-team-set-rows.js); one line is open at a time, kept per project while the app runs, never saved.
  *
- * Pure markup and the chosen group per project (kept while the app runs, never saved). `groupOf(section)` says which group holds a
- * section, for the summary links and `open({ section })`.
+ * Pure markup and that choice. The page's parts answer `rows()` -> { [row id]: { now, body, may } } (renderer-team-project-brain.js,
+ * -rules.js, -review.js, -commands.js, -pulse.js, -activity.js; Members and Leave are the page's own); a row nobody answers is not drawn.
  *
- * `visible({ admin, mayDelete })` -> [{ id, label, who, parts }]; `choice(key, groups)` -> the kept group's id, `knows` when none is kept
- * or the viewer can no longer see it; `choose(key, id)`; `stripHtml({ value, groups, waiting })`; `headHtml(group)`; `frameHtml()` (the
- * six group wrappers, each holding its parts' `[data-page-part]` containers) and `partNames()`. */
+ * `rowOf(section)`: the line that holds a section, for a link to it; `opened(key)`, `show(key, id)`, `toggle(key, id)`; `lineHtml({ key, id,
+ * row, project, mayDelete })`; `headHtml(group)`; `frameHtml()`: the groups, each holding its lines' `[data-page-part]` containers;
+ * `partNames()`; `membersText(members, { me, nameOf })`: who is in the project, in one line. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory();
+    module.exports = factory(require('./renderer-team-set-rows'));
     return;
   }
-  root.rendererTeamProjectGroups = factory();
-})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  root.rendererTeamProjectGroups = factory(root.rendererTeamSetRows);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (setRows) {
   'use strict';
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
-  const jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, Object.assign({ count }, params || {})); };
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
     || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
-  const DEFAULT = 'knows';
   const whoWriters = () => jt('team.projects.groups.whoWriters', 'Writers and admins change these');
   const whoAdmins = () => jt('team.projects.groups.whoAdmins', 'Admins change these');
-  // The groups in the strip's order: the parts each holds (in the order they are drawn), its label and its who-line.
   const GROUPS = Object.freeze([
-    { id: 'knows', parts: ['brain'], label: () => jt('team.projects.groups.knows', 'What Jenny knows'), who: whoWriters },
-    { id: 'people', parts: ['members'], label: () => jt('team.projects.groups.people', 'People'), who: whoAdmins },
-    { id: 'approvals', parts: ['rules', 'review'], label: () => jt('team.projects.groups.approvals', 'Approvals'), who: whoAdmins },
-    { id: 'workspace', parts: ['model', 'pulse', 'files', 'commands'], label: () => jt('team.projects.groups.workspace', 'Model, channel and files'), who: whoAdmins },
-    { id: 'activity', parts: ['activity'], label: () => jt('team.projects.groups.activity', 'Activity'), who: () => '' },
-    { id: 'leave', parts: ['leave', 'delete'], who: () => '',
-      label: (mayDelete) => (mayDelete ? jt('team.projects.groups.leaveDelete', 'Leave or delete') : jt('team.projects.groups.leave', 'Leave')) },
+    { id: 'knows', rows: ['brief', 'decisions', 'notes'], label: () => jt('team.projects.groups.knows', 'What Jenny knows'), who: whoWriters },
+    { id: 'may', rows: ['review', 'rules', 'paths'], label: () => jt('team.projects.groups.may', 'What Jenny may do'), who: whoAdmins },
+    { id: 'commands', rows: ['commands', 'deps'], label: () => jt('team.projects.groups.commands', 'Running commands'), who: whoAdmins },
+    { id: 'people', rows: ['members'], label: () => jt('team.projects.groups.people', 'People'), who: whoAdmins },
+    { id: 'project', rows: ['model', 'pulse', 'files', 'activity', 'leave'], label: () => jt('team.projects.groups.project', 'This project'), who: () => jt('team.projects.groups.whoProject', 'Admins change the model, posts and folders') },
   ]);
-  const SECTION = Object.freeze({ brief: 'knows', brain: 'knows', decisions: 'knows', members: 'people', rules: 'approvals', review: 'approvals', model: 'workspace', pulse: 'workspace',
-    files: 'workspace', commands: 'workspace', activity: 'activity', leave: 'leave', delete: 'leave' });
-  const kept = new Map(); // `team|project` -> group id: the choice each project was left on while the app runs
+  const NAMES = Object.freeze({
+    brief: () => jt('team.projects.row.brief', 'Brief'),
+    decisions: () => jt('team.projects.row.decisions', 'Decisions'),
+    notes: () => jt('team.projects.row.notes', 'Notes in the project folder'),
+    review: () => jt('team.projects.row.review', 'Changing files'),
+    rules: () => jt('team.projects.row.rules', 'Without asking'),
+    paths: () => jt('team.projects.row.paths', 'Always ask for'),
+    commands: () => jt('team.projects.row.commands', 'Commands'),
+    deps: () => jt('team.projects.row.deps', 'Packages they need'),
+    members: () => jt('team.projects.row.members', 'Members'),
+    model: () => jt('team.projects.row.model', 'Model'),
+    pulse: (o) => jt('team.projects.row.pulse', 'Posts in #{project}', { project: o.project }),
+    files: () => jt('team.projects.row.files', 'Hidden folders'),
+    activity: () => jt('team.projects.row.activity', 'Activity'),
+    leave: (o) => (o.mayDelete ? jt('team.projects.groups.leaveDelete', 'Leave or delete') : jt('team.projects.groups.leave', 'Leave')),
+  });
+  const ALIAS = Object.freeze({ brain: 'brief', delete: 'leave' });
+  const kept = new Map(); // `team|project` -> the open line's id
 
-  const groupOf = (section) => (typeof section === 'string' && Object.prototype.hasOwnProperty.call(SECTION, section) ? SECTION[section] : null);
-
-  // What this viewer sees: every group for a project admin, all but Activity for anyone else (Activity is for admins).
-  function visible({ admin = false, mayDelete = false } = {}) {
-    return GROUPS.filter((g) => admin || g.id !== 'activity').map((g) => ({ id: g.id, label: g.label(mayDelete), who: g.who(), parts: g.parts }));
+  function rowOf(section) {
+    const id = typeof section === 'string' && Object.hasOwn(ALIAS, section) ? ALIAS[section] : section;
+    return typeof id === 'string' && Object.hasOwn(NAMES, id) ? id : null;
   }
-  const choice = (key, groups) => { const id = kept.get(key); return groups.some((g) => g.id === id) ? id : DEFAULT; };
-  function choose(key, id) { if (GROUPS.some((g) => g.id === id)) kept.set(key, id); }
+  const opened = (key) => kept.get(key) || '';
+  function show(key, id) { if (rowOf(id)) kept.set(key, rowOf(id)); }
+  function toggle(key, id) { if (opened(key) === id) kept.delete(key); else show(key, id); }
 
-  // The strip. An admin's Approvals option carries the number of requests that wait for them, and says so in words.
-  function stripHtml({ value, groups, waiting = 0 }) {
-    const inv = globalThis.inventory || {};
-    return inv.segmentedControl({ id: 'teamProjectGroup', className: 'team-group-tabs', ariaLabel: jt('team.projects.groups.label', 'Settings group'), value, maxOptions: 6,
-      options: groups.map((g) => (g.id === 'approvals' && waiting > 0
-        ? { value: g.id, label: g.label, count: waiting, ariaLabel: jtn('team.projects.groups.waiting', waiting, { group: g.label }, '{group}, {count} request waits for you', '{group}, {count} requests wait for you') }
-        : { value: g.id, label: g.label })) });
+  function lineHtml({ key, id, row, project = '', mayDelete = false }) {
+    if (!row) return '';
+    return setRows.rowHtml({ id, name: NAMES[id]({ project, mayDelete }), now: row.now, body: row.body, may: row.may !== false, open: opened(key) === id && Boolean(row.body),
+      dataset: { 'project-action': 'row-toggle', 'row-id': id } });
   }
 
-  // A group's heading (it labels the group; the strip names it on screen) and its who-line.
   function headHtml(group) {
-    return '<div class="team-group__head"><h3 class="team-group__heading team-sec-quiet" id="teamProjectGroup_' + group.id + '">' + escapeHtml(group.label) + '</h3>'
-      + (group.who ? '<p class="team-group__who">' + escapeHtml(group.who) + '</p>' : '') + '</div>';
+    return '<div class="team-group__head"><h3 class="team-group__heading" id="teamProjectGroup_' + group.id + '">' + escapeHtml(group.label()) + '</h3>'
+      + '<p class="team-group__who">' + escapeHtml(group.who()) + '</p></div>';
+  }
+  const partDiv = (part) => '<div data-page-part="' + part + '"></div>';
+  const frameHtml = () => GROUPS.map((g) => '<section class="team-group" data-team-group="' + g.id + '" aria-labelledby="teamProjectGroup_' + g.id + '" hidden>'
+    + partDiv('head-' + g.id) + g.rows.map((id) => partDiv('row-' + id)).join('') + '</section>').join('');
+  const partNames = () => GROUPS.flatMap((g) => ['head-' + g.id, ...g.rows.map((id) => 'row-' + id)]);
+
+  function membersText(members, { me, nameOf }) {
+    const names = members.map((m) => {
+      const name = m.member_id === me ? jt('team.projects.row.you', 'You') : nameOf(m.member_id);
+      return m.role === 'admin' ? jt('team.projects.row.memberAdmin', '{name} (admin)', { name }) : m.role === 'reader' ? jt('team.projects.row.memberReader', '{name} (can only read)', { name }) : name;
+    });
+    return setRows.someText(names, 5);
   }
 
-  const partDiv = (part) => '<div data-page-part="' + part + '"></div>';
-  // The wrappers, drawn once with the page's frame; each part's container is written by the page when its markup changed.
-  const frameHtml = () => GROUPS.map((g) => '<section class="team-group" data-team-group="' + g.id + '" aria-labelledby="teamProjectGroup_' + g.id + '" hidden>'
-    + partDiv('head-' + g.id) + g.parts.map(partDiv).join('') + '</section>').join('');
-  const partNames = () => GROUPS.flatMap((g) => ['head-' + g.id, ...g.parts]);
-
-  return { GROUPS, DEFAULT, groupOf, visible, choice, choose, stripHtml, headHtml, frameHtml, partNames, partDiv };
+  return { GROUPS, rowOf, opened, show, toggle, lineHtml, headHtml, frameHtml, partNames, partDiv, membersText };
 });

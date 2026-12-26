@@ -180,6 +180,17 @@ class SessionAttachmentAuthority {
     return scope;
   }
 
+  // True when this scope itself imported the asset (its receipt is current and names the same session or draft).
+  importedInScope(scope, attachment) {
+    const captured = importScopes.get(scope);
+    if (!captured || captured.owner !== this) return false;
+    this._settleReceipts();
+    const asset = this._normalizeAsset(attachment);
+    const receipt = this._receipts.get(asset.id);
+    return Boolean(receipt) && receipt.assetPath === asset.assetPath && receipt.sha256 === asset.sha256
+      && sameOptionalSessionIdentity(receipt.identity, captured.identity);
+  }
+
   // Kept for callers that import images only.
   registerImportedImages(scope, attachments) {
     return this.registerImportedAssets(scope, (Array.isArray(attachments) ? attachments : [])

@@ -13,8 +13,9 @@
  * canStop() (the running turn's prompter or a project admin, row 223 C4), gpuWait() (row 223: where the running turn waits for a
  * shared GPU, in words, or ''), running(), streamId(), asking(), projectName(), modelName(saved), liveText() (the stream's words last parsed),
  * notes() (row 172: the quiet lines of changes to Jenny's model and tools, in time order; they join the log by time),
- * stepNotes(item) (row 221 C6: Map(call id -> note)),
- * exec (row 145 C6, C7: renderer-team-exec-live.js, a running command's live output; optional) }. */
+ * stepNotes(item) (row 221 C6: Map(call id -> note)), settledMessages(item) (a call that never ran, as its receipt says),
+ * exec (row 145 C6, C7: renderer-team-exec-live.js, a running command's live output; optional),
+ * outbox (your own messages on their way, renderer-team-project-outbox.js; optional), pinned() (the log's scroll pin) }. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(require('./renderer-team-project-timeline'), require('./renderer-team-message-row'), require('./renderer-team-project-column'),
@@ -33,6 +34,8 @@
   // The inventory's button builder: the app's global, or under Node the module at first use (the app's `require` throws).
   let nodeButton;
   const actionButton = (o) => ((globalThis.inventory || 0).actionButton || nodeButton || (nodeButton = require('../inventory/action-button')))(o);
+  // Row 271: which rows arrived live (renderer-team-motion.js, resolved when used).
+  const motion = () => globalThis.rendererTeamMotion || (typeof require === 'function' ? require('./renderer-team-motion') : null);
   const STOPS = new Set(['cancelled', 'canceled']);
   const FENCE = '```';
   // A conversation that failed to open: why, and Try again. The controller handles `project-action="reopen"` (opens it again).
@@ -43,18 +46,22 @@
 
   function createChannel(o) {
     const s = o.s;
-    const plan = o.plan || { blank: (x) => x, cardsHtml: () => '', footHtml: () => '', popHtml: () => '', version: () => 0 }; // row 175 item 7
+    const plan = o.plan || { blank: (x) => x, cardsHtml: () => '', aboveHtml: () => '', footHtml: () => '', popHtml: () => '', version: () => 0 }; // row 175 item 7
     const exec = o.exec || { noteMode() {}, mode: () => '', lastLine: () => '', decorate() {} }; // row 145: a command's live output (renderer-team-exec-live.js)
+    const outbox = o.outbox || { rows: () => [], items: () => [], footOf: () => '', pendingHtml: (html) => html, reconcile() {}, version: () => 0 };
     const grouped = { held: null, active: null, items: [] };
     const leads = new Map(); // turn id -> { sig, model, notes, open, keep, html }
     const stepMemo = new Map(); // turn id -> { src, tools, running, sig, model, locals, calls }: a turn's steps are read once per change
     let stepVer = 0; // counts the changes of any turn's drawn step lines (`data-keep`, see `sync`)
     const noteMemo = new Map(); // turn id -> { src, key, map }
+    const settledMemo = new Map(); // turn id -> { src, key, status, list }
     let folds = 0; // a turn's steps were folded or opened by hand: the log is drawn again
     // The log is drawn again only when something it shows changed (a frame of the stream changes the live row only).
     const logMemo = { key: [], html: '' };
     const popMemo = { src: null, prompt: null, base: [], byId: new Map(), key: [], list: [] }; // byId: id -> { m, json } of the last base
     let rev = 0;
+    const arrivals = motion().createArrivals();
+    const waiting = new Set(); // ids of new rows whose markup is not written yet
     const pending = () => o.approvals.pending();
 
     // What a running turn waits on in its own row: a plan and Jenny's questions. An approval is answered in the dock
@@ -69,13 +76,18 @@
 
     function view() {
       const held = o.history.messages();
+      outbox.reconcile(held);
       const active = o.running() && s.snapshot ? s.snapshot.active_turn : null;
       if (grouped.held !== held || grouped.active !== active) Object.assign(grouped, { held, active, items: tl.groupTurns(plan.blank(held), { activeTurn: active }) });
       const items = grouped.items.slice();
       const stream = s.stream;
       let at = items.findIndex((i) => i.kind === 'turn' && i.status === 'running');
       if (at < 0 && stream && s.liveTurn) at = items.findIndex((i) => i.kind === 'turn' && i.id === s.liveTurn);
-      let live = at >= 0 && at === items.length - 1 ? items.pop() : null;
+      // Teammates' messages posted while Jenny answers sit under the running turn: they move to the live region with it, so
+      // its words keep streaming and the order stays.
+      const running = at >= 0 && items.slice(at + 1).every((i) => i.kind !== 'turn');
+      const tail = running ? items.splice(at + 1) : [];
+      let live = running ? items.pop() : null;
       if (!live && at < 0 && stream && (!stream.ended || stream.text)) {
         live = { kind: 'turn', id: s.liveTurn || stream.id || 'live', prompt: null, messages: [], text: '', tools: 0, status: 'running', startedAt: '', finishedAt: '', model: '', headless: false };
       }
@@ -87,18 +99,35 @@
         if (s.announced.startsWith(s.liveTurn + '|')) s.announced = live.id + s.announced.slice(s.liveTurn.length);
       }
       s.liveTurn = live ? live.id : stream ? s.liveTurn : '';
-      return { items, live, turns: items.filter((i) => i.kind === 'turn').concat(live ? [live] : []) };
+      return { items, live, tail, turns: items.filter((i) => i.kind === 'turn').concat(live ? [live] : []) };
     }
+
+    const waitingCalls = () => (o.approvals.waitingCalls ? o.approvals.waitingCalls() : new Set());
+    const waitsDurably = (item) => {
+      const calls = waitingCalls();
+      return calls.size > 0 && (item.messages || []).some((m) => m.tool_call && calls.has(m.tool_call.call_id));
+    };
 
     function chipOf(item, v) {
       const isLive = item === v.live;
       // Row 145 C6: the mode a command's approval named is kept for the line that says it runs; who pressed Stop here, for the line that says it stopped.
       for (const a of pending()) if (a.exec && a.call_id) exec.noteMode(a.call_id, a.exec.mode);
       const stoppedBy = s.stoppedBy && item.id === s.stoppedFor ? (s.stoppedBy === o.me() ? jt('team.turn.stoppedByYou', 'you') : o.nameOf(s.stoppedBy)) : '';
-      const st = tl.chipState({ turn: item, stream: isLive ? s.stream : null, question: isLive && o.asking().length > 0, approval: isLive && pending().length > 0, now: o.clock(),
+      const st = tl.chipState({ turn: item, stream: isLive ? s.stream : null, question: isLive && o.asking().length > 0, approval: isLive && pending().length > 0, planWaits: isLive && Boolean(plan.box?.().planWaits), now: o.clock(),
         thoughtMs: s.thought.get(item.id), execMode: exec.mode, stoppedBy });
       // A turn waiting on a person does not tick: the row's cards keep what was picked and typed.
-      return st.state === 'asks' ? { ...st, elapsed: '' } : st;
+      if (st.state === 'asks') return { ...st, elapsed: '' };
+      return st.state === 'done' && waitsDurably(item) ? { ...st, label: jt('team.conv.waitingApproval', 'Waiting for approval') } : st;
+    }
+    // The turn's messages with the calls that never ran settled, kept while its messages and the receipts stay the same.
+    function messagesOf(item) {
+      if (!o.settledMessages) return item.messages;
+      const key = o.underKey ? o.underKey() : '';
+      const hit = settledMemo.get(item.id);
+      if (hit && hit.src === item.messages && hit.key === key && hit.status === item.status) return hit.list;
+      const list = o.settledMessages(item);
+      settledMemo.set(item.id, { src: item.messages, key, status: item.status, list });
+      return list;
     }
     // A turn's steps (renderer-team-turn-steps.js `read`): its saved tool messages through the panel's whitelist, and
     // while it runs the tools with no saved row yet. Read again only when one of them changed, never per streamed frame.
@@ -107,13 +136,14 @@
       const tools = stream && !stream.ended && Array.isArray(stream.tools) && stream.tools.length ? stream.tools : null;
       const hit = stepMemo.get(item.id);
       const running = item.status === 'running';
-      if (hit && hit.src === item.messages && hit.tools === tools && hit.running === running) return hit.model;
+      const messages = messagesOf(item);
+      if (hit && hit.src === messages && hit.tools === tools && hit.running === running) return hit.model;
       // Row 249: the keys are the calls' content (renderer-team-turn-adapter.js `stepKeyOf`), so a page of fresh objects with
       // the same content changes nothing; each call's local messages (`locals`) and rows and line (`calls`) are kept while
       // its key holds, so a long turn is not read again whole as each call arrives.
       const locals = (hit && hit.locals) || new Map(); // call id -> its local messages (renderer-team-turn-steps.js `localSteps`)
       const calls = (hit && hit.calls) || new Map(); // call id -> its rows and line (renderer-team-turn-steps.js `read`)
-      const made = steps.localSteps(item.messages, locals);
+      const made = steps.localSteps(messages, locals);
       const sig = made.key + '|' + (tools ? tools.map((t) => [t.id, t.name, t.state].join(':')).join(',') : '') + '|' + running;
       let model = hit && hit.sig === sig ? hit.model : null;
       if (!model) {
@@ -122,7 +152,7 @@
       }
       // A turn that is over keeps its model alone: a later change reads it once.
       const over = !running && !tools;
-      stepMemo.set(item.id, { src: item.messages, tools, running, sig, model, locals: over ? null : locals, calls: over ? null : calls });
+      stepMemo.set(item.id, { src: messages, tools, running, sig, model, locals: over ? null : locals, calls: over ? null : calls });
       return model;
     }
     // The answers that are notes on this turn's steps (row 221 C6), kept while the host's receipts and the turn stay the same.
@@ -149,8 +179,8 @@
     // Chronological turn assembly (D1 A, D2 A, D3 B): `before` holds pre-tool lead-in (while working before final text)
     // and the work block above the answer; `after` holds the quiet Writing/Waiting/End status line, reason, compaction,
     // unattached receipts, and pending cards below the answer.
-    function workParts(item, { st, model, notes, open, pane, canStop, canRetry, waits, gpu, keep, leadInHtml, leadInCount, hasFinal, runningTools }) {
-      const details = steps.detailsHtml({ turnId: item.id, pane, popId: (o.idPrefix || '') + 'teamTurnPop' });
+    function workParts(item, { st, model, notes, open, pane, canStop, canRetry, waits, gpu, keep, leadInHtml, leadInCount, hasFinal, runningTools, watch, ran }) {
+      const details = (watch ? steps.watchHtml() : '') + steps.detailsHtml({ turnId: item.id, pane, popId: (o.idPrefix || '') + 'teamTurnPop' });
       const label = gpu || (waits ? jt('team.turn.tool', '{tool} · {subject}', { tool: st.label, subject: waits }) : st.label);
       const out = st.exec ? exec.lastLine(st.exec.callId) : '';
       const isToolWorking = model.count > 0 && st.state === 'live' && (runningTools || !hasFinal);
@@ -162,7 +192,7 @@
           leadInHtml: tuckLead ? leadInHtml : '', leadInCount: tuckLead ? leadInCount : 0, liveLabel: isToolWorking ? label : '' });
         const headLine = isToolWorking
           ? steps.liveWorkLineHtml({ head: work.html, elapsed: st.elapsed, canStop, tail: details, command: Boolean(st.exec), out })
-          : tl.turnLineHtml({ head: work.html, label: st.label, tail: details });
+          : tl.turnLineHtml({ head: work.html, label: st.label, ran, tail: details });
         const before = (showLeadBefore ? '<div class="team-msg__lead-in team-msg__lead-in--before chat-bubble-markdown" dir="auto">' + leadInHtml + '</div>' : '')
           + '<div class="team-work-block team-work-block--above">' + headLine + work.body + '</div>';
         const status = st.state === 'done' || isToolWorking ? ''
@@ -172,13 +202,22 @@
       }
       const settled = st.state === 'done';
       const after = settled
-        ? tl.turnLineHtml({ head: '', label: st.label, tail: details })
-        : steps.liveLineHtml({ state: st.state, label, elapsed: st.elapsed, canStop, command: Boolean(st.exec), out,
+        ? tl.turnLineHtml({ head: '', label: st.label, ran, tail: details })
+        : steps.liveLineHtml({ state: st.state, label: ran ? label + ' \u00b7 ' + ran : label, elapsed: st.elapsed, canStop, command: Boolean(st.exec), out,
           tail: details + (canRetry ? tl.sendAgainHtml(item.id) : ''), className: isWriting ? 'team-live-line--writing' : '' }) + tl.reasonHtml(st.reason);
       return { before: '', after };
     }
+    // "Ran on {name}'s PC", in a channel reply's words, for a finished turn whose answer says who served it.
+    function ranLine(item) {
+      if (item.status === 'running') return '';
+      const answer = (item.messages || []).findLast((m) => m.role === 'assistant' && m.served_by);
+      if (!answer) return '';
+      const former = jt('team.chat.formerMember', 'Former member'); // what `nameOf` answers for someone not known here
+      const jenny = globalThis.rendererTeamChannelJenny || require('./renderer-team-channel-jenny');
+      return jenny.ranOn(answer.served_by, { me: o.me(), knownName: (id) => { const name = o.nameOf(id); return name === former ? '' : name; } });
+    }
     function turnSlots(item, v, speech, includeAfter = true) {
-      if (item.kind !== 'turn') return { before: '', after: '' };
+      if (item.kind !== 'turn') return { before: '', after: includeAfter && o.under ? o.under(item) : '' };
       const prompter = item.prompt && item.prompt.author ? item.prompt.author.member_id : '';
       const st = chipOf(item, v);
       const pane = s.popTurn === item.id;
@@ -196,14 +235,16 @@
       const leadInHtml = speech && speech.leadInHtml ? speech.leadInHtml : '';
       const leadInCount = speech && speech.leadInCount ? speech.leadInCount : 0;
       const tucked = hasFinal ? leadInHtml : '';
-      const sig = [st.state, st.label, st.elapsed, pane, open, canStop, canRetry, st.reason || '', compacted, waits, gpu,
+      const ran = ranLine(item);
+      const sig = [ran, st.state, st.label, st.elapsed, pane, open, canStop, canRetry, st.reason || '', compacted, waits, gpu,
         hasFinal ? 1 : 0, runningTools ? 1 : 0, leadInHtml, leadInCount, st.exec ? st.exec.callId + '\u0001' + exec.lastLine(st.exec.callId) : ''].join('\u0000');
       const hit = leads.get(item.id);
       const same = Boolean(hit) && hit.sig === sig && hit.model === model && hit.notes === notes;
       const keep = hit && hit.model === model && hit.notes === notes && hit.open === open && hit.tucked === tucked ? hit.keep : (stepVer += 1);
       const built = same ? { before: hit.before, after: hit.after }
         : (() => {
-          const w = workParts(item, { st, model, notes, open, pane, canStop, canRetry, waits, gpu, keep, leadInHtml, leadInCount, hasFinal, runningTools });
+          const w = workParts(item, { st, model, notes, open, pane, canStop, canRetry, waits, gpu, keep, leadInHtml, leadInCount, hasFinal, runningTools, ran,
+            watch: item === v.live && st.state !== 'done' && Boolean(s.wrote && o.mayWatch && o.mayWatch()) });
           return { before: w.before, after: w.after + tl.compactionLinesHtml(compacted) };
         })();
       if (!same) leads.set(item.id, { sig, model, notes, open, keep, tucked, before: built.before, after: built.after });
@@ -211,7 +252,7 @@
       const noted = notes.size ? new Set(model.rows.map((row) => row.id).filter((id) => notes.has(id))) : null;
       return { before: built.before, after: built.after + (o.under ? o.under(item, noted) : '') + (item === v.live ? cardsHtml() : '') };
     }
-    const beforeOf = (item, v, speech) => turnSlots(item, v, speech, false).before;
+    const beforeOf = (item, v, speech) => turnSlots(item, v, speech, false).before + plan.aboveHtml(item);
     const afterOf = (item, v, speech) => turnSlots(item, v, speech).after;
     const leadOf = (item, v, speech) => { const p = turnSlots(item, v, speech); return p.before + p.after; };
     // The running turn's words: what it has saved, then what streams (a turn that worked between two answers keeps the first).
@@ -233,34 +274,57 @@
       return out.concat(notes.slice(next));
     }
 
+    // Row 271: the log and the live region are one log for what is new: a row that lands while the reader is scrolled up
+    // does not move. A turn whose id changes, or that moves from the live region, is not new again, nor is your own
+    // message that takes its waiting row's place.
+    function arrive(v) {
+      const mine = (author) => Boolean(author && author.member_id === o.me());
+      const list = v.items.concat(v.live ? [v.live, ...v.tail] : []).filter((i) => i.kind === 'turn' || i.kind === 'member').map((i) => (i.kind === 'turn'
+        ? { key: i.id, own: mine(i.prompt && i.prompt.author), as: 'turn', temp: true }
+        : { key: i.message.id, own: mine(i.message.author), as: mine(i.message.author) ? 'own' : '' }))
+        .concat(outbox.rows().map((e) => ({ key: e.key, own: true, as: 'own', temp: true })));
+      if (waiting.size > 20) waiting.clear();
+      for (const key of arrivals.draw('conversation', list, { ready: Boolean(s.snapshot && !s.error), pinned: o.pinned ? o.pinned() : true })) waiting.add(key);
+    }
+
     function logHtml(v) {
       const top = o.history.topHtml();
       const notes = o.notes ? o.notes() : [];
       const key = [grouped.items, v.items.length, s.popTurn, s.error, s.closed, Boolean(s.snapshot), Boolean(s.stream), o.me(), o.role(), o.mayWrite(), o.canStop(), o.gpuWait ? o.gpuWait() : '', o.streamId(), rev, folds, top,
-        msgRow.dayKey(o.clock()), pending().length, o.asking().length, notes, o.underKey ? o.underKey() : '', plan.version()];
+        msgRow.dayKey(o.clock()), pending().length, [...waitingCalls()].join(), o.asking().length, notes, o.underKey ? o.underKey() : '', plan.version(), outbox.version()];
       if (key.length === logMemo.key.length && key.every((k, i) => k === logMemo.key[i])) return logMemo.html;
       keep(v);
+      arrive(v);
       logMemo.key = key;
       if (s.error) logMemo.html = failedHtml(s.error);
       else if (!s.snapshot) logMemo.html = '';
-      else if (!v.items.length && !v.live && !o.history.more() && !s.stream && !pending().length && !o.asking().length) {
+      else if (!v.items.length && !v.live && !o.history.more() && !s.stream && !pending().length && !o.asking().length && !outbox.rows().length) {
         logMemo.html = s.closed ? '' : tl.heroHtml({ projectName: o.projectName(), canWrite: o.role() !== 'reader' });
       } else logMemo.html = top + o.rows.html(withNotes(v.items, notes), { beforeOf: (i, sp) => beforeOf(i, v, sp), afterOf: (i, sp) => afterOf(i, v, sp), leadOf: (i, sp) => leadOf(i, v, sp), footOf: plan.footHtml });
+      logMemo.html = motion().markHtml(arrivals, logMemo.html, waiting);
       return logMemo.html;
     }
+    // Your messages still on their way, after everything the host holds (the running turn's row too): where they land.
+    function waitingHtml(v) {
+      const items = outbox.items();
+      if (!items.length) return '';
+      return outbox.pendingHtml(motion().markHtml(arrivals, o.rows.html(items, { footOf: outbox.footOf, after: v.tail[v.tail.length - 1] || v.live || lastOf(v) }), waiting));
+    }
     function liveHtml(v) {
-      if (s.error || !s.snapshot) return '';
-      const row = v.live ? o.rows.html([v.live], { beforeOf: (i, sp) => beforeOf(i, v, sp), afterOf: (i, sp) => afterOf(i, v, sp), leadOf: (i, sp) => leadOf(i, v, sp),
+      arrive(v);
+      if (s.error) return '';
+      if (!s.snapshot) return waitingHtml(v);
+      const row = v.live ? o.rows.html([v.live, ...v.tail], { beforeOf: (i, sp) => beforeOf(i, v, sp), afterOf: (i, sp) => afterOf(i, v, sp), leadOf: (i, sp) => leadOf(i, v, sp),
         footOf: plan.footHtml, bodyOf: liveBody, toolsRunningOf: (i) => hasRunningTool(i, v), streamKeyOf: liveStreamKey, after: lastOf(v) }) : cardsHtml();
       const receipts = o.approvals.receiptsHtml(o.placed);
-      return row + o.approvals.rowsHtml() + (receipts ? '<div class="team-conv__receipts">' + receipts + '</div>' : '') + parts.noteLine(s.closed);
+      return motion().markHtml(arrivals, row, waiting) + waitingHtml(v) + o.approvals.rowsHtml() + (receipts ? '<div class="team-conv__receipts">' + receipts + '</div>' : '') + parts.noteLine(s.closed);
     }
     // Only the rows shown keep their markup.
     function keep(v) {
-      const kept = v.items.concat(v.live ? [v.live] : []).map(itemId);
+      const kept = v.items.concat(v.live ? [v.live, ...v.tail] : []).map(itemId);
       o.rows.keep(kept);
       const set = new Set(kept);
-      for (const memo of [leads, stepMemo, noteMemo]) for (const id of [...memo.keys()]) if (!set.has(id)) memo.delete(id);
+      for (const memo of [leads, stepMemo, noteMemo, settledMemo]) for (const id of [...memo.keys()]) if (!set.has(id)) memo.delete(id);
     }
 
     // The saved messages of the turn, then (while its stream is held) what is not saved yet: the running tools with no
@@ -278,18 +342,19 @@
     }
     // The same list while the turn's messages and the stream's words, reasoning, tools and end stay the same: the popover then skips its body.
     function popMessages(t, v) {
-      if (popMemo.src !== t.messages || popMemo.prompt !== t.prompt) {
+      const messages = messagesOf(t);
+      if (popMemo.src !== messages || popMemo.prompt !== t.prompt) {
         // Built per turn (a result's diff comes from its call's input), then each message equal to the last build's keeps that object:
         // a saved message landing leaves every other local message its identity, so the panel's row memos hold.
         const byId = new Map();
-        const base = turnPop.toLocalMessages(t.prompt ? [t.prompt, ...t.messages] : t.messages).map((m) => {
+        const base = turnPop.toLocalMessages(t.prompt ? [t.prompt, ...messages] : messages).map((m) => {
           const json = JSON.stringify(m);
           const old = m.id ? popMemo.byId.get(m.id) : null;
           const kept = old && old.json === json ? old.m : m;
           if (m.id) byId.set(m.id, { m: kept, json });
           return kept;
         });
-        Object.assign(popMemo, { src: t.messages, prompt: t.prompt, base, byId, key: [], list: base });
+        Object.assign(popMemo, { src: messages, prompt: t.prompt, base, byId, key: [], list: base });
       }
       const stream = t === v.live ? s.stream : null;
       const key = stream ? [stream.id, stream.text, stream.reasoning, stream.tools, stream.ended, stream.compacted] : [];
@@ -325,7 +390,7 @@
     // What to say when a turn's state changed since `said` (the last key), or null: working, waiting on a person, how it ended.
     function announce(v, said) {
       const was = said.slice(0, said.lastIndexOf('|'));
-      const turn = v.live && v.live.status === 'running' ? v.live : was ? v.turns.find((t) => t.id === was) : null;
+      const turn = v.live && v.live.status === 'running' ? v.live : was ? v.turns.find((t) => t.id === was) || v.turns.at(-1) : null; // a resumed turn is saved under its first id
       if (!turn) return null;
       const st = chipOf(turn, v);
       const key = turn.id + '|' + (turn.status === 'running' ? st.state : turn.status);
@@ -333,7 +398,7 @@
     }
 
     // `invalidate()`: names, the project or a turn's time changed, so the log is drawn again.
-    return { view, chipOf, logHtml, liveHtml, popModel, announce, invalidate: () => { rev += 1; }, fold: (id, open) => { s.steps.set(id, open === true); folds += 1; }, clear: () => { leads.clear(); stepMemo.clear(); noteMemo.clear(); logMemo.key = []; } };
+    return { view, chipOf, logHtml, liveHtml, popModel, announce, invalidate: () => { rev += 1; }, fold: (id, open) => { s.steps.set(id, open === true); folds += 1; }, clear: () => { leads.clear(); stepMemo.clear(); noteMemo.clear(); logMemo.key = []; arrivals.reset(); waiting.clear(); } };
   }
 
   // `el`'s children made to match `html` node by node: a node whose tag stays is kept and only its attributes and text
@@ -352,7 +417,8 @@
       if (have.nodeType !== next.nodeType || have.nodeName !== next.nodeName) { to.replaceChild(next, have); return; }
       if (have.nodeType !== 1) { if (have.nodeValue !== next.nodeValue) have.nodeValue = next.nodeValue; return; }
       const kept = have.getAttribute('data-keep');
-      for (const name of have.getAttributeNames()) if (!next.hasAttribute(name)) have.removeAttribute(name);
+      // Row 271: a node patched in place keeps its arrival mark until the mark's timer takes it off.
+      for (const name of have.getAttributeNames()) if (!next.hasAttribute(name) && name !== 'data-arrived') have.removeAttribute(name);
       for (const name of next.getAttributeNames()) if (have.getAttribute(name) !== next.getAttribute(name)) have.setAttribute(name, next.getAttribute(name));
       if (kept === null || kept !== next.getAttribute('data-keep')) sync(have, next);
     });

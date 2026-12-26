@@ -6,6 +6,8 @@ import sys
 from pathlib import Path
 from types import ModuleType
 
+import pytest
+
 
 def _load_script_module(script_name: str) -> ModuleType:
     script_path = Path(__file__).resolve().parents[2] / "scripts" / "checks" / script_name
@@ -305,7 +307,7 @@ def test_unrelated_doc_does_not_suppress_manifest_fallback(
 
     assert exit_code == 1
     assert "services/backend/runtime.js" in output
-    assert "falls under docs/manifests/" in output
+    assert "added, moved or removed under docs/manifests/" in output
 
 
 def test_paired_tool_doc_still_satisfies_the_manifest_fallback(
@@ -435,6 +437,32 @@ def test_warns_and_passes_when_no_git_metadata_and_no_explicit_input(
     assert "PASS: doc-as-code pairing" in output
     assert "WARN: doc-as-code pairing not enforced" in output
     assert module.CHANGED_FILES_ENV in output
+
+
+@pytest.mark.parametrize(
+    ("changed", "expected"),
+    [
+        (" M services/plain.js", 0),
+        ("?? services/new.js", 1),
+        (" D services/plain.js", 1),
+        # A named public surface stays paired on every edit.
+        (" M preload.js", 1),
+    ],
+)
+def test_manifest_fallback_ignores_an_edit_to_an_existing_file(
+    tmp_path: Path, monkeypatch, capsys, changed: str, expected: int
+) -> None:
+    module = _load_script_module("check_doc_as_code.py")
+    repo_root = tmp_path / "repo"
+    _seed_git_repo(repo_root)
+    monkeypatch.setattr(module, "ROOT", repo_root)
+    monkeypatch.delenv(module.CHANGED_FILES_ENV, raising=False)
+    status = _fake_git_factory("", f"{changed}\n")
+    monkeypatch.setattr(
+        module, "_run_git_command", lambda args: status([arg for arg in args if arg != "--no-renames"])
+    )
+
+    assert module.main([]) == expected, capsys.readouterr().out
 
 
 def test_doc_as_code_change_detection_includes_committed_deletion(

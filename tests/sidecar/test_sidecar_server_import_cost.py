@@ -195,6 +195,11 @@ def test_server_import_graph_stays_within_module_budget() -> None:
         "sidecar.ai.tools.workspace_retention",
         "sidecar.ai.routing.tool_loop",
         "sidecar.ai.routing.tool_loop_run",
+        # Row 257 Wave 5: a session without specialists never loads their code.
+        "sidecar.ai.memory.specialist_memory",
+        "sidecar.ai.memory.store_specialist",
+        "sidecar.ai.tools.own_notes",
+        "sidecar.runtime.helper_specialist",
     }), "MCP transports, tool loop, resume execution and journal storage must load on request use"
     assert len(loaded) <= _MAX_SIDECAR_MODULES, (
         f"importing sidecar.server loaded {len(loaded)} sidecar modules; "

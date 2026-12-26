@@ -53,7 +53,7 @@ function projectTurnRunning(backend) {
 function createTeamProjectFiles({
   userDataPath, folders, store, authorize, serialized, audit = () => null, backend = () => null, publish = () => {},
   clock = Date.now, randomBytes = crypto.randomBytes, logger = null, statfs, limits, viewLimits, coreLimits,
-  projectsRoot = null, probeVolumes = defaultProbe, storage,
+  projectsRoot = null, probeVolumes = defaultProbe, storage, onPlaced = () => {},
 } = {}) {
   const log = safeLogger(logger);
   const stagingRoot = path.join(userDataPath, STAGING_DIR);
@@ -61,7 +61,8 @@ function createTeamProjectFiles({
   let timer = null;
   const build = (transfer) => createProjectFiles({ core: transfer, folders, store, authorize, serialized, audit,
     turnRunning: projectTurnRunning(backend), publish: (...args) => publish(...args),
-    roots: [stagingRoot, projectsRoot], statfs, clock, randomBytes, logger, limits, viewLimits, storage });
+    roots: [stagingRoot, projectsRoot], statfs, clock, randomBytes, logger, limits, viewLimits, storage,
+    onPlaced: (...args) => { try { onPlaced(...args); } catch { log('WARN', 'team.project_files.announce_failed'); } } });
   // Until open() succeeds, every entry answers unavailable.
   let files = build(null);
   const routes = createProjectFileRoutes({ files: () => files, logger });

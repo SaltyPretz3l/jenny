@@ -13,7 +13,6 @@
  *  - long model names truncate without layout shift (min-width:0 + ellipsis);
  *  - z-index from the foundation ladder: above the command palette (+5);
  *  - hierarchy from whitespace and type: no dividers, no nested cards.
- * Same frame as the keyboard shortcuts overlay.
  */
 
 .quick-settings-overlay {
@@ -198,6 +197,10 @@
   font: inherit;
   font-size: var(--font-size-body);
   cursor: pointer;
+}
+
+.quick-settings-row-note > span {
+  white-space: normal;
 }
 
 .quick-settings-row-note .quick-settings-link {

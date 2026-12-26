@@ -23,7 +23,7 @@ function createStub(overrides = {}) {
       ok: true,
       note: { ...note, revision: 4 },
       journalEntryId: 'entry_1',
-      lines: { added: 2, removed: 0, changed: 0 },
+      lines: { added: 2, removed: 0 },
       headings: ['Conventions'],
     };
   };
@@ -118,7 +118,7 @@ test('append forwards text, heading and summary and reports the line count and u
     revision: 4,
     journal_entry_id: 'entry_1',
     summary: 'Added lint rule',
-    lines: { added: 2, removed: 0, changed: 0 },
+    lines: { added: 2, removed: 0 },
     headings: ['Conventions'],
   });
 });
@@ -145,7 +145,7 @@ test('replace forwards both passages, allows an empty new_text and renders the l
       ok: true,
       note: { ...service.note, revision: 9 },
       journalEntryId: 'entry_9',
-      lines: { added: 1, removed: 3, changed: 0 },
+      lines: { added: 1, removed: 3 },
       headings: [],
     };
   };
@@ -163,7 +163,7 @@ test('replace forwards both passages, allows an empty new_text and renders the l
   assert.equal(result.metadata.action, 'replace');
   assert.equal(result.metadata.revision, 9);
   assert.equal(result.metadata.journal_entry_id, 'entry_9');
-  assert.deepEqual(result.metadata.lines, { added: 1, removed: 3, changed: 0 });
+  assert.deepEqual(result.metadata.lines, { added: 1, removed: 3 });
 });
 
 test('service refusals map to specific failure reasons and plain-English guidance', async () => {
@@ -336,6 +336,7 @@ test('append and replace round trip through the real service and the lease and c
       ctx(service)
     );
     assert.equal(replaced.isError, false);
+    assert.match(replaced.content, /\(\+1 −1\)/u);
     const read = await projectNotesTool.execute({ action: 'read' }, ctx(service));
     assert.equal(read.content, 'Second line.');
     assert.equal(read.metadata.revision, 2);

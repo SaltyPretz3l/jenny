@@ -21,7 +21,7 @@ const win = (hwnd, pid, title, extra = {}) => ({ hwnd, pid, title, visible: true
 // A scripted stand-in for the helper host: the same `request` and EventEmitter shape, no process.
 function makeWorld() {
   const world = {
-    calls: [], errors: {}, frame: 0, still: false, onSleep: null,
+    calls: [], errors: {}, frame: 0, still: false, onSleep: null, elevated: new Set(),
     windows: [win(101, 11, 'Untitled - Game'), win(102, 12, 'Canvas - Paint'), win(103, 13, 'Docs - Chrome'), win(104, 14, 'Terminal')],
     programs: { 101: GAME, 102: 'C:\\Apps\\Paint\\paint.exe', 103: 'C:\\Program Files\\Chrome\\chrome.exe', 104: 'C:\\Tools\\python.exe' },
   };
@@ -31,7 +31,7 @@ function makeWorld() {
     const scripted = world.errors[op];
     if (scripted) throw scripted;
     if (op === 'windows.list') return { windows: world.windows.map((item) => ({ ...item })) };
-    if (op === 'program.identify') return { hwnd: args.hwnd, pid: 1, program: world.programs[args.hwnd] ?? null, kind: 'desktop', elevated: false };
+    if (op === 'program.identify') return { hwnd: args.hwnd, pid: 1, program: world.programs[args.hwnd] ?? null, kind: 'desktop', elevated: world.elevated.has(args.hwnd) };
     if (op === 'capture') {
       return { png_base64: Buffer.from(`png-${world.frame}`).toString('base64'), width: 1280, height: 720, scale: 0.5, signature: `sig${world.frame}` };
     }

@@ -22,7 +22,6 @@ import pytest
 
 from sidecar.ai.config import RuntimeConfig
 from sidecar.ai.routing import tool_resolution
-from sidecar.ai.tools.tool_search import RUNTIME_CHILD_TOOLS_FLAG
 from sidecar.runtime.chat_models import ChatRequestContext
 
 _MANIFEST_PATH = (
@@ -34,15 +33,10 @@ _MANIFEST_PATH = (
 # would agree with any derivation, including a broken one. Spelling the roster out
 # means a thirteenth Electron-owned tool reds this file until someone extends the
 # literal on purpose -- the review beat `ask_user` skipped.
-REQUEST_OWNED_CHILD_TOOLS = frozenset({"session_spawn", "session_wait", "session_result"})
 
-
-@pytest.fixture(autouse=True)
-def _offer_runtime_child_tools(monkeypatch: pytest.MonkeyPatch) -> None:
-    # The child tools are off unless this switch is set (tool review, row 129).
-    monkeypatch.setenv(RUNTIME_CHILD_TOOLS_FLAG, "1")
 
 # Offered only in a trusted handoff preparation turn (never in an ordinary payload).
+HELPER_ONLY_TOOLS = {"message_helper"}  # row 257 Wave 6: only a helper with others in its run
 PREPARATION_ONLY_TOOLS = frozenset({"complete_session_handoff"})
 
 EXPECTED_ELECTRON_BRIDGE_TOOLS = frozenset(
@@ -56,6 +50,9 @@ EXPECTED_ELECTRON_BRIDGE_TOOLS = frozenset(
         # services/backend/run-view-tool-gate.js; Windows only.
         "run_view_look",
         "run_view_restart",
+        # Added deliberately (owner, 2026-12-23): look again at a picture attached earlier; read-only,
+        # offered per turn by services/backend/chat-picture-tool-gate.js, resolved from the chat itself.
+        "view_picture",
         # Added deliberately (row 196): the real mouse and keyboard in granted programs; consent
         # (grants) is asked inside the tool, offered only to a local engine that can see; Windows only.
         "computer",
@@ -80,6 +77,9 @@ EXPECTED_ELECTRON_BRIDGE_TOOLS = frozenset(
         "propose_git_action",
         "propose_session",
         "session_message",
+        # Added deliberately (row 257 Wave 6): a helper's message to another of its run. Read-only (it
+        # writes only Jenny's own mail) and withheld from everything but such a helper.
+        "message_helper",
         # Added deliberately (row 88 S2): the Jenny chat's settings tools. `settings_get` is
         # read-only and reaches the plan-mode schema; `settings_change` is side-effecting
         # (policy ask), so plan mode withholds it.
@@ -236,7 +236,7 @@ def _payload_names(kernel: SimpleNamespace, *, plan_mode: bool) -> set[str]:
 
 def test_the_expected_bridge_roster_matches_the_manifest(tmp_path) -> None:
     declared = {entry["name"] for entry in _electron_owned_entries()}
-    assert declared == EXPECTED_ELECTRON_BRIDGE_TOOLS | REQUEST_OWNED_CHILD_TOOLS, (
+    assert declared == EXPECTED_ELECTRON_BRIDGE_TOOLS, (
         "services/tools/tool-manifest.json changed which tools Electron owns. "
         "Extend EXPECTED_ELECTRON_BRIDGE_TOOLS deliberately, then confirm the "
         "new tool actually reaches the provider schema below."
@@ -259,7 +259,7 @@ def test_electron_owned_manifest_tools_reach_the_provider_schema(tmp_path) -> No
         for entry in _electron_owned_entries()
         if (entry.get("availability") or {}).get("plan_mode_only")
     }
-    expected = EXPECTED_ELECTRON_BRIDGE_TOOLS - plan_mode_only - PREPARATION_ONLY_TOOLS
+    expected = EXPECTED_ELECTRON_BRIDGE_TOOLS - plan_mode_only - PREPARATION_ONLY_TOOLS - HELPER_ONLY_TOOLS
 
     missing = sorted(expected - names)
     assert not missing, (
@@ -268,6 +268,7 @@ def test_electron_owned_manifest_tools_reach_the_provider_schema(tmp_path) -> No
         "sidecar Electron-bridge descriptors."
     )
     assert plan_mode_only.isdisjoint(names)
+    assert HELPER_ONLY_TOOLS.isdisjoint(names)
 
 
 def test_electron_owned_read_only_tools_reach_the_plan_mode_schema(tmp_path) -> None:
@@ -276,7 +277,7 @@ def test_electron_owned_read_only_tools_reach_the_plan_mode_schema(tmp_path) -> 
         entry["name"]
         for entry in _electron_owned_entries()
         if entry.get("read_only") is True
-    } & (EXPECTED_ELECTRON_BRIDGE_TOOLS - PREPARATION_ONLY_TOOLS)
+    } & (EXPECTED_ELECTRON_BRIDGE_TOOLS - PREPARATION_ONLY_TOOLS - HELPER_ONLY_TOOLS)
 
     # Plan mode is read-only, so write-capable Electron tools are correctly
     # withheld; every read-only one -- including `ask_user`, which the plan-mode
@@ -361,24 +362,3 @@ def test_every_expected_bridge_tool_is_registered_when_all_flags_are_on(
     assert not tool_resolution._electron_bridge_runtime_descriptors(
         _kernel(str(tmp_path), electron_tool_bridge_enabled=False)._config
     )
-
-
-def test_child_tools_are_request_owned_without_global_config_mutation(tmp_path):
-    kernel = _kernel(str(tmp_path))
-    context = ChatRequestContext(request_id="request", trace_id=None, session_id="session",
-        mode="assist", approvals_pre_granted=False, workspace_root_present=True,
-        runtime_children_enabled=True)
-    names = {item["name"] for item in tool_resolution.build_tool_payload(kernel, None, request_context=context)}
-    assert REQUEST_OWNED_CHILD_TOOLS <= names
-    assert REQUEST_OWNED_CHILD_TOOLS.isdisjoint(_payload_names(kernel, plan_mode=False))
-    assert not hasattr(kernel._config, "runtime_children_enabled")
-
-
-def test_child_tools_are_not_offered_unless_the_switch_is_set(tmp_path, monkeypatch):
-    monkeypatch.delenv(RUNTIME_CHILD_TOOLS_FLAG, raising=False)
-    kernel = _kernel(str(tmp_path))
-    context = ChatRequestContext(request_id="request", trace_id=None, session_id="session",
-        mode="assist", approvals_pre_granted=False, workspace_root_present=True,
-        runtime_children_enabled=True)
-    names = {item["name"] for item in tool_resolution.build_tool_payload(kernel, None, request_context=context)}
-    assert REQUEST_OWNED_CHILD_TOOLS.isdisjoint(names)

@@ -17,6 +17,34 @@ function managerBaseUrl(getManager) {
   }
 }
 
+// Ports with a fixed or configured number are named whether or not anything listens on them yet.
+const CHATGPT_SIGN_IN_PORTS = Object.freeze([1455, 1457]);
+
+/** Every address on this PC Jenny itself listens on that the backend can name (JB-492). One that cannot be read frees no other. */
+function jennyLoopbackUrls(backend) {
+  const { classifyUrl } = require('../browser-use/url-guard');
+  const { DEFAULT_PORT: REMOTE_CONTROL_PORT } = require('../shell-config-remote-control');
+  const options = backend?.options;
+  let config = {};
+  try { config = backend?.configService?.getState?.() || {}; } catch (_error) { /* the fixed ports still hold */ }
+  const engines = config.localEngines || {};
+  const local = (port) => (port ? `http://127.0.0.1:${port}` : '');
+  const configured = String(engines.openaiCompatible?.apiUrl || '');
+  return [
+    ...[options?.getLlamaServerManager, options?.getNinferManager, options?.getStrataManager, options?.getTeamEnginePort,
+      () => backend?.semanticCatalogService?.embeddingManager].map(managerBaseUrl),
+    ...[...CHATGPT_SIGN_IN_PORTS, config.remoteControl?.port || REMOTE_CONTROL_PORT, engines.vllm?.port, engines.openaiCompatible?.port].map(local),
+    classifyUrl(configured).isLoopback ? configured : '',
+  ].filter(Boolean);
+}
+
+/** Whether this chat may not use the network now: Force local for all of them, offline lockdown for its own chat (JB-504). */
+function isBrowsingOffline(backend, sessionId) {
+  const { forcedLocalInference } = require('../backend/api-provider-sidecar-config');
+  const { isSessionOfflineLockdownActive } = require('../backend/session-lockdown-gate');
+  return forcedLocalInference(backend) || isSessionOfflineLockdownActive(backend.featureFlags, backend.sessionStore?.peekSession?.(sessionId));
+}
+
 // Electron presents the first certificate in the OS store unless told otherwise, and a page here holds no identity.
 function refuseClientCertificates(service) {
   return (event, contents, _url, _list, callback) => {
@@ -104,6 +132,7 @@ function createLazyBrowserUse({ getMainWindow, sendBridgeEvent, getBackendServic
             if (backend?.featureFlags?.tools_browser_use_enabled !== true || getSafetyMode?.() !== 'normal') return false;
             return backend.sessionStore?.peekSession?.(sessionId)?.tool_category_overrides?.browser_use === true;
           },
+          isOffline: (sessionId) => isBrowsingOffline(getBackendService?.(), sessionId),
           showMenu: (template) => electron.Menu.buildFromTemplate(template).popup({ window: getMainWindow?.() }),
           writeClipboard: (text) => electron.clipboard.writeText(String(text)),
           revealFile: (filePath) => electron.shell.showItemInFolder(filePath),
@@ -112,10 +141,7 @@ function createLazyBrowserUse({ getMainWindow, sendBridgeEvent, getBackendServic
             getTracker: () => getBackendService?.()?.backgroundJobTracker || null,
           }),
           getReservedPorts: createReservedPortReader({
-            getBaseUrls: () => {
-              const options = getBackendService?.()?.options;
-              return [options?.getLlamaServerManager, options?.getNinferManager, options?.getStrataManager].map(managerBaseUrl).filter(Boolean);
-            },
+            getBaseUrls: () => jennyLoopbackUrls(getBackendService?.()),
             getDebugPort: () => electron.app.commandLine.getSwitchValue('remote-debugging-port'),
           }),
         });
@@ -128,8 +154,12 @@ function createLazyBrowserUse({ getMainWindow, sendBridgeEvent, getBackendServic
       return service || null;
     },
     // A deleted chat's page has nobody left to close it. Never starts the service just to find nothing.
-    closeSession(sessionId) {
-      return service ? service.close(sessionId) : null;
+    closeSession(sessionId, options) {
+      return service ? service.close(sessionId, options) : null;
+    },
+    // Force local went on (JB-504). Never starts the service either.
+    async closeAll() {
+      if (service) await service.closeAll();
     },
     // Never starts the service: a chat with no page has nothing to close.
     closeFinished(sessionId) {
@@ -147,4 +177,4 @@ function createLazyBrowserUse({ getMainWindow, sendBridgeEvent, getBackendServic
   };
 }
 
-module.exports = { createLazyBrowserUse, installAppHooks };
+module.exports = { createLazyBrowserUse, installAppHooks, isBrowsingOffline, jennyLoopbackUrls };

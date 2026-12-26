@@ -13,7 +13,15 @@
     'max_iterations',
     'uncertain_progress', 'diminishing_returns',
     'context_budget',
+    'output_length',
   ]);
+
+  // The other stops say why in the reply's own last lines; a reply cut off mid-sentence says it here.
+  function buildCutOffLineMarkup(kind) {
+    return kind === 'output_length'
+      ? '<p class="reply-cut-off">' + stringUtils.escapeHtml(jt('chat.resumeTurn.cutOff', 'Stopped: this reply reached its length limit.')) + '</p>'
+      : '';
+  }
 
   function buildResumeAffordanceMarkup({ kind, messageId, sessionId, disabled } = {}) {
     const normalizedMessageId = stringUtils.normalizeId(messageId);
@@ -44,5 +52,5 @@
       + '</div>';
   }
 
-  return { RESUMABLE_STOP_KINDS, buildResumeAffordanceMarkup };
+  return { RESUMABLE_STOP_KINDS, buildCutOffLineMarkup, buildResumeAffordanceMarkup };
 });

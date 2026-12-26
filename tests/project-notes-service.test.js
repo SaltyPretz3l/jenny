@@ -114,7 +114,7 @@ describe('ProjectNotesService append', () => {
     const first = service.append(PROJECT, { text: 'one' }, { summary: 'added one' });
     assert.equal(first.ok, true);
     assert.equal(first.note.text, 'one');
-    assert.deepEqual(first.lines, { added: 1, removed: 0, changed: 0 });
+    assert.deepEqual(first.lines, { added: 1, removed: 0 });
 
     const second = service.append(PROJECT, { text: 'two' }, { summary: 'added two' });
     assert.equal(second.note.text, 'one\ntwo');
@@ -136,7 +136,7 @@ describe('ProjectNotesService append', () => {
     const result = service.append(PROJECT, { text: 'blocked on review', heading: 'Status' }, { summary: 's' });
     assert.equal(result.note.text, '# Notes\n## Status\nrunning\nblocked on review\n\n## Todo\n- a\n');
     assert.deepEqual(result.headings, ['Status']);
-    assert.deepEqual(result.lines, { added: 1, removed: 0, changed: 0 });
+    assert.deepEqual(result.lines, { added: 1, removed: 0 });
 
     const last = service.append(PROJECT, { text: '- b', heading: 'Todo' }, { summary: 's' });
     assert.equal(last.note.text, '# Notes\n## Status\nrunning\nblocked on review\n\n## Todo\n- a\n- b\n');
@@ -177,7 +177,7 @@ describe('ProjectNotesService replace', () => {
     const result = service.replace(PROJECT, { oldText: 'old status', newText: 'new status' }, { summary: 'updated status' });
     assert.equal(result.ok, true);
     assert.equal(result.note.text, '## Status\nnew status\n## Todo\n- a');
-    assert.deepEqual(result.lines, { added: 0, removed: 0, changed: 1 });
+    assert.deepEqual(result.lines, { added: 1, removed: 1 }, 'a changed line is one out and one in');
     assert.deepEqual(result.headings, ['Status']);
     assert.equal(events.at(-1).reason, 'replace');
     assert.equal(events.at(-1).journalEntryId, result.journalEntryId);
@@ -189,7 +189,7 @@ describe('ProjectNotesService replace', () => {
     assert.equal(service.replace(PROJECT, { oldText: 'X', newText: '$& $1' }, {}).note.text, 'cost: $& $1\nkeep');
     const deleted = service.replace(PROJECT, { oldText: 'cost: $& $1\n', newText: '' }, {});
     assert.equal(deleted.note.text, 'keep');
-    assert.deepEqual(deleted.lines, { added: 0, removed: 1, changed: 0 });
+    assert.deepEqual(deleted.lines, { added: 0, removed: 1 });
   }));
 
   it('reports no_match and ambiguous_match without writing', () => withService(({ service, events }) => {

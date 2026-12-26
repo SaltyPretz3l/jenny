@@ -65,3 +65,12 @@ test('terminalStartFolder keeps a local absolute folder and drops everything els
     assert.equal(clean(bad), '', JSON.stringify(bad));
   }
 });
+
+test('row 261: the prose word wrap survives normalizing and wraps only Markdown and plain text', () => {
+  assert.equal(normalizers.normalizeEditorPrefs({ wordWrap: 'prose' }).wordWrap, 'prose');
+  for (const value of [undefined, 'bogus', true]) assert.equal(normalizers.normalizeEditorPrefs({ wordWrap: value }).wordWrap, 'off', String(value));
+  const under = (mode) => ['markdown', 'plaintext', 'javascript', ''].map((language) => normalizers.effectiveWordWrap(mode, language));
+  assert.deepEqual(under('prose'), ['on', 'on', 'off', 'off']);
+  assert.deepEqual(under('on'), ['on', 'on', 'on', 'on']);
+  assert.deepEqual(under('off'), ['off', 'off', 'off', 'off']);
+});

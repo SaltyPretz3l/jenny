@@ -51,6 +51,12 @@ function applyMessageAuthorRule(message) {
   return rest;
 }
 
+/** The member whose PC served a pool turn, on the assistant row the turn saves (not on a failure that says nothing). */
+function withServedBy(message, servedBy) {
+  if (!servedBy || message?.role !== 'assistant' || (message.status && !String(message.content || '').trim())) return message;
+  return { ...message, served_by: servedBy };
+}
+
 // v27 adds the optional user-message `author`; the step keeps only a valid one.
 function repairSessionForV27(session = {}) {
   const source = isPlainRecord(session) ? session : {};
@@ -65,4 +71,5 @@ module.exports = {
   messageAuthorFor,
   normalizeMessageAuthor,
   repairSessionForV27,
+  withServedBy,
 };

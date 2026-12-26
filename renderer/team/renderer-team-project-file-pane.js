@@ -290,7 +290,8 @@
       body.innerHTML = fileBodyHtml();
       body.scrollTop = 0;
       const cited = live.file && live.file.line ? body.querySelector('[data-preview-line="' + live.file.line + '"]') : null;
-      if (cited && typeof cited.scrollIntoView === 'function') cited.scrollIntoView({ block: 'center' });
+      // The pane scrolls, nothing above it: scrollIntoView also moved the whole Team view (gate 2026-12-23).
+      if (cited) body.scrollTop = cited.getBoundingClientRect().top - body.getBoundingClientRect().top - (body.clientHeight - cited.offsetHeight) / 2;
       refocus(head, key);
       if (hadBody && !body.contains(doc.activeElement)) body.focus({ preventScroll: true });
       if (edit) edit.afterDraw(body, hadBody);
@@ -508,7 +509,7 @@
     }
     function onFiles(event) {
       const d = event.detail;
-      if (d && d.teamId === teamId && d.projectId === projectId) refresh();
+      if (d && d.teamId === teamId && d.projectId === projectId && !el.closest('[hidden]')) refresh(); // hidden: its column reads again when it shows it
     }
     function onView(event) {
       if (!live.file || !event.detail || event.detail.id !== segmentId) return;
@@ -549,7 +550,7 @@
         el.removeEventListener('inv-segmented-change', onView);
         doc.removeEventListener('team:files-changed', onFiles);
         if (current && current.owner === api) closeWorkspace();
-        el.innerHTML = '';
+        el.replaceChildren();
       },
     };
     build();

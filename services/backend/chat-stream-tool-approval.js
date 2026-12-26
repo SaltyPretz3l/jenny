@@ -16,7 +16,7 @@ const planDocuments = require('./plan-document-events');
 const { computerApprovalFields } = require('./computer-use-chat-fields');
 const { TOOL_APPROVAL_ADAPTERS } = require('./chat-stream-tool-approval-adapters');
 const { appControlCardStep, hasCardStep } = require('./app-control-card-refusals');
-const { actionRuleDenial } = require('./action-rule-gate');
+const { actionRuleAsks, actionRuleDenial } = require('./action-rule-gate');
 const { FULL_AUTO_SCOPE, fullAutoApproves } = require('./full-auto-gate');
 const { TEAM_RULE_SCOPE, noteTeamRuleUse, teamRuleApproves } = require('./team-rule-gate');
 const {
@@ -30,13 +30,18 @@ const {
   visibleInputDigest,
 } = require('./parked-approval-gate');
 const { parkToolApproval } = require('./parked-approval-service');
+const {
+  HELPER_EDIT_SCOPE, helperCardNote, helperDenyGuidance, helperEditApproves, helperParksNow, noteHelperAllowed,
+} = require('./helper-approval-gate');
 const { RULE_DENIED_MESSAGE } = require('../primary-action-rules');
 const { MID_TOOL_CONSENT_TOOLS } = require('../tools/mid-tool-consent');
+const { NEVER_PERSIST_ALWAYS_ALLOW } = require('../tools/tool-permission-store');
 const {
   EXACT_APPROVAL_FIELDS, buildExactApprovalPresentation, commandAlwaysAllowScope, exactInputStillShown,
 } = require('./chat-stream-exact-approval');
 const { buildSensitiveWriteMeta, hideSensitiveWriteInput } = require('../tools/sensitive-write-input');
 const { getTrustedExecutionBinding } = require('./session-execution-authority');
+const { turnView } = require('./turn-stack-slot');
 const APPROVAL_TIMEOUT_MS = 10 * 60 * 1000;
 const UNATTENDED_PAUSE_APPROVAL_TIMEOUT_MS = 4 * 60 * 60 * 1000;
 // Python's own 600 s wait for this card starts before this side's timer, so a card that may wait is stored this
@@ -74,6 +79,13 @@ function linkedChildrenOffer(service, sessionId, turnId, messageFields) {
 
 // Nobody was asked, so this is not the user's Deny: the sidecar gives `feedback` to the model as the
 // call's result and the turn goes on. The row is already written; the call never runs.
+// The stored row says the same as the sidecar's envelope (_app_refusal_outcome_fields, tool_call_settlement.py).
+const APP_REFUSED_METADATA = Object.freeze({
+  app_refused: true, effects: 'none', failure_class: 'precondition_unmet',
+  remediation: 'The app refused this; nobody denied it. Act on the reason below, and call again '
+    + 'only with a request that reason allows.',
+});
+const SWITCHED_OFF_MESSAGE = 'Not run: the user switched this tool off for this chat after the turn started. Carry on without it.';
 const appRefused = (feedback) => ({ approved: false, decision: 'app_refused', feedback });
 // Row 223 Phase 5: a team member's Deny with guidance (backend-chat-stream.js denyToolCall). The row records the Deny; the
 // guidance, labelled by the host with who wrote it, is the call's result and the turn goes on, as for appRefused. A tool
@@ -113,12 +125,20 @@ const AUTO_ANSWER_RESOLVERS = Object.freeze([
     oneOffOnly: ctx.oneOffOnly,
     controller: ctx.controller,
   }) ? { kind: 'approve', scope: CHAT_PYTHON_SCOPE } : null),
+  // Row 257 Wave 4: a later file edit of a helper the owner already let edit.
+  (ctx) => (helperEditApproves(ctx.service, ctx) ? { kind: 'approve', scope: HELPER_EDIT_SCOPE } : null),
   // Row 186: parked Allow grant is last in precedence.
   (ctx) => (ctx.parkedGrant ? { kind: 'approve', scope: PARKED_GRANT_SCOPE } : null),
 ]);
 
+// Row 244: a card the owner's own hook asked for takes only the owner's stored answer to this exact call. Full auto,
+// a rule and an earlier Allow would each skip the guard. The same for a call an "Ask before" rule covers (row 252), and for
+// a message the owner's own rule asks about (row 87).
+const OWNER_ANSWER_RESOLVERS = Object.freeze([AUTO_ANSWER_RESOLVERS[0], AUTO_ANSWER_RESOLVERS[AUTO_ANSWER_RESOLVERS.length - 1]]);
+
 function resolveAutoAnswer(ctx) {
-  for (const resolver of AUTO_ANSWER_RESOLVERS) {
+  const hookAsked = ctx.service?.projectHookEvents?.tools?.claimCard(ctx.sessionId, ctx.callId) === true;
+  for (const resolver of hookAsked || ctx.freshAsk ? OWNER_ANSWER_RESOLVERS : AUTO_ANSWER_RESOLVERS) {
     const decision = resolver(ctx);
     if (decision !== null) return decision;
   }
@@ -147,9 +167,10 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
   const parkedGrant = parkedAnswer?.approved === true;
   const parkedGuidance = parkedAnswer && parkedAnswer.approved === false && guidedDenyTool(toolName) ? parkedAnswer.guidance : '';
   const commandScope = commandAlwaysAllowScope(toolName, input);
-  // A settings batch and a scheduled-check change are approved once, never always (rows 88 / 85; also NEVER_PERSIST_ALWAYS_ALLOW),
-  // and so is a chained command (row 103).
-  const askedOnce = adapter?.oneOffOnly === true || hasCardStep(toolName)
+  // A tool whose Always the store refuses (rows 88 / 85 / 94) is approved once, and so is a chained command (row 103).
+  // Row 252: nor is one an "Ask before" rule covers, since that rule outranks any Always.
+  const freshAsk = service.sessionExecutionAuthority?.needsFreshApproval?.(executionAuthority, toolName, input) === true;
+  const askedOnce = freshAsk || adapter?.oneOffOnly === true || hasCardStep(toolName) || NEVER_PERSIST_ALWAYS_ALLOW.has(toolName)
     || params.one_off_only === true || commandScope?.kind === 'none';
   // D1 (session review 2026-11-17): Python's Always is a grant for this chat. Where that grant cannot apply
   // (team host, paranoid mode), the card offers Allow once only: it never offers an Always nothing honours.
@@ -191,25 +212,28 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
   if (actionRuleDenial(service, { toolName, sessionId, turnId: turnEventCollector?.turnId || streamId, input })) {
     noteRefusedToolUse();
     persistTerminalApprovalResult({
-      service, sessionId, streamId, callId, toolName, summary, model: service.currentModel, approvalState: 'denied',
+      service, sessionId, streamId, callId, toolName, summary, model: turnView(service, streamId).currentModel, approvalState: 'denied',
       inputSnapshot: persistedInputSnapshot, policyDecisionId, turnEventCollector, output: RULE_DENIED_MESSAGE,
-      metadata: { rule_denied: true },
+      metadata: { rule_denied: true }, turnContinues: true,
     });
     return appRefused(RULE_DENIED_MESSAGE);
   }
   // Row 94 P2 / P4: a project, export or terminal command its port refuses ends here with its reason, before any card.
-  const cardStep = hasCardStep(toolName) ? await appControlCardStep(service, toolName, sessionId, callId, input) : null;
-  const projectRefusal = adapter?.checkRefusal
+  // So does a tool switched off mid-turn: Allow could not run it.
+  const switchedOff = service.sessionExecutionAuthority?.isToolSwitchedOff?.(executionAuthority, toolName) === true;
+  const cardStep = !switchedOff && hasCardStep(toolName) ? await appControlCardStep(service, toolName, sessionId, callId, input) : null;
+  const projectRefusal = switchedOff ? SWITCHED_OFF_MESSAGE : adapter?.checkRefusal
     ? await adapter.checkRefusal(service, sessionId, callId, input)
     : cardStep?.refusal || null;
   // The export's file name or the terminal's folder joins the reason, so the card names where the result lands.
-  const reason = cardStep?.cardNote ? `${askedReason} ${sanitizeApprovalReason(cardStep.cardNote)}`.trim() : askedReason;
+  const cardNote = cardStep?.cardNote || helperCardNote(service, { toolName, sessionId, executionAuthority });
+  const reason = cardNote ? `${askedReason} ${sanitizeApprovalReason(cardNote)}`.trim() : askedReason;
   if (projectRefusal) {
     noteRefusedToolUse();
     persistTerminalApprovalResult({
-      service, sessionId, streamId, callId, toolName, summary, model: service.currentModel, approvalState: 'denied',
+      service, sessionId, streamId, callId, toolName, summary, model: turnView(service, streamId).currentModel, approvalState: 'denied',
       inputSnapshot: persistedInputSnapshot, policyDecisionId, turnEventCollector, output: projectRefusal,
-      metadata: { app_refused: true },
+      metadata: APP_REFUSED_METADATA, turnContinues: true,
     });
     return appRefused(projectRefusal);
   }
@@ -222,7 +246,7 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
   const rememberOffer = toolName === 'session_message' ? linkedChildrenOffer(service, sessionId, turnEventCollector?.turnId || streamId, messageFields) : '';
 
   if (planDocuments.denyUnrenderablePlan(planApproval, persistTerminalApprovalResult, {
-    service, sessionId, streamId, callId, toolName, summary, model: service.currentModel,
+    service, sessionId, streamId, callId, toolName, summary, model: turnView(service, streamId).currentModel,
     inputSnapshot: persistedInputSnapshot, policyDecisionId, turnEventCollector,
   })) return false;
   // A second request for a live approval id never replaces the first waiter: the
@@ -234,8 +258,10 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
     return false;
   }
   const autoAnswer = resolveAutoAnswer({
-    service, toolName, sessionId, input, rawToolInput: params.tool_input,
+    service, toolName, sessionId, callId, input, rawToolInput: params.tool_input,
     oneOffOnly, executionAuthority, controller, roundGranted, chatGrantable, parkedGrant, parkedGuidance,
+    streamId, sensitive: Boolean(sensitiveWrite),
+    freshAsk: freshAsk || actionRuleAsks(service, { toolName, sessionId, turnId: turnEventCollector?.turnId || streamId, input }),
   });
   const teamRule = autoAnswer?.teamRule || null;
   const answeredByRound = autoAnswer?.scope === ROUND_SCOPE;
@@ -246,7 +272,7 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
 
   const pendingToolCall = buildToolCallPayload({
     callId,
-    approvalId, policyDecisionId, reason, oneOffOnly,
+    approvalId, policyDecisionId, reason, policyScope, policyConsequence, oneOffOnly,
     toolName,
     input,
     inputSnapshot: persistedInputSnapshot,
@@ -268,7 +294,7 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
       tool_call: pendingToolCall,
       finalizedAt: new Date().toISOString(),
       timestamp: new Date().toISOString(),
-      model_used: service.currentModel,
+      model_used: turnView(service, streamId).currentModel,
     }, { updatePreview: false });
   }
 
@@ -277,7 +303,7 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
     streamId,
     turnId: turnEventCollector?.turnId || streamId,
     sessionId,
-    model: service.currentModel,
+    model: turnView(service, streamId).currentModel,
     callId,
     approvalId,
     ...(policyDecisionId ? { policyDecisionId } : {}),
@@ -341,7 +367,7 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
     streamId,
     turnId: turnEventCollector?.turnId || streamId,
     sessionId,
-    model: service.currentModel,
+    model: turnView(service, streamId).currentModel,
     callId,
     approvalId,
     ...(policyDecisionId ? { policyDecisionId } : {}),
@@ -396,11 +422,16 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
         && !exactInputStillShown(toolName, params, exactApprovalSha256, sensitiveOptions);
       if (exactInputDenied) resolvedState = 'denied';
       let normalizedApproved = Boolean(approved) && resolvedState !== 'denied';
+      // Row 257 Wave 4: a Deny of a helper's card refuses that call only; the helper goes on.
+      if (!approved && approvalState === 'denied' && !feedback && guidedDenyTool(toolName)) {
+        feedback = helperDenyGuidance(service, sessionId);
+        if (feedback) scope = GUIDED_DENY_SCOPE;
+      }
       const guided = !normalizedApproved && resolvedState === 'denied' && scope === GUIDED_DENY_SCOPE
         && typeof feedback === 'string' && feedback !== '' && guidedDenyTool(toolName);
       const roundScoped = scope === ROUND_SCOPE && (answeredByRound || roundOffer.length > 0);
       const approvalScope = normalizedApproved && (scope === 'always' || scope === 'once'
-        || scope === FULL_AUTO_SCOPE || scope === TEAM_RULE_SCOPE || roundScoped
+        || scope === FULL_AUTO_SCOPE || scope === TEAM_RULE_SCOPE || scope === HELPER_EDIT_SCOPE || roundScoped
         || (scope === CHAT_PYTHON_SCOPE && pythonCall)) ? scope : '';
       const ruleFields = approvalScope === TEAM_RULE_SCOPE ? { teamRuleSeq: teamRule.rule_seq } : {};
       // The receipt names the saved command prefix (row 103); an exact grant quotes the command.
@@ -424,11 +455,11 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
           }),
         });
         service.emit('chat-stream', {
-          type: 'tool_use', streamId, sessionId, model: service.currentModel,
+          type: 'tool_use', streamId, sessionId, model: turnView(service, streamId).currentModel,
           turnId: turnEventCollector?.turnId || streamId,
           callId, approvalId, ...(policyDecisionId ? { policyDecisionId } : {}),
           toolName, input: persistedInputSnapshot.input, summary, status: resolvedState,
-          ...(approvalScope ? { approvalScope } : {}),
+          ...(approvalScope ? { approvalScope } : {}), ...(answeredWithoutCard ? { answeredWithoutCard: true } : {}),
           ...(alwaysAllowPrefix ? { alwaysAllowPrefix } : {}), ...ruleFields,
         });
         const resolutionEvent = buildApprovalCanonicalEvent({
@@ -444,6 +475,7 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
         noteTurnEvent(null, () => resolutionEvent);
         if (ruleFields.teamRuleSeq) noteTeamRuleUse(service, { sessionId, ruleSeq: ruleFields.teamRuleSeq });
         consentEventId = resolutionEvent.event_id;
+        if (normalizedApproved && approvalScope !== HELPER_EDIT_SCOPE) noteHelperAllowed(service, { toolName, sessionId });
         // D10: the user pressed "Allow all" on a card that showed these calls whole.
         if (approvalScope === ROUND_SCOPE && !answeredByRound) noteRoundAllowed(controller, toolName, roundOffer);
         // Hosted commands keep their explicit one-off approval, so a wait there asks again.
@@ -452,9 +484,9 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
           planDocuments.abandonPlanApproval({ toolName, service, sessionId, streamId, callId, turnEventCollector });
           persistTerminalApprovalResult({
             service, sessionId, streamId, callId, toolName, summary,
-            model: service.currentModel, approvalState: resolvedState,
+            model: turnView(service, streamId).currentModel, approvalState: resolvedState,
             inputSnapshot: persistedInputSnapshot, policyDecisionId, turnEventCollector,
-            output: guided ? feedback : approvalTerminalOutput(toolName, resolvedState, reason),
+            output: guided ? feedback : approvalTerminalOutput(toolName, resolvedState, reason), turnContinues: guided,
           });
         }
         // Row 87 D6: the user pressed "Always allow for chats Jenny started" on an offered card. Best
@@ -474,9 +506,9 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
           message: String(settlementError?.message || settlementError || ''),
         });
       } finally {
-        resolve(guided ? appRefused(feedback) : toolName === 'session_message'
-          ? { approved: normalizedApproved, decision: resolvedState,
-            consent_event_id: consentEventId }
+        resolve(guided ? appRefused(feedback) : toolName === 'session_message' || toolName === 'computer'
+          ? { approved: normalizedApproved, decision: resolvedState, // Computer Use tells no answer from a Deny (JB-554)
+            ...(toolName === 'session_message' ? { consent_event_id: consentEventId } : {}) }
           : planDocuments.planApprovalWaiterResult({ toolName, approved: normalizedApproved, state: resolvedState, feedback, plan }));
       }
     };
@@ -499,6 +531,8 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
       policyScope,
       policyConsequence,
       ...(oneOffOnly ? { oneOffOnly: true } : {}),
+      // What the card says beyond the arguments (a site, a program, a setting before and after), for a paired phone.
+      cardFields: { ...messageFields, ...stopFields },
       // A chat reopened mid-wait rebuilds the card's Always allow label from here.
       ...(alwaysAllowScope ? { alwaysAllowScope } : {}),
       // Row 87: so a reopened chat can rebuild the card's "Always allow for chats Jenny started" button.
@@ -580,7 +614,8 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
           waiter.park = { decisionId: String(params.runtime_decision.decision_id || ''),
             visibleInputSha256: visibleInputDigest(input), preview: summary };
           waiter.parkNow = trigger => parkOr(trigger, () => {});
-          const trigger = immediateParkTrigger(service, controller, applicationTurnForStream(service, streamId));
+          const trigger = immediateParkTrigger(service, controller, applicationTurnForStream(service, streamId))
+            || (helperParksNow(service, { sessionId, streamId }) ? 'away' : '');
           // Row 223 Phase 5: a team host lets the card stay live for its grace, then parks it and lets the GPU go.
           // Otherwise the card parks at the end of its window, ahead of Python's own timeout.
           const graceMs = trigger ? 0 : (parkGraceMs(service) || Math.max(0, approvalTimeoutMs - PARK_AHEAD_OF_TIMEOUT_MS));

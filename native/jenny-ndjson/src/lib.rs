@@ -348,14 +348,17 @@ pub mod async_zeroize {
     /// dropping its runtime. What the operating system's pipe holds is outside its reach.
     pub struct ZeroizingStdin(ChunkedInput);
 
-    /// Standard input as a file that is never closed.
+    /// Standard input as a file that is never closed; `None` when the process has none.
     #[cfg(any(unix, windows))]
-    struct StdinFile(std::mem::ManuallyDrop<std::fs::File>);
+    struct StdinFile(Option<std::mem::ManuallyDrop<std::fs::File>>);
 
     #[cfg(any(unix, windows))]
     impl Read for StdinFile {
         fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-            self.0.read(buf)
+            match &mut self.0 {
+                Some(file) => file.read(buf),
+                None => Ok(0),
+            }
         }
     }
 
@@ -364,20 +367,35 @@ pub mod async_zeroize {
         #[allow(clippy::new_without_default)]
         pub fn new() -> Self {
             #[cfg(unix)]
-            // SAFETY: descriptor 0 is the process's standard input; `ManuallyDrop` keeps this
-            // `File` from ever closing it.
-            let file: std::fs::File = unsafe { std::os::unix::io::FromRawFd::from_raw_fd(0) };
+            {
+                // SAFETY: descriptor 0 is the process's standard input; `ManuallyDrop` keeps this
+                // `File` from ever closing it.
+                let file: std::fs::File = unsafe { std::os::unix::io::FromRawFd::from_raw_fd(0) };
+                Self(ChunkedInput::from_reader(StdinFile(Some(
+                    std::mem::ManuallyDrop::new(file),
+                ))))
+            }
             #[cfg(windows)]
-            // SAFETY: the handle is the process's own standard input handle, valid for the
-            // life of the process; `ManuallyDrop` keeps this `File` from ever closing it.
-            let file: std::fs::File = unsafe {
-                std::os::windows::io::FromRawHandle::from_raw_handle(
-                    std::os::windows::io::AsRawHandle::as_raw_handle(&io::stdin()),
-                )
-            };
-            Self(ChunkedInput::from_reader(StdinFile(
-                std::mem::ManuallyDrop::new(file),
-            )))
+            {
+                Self::from_handle(std::os::windows::io::AsRawHandle::as_raw_handle(
+                    &io::stdin(),
+                ))
+            }
+        }
+
+        #[cfg(windows)]
+        pub(super) fn from_handle(handle: std::os::windows::io::RawHandle) -> Self {
+            // A detached process has no standard input: NULL, or INVALID_HANDLE_VALUE (-1). Neither
+            // is an open file, so none is made from it (JB-533).
+            let present = !handle.is_null() && handle as isize != -1;
+            let file = present.then(|| {
+                // SAFETY: the handle is the process's own standard input handle, valid for the
+                // life of the process; `ManuallyDrop` keeps this `File` from ever closing it.
+                let file: std::fs::File =
+                    unsafe { std::os::windows::io::FromRawHandle::from_raw_handle(handle) };
+                std::mem::ManuallyDrop::new(file)
+            });
+            Self(ChunkedInput::from_reader(StdinFile(file)))
         }
     }
 
@@ -553,6 +571,19 @@ mod async_zeroize_tests {
             let mut reader = ZeroizingLineReader::new(ChunkedInput::new(rx), 8);
             assert!(matches!(reader.next_line().await, ZeroizingLineRead::Error));
         });
+    }
+
+    /// JB-533: a detached process has no standard input; that reads as end of input, as std's does.
+    #[cfg(windows)]
+    #[test]
+    fn a_missing_standard_input_is_end_of_input() {
+        // NULL and INVALID_HANDLE_VALUE.
+        for handle in [std::ptr::null_mut(), -1_isize as *mut std::ffi::c_void] {
+            block_on(async {
+                let mut reader = ZeroizingLineReader::new(ZeroizingStdin::from_handle(handle), 8);
+                assert!(matches!(reader.next_line().await, ZeroizingLineRead::Eof));
+            });
+        }
     }
 
     fn chunk(bytes: &[u8]) -> io::Result<Zeroizing<Vec<u8>>> {

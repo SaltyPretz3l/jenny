@@ -13,11 +13,12 @@ const {
 } = require('../services/backend/llama-server-memory-fit');
 const {
   parseSupportsCacheRam,
+  parseSupportsChatInputSpecial,
   parseSupportsKvUnified,
 } = require('../services/backend/llama-server-capabilities');
 const { createLlamaServerFitCache } = require('../services/backend/llama-server-fit-cache');
 const { estimateLlamaServerMb } = require('../services/backend/vram-load-preflight');
-const { concurrencyLaunchArgs } = require('../services/main/llama-server-launch-plan');
+const { chatInputArgs, concurrencyLaunchArgs } = require('../services/main/llama-server-launch-plan');
 const { normalizeSpec } = require('../services/main/llama-server-manager');
 const concurrencyUi = require('../renderer/shell/renderer-model-tuning-concurrency');
 const engineUtils = require('../renderer/shell/renderer-model-tuning-engine-utils');
@@ -291,4 +292,26 @@ test('Tune drawer concurrency helper renders disabled-not-hidden on Ollama, plan
     engineUtils.returnedEntryMatches({ openaiCompatible: { managed: { perModel: { 'qwen4-35b': patch.entry } } } }, 'qwen4-35b', patch.entry),
     true
   );
+});
+
+test('chatInputArgs reads chat message text as text on builds that can, unless the user chose', async () => {
+  // Verbatim from llama-server b13514 --help (2026-12-21).
+  const help = '--chat-input-special, --no-chat-input-special\n'
+    + '                                        experimental: whether to parse special tokens from user input messages\n'
+    + '                                        in chat completions, does not affect the raw /completions endpoint\n'
+    + '                                        (default: enabled)\n';
+  assert.equal(parseSupportsChatInputSpecial(help), true);
+  assert.equal(parseSupportsChatInputSpecial(help.replace(/\n/g, '\r\n')), true);
+  assert.equal(parseSupportsChatInputSpecial('  -sp,   --special   special tokens output enabled\n'), false);
+  assert.equal(parseSupportsChatInputSpecial('see --chat-input-special, --no-chat-input-special in prose'), false);
+  assert.equal(parseSupportsChatInputSpecial(''), false);
+
+  const supported = async () => ({ ok: true, supportsChatInputSpecial: true });
+  assert.deepEqual(await chatInputArgs({ binaryPath: BINARY, probeImpl: supported }), ['--no-chat-input-special']);
+  assert.deepEqual(await chatInputArgs({ binaryPath: BINARY, probeImpl: async () => ({ ok: true }) }), []);
+  assert.deepEqual(await chatInputArgs({ binaryPath: BINARY, probeImpl: async () => ({ ok: false, supportsChatInputSpecial: true }) }), []);
+  assert.deepEqual(await chatInputArgs({ binaryPath: BINARY, probeImpl: async () => { throw new Error('probe'); } }), []);
+  for (const own of [['--chat-input-special'], ['--no-chat-input-special'], ['--chat_input_special']]) {
+    assert.deepEqual(await chatInputArgs({ ownArgs: own, binaryPath: BINARY, probeImpl: supported }), []);
+  }
 });

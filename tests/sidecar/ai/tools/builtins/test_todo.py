@@ -24,6 +24,16 @@ from sidecar.ai.tools.contracts import ToolExecutionFailure
 from sidecar.ai.tools.workspace import WorkspaceGuard
 
 
+def test_unchanged_checklist_skips_persistence(monkeypatch):
+    calls = []
+    monkeypatch.setattr(todo_module, "_persist", lambda *args: calls.append(args))
+    args = {"todos": [{"content": "Review", "status": "in_progress"}]}
+    todo_write_tool(args, _guard(None))
+    repeated = todo_write_tool(args, _guard(None))
+    assert json.loads(repeated.output)["unchanged"] is True
+    assert len(calls) == 1
+
+
 @pytest.fixture(autouse=True)
 def _clean_todos() -> None:
     """Reset module state between tests."""

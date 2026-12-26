@@ -19,6 +19,14 @@ function readLocalOnly(isLocalOnly) {
   }
 }
 
+// The `isLocalOnly` every downloader takes.
+function localOnlyReader(getShellConfigService) {
+  return () => {
+    const config = getShellConfigService();
+    return (config?.getOfflineMode ? config.getOfflineMode() : config?.getState?.()?.offlineIntelligence?.mode) === 'local_only';
+  };
+}
+
 // The finish patch for an install start that must not go ahead, or null.
 function installStartRefusal(confirmed, isLocalOnly) {
   if (confirmed !== true) {
@@ -42,4 +50,4 @@ function installCancelledPatch(entry) {
     : { status: 'cancelled', code: 'cancelled', summary: 'Install cancelled.' };
 }
 
-module.exports = { installCancelledPatch, installStartRefusal, localOnlyMessage, readLocalOnly, stopInstallOnLocalOnly };
+module.exports = { installCancelledPatch, installStartRefusal, localOnlyMessage, localOnlyReader, readLocalOnly, stopInstallOnLocalOnly };

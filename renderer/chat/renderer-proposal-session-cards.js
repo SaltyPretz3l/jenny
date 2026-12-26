@@ -124,7 +124,7 @@
         const resumeHint = jt('chat.proposal.session.stoppedDetail', 'Reply "resume" in the chat to keep going.');
         return child.resume_count > 0
           ? status('warn', jt('chat.proposal.session.stopped', 'Stopped'), `${jt('chat.proposal.session.stoppedResumes', 'Jenny resumed it {count} of {max} times.', { count: child.resume_count, max: child.resume_max })} ${resumeHint}`, { replyTurnId: reply, ...open })
-          : status('warn', jt('chat.proposal.session.stoppedBudget', 'Turn budget used up'), resumeHint, { replyTurnId: reply, ...open });
+          : status('warn', child.cut_off ? jt('chat.proposal.session.stoppedLength', 'Reply reached its length limit') : jt('chat.proposal.session.stoppedBudget', 'Turn budget used up'), resumeHint, { replyTurnId: reply, ...open });
       }
       case 'failed':
         return status('error', child.failed_turn_is_first ? jt('chat.proposal.session.startFailedWord', "Couldn't start the new chat")

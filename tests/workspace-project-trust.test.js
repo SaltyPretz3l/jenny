@@ -242,3 +242,80 @@ test('log lines carry the class and the reason, never a path or a hash', async (
     'workspace_project_trust.environment_set', 'workspace_project_trust.confirmed', 'workspace_project_trust.revoked',
   ]);
 });
+
+test('the hooks map is stored per folder, copied out, bounded and carried through other changes', async (t) => {
+  const root = project(t, { 'tools/setup.ps1': 'one' });
+  const store = memoryStore();
+  const trust = createProjectTrustStore({ store });
+  assert.deepEqual(trust.readHooks(root), {});
+  assert.deepEqual(trust.updateHooks(path.join(root, 'missing'), () => {}), { ok: false, code: 'no_root' });
+
+  const entry = { off: true, confirmed: null };
+  assert.deepEqual(trust.updateHooks(root, (map) => { map.lint = entry; }), { ok: true });
+  trust.readHooks(root).lint.off = false;
+  assert.deepEqual(trust.readHooks(root), { lint: entry });
+
+  trust.setEnvironment(root, SCRIPT);
+  await trust.confirm(root, 'setup_script', { sha256: sha('one') });
+  await trust.confirm(root, 'project_tooling');
+  trust.revoke(root, 'project_tooling');
+  assert.deepEqual(createProjectTrustStore({ store }).readHooks(root), { lint: entry });
+
+  assert.deepEqual(trust.updateHooks(root, (map) => {
+    for (let index = 0; index < 32; index += 1) map[`h${index}`] = entry;
+  }), { ok: false, code: 'too_many' });
+  assert.deepEqual(Object.keys(trust.readHooks(root)), ['lint']);
+
+  trust.updateHooks(root, (map) => { delete map.lint; });
+  assert.equal('hooks' in Object.values(store.box.value.projects)[0], false);
+});
+
+test('forgetTrust drops hooks, even with no other grant', (t) => {
+  const root = project(t);
+  const trust = createProjectTrustStore({ store: memoryStore() });
+  trust.updateHooks(root, (map) => { map.lint = { off: true, confirmed: null }; });
+  trust.forgetTrust(root);
+  assert.deepEqual(trust.readHooks(root), {});
+});
+
+test('a malformed stored hooks value reads as empty, as does another folder at the same path', (t) => {
+  const parent = project(t);
+  const root = path.join(parent, 'repo');
+  fs.mkdirSync(root);
+  const store = memoryStore();
+  createProjectTrustStore({ store }).updateHooks(root, (map) => { map.lint = { off: true, confirmed: null }; });
+  const [key] = Object.keys(store.box.value.projects);
+  for (const value of ['x', 7, null, [1]]) {
+    store.box.value.projects[key].hooks = value;
+    assert.deepEqual(createProjectTrustStore({ store }).readHooks(root), {}, JSON.stringify(value));
+  }
+  store.box.value.projects[key].hooks = { lint: { off: true, confirmed: null } };
+  fs.renameSync(root, path.join(parent, 'old'));
+  fs.mkdirSync(root);
+  assert.deepEqual(createProjectTrustStore({ store }).readHooks(root), {});
+});
+
+test('hashFile exposes the contained hash and refuses what leaves the project', async (t) => {
+  const root = project(t, { 'a/b.js': 'x\n' });
+  const trust = createProjectTrustStore({ store: memoryStore() });
+  assert.deepEqual(await trust.hashFile(root, 'a/b.js'), { ok: true, sha256: sha('x\n'), lines: 1 });
+  assert.equal((await trust.hashFile(root, '../b.js')).code, 'bad_path');
+  assert.equal((await trust.hashFile(path.join(root, 'none'), 'a/b.js')).code, 'no_root');
+  assert.equal((await trust.hashFile(root, 'a/none.js')).code, 'not_found');
+});
+
+test('JB-351: a folder that was made again is another folder, even when its file number is used again', (t) => {
+  const root = project(t);
+  const store = memoryStore();
+  let born = 100n;
+  const real = fs.statSync;
+  t.mock.method(fs, 'statSync', (target, options) => {
+    const stat = real(target, options);
+    if (options?.bigint && stat.isDirectory()) Object.defineProperty(stat, 'birthtimeNs', { value: born });
+    return stat;
+  });
+  createProjectTrustStore({ store }).setEnvironment(root, { kind: 'script', path: 'setup.sh' });
+  assert.equal(createProjectTrustStore({ store }).describe(root).environment.kind, 'script');
+  born = 200n;
+  assert.equal(createProjectTrustStore({ store }).describe(root).environment.kind, 'none');
+});

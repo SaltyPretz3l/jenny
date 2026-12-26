@@ -121,6 +121,28 @@ test('a v10 memory store with a vector row or an unknown trigger blocks restore'
   assert.equal(isMeaningfullyFresh({ userDataPath: other.root }), false);
 });
 
+// Schema v11 (row 257 Wave 5) adds what specialists remember.
+function upgradeFixtureToV11(file) {
+  upgradeFixtureToV10(file);
+  const db = new DatabaseSync(file);
+  db.exec(`PRAGMA user_version = 11;
+    CREATE TABLE specialist_memories(id INTEGER PRIMARY KEY AUTOINCREMENT, lesson_text TEXT NOT NULL);
+    CREATE TABLE specialist_memory_vectors(memory_id INTEGER PRIMARY KEY, blob BLOB NOT NULL);
+    CREATE TRIGGER specialist_memory_vectors_delete AFTER DELETE ON specialist_memories
+      BEGIN DELETE FROM specialist_memory_vectors WHERE memory_id = old.id; END;`);
+  db.close();
+}
+
+test('an untouched v11 memory store is fresh, and one with a specialist note is not', async t => {
+  const { root, file } = await fixture(t);
+  upgradeFixtureToV11(file);
+  assert.equal(isMeaningfullyFresh({ userDataPath: root }), true);
+  const db = new DatabaseSync(file);
+  db.prepare('INSERT INTO specialist_memories(lesson_text) VALUES (?)').run('owner data');
+  db.close();
+  assert.equal(isMeaningfullyFresh({ userDataPath: root }), false);
+});
+
 test('v9 tables at user_version 10, and memory_vectors at user_version 9, stay closed', async t => {
   const { root, file } = await fixture(t);
   upgradeFixtureToV10(file);

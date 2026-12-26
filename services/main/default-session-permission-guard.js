@@ -22,7 +22,8 @@
  *   - 'clipboard-read'          — navigator.clipboard.readText() (paste-from-clipboard).
  *   - 'clipboard-sanitized-write' — navigator.clipboard.writeText() (copy actions).
  *
- * Screen capture is narrowed further (row 197 S1, the capture gate): it is
+ * Screen capture (row 197 S1, the capture gate) and reading the clipboard
+ * (JB-336) are narrowed further: they are
  * granted only to the main window's own main frame on the app page, the check
  * dictation passes, because model-written artifact and sketch pages live in
  * this session too. The display-media handler checks the asking frame again.
@@ -39,7 +40,7 @@ const { trustedMainFrameUrl, MAIN_DOCUMENT_PATH } = require('./ipc-sender-author
 
 const MICROPHONE_PERMISSION = 'media';
 // Allowlisted permissions that are still granted only to the main window's main frame.
-const MAIN_FRAME_ONLY_PERMISSIONS = Object.freeze(new Set(['display-capture']));
+const MAIN_FRAME_ONLY_PERMISSIONS = Object.freeze(new Set(['display-capture', 'clipboard-read']));
 
 // Electron's canonical permission strings the main window legitimately uses.
 const DEFAULT_ALLOWED_PERMISSIONS = Object.freeze([

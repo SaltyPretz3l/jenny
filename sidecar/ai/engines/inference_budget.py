@@ -1,13 +1,13 @@
 """Conservative token ceilings for explicitly budgeted provider invocations."""
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, TypeGuard
 
 from sidecar.ai.engines.admitted import InferenceAdmissionRefused
 
 _MAX_TOKEN_CEILING = 1_000_000_000_000
 
-def _positive(value: Any) -> bool:
+def _positive(value: Any) -> TypeGuard[int]:
     return (isinstance(value, int) and not isinstance(value, bool)
             and 0 < value <= _MAX_TOKEN_CEILING)
 

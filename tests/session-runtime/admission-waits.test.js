@@ -75,3 +75,40 @@ test('a blocker id the projection would refuse is recorded as unknown, not copie
   waits.note('stuck', { status: 'waiting', reason: 'session_busy', blockers: [blocker('x'.repeat(200), 7)] });
   assert.deepEqual(waits.get('stuck'), { reason: 'cleanup_unconfirmed', since: 7, blocking_session_id: null });
 });
+
+test('row 257 1D: a hidden helper blocker is named by its display title, nothing else gains a field', () => {
+  const { RuntimeApplicationService } = require('../../services/session-runtime/application-service');
+  const { RuntimeLaneAdmission } = require('../../services/session-runtime/lanes');
+  const { ResourceBroker } = require('../../services/session-runtime/resource-broker');
+  const { harness, submission } = require('../helpers/runtime-store-fixture');
+  const { store } = harness();
+  const pending = store.submit(submission({ sessionId: 'session_owner' })).record;
+  let blocker = 'sess_child_1';
+  const scheduler = { enabled: true, closing: false,
+    admissionWait: () => ({ reason: 'model_busy', since: Date.UTC(2026, 11, 20), blocking_session_id: blocker }) };
+  const runtime = { store, lanes: new RuntimeLaneAdmission(), resourceBroker: new ResourceBroker(), scheduler };
+  const describeBlocker = (id) => {
+    if (id === 'sess_throws') throw new Error('store gone');
+    return id === 'sess_child_1' ? { holderKind: 'helper', holderTitle: 'Read the modules' } : { holderKind: '', holderTitle: '' };
+  };
+  const waitOf = (service) => service.getSnapshot().work.find(item => item.work_id === pending.work_id).admission_wait;
+  const named = new RuntimeApplicationService({ getRuntime: () => runtime, describeBlocker });
+  assert.deepEqual(waitOf(named), { reason: 'model_busy', since: '2026-12-20T00:00:00.000Z',
+    blocking_session_id: 'sess_child_1', blocking_helper_title: 'Read the modules' });
+  assert.equal(named.getWork({ work_id: pending.work_id }).work.admission_wait.blocking_helper_title, 'Read the modules');
+  for (blocker of ['session_chat', 'sess_throws']) assert.equal(Object.hasOwn(waitOf(named), 'blocking_helper_title'), false, blocker);
+  blocker = 'sess_child_1';
+  const plain = new RuntimeApplicationService({ getRuntime: () => runtime });
+  assert.equal(Object.hasOwn(waitOf(plain), 'blocking_helper_title'), false);
+  // The closed projection takes the title only as a bounded string beside a blocker.
+  const projected = (wait) => {
+    scheduler.admissionWait = () => ({ reason: 'model_busy', since: 1, ...wait });
+    return plain.getSnapshot();
+  };
+  assert.equal(projected({ blocking_session_id: 'sess_child_1', blocking_helper_title: '' }).ok, true);
+  for (const wait of [{ blocking_session_id: 'sess_child_1', blocking_helper_title: 7 },
+    { blocking_session_id: null, blocking_helper_title: 'x' },
+    { blocking_session_id: 'sess_child_1', blocking_helper_title: 'x'.repeat(401) }]) {
+    assert.equal(projected(wait).error?.reason, 'runtime_projection_unavailable', JSON.stringify(wait).slice(0, 80));
+  }
+});

@@ -223,3 +223,15 @@ test('row 230 audit L4: a saved compaction or a moved trim mark changes the prev
   session.context_usage = { tool_trim_mark: 'call_7' };
   assert.notEqual(previewInputsKey(service, session), afterSnapshot);
 });
+
+test('row 257: the preview policy of a helper session captures nothing; an ordinary chat still captures', async () => {
+  const { service, calls, session } = fixture();
+  service.configService = { getState: () => ({ memory: { useInChats: true } }) };
+  session.session_type = 'helper';
+  await previewContext(service, 's1');
+  assert.equal(calls[0].params.memory_policy.capture, 'off');
+  session.session_type = 'chat';
+  session.updated_at = 'now-a-chat';
+  await previewContext(service, 's1');
+  assert.equal(calls.filter((call) => call.method === 'context.preview').at(-1).params.memory_policy.capture, 'auto');
+});

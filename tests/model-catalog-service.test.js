@@ -550,3 +550,26 @@ test('refresh rejects oversized remote payloads without replacing the catalog', 
     assert.equal(svc.getCatalog().catalogVersion, 1);
   });
 })();
+
+test('Local only returns the current catalog without a request or a throttle stamp', async () => {
+  let local = true;
+  let requests = 0;
+  const svc = makeService({
+    nowProvider: () => 5000,
+    fetchImpl: async () => { requests += 1; return jsonResponse(catalog(4)); },
+  });
+  svc.isLocalOnly = () => local;
+  assert.equal((await svc.refresh()).catalogVersion, 1);
+  assert.equal((await svc.refresh({ force: true })).catalogVersion, 1);
+  assert.equal(requests, 0);
+  local = false;
+  assert.equal((await svc.refresh()).catalogVersion, 4);
+  assert.equal(requests, 1);
+});
+
+test('the isLocalOnly option reaches the refresh', async () => {
+  let requests = 0;
+  const svc = new ModelCatalogService({ isLocalOnly: () => true, fetchImpl: async () => { requests += 1; } });
+  await svc.refresh();
+  assert.equal(requests, 0);
+});

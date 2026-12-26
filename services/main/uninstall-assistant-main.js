@@ -18,6 +18,7 @@ const { UNINSTALL_CHANNELS, UNINSTALL_EXIT_CODES } = require('../data-lifecycle/
 const { ShellConfigService } = require('../shell-config-service');
 const { resolveUiLanguage } = require('../i18n-main');
 const { createArchiveDestinationGate } = require('./archive-destination-gate');
+const { getBootLocaleChannel } = require('./boot-locale');
 const { createRemovalPreparation, normalizeArchiveOptions } = require('./data-lifecycle-ipc-registration');
 const { createTrustedSenderAuthorizer } = require('./ipc-sender-authorization');
 const { getStorageRoot } = require('./storage-roots');
@@ -170,6 +171,11 @@ function createUninstallAssistantWindow({
   } catch (_error) {
     // Language projection is optional; the renderer falls back to storage.
   }
+  try {
+    getBootLocaleChannel({ ipcMain, log })?.prepare(window.webContents, query.jennyUiLanguage, authorize);
+  } catch (_error) {
+    // Without a prepared catalog the window starts with its English source strings.
+  }
   const loadPromise = window.loadFile(UNINSTALL_DOCUMENT_PATH, { query });
   if (loadPromise && typeof loadPromise.catch === 'function') {
     void loadPromise.catch(() => {
@@ -180,7 +186,7 @@ function createUninstallAssistantWindow({
   return window;
 }
 
-async function runStandaloneUninstallAssistant({ app, BrowserWindow, ipcMain, dialog, nativeImage, rootDir } = {}) {
+async function runStandaloneUninstallAssistant({ app, BrowserWindow, ipcMain, dialog, rootDir } = {}) {
   const lock = app.requestSingleInstanceLock({ mode: 'uninstall-assistant' });
   if (!lock) {
     app.exit(UNINSTALL_EXIT_CODES.HELPER_FAILURE);
@@ -200,7 +206,7 @@ async function runStandaloneUninstallAssistant({ app, BrowserWindow, ipcMain, di
     appVersion: app.getVersion(),
     sessionStore,
     runtimeArchivePort: createOfflineRuntimeArchivePort({ userDataPath, sessionStore }),
-    attachmentStore: new AttachmentAssetStore({ rootDir: path.join(userDataPath, 'attachments'), nativeImage }),
+    attachmentStore: new AttachmentAssetStore({ rootDir: path.join(userDataPath, 'attachments') }),
     shellConfigService: new ShellConfigService({ userDataPath, resourcesPath: process.resourcesPath }),
     prepareForRemoval: createRemovalPreparation({
       flush: () => sessionStore.flushAsync(),

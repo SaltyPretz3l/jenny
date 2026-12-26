@@ -8,8 +8,10 @@
   'use strict';
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
+  const jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, params); };
   const TERMINAL = new Set([
     'completed', 'partial', 'failed', 'cancelled', 'rejected', 'skipped_budget',
+    'background', // row 257 1C: the call is over for this helper; it runs on and reports later
   ]);
 
   function normalizeText(value, max = 1000) {
@@ -81,18 +83,20 @@
     return carried;
   }
 
-  // Reduced transcript (already bounded and redacted by Electron), in order.
+  // Reduced transcript (already bounded and redacted by Electron), in order. A saved report holds at most 80 entries
+  // with notes of 1,500 characters; a helper's own chat (renderer-subagent-session-detail.js) more of both.
   const TRANSCRIPT_STATUSES = ['running', 'completed', 'failed', 'interrupted'];
-  function normalizeTranscript(value) {
+  const HINT_KINDS = ['lines', 'matches', 'files', 'changes'];
+  function normalizeTranscript(value, { entries = 80, note = 1500 } = {}) {
     if (!Array.isArray(value)) return [];
-    return value.slice(0, 80).map((entry) => {
+    return value.slice(0, entries).map((entry) => {
       if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
       const ms = Number.isSafeInteger(entry.ms) && entry.ms >= 0 ? entry.ms : 0;
       if (entry.kind === 'thought') {
-        return { kind: 'thought', text: normalizeText(entry.text, 1500), live: entry.live === true, truncated: entry.truncated === true, ms };
+        return { kind: 'thought', text: normalizeText(entry.text, note), live: entry.live === true, truncated: entry.truncated === true, ms };
       }
       if (entry.kind === 'text') {
-        const text = normalizeText(entry.text, 1500);
+        const text = normalizeText(entry.text, note);
         return text ? { kind: 'text', text, truncated: entry.truncated === true } : null;
       }
       const tool = entry.kind === 'tool' ? normalizeText(entry.tool, 64) : '';
@@ -105,6 +109,7 @@
         output: normalizeText(entry.output, 2000),
         outputChars: Number.isSafeInteger(entry.output_chars) && entry.output_chars > 0 ? entry.output_chars : 0,
         errorCode: normalizeText(entry.error_code, 64), ms,
+        ...(HINT_KINDS.includes(entry.hint?.kind) ? { hint: entry.hint } : {}),
       };
     }).filter(Boolean);
   }
@@ -113,7 +118,7 @@
     if (status === 'completed') return 'success';
     if (status === 'failed') return 'danger';
     if (status === 'partial' || status === 'skipped_budget') return 'warning';
-    if (status === 'cancelled' || status === 'rejected' || status === 'queued') return 'muted';
+    if (status === 'cancelled' || status === 'rejected' || status === 'queued' || status === 'background') return 'muted';
     return 'pending';
   }
 
@@ -138,45 +143,61 @@
     }).filter(Boolean);
   }
 
-  // Consecutive successful calls of one tool on one target collapse into one group.
-  function groupSteps(steps) {
-    const groups = [];
-    (Array.isArray(steps) ? steps : []).forEach((step, start) => {
-      const mergeable = step.ok && step.status !== 'running' && step.status !== 'interrupted';
-      const last = groups[groups.length - 1];
-      if (mergeable && last?.mergeable && last.tool === step.tool && last.target === (step.target || '')) {
-        last.calls.push(step);
-        if (step.range && !last.ranges.includes(step.range)) last.ranges.push(step.range);
-        return;
-      }
-      groups.push({
-        start,
-        tool: step.tool,
-        display: step.display,
-        target: step.target || '',
-        mergeable,
-        ranges: step.range ? [step.range] : [],
-        calls: [step],
-      });
-    });
-    // A whole-file read has no range: a merged list would read as if it did.
-    for (const group of groups) {
-      if (group.calls.some((call) => !call.range)) group.ranges = [];
-    }
-    return groups;
+  // The helper's own "PARTIAL: what is left" line (services/backend/session-report-records.js, helperReport), taken
+  // off the report: `left` is the rest of that line without emphasis or backticks.
+  const PARTIAL_RE = /^[\s>#*_`]*partial[*_`]*\s*:/iu;
+  function splitReport(text) {
+    const value = typeof text === 'string' ? text : '';
+    const lead = value.match(PARTIAL_RE);
+    if (!lead) return { left: '', body: value };
+    const rest = value.slice(lead[0].length);
+    const end = rest.indexOf('\n');
+    const left = (end < 0 ? rest : rest.slice(0, end)).replace(/\*+|`+/g, '').replace(/(^|\s)_+|_+(?=\s|$)/g, '$1').trim();
+    return { left, body: end < 0 ? '' : rest.slice(end + 1).replace(/^(\s*\n)+/, '') };
+  }
+
+  // The transcript, or the step log as tool entries when a report kept only that.
+  function transcriptEntries(child) {
+    if (child?.transcript?.length) return child.transcript;
+    return (child?.steps || []).map((step) => ({
+      kind: 'tool', tool: step.tool, display: step.display, input: '', output: '', target: step.target || '', range: step.range || '',
+      status: TRANSCRIPT_STATUSES.includes(step.status) ? step.status : (step.ok === false ? 'failed' : 'completed'), ...(step.detail ? { output: step.detail } : {}),
+    }));
+  }
+
+  // "13 searches, 8 files read, 4 Git checks": at most three kinds by name, the rest as other steps.
+  const WORK_KINDS = [
+    [['grep_search', 'glob_files', 'grep', 'glob'], (count) => jtn('chat.subagentMonitor.work.searches', count, { count }, '{count} search', '{count} searches')],
+    [['read_file'], (count) => jtn('chat.subagentMonitor.work.read', count, { count }, '{count} file read', '{count} files read')],
+    [['write_file', 'edit_file'], (count) => jtn('chat.subagentMonitor.work.edits', count, { count }, '{count} file edit', '{count} file edits')],
+    [['git_log', 'git_show', 'git_status', 'git_diff'], (count) => jtn('chat.subagentMonitor.work.git', count, { count }, '{count} Git check', '{count} Git checks')],
+    [['run_command', 'run_temp_script', 'python_execute'], (count) => jtn('chat.subagentMonitor.work.commands', count, { count }, '{count} command', '{count} commands')],
+    [['web_search', 'fetch_url'], (count) => jtn('chat.subagentMonitor.work.web', count, { count }, '{count} web page', '{count} web pages')],
+  ];
+  function workSummary(child) {
+    const counted = Object.entries(child?.toolCounts || {}).filter(([, count]) => Number.isSafeInteger(count) && count > 0);
+    const calls = counted.length ? counted : transcriptEntries(child).filter((entry) => entry.kind === 'tool').map((entry) => [entry.tool, 1]);
+    const sum = (list) => list.reduce((total, [, count]) => total + count, 0);
+    const named = WORK_KINDS.map(([tools, label]) => [sum(calls.filter(([tool]) => tools.includes(tool))), label])
+      .filter(([count]) => count).slice(0, 3);
+    const rest = sum(calls) - named.reduce((total, [count]) => total + count, 0);
+    const parts = named.map(([count, label]) => label(count));
+    if (rest) parts.push(jtn('chat.subagentMonitor.work.other', rest, { count: rest }, '{count} other step', '{count} other steps'));
+    return parts.join(jt('chat.toolRun.separator', ', '));
   }
 
   // Plain state word; terminalCopy refines it when a reason is present.
   function statusLabel(status) {
     const label = {
       completed: 'Completed',
-      partial: jt('chat.subagentMonitor.partiallyCompleted', 'Partially completed'),
+      partial: jt('chat.subagentMonitor.partlyDone', 'Partly done'),
       failed: 'Failed',
       cancelled: 'Cancelled',
       rejected: jt('chat.subagentMonitor.couldNotStart', 'Could not start'),
       skipped_budget: jt('chat.subagentMonitor.reachedWorkLimit', 'Reached its work limit'),
       stopping: jt('chat.subagentMonitor.stopping', 'Stopping…'),
       queued: 'Queued',
+      background: jt('chat.subagentMonitor.inBackground', 'Running in the background'),
     };
     return label[status] || 'Running';
   }
@@ -203,13 +224,25 @@
     }).filter(Boolean);
   }
 
+  // What only the helper's own chat knows in full (row 257): a saved report or a live frame holds this much of it.
+  function savedExtras(transcript) {
+    const note = (transcript || []).findLast((entry) => entry.kind === 'text');
+    return { failure: null, lastNote: note?.text || '', toolCounts: null, transcriptDroppedFrom: 'end' };
+  }
+
   function childFromReport(value, index) {
     const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
-    const status = normalizeText(source.status, 40).toLowerCase() || 'failed';
+    const said = normalizeText(source.status, 40).toLowerCase() || 'failed';
+    // A helper sent to the background has no answer yet: its text is the model's note (raw ids, which tool to call next).
+    const inBackground = said === 'background';
+    const answer = inBackground ? '' : normalizeText(source.answer, 4000);
+    // A helper that opened its report with PARTIAL did not finish, whatever an older report calls it.
+    const status = said === 'completed' && PARTIAL_RE.test(answer) ? 'partial' : said;
     const reason = normalizeText(source.terminal_reason, 64).toLowerCase();
     const steps = normalizeSteps(source.steps);
     const budget = source.budget && typeof source.budget === 'object' ? { ...source.budget } : {};
     const usage = normalizeUsage(source.usage);
+    const transcript = normalizeTranscript(source.transcript);
     const used = Number.isSafeInteger(budget.tool_results_used) && budget.tool_results_used > 0 ? budget.tool_results_used : 0;
     const maxTurns = Number.isSafeInteger(budget.max_steps) && budget.max_steps > 0 ? budget.max_steps : 0;
     const turnsUsed = Number.isSafeInteger(budget.iterations_used) && budget.iterations_used > 0 ? budget.iterations_used : 0;
@@ -223,11 +256,12 @@
       status,
       terminal: TERMINAL.has(status),
       success: status === 'completed',
-      summary: normalizeText(source.summary, 1000) || jt('chat.subagentMonitor.detailsUnavailable', 'Details unavailable.'),
-      answer: normalizeText(source.answer, 4000),
+      summary: inBackground ? jt('chat.subagentMonitor.working', 'Working on it.')
+        : normalizeText(source.summary, 1000) || jt('chat.subagentMonitor.detailsUnavailable', 'Details unavailable.'),
+      answer,
       answerTruncated: source.answer_truncated === true,
-      prompt: normalizeText(source.prompt, 2000),
-      transcript: normalizeTranscript(source.transcript),
+      prompt: source.prompt === '[redacted]' ? '' : normalizeText(source.prompt, 2000), // saved without it: the call's task fills it
+      transcript, ...savedExtras(transcript),
       transcriptDropped: Number.isSafeInteger(source.transcript_dropped) && source.transcript_dropped > 0 ? source.transcript_dropped : 0,
       stepLimit: maxTurns && turnsUsed >= maxTurns && (status === 'completed' || status === 'partial')
         && !['budget_exhausted', 'max_iterations_summary'].includes(reason)
@@ -235,7 +269,6 @@
       steps,
       stepCount: Math.max(steps.length, used),
       evidence: normalizeEvidence(source.evidence),
-      tools: Array.isArray(source.tools_used) ? source.tools_used.map((item) => normalizeText(item, 64)).filter(Boolean).slice(0, 20) : [],
       uncertainties: Array.isArray(source.uncertainties) ? source.uncertainties.map((item) => normalizeText(item, 300)).filter(Boolean).slice(0, 8) : [],
       usage,
       budget,
@@ -293,11 +326,11 @@
       success: source.childSuccess === true || source.success === true,
       summary: normalizeText(source.summary, 240) || jt('chat.subagentMonitor.working', 'Working on it.'),
       answer: '', answerTruncated: false, prompt: '', stepLimit: null,
-      transcript: activity?.transcript || [], transcriptDropped: 0,
+      transcript: activity?.transcript || [], transcriptDropped: 0, ...savedExtras(activity?.transcript),
       steps: activity?.steps || [], stepCount: activity?.step_count || 0,
       activity,
       reasoningEffort: normalizeText(source.reasoningEffort, 16),
-      evidence: [], tools: [], uncertainties: [],
+      evidence: [], uncertainties: [],
       usage: normalizeUsage(source.usage),
       budget: {}, error: null, elapsedMs: 0,
       model: normalizeText(source.model, 138),
@@ -386,6 +419,8 @@
       const tasks = Array.isArray(terminal.report.tasks) ? terminal.report.tasks : [];
       children = tasks.map(childFromReport);
       status = normalizeText(terminal.report.status, 40).toLowerCase() || 'failed';
+      // The call is over, the helper is not: its own work reports later.
+      if (children.length && children.every((child) => child.status === 'background')) status = 'background';
       usage = normalizeUsage(terminal.report.usage);
       authoritative = true;
     } else if (terminal?.kind === 'single') {
@@ -404,6 +439,7 @@
       if (children.some((child) => ['running', 'queued', 'stopping'].includes(child.status))) status = 'running';
       else if (children.some((child) => child.status === 'failed')) status = 'failed';
       else if (children.every((child) => child.status === 'completed')) status = 'completed';
+      else if (children.every((child) => child.status === 'background')) status = 'background';
       else status = children.some((child) => child.terminal) ? 'partial' : 'queued';
     }
     children.sort((a, b) => a.ordinal - b.ordinal);
@@ -462,8 +498,9 @@
         done: terminalCopy(selected?.terminalReason, status),
         waiting: jt('chat.subagentMonitor.waitingOnChild', 'Waiting on child'),
       }[parentStateKey] || jt('chat.subagentMonitor.synthesizingResults', 'Synthesizing results'),
-      summaryLabel: terminal?.kind === 'batch' || children.length > 1 ? jt('chat.subagentMonitor.delegatedResearch', 'Delegated research') : (selected?.label || jt('chat.subagentMonitor.delegatedResearch', 'Delegated research')),
-      statusCopy: terminalCopy(selected?.terminalReason, status),
+      summaryLabel: (children.length === 1 && selected?.label) || jt('chat.subagentMonitor.delegatedResearch', 'Delegated research'),
+      // True before and after that helper finishes: this row is not told when it does.
+      statusCopy: status === 'background' ? jt('chat.subagentMonitor.sentToBackground', 'Sent to the background') : terminalCopy(selected?.terminalReason, status),
     };
   }
 
@@ -545,7 +582,8 @@
       parentState: monitor.parentState,
       usage: monitor.usage,
       children: monitor.children.map((child) => ({
-        ...child, elapsedMs: 0, startedAt: 0, updatedAt: 0, transcript: child.transcript.length,
+        ...child, elapsedMs: 0, startedAt: 0, updatedAt: 0,
+        transcript: child.transcript.map((entry) => (entry.live ? 'live' : `${entry.status || ''}${(entry.output || entry.text || entry.input || '').length}`)).join(),
         activity: child.activity && { ...child.activity, transcript: child.activity.transcript_version },
       })),
     };
@@ -559,6 +597,19 @@
     return `${minutes}m ${String(remainder).padStart(2, '0')}s`;
   }
 
+  // Why a helper that edits files could not start (row 257 Wave 4), for the launcher and Follow up; '' for any other reason.
+  function writeRefusalCopy(reason) {
+    switch (reason) {
+      case 'write_unavailable': return jt('chat.subagentWrite.off', 'Helpers that edit files are turned off. Turn them on in Settings > Chat.');
+      case 'write_mode': return jt('chat.subagentWrite.mode', "This chat's mode doesn't allow editing files.");
+      case 'write_no_folder': return jt('chat.subagentWrite.noFolder', 'This chat has no project folder to edit.');
+      case 'write_capacity': return jt('chat.subagentWrite.capacity', 'Too many helpers are editing files. Wait for one to finish.');
+      case 'write_backlog': return jt('chat.subagentWrite.backlogFull', "Nine helper copies are waiting in this project. Merge or discard some, or delete old ones from this chat's branch menu.");
+      case 'write_worktree_failed': return jt('chat.subagentWrite.worktreeFailed', "A copy of the project couldn't be made for this helper.");
+      default: return '';
+    }
+  }
+
   function formatTokens(value) {
     if (value === undefined || value === null || value === '') return jt('chat.subagentMonitor.tokensNotReported', 'Tokens not reported');
     const count = Number(value);
@@ -568,20 +619,29 @@
     return String(Math.round(count));
   }
 
+  // An API or team model by its own name, as the composer's picker shows it.
+  const modelNames = () => globalThis.rendererComposerModelPickerUtils || (typeof require === 'function' ? require('./renderer-composer-model-picker-utils') : null);
+  const shownModel = (id) => modelNames()?.displayModelId(id) || id;
+
   return {
+    shownModel,
     buildMonitorFromMessages,
     buildMonitorViewModel,
     extractTerminalReport,
     formatElapsed,
     hasDelegationData,
     formatTokens,
-    groupSteps,
     normalizeUsage,
     normalizeChildActivity,
+    normalizeTranscript,
     carryTranscript,
     selectLiveDelegationSteps,
     signatureState,
+    splitReport,
+    transcriptEntries,
+    workSummary,
     terminalCopy,
     toneForStatus,
+    writeRefusalCopy,
   };
 });

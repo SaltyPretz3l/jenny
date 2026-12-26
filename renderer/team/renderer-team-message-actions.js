@@ -41,6 +41,7 @@
   function menuApi() { return (globalThis.inventory && globalThis.inventory.contextMenu) || globalThis.inventoryContextMenu || null; }
   function fallback() { return globalThis.rendererTeamContextFallback || (typeof require === 'function' ? require('./renderer-team-context-fallback') : null); }
   function jenny() { return globalThis.rendererTeamChannelJenny || (typeof require === 'function' ? require('./renderer-team-channel-jenny') : null); }
+  const ticketLinks = () => globalThis.rendererTeamTicketLinks || (typeof require === 'function' ? require('./renderer-team-ticket-links') : null); // row 272
   const teamModal = () => globalThis.rendererTeamModal || (typeof module === 'object' && module.exports ? require('./renderer-team-modal') : null);
   function isTextField(el) { return Boolean(el && (el.isContentEditable || /^(TEXTAREA|INPUT|SELECT)$/.test(el.tagName))); }
 
@@ -68,6 +69,8 @@
       say: (text) => sayCopied(text), focusRow: (id) => { const row = rowOf(id); if (row) row.focus(); } });
     // Pin to board… (row 223 Phase 7): the list and its toast are drawn in the same host as the popover, which a redraw of the row leaves alone.
     const pins = pinModule.createPin({ teamId, call: (method, payload) => writes.call(method, payload), errorText: (error) => reason({ error }), host: () => root.closest('.team-thread') || root.closest('.team-main') || root });
+    const tickets = ticketLinks().createConversation({ root, teamId, where: channelId.startsWith('chan_dm_') ? null : { channel_id: channelId }, project: () => ctx().project || null,
+      ctx: () => { const c = ctx(); return { me: c.me, online: c.online, canWrite: c.canWrite, nameOf: c.nameOf, textName: c.knownName }; }, errorText: (error) => reason({ error }), redraw, say: (text) => sayCopied(text) });
     const modal = teamModal().createModalHost({ id: inThread ? 'team-thread-msg-modal' : 'team-msg-modal', doc: () => root.ownerDocument });
     const offChat = chat.subscribe?.((change) => { if (change?.team_id === teamId && confirm) { if (inThread) queueMicrotask(syncModal); else syncModal(); } });
     // An edit or delete of this message that is queued (not failed): a second one would be built on the old rev.
@@ -173,7 +176,7 @@
       });
     }
 
-    // What the timeline draws for a message row: { sig, edit, chips, facts, foot, acts, after, versionsOpen }.
+    // What the timeline draws for a message row: { sig, edit, chips, pin, facts, foot, acts, after, versionsOpen }.
     function parts(message, related, c, extra = {}) {
       if (confirm) syncModal();
       if (editing && editing.id === message.id) return { sig: 'edit', edit: editHtml(), foot: '', acts: '', after: '', versionsOpen: false };
@@ -183,8 +186,9 @@
       const after = verSig ? receipts.inlineVersionsHtml(message, c, root.ownerDocument) : '';
       const foot = related.map((entry) => entryFoot(entry, c)).join('')
         + (notes.has('msg:' + message.id) ? failed(notes.get('msg:' + message.id)) : '') + mark.note;
-      return { sig: [foot, mark.sig, seen, verSig, c.canWrite, c.isOwner, c.online, decisions.sig(message.id)].join('|'), edit: '', chips: mark.chips, facts: mark.facts + seen,
-        foot: foot + decisions.html(message.id), acts: actsHtml(Boolean(message.deleted), c), after, versionsOpen: Boolean(verSig) };
+      const made = message.deleted ? { html: '', sig: '' } : tickets.partFor([message.id], message.text, message.author?.kind === 'jenny');
+      return { sig: [foot, mark.sig, seen, verSig, c.canWrite, c.isOwner, c.online, decisions.sig(message.id), made.sig].join('|'), edit: '', chips: mark.chips, pin: mark.pin, facts: seen,
+        foot: foot + decisions.html(message.id), acts: actsHtml(Boolean(message.deleted), c), after: after + made.html, versionsOpen: Boolean(verSig) };
     }
 
     // A queued or failed post's foot.
@@ -446,6 +450,7 @@
         const project = (c.kind === 'project' || c.kind === 'project_sub') && c.project ? c.project : null;
         first.push(decisions.menuItem({ project, writer: Boolean(project && c.canWrite && (project.role === 'writer' || project.role === 'admin')),
           open: () => decisions.open({ key: id, project, ref: { kind: 'message', channel_id: channelId, message_id: id }, text: message.text, nameOf: c.knownName }) }));
+        first.push(tickets.menuItem({ source: c.direct ? null : { kind: 'message', channel_id: channelId, message_id: id }, text: message.text }));
         const ask = sendToJennyItem(message, c);
         if (ask) first.push(ask);
       }
@@ -495,6 +500,8 @@
         ariaLabel: jt('team.acts.label', 'Message actions'), items,
         onHide: () => { menuOpen = false; gone.disconnect(); root.removeEventListener('scroll', close, true); if (anchor.isConnected) anchor.setAttribute('aria-expanded', 'false'); } });
       const shown = doc.querySelector('.team-msg-menu');
+      const win = row.ownerDocument.defaultView; // measured mid-entrance the menu reads short: clamp again by its laid-out height
+      if (shown && parseFloat(shown.style.top) + shown.offsetHeight > win.innerHeight - 4) shown.style.top = Math.max(0, win.innerHeight - shown.offsetHeight - 4) + 'px';
       for (const item of items) { const el = shown && item.shortcutHint && item.value ? shown.querySelector('[data-value="' + item.value + '"]') : null; if (!el) continue; el.setAttribute('aria-keyshortcuts', item.shortcutKeys || item.shortcutHint); const hint = el.querySelector('.inv-context-menu-shortcut'); if (hint) hint.setAttribute('aria-hidden', 'true'); }
     }
 
@@ -561,10 +568,8 @@
       if (event.key === 'Delete') { event.preventDefault(); askDelete(row.dataset.messageId); }
     }
 
-    root.addEventListener('click', onClick);
-    root.addEventListener('keydown', onKeydown);
-    root.addEventListener('input', onInput);
-    root.addEventListener('contextmenu', onContextMenu);
+    const listeners = Object.entries({ click: onClick, keydown: onKeydown, input: onInput, contextmenu: onContextMenu });
+    for (const [type, handler] of listeners) root.addEventListener(type, handler);
 
     return {
       parts, pendingParts, editLast, backToEdit,
@@ -573,13 +578,10 @@
         confirm = null;
         modal.dispose();
         offChat?.();
-        root.removeEventListener('click', onClick);
-        root.removeEventListener('keydown', onKeydown);
-        root.removeEventListener('input', onInput);
-        root.removeEventListener('contextmenu', onContextMenu);
+        for (const [type, handler] of listeners) root.removeEventListener(type, handler);
         if (menuOpen) { const menu = menuApi(); if (menu && typeof menu.hide === 'function') menu.hide({ restoreFocus: false }); }
         if (copied) { clearTimeout(copied.timer); copied.el.remove(); copied = null; }
-        decisions.dispose();
+        decisions.dispose(); tickets.dispose();
         pins.dispose();
         marks.dispose();
         receipts.dispose();

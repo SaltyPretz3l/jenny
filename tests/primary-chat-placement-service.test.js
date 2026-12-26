@@ -169,3 +169,12 @@ test('review fixes: a dotted spelling, a folder taken meanwhile, and a bind that
   assert.deepEqual([...moved.projects.keys()], ['general', 'pr_taken']);
   assert.equal(moved.history.length, 0);
 });
+
+test('row 257: projects_list neither counts a helper session nor moves the latest activity for it', async () => {
+  const h = harness();
+  h.sessions.push({ id: 'helper_1', project_id: 'pr_taken', session_type: 'helper', updated_at: '2026-12-01T09:00:00Z' });
+  const answer = await h.service.list({ caller_session_id: PRIMARY });
+  const taken = answer.projects.find((project) => project.id === 'pr_taken');
+  assert.equal(taken.chat_count, 1, 'the ordinary chat is still counted, the helper is not');
+  assert.equal(taken.last_activity_at, '2026-11-02T09:00:00Z');
+});

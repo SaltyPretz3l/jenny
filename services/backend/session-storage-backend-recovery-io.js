@@ -12,6 +12,7 @@ const {
   safeEmitLog,
 } = require('./session-store-logging');
 const { sanitizeSessionId } = require('./session-storage-fs-utils');
+const { migrateSessionFileRecord } = require('./session-storage-migration');
 const {
   readsNewerSchema,
   enterNewerSchemaFreeze,
@@ -141,7 +142,7 @@ const recoveryIoMethods = {
         errorCode: 'not_a_session_record', errorMessage: 'chat file is not a session record',
       });
     }
-    return this._normalizeSession(sessionId, sessionRecordOf(raw));
+    return this._normalizeSession(sessionId, migrateSessionFileRecord(this, sessionId, raw));
   },
 
   _quarantineAndRecoverCorruptSession(sessionId, readStatus) {
@@ -249,7 +250,7 @@ const recoveryIoMethods = {
         continue;
       }
       noteJournalStatus(this, sessionId, readStatus);
-      const normalized = this._normalizeSession(sessionId, sessionRecord);
+      const normalized = this._normalizeSession(sessionId, migrateSessionFileRecord(this, sessionId, raw));
       this._loadedSessions.set(sessionId, normalized);
       this._sessionLru.add(sessionId);
       this._trackActiveTurn(sessionId, normalized);

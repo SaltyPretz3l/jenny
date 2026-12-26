@@ -41,7 +41,7 @@ function wavBytes() {
 function fixture(t) {
   const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-media-intake-'));
   t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
-  const assetStore = new AttachmentAssetStore({ rootDir, nativeImage: null });
+  const assetStore = new AttachmentAssetStore({ rootDir });
   const audioFile = (name) => {
     const file = path.join(rootDir, name);
     fs.writeFileSync(file, 'not really audio');

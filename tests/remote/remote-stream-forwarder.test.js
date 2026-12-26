@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 
 const { createStreamForwarder } = require('../../services/remote/remote-stream-forwarder');
+const { createSessionAccess } = require('../../services/remote/remote-session-access');
 
 function createFakes({ visible = ['s1'] } = {}) {
   const visibleSet = new Set(visible);
@@ -227,6 +228,36 @@ test('the published payloads carry no extra fields from the source event', () =>
   assert.equal(JSON.stringify(fakes.calls).includes('secret'), false);
 });
 
+test('row 277: a card or question answered on the PC reaches the phone at once, marked as an answer', () => {
+  const answered = (event) => {
+    const fakes = createFakes();
+    make(fakes).start();
+    fakes.backend.emit('chat-stream', { ...EVENT, ...event });
+    return fakes.calls.filter((call) => call.type === 'pending_changed').map((call) => call.payload);
+  };
+  for (const status of ['approved', 'denied', 'cancelled', 'timeout']) {
+    assert.deepEqual(answered({ type: 'tool_use', callId: 'c1', approvalId: 'a1', status }), [{ stream_id: 'st1', answered: true }], status);
+  }
+  assert.equal(answered({ type: 'tool_result', callId: 'c1', toolName: 'ask_user' }).length, 1);
+  // The card appearing, its step running, and a step that never asked are not answers.
+  for (const event of [
+    { type: 'tool_use', approvalId: 'a1', status: 'pending_approval' }, { type: 'tool_use', approvalId: 'a1', status: 'running' },
+    { type: 'tool_use', status: 'approved' }, { type: 'tool_result', toolName: 'read_file' },
+    // Full Auto or a rule answered: no phone ever had a card, and there can be many of these a minute.
+    { type: 'tool_use', approvalId: 'a1', status: 'approved', answeredWithoutCard: true },
+  ]) assert.deepEqual(answered({ callId: 'c1', ...event }), [], JSON.stringify(event));
+});
+
+test('row 277: text the turn took back is announced after its deltas, and a reset that erases nothing is not', () => {
+  const fakes = createFakes();
+  make(fakes).start();
+  fakes.backend.emit('chat-stream', { ...EVENT, type: 'stream_reset', discard_scope: 'none', reason: 'tool_continuation' });
+  assert.deepEqual(fakes.calls, []);
+  for (const scope of ['all', 'live_slice']) fakes.backend.emit('chat-stream', { ...EVENT, type: 'stream_reset', discard_scope: scope });
+  assert.deepEqual(fakes.calls.map((call) => call.type || call.kind), ['flush', 'draft_discarded', 'flush', 'draft_discarded']);
+  assert.deepEqual(fakes.calls[1].payload, { stream_id: 'st1' });
+});
+
 test('emitSessionsChanged is wrapped: previous first, then a filtered sessions_changed', () => {
   const fakes = createFakes({ visible: ['s1', 's2'] });
   const order = [];
@@ -310,4 +341,21 @@ test('a wrapper called after stop only passes through to the previous function',
 
 test('the constructor needs its three dependencies', () => {
   assert.throws(() => createStreamForwarder({}), TypeError);
+});
+
+test('row 257: a stream event for a helper session is never forwarded; the ordinary chat still is', () => {
+  const rows = new Map([
+    ['s1', { id: 's1', title: 'Chat' }],
+    ['h1', { id: 'h1', title: 'Helper', session_type: 'helper' }],
+  ]);
+  const fakes = createFakes();
+  fakes.backend.sessionStore = { getSessionSummary: (id) => rows.get(id) || null, listSessions: () => [...rows.values()] };
+  fakes.backend.featureFlags = {};
+  fakes.sessionAccess = createSessionAccess({ backendService: fakes.backend, lockdownGate: () => false });
+  make(fakes).start();
+  fakes.backend.emit('chat-stream', { sessionId: 'h1', streamId: 'sth', turnId: 'tuh', type: 'started', model: 'm' });
+  fakes.backend.emit('chat-stream', { sessionId: 'h1', streamId: 'sth', turnId: 'tuh', type: 'delta', channel: 'response', content: 'secret' });
+  assert.deepEqual(fakes.calls.filter((call) => call.kind !== 'flush'), [], 'nothing for the helper');
+  fakes.backend.emit('chat-stream', { ...EVENT, type: 'started', model: 'm' });
+  assert.equal(fakes.calls.filter((call) => call.kind === 'publish').length, 1, 'the ordinary chat is delivered');
 });

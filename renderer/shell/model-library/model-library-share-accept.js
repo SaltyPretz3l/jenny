@@ -136,7 +136,7 @@
         + P.section(jt('settings.models.share.saysTitle', 'What {sender} says about it', { sender: sender }), null, saysRows(offer.provenance || {}, sender))
         + '<div class="mshare-notes">' + P.status({ tone: 'warning', message: jt('settings.models.share.warn', 'Only accept models from people you trust. A model file can carry hidden behaviour, and a damaged or crafted file can crash or attack the program that loads it. Jenny checks that the file arrives exactly as {sender} sent it, not that it is safe.', { sender: sender }) })
         + (hostSide ? '' : '<p data-mshare-part="relay">' + esc(W.relay(owner ? W.name(owner.display_name) : '')) + '</p>')
-        + '<p>' + esc(jt('settings.models.share.noLoad', 'Nothing loads the model until you press Use.')) + '</p></div>';
+        + '<p>' + esc(jt('settings.models.share.noLoad', 'Nothing loads the model until you press Load.')) + '</p></div>';
       var buttons = rows.act(jt('settings.models.share.accept', 'Accept and download'), 'accept', {}, 'primary', jt('settings.models.share.acceptTip', 'Download it into the folder you picked'))
         + rows.act(jt('settings.models.share.decline', 'Decline'), 'accept-decline', {}, 'secondary', jt('settings.models.share.declineTip', 'Tell {sender} you do not want it', { sender: sender }))
         + rows.act(jt('settings.models.share.notNow', 'Not now'), 'accept-close', {}, 'ghost', jt('settings.models.share.notNowTip', 'Close; the offer stays in your Library'));

@@ -9,6 +9,7 @@ const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 
 const projectsUi = require('../renderer/shell/renderer-chats-panel-projects');
+const { buildChatsViewModel } = require('../renderer/shell/renderer-chats-panel-model');
 const { createChatsPanelController } = require('../renderer/shell/renderer-chats-panel');
 const actionButton = require('../renderer/inventory/action-button');
 const segmentedControl = require('../renderer/inventory/segmented-control');
@@ -37,7 +38,7 @@ test('readPrefs normalizes: missing, corrupt, wrong types and a bad mode all fal
   const mixed = projectsUi.readPrefs(memoryStorage(JSON.stringify({
     v: 1, mode: 'date', collapsed: { a: true, b: false, c: 'yes', '': true }, names: { a: ' Alpha ', b: 7, c: '' },
   })));
-  assert.deepEqual(mixed, { v: 1, mode: 'date', collapsed: { a: true }, names: { a: 'Alpha' } });
+  assert.deepEqual(mixed, { v: 1, mode: 'date', collapsed: { a: true, b: false }, names: { a: 'Alpha' } });
   const throwing = { getItem() { throw new Error('denied'); }, setItem() { throw new Error('denied'); } };
   assert.deepEqual(projectsUi.readPrefs(throwing), defaults);
   assert.doesNotThrow(() => projectsUi.writePrefs(throwing, { mode: 'date' }));
@@ -72,7 +73,6 @@ test('reads after writes are consistent and cached; an external change to the st
 
 test('the mutators write only when something changed', () => {
   const storage = memoryStorage();
-  projectsUi.setProjectCollapsed(storage, 'a', false);
   projectsUi.setGroupMode(storage, 'project');
   projectsUi.rememberNames(storage, {});
   projectsUi.pruneProjects(storage, ['a']);
@@ -86,7 +86,7 @@ test('the mutators write only when something changed', () => {
   projectsUi.setProjectsCollapsed(storage, ['a', 'b'], true);
   assert.deepEqual(projectsUi.readPrefs(storage).collapsed, { a: true, b: true });
   projectsUi.setProjectsCollapsed(storage, ['a', 'b'], false);
-  assert.deepEqual(projectsUi.readPrefs(storage).collapsed, {});
+  assert.deepEqual(projectsUi.readPrefs(storage).collapsed, { a: false, b: false });
 });
 
 test('pruneProjects drops unknown ids but keeps project_general', () => {
@@ -105,7 +105,7 @@ test('prefersProjectGroups is true unless the mode is date; expandProject remove
   assert.equal(projectsUi.prefersProjectGroups({}), true);
   projectsUi.setProjectCollapsed(windowRef.localStorage, 'a', true);
   projectsUi.expandProject(windowRef, 'a');
-  assert.deepEqual(projectsUi.readPrefs(windowRef.localStorage).collapsed, {});
+  assert.deepEqual(projectsUi.readPrefs(windowRef.localStorage).collapsed, { a: false });
   projectsUi.setGroupMode(windowRef.localStorage, 'date');
   assert.equal(projectsUi.prefersProjectGroups(windowRef), false);
   const hostile = { get localStorage() { throw new Error('blocked'); } };
@@ -263,7 +263,7 @@ test('clicking a header toggle collapses it: rows unmounted, state persisted, su
   h.controller.renderNow();
   assert.deepEqual(h.rowsIn('recent_project:project_alpha'), ['a1', 'a2', 'a3']);
   assert.equal(h.q('[data-project-toggle="project_alpha"] .inv-disclosure-chevron').classList.contains('is-open'), true, 'an open project turns its chevron down');
-  assert.deepEqual(h.stored().collapsed, {});
+  assert.deepEqual(h.stored().collapsed, { project_alpha: false });
 });
 
 test('search forces every section open without touching the stored preference', async (t) => {
@@ -360,7 +360,7 @@ test('the project menu: items per project, Open as Workspace folder, Show only, 
   assert.equal(h.menuLabels().at(-1), 'Expand all projects');
   h.pickMenu('Expand all projects');
   h.controller.renderNow();
-  assert.deepEqual(h.stored().collapsed, {});
+  assert.deepEqual(h.stored().collapsed, { project_alpha: false, project_beta: false, project_general: false });
 });
 
 test('Show only this project sets the filter and the list falls back to date groups', async (t) => {
@@ -385,7 +385,9 @@ test('the group-by button shows only with two projects; switching to By date re-
   assert.equal(button.dataset.chatsGroupBy, 'project');
   assert.equal(button.querySelector('.chats-project-filter-name').textContent, 'By project');
   assert.equal(button.getAttribute('aria-haspopup'), 'menu');
-  assert.ok(button.getAttribute('title') && button.getAttribute('aria-label'));
+  assert.equal(button.getAttribute('title'), 'Group chats: By project', 'the tooltip says it where a narrow panel shows only the icon');
+  assert.equal(button.getAttribute('aria-label'), 'Group chats: By project');
+  assert.ok(button.querySelector('svg.chats-group-by-icon'));
   button.focus();
   button.click();
   assert.deepEqual(h.qa('.inv-context-menu-item').map((item) => [item.textContent.trim(), item.getAttribute('aria-checked')]), [['Group by project', 'true'], ['Group by date', 'false']]);
@@ -425,7 +427,7 @@ test('starting a chat in a collapsed project opens it', async (t) => {
   h.q('[data-project-new="project_beta"]').click();
   await new Promise((resolve) => setTimeout(resolve, 5));
   assert.deepEqual(h.switcher.calls.newChat, ['project_beta']);
-  assert.deepEqual(h.stored().collapsed, {}, 'the new chat is not hidden in a closed project');
+  assert.deepEqual(h.stored().collapsed, { project_beta: false }, 'the new chat is not hidden in a closed project');
 });
 
 test('By date stays reachable while the list is grouped by the empty current project alone', async (t) => {
@@ -491,4 +493,48 @@ test('row 251: no "New project" without main\'s createFromFolder (hosted browser
   await ready(h);
   assert.equal(h.q('[data-chats-new-project]'), null);
   assert.ok(h.q('[data-chats-group-by]'));
+});
+
+test('row 261: on a new profile opening a closed project is remembered; an existing profile starts open', () => {
+  const run = (state) => {
+    const dom = new JSDOM('<!doctype html><body></body>');
+    const windowRef = { localStorage: memoryStorage() };
+    const menus = [];
+    const ctl = projectsUi.createProjectGroupsController({
+      state, documentRef: dom.window.document, windowRef, actionButton,
+      contextMenu: { show: (options) => menus.push(options.items.map((item) => item.label)) },
+      getSwitcher: () => makeSwitcher('project_alpha'), requestSwitcher: () => {}, scheduleRender: () => {},
+    });
+    const draw = () => {
+      const view = buildChatsViewModel({ sessions: SESSIONS, now: NOW, ...ctl.modelOptions() });
+      ctl.afterModel(view);
+      return Object.fromEntries(view.groups.filter((g) => g.kind === 'project').map((g) => [g.projectId, g.collapsed]));
+    };
+    const click = (name) => {
+      const button = dom.window.document.createElement('button');
+      button.setAttribute(name, 'project_beta');
+      button.getBoundingClientRect = () => ({ left: 0, bottom: 0 });
+      ctl.handleClick({ target: button, preventDefault() {} });
+    };
+    const stored = () => projectsUi.readPrefs(windowRef.localStorage).collapsed;
+    return { ctl, draw, click, stored, menus };
+  };
+
+  const fresh = run({ freshProfile: true });
+  assert.deepEqual(fresh.draw(), { project_alpha: false, project_beta: true, project_general: true });
+  fresh.click('data-project-toggle');
+  assert.deepEqual(fresh.stored(), { project_beta: false }, 'opening stores false');
+  assert.equal(fresh.draw().project_beta, false);
+  assert.equal(fresh.ctl.reveal('project_general', 1), true, 'the active chat opens its default-closed project');
+  assert.equal(fresh.stored().project_general, false);
+  assert.equal(fresh.ctl.reveal('project_alpha', 1), false, 'the active project was open already');
+  fresh.click('data-project-toggle');
+  assert.equal(fresh.draw().project_beta, true);
+
+  const existing = run({});
+  assert.deepEqual(existing.draw(), { project_alpha: false, project_beta: false, project_general: false });
+  assert.equal(existing.ctl.reveal('project_general', 1), false);
+  assert.deepEqual(existing.stored(), {});
+  existing.click('data-project-menu');
+  assert.ok(existing.menus[0].includes('Collapse all projects'));
 });

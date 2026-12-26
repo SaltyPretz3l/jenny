@@ -328,6 +328,7 @@ function setupHandlers({ phase = 'ready', rootId = ROOT_ID, enabled = true, serv
     read: async (...args) => { calls.push(['read', ...args]); return { ok: true, entry: null }; },
   };
   registerWorkspaceIpcHandlers(ipc, {}, {
+    authorization: { authorize: () => true },
     getRootContext: () => ({ rootPath: 'C:/w', rootId, generation: 1, phase }),
     ...(service === 'stub' ? { workspaceBackupService: stub } : {}),
     ...(userDataPath ? { userDataPath } : {}),
@@ -358,6 +359,7 @@ test('H1 IPC: a write captured under root A is refused once main switched to roo
   let context = { rootPath: 'C:/a', rootId: ROOT_ID, generation: 1, phase: 'ready' };
   const handlers = new Map();
   registerWorkspaceIpcHandlers({ handle: (channel, handler) => handlers.set(channel, handler), on() {} }, {}, {
+    authorization: { authorize: () => true },
     getRootContext: () => context, userDataPath, isWorkspaceBackupEnabled: () => true,
   });
   const call = (method, payload) => handlers.get(getBridgeChannel(method, 'invoke'))({}, payload);

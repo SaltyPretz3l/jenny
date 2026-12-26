@@ -2,7 +2,7 @@
 
 // renderer/chat/renderer-chat-path-open.js, project links: a file inside a registered project that
 // is not the current Workspace (the primary chat talks about every project) opens as a read-only
-// preview, with Open in IDE (switches the Workspace) and Copy Path on its menu.
+// preview, with Open in Workspace (switches the Workspace) and Copy Path on its menu.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -125,11 +125,11 @@ test('a throwing preview toasts too', async (t) => {
   assert.equal(h.calls.toasts.length, 1);
 });
 
-test('the menu offers Open Preview, Open in IDE and Copy Path, each doing its own job', async (t) => {
+test('the menu offers Open Preview, Open in Workspace and Copy Path, each doing its own job', async (t) => {
   const h = harness(NOTES_CODE);
   t.after(h.dispose);
   assert.equal(contextMenu(h.dom, 'code').defaultPrevented, true);
-  assert.deepEqual(labels(h), ['Open Preview', 'Open in IDE', 'Copy Path']);
+  assert.deepEqual(labels(h), ['Open Preview', 'Open in Workspace', 'Copy Path']);
   const [preview, ide, copy] = h.calls.menus[0].items;
   await preview.action();
   assert.equal(h.calls.preview.length, 1);
@@ -148,7 +148,7 @@ test('the hover more button works for a project path and opens the same menu', (
   const more = h.dom.window.document.querySelector('.chat-path-more');
   assert.ok(more, 'a project chip gets the more button');
   more.dispatchEvent(new h.dom.window.MouseEvent('click', { bubbles: true, cancelable: true }));
-  assert.deepEqual(labels(h), ['Open Preview', 'Open in IDE', 'Copy Path']);
+  assert.deepEqual(labels(h), ['Open Preview', 'Open in Workspace', 'Copy Path']);
   assert.equal(h.calls.menus[0].anchorEl, more);
   assert.deepEqual(h.calls.preview, [], 'opening the menu opens nothing');
 });
@@ -163,7 +163,7 @@ test('off the chat page the click never switches the Workspace and the menu drop
   assert.deepEqual(h.calls.preview, []);
   assert.equal(h.calls.projectIde.length, 0);
   contextMenu(h.dom, 'code');
-  assert.deepEqual(labels(h), ['Open in IDE', 'Copy Path']);
+  assert.deepEqual(labels(h), ['Open in Workspace', 'Copy Path']);
 });
 
 test('without the IDE hook the menu is Open Preview and Copy Path', (t) => {
@@ -206,7 +206,7 @@ test('attach publishes the project roots to the shared context', (t) => {
   assert.equal(pathResolve.getContext().workspaceRoot, 'G:\\workspace');
 });
 
-test('the preview panel Open in IDE seam: a project open event is claimed and switches through the project hook', async (t) => {
+test('the preview panel Open in Workspace seam: a project open event is claimed and switches through the project hook', async (t) => {
   const h = harness('');
   t.after(h.dispose);
   const event = new h.dom.window.CustomEvent('ide:open-file-at-line', { detail: { projectId: 'p-notes', path: 'a.md', line: 3, preferIde: true }, bubbles: true, cancelable: true });
@@ -266,7 +266,7 @@ test('prose paths in a project become chips with no workspace root, and a click 
 });
 
 // Pin to board (row 150 slice C5): a file of this Workspace gets one item from the chat's pin entry; no other kind of target does.
-test('a Workspace file\'s path menu offers Pin to board after Open in IDE, with the file\'s path; other targets and a declining entry offer none', (t) => {
+test('a Workspace file\'s path menu offers Pin to board after Open in Workspace, with the file\'s path; other targets and a declining entry offer none', (t) => {
   const asked = [];
   const entry = { pinMenuItem: (args) => { asked.push(args); return { label: 'Pin to board', action() {} }; } };
   const build = (body, bindings) => {
@@ -286,7 +286,7 @@ test('a Workspace file\'s path menu offers Pin to board after Open in IDE, with 
   };
   const inRoot = build('<p><code>src/app.js</code></p>', entry);
   const labels = inRoot.menuLabels();
-  assert.ok(labels.indexOf('Pin to board') > labels.indexOf('Open in IDE') && labels.indexOf('Open in IDE') >= 0, labels.join(' | '));
+  assert.ok(labels.indexOf('Pin to board') > labels.indexOf('Open in Workspace') && labels.indexOf('Open in Workspace') >= 0, labels.join(' | '));
   assert.equal(labels.filter((label) => label === 'Pin to board').length, 1);
   assert.equal(asked.length, 1);
   assert.deepEqual(asked[0].item, { kind: 'file', path: 'src/app.js' });

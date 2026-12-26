@@ -142,7 +142,7 @@
       state.chats = d.store.chatsFromLayout(next, state.chats);
       layout = d.store.layoutFromChats(state.chats);
       save();
-      if (drawer && drawer.isMaximized()) render(); else workbench.render(); // a maximized pane starts where the chat does
+      render(); // the drawer too: Session gives way to a wider Chats, and a maximized pane starts where the chat does
     }
 
     function render() {
@@ -381,6 +381,7 @@
         getRoomWidth: roomWidth,
         getCentreMin: () => Math.round(centreMin() * fontScale()),
         chatsStrip: model.STRIP_SIZE,
+        getChatsWidth: () => (state.chats.collapsed ? model.STRIP_SIZE : state.chats.width),
         getFontScale: fontScale,
         // Maximize lays the pane over the chat from the chat's own start edge; the chat underneath takes no input.
         getCentreInset: () => {
@@ -479,6 +480,10 @@
           jt,
         });
         move(history, workbench.hostFor('chats'));
+        // A Chats list covering a narrow room makes way for the chat picked in it, the one already open included.
+        workbench.hostFor('chats').addEventListener('click', (event) => {
+          if (!event.ctrlKey && !event.metaKey && !event.shiftKey && event.target?.closest?.('.session-row__open')) workbench.showEditor();
+        });
         doc.documentElement.dataset.chatWorkbench = 'on';
         if (typeof win.ResizeObserver === 'function') {
           const resize = new win.ResizeObserver(scheduleRender);
@@ -559,7 +564,11 @@
       getLayout: () => layout,
       getRightStack: () => (mounted ? rightStack : null),
       getDrawerState: () => (mounted ? Object.assign(drawer.getState(), { mode: drawer.getMode(), sessionMode: drawer.getSessionMode(), maximized: drawer.isMaximized(), contextual: Array.from(contextual) }) : null),
-      restoreDetail: () => Boolean(mounted && drawer.restore()), // a maximized detail pane goes back to its column
+      restoreDetail: () => { // another chat: a maximized detail pane goes back to its column, a covering Chats list to its strip
+        if (!mounted) return false;
+        workbench.showEditor();
+        return Boolean(drawer.restore());
+      },
       hostFor: (id) => (mounted ? (id === 'chats' ? workbench.hostFor(id) : drawer.hostFor(id)) : null),
       isViewVisible: (id) => mounted && (id === 'chats' ? workbench.isViewVisible(id) : drawer.isViewVisible(id)),
       revealView: (id, opts) => mounted && (id === 'chats' ? workbench.revealView(id, opts) : openView(id, { overlay: true, focus: opts && opts.focus })),

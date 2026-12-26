@@ -113,6 +113,50 @@ test('project authority roots replace global config and null roots fail closed',
   );
 });
 
+test('a General chat with no folder keeps artifacts in its own scratch folder, created only on write', async () => {
+  const { GeneralScratchService } = require('../../services/projects/general-scratch-service');
+  const userData = createTrackedTempDir('artifact-general-scratch-');
+  const provider = makeAuthorityProvider(
+    { project_general: null },
+    { session_general: 'project_general', session_legacy: 'project_general', session_other: 'project_general' }
+  );
+  const scratch = new GeneralScratchService({ userDataPath: userData, getSession: (id) => (
+    { project_id: 'project_general', general_scratch_enabled: id !== 'session_legacy' }) });
+  const generated = [];
+  const service = new ArtifactWorkspaceService({
+    projectAuthorityProvider: provider, generalScratchProvider: () => scratch,
+    sessionMessageReader: async () => [{ tool_result: { generated_artifacts: generated } }],
+  });
+  const general = service.forSessionAuthority(provider.authority('project_general'), 'session_general');
+  const scratchDir = path.join(userData, 'general-scratch', 'session_general');
+
+  await assert.rejects(general.readArtifact('session_general', 'artifact_missing'));
+  assert.equal(fs.existsSync(scratchDir), false, 'a read creates no scratch folder');
+  assert.equal(general.getWorkspaceRoot(), '', 'the scratch folder is not offered as a workspace');
+  await assert.rejects(general.requireWorkspaceRoot(), (error) => error.code === 'CMP-ARTIFACT-0001');
+
+  const created = await general.createBinaryArtifact('session_general', {
+    content: PNG, artifactKind: 'image', mimeType: 'image/png', title: 'Clean panel',
+  });
+  generated.push(created.metadata);
+  assert.equal(fs.realpathSync(created.metadata.absolute_path).startsWith(fs.realpathSync(scratchDir)), true);
+  const read = await general.readArtifact('session_general', created.metadata.artifact_id);
+  assert.match(read.asset_data_url, /^data:image\/png;base64,/);
+
+  const branch = await general.cloneSessionArtifactsForBranch('session_general', 'session_branch', {});
+  assert.equal(branch.cloned, false, 'a fork never writes into the source chat\'s scratch folder');
+  assert.equal(fs.existsSync(path.join(scratchDir, '.jenny', 'artifacts', 'session_branch')), false);
+
+  const other = service.forSessionAuthority(provider.authority('project_general'), 'session_other');
+  await assert.rejects(other.readArtifact('session_other', created.metadata.artifact_id));
+  fs.symlinkSync(scratchDir, path.join(userData, 'general-scratch', 'session_other'), 'junction');
+  await assert.rejects(other.readArtifact('session_other', created.metadata.artifact_id),
+    (error) => error.code === 'CMP-ARTIFACT-0002', 'a scratch folder replaced by a link is never followed');
+  const legacy = service.forSessionAuthority(provider.authority('project_general'), 'session_legacy');
+  await assert.rejects(legacy.createBinaryArtifact('session_legacy', { content: PNG, artifactKind: 'image', mimeType: 'image/png' }),
+    (error) => error.code === 'CMP-ARTIFACT-0001');
+});
+
 test('bound facades reject forged session ids and independently authorize a shared physical root', async () => {
   const sharedRoot = createTrackedTempDir('artifact-authority-shared-');
   const provider = makeAuthorityProvider(
@@ -354,4 +398,30 @@ test('prepared deletion and failed-branch cleanup require an absent, unreused se
   );
   provider.removeSession('session_branch');
   assert.deepEqual(await clone.cleanupArtifacts(), { deleted: true });
+});
+
+test('canStoreSessionArtifacts is read-only: false with no folder or scratch, true for a project or scratch chat', async () => {
+  const { GeneralScratchService } = require('../../services/projects/general-scratch-service');
+  const userData = createTrackedTempDir('artifact-can-store-');
+  const projectRoot = createTrackedTempDir('artifact-can-store-project-');
+  const provider = makeAuthorityProvider(
+    { project_folder: projectRoot, project_general: null },
+    { session_folder: 'project_folder', session_scratch: 'project_general', session_legacy: 'project_general' }
+  );
+  const scratch = new GeneralScratchService({ userDataPath: userData, getSession: (id) => (
+    { project_id: 'project_general', general_scratch_enabled: id === 'session_scratch' }) });
+  const service = new ArtifactWorkspaceService({ projectAuthorityProvider: provider, generalScratchProvider: () => scratch });
+  const facade = (session, project) => service.forSessionAuthority(provider.authority(project), session);
+
+  assert.equal(facade('session_folder', 'project_folder').canStoreSessionArtifacts('session_folder'), true);
+  assert.equal(facade('session_scratch', 'project_general').canStoreSessionArtifacts('session_scratch'), true);
+  assert.equal(fs.existsSync(path.join(userData, 'general-scratch')), false, 'the probe creates no scratch folder');
+  assert.equal(facade('session_legacy', 'project_general').canStoreSessionArtifacts('session_legacy'), false);
+  assert.throws(() => facade('session_legacy', 'project_general').canStoreSessionArtifacts('session_folder'),
+    (error) => error.code === 'CMP-ARTIFACT-0014', 'a facade only answers for its own session');
+
+  const noScratch = new ArtifactWorkspaceService({ projectAuthorityProvider: provider });
+  assert.equal(noScratch.canStoreSessionArtifacts('session_folder'), true);
+  assert.equal(noScratch.canStoreSessionArtifacts('session_scratch'), false);
+  assert.equal(noScratch.canStoreSessionArtifacts('session_unknown'), false);
 });

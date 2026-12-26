@@ -22,7 +22,9 @@
  *    projector beside Qwen3.8-27B UD-Q6_K at 154K it asked for 3041 MiB free,
  *    dropped 4 of 66 layers to the CPU and decoded 62 tok/s on ~20 CPU cores;
  *    pinned, the same launch used 30.9 of 32.6 GB and decoded 119 tok/s. A
- *    spill keeps the server's fit, which then picks the partial placement.
+ *    spill keeps the server's fit, which then picks the partial placement;
+ *  - a draft model the profile names itself is reserved here too
+ *    (profileDraftMb): the dry run cannot see one either.
  * A profile that places layers or turns `--fit` off owns placement. Every
  * failure keeps the requested context: the plan never blocks a launch.
  */
@@ -47,6 +49,9 @@ const MULTI_SLOT_PROJECTOR_RUNTIME_MB = 512;
 // this would trade a slow chat for a broken one.
 const FLOOR_CONTEXT = 32768;
 const FIT_TIMEOUT_MS = 30000;
+// What a draft model holds beyond its file. Measured 2026-12-22 on the RTX 5090 with a 1797 MiB DFlash drafter:
+// 574 MiB at 32K context and 303 MiB at 256K.
+const DRAFT_CONTEXT_MB = 1024;
 const MIB = 1024 * 1024;
 
 // Profile flags that decide layer placement: the user owns the fit.
@@ -117,6 +122,44 @@ function resolveKvCacheType(kvCacheType) {
   return KV_CACHE_TYPES.includes(normalized) ? normalized : KV_CACHE_TYPE;
 }
 
+// The value of an option in either form llama-server reads (`--name value`, `--name=value`); the last one wins.
+function argValue(list, names) {
+  let value = '';
+  list.forEach((arg, index) => {
+    if (!names.includes(flagName(arg))) return;
+    value = arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : String(list[index + 1] ?? '');
+  });
+  return value;
+}
+
+// `binaryPath`: llama-server runs in its own folder, so it reads a relative path from there. A caller that does not know
+// which llama-server will run leaves a relative one out: '' (JB-357).
+function draftModelPath(args, binaryPath = '') {
+  const list = Array.isArray(args) ? args.map(String) : [];
+  const named = argValue(list, ['-md', '--model-draft', '--spec-draft-model']);
+  if (!named || path.isAbsolute(named)) return named;
+  return binaryPath ? path.resolve(path.dirname(binaryPath), named) : '';
+}
+
+function draftOffGpu(list) {
+  return argValue(list, ['-ngld', '--spec-draft-ngl', '--gpu-layers-draft', '--n-gpu-layers-draft']) === '0'
+    || argValue(list, ['-devd', '--spec-draft-device', '--device-draft']) === 'none';
+}
+
+// The draft model file the launch puts on the GPU, or '' when it names none or keeps it off the card.
+function gpuDraftModelPath(args, binaryPath = '') {
+  const list = Array.isArray(args) ? args.map(String) : [];
+  return draftOffGpu(list) ? '' : draftModelPath(list, binaryPath);
+}
+
+// The GPU memory the drafting named in `args` needs: its model file plus its context, or 0 when they draft without
+// a model (ngram) or keep the draft model off the GPU.
+function profileDraftMb(args, fsImpl = fs, binaryPath = '') {
+  const list = Array.isArray(args) ? args.map(String) : [];
+  if (!/draft/.test(argValue(list, ['--spec-type'])) || draftOffGpu(list)) return 0;
+  return fileMb(draftModelPath(list, binaryPath), fsImpl) + DRAFT_CONTEXT_MB;
+}
+
 function readParallelArg(extraArgs) {
   const list = Array.isArray(extraArgs) ? extraArgs.map((arg) => String(arg)) : [];
   let found = null;
@@ -179,12 +222,12 @@ function fitToolPath(binaryPath, { platform = process.platform, fsImpl = fs } = 
   }
 }
 
-function projectorMb(projectorPath, fsImpl) {
-  if (!projectorPath) {
+function fileMb(filePath, fsImpl) {
+  if (!filePath) {
     return 0;
   }
   try {
-    return Math.ceil(fsImpl.statSync(projectorPath).size / MIB);
+    return Math.ceil(fsImpl.statSync(filePath).size / MIB);
   } catch (_error) {
     return 0;
   }
@@ -266,14 +309,18 @@ async function planLaunchMemory({
       return keep('fit_tool_missing');
     }
     const headroom = Number.isFinite(headroomMb) && headroomMb > 0 ? Math.ceil(headroomMb) : 0;
-    const projMb = projectorMb(projectorPath, fsImpl);
+    const projMb = fileMb(projectorPath, fsImpl);
+    const draftMb = profileDraftMb(profileExtraArgs, fsImpl, binaryPath);
+    // The server's own fit counts a draft model, except a DFlash one: it cannot measure that ("fitting without it").
+    const unmeasuredDraftMb = /dflash/.test(argValue(profileExtraArgs.map(String), ['--spec-type'])) ? draftMb : 0;
     const multiSlotMarginMb = effectiveSlots > 1
       ? MULTI_SLOT_BASE_MARGIN_MB
         + Math.max(0, effectiveSlots - 2) * MULTI_SLOT_EXTRA_SLOT_MARGIN_MB
         + (projMb > 0 ? MULTI_SLOT_PROJECTOR_RUNTIME_MB : 0)
       : 0;
-    const serverMarginMb = BASE_MARGIN_MB + projMb + multiSlotMarginMb;
-    const marginMb = serverMarginMb + headroom;
+    const baseMarginMb = BASE_MARGIN_MB + projMb + multiSlotMarginMb;
+    const serverMarginMb = baseMarginMb + unmeasuredDraftMb;
+    const marginMb = baseMarginMb + draftMb + headroom;
     const stdout = await runFitTool(execFileImpl, tool, [
       '-m', modelPath, ...defaults, ...estimate,
       '--fit-target', String(marginMb), '--fit-ctx', String(floorContext),
@@ -325,12 +372,15 @@ module.exports = {
   MULTI_SLOT_EXTRA_SLOT_MARGIN_MB,
   MULTI_SLOT_PROJECTOR_RUNTIME_MB,
   SLOT_OPTIONS,
+  draftModelPath,
   fitToolPath,
+  gpuDraftModelPath,
   isOutOfMemoryLine,
   memoryDefaultArgs,
   ownsPlacement,
   parseFitOutput,
   planLaunchMemory,
+  profileDraftMb,
   resolveKvCacheType,
   resolveSlotCount,
 };

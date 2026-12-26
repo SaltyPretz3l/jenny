@@ -1,6 +1,7 @@
 const path = require('path');
 const { resolveManagedServerOwner } = require('./managed-server-owner');
-const { buildApiProviderSidecarConfig } = require('./api-provider-sidecar-config');
+const { buildApiProviderSidecarConfig, forcedLocalInference } = require('./api-provider-sidecar-config');
+const { forceLocalBlocks } = require('./session-lockdown-gate');
 const { buildLocalSubagentSidecarConfig } = require('./local-subagent-engine');
 const { assertTeamEndpointServes } = require('./team-engine-models');
 const { normalizeDrawingInstructions } = require('../shell-config-state');
@@ -147,8 +148,10 @@ function hostedRootBoundaryConfig(service, hasWorkspaceRoot) {
   return { hosted_root_boundary: boundary, hosted_win32_files: true };
 }
 
-function buildManagedSidecarConfig(service, { telemetrySettings = null } = {}) {
-  const workspaceRoot = guardedConfiguredWorkspaceRootForSidecar(service, 'managed_sidecar_config');
+// `workspaceRoot`: the root the loaded stack already has, for the second one, which must share it (row 212).
+function buildManagedSidecarConfig(service, {
+  telemetrySettings = null, workspaceRoot = guardedConfiguredWorkspaceRootForSidecar(service, 'managed_sidecar_config'),
+} = {}) {
   const hasWorkspaceRoot = Boolean(workspaceRoot);
   const chatUiState = service.configService && typeof service.configService.getChatUiState === 'function'
     ? service.configService.getChatUiState()
@@ -170,6 +173,7 @@ function buildManagedSidecarConfig(service, { telemetrySettings = null } = {}) {
     || service.currentEngineType
     || inferEngineTypeFromModel(service.currentModel || service.defaultModel)
   ).trim().toLowerCase();
+  const forcedLocal = forcedLocalInference(service);
   const assistantIdentity = getConfiguredAssistantIdentity(service);
   const compactionTuning = getConfiguredCompactionTuning(service);
   const generationProfiles = getConfiguredGenerationProfiles(service);
@@ -225,7 +229,7 @@ function buildManagedSidecarConfig(service, { telemetrySettings = null } = {}) {
     // Row 106: read only by the sandboxed run_command description; policy stays v1.
     desktop_command_workspace: service.commandSandbox?.mode === 'synced' ? 'synced' : 'copy',
     tools_shell_enabled: hasWorkspaceRoot,
-    tools_web_enabled: getConfiguredToolsWebEnabled(service),
+    tools_web_enabled: !forcedLocal && getConfiguredToolsWebEnabled(service),
     tools_web_search_provider: getConfiguredToolsWebSearchProvider(service),
     tools_web_searxng_url: getConfiguredToolsWebSearxngUrl(service),
     tools_web_search_provider_keys: getConfiguredToolsWebSearchProviderKeys(service),
@@ -238,7 +242,7 @@ function buildManagedSidecarConfig(service, { telemetrySettings = null } = {}) {
     tools_automations_enabled: service.featureFlags?.tools_automations_enabled === true,
     tools_workspace_present_enabled: service.featureFlags?.tools_workspace_present_enabled === true,
     tools_preview_test_enabled: service.featureFlags?.tools_preview_test_enabled === true,
-    tools_browser_use_enabled: service.featureFlags?.tools_browser_use_enabled === true,
+    tools_browser_use_enabled: !forcedLocal && service.featureFlags?.tools_browser_use_enabled === true,
     tools_run_view_enabled: service.featureFlags?.tools_run_view_enabled === true && service.featureFlags?.live_run_view !== false, // row 197
     tools_computer_use_enabled: service.featureFlags?.tools_computer_use_enabled === true && process.platform === 'win32' && getConfiguredToolsComputerUseEnabled(service), // row 196
     tools_dataset_enabled: service.featureFlags?.tools_dataset_enabled === true && getConfiguredToolsDatasetEnabled(service), // row 238
@@ -419,7 +423,8 @@ function buildManagedSidecarConfig(service, { telemetrySettings = null } = {}) {
     // A live team selection whose port does not serve builds no config: never the default endpoint.
     assertTeamEndpointServes(service);
     const apiUrl = resolveOpenAICompatibleApiUrl(service);
-    if (apiUrl) {
+    // Under Force local the sidecar never learns the address of a server elsewhere (JB-536).
+    if (apiUrl && !forceLocalBlocks(service, engineType)) {
       config.api_url = apiUrl;
     }
   }

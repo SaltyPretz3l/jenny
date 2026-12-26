@@ -506,11 +506,12 @@ class ContextBuilder(_BuilderSkillsMixin, _BuilderWorkspaceFilesMixin, _BuilderR
             )
         ]
         # A trailing turn-context row takes the per-turn overlays (memory
-        # recall, repo delta, pressure advisory); the rest stay leading.
-        turn_row_index = next(
-            (i for i, message in enumerate(filtered_messages) if is_turn_context_row(message)),
-            None,
-        )
+        # recall, repo delta, pressure advisory); the rest stay leading. The last
+        # one is this turn's: earlier turns' rows (retained_rows.py) stay as sent.
+        turn_rows = [
+            index for index, message in enumerate(filtered_messages) if is_turn_context_row(message)
+        ]
+        turn_row_index = turn_rows[-1] if turn_rows else None
         if turn_row_index is not None:
             filtered_messages[turn_row_index] = fold_runtime_messages(
                 filtered_messages[turn_row_index],
@@ -531,7 +532,7 @@ class ContextBuilder(_BuilderSkillsMixin, _BuilderWorkspaceFilesMixin, _BuilderR
         insertion_index = len(filtered_messages)
         for index, message in enumerate(filtered_messages):
             role = str(message.get("role") or "").strip().lower()
-            if role != "system" or index == turn_row_index:
+            if role != "system" or index in turn_rows:
                 insertion_index = index
                 break
         return [

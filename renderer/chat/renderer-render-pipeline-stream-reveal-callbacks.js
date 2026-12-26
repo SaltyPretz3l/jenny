@@ -82,7 +82,7 @@
         latestAssistantMessageId,
         latestReplyAssistantMessageId,
         followUpDisabledReason,
-        String(articleMessage.id || '') === latestReplyAssistantMessageId ? latestRegenerateRequest : null,
+        latestRegenerateRequest,
         projectionContext,
         { skipHeightPrediction: true, rowListSegmentSink: segments }
       ) || '').trim();

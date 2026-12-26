@@ -58,6 +58,25 @@ for (const [kind, forced, hinted, expected] of [
   });
 }
 
+test('a turn sent before Force local went on is refused at the queue when Ollama hosts its model (JB-537)', async t => {
+  const { adapter, service, sessionId } = createAdapterHarness(t);
+  let mode = 'disabled';
+  service.offlineIntelligenceService = { getMode: () => mode };
+  for (const [model, refused] of [['gpt-oss:120b-cloud', true], ['qwen3.5:9b', false]]) {
+    mode = 'disabled';
+    const prepared = await adapter.prepareImmediate(request(sessionId, { runtimePreferredModel: model, runtimePreferredEngineType: 'ollama' }),
+      {}, { workId: 'work_cloud', turnId: 'turn_cloud' });
+    try {
+      assert.equal(adapter.validateSubmission(prepared), true);
+      mode = 'local_only';
+      if (refused) assert.throws(() => adapter.validateSubmission(prepared), { code: 'force_local_inference' });
+      else assert.equal(adapter.validateSubmission(prepared), true);
+    } finally {
+      adapter.discard(prepared);
+    }
+  }
+});
+
 test('immediate runtime preflight reads session metadata without hydrating canonical history', async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-runtime-preflight-'));
   const sessionStore = new ElectronSessionStore(path.join(root, 'sessions.json'), { writeDebounceMs: 0 });

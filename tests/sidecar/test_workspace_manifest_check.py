@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 import importlib.util
+import os
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
+
+import pytest
 
 
 def _load_script_module(script_name: str) -> ModuleType:
@@ -615,6 +619,52 @@ def test_workspace_manifest_check_ui_ux_exemption_does_not_mask_electron_wiring(
     assert "FAIL: workspace manifest freshness" in output
     assert "docs/manifests/electron-wiring.md was not updated" in output
     assert "docs/manifests/ui-ux.md was not updated" not in output
+
+
+@pytest.mark.parametrize("committed", [False, True])
+@pytest.mark.parametrize(
+    ("change", "expected"), [("edit", 0), ("add", 1), ("delete", 1), ("move", 1), ("move_with_manifest", 0)]
+)
+def test_freshness_asks_for_the_manifest_only_when_files_come_or_go(
+    tmp_path: Path, monkeypatch, capsys, change: str, expected: int, committed: bool
+) -> None:
+    module = _load_script_module("check_workspace_manifest.py")
+    repo_root = tmp_path / "repo"
+    _write_valid_fixture(repo_root)
+    source = repo_root / "electron" / "owned.ts"
+    source.write_text("".join(f"line {number}\n" for number in range(20)), encoding="utf-8")
+    environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+
+    def _git(*arguments: str) -> None:
+        subprocess.run(["git", *arguments], cwd=repo_root, check=True, capture_output=True, env=environment)
+
+    _git("init", "-q", "-b", "main")
+    _git("config", "user.name", "T")
+    _git("config", "user.email", "t@example.invalid")
+    _git("add", ".")
+    _git("commit", "-q", "-m", "base")
+    _git("switch", "-q", "-c", "work")
+    if change == "edit":
+        source.write_text(source.read_text(encoding="utf-8") + "more\n", encoding="utf-8")
+    elif change == "add":
+        (source.parent / "new.ts").write_text("new\n", encoding="utf-8")
+    elif change == "delete":
+        source.unlink()
+    else:
+        source.rename(source.with_name("moved.ts"))
+    if change == "move_with_manifest":
+        manifest = repo_root / "docs" / "manifests" / "electron-wiring.md"
+        manifest.write_text(manifest.read_text(encoding="utf-8") + "\nMoved.\n", encoding="utf-8")
+    if committed:
+        _git("add", "-A")
+        _git("commit", "-q", "-m", "change")
+
+    monkeypatch.setattr(module, "ROOT", repo_root)
+    for name in [name for name in os.environ if name.startswith("GIT_")] + [module.CHANGED_FILES_ENV]:
+        monkeypatch.delenv(name, raising=False)
+
+    assert module.main([]) == expected, capsys.readouterr().out
+    assert ("docs/manifests/electron-wiring.md was not updated" in capsys.readouterr().out) == bool(expected)
 
 
 def test_workspace_manifest_check_uses_env_changed_files_when_git_metadata_is_unavailable(

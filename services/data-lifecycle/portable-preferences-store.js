@@ -53,7 +53,7 @@ function deepFreeze(value) {
 // Credentials never live in shell-config (they are in the safeStorage store).
 const SHELL_CONFIG_PORTABILITY = deepFreeze({
   portable: {
-    commandSandbox: 'Safety preference; fails closed where Docker is unavailable.',
+    commandSandbox: 'Safety preference; fails closed where Docker is unavailable. A restored "off" is offered to the owner again.',
     sessionRuntime: 'Session concurrency limits, written as session_runtime.',
     subagentRouting: 'Subagent model, effort and allowlist choices.',
     maxBudgetUsd: 'Read mirror of engineTuning.maxBudgetUsd.',
@@ -63,15 +63,20 @@ const SHELL_CONFIG_PORTABILITY = deepFreeze({
     tools: 'Tool on/off switches.',
     computerUseMaxStepsPerTurn: 'Optional per-turn Computer Use step limit (null when unlimited).',
     toolsWorktreeEnabled: 'Read mirror of tools.worktree.',
-    webSearch: 'Search provider and the SearXNG URL; provider keys stay in the secure store.',
+    webSearch: 'Search provider and the SearXNG URL, used only once web tools are on; provider keys stay in the secure store.',
     chatUi: 'Chat zoom and the default transcript view.',
     windowUi: 'Desktop notification preferences.',
     featureOverrides: 'Feature switches; a restore never turns a safety switch off.',
     assistantIdentity: 'Assistant name.',
     preferredEngineType: 'Local engine preference: ollama or vllm, otherwise unset.',
-    defaultRunMode: 'Default run mode.',
+    defaultRunMode: 'Default run mode; a restore never turns Auto on.',
     uiLanguage: 'Interface language.',
     use24HourTime: 'Clock format.',
+    helpersWakeJenny: 'Whether a finished background helper wakes Jenny to read its result.',
+    helpersModelResume: 'Whether Jenny may continue one of its finished helpers instead of starting a new one.',
+    helpersWrite: 'Whether helpers may edit files.',
+    helpersMessage: 'Whether helpers of one request may message each other.',
+    specialistMemoryReview: 'Whether a specialist\'s new notes wait for approval.',
     browserUseActionCues: 'Whether the browser panel shows the Jenny cursor and step cues.',
     drawingInstructions: 'Which diagram language the model is told about.',
     safetyMode: 'Safety mode.',
@@ -225,6 +230,21 @@ function portableContentKey(preferences) {
   return JSON.stringify(content);
 }
 
+// Told after a save that changed the appearance, so a reader need not poll the file.
+const appearanceListeners = new Set();
+
+function onAppearanceChanged(listener) {
+  appearanceListeners.add(listener);
+  return () => { appearanceListeners.delete(listener); };
+}
+
+function announceAppearance(before, after) {
+  if (JSON.stringify(before) === JSON.stringify(after)) return;
+  for (const listener of [...appearanceListeners]) {
+    try { listener(after); } catch { /* a reader never fails a save */ }
+  }
+}
+
 class PortablePreferencesStore {
   constructor(userDataPath, { store = null, logger = null } = {}) {
     if (!String(userDataPath || '').trim()) {
@@ -277,6 +297,7 @@ class PortablePreferencesStore {
     const hasCurrent = !state.missing && !damaged;
     if (hasCurrent && portableContentKey(current) === portableContentKey(next)) return current;
     this.store.writeImmediate(next);
+    announceAppearance(current.appearance, next.appearance);
     return next;
   }
 }
@@ -287,5 +308,6 @@ module.exports = {
   PortablePreferencesStore,
   SHELL_CONFIG_PORTABILITY,
   normalizePortablePreferences,
+  onAppearanceChanged,
   projectPortableShellConfig,
 };

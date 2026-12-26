@@ -452,7 +452,7 @@
     function clearAttach() {
       selectionText = '';
       const holder = panelEl?.querySelector?.('[data-ct-attach-slot]');
-      if (holder?.firstElementChild) holder.innerHTML = '';
+      if (holder?.firstElementChild) holder.replaceChildren();
     }
 
     function handleSelectionEvent(event) {
@@ -462,7 +462,7 @@
       if (!holder) return;
       const has = selectionText.trim() !== '';
       if (has && !holder.firstElementChild) holder.innerHTML = rr.attachHtml();
-      else if (!has && holder.firstElementChild) holder.innerHTML = '';
+      else if (!has && holder.firstElementChild) holder.replaceChildren();
     }
 
     function attach() {

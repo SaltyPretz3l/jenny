@@ -426,7 +426,7 @@
       invalidateProjectionStateForSession,
       MESSAGE_STATUS,
       publishToolStartImpulse,
-      applyToolLiveOutputChunk: (payload) => toolLiveTail.appendChunk(payload),
+      applyToolLiveOutputChunk: (payload) => toolLiveTail.appendChunk(payload, showToastMessage),
       isToolLiveOutputSession: isPaneZeroSession,
       isVisibleChatSession,
       settleToolLiveOutput: (identity) => {
@@ -504,7 +504,7 @@
     const rawHandleError = terminalHandlers.handleError || noopStreamHandler;
     // Terminal settle wrappers extracted to renderer-stream-handler-terminal-settle.js
     // (file-size ceiling); behavior is unchanged.
-    const { handleComplete, handleError, handleQuestionBatch } = createTerminalSettleHandlers({
+    const { handleComplete, handleError, handleQuestionBatch, handleRuntimePaused } = createTerminalSettleHandlers({
       getChatTimeline: () => chatTimeline,
       state,
       normalizeId,
@@ -536,6 +536,10 @@
         state.desktopNotificationsController?.onTerminal?.(event);
         state.imagePromptController?.onTerminal?.(event);
       },
+      messageStatus: MESSAGE_STATUS,
+      getSessionMessages, setSessionMessages, setSessionTurnEventState, clearSessionLiveTurnState,
+      clearChatSendLifecycle, resetThinkingIndicator, isSessionStreaming, queueSessionRender, dispatchQueuedSendForSession,
+      loadMessages: (sessionId) => globalThis.window?.jennyShell?.sessions?.getMessages?.(sessionId),
     });
 
     const liveEventHandlers = createStreamLiveEventHandlers({
@@ -616,6 +620,7 @@
         handleContextCompacted,
         handleContextUsage,
         handleRuntimeWaiting: waitingRowWiring.handleRuntimeWaiting,
+        handleRuntimePaused,
         handleDelta,
         handleQuestionBatch,
         handleMessageUpdated,

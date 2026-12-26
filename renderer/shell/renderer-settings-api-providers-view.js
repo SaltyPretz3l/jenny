@@ -98,6 +98,7 @@
       network_error: jt('settings.apiProviders.errorNetwork', 'Jenny could not reach {provider}. Check the address and your connection.', { provider: name }),
       redirect_refused: jt('settings.apiProviders.errorRedirect', '{provider} tried to redirect the request elsewhere, so Jenny stopped.', { provider: name }),
       invalid_endpoint: jt('settings.apiProviders.errorEndpoint', 'Use an https address, or http only for a server on this computer or your local network.'),
+      force_local: jt('settings.apiProviders.errorForceLocal', 'Force local inference is on, so Jenny does not contact this address. Turn it off under Local use.'),
       key_missing: jt('settings.apiProviders.errorKeyMissing', 'Save a key first.'),
       invalid_key: jt('settings.apiProviders.errorInvalidKey', 'That does not look like an API key: paste it without spaces or line breaks.'),
       cache_ttl_unsupported: jt('settings.apiProviders.errorCacheUnsupported', 'Only Anthropic-format providers let Jenny choose how long the cache is kept.'),
@@ -384,6 +385,7 @@
       const models = sortedModels(instance);
       const loaded = Boolean(instance.discovery.fetchedAt);
       const busy = ui.busy === `discover:${instance.id}`;
+      const blockedReason = instance.discoveryBlocked && usable(instance) ? errorText('force_local') : '';
       const head = '<div class="api-providers-models-head">'
         + (models.length > 6
           ? textField({ id: 'apiProvidersSearch', type: 'search', className: 'api-providers-field',
@@ -393,12 +395,15 @@
           : '<span class="api-providers-grow"></span>')
         + button('apiProvidersDiscover', busy ? jt('settings.apiProviders.loading', 'Loading…')
           : (loaded ? jt('settings.apiProviders.reload', 'Reload') : jt('settings.apiProviders.loadModels', 'Load models')),
-        loaded ? 'secondary' : 'primary', { disabled: busy || !usable(instance), dataset: { instance: instance.id } })
+        loaded ? 'secondary' : 'primary', {
+          disabled: busy || !usable(instance) || Boolean(blockedReason), title: blockedReason, ariaDescription: blockedReason,
+          dataset: { instance: instance.id },
+        })
         + '</div>';
       const body = models.length
         ? `<div class="api-providers-models-list" role="group" aria-label="${escapeHtml(jt('settings.apiProviders.modelsLabel', 'Models'))}">`
           + models.map((model) => modelRow(model, ui, instance)).join('') + '</div>'
-        : `<p class="api-providers-empty">${escapeHtml(jt('settings.apiProviders.emptyList', 'Save the key, then Load models.'))}</p>`;
+        : `<p class="api-providers-empty">${escapeHtml(blockedReason || jt('settings.apiProviders.emptyList', 'Save the key, then Load models.'))}</p>`;
       const count = enabledCount(instance);
       const foot = '<div class="api-providers-models-foot"><span class="api-providers-grow">'
         + escapeHtml(jt('settings.apiProviders.enabledOfTotal', '{enabled} of {total} in Composer', { enabled: count, total: models.length }) + loadedText(instance))

@@ -263,8 +263,9 @@
 }
 
 /* Two panes: "From <chat>" sits under the row. Where the row is deeper in the panel (a helper's page) the line
-   comes first, so it keeps clear of the drawer's controls. */
-.chat-right-drawer[data-own-header="true"] .artifact-review-panel > .side-panel-owner-line:first-child {
+   comes first (Helpers hides the side panel's row above it), so it keeps clear of the drawer's controls. */
+.chat-right-drawer[data-own-header="true"] .artifact-review-panel > .side-panel-owner-line:first-child,
+.chat-right-drawer[data-own-header="true"] .artifact-review-panel[data-artifact-review-mode="subagents"] > .side-panel-owner-line {
   padding-inline-end: calc(var(--chat-drawer-controls-inline-size, 0px) + var(--space-2));
 }
 
@@ -360,6 +361,36 @@
   max-inline-size: calc(100% - var(--chat-rail-width) - 16px);
   background: var(--bg-panel);
   box-shadow: var(--shadow-float);
+}
+
+/* Session gives way to the other panels and comes back (data-fade: the script's, for that change only, so showing
+   the Chat room does not replay it). A leaving column is out of the row and fades where it stood. */
+.chat-session-column[data-fade="true"] {
+  transition:
+    opacity var(--motion-duration-regular) var(--motion-ease-standard),
+    display var(--motion-duration-regular) allow-discrete;
+}
+
+.chat-session-column[data-fade="true"][hidden] {
+  position: absolute;
+  z-index: var(--z-raised);
+  inset-block: 0;
+  inset-inline-end: var(--chat-session-fade-end, var(--chat-rail-width));
+  inline-size: var(--chat-session-fade-size, 280px);
+  opacity: 0;
+  pointer-events: none;
+}
+
+@starting-style {
+  .chat-session-column[data-fade="true"]:not([hidden]) {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-session-column[data-fade="true"] {
+    transition: none;
+  }
 }
 
 /* Maximize: the pane lies over the chat and Session, from the chat's start edge (set by the script) to the rail.

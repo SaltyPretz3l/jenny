@@ -5,13 +5,15 @@ once through a handle whose final path is verified inside the root, so a
 symlink or junction that escapes the root (even one swapped in after the
 pathname check) is never read. Hash and extraction use that same byte
 snapshot. PDF support needs the optional PyMuPDF add-on, imported lazily;
-background extraction never runs OCR.
+background extraction never runs OCR. PDFs are parsed in a child process
+(``pdf_worker``), so a hung or crashed parser fails only its own document.
 """
 
 from __future__ import annotations
 
 import hashlib
 import importlib
+import importlib.util
 import io
 import sys
 import time
@@ -136,7 +138,24 @@ def _load_fitz() -> Any | None:
         return None
 
 
+def _pdf_addon_present() -> bool:
+    """Whether ``fitz`` can be found, without importing it."""
+    try:
+        return importlib.util.find_spec("fitz") is not None
+    except (ImportError, ValueError):
+        return False
+
+
 def _extract_pdf(raw: bytes) -> ExtractResult:
+    if not _pdf_addon_present():
+        return _skipped("pdf_addon_missing", hashlib.sha256(raw).hexdigest())
+    from sidecar.ai.semantic.pdf_worker import extract_pdf_isolated
+
+    return extract_pdf_isolated(raw)
+
+
+def _parse_pdf(raw: bytes) -> ExtractResult:
+    """The parse itself. Only ``pdf_worker``'s child process may run it."""
     sha256 = hashlib.sha256(raw).hexdigest()
     fitz = _load_fitz()
     if fitz is None:
@@ -204,6 +223,9 @@ def _extract_docx(raw: bytes) -> ExtractResult:
             info = archive.getinfo("word/document.xml")
             if info.file_size > MAX_DOCX_XML_BYTES:
                 return _skipped("too_large", sha256)
+            # zipfile bounds what one read inflates to for these two only (JB-461).
+            if info.compress_type not in {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED}:
+                return _failed("docx_unreadable", sha256)
             with archive.open(info) as handle:
                 xml_bytes = handle.read(MAX_DOCX_XML_BYTES + 1)
         if len(xml_bytes) > MAX_DOCX_XML_BYTES:

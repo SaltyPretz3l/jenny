@@ -55,7 +55,7 @@ function makeFakeMonaco() {
   return { api, calls, diffEditor, fireDiffUpdated: () => diffListener?.(), hasListener: () => diffListener !== null };
 }
 
-function makeHost() {
+function makeHost(utils = {}) {
   const dom = new JSDOM('<!doctype html><body><div id="ideEditorHost"></div></body>');
   const fake = makeFakeMonaco();
   const host = createIdeEditorHost({
@@ -64,6 +64,7 @@ function makeHost() {
       ...require('../renderer/features/renderer-monaco-editor-utils'),
       ensureMonacoEditorApi: async () => fake.api,
       normalizeEditorLanguage: () => 'javascript',
+      ...utils,
     },
     imageHostUtils: {},
   });
@@ -141,4 +142,21 @@ test('the word-wrap toggle reaches the diff editor at creation and live', async 
   assert.deepEqual(fake.calls.diffOptions.at(-1), { wordWrap: 'off' });
   host.setEditorOptions({ wordWrap: 'on' });
   assert.deepEqual(fake.calls.diffOptions.at(-1), { wordWrap: 'on' });
+});
+
+test('row 261: under the prose setting the diff tab wraps a Markdown change and not a code change', async (t) => {
+  const { normalizeEditorLanguage } = require('../renderer/features/renderer-monaco-editor-utils');
+  const { host, fake } = makeHost({ normalizeEditorLanguage });
+  t.after(() => host.dispose());
+  host.setWordWrap('prose');
+  const lastWrap = () => fake.calls.diffOptions.filter((options) => 'wordWrap' in options).at(-1).wordWrap;
+
+  await host.openDiffDocument({ id: 'diff://suggestion/md', languagePath: 'notes.md', original: 'a', modified: 'b' });
+  await host.openDiffDocument({ id: 'diff://suggestion/js', languagePath: 'app.js', original: 'a', modified: 'b' });
+  host.activateDocument('diff://suggestion/md');
+  assert.equal(lastWrap(), 'on');
+  host.activateDocument('diff://suggestion/js');
+  assert.equal(lastWrap(), 'off');
+  host.setWordWrap('on');
+  assert.equal(lastWrap(), 'on', 'the plain setting still applies to every file');
 });

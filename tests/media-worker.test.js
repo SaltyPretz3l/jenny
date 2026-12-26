@@ -95,12 +95,18 @@ function fakeElectron() {
   return { state, BrowserWindow: FakeWindow, sessionFactory };
 }
 
-function fakeFs(bytes = Buffer.from('source-audio')) {
+function fakeFs(bytes = Buffer.from('source-audio'), { becomesPipe = false } = {}) {
   const reads = [];
   return {
     reads,
-    promises: { stat: async () => ({ isFile: () => true, size: bytes.length }) },
-    createReadStream: (filePath, options) => { reads.push([filePath, options]); return Readable.from([bytes]); },
+    promises: {
+      stat: async () => ({ isFile: () => true, size: bytes.length }),
+      open: async (filePath) => ({
+        stat: async () => ({ isFile: () => !becomesPipe }),
+        createReadStream: (options) => { reads.push([filePath, options]); return Readable.from([bytes]); },
+        close: async () => { reads.push([filePath, 'closed']); },
+      }),
+    },
   };
 }
 
@@ -120,6 +126,17 @@ async function flush() {
 function request(url, method = 'GET', body = undefined) {
   return new Request(url, { method, body });
 }
+
+test('JB-366: a named pipe put in the place of the picked file ends the job instead of holding a file thread', async () => {
+  const electron = fakeElectron();
+  const files = fakeFs(undefined, { becomesPipe: true });
+  const worker = createMediaWorker({ ...electron, fsImpl: files, randomToken: () => TOKEN, ...timers() });
+  const pending = assert.rejects(worker.decodeAudio('C:/clips/a.mp3'), { code: 'decode_failed' });
+  await flush();
+  assert.equal((await worker.handleRequest(request(`jenny-media://worker/job/${TOKEN}`))).status, 404);
+  await pending;
+  assert.deepEqual(files.reads, [['C:/clips/a.mp3', 'closed']]);
+});
 
 test('a job serves its page and bytes once, then resolves with the posted WAV', async () => {
   const electron = fakeElectron();

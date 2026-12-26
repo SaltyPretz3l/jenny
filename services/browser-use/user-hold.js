@@ -62,4 +62,9 @@ function createUserHold({ getLastActiveAt, idleLimitMs, now, setTimer, clearTime
   return { begin, end, wait };
 }
 
-module.exports = { createUserHold };
+// The page is the person's own to use just now: a sign-in, a code. Nobody else is shown it.
+function isHeldByUser(entry, at) {
+  return entry.mode === 'user' || (entry.current === null && at < entry.userBrowsingUntil);
+}
+
+module.exports = { createUserHold, isHeldByUser };

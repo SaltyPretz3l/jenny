@@ -206,13 +206,18 @@ function createPageActions({ webContents, reader, gate, settler, logger, onTarge
     return urlNow !== '' && urlNow !== urlBefore;
   }
 
+  // The result to give instead of the page when its content was withheld, otherwise null.
+  function withheldResult() {
+    const withheld = gate.takeWithheld?.();
+    if (!withheld) return null;
+    const reason = brief(withheld.reason, 120);
+    return withBlocked(fail('withheld', `The page content was withheld${reason ? ` (${reason})` : ''}. It is not shown to you.`));
+  }
+
   // Shared tail of every page-changing action, once the page has settled.
   async function reportPage(signal, status, message) {
-    const withheld = gate.takeWithheld?.();
-    if (withheld) {
-      const reason = brief(withheld.reason, 120);
-      return withBlocked(fail('withheld', `The page content was withheld${reason ? ` (${reason})` : ''}. It is not shown to you.`));
-    }
+    const withheld = withheldResult();
+    if (withheld) return withheld;
     let page = null;
     try {
       page = await waitForAbortable(reader.call('read', withSound({ scope: 'viewport' })), signal);
@@ -286,6 +291,8 @@ function createPageActions({ webContents, reader, gate, settler, logger, onTarge
       const ref = optionalRef(args?.ref);
       cues.fire('scan', { labelKey: 'reading' });
       const page = await callReader('read', withSound(ref ? { scope, ref } : { scope }), signal);
+      const withheld = withheldResult();
+      if (withheld) return withheld;
       if (page?.status === 'stale') return fail('stale_ref', staleMessage(ref));
       return { ok: true, status: 'ok', message: 'Page read.', page };
     });
@@ -295,6 +302,8 @@ function createPageActions({ webContents, reader, gate, settler, logger, onTarge
     return execute(signal, async () => {
       const query = requireQuery(args?.query);
       const found = await callReader('find', { query }, signal);
+      const withheld = withheldResult();
+      if (withheld) return withheld;
       const matches = Array.isArray(found?.matches) ? found.matches : [];
       const total = Number.isFinite(found?.total) ? found.total : matches.length;
       cues.fire('findMatches', { labelKey: 'searching', refs: cues.findRefs(matches) });
@@ -474,6 +483,8 @@ function createPageActions({ webContents, reader, gate, settler, logger, onTarge
         }
         const capturing = webContents.capturePage(undefined, { stayHidden: true });
         const image = await waitForAbortable(withTimeout(capturing, READER_TIMEOUT_MS, 'The screenshot timed out.'), signal);
+        const withheld = withheldResult();
+        if (withheld) return withheld;
         const encoded = encodePreviewImage(image);
         if (!encoded) return fail('screenshot_failed', 'The screenshot could not be encoded.');
         captured = true;

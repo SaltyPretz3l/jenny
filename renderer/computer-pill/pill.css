@@ -21,7 +21,8 @@ html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
   -webkit-app-region: drag;
   user-select: none;
 }
-.cu-pill-text { white-space: nowrap; }
+/* A long program name gives way, so the buttons (End turn among them) stay on the pill. */
+.cu-pill-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 42ch; }
 .cu-pill-key {
   font-family: var(--font-family-mono);
   font-size: var(--font-size-caption);

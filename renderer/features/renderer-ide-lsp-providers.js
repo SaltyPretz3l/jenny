@@ -274,14 +274,16 @@
       let action = payload?.action;
       if (!action || !bridge) return;
       const target = { path: payload.path, languageId: payload.languageId };
+      const since = edits?.mark?.();
       if (!action.edit && !action.command && action.data !== undefined) {
         const resolved = await bridge.request('codeAction/resolve', { path: target.path, languageId: target.languageId, params: action });
         if (resolved?.ok && resolved.result) action = resolved.result;
       }
       if (action.edit && edits) {
-        const applied = await edits.apply(action.edit, { kind: 'fix', title: action.title });
+        const applied = await edits.apply(action.edit, { kind: 'fix', title: action.title, since });
         if (applied && applied.applied === false) return;
       }
+      if (edits?.isStale?.(since)) return; // the project changed: this command was for the old one
       if (action.command?.command) {
         await bridge.request('workspace/executeCommand', {
           path: target.path,
@@ -315,12 +317,13 @@
         async provideRenameEdits(model, position, newName, token) {
           const target = targetOf(model);
           if (!target || !edits) return null;
+          const since = edits.mark?.();
           const answer = await send(target, 'textDocument/rename', { position: convert.toLspPosition(position), newName }, token);
           if (!answer?.ok) return null;
           if (!answer.result) return { edits: [], rejectReason: jt('ide.lsp.rename.nothing', 'The server found nothing to rename.') };
           const oldName = model.getWordAtPosition?.(position)?.word || '';
           const title = jt('ide.lsp.rename.title', 'Rename {oldName} to {newName}', { oldName, newName });
-          const outcome = await edits.apply(answer.result, { kind: 'rename', title, oldName, newName });
+          const outcome = await edits.apply(answer.result, { kind: 'rename', title, oldName, newName, since });
           // Monaco applies nothing itself: the edits module did (or refused) the whole rename.
           if (outcome && outcome.applied === false && outcome.code !== 'cancelled') {
             return { edits: [], rejectReason: jt('ide.lsp.rename.notApplied', 'The rename was not applied.') };

@@ -138,7 +138,7 @@ async function createWorld(t, { backend = createBackend() } = {}) {
   const handlers = new Map();
   const shutdown = [];
   let engine = null;
-  registerTeam({ handle: (channel, fn) => handlers.set(channel, fn) }, {
+  registerTeam({ handle: (channel, fn) => handlers.set(channel, fn) }, { authorization: { authorize: () => true },
     featureFlags: { team: true }, backendService: backend, userDataPath: tempProfile(t, 'jenny-team-engine-'),
     log: (level, event) => logs.push([level, event]),
     getMainLifecycle: () => ({ registerShutdownTask: (task) => shutdown.push(task) }),

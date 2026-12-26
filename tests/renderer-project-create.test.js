@@ -22,7 +22,7 @@ async function settle() {
   for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setImmediate(resolve));
 }
 
-function rig(t, { answer, sessions = [], workspace = 'D:\\Projects\\Ascend', withCreate = true, newChatFails = false } = {}) {
+function rig(t, { answer, sessions = [], workspace = 'D:\\Projects\\Ascend', withCreate = true, newChatFails = false, choose = null } = {}) {
   const dom = new JSDOM('<!doctype html><html><body><button id="anchor">x</button></body></html>', { pretendToBeVisual: true, url: 'http://localhost/' });
   let listed = PROJECTS;
   const calls = { create: 0, assign: [], toasts: [], errors: [], newChats: [], switched: [], logs: [] };
@@ -46,7 +46,7 @@ function rig(t, { answer, sessions = [], workspace = 'D:\\Projects\\Ascend', wit
     documentRef: dom.window.document,
     actionButton,
     getProjectsApi: () => api,
-    workspaceRootService: { async switchToProject(id) { calls.switched.push(id); return { committed: false }; } },
+    workspaceRootService: { async switchToProject(id) { calls.switched.push(id); return { committed: false }; }, ...(choose ? { choose } : {}) },
     showToast: (message, options) => calls.toasts.push({ message, options: options || {} }),
     showError: (message) => calls.errors.push(message),
     appendClientLog: (level, event, details) => calls.logs.push({ level, event, details }),
@@ -167,6 +167,36 @@ test('the move menu offers "New project from folder…" above Manage projects, g
   const plain = none.switcher.moveRows(['s1']);
   assert.equal(plain.some((row) => row.id === '__create'), false);
   assert.equal(plain.at(-1).separatorBefore, true);
+});
+
+test('"New project" on the folder that is already open says so instead of nothing', async (t) => {
+  const { switcher, calls } = rig(t, { answer: CREATED, choose: async () => ({ committed: false, changed: false, noop: true }) });
+  await switcher.refreshProjects();
+  await switcher.newProjectFromFolder();
+  assert.equal(calls.toasts.at(-1).message, 'That folder is already the project "Ascend", and it is open.');
+});
+
+test('General says where a chat\'s files go: its own folder when it began there or has not begun, else file tools are off', async (t) => {
+  const detail = async (session, withCreate) => {
+    const { switcher } = rig(t, { withCreate, answer: CREATED, sessions: [{ id: 's1', project_id: 'project_ascend', ...session }] });
+    await switcher.refreshProjects();
+    return switcher.moveRows(['s1']).find((row) => row.id === 'project_general').detail;
+  };
+  assert.equal(await detail({ message_count: 0 }, true), 'no project folder · files stay with the chat');
+  assert.equal(await detail({ message_count: 4, general_scratch_enabled: true }, true), 'no project folder · files stay with the chat');
+  assert.equal(await detail({ message_count: 4 }, true), 'no folder · file tools off');
+  assert.equal(await detail({ message_count: 0 }, false), 'no folder · file tools off', 'a browser host keeps no chat folders');
+});
+
+test('moving a chat to General says when its file tools go off, and not when it keeps a folder of its own', async (t) => {
+  const message = async (session) => {
+    const { switcher, calls } = rig(t, { answer: CREATED, sessions: [{ id: 's1', project_id: 'project_ascend', ...session }] });
+    await switcher.refreshProjects();
+    await switcher.moveSessionsToProject(['s1'], 'project_general');
+    return calls.toasts.at(-1).message;
+  };
+  assert.equal(await message({ message_count: 4 }), 'Moved this chat to General. File tools are off there.');
+  assert.equal(await message({ message_count: 0 }), 'Moved this chat to General.');
 });
 
 test('review fixes: no false "new chat" claim, a no-op pick still says something, an open picker is not an error', async (t) => {

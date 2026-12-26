@@ -48,6 +48,8 @@ const { CanonicalTurnMetrics } = require('./canonical-turn-metrics');
 const { attachMidTurnMail } = require('./session-mail-mid-turn');
 const { attachUserSteer } = require('./user-steer-mid-turn');
 const { applicationTurnEventFields } = require('./application-turns');
+const { closeReplacedRequests } = require('./parked-approval-service');
+const { withServedBy } = require('./message-author');
 const {
   recordNoVisibleCompletionError: recordNoVisibleCompletionErrorImpl,
   settleManagedAssistantCompletion,
@@ -86,6 +88,8 @@ function createManagedChatStreamRuntime({
     ? turnMetrics
     : new CanonicalTurnMetrics();
   const adapter = createManagedSessionLifecycleAdapter(service, resolvedSessionId, turnLease);
+  const append = adapter.appendMessage;
+  adapter.appendMessage = (message, options) => append(withServedBy(message, ctx.servedBy), options);
   const turnId = turnLease?.identity?.turnId || streamId;
   const transcriptCollector = new TranscriptPhaseCollector({ streamId });
   const trace = String(traceId || '').trim() || streamId;
@@ -126,6 +130,7 @@ function createManagedChatStreamRuntime({
     // `last` is the turn's latest tool result: a turn that ends on the next-step card has no closing text.
     toolResultCounts: { successful: 0, failed: 0, last: null },
     model: '',
+    servedBy: '', // a team host's pool turn: the member whose PC serves it
     // Every renderer event of this stream spreads it; an app-started turn names its kind for the row 89 toasts.
     eventBase: {
       streamId, sessionId: resolvedSessionId, model: '', requestId: streamId, turnId,
@@ -284,6 +289,10 @@ function createManagedChatStreamRuntime({
     };
   }
 
+  function setServedBy(memberId) {
+    ctx.servedBy = memberId;
+  }
+
   function setModel(nextModel) {
     ctx.model = String(nextModel || '').trim();
     ctx.eventBase = { ...ctx.eventBase, model: ctx.model };
@@ -386,6 +395,7 @@ function createManagedChatStreamRuntime({
     }
     rememberPersistedUserStream(service, streamId);
     ctx.userMessagePersisted = true;
+    if (reuseExistingUserMessage) closeReplacedRequests(service, resolvedSessionId);
     return true;
   }
 
@@ -465,6 +475,7 @@ function createManagedChatStreamRuntime({
   return {
     adapter,
     setModel,
+    setServedBy,
     setAutomaticCompactionContext(value) { ctx.automaticCompactionContext = value; },
     getEventBase: () => ({ ...ctx.eventBase }),
     persistUserMessage,

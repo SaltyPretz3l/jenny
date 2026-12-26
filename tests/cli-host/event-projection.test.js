@@ -203,6 +203,17 @@ test('thinking and tool_output are absent unless opted in', () => {
     lines: [{ stream: 'stdout', text: 'ok' }], partial: '', sequence: 1 });
 });
 
+test('JB-274: a coded waiting notice reaches the CLI as plain text, other partials unchanged', () => {
+  const on = projector({ options: { tool_output: true } });
+  started(on);
+  const notice = 'jenny-notice:' + JSON.stringify({ code: 'workspace_busy_waiting', params: { tool: 'edit_file' } });
+  const chunk = { type: 'tool_output_chunk', ...BASE, callId: 'c1', toolName: 'edit_file', lines: [], partial: notice, sequence: 0 };
+  assert.equal(on.project(chunk).payload.partial, 'Waiting for another chat to finish a command in this folder.');
+  const unknown = 'jenny-notice:' + JSON.stringify({ code: 'something_else' });
+  assert.equal(on.project({ ...chunk, partial: unknown }).payload.partial, unknown);
+  assert.equal(on.project({ ...chunk, partial: 'jenny-notice:{bad' }).payload.partial, 'jenny-notice:{bad');
+});
+
 test('no secret-looking or arbitrary fields are copied from tool events', () => {
   const p = projector();
   started(p);

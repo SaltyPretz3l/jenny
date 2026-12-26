@@ -9,7 +9,6 @@ from sidecar.ai.utils.canonical_json import CanonicalJsonError, decode_canonical
 
 SESSION_RUNTIME_CONTINUATION_SCHEMA_VERSION = 1
 SESSION_RUNTIME_CONTINUATION_KIND = "before_tool_dispatch"
-SESSION_RUNTIME_DEPENDENCY_KIND = "before_dependency_wait"
 SESSION_RUNTIME_DECISION_KIND = "before_decision_wait"
 MAX_CONTINUATION_BODY_BYTES = 1024 * 1024
 # A saved turn's canonical events (the outcomes carrier). Lockstep with
@@ -22,7 +21,6 @@ MAX_CONTINUATION_ITERATIONS = 100_000
 MAX_ACTIVE_BUDGET_MS = 7 * 24 * 60 * 60 * 1000
 MAX_SAFE_INTEGER = (2**53) - 1
 MIN_CONTINUATION_BODY_BYTES = 2
-MIN_DEPENDENCY_ITERATION = 2
 
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
 _REVISION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,255}\Z")
@@ -230,7 +228,7 @@ def _normalize_canonical_refs(value: Any) -> dict[str, Any]:
 
 
 def _normalize_position(
-    value: Any, completed_spawns: int = 0, *, decision: bool = False,
+    value: Any, completed_effects: int = 0, *, decision: bool = False,
 ) -> dict[str, Any]:
     position = _record(value, _POSITION_KEYS, "position")
     completed = _integer(
@@ -271,12 +269,12 @@ def _normalize_position(
     if not isinstance(call_ids, list) or not 1 <= len(call_ids) <= MAX_CONTINUATION_TOOL_CALLS:
         _fail("invalid_ordered_call_ids")
     normalized_call_ids = [_id(item, "ordered_call_id") for item in call_ids]
-    # Admission reserves the pending batch; dependency checkpoints additionally
-    # retain the call count of their explicitly referenced completed spawns.
+    # Admission reserves the pending batch; progress checkpoints additionally
+    # retain the call count of their explicitly referenced completed effects.
     if (
         len(set(normalized_call_ids)) != len(normalized_call_ids)
-        or (not len(call_ids) <= consumed <= len(call_ids) + completed_spawns
-            if decision else len(call_ids) + completed_spawns != consumed)
+        or (not len(call_ids) <= consumed <= len(call_ids) + completed_effects
+            if decision else len(call_ids) + completed_effects != consumed)
     ):
         _fail("invalid_ordered_call_ids")
     return {
@@ -306,17 +304,8 @@ def _normalize_pending_call(value: Any, first_call_id: str | None) -> dict[str, 
     return normalized
 
 
-def _normalize_wait(value: Any, call_id: str | None, spawns: list | None = None) -> dict[str, Any]:
+def _normalize_wait(value: Any, call_id: str | None) -> dict[str, Any]:
     wait = _record(value, _WAIT_KEYS, "wait")
-    if spawns is not None:
-        if (
-            wait["kind"] != "dependency"
-            or wait["resource_class"] is not None
-            or not any(ref["child_work_id"] == wait["dependency_id"] for ref in spawns)
-            or wait["operation_id"] != call_id
-        ):
-            _fail("unsupported_dependency_wait")
-        return wait
     explicit_pause = (
         wait["kind"] == "explicit_pause"
         and wait["resource_class"] is None
@@ -340,18 +329,18 @@ def _normalize_wait(value: Any, call_id: str | None, spawns: list | None = None)
 
 
 def _normalize_eligibility(
-    value: Any, completed_spawns: int = 0, *, decision_started: bool | None = None,
+    value: Any, completed_effects: int = 0, *, decision_started: bool | None = None,
 ) -> dict[str, Any]:
     eligibility = _record(value, _ELIGIBILITY_KEYS, "eligibility")
     zero_fields = ("pending_call_index", "preview_count")
-    emitted = completed_spawns
+    emitted = completed_effects
     if decision_started is not None:
         started = int(decision_started)
         emitted = _integer(
             eligibility["emitted_tool_execution_count"], "emitted_tool_execution_count",
-            minimum=started, maximum=completed_spawns + started,
+            minimum=started, maximum=completed_effects + started,
         )
-    expected = {"prior_outcome_count": completed_spawns, "emitted_tool_execution_count": emitted}
+    expected = {"prior_outcome_count": completed_effects, "emitted_tool_execution_count": emitted}
     if (
         any(isinstance(eligibility[key], bool) or eligibility[key] != 0 for key in zero_fields)
         or any(
@@ -364,52 +353,12 @@ def _normalize_eligibility(
         _fail("unsupported_continuation_state")
     return {
         "pending_call_index": 0,
-        "prior_outcome_count": completed_spawns,
+        "prior_outcome_count": completed_effects,
         "emitted_tool_execution_count": emitted,
         "preview_count": 0,
         "approval_pending": False,
         "mutation_started": False,
     }
-
-
-def _normalize_completed_spawns(value: Any, *, waits: bool = False) -> list[dict[str, Any]]:
-    if not isinstance(value, list) or not 1 <= len(value) < MAX_CONTINUATION_TOOL_CALLS:
-        _fail("invalid_completed_spawn_refs")
-    refs = []
-    for item in value:
-        ref = _record(
-            item, frozenset({"call_id", "child_work_id", "result_sha256"}), "completed_spawn_ref"
-        )
-        refs.append(
-            {
-                "call_id": _id(ref["call_id"], "spawn_call_id"),
-                "child_work_id": _id(ref["child_work_id"], "spawn_child_work_id"),
-                "result_sha256": _digest(ref["result_sha256"], "spawn_result_sha256"),
-            }
-        )
-    if len({ref["call_id"] for ref in refs}) != len(refs) or (
-        not waits and len({ref["child_work_id"] for ref in refs}) != len(refs)
-    ):
-        _fail("invalid_completed_spawn_refs")
-    return refs
-
-
-def _validate_dependency_position(
-    refs: list,
-    identity: dict,
-    position: dict,
-    pending: dict,
-) -> None:
-    if (
-        pending["tool_id"] != "session_wait"
-        or len(position["ordered_call_ids"]) != 1
-        or position["current_iteration"] < MIN_DEPENDENCY_ITERATION
-        or any(
-            ref["call_id"] == pending["call_id"] or ref["child_work_id"] == identity["work_id"]
-            for ref in refs
-        )
-    ):
-        _fail("unsupported_dependency_position")
 
 
 def _normalize_predecessor(value: Any) -> dict[str, Any]:

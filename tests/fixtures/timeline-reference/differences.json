@@ -1,0 +1,646 @@
+{
+  "version": 1,
+  "differences": [
+    {
+      "id": "prompt-source-settled",
+      "between": [
+        "live",
+        "terminal"
+      ],
+      "scenarios": "*",
+      "match": {
+        "kind": "user_bubble",
+        "field": "drawn_from"
+      },
+      "class": "expected",
+      "why": "While a turn runs the prompt is drawn from the chat message; once it settles it is drawn from the saved turn events."
+    },
+    {
+      "id": "prompt-row-id-settled",
+      "between": [
+        "live",
+        "terminal"
+      ],
+      "scenarios": "*",
+      "match": {
+        "kind": "user_bubble",
+        "field": "row_id"
+      },
+      "class": "expected",
+      "why": "While a turn runs the prompt is drawn from the chat message; only the settled row has a row id."
+    },
+    {
+      "id": "prompt-status-settled",
+      "between": [
+        "live",
+        "terminal"
+      ],
+      "scenarios": "*",
+      "match": {
+        "kind": "user_bubble",
+        "field": "status"
+      },
+      "class": "expected",
+      "why": "While a turn runs the prompt is drawn from the chat message; the message has a status and the settled row has none."
+    },
+    {
+      "id": "prompt-source-waiting",
+      "between": [
+        "live",
+        "stored"
+      ],
+      "scenarios": "*",
+      "match": {
+        "kind": "user_bubble",
+        "field": "drawn_from"
+      },
+      "class": "expected",
+      "why": "While a turn runs the prompt is drawn from the chat message; the stored projection draws it from the saved turn events."
+    },
+    {
+      "id": "prompt-row-id-waiting",
+      "between": [
+        "live",
+        "stored"
+      ],
+      "scenarios": "*",
+      "match": {
+        "kind": "user_bubble",
+        "field": "row_id"
+      },
+      "class": "expected",
+      "why": "While a turn runs the prompt is drawn from the chat message; only the stored row has a row id."
+    },
+    {
+      "id": "prompt-status-waiting",
+      "between": [
+        "live",
+        "stored"
+      ],
+      "scenarios": "*",
+      "match": {
+        "kind": "user_bubble",
+        "field": "status"
+      },
+      "class": "expected",
+      "why": "While a turn runs the prompt is drawn from the chat message; the message has a status and the stored row has none."
+    },
+    {
+      "id": "retried-prompt-leaves-first-turn",
+      "between": [
+        "live",
+        "terminal"
+      ],
+      "scenarios": [
+        "retry-after-failed-turn"
+      ],
+      "match": {
+        "kind": "user_bubble",
+        "field": "missing"
+      },
+      "class": "keep",
+      "why": "A retry reuses the prompt message: when the second turn settles the one bubble belongs to it."
+    },
+    {
+      "id": "retried-prompt-joins-second-turn",
+      "between": [
+        "live",
+        "terminal"
+      ],
+      "scenarios": [
+        "retry-after-failed-turn"
+      ],
+      "match": {
+        "kind": "user_bubble",
+        "field": "added"
+      },
+      "class": "keep",
+      "why": "The other half of retried-prompt-leaves-first-turn: the same bubble, in the same place, under the new turn."
+    },
+    {
+      "id": "text-message-id-settled",
+      "between": [
+        "live",
+        "terminal"
+      ],
+      "scenarios": "*",
+      "match": {
+        "kind": "assistant_text",
+        "field": "message_id"
+      },
+      "class": "expected",
+      "why": "The live message is one growing message; saving splits it into segment messages, so rows name another message id. Row ids do not move."
+    },
+    {
+      "id": "text-message-id-waiting",
+      "between": [
+        "live",
+        "stored"
+      ],
+      "scenarios": "*",
+      "match": {
+        "kind": "assistant_text",
+        "field": "message_id"
+      },
+      "class": "expected",
+      "why": "The live message is one growing message; saving splits it into segment messages, so rows name another message id. Row ids do not move."
+    },
+    {
+      "id": "reasoning-message-id-settled",
+      "between": [
+        "live",
+        "terminal"
+      ],
+      "scenarios": "*",
+      "match": {
+        "kind": "reasoning",
+        "field": "message_id"
+      },
+      "class": "expected",
+      "why": "The live message is one growing message; saving splits it into segment messages, so rows name another message id. Row ids do not move."
+    },
+    {
+      "id": "reasoning-source-messages-settled",
+      "between": [
+        "live",
+        "terminal"
+      ],
+      "scenarios": [
+        "reasoning-phase-reused"
+      ],
+      "match": {
+        "kind": "reasoning",
+        "field": "source_message_ids"
+      },
+      "class": "expected",
+      "why": "Live, the first reasoning block also names the message of the second one, because both use one phase id. Saved, each block names its own message."
+    },
+    {
+      "id": "compaction-message-id-settled",
+      "between": [
+        "live",
+        "terminal"
+      ],
+      "scenarios": [
+        "context-compaction"
+      ],
+      "match": {
+        "kind": "system_notice",
+        "field": "message_id"
+      },
+      "class": "expected",
+      "why": "The live message is one growing message; saving splits it into segment messages, so rows name another message id. Row ids do not move."
+    },
+    {
+      "id": "discarded-draft-removed",
+      "between": [
+        "live",
+        "terminal"
+      ],
+      "scenarios": [
+        "stream-reset-after-text"
+      ],
+      "match": {
+        "kind": "assistant_text",
+        "field": "missing"
+      },
+      "class": "expected",
+      "why": "The \"Draft discarded\" fold is live only; the discarded text is not saved."
+    },
+    {
+      "id": "unsaved-reply-not-stored",
+      "between": [
+        "terminal",
+        "stored"
+      ],
+      "scenarios": [
+        "unsaved-reply"
+      ],
+      "match": {
+        "kind": "assistant_text",
+        "field": "missing"
+      },
+      "class": "expected",
+      "why": "The scenario makes the save fail, so the reply is on the page and not in the store."
+    },
+    {
+      "id": "unsaved-reply-repaired",
+      "between": [
+        "stored",
+        "reopened"
+      ],
+      "scenarios": [
+        "unsaved-reply"
+      ],
+      "match": {
+        "kind": "assistant_text",
+        "field": "added"
+      },
+      "class": "expected",
+      "why": "The page kept the unsaved reply and shows it again when the chat is reopened."
+    },
+    {
+      "id": "end-notice-added",
+      "between": [
+        "live",
+        "terminal"
+      ],
+      "scenarios": [
+        "retry-after-failed-turn",
+        "stop-during-tool",
+        "stream-error"
+      ],
+      "match": {
+        "kind": "system_notice",
+        "field": "added"
+      },
+      "class": "expected",
+      "why": "The error or stopped notice comes with the end of the turn."
+    },
+    {
+      "id": "tool-stored-outcome",
+      "between": [
+        "live",
+        "terminal"
+      ],
+      "scenarios": "*",
+      "match": {
+        "kind": "tool_call",
+        "field": "raw_terminal"
+      },
+      "class": "expected",
+      "why": "The outcome as saved. A live row has no saved record yet."
+    },
+    {
+      "id": "tool-duplicate-count-settled",
+      "between": [
+        "live",
+        "terminal"
+      ],
+      "scenarios": "*",
+      "match": {
+        "kind": "tool_call",
+        "field": "duplicate_tool_use_count"
+      },
+      "class": "keep",
+      "why": "An internal count of repeated tool_use records. Live counts what the bridge sent, settled counts what was saved. Nothing draws it."
+    },
+    {
+      "id": "tool-duplicate-count-waiting",
+      "between": [
+        "live",
+        "stored"
+      ],
+      "scenarios": [
+        "paused-turn-at-reopen"
+      ],
+      "match": {
+        "kind": "tool_call",
+        "field": "duplicate_tool_use_count"
+      },
+      "class": "keep",
+      "why": "As tool-duplicate-count-settled."
+    },
+    {
+      "id": "stopped-tool-status",
+      "between": [
+        "live",
+        "terminal"
+      ],
+      "scenarios": [
+        "stop-during-tool"
+      ],
+      "match": {
+        "kind": "tool_call",
+        "field": "status"
+      },
+      "class": "expected",
+      "why": "Stopping the turn cancels the running tool."
+    },
+    {
+      "id": "stopped-tool-error-code",
+      "between": [
+        "live",
+        "terminal"
+      ],
+      "scenarios": [
+        "stop-during-tool"
+      ],
+      "match": {
+        "kind": "tool_call",
+        "field": "error_code"
+      },
+      "class": "expected",
+      "why": "Stopping the turn gives the tool its error code."
+    },
+    {
+      "id": "stopped-tool-result-is-error",
+      "between": [
+        "live",
+        "terminal"
+      ],
+      "scenarios": [
+        "stop-during-tool"
+      ],
+      "match": {
+        "kind": "tool_call",
+        "field": "result_is_error"
+      },
+      "class": "expected",
+      "why": "Stopping the turn gives the tool its error mark."
+    },
+    {
+      "id": "stopped-tool-text",
+      "between": [
+        "live",
+        "terminal"
+      ],
+      "scenarios": [
+        "stop-during-tool"
+      ],
+      "match": {
+        "kind": "tool_call",
+        "field": "text"
+      },
+      "class": "expected",
+      "why": "Stopping the turn gives the tool its result text."
+    },
+    {
+      "id": "question-text-lost-settled",
+      "between": [
+        "live",
+        "terminal"
+      ],
+      "scenarios": [
+        "question-answered"
+      ],
+      "match": {
+        "kind": "tool_call",
+        "field": "user_questions"
+      },
+      "class": "keep",
+      "why": "The question list belongs to the open card. The settled row shows question and answer as its result text, and the list stays in the tool input."
+    },
+    {
+      "id": "waiting-question-stored-status",
+      "between": [
+        "live",
+        "stored"
+      ],
+      "scenarios": [
+        "question-pending-at-reopen"
+      ],
+      "match": {
+        "kind": "tool_call",
+        "field": "status"
+      },
+      "class": "expected",
+      "why": "The stored projection alone reads a waiting question as interrupted. The page overlays the running turn on reopen, which brings the question back."
+    },
+    {
+      "id": "waiting-question-stored-outcome",
+      "between": [
+        "live",
+        "stored"
+      ],
+      "scenarios": [
+        "question-pending-at-reopen"
+      ],
+      "match": {
+        "kind": "tool_call",
+        "field": "raw_terminal"
+      },
+      "class": "expected",
+      "why": "As waiting-question-stored-status."
+    },
+    {
+      "id": "waiting-question-stored-list",
+      "between": [
+        "live",
+        "stored"
+      ],
+      "scenarios": [
+        "question-pending-at-reopen"
+      ],
+      "match": {
+        "kind": "tool_call",
+        "field": "user_questions"
+      },
+      "class": "expected",
+      "why": "As waiting-question-stored-status."
+    },
+    {
+      "id": "waiting-question-reopened-status",
+      "between": [
+        "stored",
+        "reopened"
+      ],
+      "scenarios": [
+        "question-pending-at-reopen"
+      ],
+      "match": {
+        "kind": "tool_call",
+        "field": "status"
+      },
+      "class": "expected",
+      "why": "The running turn answers for the question, so it is pending again."
+    },
+    {
+      "id": "waiting-question-reopened-outcome",
+      "between": [
+        "stored",
+        "reopened"
+      ],
+      "scenarios": [
+        "question-pending-at-reopen"
+      ],
+      "match": {
+        "kind": "tool_call",
+        "field": "raw_terminal"
+      },
+      "class": "expected",
+      "why": "As waiting-question-reopened-status."
+    },
+    {
+      "id": "waiting-question-reopened-list",
+      "between": [
+        "stored",
+        "reopened"
+      ],
+      "scenarios": [
+        "question-pending-at-reopen"
+      ],
+      "match": {
+        "kind": "tool_call",
+        "field": "user_questions"
+      },
+      "class": "expected",
+      "why": "As waiting-question-reopened-status."
+    },
+    {
+      "id": "approval-requests-settled",
+      "between": [
+        "live",
+        "terminal"
+      ],
+      "scenarios": [
+        "approval-allowed",
+        "exact-content-approval",
+        "approval-denied",
+        "plan-approval"
+      ],
+      "match": {
+        "kind": "tool_call",
+        "field": "approval_requests"
+      },
+      "class": "keep",
+      "why": "The same two requests, saved with other words: \"approval_pending\" for \"pending_approval\", and with the policy reason as the prompt of the first."
+    },
+    {
+      "id": "approval-requests-paused",
+      "between": [
+        "live",
+        "stored"
+      ],
+      "scenarios": [
+        "paused-turn-at-reopen"
+      ],
+      "match": {
+        "kind": "tool_call",
+        "field": "approval_requests"
+      },
+      "class": "keep",
+      "why": "As approval-requests-settled."
+    },
+    {
+      "id": "approval-answer-saved-twice",
+      "between": [
+        "live",
+        "terminal"
+      ],
+      "scenarios": [
+        "approval-allowed",
+        "exact-content-approval",
+        "plan-approval"
+      ],
+      "match": {
+        "kind": "tool_call",
+        "field": "approval_resolutions"
+      },
+      "class": "keep",
+      "why": "One answer is saved as two resolutions, and the second has no scope. The receipt reads the scope of the first."
+    },
+    {
+      "id": "denial-saved-twice",
+      "between": [
+        "live",
+        "terminal"
+      ],
+      "scenarios": [
+        "approval-denied"
+      ],
+      "match": {
+        "kind": "tool_call",
+        "field": "approval_resolutions"
+      },
+      "class": "keep",
+      "why": "One denial is saved as two equal resolutions. The receipt reads the same."
+    },
+    {
+      "id": "stopped-tool-resolution",
+      "between": [
+        "live",
+        "terminal"
+      ],
+      "scenarios": [
+        "stop-during-tool"
+      ],
+      "match": {
+        "kind": "tool_call",
+        "field": "approval_resolutions"
+      },
+      "class": "keep",
+      "why": "A tool that never asked is saved with a cancelled \"auto\" resolution. No receipt is drawn for it."
+    },
+    {
+      "id": "waiting-approval-requests",
+      "between": [
+        "live",
+        "stored"
+      ],
+      "scenarios": [
+        "approval-pending-at-reopen"
+      ],
+      "match": {
+        "kind": "tool_call",
+        "field": "approval_requests"
+      },
+      "class": "keep",
+      "why": "The saved tool call has one request, without a prompt, where the live one has two. The card reads its reason, scope and approval id from that one."
+    },
+    {
+      "id": "paused-turn-card-closed",
+      "between": [
+        "live",
+        "reopened"
+      ],
+      "scenarios": [
+        "paused-turn-at-reopen"
+      ],
+      "match": {
+        "kind": "decision",
+        "field": "card"
+      },
+      "class": "expected",
+      "why": "The app was restarted while the approval waited. The turn is paused, so its card cannot be answered."
+    },
+    {
+      "id": "paused-turn-content-gone",
+      "between": [
+        "live",
+        "reopened"
+      ],
+      "scenarios": [
+        "paused-turn-at-reopen"
+      ],
+      "match": {
+        "kind": "decision",
+        "field": "exact"
+      },
+      "class": "expected",
+      "why": "As paused-turn-card-closed: the exact content belongs to the live request."
+    },
+    {
+      "id": "plan-card-order-swapped",
+      "between": [
+        "live",
+        "terminal"
+      ],
+      "scenarios": [
+        "plan-approval"
+      ],
+      "match": {
+        "kind": "tool_call",
+        "field": "order"
+      },
+      "class": "keep",
+      "why": "Live, the tool row stands above the plan document; settled, below it. The plan card stands for both, so nothing moves on screen."
+    },
+    {
+      "id": "plan-transition-repeated",
+      "between": [
+        "live",
+        "terminal"
+      ],
+      "scenarios": [
+        "plan-approval"
+      ],
+      "match": {
+        "kind": "plan_document",
+        "field": "transitions"
+      },
+      "class": "keep",
+      "why": "Live, the approval is noted twice. Saved, once."
+    }
+  ]
+}

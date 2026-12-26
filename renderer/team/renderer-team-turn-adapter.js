@@ -7,8 +7,8 @@
  * - `tool_result.metadata`: path chips, row summaries, calendar, notes, memory and message receipts, test summaries,
  *   image provenance (renderer-turn-row-tool-render-utils.js buildToolCallRowMarkup, from about line 266; the
  *   projector's cloneSubagentReportMetadata in renderer-turn-tree-projector.js about line 472). Row 175: a write_file or
- *   edit_file result gets `metadata.diff` built here from its call's own input (never copied from the host), so the local
- *   diff row draws the change; see `changeOf`.
+ *   edit_file result gets `metadata.diff` from the host's own diff of it, read as a closed shape (`hostChange`), else built
+ *   here from its call's input (`changeOf`), so the local diff row draws the change.
  * - `tool_result.generated_artifacts`: artifact teasers and image figures (tool render utils buildResultArtifactsMarkup;
  *   projector about line 473). `tool_result.trusted_attachment_refs`: inline images (tool-call-utils
  *   getTrustedToolResultImages; projector about line 475).
@@ -37,10 +37,13 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
+  const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || ((k, d) => d);
+  const BARE_CODE = /^(?:[a-z0-9]+(?:_[a-z0-9]+)+)?$/; // '' or a raw word such as assistant_error
   const LIMITS = Object.freeze({ content: 256 * 1024, output: 64 * 1024, inputJson: 64 * 1024, summary: 600, entry: 64 * 1024,
     entries: 128, id: 200, depth: 8, list: 512 });
   // Row 175: the most input text of one write_file / edit_file call and the most lines of its change the popover draws.
   const DIFF = Object.freeze({ chars: 64 * 1024, lines: 400, edits: 20, path: 512 });
+  const CLIPPED = 515; // services/backend/tool-loop-input-sanitization.js: 512 characters and '...'
   const DIFF_TOOLS = new Set(['write_file', 'edit_file']);
   const MAX_COUNT = Number.MAX_SAFE_INTEGER;
   // Kinds the projector turns into question, approval, plan, suggestion or local-command cards (renderer-turn-tree-projector.js
@@ -153,7 +156,9 @@
     const m = obj(message);
     const c = obj(m.tool_call);
     const r = obj(m.tool_result);
-    const exec = clean(r.tool_name, 80) === 'run_command' ? commandMetadata(r.metadata) : null;
+    const tool = clean(r.tool_name, 80);
+    const diff = obj(obj(r.metadata).diff);
+    const exec = tool === 'run_command' ? commandMetadata(r.metadata) : DIFF_TOOLS.has(tool) ? hostChange(diff, clean(str(diff.path), DIFF.path)) : null;
     return digest([m.id, m.role, m.kind, str(m.content).slice(0, LIMITS.content), m.status, m.terminal_subcode, m.timestamp, m.turn_id, m.parent_stream_id,
       Number.isInteger(m.event_seq) && m.event_seq >= 0 ? m.event_seq : '', m.finalized_at || m.finalizedAt,
       c.call_id, c.tool_name, c.status, c.summary, str(c.input_json).slice(0, LIMITS.inputJson),
@@ -191,12 +196,14 @@
     }
   }
   /** The `metadata.diff` of a write_file / edit_file call from its own input_json: hunks of text, a path-only `truncated`
-   * diff when the change is over 64 KiB of text or 400 lines, null when there is nothing to draw. The host's metadata is not read. */
+   * diff when the change is over 64 KiB of text or 400 lines, null when there is nothing to draw. */
   function changeOf(tool, json) {
     const input = parseInput(json);
     const path = input ? clean(str(input.path) || str(input.file_path), DIFF.path) : '';
     const sides = path ? sidesOf(tool, input) : null;
     if (!sides) return null;
+    // A string the host clipped is not the change: with no host diff to read, the row names the file alone.
+    if (sides.flat().some((text) => text.length === CLIPPED && text.endsWith('...'))) return { path, truncated: true, truncation_reason: 'line_limit' };
     const chars = sides.reduce((n, [before, after]) => n + before.length + after.length, 0);
     const start = tool === 'write_file' ? 0 : 1;
     const hunks = chars > DIFF.chars ? [] : sides.map(([before, after]) => hunkOf(before, after, start));
@@ -206,6 +213,24 @@
     const tally = (mark) => drawn.reduce((n, h) => n + h.lines.filter((l) => l.startsWith(mark)).length, 0);
     return { path, additions: tally('+'), deletions: tally('-'), hunks: drawn };
   }
+  // Over 2,048 characters the host saves `{ truncated, preview }` for the whole input_json; `input` still names the file.
+  function unreadable(call) {
+    const path = obj(parseInput(str(call.input_json))).truncated === true ? clean(str(obj(call.input).path) || str(obj(call.input).file_path), DIFF.path) : '';
+    return path ? { path, truncated: true, truncation_reason: 'line_limit' } : null;
+  }
+  // The host saves a call's long strings clipped, so its own diff of the change is the one with the right lines and numbers.
+  // Read as a closed shape, for the path the call itself names; null when it is anything else, and the input is used.
+  function hostChange(value, path) {
+    const d = obj(value);
+    const numbers = (o, keys) => keys.every((k) => Number.isSafeInteger(o[k]) && o[k] >= 0);
+    if (!path || d.body_kind !== 'inline_hunks' || clean(str(d.path), DIFF.path) !== path || !numbers(d, ['additions', 'deletions']) || !Array.isArray(d.hunks)) return null;
+    const totals = { additions: d.additions, deletions: d.deletions };
+    const hunks = d.hunks.map((h) => ({ oldStart: obj(h).oldStart, oldLines: obj(h).oldLines, newStart: obj(h).newStart, newLines: obj(h).newLines, lines: obj(h).lines }));
+    if (!hunks.every((h) => numbers(h, ['oldStart', 'oldLines', 'newStart', 'newLines']) && Array.isArray(h.lines) && h.lines.every((l) => typeof l === 'string' && /^[ +-]/.test(l)))) return null;
+    const lines = hunks.flatMap((h) => h.lines);
+    if (d.truncated === true || lines.length > DIFF.lines || lines.reduce((n, l) => n + l.length, 0) > DIFF.chars) return { path, ...totals, truncated: true, truncation_reason: 'line_limit' };
+    return { path, ...totals, hunks: hunks.map((h) => ({ ...h, lines: h.lines.slice() })) };
+  }
   // call id -> the change of each write_file / edit_file call, so its result (a later message) can carry it.
   function changesOf(list) {
     const calls = new Map();
@@ -214,9 +239,12 @@
       const tool = clean(c.tool_name, 80);
       const callId = id(c.call_id);
       if (callId && obj(m).role === 'assistant' && DIFF_TOOLS.has(tool)) {
-        const change = changeOf(tool, str(c.input_json));
+        const change = changeOf(tool, str(c.input_json)) || unreadable(c);
         if (change) calls.set(callId, change);
       }
+      const r = obj(obj(m).tool_result);
+      const known = calls.get(id(r.call_id));
+      if (known && r.is_error !== true) calls.set(id(r.call_id), hostChange(obj(r.metadata).diff, known.path) || known);
     }
     return calls;
   }
@@ -261,6 +289,8 @@
     if (isPlain(m.tool_result)) out.tool_result = toolResultOf(m.tool_result, calls);
     const compacted = compactedOf(m.context_compacted);
     if (compacted) out.context_compacted = compacted;
+    // A failed answer's notice with no sentence of its own would print its kind.
+    if (kind === 'assistant_error' && BARE_CODE.test(out.content.trim())) out.content = jt('team.turn.errorNotice', 'This answer ended with an error.');
     return out;
   }
 

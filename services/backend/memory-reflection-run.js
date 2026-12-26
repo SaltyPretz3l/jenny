@@ -18,6 +18,7 @@ const {
 } = require('./backend-memory');
 const { requestRuntimeInference } = require('./backend-runtime-inference');
 const { reflectionGloballyEnabled, sessionIneligibility } = require('./memory-reflection-eligibility');
+const { isHelperSession } = require('./session-type');
 const { buildReflectionWindow, windowFingerprint } = require('./memory-reflection-window');
 const { appendOffTurnMessages } = require('./session-off-turn-messages');
 
@@ -40,7 +41,7 @@ function sessionProjectId(service, sessionId) {
 function readPolicy(service, session, projectId) {
   return buildMemoryPolicy(service, {
     includeMemory: true,
-    memoryOptOut: session?.context_preferences?.memory_opt_out === true,
+    memoryOptOut: session?.context_preferences?.memory_opt_out === true || isHelperSession(session),
     projectId,
   });
 }

@@ -15,6 +15,9 @@
   const FILE_ACTIONS = new Set(['copy', 'save-as', 'open', 'open-with', 'reveal', 'placeholder-reveal', 'copy-prompt', 'menu-copy-prompt']);
   const IMAGE_SOURCE = /^data:image\/(?:png|jpe?g|webp|gif|bmp);base64,[A-Za-z0-9+/=]+$/;
   const FILE_SOURCE = /^file:\/\/\//;
+  // A picture the person attached can be edited like a drawn one (row 267); main fits any size to the model's. PNG
+  // only, as for artifacts: a JPEG shows turned by its EXIF orientation, so a region drawn on it would not match.
+  const attachmentId = (item) => (item?.ref?.kind === 'attachment' && item.sessionId && /^image_/.test(item.ref.id || '') ? item.ref.id : '');
   const STATUS_MS = 1800;
   const STEP_WAIT_MS = 250; // a gallery step shows the loading note only after this long
   const KEEP_PX = 96; // pan keeps at least this much of the image on the stage
@@ -282,7 +285,7 @@
     }
     function sendEdit() {
       if (!editAvailable || (selection.mode() !== 'pan' && !selection.hasRegion())) return;
-      return runGuarded(() => options.onEdit?.({ ...current(), region: selection.snapshot(), width: view.image.naturalWidth, height: view.image.naturalHeight }), result => {
+      return runGuarded(() => options.onEdit?.({ ...current(), artifactId: current().artifactId || attachmentId(current()), region: selection.snapshot(), width: view.image.naturalWidth, height: view.image.naturalHeight }), result => {
         if (result && result !== false) { close(); result.focus?.(); }
         else status(jt('imageEdit.draftFailed', 'Open the source chat to add this image to its draft.'), true);
       });
@@ -320,7 +323,7 @@
       if (action === 'edit' || action === 'edit-cancel') { setEditing(action === 'edit'); return; }
       if (action.startsWith('select-') && editAvailable && editing) {
         selection.choose(action.slice(7), view.image.naturalWidth, view.image.naturalHeight);
-        status(jt('imageEdit.instructions', 'Draw a region; drag corner handles to resize. Arrow keys move it; Shift+arrows resize. Enter sends to chat. Other details may change.'));
+        status(jt('imageEdit.instructions', 'Draw a region; drag corner handles to resize. Arrow keys move it; Shift+arrows resize. Enter sends to chat. Only the selected area changes.'));
         paint(); return;
       }
       if (action === 'clear-selection') { selection.clear(); paint(); return; }
@@ -469,7 +472,7 @@
     }
     function updateEligibility() {
       editAvailable = ready && editCapability && pngSource && view.image.naturalWidth * view.image.naturalHeight <= 4194304
-        && editSizes.includes(`${view.image.naturalWidth}x${view.image.naturalHeight}`);
+        && (Boolean(attachmentId(current())) || editSizes.includes(`${view.image.naturalWidth}x${view.image.naturalHeight}`));
     }
     function requestClose() {
       if (!view.menu.hidden) { view.menu.hidden = true; view.stage.focus(); }
@@ -503,6 +506,7 @@
         let src = item.src;
         if (item.kind === 'source') {
           if (!sourceOk(src)) throw new Error('invalid_image');
+          pngSource = Boolean(attachmentId(item)) && /\.png$/i.test(src);
         } else {
           const result = await reads.read(item);
           if (loadEpoch !== epoch) return;

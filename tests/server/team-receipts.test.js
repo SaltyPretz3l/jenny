@@ -74,6 +74,15 @@ test('an expired approval leaves a receipt with no approver; a decision that did
   ]);
 });
 
+test('an Allow that found its file changed leaves a receipt that says so', BOUNDED, async (t) => {
+  const s = await setup(t);
+  assert.equal(s.h.approvals.append({ kind: 'approval_target_changed', project_id: s.P, session_id: s.sP,
+    actor_member_id: s.member('carl'), prompter_member_id: s.member('alice'), tool_name: 'write_file',
+    approval_id: `approval_${s.sP}_${STREAM}_call_1`, call_id: 'call_1' }).ok, true);
+  const [receipt] = await receiptsOf(s, 'alice', s.sP);
+  assert.deepEqual([receipt.outcome, receipt.approver_member_id, receipt.call_id], ['changed', s.member('carl'), 'call_1']);
+});
+
 test('receipts are the conversation\'s own, at most 50, newest last', BOUNDED, async (t) => {
   const s = await setup(t);
   await decideTwo(s);
@@ -143,7 +152,8 @@ test('an answered question leaves an answered receipt; no question, option or an
     tool_name: null, approver_member_id: s.member('carl'), prompter_member_id: s.member('alice'), call_id: 'call_q9' }]);
   assert.deepEqual(s.entries(s.P).map((entry) => entry.kind), ['question_answered'], 'a declined batch writes nothing');
   const text = auditText(s);
-  for (const word of ['Secret question', 'Hidden option', 'Secret answer', 'question_9', 'q1']) {
+  // The question id as a JSON value: a bare 'q1' turns up by chance in the random base64url member ids.
+  for (const word of ['Secret question', 'Hidden option', 'Secret answer', 'question_9', '"q1"']) {
     assert.equal(text.includes(word), false, word);
   }
 });

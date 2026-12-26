@@ -41,7 +41,7 @@ async function joined(t, { member = false } = {}) {
   const handlers = new Map();
   const order = [];
   const sharing = recordingSharing(order);
-  const registered = registerTeam({ handle: (channel, fn) => handlers.set(channel, fn) }, {
+  const registered = registerTeam({ handle: (channel, fn) => handlers.set(channel, fn) }, { authorization: { authorize: () => true },
     featureFlags: { team: true }, userDataPath: host.userData, getSecureStore: () => host.secureStore,
     readOfflineMode: () => 'disabled', // Force local off (E64: no reader wired counts as on)
     sendBridgeEvent: (path, payload) => { if (path === 'team.onState') host.states.push(JSON.parse(JSON.stringify(payload))); },

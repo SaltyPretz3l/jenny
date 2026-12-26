@@ -120,9 +120,16 @@ test('captured selection stays bound while config and credential changes fail re
   routeService.currentEngineType = 'ollama';
   assert.equal(assertSessionRuntimeProviderRouteCurrent(routeService, chatgptRoute), chatgptRoute);
   credentialEpoch = 8;
+  // A loaded ChatGPT model holds the old token; another loaded engine holds none (row 212). Refused either way.
+  routeService.currentEngineType = 'chatgpt';
   assert.throws(
     () => assertSessionRuntimeProviderRouteCurrent(routeService, chatgptRoute),
     error => error.code === 'runtime_provider_credentials_unavailable'
+  );
+  routeService.currentEngineType = 'ollama';
+  assert.throws(
+    () => assertSessionRuntimeProviderRouteCurrent(routeService, chatgptRoute),
+    error => error.code === 'runtime_provider_credentials_changed'
   );
   routeService._chatgptRuntimeCredentialEpoch = 8;
   assert.throws(
@@ -271,4 +278,16 @@ test('restore compares stored evidence with trusted current configuration before
     }),
     error => error.code === 'runtime_provider_unsupported'
   );
+});
+
+test('gate P5-1: a team host turn that waited over a restart keeps its provider; another endpoint does not', () => {
+  const host = (port, extra = { pool: true }) => service('openai-compatible', { hostMode: 'server',
+    options: { modelEndpoint: { engine: 'openai-compatible', model: 'team', apiUrl: `http://127.0.0.1:${port}/v1`, ...extra } } });
+  const stored = JSON.parse(JSON.stringify(captureSessionRuntimeProviderRoute(host(50001))));
+  assert.equal(restoreSessionRuntimeProviderRoute(host(50002), stored).engine_type, 'openai-compatible');
+  assert.throws(() => restoreSessionRuntimeProviderRoute(host(50002, {}), stored), { code: 'runtime_provider_configuration_changed' });
+  assert.throws(() => restoreSessionRuntimeProviderRoute(host(50002, { pool: true, apiUrl: 'http://10.0.0.9:50002/v1' }), stored),
+    { code: 'runtime_provider_configuration_changed' }, 'JB-393: only this PC\'s own gateway may move');
+  const fixed = JSON.parse(JSON.stringify(captureSessionRuntimeProviderRoute(host(50001, {}))));
+  assert.throws(() => restoreSessionRuntimeProviderRoute(host(50002, {}), fixed), { code: 'runtime_provider_configuration_changed' });
 });

@@ -4,10 +4,11 @@ const { assertRuntimeContinuationProtocol, supportsRuntimeContinuationProtocol }
 const { createManagedContinuationBoundary } = require('./runtime-continuation-managed');
 const { captureRuntimeContinuationHistory } = require('./runtime-continuation-history');
 const { applyCompactionSnapshotToHistory } = require('./session-compaction-snapshot');
-const { prepareResumedHistory } = require('./managed-sidecar-chat-helpers');
+const { turnProtocolClient } = require('./turn-stack-slot');
+const { prepareResumedHistory, resolveTurnAttachmentBudget } = require('./managed-sidecar-chat-helpers');
 
 // `speakers`: the host's names for the conversation's project (team-speakers.js), or null.
-function prepareManagedCheckpointHistory(service, runtimeContinuation, { speakers = null } = {}) {
+function prepareManagedCheckpointHistory(service, runtimeContinuation, { speakers = null, sessionSummary = null, turnService = service } = {}) {
   const hydration = runtimeContinuation?.resumeHydration;
   if (!hydration) return null;
   const view = hydration.historyView();
@@ -16,23 +17,26 @@ function prepareManagedCheckpointHistory(service, runtimeContinuation, { speaker
     : { applied: false, messages: view.canonicalHistoryMessages };
   if (view.compactionSnapshot && !compactedHistory.applied) throw new Error('runtime_resume_compaction_unavailable');
   return { ...view, compactedHistory,
-    preparedMessages: hydration.buildMessages({ hydrateHistory: messages => prepareResumedHistory(service, { messages }), speakers }) };
+    preparedMessages: hydration.buildMessages({ hydrateHistory: messages => prepareResumedHistory(service, { messages }), speakers,
+      attachmentBudget: resolveTurnAttachmentBudget(turnService, sessionSummary) }) };
 }
 
 // Negotiated after sidecar readiness and before dispatch. Legacy initial sends
 // retain their existing behavior; a checkpoint resume never falls back to a new
 // generation when the paired receiver cannot consume its saved tool batch.
 function createManagedContinuationSend({ service, runtimeContinuation, gateway, collector, executionAuthority,
-  canonicalSessionMessages, narrowedHistory, compactedHistory, sessionSummary, traceId, controller } = {}) {
+  canonicalSessionMessages, narrowedHistory, compactedHistory, sessionSummary, traceId, controller,
+  turnService = service } = {}) {
   if (!runtimeContinuation) return null;
-  if (!supportsRuntimeContinuationProtocol(service.sidecarClient)) {
-    if (runtimeContinuation.resumeHydration) assertRuntimeContinuationProtocol(service.sidecarClient);
+  const protocolClient = () => turnProtocolClient(service, turnService);
+  if (!supportsRuntimeContinuationProtocol(protocolClient())) {
+    if (runtimeContinuation.resumeHydration) assertRuntimeContinuationProtocol(protocolClient());
     return null;
   }
   if (collector?.canonicalPrimary !== true || gateway?.enableContinuation?.() !== true) {
     throw new Error('runtime_continuation_canonical_protocol_required');
   }
-  const assertProtocol = () => assertRuntimeContinuationProtocol(service.sidecarClient);
+  const assertProtocol = () => assertRuntimeContinuationProtocol(protocolClient());
   const fields = { continuation_context: runtimeContinuation.context };
   if (runtimeContinuation.resumeHydration) {
     fields.runtime_continuation_resume = runtimeContinuation.resumeHydration.buildResumeFields({

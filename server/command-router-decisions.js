@@ -60,7 +60,8 @@ const TARGET_CHANGED_GUIDANCE = 'The team host did not run this change: the file
  * Row 223 Phase 6 (the review wiring's `targetChanged`, `noteApprover`): an Allow of a file write whose file changed
  * since its card opened is not applied: `approval_target_changed` is audited, the call is denied with host guidance so
  * Jenny reads the file again, and the member is answered `team_approval_target_changed`. An Allow that applies first
- * notes its approver for the project's Changes.
+ * notes its approver for the project's Changes. The file read is awaited, so the gate, the review checks and the
+ * "Always" role are asked again after it, before anything is audited or applied (JB-439).
  */
 function createDecisionHandlers({
   decisionAdapter, identity, teamHost, approvals = null, trustedAuthor, mutationGuard, runReceipt,
@@ -157,11 +158,10 @@ function createDecisionHandlers({
     return { ...settled, revision: bumpRevision(command.session_id) };
   }
 
-  // Row 223 Phase 6: the Deny an Allow becomes when the file moved under the card (see the header).
-  async function targetMoved(command, context, { projectId, prompter, approver, waiting }) {
+  // Row 223 Phase 6: the Deny an Allow becomes when the file moved under the card (see the header). The caller has
+  // just asked the gate again.
+  function targetMoved(command, { projectId, prompter, approver, waiting }) {
     const { session_id: sessionId, params, request_id: requestId } = command;
-    const again = teamGate(command, context);
-    if (again) return again;
     if (!decisionAdapter.peekApproval({ sessionId, streamId: params.stream_id, approvalId: params.approval_id,
       decisionRevision: params.decision_revision })) return hostFailure('conflict', 'decision_stale', requestId);
     const written = approvals.append({ kind: 'approval_target_changed', project_id: projectId, session_id: sessionId,
@@ -192,17 +192,16 @@ function createDecisionHandlers({
     const projectId = approvals.projectOf(sessionId);
     if (projectId === undefined) return hostFailure('unavailable', 'team_audit_unavailable', requestId);
     const always = params.always;
-    const reviewed = review?.check({ projectId, memberId: approver, prompter, toolName: waiting.toolName, input: waiting.input ?? null,
-      approved: params.approved === true, always });
-    if (reviewed) return withId(reviewed, requestId);
     const extra = { always, projectId, sessionId, toolName: waiting.toolName, memberId: approver };
-    if (always !== undefined) {
-      let refused;
-      if (params.approved !== true) refused = hostFailure('invalid', 'team_rule_always_invalid');
-      else if (!approvals.rules) refused = hostFailure('unavailable', 'team_rules_unavailable');
-      else refused = approvals.rules.precheck(extra);
-      if (refused) return withId(refused, requestId);
-    }
+    const reviewRefusal = () => review?.check({ projectId, memberId: approver, prompter, toolName: waiting.toolName, input: waiting.input ?? null,
+      approved: params.approved === true, always });
+    const alwaysRefusal = () => {
+      if (always === undefined) return null;
+      if (params.approved !== true) return hostFailure('invalid', 'team_rule_always_invalid');
+      return approvals.rules ? approvals.rules.precheck(extra) : hostFailure('unavailable', 'team_rules_unavailable');
+    };
+    const refused = reviewRefusal() || alwaysRefusal();
+    if (refused) return withId(refused, requestId);
     const withAlways = (settled) => {
       if (settled.ok) review?.untag(params.approval_id);
       return always !== undefined && settled.ok ? { ...settled, always_result: approvals.rules.record(extra) } : settled;
@@ -210,11 +209,11 @@ function createDecisionHandlers({
     const guidance = guided ? review.guidanceText(approver, params.guidance) : undefined;
     if (projectId === null) return withAlways(settle(command, apply(command, guidance), prompter, approver));
     if (params.approved === true && typeof review?.targetChanged === 'function') {
-      if (await review.targetChanged({ approvalId: params.approval_id, projectId, toolName: waiting.toolName, input: waiting.input ?? null })) {
-        return targetMoved(command, context, { projectId, prompter, approver, waiting });
-      }
-      const again = teamGate(command, context); // the member may have been removed during the read
-      if (again) return again;
+      const moved = await review.targetChanged({ approvalId: params.approval_id, projectId, toolName: waiting.toolName, input: waiting.input ?? null });
+      // The member may have been removed or re-roled, or the policy tightened, during the read.
+      const again = teamGate(command, context) || reviewRefusal() || alwaysRefusal();
+      if (again) return withId(again, requestId);
+      if (moved) return targetMoved(command, { projectId, prompter, approver, waiting });
     }
     const entry = { kind: 'approval_decided', project_id: projectId, session_id: sessionId,
       actor_member_id: approver, prompter_member_id: prompter,

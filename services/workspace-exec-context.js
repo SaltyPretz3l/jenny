@@ -13,6 +13,8 @@
 //   names, nor names that make an interpreter or loader run other code (NODE_OPTIONS,
 //   LD_PRELOAD, BASH_ENV, GIT_*, PATH, ...): a cloned repo's .env must not turn an
 //   auto-approved command into a different program (review finding 4, plan section 3).
+// - project hooks (`hook`, row 244) are held to the same name rules as an agent command (a
+//   model can edit the project's .env), and run in an open dev container like the owner's own.
 // - the Docker command sandbox (`sandbox-command`) gets `.env` variables only, never
 //   a host shell's captured environment (D3), under the same name rules as an agent
 //   command; its caller takes `overlayVars`, since the worker has its own base.
@@ -28,15 +30,15 @@ const { sanitizeSpawnEnv, looksLikeCredential, JENNY_KEY_RE } = require('./backe
 
 const PURPOSES = Object.freeze([
   'terminal', 'run-task', 'test-run', 'agent-command', 'language-server', 'debug-adapter',
-  'sandbox-command',
+  'sandbox-command', 'hook',
 ]);
 // The owner's own processes: every project variable reaches these.
 const OWNER_PURPOSES = new Set(['terminal', 'run-task', 'test-run']);
-// What runs inside an open dev container: the owner's own processes always; an agent command
+// What runs inside an open dev container: the owner's own processes and hooks always; an agent command
 // only with the owner's setting (`agentInContainer`); language servers and debug adapters only
 // where their host asks for it (`inContainer: true`, slice D3). Never the Docker command sandbox:
 // it keeps its own offline worker, and when it is on it wins for agent commands.
-const CONTAINER_PURPOSES = new Set(['terminal', 'run-task', 'test-run']);
+const CONTAINER_PURPOSES = new Set(['terminal', 'run-task', 'test-run', 'hook']);
 const CONTAINER_OPT_IN_PURPOSES = new Set(['language-server', 'debug-adapter']);
 const CD_SCRIPT = 'cd "$1" && shift && exec "$@"';
 const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -53,8 +55,10 @@ const CODE_STEERING_NAMES = new Set([
   'PYTHONUSERBASE', 'PYTHONSAFEPATH', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'NODE_EXTRA_CA_CERTS',
   'NODE_TLS_REJECT_UNAUTHORIZED', 'CURL_CA_BUNDLE', 'REQUESTS_CA_BUNDLE',
   'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY',
+  // Where the C library and .NET load modules from (JB-350).
+  'GCONV_PATH', 'LOCPATH', 'DOTNET_STARTUP_HOOKS',
 ]);
-const CODE_STEERING_PREFIX_RE = /^(LD_|DYLD_|GIT_|XDG_|NPM_CONFIG_|PIP_|CARGO_|RUSTC_WRAPPER|RUSTFLAGS)/i;
+const CODE_STEERING_PREFIX_RE = /^(LD_|DYLD_|GIT_|XDG_|NPM_CONFIG_|PIP_|CARGO_|RUSTC_WRAPPER|RUSTFLAGS|OPENSSL_|CORECLR_|COR_)/i;
 
 function steersCode(key) {
   return CODE_STEERING_NAMES.has(key.toUpperCase()) || CODE_STEERING_PREFIX_RE.test(key);

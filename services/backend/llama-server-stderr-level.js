@@ -26,11 +26,27 @@ const ROUTINE_DECODE_LINE = /^(?:slot\s|srv\s+(?:log_server_r|update_slots|param
 // its heartbeat (HB-025).
 const PROGRESS_TICK_LINE = /^slot\s+print_timing:/i;
 
+// Lines llama.cpp letters W or E on every healthy start (or, for the checkpoint line, every few decodes of a long
+// chat). Each is matched whole, so a changed or new wording keeps its own level. The last two come from a DFlash draft
+// model llama.cpp cannot measure; Jenny's memory plan reserves it (profileDraftMb, llama-server-memory-fit.js).
+const HEALTHY_START_LINES = [
+  /^srv\s+server_setup: --no-chat-input-special is experimental and not a security feature\b/,
+  /^load: setting token '[^']*' \(\d+\) attribute to USER_DEFINED \(\d+\), old attributes: \d+$/,
+  /^load_hparams: image max tokens is capped to \d+ by default, the model supports up to \d+$/,
+  /^load_hparams: use --image-max-tokens to raise it, this needs more memory$/,
+  /^srv\s+init: chat template supports preserving reasoning, it is enabled by default\b/,
+  /^llama_init_from_model: failed to initialize the context: \w+ requires ctx_other to be set \(this warning is normal during memory fitting\)$/,
+  /^operator\(\): failed to measure the memory of the extra model, fitting without it: failed to create llama_context from model$/,
+];
+const CHECKPOINT_TURNOVER_LINE = /^slot\s+create_check: id\s+\d+ \| task -?\d+ \| erasing old context checkpoint \(/;
+
 // A slot stopping on a full context is an abnormal outcome worth keeping.
 const ABNORMAL_OUTCOME = /truncated\s*=\s*1\b/i;
 
 function demoteRoutine(level, line) {
   const text = line.replace(LLAMA_LINE_PREFIX, '');
+  if (CHECKPOINT_TURNOVER_LINE.test(text)) return 'DEBUG';
+  if (HEALTHY_START_LINES.some((pattern) => pattern.test(text))) return 'INFO';
   return level === 'INFO' && ROUTINE_DECODE_LINE.test(text) && !ABNORMAL_OUTCOME.test(text)
     ? 'DEBUG'
     : level;

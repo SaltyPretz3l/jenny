@@ -19,7 +19,7 @@
     const needle = String(query || '').trim().toLowerCase().replace(/^\//, '');
     return entries.map((entry, index) => {
       const name = entry.name.toLowerCase().replace(/^\//, '');
-      const text = [name, entry.description, entry.skill?.name].filter(Boolean).join(' ').toLowerCase();
+      const text = [name, entry.description, entry.skill?.name, entry.label].filter(Boolean).join(' ').toLowerCase();
       const match = scoreMatch(text, needle);
       if (!match) return null;
       const rank = match.score;
@@ -129,10 +129,11 @@
         command.textContent = entry.name;
         const copy = doc.createElement('span');
         copy.className = 'slash-autocomplete-copy';
-        copy.textContent = [entry.skill?.name, entry.description, entry.available === false && entry.unavailableReason].filter(Boolean).join(' — ');
+        copy.textContent = [entry.skill?.name || entry.label, entry.description, entry.available === false && entry.unavailableReason].filter(Boolean).join(' — ');
         const tag = doc.createElement('span');
         tag.className = 'slash-autocomplete-tag';
-        tag.textContent = entry.skill ? jt('composer.slash.skill', 'Skill') : jt("mcp.servers.command", "Command");
+        tag.textContent = entry.skill ? jt('composer.slash.skill', 'Skill')
+          : entry.kind === 'specialist' ? jt('settings.specialists.commandTag', 'Specialist') : jt("mcp.servers.command", "Command");
         row.append(command, copy, tag);
         results.append(row);
         if (index === selectedIndex) owner()?.setAttribute('aria-activedescendant', row.id);

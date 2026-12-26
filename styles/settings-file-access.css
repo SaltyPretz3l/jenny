@@ -1,4 +1,5 @@
-/* Settings > Permissions > File access (row 252): the heading row, the scope footnote and the one-line rule rows.
+/* Settings > Permissions > rules for one project (row 252): the heading row, the scope footnote, File access rows with
+ * what is left out of a folder, and the command and MCP tool rules.
  * Loaded after settings-controls.css so these tie-break over the shared .tools-approval-rule rows. */
 
 /* The heading's hairline runs under the whole row, so the Add button sits on it, not under it. */
@@ -59,4 +60,90 @@
 
 .file-access-rule--pending {
   opacity: 0.85;
+}
+
+/* What is left out of an allowed folder sits inside that folder's own entry. */
+.file-access-entry + .file-access-entry,
+.file-access-entry + .tools-approval-rule,
+.tools-approval-rule + .file-access-entry {
+  border-top: 1px solid var(--settings-row-hairline);
+}
+
+.file-access-excepts {
+  margin: 0 0 var(--space-4);
+  padding: 0 0 0 var(--space-8);
+  list-style: none;
+}
+
+.file-access-except {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2) var(--space-6);
+  padding: var(--space-1) var(--space-2);
+}
+
+.file-access-except-text {
+  flex: 1 1 10rem;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: var(--font-size-footnote);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-access-except-text code {
+  font-family: var(--font-family-mono);
+}
+
+/* A command or MCP rule reads in words; a long one wraps and the actions drop below it on a narrow page. */
+.permission-rule {
+  flex-wrap: wrap;
+}
+
+.permission-rule .tools-approval-rule-text {
+  flex: 1 1 14rem;
+  overflow-wrap: anywhere;
+}
+
+/* The add form for a command or an MCP tool: fields, the decision, then what it will match. */
+.permission-rule-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-2) var(--space-5);
+}
+
+.permission-rule + .permission-rule-form {
+  border-top: 1px solid var(--settings-row-hairline);
+}
+
+.permission-rule-form .settings-actions {
+  margin-top: 0;
+}
+
+.permission-rule-form .inv-segmented {
+  justify-self: start;
+  max-width: 100%;
+}
+
+.permission-rule-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: var(--space-4);
+}
+
+.permission-rule-preview {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--font-size-body);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.permission-rule-preview code {
+  color: var(--text-primary);
+  font-family: var(--font-family-mono);
 }

@@ -196,13 +196,15 @@ def test_m2_kill_inside_a_write_before_commit_drops_only_that_memory(tmp_path: P
 
 
 def _downgrade_to_v9(db_path: Path) -> None:
-    """Strip the v10 additions from a current store, leaving a v9 database."""
+    """Strip the v10 and v11 additions from a current store, leaving a v9 database."""
 
     connection = sqlite3.connect(str(db_path))
     try:
         connection.execute("DROP TRIGGER memory_vectors_invalidate")
         connection.execute("DROP TRIGGER memory_vectors_delete")
         connection.execute("DROP TABLE memory_vectors")
+        connection.execute("DROP TABLE specialist_memory_vectors")
+        connection.execute("DROP TABLE specialist_memories")
         connection.execute("PRAGMA user_version=9")
         connection.commit()
     finally:

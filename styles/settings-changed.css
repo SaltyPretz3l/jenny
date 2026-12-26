@@ -7,9 +7,9 @@
 }
 
 /* C4: a page's group in the list. Tighter than a page's own groups: these hold a few short lines. */
-.settings-changed-group {
-  margin-top: var(--space-8);
-  padding-top: var(--space-7);
+/* Named past `.settings-card .settings-group`, which zeroes a group's spacing. */
+.settings-card .settings-group.settings-changed-group {
+  margin-block-start: var(--space-12);
 }
 
 .settings-changed-count {
@@ -204,3 +204,28 @@
     grid-column: 2;
   }
 }
+
+/* Row 261: new defaults an upgraded profile may take (Readiness). One line per default: tick, name, now and new, its note. */
+.settings-adoption-item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-4);
+  padding-block: var(--space-4);
+  border-top: 1px solid var(--settings-row-hairline);
+  cursor: pointer;
+}
+
+.settings-adoption-item:first-child { border-top: 0; }
+.settings-adoption-item input { margin-block-start: 0.25em; }
+
+.settings-adoption-copy {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  color: var(--text-primary);
+}
+
+.settings-adoption-diff { font-variant-numeric: tabular-nums; }
+.settings-adoption-note { color: var(--text-muted); font-size: var(--font-size-footnote); }
+.settings-adoption-error { color: var(--status-fg-danger); }
+.settings-defaults-adoption .settings-actions { margin-block: var(--space-4) var(--space-8); }

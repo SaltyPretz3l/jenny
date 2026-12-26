@@ -24,7 +24,7 @@ const {
   loadLlamaServerProfile,
   resolveLlamaServerSettings,
 } = require('../backend/backend-config');
-const { isManagedModelPath, managedModelKey } = require('../shell-config-engines');
+const { managedModelKey } = require('../shell-config-engines');
 const { buildFeatureFlags } = require('../feature-flags');
 const llamaServerLifecycle = require('../llama-server-lifecycle');
 const { stripLatestTag } = require('../llama-server-readiness');
@@ -36,7 +36,7 @@ const {
 const { planLaunchMemory, resolveKvCacheType, resolveSlotCount } = require('../backend/llama-server-memory-fit');
 const { launchMemoryLayout } = require('../backend/llama-server-launch-layout');
 const {
-  cardSampleOption, concurrencyLaunchArgs, directLoadArgs, planLaunchFit, shouldReplanLive, startWithFitRetry,
+  cardSampleOption, chatInputArgs, concurrencyLaunchArgs, createLaunchBlocker, directLoadArgs, planLaunchFit, shouldReplanLive, startWithFitRetry,
 } = require('./llama-server-launch-plan');
 const {
   createRuntimePickRegistry,
@@ -46,62 +46,20 @@ const {
 } = require('./llama-server-runtime');
 const { createRuntimeChooser } = require('./llama-server-runtime-choice');
 const { createManagedServerStateMachine, exitReason } = require('../managed-server-state-machine');
-
-const MTP_MODES = Object.freeze(['off', 'mtp', 'ngram']);
-
-// Only the five keys a caller may steer; everything else is dropped so an IPC
-// payload can never smuggle launch arguments in, and never an executable: the
-// binary is the model's saved runtime (accepted only from a main-owned pick) or
-// the bundled build. Mirrors the persisted-config normalizer in
-// shell-config-engines.js (a local absolute .gguf or Ollama blob path, never a
-// network one; bounded draft).
-function normalizeSpec(spec, { platform = process.platform } = {}) {
-  const source = spec && typeof spec === 'object' && !Array.isArray(spec) ? spec : null;
-  if (!source) {
-    return null;
-  }
-  const normalized = {};
-  const modelTag = String(source.modelTag || '').trim();
-  const modelPath = String(source.modelPath || '').trim();
-  const profileId = String(source.profileId || '').trim().toLowerCase();
-  if (modelTag && !/[\r\n\0]/.test(modelTag)) normalized.modelTag = modelTag;
-  if (isManagedModelPath(modelPath, { platform })) {
-    normalized.modelPath = modelPath;
-  }
-  if (profileId && /^[a-z0-9][a-z0-9._-]{0,79}$/.test(profileId)) normalized.profileId = profileId;
-  if (Number.isInteger(source.contextSize)
-      && source.contextSize >= 1024 && source.contextSize <= 1_048_576) {
-    normalized.contextSize = source.contextSize;
-  }
-  const mtp = source.mtp && typeof source.mtp === 'object' ? source.mtp : null;
-  const mtpMode = mtp ? String(mtp.mode || '').trim().toLowerCase() : '';
-  if (mtp && MTP_MODES.includes(mtpMode)) {
-    const draftNMax = Number(mtp.draftNMax);
-    normalized.mtp = {
-      mode: mtpMode,
-      ...(Number.isInteger(draftNMax) && draftNMax >= 1 && draftNMax <= 6 ? { draftNMax } : {}),
-    };
-  }
-  const slotsRaw = Number(source.slots);
-  if (Number.isInteger(slotsRaw) && slotsRaw >= 1 && slotsRaw <= 4) normalized.slots = slotsRaw;
-  const kvRaw = typeof source.kvCacheType === 'string' ? source.kvCacheType.trim().toLowerCase() : '';
-  if (kvRaw === 'f16' || kvRaw === 'q8_0' || kvRaw === 'q4_0') normalized.kvCacheType = kvRaw;
-  if (typeof source.skipFitCap === 'boolean') normalized.skipFitCap = source.skipFitCap;
-  return Object.keys(normalized).length > 0 ? normalized : null;
-}
+// The caller-steerable launch spec (normalizer, MTP comparison) and row 262's recovery state.
+const { normalizeSpec, sameMtp } = require('./llama-server-spec');
+const { createTextOnceArm, launchFailureRecord } = require('./llama-server-load-recovery');
+const { localOnlyReader } = require('../ollama-local-only-gate');
 
 // What every stop and failed launch resets.
 const STOPPED_RESET = Object.freeze({
   pid: 0, reused: false, accelerationMode: 'off', accelerationReason: '', accelerationDrafter: '', contextSize: 0, servedContextSize: 0,
   slots: 1, servedPerSlotContextSize: 0, fittedContextSize: 0, kvCacheType: '', skipFitCap: false,
   memoryLayout: null,
+  // Row 262: D's bounded facts (no path) of a launch the build could not read, for Copy details;
+  // E's flag for a server launched without its projector for this one load.
+  failureDetail: null, textOnly: false,
 });
-
-function sameMtp(left, right) {
-  if (!left && !right) return true;
-  if (!left || !right) return false;
-  return left.mode === right.mode && (left.draftNMax || null) === (right.draftNMax || null);
-}
 
 function createLlamaServerManager({
   processRef = process,
@@ -134,6 +92,7 @@ function createLlamaServerManager({
   fitCache = null, probeVramImpl, // D5: remembered memory plans (llama-server-launch-plan.js)
   directLoadArgsImpl = directLoadArgs,
   concurrencyLaunchArgsImpl = concurrencyLaunchArgs,
+  chatInputArgsImpl = chatInputArgs,
   resolveSettingsImpl = resolveLlamaServerSettings,
   loadProfileImpl = loadLlamaServerProfile,
   buildFeatureFlagsImpl = buildFeatureFlags,
@@ -157,7 +116,7 @@ function createLlamaServerManager({
   const resolveBundledPath = () => lifecycle.resolveBinaryPath?.({ repoRoot: rootDir, resourcesPath: processRef.resourcesPath }) || '';
   const runtimeChooser = createRuntimeChooserImpl({
     userDataPath: () => resolveUserDataPath(), storageRoot: () => resolveStorageRoot(), getManaged: () => managedSettings(), resolveBundledPath, log,
-    isLocalOnly: () => getShellConfigService()?.getState?.()?.offlineIntelligence?.mode === 'local_only',
+    isLocalOnly: localOnlyReader(getShellConfigService),
     isEnabled: () => buildFeatureFlagsImpl(processRef.env, getShellConfigService()?.getState?.()?.featureOverrides || {}).auto_runtime_pick === true,
   });
   const firstLoad = { prepare: async () => firstLoadSource?.prepare?.(),
@@ -171,6 +130,14 @@ function createLlamaServerManager({
   // ':latest', but per-model settings are keyed by the full tag.
   let runningModelTag = '';
   let runningConfiguredSlots = 1;
+  // Row 262 D: the last launch a build could not read (main-only: it holds paths). Any new launch
+  // or stop clears it, which retires every action minted for it.
+  let lastFailure = null;
+  // Row 262 E: "Load text only once" (llama-server-load-recovery.js). textOnlyKey names the server
+  // that took the arm, so a text turn neither relaunches it for the projector nor treats it as a
+  // vision server. A stop, a restart, a switch or a failure brings the projector back.
+  const textOnce = createTextOnceArm({ now });
+  let textOnlyKey = '';
   // A launch or stop that could not prove its child dead (the PID record is
   // retained) sets the machine's cleanup latch: no clean 'stopped' and no
   // second server until the reconcile below sees the record gone. Fails
@@ -192,6 +159,8 @@ function createLlamaServerManager({
       memoryLayout: null,
       mmproj: '',
       runtimeLabel: '', runtimeAuto: false,
+      failureDetail: null,
+      textOnly: false,
       reused: false,
       identityRetained: false, identityReused: false, stoppedBy: '',
       lastError: '',
@@ -201,8 +170,9 @@ function createLlamaServerManager({
     log,
     now,
     launchGate,
-    downPatch: { mmproj: '', runtimeLabel: '', runtimeAuto: false },
+    downPatch: { mmproj: '', runtimeLabel: '', runtimeAuto: false, textOnly: false },
     onDown: () => {
+      textOnlyKey = '';
       runningBinaryPath = '';
       runningModelTag = '';
       runningConfiguredSlots = 1;
@@ -227,12 +197,14 @@ function createLlamaServerManager({
   }
   function resolveStorageRoot() { return String((typeof storageRoot === 'function' ? storageRoot() : storageRoot) || '') || resolveUserDataPath(); }
 
-  // The projector a launch of this model would carry: one directory listing,
-  // shared by the launch plan and the ready-server relaunch check.
-  function resolveSpecProjector(modelTag, modelPath) {
-    return modelPath
-      ? lifecycle.resolveProjectorPath?.({ modelPath }) || ''
-      : lifecycle.resolveGgufPath?.({ modelTag, userDataPath: resolveStorageRoot(), repoRoot: rootDir })?.projectorPath || '';
+  // The model file and the projector a launch of this model would carry: one
+  // directory listing, shared by the launch plan, the ready-server relaunch
+  // check and the build options (row 262: the runtime choice reads both). A
+  // tag-only spec resolves the file the lifecycle will load.
+  function resolveModelPair(modelTag, modelPath) {
+    if (modelPath) return { modelPath, projectorPath: lifecycle.resolveProjectorPath?.({ modelPath }) || '' };
+    const resolved = lifecycle.resolveGgufPath?.({ modelTag, userDataPath: resolveStorageRoot(), repoRoot: rootDir }) || null;
+    return { modelPath: String(resolved?.path || ''), projectorPath: String(resolved?.projectorPath || '') };
   }
 
   function localEngineSettings() {
@@ -251,6 +223,8 @@ function createLlamaServerManager({
     }
   }
 
+  const settingsFor = (managed) => resolveSettingsImpl({ env: processRef.env, repoRoot: rootDir, managed });
+
   function persistedEntryFor(managed, modelTag) {
     const perModel = managed?.perModel;
     const key = managedModelKey(modelTag);
@@ -259,10 +233,18 @@ function createLlamaServerManager({
       : null;
   }
 
+  // The pair a launch or a relaunch check uses: the running text-only server's model has none.
+  function launchPairFor(modelTag, modelPath, textOnly) {
+    const pair = resolveModelPair(modelTag, modelPath);
+    return textOnly ? { ...pair, projectorPath: '' } : pair;
+  }
+
   // env override > the model's saved build > the automatic build > bundled.
-  function resolveRuntimeFor(settings, managed, modelTag, modelPath) {
+  function resolveRuntimeFor(settings, managed, modelTag, pair) {
     const entry = persistedEntryFor(managed, modelTag);
-    return resolveModelRuntime({ settings, entry, modelPath, chooser: runtimeChooser, resolveBundledPath });
+    return resolveModelRuntime({
+      settings, entry, modelPath: pair.modelPath, projectorPath: pair.projectorPath, chooser: runtimeChooser, resolveBundledPath,
+    });
   }
 
   // Builds everything the launch needs from (explicit spec) > (env) > (persisted
@@ -276,7 +258,7 @@ function createLlamaServerManager({
       shellConfigState = shellConfigService?.getState?.() || null;
     } catch (_error) { /* fall through to profile defaults */ }
     const managed = localEngines?.openaiCompatible?.managed || null;
-    const settings = resolveSettingsImpl({ env: processRef.env, repoRoot: rootDir, managed });
+    const settings = settingsFor(managed);
     let profile = settings.profile;
     let profileError = settings.profileError;
     let profileId = settings.profileId;
@@ -298,17 +280,20 @@ function createLlamaServerManager({
     const inheritsPath = settings.modelPathSource !== 'config' || !spec?.modelTag
       || managedModelKey(spec.modelTag) === managedModelKey(settings.modelTagOverride);
     const modelPath = spec?.modelPath || (inheritsPath ? settings.modelPathOverride : '') || '';
+    const textOnly = textOnce.take(modelTag);
     const modelError = String(chatModelGate({ modelTag, modelPath }) || '');
     if (modelError) {
       return { settings, profileError: '', profileId, modelTag, modelError };
     }
-    const { runtime, runtimeBuild } = resolveRuntimeFor(settings, managed, modelTag, modelPath);
+    // An explicit empty projector (row 262 E) is not "none found": the lifecycle never looks again.
+    const pair = launchPairFor(modelTag, modelPath, textOnly);
+    const { runtime, runtimeBuild } = resolveRuntimeFor(settings, managed, modelTag, pair);
     if (runtime.error) {
       // A saved build that is gone fails the launch: nothing is spawned or
       // probed, and it never falls back to the bundled build.
       return { settings, profileError: '', profileId, modelTag, runtimeError: runtime.error };
     }
-    const projectorPath = resolveSpecProjector(modelTag, modelPath);
+    const { projectorPath } = pair;
     const featureFlags = buildFeatureFlagsImpl(
       processRef.env,
       shellConfigState?.featureOverrides || {}
@@ -365,6 +350,8 @@ function createLlamaServerManager({
       profileError: '',
       modelTag,
       modelPath,
+      pairModelPath: pair.modelPath,
+      textOnly,
       runtimeShadowed: runtime.shadowed,
       featureFlags,
       accel, modelExtraArgs, slots, kvCacheType, skipFitCap,
@@ -449,12 +436,14 @@ function createLlamaServerManager({
     let accelerationReason = String(accel.reason || '');
     const profileExtraArgs = [...(profile ? profile.extraArgs : []), ...(plan.modelExtraArgs || [])];
     const onExit = (info) => onChildExit(startGeneration, info);
+    lastFailure = null;
     setState('starting', {
       port: launchOptions.port,
       alias: stripLatestTag(launchOptions.modelTag),
       modelPath: launchOptions.modelPath,
       profileId: plan.profileId,
       memoryLayout: null,
+      failureDetail: null,
       lastError: '',
     });
     let nextHandle;
@@ -483,6 +472,7 @@ function createLlamaServerManager({
           ...memory.extraArgs,
           ...await directLoadArgsImpl({ memory, ownArgs: profileExtraArgs, binaryPath: launchOptions.binaryPath }),
           ...await concurrencyLaunchArgsImpl({ slots: effectiveSlots, ownArgs: profileExtraArgs, binaryPath: launchOptions.binaryPath }),
+          ...await chatInputArgsImpl({ ownArgs: profileExtraArgs, binaryPath: launchOptions.binaryPath }),
         ];
         try {
           launchedArgs = [...profileExtraArgs, ...memoryArgs, ...accel.extraArgs];
@@ -564,6 +554,7 @@ function createLlamaServerManager({
       const reportedReason = nextHandle.reused ? 'unknown' : accelerationReason;
       const reportedDrafter = nextHandle.reused ? '' : String(accel.drafter || '');
       const reportedContextSize = nextHandle.reused ? 0 : launchOptions.contextSize;
+      textOnlyKey = !nextHandle.reused && plan.textOnly === true ? managedModelKey(launchOptions.modelTag) : '';
       const observed = setState('ready', {
         pid: nextHandle.pid || 0,
         reused: Boolean(nextHandle.reused),
@@ -577,10 +568,11 @@ function createLlamaServerManager({
         fittedContextSize: nextHandle.reused ? 0 : (Number(fit.memory.fittedContext) || 0),
         kvCacheType: nextHandle.reused ? '' : String(plan.kvCacheType || 'q8_0'),
         skipFitCap: !nextHandle.reused && plan.skipFitCap === true,
-        memoryLayout: nextHandle.reused ? null : launchMemoryLayout(launchedArgs),
+        memoryLayout: nextHandle.reused ? null : launchMemoryLayout(launchedArgs, launchOptions.binaryPath),
         mmproj: nextHandle.reused ? 'unknown' : String(nextHandle.mmproj || ''),
         runtimeLabel: nextHandle.reused ? 'unknown' : String(launchOptions.runtimeLabel || ''),
         runtimeAuto: !nextHandle.reused && launchOptions.runtimeSource === 'auto',
+        textOnly: !nextHandle.reused && plan.textOnly === true,
         identityRetained: false,
         identityReused: reuseIdentity,
         lastError: '',
@@ -605,11 +597,23 @@ function createLlamaServerManager({
         sm.markCleanupUnconfirmed();
       }
       const message = vanishedRuntimeError(launchOptions) || String(error && error.message || error);
-      setState('stopped', { ...STOPPED_RESET, identityReused: false, lastError: message });
+      const { record, detail: failureDetail } = launchFailureRecord({
+        message, error, launchOptions, modelPath: plan.pairModelPath, runtimeChooser, now,
+      });
+      lastFailure = record;
+      setState('stopped', { ...STOPPED_RESET, identityReused: false, lastError: message, failureDetail });
       log('WARN', 'llama.server.start_failed', { message });
       emitStartupAuditMark('llama-server-failed', { source: 'main', message });
     }
     return getStatus();
+  }
+
+  // A launch refused before any spawn: an earlier launch's failure record must not
+  // ride along with this error (row 262 D).
+  function refuseLaunch(patch) {
+    lastFailure = null;
+    setState('stopped', { ...patch, failureDetail: null });
+    return Promise.resolve(getStatus());
   }
 
   function launchFromPlan(plan) {
@@ -618,20 +622,17 @@ function createLlamaServerManager({
         profileId: plan.profileId,
         error: plan.profileError,
       });
-      setState('stopped', { lastError: `profile_invalid:${plan.profileError}` });
-      return Promise.resolve(getStatus());
+      return refuseLaunch({ lastError: `profile_invalid:${plan.profileError}` });
     }
     if (plan.modelError) {
       log('WARN', 'llama.server.model_refused', { reason: plan.modelError, model: managedModelKey(plan.modelTag) });
-      setState('stopped', { alias: stripLatestTag(plan.modelTag), lastError: plan.modelError });
-      return Promise.resolve(getStatus());
+      return refuseLaunch({ alias: stripLatestTag(plan.modelTag), lastError: plan.modelError });
     }
     if (plan.runtimeError) {
       log('WARN', 'llama.server.runtime_missing', {
         runtime: plan.runtimeError.slice('llama_server_runtime_missing:'.length),
       });
-      setState('stopped', { alias: stripLatestTag(plan.modelTag), lastError: plan.runtimeError });
-      return Promise.resolve(getStatus());
+      return refuseLaunch({ alias: stripLatestTag(plan.modelTag), lastError: plan.runtimeError });
     }
     return launch(plan);
   }
@@ -658,9 +659,11 @@ function createLlamaServerManager({
       return true;
     }
     // A projector that appeared after a text-only spawn needs a relaunch to be
-    // served; cheap enough (one readdir) to ask on every preflight.
-    if (status.mmproj === '' && status.reused === false
-        && resolveSpecProjector(status.alias, status.modelPath)) {
+    // served; cheap enough (one readdir) to ask on every preflight. Not for a
+    // server launched text only for this load (row 262 E): its text turns keep it.
+    const runningTextOnly = Boolean(textOnlyKey) && textOnlyKey === managedModelKey(runningModelTag || status.alias);
+    if (!runningTextOnly && status.mmproj === '' && status.reused === false
+        && resolveModelPair(status.alias, status.modelPath).projectorPath) {
       return true;
     }
     if (!spec) {
@@ -681,9 +684,11 @@ function createLlamaServerManager({
     // is skipped rather than relaunched in a loop.
     if (runningBinaryPath) {
       const managed = managedSettings();
-      const settings = resolveSettingsImpl({ env: processRef.env, repoRoot: rootDir, managed });
-      const { runtime } = resolveRuntimeFor(settings, managed, spec.modelTag || runningModelTag || status.alias,
-        spec.modelPath || status.modelPath);
+      const settings = settingsFor(managed);
+      const targetTag = spec.modelTag || runningModelTag || status.alias;
+      const textOnlyTarget = runningTextOnly && managedModelKey(targetTag) === textOnlyKey;
+      const pair = launchPairFor(targetTag, spec.modelPath || status.modelPath, textOnlyTarget);
+      const { runtime } = resolveRuntimeFor(settings, managed, targetTag, pair);
       if (runtime.error || runtime.binaryPath !== runningBinaryPath) {
         return true;
       }
@@ -709,13 +714,14 @@ function createLlamaServerManager({
   }
 
   async function stopCurrent({ retainIdentity = false, stoppedBy = '' } = {}) {
+    lastFailure = null;
     const current = handle;
     const plan = currentPlan;
     handle = null;
     currentPlan = null;
     sm.dropRetainedIdentity();
     if (!current) {
-      return sm.settleIdleStop(stoppedBy, { pid: 0 });
+      return sm.settleIdleStop(stoppedBy, { pid: 0, failureDetail: null });
     }
     if (current.reused) {
       sm.nextGeneration(); // retire the exit hook of the handle we are stopping
@@ -764,9 +770,7 @@ function createLlamaServerManager({
   // model or profile chose the launch.
   function refreshedLastSpec() {
     const managed = managedSettings();
-    const modelTag = lastSpec?.modelTag || (lastSpec ? '' : String(
-      resolveSettingsImpl({ env: processRef.env, repoRoot: rootDir, managed }).modelTagOverride || ''
-    ));
+    const modelTag = lastSpec?.modelTag || (lastSpec ? '' : String(settingsFor(managed).modelTagOverride || ''));
     if (!modelTag) {
       return lastSpec;
     }
@@ -788,6 +792,7 @@ function createLlamaServerManager({
   // Always replaces the server; without a spec it relaunches the last model.
   function restart(rawSpec) {
     const spec = normalizeSpec(rawSpec);
+    textOnce.clear();
     return sm.restart({ stopCurrent, relaunch: () => launchFromSpec(spec || refreshedLastSpec()) });
   }
 
@@ -845,6 +850,8 @@ function createLlamaServerManager({
   // back for a chat turn that is still holding its key.
   // `stoppedBy` 'engine_switch': a model load stops this server and initializes the sidecar itself.
   function stop({ retainIdentity = false, stoppedBy = '' } = {}) {
+    // A parked identity relaunches its own plan, text only or not; any other stop drops the arm.
+    if (!retainIdentity) textOnce.clear();
     return sm.stop(() => stopCurrent({ retainIdentity, stoppedBy }));
   }
 
@@ -862,12 +869,19 @@ function createLlamaServerManager({
   return {
     cleanupUnconfirmed: sm.cleanupUnconfirmed,
     ensureRunning,
+    launchBlocker: createLaunchBlocker({ runtimeChooser, chatModelGate, managedSettings, settingsFor, resolveModelPair, resolveRuntimeFor }),
     getApiKey,
     getBaseUrl,
     getStatus,
     firstLoad,
     supportsPrefillProgress: () => sm.state === 'ready' && Boolean(runningBinaryPath)
       && supportsPrefillProgress(peekCapabilities(runningBinaryPath)),
+    resolveModelPair,
+    // Row 262 D: main-only views for the bound recovery in llama-server-runtime-ipc-handlers.js.
+    getLastFailure: () => (lastFailure ? { ...lastFailure } : null),
+    // Row 262 E: arms the next launch of this model to run without its projector, once.
+    armTextOnce: textOnce.arm,
+    binaryOverrideActive: () => Boolean(String(settingsFor(managedSettings())?.binaryOverride || '').trim()),
     restart,
     runtimeChooser,
     runtimeFolderPicks,

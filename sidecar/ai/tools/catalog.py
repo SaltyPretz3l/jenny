@@ -532,6 +532,7 @@ def _manifest_descriptor(entry: dict[str, Any]) -> CanonicalToolDescriptor:
         source_kind=source_kind,
         tool_family=str(entry.get("tool_family") or infer_tool_family(name)).strip() or "other",
         aliases=_normalize_aliases(entry.get("aliases")),
+        search_hint=str(entry.get("search_hint") or "").strip(),
         surfaces=_normalize_surfaces(entry.get("surfaces"), source_kind=source_kind),
         availability=availability,
         server_name="__synthetic__" if source_kind == "synthetic" else None,

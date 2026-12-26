@@ -14,6 +14,12 @@ const { parseParamsBillions } = require('./model-fit-estimator');
 
 const UNATTENDED_MIN_PARAMS_B = 7;
 const CLOUD_ENGINE_TYPES = new Set(['chatgpt', 'codex-cli', 'api-provider']);
+
+// Ollama routes a model tagged `-cloud` (or `:cloud`) to its hosted service
+// with the same local API, so the engine type alone cannot vouch for it.
+const OLLAMA_CLOUD_MODEL_RE = /(?:-|:)cloud$/iu;
+const isCloudModelName = (model) => OLLAMA_CLOUD_MODEL_RE.test(String(model || '').trim());
+
 // "27b", "2.6B", "8x7B" (experts x size): a number glued to a trailing b that ends the token.
 const SIZE_TOKEN = /(?:(\d+)x)?(\d+(?:\.\d+)?)b(?![a-z0-9])/gi;
 
@@ -53,4 +59,4 @@ function classifyModelSize({
   return { fit: params >= UNATTENDED_MIN_PARAMS_B, params_b: Math.round(params * 10) / 10, source };
 }
 
-module.exports = { CLOUD_ENGINE_TYPES, UNATTENDED_MIN_PARAMS_B, classifyModelSize, sizeFromLabel, sizeFromText };
+module.exports = { CLOUD_ENGINE_TYPES, UNATTENDED_MIN_PARAMS_B, classifyModelSize, isCloudModelName, sizeFromLabel, sizeFromText };

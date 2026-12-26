@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping, NoReturn
 
@@ -44,6 +45,8 @@ from sidecar.runtime.decision_restore import (
     decode_decision_outcomes,
 )
 from sidecar.runtime.execution_context import ExecutionContext
+
+logger = logging.getLogger(__name__)
 
 
 class ContinuationResumeError(ValueError):
@@ -154,7 +157,6 @@ class HydratedBeforeToolDispatchResume:
         tool_batch_sha256: str,
         frozen_input_bytes: bytes,
         frozen_input_sha256: str,
-        allow_dependency: bool = False,
         canonical_events_bytes: bytes | None = None,
         approval_inputs_bytes: bytes | None = None,
         approved_call: Mapping[str, Any] | None = None,
@@ -167,11 +169,6 @@ class HydratedBeforeToolDispatchResume:
         ):
             _fail("invalid_checkpoint_bytes")
         checkpoint = decode_continuation_checkpoint(checkpoint_body)
-        decision = checkpoint["kind"] == "before_decision_wait"
-        dependency = checkpoint["kind"] == "before_dependency_wait"
-        if (checkpoint["kind"] != "before_tool_dispatch"
-                and not decision and not (dependency and allow_dependency is True)):
-            _fail("continuation_resume_boundary_unsupported")
         ref = _checkpoint_ref(
             checkpoint_ref, checkpoint_body=checkpoint_body, checkpoint_sha256=checkpoint_sha256,
         )
@@ -210,7 +207,7 @@ class HydratedBeforeToolDispatchResume:
             or source_scope["root_revision"] != checkpoint["authority"]["root_revision"]
             or calls[0].tool_id == "delegate"
             or any(call.tool_id == "delegate" for call in calls)
-            or (not dependency and not decision and "completed_effect_refs" not in checkpoint
+            or ("completed_effect_refs" not in checkpoint
                 and (position["completed_iterations"] != 1
                                     or position["current_iteration"] != 1))
         ):
@@ -221,9 +218,7 @@ class HydratedBeforeToolDispatchResume:
             decode_approval_inputs(approval_inputs_bytes, checkpoint, calls, frozen_input_bytes)
         elif approval_inputs_bytes is not None:
             _fail("unexpected_approval_inputs")
-        if "completed_effect_refs" in checkpoint or decision or (dependency and (
-            "completed_effect_refs" in checkpoint or canonical_events_bytes is not None
-        )):
+        if "completed_effect_refs" in checkpoint:
             if canonical_events_bytes is None:
                 _fail("decision_canonical_events_missing")
             decode_decision_outcomes(canonical_events_bytes, checkpoint)
@@ -350,16 +345,8 @@ def _restore_runtime_position(runtime: Any, checkpoint: dict[str, Any], ceiling:
     runtime.max_iterations = remaining_iterations
     runtime.tool_call_limit = position["tool_call_limit"]
     runtime.tool_calls_consumed = position["tool_calls_consumed"]
-    refs = (checkpoint.get("completed_spawn_refs", []) + checkpoint.get("completed_wait_refs", [])
-            + checkpoint.get("completed_effect_refs", []))
+    refs = checkpoint.get("completed_effect_refs", [])
     runtime.turn_call_ids.update([ref["call_id"] for ref in refs] + position["ordered_call_ids"])
-    if checkpoint["kind"] == "before_dependency_wait":
-        body = _canonical_json(checkpoint)
-        runtime.dependency_resume = {"checkpoint": checkpoint, "reference": {
-            "schema_version": 1, "checkpoint_id": checkpoint["identity"]["checkpoint_id"],
-            "sha256": hashlib.sha256(body).hexdigest(), "bytes": len(body),
-            "source_attempt": checkpoint["source_attempt"],
-        }}
 
 
 def _finish_pending_batch(
@@ -554,11 +541,17 @@ def resume_before_tool_dispatch(  # noqa: PLR0913
             )
         return run.execute()
     except Exception as error:
-        mutation_change_set_lifecycle.finish_run_change_set(
-            run, approval_paused=isinstance(error, ToolLoopSuspended),
-            reason=("construction_interrupt" if isinstance(run, SimpleNamespace)
-                    else f"exception:{type(error).__name__}")
-        )
+        try:
+            mutation_change_set_lifecycle.finish_run_change_set(
+                run, approval_paused=isinstance(error, ToolLoopSuspended),
+                reason=("construction_interrupt" if isinstance(run, SimpleNamespace)
+                        else f"exception:{type(error).__name__}")
+            )
+        except Exception as settle_error:  # noqa: BLE001 - preserve the original error.
+            logger.warning(
+                "workspace_change_set_exception_settlement_failed",
+                extra={"reason": type(settle_error).__name__},
+            )
         raise
     finally:
         runtime.preview_images.clear()

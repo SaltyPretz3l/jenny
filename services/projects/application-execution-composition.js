@@ -7,10 +7,12 @@ const { ProjectApplicationService } = require('./project-application-service');
 const { GeneralScratchService } = require('./general-scratch-service');
 const { GENERAL_PROJECT_ID } = require('./project-schema');
 const { RuntimeApplicationService } = require('../session-runtime/application-service');
+const { describeHolder } = require('../backend/managed-sidecar-model-wait');
 const { ensureWorkspaceProject } = require('./workspace-project-provisioner');
 const { getConfiguredToolsWorkspaceRoot } = require('../backend/managed-sidecar-config');
 const { archiveProjectMemories } = require('../backend/backend-memory');
 const { resolveSessionToolDenyList } = require('../backend/backend-service-utils');
+const { forceLocalDeniedTools, isSessionOfflineLockdownActive } = require('../backend/session-lockdown-gate');
 
 function isSessionBusy(service, sessionId) {
   if (service.sessionTurnActors?.hasActiveLifecycle?.(sessionId) !== false) return true;
@@ -21,7 +23,8 @@ function isSessionBusy(service, sessionId) {
 }
 
 function initializeSessionExecutionAuthority(service) {
-  service.runtimeApplicationService = new RuntimeApplicationService({ getRuntime: () => service.sessionRuntime });
+  service.runtimeApplicationService = new RuntimeApplicationService({ getRuntime: () => service.sessionRuntime,
+    describeBlocker: sessionId => describeHolder(service, sessionId) });
   // Minimal embedded/test hosts may omit tool services. They can converse but
   // cannot acquire tool authority through a permissive legacy default.
   const permissionStore = service.toolPermissionStore || {
@@ -71,12 +74,14 @@ function initializeSessionExecutionAuthority(service) {
     // Row 224: desktop only; a hosted or Team server never hands a command a host environment.
     resolveCommandOverlay: (rootPath) => (service.hostMode === 'server'
       ? null : service.workspaceToolchain?.commandOverlay?.(rootPath) || null),
-    resolveSessionDisabledTools: (sessionId) => resolveSessionToolDenyList(
+    resolveTerminalRule: (sessionId, args) => service.terminalTools?.ruleFor?.(sessionId, args), // JB-502
+    resolveSessionDisabledTools: (sessionId) => [...forceLocalDeniedTools(service), ...resolveSessionToolDenyList(
       typeof service.sessionStore.getSessionSummary === 'function'
         ? service.sessionStore.getSessionSummary(sessionId)
         : service.sessionStore.getSession(sessionId),
       service.currentStatus?.tools_status
-    ),
+    )],
+    isSessionLockedDown: (sessionId) => isSessionOfflineLockdownActive(service.featureFlags, service.sessionStore.getSessionSummary?.(sessionId)),
     resolveExternalToolDescriptor: (toolName) => externalMcpExecutionDescriptor(toolName, {
       statusEntry: service.currentStatus?.tools_status?.[toolName],
       approvedServerNames: new Set((service.mcpDiscoveryService?.getSidecarConfig?.()?.mcp_servers || [])
@@ -110,12 +115,14 @@ function initializeSessionExecutionAuthority(service) {
     },
     onProjectRootChanged: (projectId) => {
       service.subagentControl?.invalidateProject?.(projectId, 'project_root_changed');
+      // Row 257 1E: the project's helpers kept the old folder; their live work ends with the change.
+      service.subagentControl?.cancelProjectHelpers?.(projectId, 'project_root_changed');
     },
     // A deleted project takes its note with it (nothing restores a deleted project);
     // its remaining agent tasks (rail-added, or from chats deleted earlier) move to General.
     // Each step runs on its own: a task re-stamp failure must not keep the note alive, nor the reverse.
     // The delete operation logs `failed` (the project is gone either way; cleanup covers an orphaned note file).
-    onProjectDeleted: (projectId) => {
+    onProjectDeleted: (projectId, { helperSessionIds = [] } = {}) => {
       const failed = [];
       const steps = {
         tasks: () => service.configService?.restampAgentTasksForProject?.(projectId, GENERAL_PROJECT_ID),
@@ -125,7 +132,10 @@ function initializeSessionExecutionAuthority(service) {
         boards: () => { void service.getBoardService?.()?.moveProjectBoards?.(projectId); },
         // Row 197: a live run of the project stops and its saved run command goes. Settles after this returns.
         runView: () => { void service.runView?.onProjectDeleted?.(projectId); },
-        subagents: () => { service.subagentControl?.invalidateProject?.(projectId, 'project_deleted'); },
+        subagents: () => {
+          service.subagentControl?.invalidateProject?.(projectId, 'project_deleted');
+          service.subagentControl?.cancelProjectHelpers?.(projectId, 'project_deleted', helperSessionIds);
+        },
       };
       for (const [step, run] of Object.entries(steps)) {
         try {

@@ -255,8 +255,10 @@ test('leaving chat for the IDE view hides split review chrome even when split re
   }
 });
 
-test('a tool artifact leaves the panel hidden by default; the toolbar still opens it', async (t) => {
-  const app = await loadRendererApp();
+// 4dd5852c5 (row 261): auto-open defaults ON for fresh profiles and stays off for existing ones, so the
+// off path is pinned with an explicit opt-out (the stored shape of an existing profile).
+test('a tool artifact leaves the panel hidden while auto-open is off; the toolbar still opens it', async (t) => {
+  const app = await loadRendererApp({ appearance: { artifactAutoOpen: false } });
   t.after(() => app.dispose());
   const { window, shell } = app;
   const doc = window.document;

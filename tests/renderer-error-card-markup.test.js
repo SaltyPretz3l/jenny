@@ -36,6 +36,13 @@ test('resolveErrorSeverity treats a mid-request run-mode change as calm', () => 
 /* Runtime UX A1 (JEN-048): waiting for a free turn, for the current reply or
  * for a shutdown is not a fault. These classes render muted alongside the
  * composer refusal map, which reports the same severities. */
+test('a calm card keeps its own sentence and drops the engine\'s reason word', () => {
+  const card = (message) => errorRecoveryUtils.renderTimelineErrorCard({ id: 'm1', recovery_class: 'run_mode_changed', recovery_title: 'Run mode changed',
+    recovery_hint: 'The run mode changed.', content: message, errorMessage: message });
+  assert.doesNotMatch(card('model generation failed: run_mode_changed'), /run_mode_changed<|generation failed/);
+  assert.match(card('model generation failed: run_mode_changed'), /The run mode changed\./);
+});
+
 test('resolveErrorSeverity treats runtime waits as calm, not as failures', () => {
   for (const recoveryClass of ['session_busy', 'runtime_closing', 'lane_capacity', 'downstream_capacity']) {
     assert.equal(errorRecoveryUtils.resolveErrorSeverity({ recovery_class: recoveryClass }), 'calm', recoveryClass);
@@ -256,29 +263,13 @@ function visibleCardNotes(html) {
   return notes;
 }
 
-test('user Stop card shows one cancel note instead of three', () => {
-  const html = errorRecoveryUtils.renderTimelineErrorCard(USER_STOP_MESSAGE);
-  assert.ok(html.includes('chat-error-card--calm'), 'calm variant');
-  assert.deepEqual(visibleCardNotes(html), ['Turn cancelled']);
-  assert.ok(html.includes('aria-label="Turn cancelled"'), 'label matches the visible note');
-  assert.ok(html.includes('data-error-code="CMP-SIDECAR-0002"'), 'code stays on the card');
-});
-
-test('live user Stop (no recovery fields yet) shows the same single note', () => {
-  /* The live error handler stores no recovery_* fields; the persisted row
-   * that replaces it does. Both must read the same, or the note flips text. */
-  const html = errorRecoveryUtils.renderTimelineErrorCard({
-    id: USER_STOP_MESSAGE.id,
-    stream_error: USER_STOP_MESSAGE.stream_error,
-    error_code: USER_STOP_MESSAGE.error_code,
-    status: 'error',
-    terminal_status: 'cancelled',
-    terminal_subcode: 'user_cancel',
-    category: 'cancelled',
-    retryable: true,
-  });
-  assert.ok(html.includes('chat-error-card--calm'), 'calm variant');
-  assert.deepEqual(visibleCardNotes(html), ['Turn cancelled']);
+test('a user Stop draws no card and no code chip, live or persisted', () => {
+  assert.equal(errorRecoveryUtils.renderTimelineErrorCard(USER_STOP_MESSAGE), '');
+  /* The live error handler stores no recovery_* fields; the persisted row that replaces it does. */
+  assert.equal(errorRecoveryUtils.renderTimelineErrorCard({
+    id: USER_STOP_MESSAGE.id, stream_error: USER_STOP_MESSAGE.stream_error, error_code: USER_STOP_MESSAGE.error_code,
+    status: 'error', terminal_status: 'cancelled', terminal_subcode: 'user_cancel', category: 'cancelled', retryable: true,
+  }), '');
 });
 
 test('non-user cancellations keep title, message and hint', () => {
@@ -595,4 +586,12 @@ test('calm cards deep-link too when the stream id is known', () => {
     !/<button[^>]*data-inv-error-action="open_logs"/.test(html),
     'calm cards stay minimal — the chip is the only logs route'
   );
+});
+
+test('a refused engine argument shows one plain sentence that names it, without the raw code', () => {
+  const html = errorRecoveryUtils.renderTimelineErrorCard({ id: 'm1', recovery_class: 'provider', recovery_hint: 'Change the extra arguments.',
+    stream_error: 'Could not start llama-server for "qwen": llama_server_bad_argument:--nope' });
+  assert.match(html, /qwen: its llama-server build does not know --nope\. Change Extra arguments in Tune\./);
+  assert.doesNotMatch(html, /Change the extra arguments\./);
+  assert.doesNotMatch(html.split('<details')[0], /llama_server_bad_argument/);
 });

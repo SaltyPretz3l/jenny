@@ -171,7 +171,7 @@
         return;
       }
       const documentRef = hostEl.ownerDocument;
-      hostEl.innerHTML = '';
+      hostEl.replaceChildren();
       barEl = documentRef.createElement('div');
       barEl.className = 'ide-preview-stage-bar';
       bodyEl = documentRef.createElement('div');
@@ -235,8 +235,8 @@
         return '';
       }
       const options = extension === 'md' || extension === 'markdown'
-        ? { frontmatter: 'metadata' }
-        : undefined;
+        ? { frontmatter: 'metadata', inlinePaths: false } // nothing here opens a path
+        : { inlinePaths: false };
       return markdownUtils.renderMarkdown(source, options) || '';
     }
 

@@ -1,0 +1,741 @@
+{
+  "payloads": [
+    {
+      "type": "started",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>"
+    },
+    {
+      "type": "thinking_status",
+      "text": "Starting iteration 1/100000...",
+      "thinkingId": "think_<stream-1>_iter1",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 1,
+      "sequenceEnd": 1,
+      "channel": "control",
+      "channelSequence": 1,
+      "channelSequenceEnd": 1,
+      "phase": {
+        "thinkingId": "think_<stream-1>_iter1"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "phase_started",
+      "phaseId": "phase_reasoning_<stream-1>_iter1_1",
+      "phaseKind": "reasoning",
+      "iteration": 1,
+      "thinkingId": "think_<stream-1>_iter1",
+      "toolCallId": "",
+      "toolName": "",
+      "summary": "Reasoning through the turn",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 2,
+      "sequenceEnd": 2,
+      "channel": "phase",
+      "channelSequence": 1,
+      "channelSequenceEnd": 1,
+      "phase": {
+        "phaseId": "phase_reasoning_<stream-1>_iter1_1",
+        "phaseKind": "reasoning",
+        "iteration": 1,
+        "thinkingId": "think_<stream-1>_iter1",
+        "summary": "Reasoning through the turn"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "delta",
+      "content": "",
+      "aggregate": "",
+      "aggregateLength": 0,
+      "reasoning": {
+        "source": "provider",
+        "entriesDelta": [
+          {
+            "id": "<entry-1>",
+            "text": "Compare the two numbers.",
+            "timestamp": "<time>",
+            "thinkingId": "think_<stream-1>_iter1"
+          }
+        ],
+        "summary": "Reasoning through the turn"
+      },
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 4,
+      "sequenceEnd": 4,
+      "channel": "reasoning",
+      "channelSequence": 2,
+      "channelSequenceEnd": 2,
+      "phase": {
+        "phaseId": "phase_reasoning_<stream-1>_iter1_1",
+        "phaseKind": "reasoning",
+        "thinkingId": "think_<stream-1>_iter1",
+        "summary": "Reasoning through the turn"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "phase_completed",
+      "phaseId": "phase_reasoning_<stream-1>_iter1_1",
+      "phaseKind": "reasoning",
+      "iteration": 1,
+      "thinkingId": "think_<stream-1>_iter1",
+      "toolCallId": "",
+      "toolName": "",
+      "summary": "Reasoning through the turn",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 5,
+      "sequenceEnd": 5,
+      "channel": "phase",
+      "channelSequence": 2,
+      "channelSequenceEnd": 2,
+      "phase": {
+        "phaseId": "phase_reasoning_<stream-1>_iter1_1",
+        "phaseKind": "reasoning",
+        "iteration": 1,
+        "thinkingId": "think_<stream-1>_iter1",
+        "summary": "Reasoning through the turn"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "phase_started",
+      "phaseId": "phase_text_<stream-1>_iter1_2",
+      "phaseKind": "text",
+      "iteration": 1,
+      "thinkingId": "",
+      "toolCallId": "",
+      "toolName": "",
+      "summary": "Writing response",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 6,
+      "sequenceEnd": 6,
+      "channel": "phase",
+      "channelSequence": 3,
+      "channelSequenceEnd": 3,
+      "phase": {
+        "phaseId": "phase_text_<stream-1>_iter1_2",
+        "phaseKind": "text",
+        "iteration": 1,
+        "summary": "Writing response"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "delta",
+      "content": "Nine is larger.",
+      "aggregate": "Nine is larger.",
+      "aggregateLength": 15,
+      "tokenSequence": 2,
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 8,
+      "sequenceEnd": 8,
+      "channel": "response",
+      "channelSequence": 2,
+      "channelSequenceEnd": 2,
+      "phase": {
+        "phaseId": "phase_text_<stream-1>_iter1_2",
+        "phaseKind": "text",
+        "iteration": 1,
+        "summary": "Writing response"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "phase_completed",
+      "phaseId": "phase_text_<stream-1>_iter1_2",
+      "phaseKind": "text",
+      "iteration": 1,
+      "thinkingId": "",
+      "toolCallId": "",
+      "toolName": "",
+      "summary": "Writing response",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 9,
+      "sequenceEnd": 9,
+      "channel": "phase",
+      "channelSequence": 4,
+      "channelSequenceEnd": 4,
+      "phase": {
+        "phaseId": "phase_text_<stream-1>_iter1_2",
+        "phaseKind": "text",
+        "iteration": 1,
+        "summary": "Writing response"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "thinking_status",
+      "text": "",
+      "thinkingId": "",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 10,
+      "sequenceEnd": 10,
+      "channel": "control",
+      "channelSequence": 2,
+      "channelSequenceEnd": 2,
+      "phase": {
+        "phaseId": "phase_text_<stream-1>_iter1_2",
+        "phaseKind": "text",
+        "iteration": 1,
+        "summary": "Writing response"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "complete",
+      "content": "Nine is larger.",
+      "usage": {
+        "input_tokens": 1200,
+        "output_tokens": 40,
+        "total_tokens": 1240,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+        "cache_creation_1h_input_tokens": 0,
+        "estimated": false,
+        "context_tokens_estimate": 0,
+        "context_used_tokens": 1200,
+        "context_used_source": "provider",
+        "context_window": 32768,
+        "last_request_input_tokens": 1200,
+        "compact_threshold_tokens": 0,
+        "cost_usd": null,
+        "cost_source": "unavailable",
+        "model": "replay-model",
+        "provider": "replay"
+      },
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "canonicalTurnEvents": [
+        {
+          "event_id": "<turn-1>:user_prompt:0",
+          "turn_id": "<turn-1>",
+          "kind": "user_prompt",
+          "status": "",
+          "primary_message_id": "user_<stream-1>",
+          "source_message_ids": [
+            "user_<stream-1>"
+          ],
+          "target_message_id": "",
+          "tool_call_id": "",
+          "segment_group_index": null,
+          "phase_id": "",
+          "started_at": "<time>",
+          "completed_at": "<time>",
+          "payload": {
+            "content": "Which is larger, 9 or 7?",
+            "attachments": []
+          }
+        },
+        {
+          "event_id": "<stream-1>:reasoning_phase:live:0",
+          "turn_id": "<turn-1>",
+          "kind": "reasoning_phase",
+          "status": "completed",
+          "primary_message_id": "assistant_<stream-1>",
+          "source_message_ids": [
+            "assistant_<stream-1>"
+          ],
+          "target_message_id": "",
+          "tool_call_id": "",
+          "segment_group_index": 0,
+          "phase_id": "phase_reasoning_<stream-1>_iter1_1",
+          "started_at": "<time>",
+          "completed_at": "<time>",
+          "payload": {
+            "phase_id": "phase_reasoning_<stream-1>_iter1_1",
+            "phase_kind": "reasoning",
+            "thinking_id": "think_<stream-1>_iter1",
+            "summary": "Reasoning through the turn",
+            "render_collapsed": false,
+            "entries": [
+              {
+                "id": "<entry-1>",
+                "text": "Compare the two numbers.",
+                "timestamp": "<time>",
+                "thinkingId": "think_<stream-1>_iter1"
+              }
+            ],
+            "chunk_count": 2,
+            "completed": true
+          }
+        },
+        {
+          "event_id": "<stream-1>:canonical:11",
+          "turn_id": "<turn-1>",
+          "kind": "assistant_text_segment",
+          "status": "",
+          "primary_message_id": "assistant_<stream-1>",
+          "source_message_ids": [
+            "assistant_<stream-1>"
+          ],
+          "target_message_id": "",
+          "tool_call_id": "",
+          "segment_group_index": 0,
+          "phase_id": "",
+          "started_at": "<time>",
+          "completed_at": "<time>",
+          "payload": {
+            "text": "Nine is larger.",
+            "assistant_phase": "final_answer",
+            "segment_id": "assistant_<stream-1>_seg_0",
+            "segment_group_index": 0,
+            "completion_source": "model",
+            "trace_id": "<stream-1>",
+            "canonical_event_type": "text_part_completed",
+            "canonical_part_id": "<turn-1>:text_part:11",
+            "canonical_seq": 11
+          }
+        }
+      ],
+      "terminalStatus": "complete",
+      "durability": {
+        "state": "saved",
+        "reason": null,
+        "repairDurable": null,
+        "artifactId": null
+      }
+    }
+  ],
+  "checkpoints": [
+    {
+      "after": "started",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "row",
+          "row_id": "row:<receipt-2>:user_prompt:0",
+          "turn_id": "<receipt-2>",
+          "message_id": "user_<receipt-2>",
+          "text": "Which is larger, 9 or 7?"
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "thinking_status",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Which is larger, 9 or 7?"
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "phase_started",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Which is larger, 9 or 7?"
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "phase_completed",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Which is larger, 9 or 7?"
+        },
+        {
+          "kind": "reasoning",
+          "drawn_from": "row",
+          "row_id": "row:reasoning:<turn-1>:phase_reasoning_<stream-1>_iter1_1",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "phase_id": "phase_reasoning_<stream-1>_iter1_1",
+          "completed": true,
+          "text": "Compare the two numbers."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "phase_started",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Which is larger, 9 or 7?"
+        },
+        {
+          "kind": "reasoning",
+          "drawn_from": "row",
+          "row_id": "row:reasoning:<turn-1>:phase_reasoning_<stream-1>_iter1_1",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "phase_id": "phase_reasoning_<stream-1>_iter1_1",
+          "completed": true,
+          "text": "Compare the two numbers."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "phase_completed",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Which is larger, 9 or 7?"
+        },
+        {
+          "kind": "reasoning",
+          "drawn_from": "row",
+          "row_id": "row:reasoning:<turn-1>:phase_reasoning_<stream-1>_iter1_1",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "phase_id": "phase_reasoning_<stream-1>_iter1_1",
+          "completed": true,
+          "text": "Compare the two numbers."
+        },
+        {
+          "kind": "assistant_text",
+          "drawn_from": "row",
+          "row_id": "row:assistant_text:<turn-1>:0",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "assistant_phase": "final_answer",
+          "segment": 0,
+          "text": "Nine is larger."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "thinking_status",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Which is larger, 9 or 7?"
+        },
+        {
+          "kind": "reasoning",
+          "drawn_from": "row",
+          "row_id": "row:reasoning:<turn-1>:phase_reasoning_<stream-1>_iter1_1",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "phase_id": "phase_reasoning_<stream-1>_iter1_1",
+          "completed": true,
+          "text": "Compare the two numbers."
+        },
+        {
+          "kind": "assistant_text",
+          "drawn_from": "row",
+          "row_id": "row:assistant_text:<turn-1>:0",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "assistant_phase": "final_answer",
+          "segment": 0,
+          "text": "Nine is larger."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "complete",
+      "phase": "ending",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "row",
+          "row_id": "row:<turn-1>:user_prompt:0",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "text": "Which is larger, 9 or 7?"
+        },
+        {
+          "kind": "reasoning",
+          "drawn_from": "row",
+          "row_id": "row:reasoning:<turn-1>:phase_reasoning_<stream-1>_iter1_1",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "phase_id": "phase_reasoning_<stream-1>_iter1_1",
+          "completed": true,
+          "text": "Compare the two numbers."
+        },
+        {
+          "kind": "assistant_text",
+          "drawn_from": "row",
+          "row_id": "row:assistant_text:<turn-1>:0",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "assistant_phase": "final_answer",
+          "segment": 0,
+          "text": "Nine is larger."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "settled",
+      "phase": "terminal",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "row",
+          "row_id": "row:<turn-1>:user_prompt:0",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "text": "Which is larger, 9 or 7?"
+        },
+        {
+          "kind": "reasoning",
+          "drawn_from": "row",
+          "row_id": "row:reasoning:<turn-1>:phase_reasoning_<stream-1>_iter1_1",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "phase_id": "phase_reasoning_<stream-1>_iter1_1",
+          "completed": true,
+          "text": "Compare the two numbers."
+        },
+        {
+          "kind": "assistant_text",
+          "drawn_from": "row",
+          "row_id": "row:assistant_text:<turn-1>:0",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "assistant_phase": "final_answer",
+          "segment": 0,
+          "text": "Nine is larger."
+        }
+      ],
+      "decisions": []
+    }
+  ],
+  "stored": {
+    "rows": [
+      {
+        "kind": "user_bubble",
+        "drawn_from": "row",
+        "row_id": "row:<turn-1>:user_prompt:0",
+        "turn_id": "<turn-1>",
+        "message_id": "user_<stream-1>",
+        "text": "Which is larger, 9 or 7?"
+      },
+      {
+        "kind": "reasoning",
+        "drawn_from": "row",
+        "row_id": "row:reasoning:<turn-1>:phase_reasoning_<stream-1>_iter1_1",
+        "turn_id": "<turn-1>",
+        "message_id": "assistant_<stream-1>",
+        "phase_id": "phase_reasoning_<stream-1>_iter1_1",
+        "completed": true,
+        "text": "Compare the two numbers."
+      },
+      {
+        "kind": "assistant_text",
+        "drawn_from": "row",
+        "row_id": "row:assistant_text:<turn-1>:0",
+        "turn_id": "<turn-1>",
+        "message_id": "assistant_<stream-1>",
+        "assistant_phase": "final_answer",
+        "segment": 0,
+        "text": "Nine is larger."
+      }
+    ]
+  },
+  "reopened": {
+    "rows": [
+      {
+        "kind": "user_bubble",
+        "drawn_from": "row",
+        "row_id": "row:<turn-1>:user_prompt:0",
+        "turn_id": "<turn-1>",
+        "message_id": "user_<stream-1>",
+        "text": "Which is larger, 9 or 7?"
+      },
+      {
+        "kind": "reasoning",
+        "drawn_from": "row",
+        "row_id": "row:reasoning:<turn-1>:phase_reasoning_<stream-1>_iter1_1",
+        "turn_id": "<turn-1>",
+        "message_id": "assistant_<stream-1>",
+        "phase_id": "phase_reasoning_<stream-1>_iter1_1",
+        "completed": true,
+        "text": "Compare the two numbers."
+      },
+      {
+        "kind": "assistant_text",
+        "drawn_from": "row",
+        "row_id": "row:assistant_text:<turn-1>:0",
+        "turn_id": "<turn-1>",
+        "message_id": "assistant_<stream-1>",
+        "assistant_phase": "final_answer",
+        "segment": 0,
+        "text": "Nine is larger."
+      }
+    ],
+    "decisions": []
+  }
+}

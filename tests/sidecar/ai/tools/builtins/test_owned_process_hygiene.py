@@ -98,7 +98,7 @@ def test_posix_spawn_restores_frozen_library_path(
         )
         with pytest.raises(_PayloadCaptured):
             service.spawn(
-                ["fake"],
+                [sys.executable],
                 cwd=tmp_path,
                 env={
                     "KEEP": "yes",
@@ -142,7 +142,7 @@ def test_posix_spawn_shutdown_race_terminates_but_quarantines_without_tree_proof
 
         def wait(self, timeout: float | None = None) -> int:
             if leader_pid in group_members:
-                raise subprocess.TimeoutExpired(["fake"], timeout)
+                raise subprocess.TimeoutExpired([sys.executable], timeout)
             return int(self.returncode or -9)
 
     process = _Process()
@@ -180,7 +180,7 @@ def test_posix_spawn_shutdown_race_terminates_but_quarantines_without_tree_proof
     monkeypatch.setattr(service, "_preflight_posix_target", lambda *_args: None)
 
     with pytest.raises(OwnedProcessShutdownError):
-        service.spawn(["fake"], cwd=tmp_path, allow_queue=False)
+        service.spawn([sys.executable], cwd=tmp_path, allow_queue=False)
 
     assert group_signals == [
         (leader_pid, sigterm),
@@ -212,7 +212,7 @@ def test_popen_failure_publishes_no_child_proof_and_releases_capacity(
     )
 
     with pytest.raises(OSError, match="spawn failed"):
-        service.spawn(["fake"], cwd=tmp_path, allow_queue=False, on_cleanup=observed.append)
+        service.spawn([sys.executable], cwd=tmp_path, allow_queue=False, on_cleanup=observed.append)
 
     assert job.closed is True
     assert service.snapshot().active == 0
@@ -275,7 +275,7 @@ def test_post_launch_failure_quarantines_when_kill_cannot_be_proven(
         )
 
     with pytest.raises(OSError, match=f"{failure_phase}.*failed"):
-        service.spawn(["fake"], cwd=tmp_path, allow_queue=False, on_cleanup=observed.append)
+        service.spawn([sys.executable], cwd=tmp_path, allow_queue=False, on_cleanup=observed.append)
 
     assert service.snapshot().active == 1
     assert len(observed) == 1
@@ -336,7 +336,7 @@ def test_run_aborted_before_start_never_spawns(
     abort_event = threading.Event()
     abort_event.set()
 
-    result = service.run(["fake"], cwd=tmp_path, timeout_seconds=5, abort_event=abort_event)
+    result = service.run([sys.executable], cwd=tmp_path, timeout_seconds=5, abort_event=abort_event)
 
     assert result.aborted is True
     assert result.cleanup_verdict.cleanup == "confirmed"
@@ -361,7 +361,7 @@ def test_run_aborted_while_queued_returns_early_without_spawning(
 
     worker = threading.Thread(
         target=lambda: results.append(
-            service.run(["fake"], cwd=tmp_path, timeout_seconds=30, abort_event=abort_event)
+            service.run([sys.executable], cwd=tmp_path, timeout_seconds=30, abort_event=abort_event)
         )
     )
     started_at = time.monotonic()

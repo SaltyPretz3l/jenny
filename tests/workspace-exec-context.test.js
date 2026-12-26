@@ -68,7 +68,7 @@ test('credential-shaped project names reach owner purposes only (D10); JENNY_* n
     assert.equal(context.env.jenny_lower, undefined, purpose);
     assert.deepEqual([...context.overlayNames], ['DATABASE_URL', 'DATABASE_PASSWORD', 'AWS_PROFILE'], purpose);
   }
-  for (const purpose of ['agent-command', 'language-server', 'debug-adapter']) {
+  for (const purpose of ['agent-command', 'language-server', 'debug-adapter', 'hook']) {
     const context = resolver.resolve({ root: '/work', purpose });
     assert.equal(context.env.DATABASE_PASSWORD, undefined, purpose);
     assert.equal(context.env.AWS_PROFILE, undefined, purpose);
@@ -85,12 +85,16 @@ test('code-steering project names reach owner purposes only; AI purposes never g
     npm_config_script_shell: '/tmp/sh',
     Path: '/evil/bin',
     BASH_ENV: '/tmp/rc',
+    OPENSSL_CONF: '/tmp/o.cnf', // JB-350
+    DOTNET_STARTUP_HOOKS: '/tmp/h.dll',
+    CORECLR_PROFILER_PATH: '/tmp/p.so',
+    GCONV_PATH: '/tmp',
     APP_MODE: 'dev',
   };
   const resolver = createExecContextResolver({ baseEnv: BASE, getOverlay: () => ({ vars }) });
   const owner = resolver.resolve({ root: '/work', purpose: 'terminal' });
   assert.deepEqual(Object.keys(owner.overlayVars), Object.keys(vars));
-  for (const purpose of ['agent-command', 'language-server', 'debug-adapter']) {
+  for (const purpose of ['agent-command', 'language-server', 'debug-adapter', 'hook']) {
     const context = resolver.resolve({ root: '/work', purpose });
     assert.deepEqual(context.overlayVars, { APP_MODE: 'dev' }, purpose);
     assert.equal(context.env.NODE_OPTIONS, undefined, purpose);
@@ -207,6 +211,23 @@ test('the names a purpose drops are reported, minus any the overlay sets again',
   assert.deepEqual([...resolver.resolve({ root: null, purpose: 'agent-command' }).removedNames], []);
 });
 
+test('a hook gets no credential-shaped or code-steering overlay name, here or in a container (row 244)', () => {
+  const vars = { API_URL: 'http://x', API_TOKEN: 'secret', NODE_OPTIONS: '--require ./x' };
+  const host = createExecContextResolver({ baseEnv: BASE, getOverlay: () => ({ vars }) })
+    .resolve({ root: '/work', purpose: 'hook' });
+  assert.deepEqual({ ...host.overlayVars }, { API_URL: 'http://x' });
+  assert.equal(host.env.NODE_OPTIONS, undefined);
+  assert.equal(host.env.API_TOKEN, undefined);
+  const inside = createExecContextResolver({
+    baseEnv: {}, platform: 'win32', getOverlay: () => ({ kind: 'dotenv', vars }),
+    getContainer: () => ({
+      root: 'C:\\work\\app', remoteWorkspaceFolder: '/workspaces/app', cli: { program: 'node', args: [] }, idLabels: ['a=b'],
+    }),
+  }).resolve({ root: 'C:\\work\\app', purpose: 'hook' });
+  assert.equal(inside.location, 'devcontainer');
+  assert.deepEqual([...inside.overlayNames], ['API_URL']);
+});
+
 // ---- Track D, slice D2: the open dev container ------------------------------------------
 
 const CONTAINER = Object.freeze({
@@ -230,6 +251,7 @@ test('the routing table: which purposes run in an open dev container', () => {
   assert.deepEqual(PURPOSES.map((purpose) => [purpose, where(plain, purpose)]), [
     ['terminal', 'devcontainer'], ['run-task', 'devcontainer'], ['test-run', 'devcontainer'],
     ['agent-command', 'host'], ['language-server', 'host'], ['debug-adapter', 'host'], ['sandbox-command', 'host'],
+    ['hook', 'devcontainer'],
   ]);
   const withAgent = containerResolver({ agentInContainer: () => true });
   assert.equal(where(withAgent, 'agent-command'), 'devcontainer');

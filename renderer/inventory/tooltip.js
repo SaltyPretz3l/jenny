@@ -79,9 +79,12 @@
      * gets below while it fits in the viewport. */
     var top = rect.top - th - TOOLTIP_GAP;
     var placeBelow = false;
+    /* Minimize, Maximize and Close paint over this tier: a tooltip that would end up under them goes below. */
+    var controls = anchorEl.ownerDocument.querySelector('.window-controls')?.getBoundingClientRect();
+    var underControls = Boolean(controls) && top < controls.bottom && Math.max(rect.right, rect.left + tw) > controls.left;
     var wantsBelow = anchorEl.getAttribute('data-tooltip-placement') === 'below'
       && rect.bottom + TOOLTIP_GAP + th <= vh - 4;
-    if (wantsBelow || top < 4) {
+    if (wantsBelow || underControls || top < 4) {
       top = rect.bottom + TOOLTIP_GAP;
       placeBelow = true;
     }

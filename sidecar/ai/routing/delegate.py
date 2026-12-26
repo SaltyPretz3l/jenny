@@ -17,6 +17,8 @@ from sidecar.ai.routing.delegate_contracts import (
     DELEGATE_EXECUTION_FAILURE_CODE as CMP_TOOL_EXECUTION_FAILED,
 )
 from sidecar.ai.routing.delegate_contracts import (
+    DELEGATE_SUCCESS_STATUSES,
+    DELEGATE_TASK_STATUSES,
     DELEGATE_TOOL_NAME,
     DelegateRequest,
     DelegateTask,
@@ -107,7 +109,7 @@ def delegate_validation_outcome(  # noqa: PLR0913 - synthetic validation boundar
 
 
 def _prepare_delegate_context(
-    *, arguments: dict[str, Any], runtime: Any, call_id: str
+    *, router: Any, arguments: dict[str, Any], runtime: Any, call_id: str
 ) -> tuple[str, Any, str, Any, str, SubAgentIdentity]:
     canonical_call_id = str(call_id or "").strip()
     if not canonical_call_id:
@@ -145,6 +147,8 @@ def _prepare_delegate_context(
         parent_agent_id=parent_agent_id,
         operation=DELEGATE_OPERATION,
     )
+    from sidecar.ai.routing import delegate_runtime  # first delegate call only, as _scheduler_for
+    request = delegate_runtime.without_unavailable_helpers(router, runtime, parent_context, request)
     return canonical_call_id, parent_context, parent_request_id, request, parent_agent_id, identity
 
 
@@ -164,18 +168,15 @@ def execute_delegate_tool(  # noqa: PLR0913 - synthetic boundary mirrors router 
         request,
         parent_agent_id,
         identity,
-    ) = _prepare_delegate_context(arguments=arguments, runtime=runtime, call_id=call_id)
+    ) = _prepare_delegate_context(
+        router=router, arguments=arguments, runtime=runtime, call_id=call_id)
     started_at = time.monotonic()
     from sidecar.runtime import subagent_control_hooks as _ctrl
 
-    control_registry, control_records = _ctrl.register_delegate_controls(
-        runtime=runtime,
-        router=router,
-        parent_context=parent_context,
-        parent_request_id=parent_request_id,
-        call_id=canonical_call_id,
+    schedule_tasks, control_registry, control_records = _register_controls(
+        router, runtime, parent_context, request,
+        parent_request_id=parent_request_id, call_id=canonical_call_id,
         parent_agent_id=parent_agent_id,
-        tasks=request.tasks,
     )
     _emit_delegate_start(
         runtime,
@@ -255,7 +256,7 @@ def execute_delegate_tool(  # noqa: PLR0913 - synthetic boundary mirrors router 
             )
 
     try:
-        schedule = schedule_delegate_tasks(
+        schedule = schedule_tasks(
             router=router,
             parent_context=parent_context,
             runtime=runtime,
@@ -358,6 +359,40 @@ def execute_delegate_tool(  # noqa: PLR0913 - synthetic boundary mirrors router 
     )
 
 
+def _register_controls(  # noqa: PLR0913 - the delegate call's fixed identity fields.
+    router: Any, runtime: Any, parent_context: Any, request: Any, *,
+    parent_request_id: str, call_id: str, parent_agent_id: str,
+) -> tuple[Any, Any, dict[int, Any]]:
+    """The call's scheduler and its per-task control records.
+
+    Row 257 1F: a task that runs as a helper session reads owner messages as mail, so its record
+    is marked before any task is announced and its queue never takes a message nothing reads.
+    """
+    from sidecar.runtime import subagent_control_hooks as _ctrl
+
+    schedule_tasks = _scheduler_for(router, runtime, parent_context, request)
+    registry, records = _ctrl.register_delegate_controls(
+        runtime=runtime, router=router, parent_context=parent_context,
+        parent_request_id=parent_request_id, call_id=call_id,
+        parent_agent_id=parent_agent_id, tasks=request.tasks,
+    )
+    if schedule_tasks is not schedule_delegate_tasks:
+        for record in records.values():
+            record.runtime_helper = True
+    return schedule_tasks, registry, records
+
+
+def _scheduler_for(router: Any, runtime: Any, parent_context: Any, request: Any) -> Any:
+    """Runtime helpers when Electron offers them for every task, else the in-process loop."""
+
+    # Loaded on first delegate call so non-delegate turns stay off the startup import graph.
+    from sidecar.ai.routing import delegate_runtime
+
+    if delegate_runtime.runtime_helpers_available(router, runtime, parent_context, request):
+        return delegate_runtime.schedule_runtime_tasks
+    return schedule_delegate_tasks
+
+
 def _report_metadata(report: dict[str, Any], **extra: Any) -> dict[str, Any]:
     """Result metadata for a batch report, held under the IPC inline budget so
     the monitor keeps its answers (delegate_child_steps.bound_report_metadata)."""
@@ -417,9 +452,7 @@ def _task_report(  # noqa: PLR0913 - terminal and live fallback report inputs.
 
     result = invocation.result
     raw_status = str(result.status or "failed").strip().lower()
-    status = (
-        raw_status if raw_status in {"completed", "partial", "failed", "cancelled"} else "failed"
-    )
+    status = raw_status if raw_status in DELEGATE_TASK_STATUSES else "failed"
     evidence = extract_tool_observed_evidence(result.decision)
     error: dict[str, Any] | None = None
     if status in {"failed", "cancelled"}:
@@ -483,6 +516,8 @@ def _task_report(  # noqa: PLR0913 - terminal and live fallback report inputs.
         "answer": stored_answer,
         "answer_truncated": answer_truncated,
         "transcript": live.get("transcript") or [],
+        # For the parent model: the settlement always takes it out.
+        "resume_session_id": invocation.resume_session_id,
     }
     if record is not None:
         report["attempt_id"] = record.attempt_id
@@ -702,7 +737,7 @@ def _emit_task_settled(  # noqa: PLR0913 - fixed progress-envelope fields.
         child_count=task_count,
         child_label=delegate_task_label(invocation.task),
         child_terminal=True,
-        child_success=status in {"completed", "partial"},
+        child_success=status in DELEGATE_SUCCESS_STATUSES,
         usage=_task_usage(invocation.result.decision, activity),
         activity=activity,
         route={key: str(getattr(invocation, key, '') or '') for key in ('model', 'provider')},
@@ -717,7 +752,7 @@ def _emit_task_settled(  # noqa: PLR0913 - fixed progress-envelope fields.
     )
     log_event(
         logger,
-        logging.INFO if status in {"completed", "partial"} else logging.WARNING,
+        logging.INFO if status in DELEGATE_SUCCESS_STATUSES else logging.WARNING,
         component="ai.routing.delegate",
         event="ai.routing.delegate_task_settled",
         message="Delegated task settled.",

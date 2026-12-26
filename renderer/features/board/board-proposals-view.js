@@ -94,6 +94,7 @@
 
     let boardId = '';
     let shown = null; // the newest open proposal of the open board
+    let decided = null; // the newest proposal when every change in it was answered: Changes keeps its outcomes
     let done = null; // the newest proposal when it is closed and Full auto applied it: told while its Undo still applies
     let dismissed = ''; // the id of a `done` proposal the person closed the bar on
     let toldId = ''; // the proposal whose Full auto line the bar shows now
@@ -101,6 +102,11 @@
     let token = 0;
     let disposed = false;
     let ghostHolder = null;
+    let arrivedId = ''; // the proposal whose arrival the view has already answered
+    let pointerHeld = false;
+    const onPress = (event) => { pointerHeld = event.type === 'pointerdown'; };
+    const PRESSES = ['pointerdown', 'pointerup', 'pointercancel'];
+    PRESSES.forEach((type) => doc.addEventListener(type, onPress, true));
 
     function made(tag, className, textContent) {
       const el = doc.createElement(tag);
@@ -206,7 +212,7 @@
       }
       if (change.type === 'edit') {
         const s = change.summary || {};
-        row.appendChild(made('div', 'board-change__target', s.target === undefined ? '' : String(s.target)));
+        // `s.target` is the model's own name for the card ("n1"); the words before and after say which one it is.
         row.appendChild(made('del', 'board-change__before', s.before === undefined ? '' : String(s.before)));
         row.appendChild(made('div', 'board-change__after', s.after === undefined ? '' : String(s.after)));
       } else {
@@ -229,21 +235,22 @@
 
     function renderList() {
       body.textContent = '';
-      if (!shown) {
+      const listed = shown || decided;
+      if (!listed) {
         const none = made('p', 'board-changes__empty', jt('board.changes.none', 'Jenny has not proposed any changes to this board.'));
         none.setAttribute('data-board-changes-empty', '');
         body.appendChild(none);
         return;
       }
-      const asker = teamSource() ? askerOf(shown) : null;
+      const asker = shown && teamSource() ? askerOf(shown) : null;
       if (asker) body.appendChild(made('p', 'board-changes__asked', words.askedLine(asker)));
       SECTIONS.forEach((kind) => {
-        const rows = shown.changes.filter((change) => change.class === kind);
+        const rows = listed.changes.filter((change) => change.class === kind);
         if (!rows.length) return;
         const section = made('section', 'board-changes__sec');
         section.setAttribute('data-board-changes-sec', kind);
         section.appendChild(made('h3', 'board-changes__heading', sectionTitle(kind, rows.length)));
-        if (kind === 'addition') {
+        if (shown && kind === 'addition') {
           const acts = made('div', 'board-changes__acts');
           const waiting = rows.some((change) => change.state === 'pending');
           acts.insertAdjacentHTML('beforeend', button(jt('board.proposal.acceptAdditions', 'Accept additions'), acceptAdditionsTitle(), 'accept-additions',
@@ -253,8 +260,8 @@
         rows.forEach((change) => section.appendChild(rowElement(change)));
         body.appendChild(section);
       });
-      if (shown.overflow > 0) {
-        const more = made('p', 'board-changes__overflow', words.overflowText(shown.overflow));
+      if (listed.overflow > 0) {
+        const more = made('p', 'board-changes__overflow', words.overflowText(listed.overflow));
         more.setAttribute('data-board-changes-overflow', '');
         body.appendChild(more);
       }
@@ -333,6 +340,28 @@
       renderGhosts();
     }
 
+    /** Once per proposal: when a place it proposes is off screen or under the bars floating over the top, the view fits
+     * them into the room below. Never while the pointer is down or something is being typed. */
+    function bringIntoView() {
+      if (!shown || shown.id === arrivedId || typeof surface.setView !== 'function') return;
+      const preview = shown.preview || {};
+      const places = [...(preview.cards || []), ...(preview.groups || [])].filter((p) => p && [p.x, p.y, p.w, p.h].every(Number.isFinite));
+      const room = surface.element.getBoundingClientRect();
+      if (!places.length || !(room.width > 0 && room.height > 0)) return;
+      arrivedId = shown.id;
+      const at = doc.activeElement;
+      if (pointerHeld || (at && (at.isContentEditable || /^(INPUT|TEXTAREA)$/.test(at.tagName)) && (at.value || at.textContent))) return;
+      const top = bar.isConnected ? Math.max(0, bar.getBoundingClientRect().bottom - room.top) : 0;
+      const x0 = Math.min(...places.map((p) => p.x)); const x1 = Math.max(...places.map((p) => p.x + p.w));
+      const y0 = Math.min(...places.map((p) => p.y)); const y1 = Math.max(...places.map((p) => p.y + p.h));
+      const now = surface.getView();
+      if (x0 * now.zoom + now.x >= 0 && x1 * now.zoom + now.x <= room.width && y0 * now.zoom + now.y >= top && y1 * now.zoom + now.y <= room.height) return;
+      const pad = 24;
+      const zoom = Math.min(1, (room.width - 2 * pad) / (x1 - x0), (room.height - top - 2 * pad) / (y1 - y0));
+      if (!(zoom > 0)) return;
+      surface.setView({ x: (room.width - (x0 + x1) * zoom) / 2, y: top + (room.height - top - (y0 + y1) * zoom) / 2, zoom });
+    }
+
     /* ---------------------------------------------------------------- reading and deciding */
 
     let away = false, owed = false; // parked page: one read when it is back
@@ -346,7 +375,9 @@
       const list = result && result.ok === true && Array.isArray(result.proposals) ? result.proposals : [];
       shown = list.find((proposal) => proposal && proposal.open === true) || null;
       done = !shown && list[0] && list[0].auto ? list[0] : null;
+      decided = !shown && list[0] && !list[0].changes.some((change) => change.state === 'pending') ? list[0] : null;
       render();
+      bringIntoView();
     }
 
     function setDisabled(value) {
@@ -420,6 +451,7 @@
       boardId = openId();
       shown = null;
       done = null;
+      decided = null;
       busy = false;
       token += 1; // an answer still on its way is for the board that was open
       render();
@@ -454,6 +486,7 @@
       dispose() {
         if (disposed) return;
         disposed = true;
+        PRESSES.forEach((type) => doc.removeEventListener(type, onPress, true));
         timers.clearTimeout(appliedTimer);
         if (typeof offEditor === 'function') offEditor();
         if (typeof offSource === 'function') offSource();

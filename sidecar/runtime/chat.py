@@ -17,6 +17,7 @@ from sidecar.ai.context.builder import normalize_learned_lessons
 from sidecar.ai.context.messages import sanitize_semantic_message
 from sidecar.ai.context.prompt_cache import resolve_current_date
 from sidecar.ai.context.runtime_overlays import build_dynamic_system_messages  # noqa: F401
+from sidecar.ai.context.session_messages import bind_helper_guidance, reset_helper_guidance
 from sidecar.ai.engines.vision_input import MAX_VISION_AGGREGATE_BYTES, VisionImage
 from sidecar.ai.routing import vision_turn as _vision_turn
 from sidecar.ai.routing.iteration_limits import (
@@ -53,6 +54,7 @@ from sidecar.runtime.chat_models import (  # noqa: F401
     ChatRequestContext,
     ChatRequestError,
     ChatResponse,
+    RuntimeHelper,
     TerminalChatStateError,
     continuation_identity_from_params,
     inference_performance_enabled_for_config,
@@ -289,7 +291,7 @@ def _build_request_context(
     from sidecar.ai.config_models import normalize_subagent_routing
 
     execution_context = inputs.execution_context
-    return ChatRequestContext(
+    request_context = ChatRequestContext(
         request_id=request_id,
         trace_id=trace_id,
         session_id=session_id,
@@ -306,7 +308,14 @@ def _build_request_context(
         inference_budget_required=inputs.inference_budget_required,
         inference_performance=inference_performance_from_params(params),
         inference_performance_enabled=inference_performance_enabled_for_config(stack.config),
-        runtime_children_enabled=inputs.runtime_children_enabled,
+        runtime_helpers_enabled=inputs.runtime_helpers_enabled,
+        runtime_helpers_background=inputs.runtime_helpers_background,
+        runtime_helpers_resume=inputs.runtime_helpers_resume,
+        runtime_helpers_write=inputs.runtime_helpers_write,
+        runtime_helpers_fork=inputs.runtime_helpers_fork,
+        runtime_helpers_specialists=inputs.runtime_helpers_specialists,
+        tool_hooks=inputs.tool_hooks,
+        runtime_helper=inputs.runtime_helper,
         memory_policy=effective_memory_policy,
         reasoning_effort=inputs.reasoning_effort,
         subagent_routing=(normalize_subagent_routing(params['subagent_routing'])
@@ -330,6 +339,7 @@ def _build_request_context(
             else "prompt"
         ),
         session_offline_lockdown=inputs.session_offline_lockdown,
+        downloads_blocked=inputs.downloads_blocked,
         handoff_preparation=inputs.handoff_preparation,
         sub_agent_tool_preferences_fail_closed=(
             tool_preferences_require_sub_agent_fail_closed(raw_tool_preferences)
@@ -354,7 +364,9 @@ def _build_request_context(
         video_note=video_note,
         vision_anchor_text=vision_anchor_text,
         vision_token_surcharge=(
-            _vision_turn.vision_token_surcharge(vision_images)
+            _vision_turn.vision_token_surcharge(
+                vision_images, _vision_turn.image_token_limit(stack.engine)
+            )
             + _vision_turn.audio_token_surcharge(inputs.audio_clips)
         ),
         session_tool_call_count=session_tool_call_count,
@@ -366,6 +378,34 @@ def _build_request_context(
         sub_agent_iteration_budget=effective_sub_agent_iteration_budget(stack.config),
         sub_agent_concurrency_budget=effective_sub_agent_concurrency_budget(stack.config),
     )
+    if inputs.runtime_helper is None:
+        return request_context
+    # Row 257 1B: a helper session's own request runs as a sub-agent (read-only unless it writes).
+    from sidecar.ai.routing.helper_request_context import helper_request_context
+
+    return helper_request_context(
+        request_context, config=stack.config, task=inputs.latest_user_content,
+        memory=getattr(stack, "memory_service", None),
+    )
+
+
+def _bind_helper_request(session_id: Any, helper: RuntimeHelper | None) -> Callable[[], None]:
+    """Bind what only a helper's own request has; the result undoes it.
+
+    Row 257 1D: its parent's messages are guidance. Wave 5: a specialist keeps its own notes.
+    """
+    from sidecar.ai.tools.own_notes import bind_own_notes, reset_own_notes
+
+    parent = "" if helper is None else helper.parent_session_id
+    guidance = bind_helper_guidance(str(session_id or "") if parent else "", parent)
+    memory = getattr(getattr(helper, "specialist", None), "memory", None)
+    notes = bind_own_notes(memory is not None)
+
+    def reset() -> None:
+        reset_own_notes(notes)
+        reset_helper_guidance(guidance)
+
+    return reset
 
 
 def _refuse_unservable_request(
@@ -457,6 +497,7 @@ def build_chat_send_response(
         diagnostics_store=getattr(stack, "turn_diagnostics", None),
     )
     healing_token = bind_tool_call_healing(stack.config)
+    reset_helper_request = _bind_helper_request(session_id, inputs.runtime_helper)
     try:
         bind_live_plan_usage(
             stack.engine, writer=notification_writer if stream_notifications else None,
@@ -503,5 +544,6 @@ def build_chat_send_response(
     except _vision_turn.VisionAnchorError as error:
         raise _refuse(str(error)) from error
     finally:
+        reset_helper_request()
         reset_tool_call_healing(healing_token)
         clear_chat_request_context(stack.engine, request_id=request_id)

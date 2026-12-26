@@ -14,9 +14,11 @@ const { maskTokensInText } = require('./backend/sanitize-spawn-env');
 const { WORKSPACE_GIT_ERROR_CODES, workspaceGitError } = require('./workspace-git-errors');
 
 const WORKSPACE_GIT_TIMEOUT_MS = 10000;
-// A commit runs the repository's hooks (a pre-commit check can take tens of
-// seconds), so it gets its own budget instead of the quick-read timeout.
-const WORKSPACE_GIT_COMMIT_TIMEOUT_MS = 60_000;
+// A commit runs the repository's hooks (Jenny's own policy gate takes over a
+// minute), so it gets its own budget instead of the quick-read timeout. It is
+// longer than that gate's 10-minute limit per check, so a stuck check is
+// reported by name before the commit is killed.
+const WORKSPACE_GIT_COMMIT_TIMEOUT_MS = 15 * 60_000;
 // getDiff/getLog can be large; bound generously here and char-truncate in the
 // service rather than risk an ENOBUFS on a big working-tree diff.
 const WORKSPACE_GIT_MAXBUFFER_BYTES = 8 * 1024 * 1024;
@@ -30,6 +32,16 @@ const MAX_STASH_MESSAGE_CHARS = 1000;
 // exported to hooks as GIT_LITERAL_PATHSPECS and would silence their globs.
 function literalPathspec(path) {
   return `:(literal)${path}`;
+}
+
+// One file for a read, and nothing else. A literal name also takes everything under it, so where a file became a folder
+// (or the other way round) the text would hold that folder's files too. A special character stands as `?`, which takes
+// a little more under that name; a literal exclude would hide a submodule's own change. A rename between a file and a
+// folder of its own name keeps the new name only.
+function singleFilePathspecs(path, origPath = '') {
+  const nested = origPath && (path.startsWith(`${origPath}/`) || origPath.startsWith(`${path}/`));
+  const names = origPath && !nested ? [path, origPath] : [path];
+  return names.flatMap((name) => [literalPathspec(name), `:(exclude,glob)${name.replace(/[*?[\]\\]/g, '?')}/**`]);
 }
 
 function buildPathspecCommand(args, paths) {
@@ -69,12 +81,20 @@ const COMMIT_FAILURE_PATTERNS = [
   ['hook_failed', /pre-commit|commit-msg|prepare-commit-msg|hook declined|husky/i],
 ];
 
+const GIT_OWN_REFUSAL = /^fatal: |^Aborting commit|^error: (?:pathspec|unable to|could not|cannot|failed to|invalid object|insufficient permission|Error building|Committing is not possible)/m;
+const SILENT_EXIT = /^Git exited with code 1\.$/;
+
 function classifyCommitFailure(result, text) {
   if (result?.reason === 'timed_out') return 'timed_out';
   if (result?.reason === 'aborted') return '';
   for (const [reason, pattern] of COMMIT_FAILURE_PATTERNS) {
     if (pattern.test(text)) return reason;
   }
+  // Git says nothing about a hook that blocked it, but always names its own refusal. A hook may print
+  // "error:" lines too, or nothing at all: then only Git's exit code 1 is left.
+  const output = `${result?.stderr || ''}\n${result?.stdout || ''}`;
+  if (result?.reason !== 'git_failed' || GIT_OWN_REFUSAL.test(output)) return '';
+  if (output.trim() || SILENT_EXIT.test(result.message || '')) return 'hook_failed';
   return '';
 }
 
@@ -102,7 +122,10 @@ async function runWorkspaceGit(cwd, args, {
   execFileImpl = null,
   input = null,
   streamOutput = false,
+  onOutput = null,
+  extraEnv = null,
   spawnImpl = null,
+  endTreeOnOverflow = false,
   maxOutputBytes = WORKSPACE_GIT_MAXBUFFER_BYTES,
 } = {}) {
   const runner = streamOutput ? runGitStreamed : runGit;
@@ -112,6 +135,9 @@ async function runWorkspaceGit(cwd, args, {
     ...(streamOutput ? { maxOutputBytes } : { maxBuffer: WORKSPACE_GIT_MAXBUFFER_BYTES }),
     scrubEnv: true,
     input,
+    ...(onOutput ? { onOutput } : {}),
+    ...(endTreeOnOverflow ? { endTreeOnOverflow } : {}),
+    ...(extraEnv ? { extraEnv } : {}),
     ...(execFileImpl ? { execFileImpl } : {}),
     ...(spawnImpl ? { spawnImpl } : {}),
   });
@@ -136,5 +162,6 @@ module.exports = {
   MAX_STASH_MESSAGE_CHARS,
   buildPathspecCommand,
   literalPathspec,
+  singleFilePathspecs,
   classifyExpectedOutcome,
 };

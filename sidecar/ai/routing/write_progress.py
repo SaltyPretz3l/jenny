@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from sidecar.ai.config import read_environment_value
+from sidecar.ai.context.turn_context import current_turn_rows
 from sidecar.ai.routing import heuristic_fires
 from sidecar.ai.routing.tool_execution_results import side_effecting_by_tool
 from sidecar.runtime.diagnostics import log_event
@@ -352,7 +353,9 @@ def write_progress_nudge_row(
         batch = list(new_outcomes)
         carried = list(getattr(loop, "outcomes", None) or ())
         prior = carried[: max(len(carried) - len(batch), 0)]
-        tracker.rehydrate(_since_plan_approval([*prior, *batch]), loop.working_messages)
+        tracker.rehydrate(
+            _since_plan_approval([*prior, *batch]), current_turn_rows(loop.working_messages)
+        )
     else:
         tracker.observe(new_outcomes)
     reads_since_write = tracker.reads_since_write

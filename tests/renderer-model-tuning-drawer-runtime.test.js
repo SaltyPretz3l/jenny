@@ -430,7 +430,7 @@ test('Choose then Apply saves the pick; Use bundled then Apply clears it', async
   await apply(host);
   assert.equal(h.calls.engine[0].managed.perModel[KEY].runtimePath, FORK);
   assert.deepEqual([h.store.saved().runtimePath, h.store.saved().runtimeBuild], [FORK, 10683]);
-  assert.equal(statusText(host), 'Applied. Press Use on this model to run it with these settings.');
+  assert.equal(statusText(host), 'Applied. Press Load on this model to run it with these settings.');
   assert.equal(runtimeCode(host).textContent, FORK_VALUE, 're-derived from what main saved');
   assert.equal(applyLabel(host), 'No changes');
 
@@ -578,7 +578,7 @@ test('re-picking the saved build after new files were copied over it saves the n
   await apply(host);
   assert.equal(h.calls.engine[0].managed.perModel[KEY].runtimePath, FORK);
   assert.deepEqual([h.store.saved().runtimePath, h.store.saved().runtimeBuild], [FORK, 10700]);
-  assert.equal(statusText(host), 'Applied. Press Use on this model to run it with these settings.');
+  assert.equal(statusText(host), 'Applied. Press Load on this model to run it with these settings.');
   assert.equal(runtimeCode(host).textContent, 'llama-prism-b10683-cuda13.3 · build 10700', 're-derived from what main saved');
   assert.equal(applyLabel(host), 'No changes');
 

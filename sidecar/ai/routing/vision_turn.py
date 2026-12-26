@@ -10,7 +10,7 @@ from sidecar.ai.context.compaction_window import (
     MID_TURN_ANSWERED_TASK_PREFIX,
     MID_TURN_TASK_STUB,
 )
-from sidecar.ai.engines.base import ModelModality
+from sidecar.ai.engines.base import BaseEngine, ModelModality
 from sidecar.ai.engines.vision_input import VisionImage
 
 if TYPE_CHECKING:
@@ -119,11 +119,27 @@ def engine_messages_with_vision_degradation(  # noqa: PLR0913
     return build_messages(messages, primary_system_text=primary_system_text)
 
 
-def vision_token_surcharge(vision_images: Sequence[VisionImage]) -> int:
+# Measured on llama-server (gate 2026-12-23): a 512x384 picture took about 330 tokens.
+IMAGE_PIXELS_PER_TOKEN = 600
+MIN_IMAGE_TOKENS = 85
+
+
+def image_token_limit(engine: Any) -> int:
+    """The most tokens one picture takes on ``engine``."""
+    limit = getattr(engine, "image_token_limit", None)
+    if isinstance(limit, int) and not isinstance(limit, bool) and limit > 0:
+        return limit
+    return BaseEngine.image_token_limit
+
+
+def vision_token_surcharge(
+    vision_images: Sequence[VisionImage], limit: int = BaseEngine.image_token_limit
+) -> int:
+    """Prompt tokens the pictures add: by size, each at most ``limit``."""
     total = 0
     for image in vision_images:
-        tiles = math.ceil(image.width / 512) * math.ceil(image.height / 512)
-        total += min(85 + (170 * tiles), 4096)
+        tokens = math.ceil(image.width * image.height / IMAGE_PIXELS_PER_TOKEN)
+        total += min(max(tokens, MIN_IMAGE_TOKENS), limit)
     return total
 
 

@@ -44,7 +44,7 @@ function setup({ flag = true, enabled = false, phase = 'ready' } = {}) {
     backendService,
     shellConfigService,
     sendBridgeEvent: (method, payload) => calls.pushed.push([method, payload]),
-    authorization: {},
+    authorization: { authorize: () => true },
     getMainLifecycle: () => ({
       registerShutdownFence: (fn) => { calls.fences.push(fn); return () => {}; },
       registerShutdownTask: (fn) => { calls.tasks.push(fn); return () => {}; },
@@ -74,6 +74,7 @@ test('the remote descriptor table is pinned and every invoke has a handler', () 
     'remote.closePairing': { kind: 'invoke', channel: 'remote:close-pairing' },
     'remote.revokeDevice': { kind: 'invoke', channel: 'remote:revoke-device' },
     'remote.renameDevice': { kind: 'invoke', channel: 'remote:rename-device' },
+    'remote.setFullControl': { kind: 'invoke', channel: 'remote:set-full-control' },
     'remote.forgetAll': { kind: 'invoke', channel: 'remote:forget-all' },
     'remote.probeTailscale': { kind: 'invoke', channel: 'remote:probe-tailscale' },
     'remote.listLanInterfaces': { kind: 'invoke', channel: 'remote:list-lan-interfaces' },
@@ -83,7 +84,7 @@ test('the remote descriptor table is pinned and every invoke has a handler', () 
   for (const key of Object.keys(REMOTE_DESCRIPTORS)) assert.equal(JENNY_SHELL_BRIDGE_DESCRIPTORS[key], REMOTE_DESCRIPTORS[key]);
   const ctx = setup();
   assert.deepEqual([...ctx.ipcMain.handlers.keys()].sort(), remoteMethods().map((key) => getBridgeChannel(key, 'invoke')).sort());
-  assert.equal(remoteMethods().length, 11);
+  assert.equal(remoteMethods().length, 12);
 });
 
 test('the IPC schemas cover exactly the invoke methods', () => {
@@ -101,6 +102,38 @@ test('renameDevice takes exactly a device id and a name of 1 to 48 characters', 
     { device_id: id, label: 'a', extra: true }, { device_id: id, label: 5 }, { device_id: id, label: 'x'.repeat(REMOTE_LIMITS.DEVICE_LABEL_MAX + 1) }]) {
     assert.throws(() => validateIpcPayload('renameDevice', bad), { reason: 'invalid_request' }, JSON.stringify(bad));
   }
+});
+
+test('the project files switch is one boolean on the wire, mapped to and from the stored key', () => {
+  const { validateIpcPayload, settingsPatch, settingsView } = require('../../services/remote/remote-ipc-contract');
+  assert.deepEqual(settingsPatch(validateIpcPayload('updateSettings', { files_enabled: false })), { filesEnabled: false });
+  assert.equal(settingsView({ filesEnabled: true }).files_enabled, true);
+  for (const bad of ['false', 0, null]) {
+    assert.throws(() => validateIpcPayload('updateSettings', { files_enabled: bad }), { reason: 'invalid_request' }, JSON.stringify(bad));
+  }
+});
+
+test('the appearance reader and its change signal are handed to the service as they are', async () => {
+  let given = null;
+  const getAppearance = () => ({ paletteId: 'slate' });
+  const onAppearanceChanged = () => () => {};
+  const backendService = new EventEmitter();
+  backendService.getBackendStatus = () => ({ phase: 'ready' });
+  const registration = registerRemote(fakeIpcMain(), {
+    featureFlags: { remote_control: true }, backendService,
+    shellConfigService: Object.assign(new EventEmitter(), { getState: () => ({ remoteControl: { enabled: true } }) }),
+    getAppearance, onAppearanceChanged,
+    loadService: () => ({
+      createRemoteControlService: (options) => {
+        given = options;
+        return { handle: async () => ({ ok: true }), reconcile: async () => {}, denyAdmission: () => {}, dispose: async () => {} };
+      },
+    }),
+  });
+  await tick();
+  assert.equal(given.getAppearance, getAppearance);
+  assert.equal(given.onAppearanceChanged, onAppearanceChanged);
+  await registration.dispose();
 });
 
 test('flag off or missing: every method answers disabled and nothing loads', async () => {
@@ -328,4 +361,30 @@ test('row 233: Remote Control starts immediately when runtime_phase is ready dur
   });
   await tick();
   assert.deepEqual(ctx.calls.reconciles, ['backend_started']);
+});
+
+// The one place the theme is saved raises the signal a running Remote Control follows.
+test('a theme save announces the appearance once it changed, and a failing listener never fails the save', (t) => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const { PortablePreferencesStore, onAppearanceChanged } = require('../../services/data-lifecycle/portable-preferences-store');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-remote-theme-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const store = new PortablePreferencesStore(root);
+  const heard = [];
+  const drops = [
+    onAppearanceChanged(() => { throw new Error('reader'); }),
+    onAppearanceChanged((appearance) => heard.push([appearance.paletteId, appearance.followSystemTheme])),
+  ];
+  t.after(() => drops.forEach((drop) => drop()));
+  store.sync({ appearance: { paletteId: 'slate', followSystemTheme: false } });
+  store.sync({ appearance: { paletteId: 'slate', followSystemTheme: false } });
+  store.sync({ chatZoomPercent: 110 });
+  assert.equal(heard.length, 1, 'only a changed appearance');
+  store.sync({ appearance: { paletteId: 'ember', followSystemTheme: true } });
+  assert.deepEqual(heard, [['slate', false], ['ember', true]]);
+  assert.equal(store.read().appearance.paletteId, 'ember', 'the save went through past the failing listener');
+  drops[1]();
+  store.sync({ appearance: { paletteId: 'luma', followSystemTheme: true } });
+  assert.equal(heard.length, 2, 'unsubscribed');
 });

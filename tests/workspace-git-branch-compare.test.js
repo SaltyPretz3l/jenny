@@ -88,6 +88,13 @@ async function buildBranchRepo(root) {
   return initial;
 }
 
+// The PC's own Git settings do not leak in.
+const emptyGitConfig = path.join(require('node:fs').mkdtempSync(path.join(require('node:os').tmpdir(), 'jenny-empty-gitconfig-')), 'empty');
+require('node:fs').writeFileSync(emptyGitConfig, '');
+process.env.GIT_CONFIG_GLOBAL = emptyGitConfig;
+process.env.GIT_CONFIG_SYSTEM = emptyGitConfig;
+test.after(() => require('node:fs').rmSync(path.dirname(emptyGitConfig), { recursive: true, force: true }));
+
 function gitService(root) {
   return new WorkspaceGitService({
     configService: { getToolsWorkspaceRoot: () => root },
@@ -401,4 +408,35 @@ test('the branch read never writes: refs, index and the working tree are untouch
   await listOf(root);
   await compare().getBranchChangeDiff({ gitService: gitService(root), root, path: 'README.md' });
   assert.deepEqual(await snapshot(), before);
+});
+
+test('JB-424: a branch comparison and its diff run no program the repository configures', async (t) => {
+  t.after(cleanupTrackedResources);
+  const { root } = await createBranchRepo();
+  const markers = createTrackedTempDir('jenny-chatws-markers-');
+  const forward = (value) => value.split(path.sep).join('/');
+  const markerCommand = (name, passInput) => `"${forward(process.execPath)}" -e "require('fs').appendFileSync(process.argv[1],'ran')${passInput ? ';process.stdin.pipe(process.stdout)' : ''}" "${forward(path.join(markers, name))}"`;
+  await write(root, '.git/info/attributes', '*.md filter=evil\n');
+  await git(root, ['config', 'filter.evil.clean', markerCommand('clean', true)]);
+  await git(root, ['config', 'core.fsmonitor', markerCommand('fsmonitor', false)]);
+  await write(root, 'README.md', 'one\ntwo\nTHREE\n');
+
+  const service = gitService(root);
+  const listed = await listOf(root, { gitService: service });
+  const diff = await compare().getBranchChangeDiff({ gitService: service, root, path: 'README.md' });
+  assert.deepEqual(await fs.readdir(markers), []);
+  assert.equal(listed.state, 'available', JSON.stringify(listed));
+  assert.match(diff.diff, /^\+THREE$/mu);
+});
+
+test('JB-424: through the neutralized executor a missing ref is still a miss, not a failure', async (t) => {
+  t.after(cleanupTrackedResources);
+  const { root } = await createBranchRepo();
+  await git(root, ['config', 'filter.evil.clean', 'cat']);
+  const fallback = await listOf(root, { registryBase: 'no-such-branch' });
+  assert.equal(fallback.state, 'available', JSON.stringify(fallback));
+  assert.equal(fallback.data.base_ref, 'main');
+  await git(root, ['branch', '-m', 'main', 'trunk']);
+  const none = await listOf(root, { registryBase: 'no-such-branch' });
+  assert.deepEqual([none.state, none.reason], ['not_applicable', 'no_base']);
 });

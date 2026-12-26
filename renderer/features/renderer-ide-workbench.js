@@ -52,7 +52,8 @@
     const hosts = new Map();
     const lastUsed = Object.create(null);
     let maxId = null;
-    let rendered = null; // { root, tree, signature, refs, visible, idx, solved }
+    let coverId = null; // the stack last asked for: when the window has no room for it beside the centre, it covers the page
+    let rendered = null; // { root, tree, signature, refs, visible, idx, solved, folded, cover }
     let boundRoot = null;
     let holding = null;
     let prevShown = new Set();
@@ -162,6 +163,7 @@
       hosts.forEach(function (host, id) {
         if (idx.viewStack.has(id) || !host.parentNode) return;
         if (!holding) holding = doc.createDocumentFragment();
+        if (views[id] && typeof views[id].onPark === 'function') views[id].onPark(); // what it borrowed goes home first
         holding.appendChild(host);
       });
       if (old && old.parentNode === rootEl) old.remove();
@@ -253,15 +255,16 @@
       const maxChild = node.dir === 'col'
         ? node.children.findIndex(function (c) { return c.node.t === 'stack' && c.node.id === maxId; })
         : -1;
+      const cover = rendered.cover && rendered.cover.path.has(node.id) ? rendered.cover : null;
       node.children.forEach(function (child, i) {
         const cell = entry.cells[i];
-        const isFlex = child.size === null || i === maxChild;
-        cell.hidden = maxChild >= 0 && i !== maxChild;
+        const isFlex = cover ? cover.path.has(child.node.id) : child.size === null || i === maxChild;
+        cell.hidden = cover ? cover.away.has(child.node.id) : maxChild >= 0 && i !== maxChild;
         cell.classList.toggle('wb-cell--flex', isFlex);
         if (isFlex) {
           cell.style.removeProperty('flex');
         } else {
-          const px = Number.isFinite(solved.sizes[child.node.id]) ? solved.sizes[child.node.id] : child.size;
+          const px = cover ? model.STRIP_SIZE : Number.isFinite(solved.sizes[child.node.id]) ? solved.sizes[child.node.id] : child.size;
           cell.style.flex = '0 0 ' + px + 'px';
         }
         patchNode(doc, child.node, node, refs, solved, folded, firstEditor);
@@ -269,7 +272,7 @@
       entry.sashes.forEach(function (sash, i) {
         const a = node.children[i].node;
         const b = node.children[i + 1].node;
-        const want = maxChild < 0 && !treeOps.isResting(a, folded) && !treeOps.isResting(b, folded);
+        const want = !cover && maxChild < 0 && !treeOps.isResting(a, folded) && !treeOps.isResting(b, folded);
         if (want) {
           const at = node.children[i].size !== null ? i : i + 1;
           const target = node.children[at].node;
@@ -342,19 +345,27 @@
       }
       const solved = model.solveLayout(visible, solveOpts);
       const folded = new Set(solved.folded);
+      // Room again (or no longer there): the stack is an ordinary side stack. A page not on screen has no size to tell by.
+      const cover = coverId && folded.has(coverId) ? treeOps.coverPlan(idx, coverId) : null;
+      if (cover) {
+        maxId = null;
+        cover.strips.forEach(function (id) { folded.add(id); });
+        folded.delete(coverId);
+      } else if (usable) coverId = null;
 
       if (rebuilt) rebuild(rootEl, doc, visible, idx, signature);
       rendered.visible = visible;
       rendered.idx = idx;
       rendered.solved = solved;
       rendered.folded = folded;
+      rendered.cover = cover;
       rendered.usable = usable;
       patchNode(doc, visible.root, null, rendered.refs, solved, folded, idx.editors[0] || null);
       flushOverflow();
 
       focus.restore(rootEl, doc, snap);
       applyPending(rootEl);
-      const shown = treeOps.computeShown(idx, folded, maxId);
+      const shown = shownViews(idx, folded, maxId);
       const previous = prevShown;
       prevShown = shown;
       shown.forEach(function (viewId) {
@@ -380,16 +391,38 @@
       return found ? found.stackId : null;
     }
 
+    // What is on screen: the covering stack's view alone, else every open stack's.
+    function shownViews(idx, folded, mx) {
+      const cover = rendered && rendered.cover;
+      return cover ? new Set([idx.nodes.get(cover.id)?.node.active]) : treeOps.computeShown(idx, folded, mx);
+    }
+
+    // The stack to show; true when that needs a render of its own (no commit will bring one). `quiet`: the app shows it,
+    // not the owner, so it never covers the page.
+    function ask(stackId, quiet) {
+      touch(stackId);
+      if (quiet) return isFolded(stackId);
+      coverId = stackId;
+      const cover = rendered && rendered.cover;
+      return cover ? cover.id !== stackId : isFolded(stackId);
+    }
+
+    // Puts a covering stack back to its strip; its place in the layout stays open for a wider window.
+    function uncover() {
+      coverId = null;
+      render();
+    }
+
     function activateView(viewId, focusTab) {
       const stackId = stackIdOfView(viewId);
       if (!stackId) return;
-      touch(stackId);
+      const alone = ask(stackId);
       const resting = rendered && (rendered.folded.has(stackId) || (rendered.idx.nodes.get(stackId) || { node: {} }).node.collapsed);
       pendingFocus = focusTab ? viewId : null;
       const layout = currentLayout();
       // A solver-folded stack already showing this view commits nothing: re-solve
       // with the fresh recency so it unfolds.
-      if (!commit(resting ? model.revealView(layout, viewId) : model.setActiveView(layout, viewId)) && isFolded(stackId)) render();
+      if (!commit(resting ? model.revealView(layout, viewId) : model.setActiveView(layout, viewId)) && alone) render();
       applyPending(rendered ? rendered.root : null);
     }
 
@@ -399,10 +432,9 @@
 
     function revealView(viewId, opts) {
       if (!isViewAvailable(viewId)) return false;
-      const stackId = stackIdOfView(viewId);
-      touch(stackId);
+      const alone = ask(stackIdOfView(viewId), Boolean(opts && opts.quiet));
       pendingHostFocus = opts && opts.focus ? String(viewId) : null;
-      if (!commit(model.revealView(currentLayout(), viewId)) && isFolded(stackId)) render();
+      if (!commit(model.revealView(currentLayout(), viewId)) && alone) render();
       if (rendered) applyPending(rendered.root);
       return true;
     }
@@ -416,6 +448,7 @@
 
     function collapseStack(stackId) {
       if (!stackId) return;
+      if (rendered && rendered.cover && rendered.cover.id === stackId) { uncover(); return; }
       const wasMax = maxId === stackId;
       if (wasMax) maxId = null;
       if (!commit(model.setCollapsed(currentLayout(), stackId, true)) && wasMax) render();
@@ -446,7 +479,7 @@
       const idx = treeOps.indexTree(visible);
       if (!idx.viewStack.has(viewId)) return false;
       const folded = rendered && rendered.folded ? rendered.folded : new Set();
-      return treeOps.computeShown(idx, folded, treeOps.isMaximizable(idx, maxId) ? maxId : null).has(viewId);
+      return shownViews(idx, folded, treeOps.isMaximizable(idx, maxId) ? maxId : null).has(viewId);
     }
 
     /* ------------------------------------------------------------ menu */
@@ -508,7 +541,10 @@
       const tab = closestIn(event, '[data-wb-tab]');
       if (tab) { // row 190 Wave 4: a view may act on a click on its own already-active tab (the dock's chat switcher)
         const id = tab.getAttribute('data-wb-tab');
-        if (typeof views[id]?.onActiveTabClick === 'function' && isViewVisible(id) && getActiveView(id) === id) views[id].onActiveTabClick(tab); else activateView(id, false);
+        const again = isViewVisible(id) && getActiveView(id) === id;
+        if (typeof views[id]?.onActiveTabClick === 'function' && again) views[id].onActiveTabClick(tab);
+        else if (again && rendered.cover) uncover(); // the button that opened it over the page closes it
+        else activateView(id, false);
         return;
       }
       const strip = closestIn(event, '[data-wb-strip]');
@@ -575,10 +611,11 @@
       if (rendered && rendered.solved && rendered.solved.sizes[stackId] === 0) render();
     }
 
-    // Opening or focusing a file while a panel is maximized brings the editor back.
+    // Opening or focusing a file while a panel is maximized or covers the page brings the editor back.
     function showEditor() {
-      if (!maxId) return;
+      if (!maxId && !(rendered && rendered.cover)) return;
       maxId = null;
+      coverId = null;
       render();
     }
 

@@ -121,7 +121,7 @@ test('Stop, the Stop chord and the limit end a held step; a Stop is never downgr
     const held = owner.holdStep(step());
     await flush();
     assert.deepEqual(owner.stop('chat'), { ok: true, held: true });
-    assert.deepEqual(await held, { status: 'paused_by_user', message: fmt.OWNER_STOPPED, waitedMs: 0 });
+    assert.deepEqual(await held, { status: 'stopped_by_user', message: fmt.OWNER_STOPPED, waitedMs: 0 });
   }
   {
     const { owner, watch, step } = await setup();
@@ -133,7 +133,7 @@ test('Stop, the Stop chord and the limit end a held step; a Stop is never downgr
     owner.onWatchEvent('chat', 'watch.owner_input');
     assert.equal(watch.pausedFor('chat'), 'stop', 'owner input after a Stop keeps the Stop');
     assert.deepEqual(await owner.resume('chat'), { ok: true, held: false }, 'Resume does not undo a Stop');
-    assert.deepEqual(await owner.holdStep(step()), { status: 'paused_by_user', message: fmt.OWNER_STOPPED, waitedMs: 0 });
+    assert.deepEqual(await owner.holdStep(step()), { status: 'stopped_by_user', message: fmt.OWNER_STOPPED, waitedMs: 0 });
   }
   {
     const { owner, timers, step } = await setup();
@@ -283,4 +283,239 @@ test('Resume after the helper restarted starts the watch again', async () => {
   assert.deepEqual(host.calls, ['watch.resume', 'watch.start', 'watch.resume']);
   assert.equal((await held).status, 'resumed');
   assert.equal(watch.running(), true);
+});
+
+test('mid-turn approval suppresses owner_input takeover and clears the helper latch on Allow, while Stop chord still wins', async () => {
+  const { owner, watch, host, states } = await setup();
+  host.calls.length = 0;
+  owner.beginApproval('chat', { callId: 'c1', kind: 'grant', programName: 'Melvor', programPath: 'C:\\Games\\Melvor.exe', viewOnly: false });
+  assert.equal(states.at(-1).state, 'approval');
+  owner.onWatchEvent('chat', 'watch.owner_input', { kind: 'button', x: 100, y: 200 });
+  assert.equal(watch.pausedFor('chat'), null, 'clicking Allow does not latch owner pause');
+  await owner.endApproval('chat', 'c1', { approved: true });
+  assert.deepEqual(host.calls, ['watch.resume'], 'helper latch is cleared after approval');
+  assert.equal(watch.pausedFor('chat'), null);
+
+  // Stop chord during approval still stops immediately.
+  owner.beginApproval('chat', { callId: 'c2', kind: 'grant', programName: 'Melvor', programPath: 'C:\\Games\\Melvor.exe', viewOnly: false });
+  owner.onWatchEvent('chat', 'watch.stop_chord', {});
+  assert.equal(watch.pausedFor('chat'), 'stop');
+  host.calls.length = 0;
+  await owner.endApproval('chat', 'c2', { approved: true });
+  assert.deepEqual(host.calls, [], 'Stop is never cleared by approval end');
+});
+
+test('a card nobody answered, while the owner was working, pauses the turn; a Deny does not (JB-554)', async () => {
+  const card = { callId: 'c1', kind: 'grant', programName: 'Melvor', programPath: 'C:\\Games\\Melvor.exe', viewOnly: false };
+  const run = async (input, end) => {
+    const { owner, watch, host, states } = await setup();
+    host.calls.length = 0;
+    owner.beginApproval('chat', { ...card });
+    if (input) owner.onWatchEvent('chat', 'watch.owner_input', { kind: 'button', x: 100, y: 200 });
+    await owner.endApproval('chat', 'c1', end);
+    return [watch.pausedFor('chat'), states.at(-1).state, host.calls.length];
+  };
+  assert.deepEqual(await run(true, { approved: false, unanswered: true }), ['owner', 'paused', 0], 'the latch stays set');
+  assert.deepEqual(await run(false, { approved: false, unanswered: true }), [null, 'step', 1]);
+  assert.deepEqual(await run(true, { approved: false }), [null, 'step', 1], 'the press on Deny is an answer');
+});
+
+test('dragging the pill does not pause the turn and clears the helper latch when the drag ends', async () => {
+  const { createTurnWatch } = require('../services/computer-use/turn-watch');
+  const { createOwnerControl } = require('../services/computer-use/owner-control');
+  const host = { calls: [], request: async (op) => { host.calls.push(op); return op === 'watch.start' ? { stop_chord_registered: true } : {}; } };
+  const watch = createTurnWatch();
+  await watch.begin(host, 'chat', 'turn-1');
+  host.calls.length = 0;
+  const chat = { liveTurn: 'turn-1', target: { grant: { name: 'Steam' } } };
+  const owner = createOwnerControl({
+    watch,
+    getChat: (id) => (id === 'chat' ? chat : undefined),
+    currentHost: () => host,
+    isPointOnPill: (pt) => pt.x >= 1600 && pt.y <= 60,
+  });
+  owner.onWatchEvent('chat', 'watch.owner_input', { kind: 'button', x: 1700, y: 30 });
+  assert.equal(watch.pausedFor('chat'), null, 'clicking on pill does not pause');
+  await flush();
+  assert.deepEqual(host.calls, ['watch.resume'], 'pill click clears helper latch immediately');
+  host.calls.length = 0;
+
+  // A real drag (Electron will-move): nothing clears the latch until it ends (JB-488).
+  owner.beginPillDrag('chat');
+  owner.onWatchEvent('chat', 'watch.owner_input', { kind: 'button', x: 1700, y: 30 });
+  owner.onWatchEvent('chat', 'watch.owner_input', { kind: 'move', x: 1400, y: 300 });
+  await flush();
+  assert.equal(watch.pausedFor('chat'), null, 'dragging the pill does not pause');
+  assert.deepEqual(host.calls, [], 'the latch is not cleared mid-drag');
+  await owner.finishPillDrag('chat');
+  assert.deepEqual(host.calls, ['watch.resume']);
+
+  // A keyboard press during an active pill drag is still a real owner takeover.
+  owner.beginPillDrag('chat');
+  owner.onWatchEvent('chat', 'watch.owner_input', { kind: 'key' });
+  assert.equal(watch.pausedFor('chat'), 'owner', 'key press during pill drag pauses immediately');
+
+  // Finishing a pill drag or ending an approval must NEVER erase an existing owner pause.
+  host.calls.length = 0;
+  await owner.finishPillDrag('chat');
+  assert.equal(watch.pausedFor('chat'), 'owner');
+  assert.deepEqual(host.calls, []);
+  owner.beginApproval('chat', { callId: 'c3', kind: 'grant', programName: 'Steam', programPath: 'C:\\Steam\\steam.exe', viewOnly: false });
+  await owner.endApproval('chat', 'c3', { approved: false });
+  assert.equal(watch.pausedFor('chat'), 'owner', 'endApproval preserves prior owner pause');
+  assert.deepEqual(host.calls, []);
+});
+
+// ---- the owner's hand always wins (JB-488, JB-489, JB-529, JB-530) -----------------------------
+
+const onPill = (pt) => pt.x >= 1600 && pt.y <= 60;
+const deferred = () => { let resolve; const promise = new Promise((done) => { resolve = done; }); return { promise, resolve }; };
+
+async function pillSetup(extra = {}) {
+  const timers = manualTimers();
+  const watch = createTurnWatch();
+  const host = fakeHost();
+  await watch.begin(host, 'chat', 'turn');
+  host.calls.length = 0;
+  const chat = { liveTurn: 'turn', target: null };
+  const owner = createOwnerControl({
+    watch, getChat: () => chat, currentHost: () => host, isPointOnPill: onPill,
+    pillTimers: { setTimer: timers.setTimer, clearTimer: timers.clearTimer }, ...extra,
+  });
+  return { watch, host, owner, timers };
+}
+
+test('a click on the pill opens no drag window: the next input anywhere else still pauses (JB-488)', async () => {
+  const { owner, watch } = await pillSetup();
+  owner.onWatchEvent('chat', 'watch.owner_input', { kind: 'button', x: 1700, y: 30 });
+  owner.onWatchEvent('chat', 'watch.owner_input', { kind: 'move', x: 400, y: 400 });
+  assert.equal(watch.pausedFor('chat'), 'owner');
+});
+
+test('brushing the pill with the pointer is the owner\'s hand and pauses (JB-488)', async () => {
+  const { owner, watch, host } = await pillSetup();
+  owner.onWatchEvent('chat', 'watch.owner_input', { kind: 'move', x: 1700, y: 30 });
+  assert.equal(watch.pausedFor('chat'), 'owner');
+  assert.deepEqual(host.calls, []);
+});
+
+test('a drag that never says it ended drops its window without clearing the latch; a late end still clears it (JB-488)', async () => {
+  const { owner, watch, host, timers } = await pillSetup();
+  owner.beginPillDrag('chat');
+  timers.fire();
+  await flush();
+  assert.deepEqual(host.calls, [], 'fail closed: the helper keeps refusing input');
+  await owner.finishPillDrag('chat');
+  assert.deepEqual(host.calls, ['watch.resume']);
+  owner.onWatchEvent('chat', 'watch.owner_input', { kind: 'move', x: 400, y: 400 });
+  assert.equal(watch.pausedFor('chat'), 'owner');
+});
+
+for (const [name, open, close] of [
+  ['an approval', (owner) => owner.beginApproval('chat', { callId: 'c1', kind: 'grant' }), (owner) => owner.endApproval('chat', 'c1', { approved: true })],
+  ['a pill drag', (owner) => owner.beginPillDrag('chat'), (owner) => owner.finishPillDrag('chat')],
+]) {
+  test(`input queued before the latch clear replies does not pause after ${name} (JB-489)`, async () => {
+    const { owner, watch, host } = await pillSetup();
+    const reply = deferred();
+    host.request = async () => reply.promise;
+    open(owner);
+    const closing = close(owner);
+    owner.onWatchEvent('chat', 'watch.owner_input', { kind: 'button', x: 100, y: 200 });
+    assert.equal(watch.pausedFor('chat'), null);
+    reply.resolve({});
+    await closing;
+    owner.onWatchEvent('chat', 'watch.owner_input', { kind: 'button', x: 100, y: 200 });
+    assert.equal(watch.pausedFor('chat'), 'owner', 'once the clear has replied, the owner\'s hand pauses again');
+  });
+}
+
+test('an input waits for a pill drag to end, so nothing is sent under the owner\'s hand (JB-488)', async () => {
+  const s = heldService();
+  await focused(s);
+  await s.run(CLICK);
+  s.world.reset();
+  s.service.onPillDragStart('chat-1');
+  const pending = s.run(CLICK);
+  await flush(); await flush(); await flush();
+  assert.equal(s.world.ops('input.click').length, 0);
+  await s.service.onPillDragEnd('chat-1');
+  assert.equal((await pending).status, 'done');
+  assert.equal(s.world.ops('input.click').length, 1);
+});
+
+test('a takeover during the settle or the picture leaves the pill paused, not thinking (JB-530)', async () => {
+  const states = [];
+  const s = serviceSetup({ options: { onTurnState: (state) => states.push(state.state) } });
+  await focused(s);
+  await s.run(CLICK);
+  s.world.onSleep = () => s.world.host.emit('event', 'watch.owner_input', { kind: 'key' });
+  states.length = 0;
+  assert.equal((await s.run(CLICK)).status, 'done');
+  assert.equal(states.at(-1), 'paused');
+  s.world.onSleep = null;
+  states.length = 0;
+  await s.run({ action: 'screenshot' });
+  assert.ok(states.length && states.every((state) => state === 'paused'), 'looking while paused keeps Resume on the pill');
+});
+
+// A card that waits until it is answered or its signal aborts, as the chat's approval card does.
+function openCard({ honourAbort = true } = {}) {
+  const card = { asked: deferred(), answer: deferred(), signal: null };
+  card.authorize = async (_params, signal) => {
+    card.signal = signal;
+    if (honourAbort) signal?.addEventListener('abort', () => card.answer.resolve(false), { once: true });
+    card.asked.resolve();
+    return card.answer.promise;
+  };
+  return card;
+}
+
+function openSetup() {
+  const s = heldService();
+  s.finder.find = async () => [{ id: 'a', name: 'Paint', program: 'C:\\Apps\\Paint\\paint.exe' }];
+  return s;
+}
+
+const OPEN = { action: 'open', name: 'Paint' };
+
+test('Stop from the pill and the Stop chord settle a waiting approval and nothing is started (JB-529)', async () => {
+  for (const press of [
+    (s) => s.service.stop('chat-1'),
+    (s) => s.world.host.emit('event', 'watch.stop_chord', {}),
+  ]) {
+    const s = openSetup();
+    await focused(s);
+    const card = openCard();
+    const pending = s.run(OPEN, { authorize: card.authorize });
+    await card.asked.promise;
+    press(s);
+    assert.equal(card.signal.aborted, true, 'the card is settled');
+    const outcome = await pending;
+    assert.equal(outcome.status, 'stopped_by_user');
+    assert.equal(s.finder.launched.length, 0);
+  }
+});
+
+test('an Allow that arrives with the Stop starts nothing and grants nothing (JB-529)', async () => {
+  const s = openSetup();
+  const card = openCard({ honourAbort: false });
+  const pending = s.run(OPEN, { authorize: card.authorize });
+  await card.asked.promise;
+  s.service.stop('chat-1');
+  card.answer.resolve(true);
+  assert.equal((await pending).status, 'stopped_by_user');
+  assert.equal(s.finder.launched.length, 0);
+  assert.deepEqual(s.service.grants('chat-1'), []);
+});
+
+test('a Stop between the Allow and the start keeps the program closed (JB-529)', async () => {
+  const s = openSetup();
+  const request = s.world.host.request;
+  s.world.host.request = async (op, args, options) => {
+    if (op === 'windows.list') s.service.stop('chat-1');
+    return request(op, args, options);
+  };
+  assert.equal((await s.run(OPEN)).status, 'stopped_by_user');
+  assert.equal(s.finder.launched.length, 0);
 });

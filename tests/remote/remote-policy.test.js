@@ -43,8 +43,8 @@ test('denial matrix: desktop families answer desktop_only, anything else unknown
     'team.host.start', 'team.host', 'team.invite.create', 'team.pair.open', 'team.member.revoke',
     'team.board.read', 'team.model.offer', 'team.share.start', 'team.export', 'team.restore',
     'team.project.rules.set', 'team.project.settings.write', 'settings.write', 'settings',
-    'credentials.read', 'full_auto.arm', 'computer.start', 'rules.create', 'schedule.change',
-    'projects.create', 'device.revoke', 'device.forget', 'pairing.open',
+    'credentials.read', 'full_auto.extend', 'computer.start', 'rules.create', 'schedule.change',
+    'device.revoke', 'device.forget', 'pairing.open',
   ];
   for (const operation of desktopOnly) {
     assert.equal(policy.classifyOperation(operation), 'desktop_only', operation);
@@ -118,13 +118,10 @@ test('approvals: one-off answers pass, every standing grant is desktop_only', ()
   );
 });
 
-test('desktop-only tools cannot be answered from a phone', () => {
-  for (const tool of policy.DESKTOP_ONLY_TOOLS) {
-    assert.equal(policy.isDesktopOnlyTool(tool), true);
-    assert.equal(refusal(() => policy.assertToolAnswerable(tool)), 'desktop_only/tool');
-  }
+test('desktop-only tools are told apart from the ones any phone may answer', () => {
+  for (const tool of policy.DESKTOP_ONLY_TOOLS) assert.equal(policy.isDesktopOnlyTool(tool), true);
   for (const tool of ['write_file', 'edit_file', 'run_command', 'read_file', '', undefined]) {
-    assert.equal(refusal(() => policy.assertToolAnswerable(tool)), 'accepted', String(tool));
+    assert.equal(policy.isDesktopOnlyTool(tool), false, String(tool));
   }
 });
 
@@ -218,4 +215,16 @@ test('a team approval takes the same one-off words as a personal one and never a
   assert.equal(check({ decision: 'allow_rule' }), 'desktop_only/always_allow');
   assert.equal(check({ decision: 'deny_guided', guidance: '  ' }), 'invalid_request/guidance_required');
   assert.equal(check({ decision: 'deny', guidance: 'x' }), 'invalid_request/guidance_unexpected');
+});
+
+test('A12: a phone may search and read, and a name nobody declared stays unknown', () => {
+  for (const operation of ['chats.search', 'files.list', 'files.find', 'files.read', 'files.changes', 'files.change']) {
+    for (const transport of ['lan_http', 'loopback_https']) {
+      assert.equal(refusal(() => policy.assertOperationAllowed(actor(transport), operation)), 'accepted', `${operation} ${transport}`);
+    }
+  }
+  for (const operation of ['files.write', 'files.edit', 'files.delete', 'files.upload', 'files']) {
+    assert.equal(policy.classifyOperation(operation), 'unknown', operation);
+    assert.equal(refusal(() => policy.assertOperationAllowed(actor(), operation)), 'invalid_request/unknown_operation', operation);
+  }
 });

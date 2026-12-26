@@ -24,7 +24,9 @@ const {
   chatgptModelsEnabled,
   chatgptChoiceFromRetiredPlugin,
 } = require('../backend/chatgpt-models-enabled');
+const { forcedLocalInference } = require('../backend/api-provider-sidecar-config');
 const { inferEngineTypeFromModel } = require('../backend/backend-service-utils');
+const { releaseSecondStack } = require('../backend/second-model-stack');
 const { registerApiProviders } = require('./api-providers-registration');
 
 const CANCEL_SETTLE_TIMEOUT_MS = 2000;
@@ -80,7 +82,8 @@ function registerCloudModels(ipcMainLike, {
 
   const catalog = createChatgptModelCatalogService({
     authService,
-    getAuthority: () => (!disposed && enabled() && !syntheticAuthEnabled(env)
+    // No authority under Force local: neither the catalog nor the token behind it is fetched (JB-433).
+    getAuthority: () => (!disposed && enabled() && !syntheticAuthEnabled(env) && !forcedLocalInference(backendService)
       ? { source: 'core' } : null),
     onInvalidated: () => {
       backendService._modelCatalogEpoch = (backendService._modelCatalogEpoch || 0) + 1;
@@ -114,6 +117,7 @@ function registerCloudModels(ipcMainLike, {
     const signedIn = authService?.hasCredential?.() === true;
     if (signedIn !== lastSignedIn) {
       lastSignedIn = signedIn;
+      releaseSecondStack(backendService, { reason: 'chatgpt_auth_changed', engineType: 'chatgpt' });
       if (enabled()) {
         triggerProviderSidecarReinit(backendService, shellConfigService, log, 'chatgpt_auth_changed');
       }
@@ -126,6 +130,7 @@ function registerCloudModels(ipcMainLike, {
   // initialization (which may carry the token) and then re-targets, so the
   // refresh cannot join a ChatGPT flight and the next initialize omits the token.
   async function leaveChatgptEngine() {
+    releaseSecondStack(backendService, { reason: 'chatgpt_models_disabled', engineType: 'chatgpt' });
     if (configState().preferredEngineType === 'chatgpt') {
       shellConfigService?.updatePreferredEngineType?.('');
     }
@@ -253,6 +258,19 @@ function registerCloudModels(ipcMainLike, {
     backendService, shellConfigService, sendBridgeEvent, authorization, log, usageHistory,
   });
 
+  // A change of Force local stops a catalog read still running, drops the lists read under the old
+  // mode and tells both Settings groups. The API provider push also makes Composer read its list again.
+  let lastForcedLocal = forcedLocalInference(backendService);
+  const onConfigChanged = () => {
+    const forcedLocal = forcedLocalInference(backendService);
+    if (forcedLocal === lastForcedLocal) return;
+    lastForcedLocal = forcedLocal;
+    catalog.invalidate();
+    pushState();
+    apiProviders.service.pushState();
+  };
+  shellConfigService?.on?.('changed', onConfigChanged);
+
   registerIpcInvokeHandlers(ipcMainLike, {
     'cloudModels.getState': () => getState(),
     'cloudModels.setChatgptEnabled': setChatgptEnabled,
@@ -268,6 +286,7 @@ function registerCloudModels(ipcMainLike, {
     if (disposed) return;
     disposed = true;
     unsubscribeAuth();
+    shellConfigService?.off?.('changed', onConfigChanged);
     apiProviders.dispose();
     catalog.dispose();
     if (backendService.chatgptModelCatalogService === catalog) {

@@ -35,7 +35,7 @@ Every run has a permission ceiling built from the tools it names. A tool runs wi
 
 - Print mode and mcp serve have nobody watching, so the ask path is closed: a denied tool ends with exit code 3 (policy denial), while a declined question or unaccepted plan ends with exit code 4 (human decision or input required).
 - In the interactive loop you are asked: allow once, allow for the rest of this sitting, or deny. Nothing is saved to the profile.
-- Six desktop-only tools run only when the command line names them exactly, and a glob never covers them: delete_file, move_file, run_command, run_temp_script, python_execute and worktree_delete.
+- Seven desktop-only tools run only when the command line names them exactly, and an allowing glob never covers them: delete_file, move_file, run_command, run_temp_script, python_execute, worktree_delete and monitor. A refusing glob does cover them.
 
 ## Exit codes
 
@@ -47,7 +47,7 @@ Every run has a permission ceiling built from the tools it names. A tool runs wi
 
 ## Serving Jenny to another agent
 
-jenny mcp serve is an MCP server over stdio with four read-only tools: jenny_ask (one turn under the policy fixed at launch; nothing prompts), jenny_sessions_list, jenny_session_read and jenny_status. Run options such as --cwd, --model, --engine, --allowed-tools and --profile are fixed when the server starts. It holds the profile for its lifetime, so give it its own --profile if you also run jenny -p by hand. In a client's MCP configuration, set the command to the full path of the jenny shim with the arguments mcp serve and your options. If the client cannot start a .cmd file directly on Windows, use cmd with /c and the path as the first arguments.
+jenny mcp serve is an MCP server over stdio with four read-only tools: jenny_ask (one turn under the policy fixed at launch; nothing prompts), jenny_sessions_list, jenny_session_read and jenny_status. Run options such as --cwd, --model, --engine, --allowed-tools and --profile are fixed when the server starts. Its limits (--max-turns, --max-output-tokens, --max-inference-requests, and --timeout, 600 seconds when not given) are ceilings: jenny_ask can only lower them. It holds the profile for its lifetime, so give it its own --profile if you also run jenny -p by hand. In a client's MCP configuration, set the command to the full path of the jenny shim with the arguments mcp serve and your options. If the client cannot start a .cmd file directly on Windows, use cmd with /c and the path as the first arguments.
 
 ## Profile and settings
 

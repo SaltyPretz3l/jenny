@@ -157,7 +157,7 @@ test('with no team, or the flag off, the palette lists exactly what it did befor
 // Fix list item 14: the palette with no team, pinned to the rows, groups and order of the palette before the team rows.
 const BASE_ROWS = [['nav:home', 'Navigate'], ['nav:chat', 'Navigate'], ['nav:ide', 'Navigate'], ['nav:logs', 'Navigate'], ['nav:settings', 'Navigate'],
   ['action:new-chat', 'Actions'], ['action:search-recents', 'Actions'], ['action:workspace', 'Actions'], ['action:toggle-sidebar', 'Actions'],
-  ['action:show-archived', 'Actions'], ['action:sweep-empty', 'Actions'], ['session:sess_a', 'Sessions'], ['help:keyboard', 'Help']];
+  ['action:background-helper', 'Actions'], ['action:show-archived', 'Actions'], ['action:sweep-empty', 'Actions'], ['session:sess_a', 'Sessions'], ['help:keyboard', 'Help']];
 const rowsOf = (items) => items.map((item) => [item.id, item.group]);
 
 test('item 14: no team, or the flag off with a team present, lists exactly the palette from before the team rows', async (t) => {
@@ -348,4 +348,12 @@ test('row 201: a project channel is listed in the palette by its project\'s name
   t.after(h.restore);
   const row = byId(teamItems(), 'team:chan:' + projects.OTHER + ':chan_' + projects.P1);
   assert.equal(row.label, '#jenny-site');
+});
+
+test('a chat row previews the reply in plain words, without markdown marks', () => {
+  const preview = '## Plan\n**Point 1.** Use `npm run x` and [the guide](https://example.invalid/a)\n```js\nconst max_size = 2 * 3;\n```\n- done';
+  const providers = createPaletteProviders({ state: { ui: {}, sessions: [{ id: 'sess_a', title: 'A', last_message_preview: preview }] },
+    callbacks: { listSlashCommands: () => [], tryExecuteSlashCommand: () => {} } });
+  const row = providers.snapshot().find((entry) => entry.id === 'session:sess_a');
+  assert.equal(row.description, 'Plan Point 1. Use npm run x and the guide const max_size = 2 * 3; done');
 });

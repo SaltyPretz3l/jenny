@@ -4,6 +4,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { createTransferMarkup } = require('../renderer/team/renderer-team-project-home-transfer');
 
 const { P1, P2, OTHER, MAYA, LENA, listAnswer, openProjects, projectRow, pageSection, region, flush, memberTeam } = require('./helpers/team-project-renderer-host');
 
@@ -60,7 +61,7 @@ test('the status line: every state shows its dot and its sentence, and Download 
     [status({ here: 4, team: 2, both: 1, team_by: [MAYA] }), 'warn', '4 files changed here · 2 changed on the team by Maya · 1 changed on both sides'],
     [status({ here: 3, team_known: false }), 'pending', '3 files changed here · the team’s side could not be read'],
     [status({ team_known: false }), 'pending', 'No changes here · the team’s side could not be read'],
-    [{ ok: true, linked: true, missing: true }, 'error', 'The linked folder is no longer there, or it was renamed. Unlink it, then import the folder again.'],
+    [{ ok: true, linked: true, missing: true }, 'error', 'The linked folder is no longer there, or it was renamed. Move it back to its old place and name, then open this project again. If you cannot, unlink it and import a folder with a different name; the team keeps the files it has.'],
   ];
   let answer;
   for (const [given, dot, words] of CASES) {
@@ -420,4 +421,12 @@ test('preview modal: blocks Escape while start is in flight, restores focus on f
   push({ kind: 'projects', ...listAnswer({ projects: [project(P1, 'jenny-site', 'reader'), project(P2, 'palette-tools', 'admin')] }) });
   await flush();
   assert.equal(h.modal(), null, 'stale preview closes when write permission is removed');
+});
+
+test('import: a folder too large to read whole says so, and no tick lets it go', () => {
+  const read = { files: 300, bytes: 300, ok: false, reason: 'team_import_file_limit', truncated: true, more: null, parts: [{ name: 'src', files: 300, bytes: 300 }] };
+  const plan = { on: read, off: read, leaveOut: true, skip: new Set() };
+  const { importChoice } = createTransferMarkup({ live: { plan } });
+  assert.deepEqual([importChoice(plan).reason, importChoice(plan).ok], ['unread', false]);
+  assert.equal(importChoice({ ...plan, on: { ...read, truncated: false, ok: true, reason: null } }).ok, true);
 });

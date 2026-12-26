@@ -507,16 +507,33 @@ test('14 removeProject removes both volumes once Docker was reached, and records
 
 test('a command and a dependency prepare never share a project: each refuses as busy while the other runs', async (t) => {
   const fx = await readyHost(t, { seed: { enabled: true, allowDepPrepare: true } });
-  assert.deepEqual(fx.host.prepareGate(ALPHA), { ok: true });
+  assert.equal(fx.host.prepareGate(ALPHA).ok, true);
   const running = fx.host.admit({ projectId: ALPHA, surface: 'jenny' });
   assert.equal(running.ok, true);
   assert.equal(reasonOf(fx.host.prepareGate(ALPHA)), 'team_execution_busy', 'no prepare under a running command');
-  assert.deepEqual(fx.host.prepareGate(BETA), { ok: true }, 'another project is not held');
+  assert.equal(fx.host.prepareGate(BETA).ok, true, 'another project is not held');
   running.release();
   fx.deps = { [ALPHA]: { state: 'running' } };
   assert.equal(reasonOf(fx.host.admit({ projectId: ALPHA, surface: 'jenny' })), 'team_execution_busy', 'no command under a running prepare');
   fx.deps = null;
   assert.equal(fx.host.admit({ projectId: ALPHA, surface: 'jenny' }).ok, true);
+});
+
+test('JB-499: a dependency build not confirmed gone stops admission until the recovery path removes it, also after a restart', async (t) => {
+  const launcher = launcherFake();
+  const fx = await readyHost(t, { launcher, seed: { enabled: true, allowDepPrepare: true } });
+  const gate = fx.host.prepareGate(ALPHA);
+  const close = gate.track();
+  launcher.state.owned = [CONTAINER];
+  close(false);
+  assert.deepEqual([fx.host.view({}).state, fx.host.view({}).reason], ['recovery-required', 'sandbox_cleanup_unconfirmed']);
+  assert.equal(reasonOf(fx.host.admit({ projectId: BETA, surface: 'jenny' })), 'team_execution_unavailable');
+  assert.equal(new ExecutionReceipts(path.join(fx.profile, 'team-execution')).pending().length, 1, 'a restart reconciles it too');
+  await fx.host.set({ retry: true }, owner);
+  await fx.host.whenSettled();
+  assert.equal(fx.host.view({}).state, 'ready');
+  assert.deepEqual(launcher.state.owned, []);
+  assert.deepEqual(new ExecutionReceipts(path.join(fx.profile, 'team-execution')).pending(), []);
 });
 
 test('the owner list always names a project: an unknown name falls back to the project id', async (t) => {

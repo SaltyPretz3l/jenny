@@ -83,6 +83,9 @@ test('CRUD requires exact inspection before approval and invalidates trust after
     args: ['server.js'] })).ok, true);
   assert.equal((await service.createServer({ name: 'docs', transport: 'stdio', command: 'node' }))
     .error.code, 'duplicate_server_identity');
+  for (const name of ['Docs', 'docs-', 'DOCS']) { // the same mcp__docs__ tools (JB-384)
+    assert.equal((await service.createServer({ name, transport: 'stdio', command: 'node' })).error.code, 'duplicate_server_identity', name);
+  }
   assert.equal((await service.testServer({ name: 'docs' })).ok, true);
   assert.equal(requests[0].method, 'mcp.inspect');
   assert.equal(requests[0].params.confirmed_stdio, true);
@@ -561,4 +564,31 @@ test('discovery rows expose the read-only auto-allow switch state', () => {
   assert.equal(flag('rea'), true);
   assert.equal(flag('docs'), false);
   assert.equal(flag('jenny_local_tools'), false);
+});
+
+test('a disabled-tools edit keeps trust and the enabled state, is forwarded, and is carried across a real edit', async () => {
+  const directory = userData();
+  const refreshes = [];
+  writeConfig(directory, [approvedServer(REA_ROW)]);
+  const service = new McpDiscoveryService({ confirmStdio: yes, userDataPath: directory,
+    backendService: { currentStatus: {}, async refreshManagedConfig(reason) { refreshes.push(reason); } } });
+  const row = () => service.configStore.getState().document.mcp_servers[0];
+  const before = row().trust;
+  const edit = { name: 'rea', transport: 'stdio', command: 'npx', args: ['-y', 'rea-agents@6.4.0', 'mcp'] };
+  assert.equal((await service.updateServer({ name: 'rea', server: { ...edit, disabled_tools: ['b', 'a'] } })).ok, true);
+  assert.deepEqual(row().disabled_tools, ['a', 'b']);
+  assert.equal(row().enabled, true);
+  assert.deepEqual(row().trust, before);
+  assert.deepEqual(service.getSidecarConfig().mcp_servers[0].disabled_tools, ['a', 'b']);
+  assert.deepEqual(service.getState().servers.find((entry) => entry.name === 'rea').disabledTools, ['a', 'b']);
+  assert.deepEqual(refreshes, ['mcp_server_updated']);
+  // A real edit (new arguments) still sends the row back to review and keeps the list.
+  assert.equal((await service.updateServer({ name: 'rea', server: { ...edit, args: ['mcp'] } })).ok, true);
+  assert.equal(row().trust.status, 'pending');
+  assert.equal(row().enabled, false);
+  assert.deepEqual(row().disabled_tools, ['a', 'b']);
+  assert.equal((await service.updateServer({ name: 'rea', server: { ...edit, args: ['mcp'], disabled_tools: [] } })).ok, true);
+  assert.equal('disabled_tools' in row(), false);
+  assert.equal((await service.updateServer({ name: 'rea', server: { ...edit, args: ['mcp'], disabled_tools: [7] } }))
+    .error.code, 'disabled_tools_invalid');
 });

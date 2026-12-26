@@ -237,6 +237,20 @@ test('an answer without the architecture uses the plain note', async (t) => {
   assert.equal(h.note(), 'The bundled build can\'t read this model.');
 });
 
+// Row 262: an automatic build chosen for the vision projector says that, and names the type only in its shape.
+test('an automatic build chosen for the projector names the projector and the build', async (t) => {
+  const projectorAnswer = { ...AUTO_ANSWER, architecture: 'muse-glimmer', projectorType: 'muse-glimmer-1.5', current: { ...AUTO_ANSWER.current, reason: 'projector' } };
+  const h = tuneHarness(t, { answers: [projectorAnswer] });
+  await h.open();
+  await flush();
+  assert.equal(h.value().textContent, 'Automatic · build 12098');
+  assert.equal(h.note(), 'The bundled build can\'t read this model\'s vision projector (muse-glimmer-1.5). Build 12098 reads it.');
+  const odd = tuneHarness(t, { answers: [{ ...projectorAnswer, projectorType: '<img src=x>' }] });
+  await odd.open();
+  await flush();
+  assert.equal(odd.note(), 'The bundled build can\'t read this model\'s vision projector. Build 12098 reads it.');
+});
+
 test('a saved build, a bundled answer and a failed call all keep today\'s value', async (t) => {
   const saved = tuneHarness(t, { saved: { runtimePath: 'G:\\llmmodels\\runtimes\\llama-prism-b10683-cuda13.3\\llama-server.exe', runtimeBuild: 10683 }, answers: [AUTO_ANSWER] });
   await saved.open();

@@ -153,7 +153,7 @@ test('scheduler.getState IPC handler returns the snapshot or a safe fallback', (
       handlers.set(channel, fn);
     },
   };
-  registerAuxiliaryIpcHandlers({ ipcMainLike });
+  registerAuxiliaryIpcHandlers({ ipcAuthorization: { authorize: () => true }, ipcMainLike });
   const fallback = handlers.get('scheduler:get-state')();
   assert.deepEqual(fallback, {
     upcoming: [], running: [], generatedAt: '', relevant: false,
@@ -162,6 +162,7 @@ test('scheduler.getState IPC handler returns the snapshot or a safe fallback', (
 
   const wired = new Map();
   registerAuxiliaryIpcHandlers({
+    ipcAuthorization: { authorize: () => true },
     ipcMainLike: {
       handle(channel, fn) {
         wired.set(channel, fn);

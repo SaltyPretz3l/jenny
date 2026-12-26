@@ -67,12 +67,6 @@ def _build_user_message(context: Dict[str, Any]) -> str:
         if safe_titles:
             parts.append(f"Recent memories: {', '.join(safe_titles)}")
 
-    session_titles = context.get("recent_session_titles")
-    if isinstance(session_titles, list) and session_titles:
-        safe_titles = [str(t).strip() for t in session_titles[:3] if str(t).strip()]
-        if safe_titles:
-            parts.append(f"Recent chats: {', '.join(safe_titles)}")
-
     personality_name = str(context.get("personality_name", "")).strip()
     if personality_name:
         parts.append(f"Assistant name: {personality_name}")

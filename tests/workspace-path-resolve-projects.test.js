@@ -218,7 +218,7 @@ test('createProjectLinks claims only a well-formed project event; a plain click 
   canPreview = false;
   assert.equal(await links.open(link, false), false, 'no rail: the click fails, it does not take the IDE route');
   assert.deepEqual([calls.preview.length, calls.ide.length], [1, 0]);
-  assert.equal(await links.open(link, true), true, 'Open in IDE is the explicit route');
+  assert.equal(await links.open(link, true), true, 'Open in Workspace is the explicit route');
   assert.equal(links.claim({ projectId: 'p1', path: '../x' }), false);
   assert.equal(links.claim({ projectId: 3, path: 'a.md' }), false);
   assert.equal(links.claim({ projectId: 'p1', path: 'a.md', line: '4' }), true);

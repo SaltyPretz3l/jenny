@@ -129,6 +129,12 @@ test('row 223 Phase 3: the Jenny, sub-channel, promote and settings reasons read
   assert.equal(moved.team_chat_dm_members_invalid(), 'Someone you picked is no longer on the team. Pick again.');
 });
 
+test('a regenerate the model has no free place for reaches the member with what to do', () => {
+  assert.ok(PROJECT_REASONS.includes('team_redo_model_busy'), 'the client passes the host\'s word on');
+  assert.equal(strings.errorText({ reason: 'team_redo_model_busy' }),
+    'Jenny is busy with another chat. If that chat waits for an answer to a plan, an approval or a question, answer it there. Then try again.');
+});
+
 test('row 223 Phase 6: the Changes tab and inline edit reasons read the approved sentences', () => {
   const said = (reason) => strings.errorText({ code: 'CMP-HOST-0001', reason });
   assert.deepEqual(Object.entries({
@@ -313,7 +319,7 @@ test('row 218: the pairing entries of the activity log; the two reasons the owne
   const { PAIR_AUDIT_KINDS } = require('../server/team/audit-log');
   const nameOf = (id) => (id === 'member_a' ? 'Olive' : '');
   assert.deepEqual(PAIR_AUDIT_KINDS.map((kind) => strings.activityText({ kind, actor_member_id: 'member_a' }, nameOf)),
-    ['Olive showed a pairing code.', 'A pairing code was used to ask to join.', 'PCs without the code tried to connect during a pairing.']);
+    ['Olive showed a pairing code.', 'A pairing code was used to ask to join.', 'PCs without the code tried to connect during a pairing.', 'A pairing code was exchanged for an invite.']);
   assert.equal(strings.errorText({ reason: 'team_pair_no_network' }), 'This PC is not on a local network a code can reach. Ask for an invite instead.');
   assert.equal(strings.errorText({ reason: 'team_pair_no_network', host: true }), 'This PC is not on a local network a code can reach. Send an invite instead.');
   assert.equal(strings.errorText({ reason: 'team_pair_failed' }), 'Pairing did not work. Ask for an invite instead.');
@@ -329,4 +335,10 @@ test('row 218: the key sentences; keyed escapes everything and bolds only the ke
   assert.equal(strings.keyed(strings.ownKeyText(team, strings.KEY_MARK), '7F3A <91C2>'),
     'Read this key to the owner: <b class="team-key">7F3A &lt;91C2&gt;</b>. They let you in only if it matches what they see.');
   assert.equal(strings.keyed('<b>x</b> ' + strings.KEY_MARK, 'k'), '&lt;b&gt;x&lt;/b&gt; <b class="team-key">k</b>');
+});
+
+test('a profile change reads right for You and for others, and covers an icon change', () => {
+  const nameOf = (id) => (id === 'member_me' ? 'You' : 'Arjun');
+  assert.equal(strings.activityText({ kind: 'member_profile_changed', actor_member_id: 'member_me' }, nameOf), 'You updated a name, icon or PC name');
+  assert.equal(strings.activityText({ kind: 'member_profile_changed', actor_member_id: 'member_a' }, nameOf), 'Arjun updated a name, icon or PC name');
 });

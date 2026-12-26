@@ -194,13 +194,16 @@
       if (!summary || isPrimary(summary) || state.ui.sidebarBulkBusy || metaPending.has(sessionId) || isSessionPendingDelete(sessionId)) {
         return false;
       }
-      if (!options.skipScratchPrompt && isGeneralPersonalSession(summary)
+      if (!options.skipScratchPrompt && scratchActions?.mayHoldScratch(summary, isPrimary)
         && scratchActions?.promptScratchBeforeDelete({
           sessionId, windowRef, showToastMessage, TOAST_SOURCE, jt,
           proceedDelete: (nextOpts) => requestDeleteSession(sessionId, nextOpts),
         })) {
         return true;
       }
+      if (!options.helperWorktrees && scratchActions?.promptHelperEditsBeforeDelete?.({
+        sessionId, state, windowRef, jt, jtn, appendClientLog, proceedDelete: (nextOpts) => requestDeleteSession(sessionId, { ...options, ...nextOpts }),
+      })) return true;
       const title = clipTitle(summary.title);
       const activityStamp = buildActivityStamp(summary);
       let scheduled;
@@ -227,7 +230,7 @@
               return;
             }
             try {
-              const outcome = await hardDeleteSession(sessionId);
+              const outcome = await (options.helperWorktrees ? hardDeleteSession(sessionId, { helperWorktrees: options.helperWorktrees }) : hardDeleteSession(sessionId));
               reportDeleteOutcome(outcome);
             } finally {
               state.ui.pendingSessionDeletes = getPendingDeleteIds().filter((id) => id !== sessionId);
@@ -503,7 +506,7 @@
           ...rowCopyItems(summary),
           ...(primary ? [] : [
             { separator: true },
-            { label: jt('common.delete', 'Delete'), action: () => requestDeleteSession(sessionId) },
+            { label: jt('common.delete', 'Delete'), danger: true, action: () => requestDeleteSession(sessionId) },
           ]),
         ],
       });

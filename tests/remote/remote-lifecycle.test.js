@@ -8,7 +8,8 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
-const { createRemoteControlService, buildOrigins } = require('../../services/remote/remote-control-service');
+const { createRemoteControlService } = require('../../services/remote/remote-control-service');
+const { buildOrigins } = require('../../services/remote/remote-origins');
 const { normalizeRemoteControl } = require('../../services/shell-config-remote-control');
 const { REMOTE_LIMITS } = require('../../services/remote/remote-limits');
 
@@ -76,7 +77,7 @@ function setup(overrides = {}) {
         close: async () => { runtime.closed += 1; },
         revokeDevice: (id) => runtime.revoked.push(id),
         dropAllDevices: () => { runtime.dropped += 1; },
-        dropOrigins: (gone) => runtime.droppedOrigins.push(gone),
+        dropOrigins: (gone) => runtime.droppedOrigins.push(gone), loseRights: () => {},
         connectedDeviceIds: () => [],
       };
       world.runtimes.push(runtime);
@@ -277,9 +278,10 @@ test('start failures are named and leave nothing bound', async () => {
   const noPage = setup({ options: { buildStatic: async () => { builds += 1; } } });
   noPage.world.staticResult = { ok: false, reason: 'not_built' };
   const state = await update(noPage, { enabled: true });
-  assert.equal(state.phase, 'error');
-  assert.equal(state.error_reason, 'page_not_built');
-  assert.equal(builds, 1);
+  assert.deepEqual([state.phase, state.error_reason, builds], ['error', 'page_not_built', 1]);
+  // Asked with a page there too, which may be an old one; a build that fails leaves it in place.
+  const old = setup({ options: { buildStatic: async () => { builds += 1; throw new Error('esbuild'); } } });
+  assert.deepEqual([(await update(old, { enabled: true })).phase, builds], ['running', 2]);
 
   const busy = setup();
   busy.world.listenError = () => Object.assign(new Error('x'), { name: 'RemoteError', reason: 'not_reachable', detail: 'port_in_use' });
@@ -321,15 +323,16 @@ test('revoke and Forget All reach the running sockets; quit severs synchronously
   assert.equal((await ctx.service.handle('getState', {})).ok, false);
 });
 
-test('waking from sleep rebinds only when the LAN address moved', async () => {
+test('waking on a different LAN stops the old binding until confirmed', async () => {
   const ctx = setup();
   await update(ctx, { enabled: true, allow_lan: true });
   await ctx.service.reconcile('resume');
   assert.equal(ctx.world.runtimes.length, 1);
-  ctx.world.lanRows = [{ name: 'Ethernet', address: '192.168.1.77', virtual: false, is_default: true }];
+  // A different /24 on the same adapter name is a different network (a new lease in the same /24 is not, JB-273).
+  ctx.world.lanRows = [{ name: 'Ethernet', address: '192.168.5.77', virtual: false, is_default: true }];
   await ctx.service.reconcile('resume');
   assert.equal(ctx.world.runtimes.length, 2);
-  assert.equal(ctx.service.snapshot().lan.address, '192.168.1.77');
+  assert.equal(ctx.service.snapshot().lan.address, null);
 });
 
 test('R5.2: Funnel is looked for again on a slow timer that exists only while running', async () => {
@@ -346,6 +349,7 @@ test('R5.2: Funnel is looked for again on a slow timer that exists only while ru
   assert.equal(clocks.live().length, 1);
   const [timer] = clocks.live();
   assert.equal(timer.ms, REMOTE_LIMITS.TAILSCALE_RECHECK_MS);
+  assert.equal(REMOTE_LIMITS.TAILSCALE_RECHECK_MS, 30 * 1000, 'JB-239: Funnel is looked for every 30 seconds');
   assert.equal(timer.unref, true);
   assert.equal(ctx.world.detectCalls.length, 1);
 
@@ -400,9 +404,10 @@ test('a webhook address that would never be sent to is refused at save with bad_
   }
   for (const url of ['https://ntfy.example/jenny', 'http://192.168.1.9:8080/x', 'http://pc.tail1234.ts.net/x', 'http://100.101.102.103/x']) {
     const state = await update(ctx, { webhook_url: url });
-    assert.equal(state.settings.webhook_url, url.replace(/^(https?:\/\/[^/]+)$/, '$1/'));
+    assert.equal(state.has_webhook_url, true, url);
+    assert.equal(state.webhook_url_display, `${new URL(url).protocol}//${new URL(url).host}/…`, url);
   }
-  assert.equal((await update(ctx, { webhook_url: '' })).settings.webhook_url, '', 'clearing the address stays allowed');
+  assert.equal((await update(ctx, { webhook_url: '' })).has_webhook_url, false, 'clearing the address stays allowed');
 });
 
 // H5: the main process's "owner is at Desktop" signal reaches the runtime that makes the alert rules.
@@ -418,4 +423,177 @@ test('the runtime gets the main process Desktop-active signal', async () => {
   const plain = setup();
   await update(plain, { enabled: true });
   assert.equal(plain.world.runtimes[0].options.isDesktopActive(), false, 'false when the main process gives none');
+});
+
+// JB-233: Direct LAN is bound only to the adapter the owner chose or confirmed.
+const rowsOf = (name, address) => [{ name, address, virtual: false, is_default: true }];
+
+test('JB-233: LAN remembers the adapter it was turned on for and refuses another one after sleep', async () => {
+  const ctx = setup();
+  await update(ctx, { enabled: true, allow_lan: true });
+  assert.deepEqual(ctx.config.remoteControl.lanAdapter, { name: 'Ethernet', address: '192.168.1.20' });
+  // The default route moves to another network (a hotel Wi-Fi, a VPN named like an adapter).
+  ctx.world.lanRows = rowsOf('Ethernet 2', '10.8.0.5');
+  await ctx.service.reconcile('resume');
+  const state = ctx.service.snapshot();
+  assert.equal(state.phase, 'running', 'loopback keeps running');
+  assert.equal(state.lan.address, null);
+  assert.equal(state.lan.reason, 'lan_interface_changed');
+  assert.deepEqual(state.origins, []);
+  assert.equal(ctx.world.runtimes.at(-1).listenArgs.at(-1).lanAddress, null);
+  // A second wake on the same foreign network rebinds nothing again.
+  const count = ctx.world.runtimes.length;
+  await ctx.service.reconcile('resume');
+  assert.equal(ctx.world.runtimes.length, count);
+  assert.equal(ctx.service.snapshot().lan.reason, 'lan_interface_changed');
+  // Back on the confirmed adapter, LAN binds again.
+  ctx.world.lanRows = rowsOf('Ethernet', '192.168.1.20');
+  await ctx.service.reconcile('resume');
+  assert.equal(ctx.service.snapshot().lan.address, '192.168.1.20');
+  assert.equal(ctx.service.snapshot().lan.reason, '');
+});
+
+test('JB-233: a start with a changed adapter binds loopback only; turning LAN off and on confirms the new one', async () => {
+  const ctx = setup();
+  ctx.config.remoteControl = normalizeRemoteControl({ allowLan: true, lanAdapter: { name: 'Old Wi-Fi', address: '192.168.7.5' } });
+  const state = await update(ctx, { enabled: true });
+  assert.equal(state.lan.address, null);
+  assert.equal(state.lan.reason, 'lan_interface_changed');
+  assert.deepEqual(ctx.world.runtimes[0].listenArgs, [{ port: 41720, lanAddress: null }]);
+  await update(ctx, { allow_lan: false });
+  assert.equal(ctx.config.remoteControl.lanAdapter, null, 'turning LAN off forgets the adapter');
+  const again = await update(ctx, { allow_lan: true });
+  assert.equal(again.lan.address, '192.168.1.20');
+  assert.deepEqual(ctx.config.remoteControl.lanAdapter, { name: 'Ethernet', address: '192.168.1.20' });
+});
+
+test('JB-273: after a changed adapter, choosing automatic again rebinds and confirms the new adapter', async () => {
+  const ctx = setup();
+  ctx.config.remoteControl = normalizeRemoteControl({ allowLan: true, lanAdapter: { name: 'Old Wi-Fi', address: '192.168.7.5' } });
+  const state = await update(ctx, { enabled: true });
+  assert.equal(state.lan.reason, 'lan_interface_changed');
+  const again = await update(ctx, { lan_interface: null });
+  assert.equal(again.lan.address, '192.168.1.20');
+  assert.equal(again.lan.reason, '');
+  assert.deepEqual(ctx.config.remoteControl.lanAdapter, { name: 'Ethernet', address: '192.168.1.20' });
+});
+
+test('JB-273: a wake with a new lease on the same adapter keeps LAN on and remembers the new address', async () => {
+  const ctx = setup();
+  await update(ctx, { enabled: true, allow_lan: true });
+  ctx.world.lanRows = rowsOf('Ethernet', '192.168.1.44');
+  await ctx.service.reconcile('resume');
+  assert.equal(ctx.service.snapshot().lan.address, '192.168.1.44');
+  assert.deepEqual(ctx.config.remoteControl.lanAdapter, { name: 'Ethernet', address: '192.168.1.44' });
+});
+
+test('JB-233: a pinned interface keeps its behaviour and confirms the adapter', async () => {
+  const ctx = setup();
+  await update(ctx, { enabled: true, allow_lan: true });
+  ctx.world.lanRows = [...rowsOf('Ethernet', '192.168.1.20'), { name: 'Wi-Fi 3', address: '192.168.50.9', virtual: false, is_default: false }];
+  const pinned = await update(ctx, { lan_interface: '192.168.50.9' });
+  assert.equal(pinned.lan.address, '192.168.50.9');
+  assert.deepEqual(ctx.config.remoteControl.lanAdapter, { name: 'Wi-Fi 3', address: '192.168.50.9' });
+});
+
+// JB-239: Funnel is also looked for when a request arrives, at most every 10 seconds.
+test('JB-239: a request-time look at the origin table re-detects Funnel, but never more than every 10 seconds', async () => {
+  let clock = 1_000_000;
+  const ctx = setup({ options: { now: () => clock } });
+  ctx.world.tailscale = { installed: true, running: true, dns_name: 'pc.tail1.ts.net', serve: { active: true, https_origin: 'https://pc.tail1.ts.net' }, funnel: false, command: '', reason: '' };
+  await update(ctx, { enabled: true });
+  const getOrigins = ctx.world.runtimes[0].options.getOrigins;
+  assert.equal(ctx.world.detectCalls.length, 1);
+  clock += 9_000;
+  assert.equal(getOrigins().length, 1);
+  assert.equal(ctx.world.detectCalls.length, 1, 'inside the 10 s cache nothing is probed');
+  ctx.world.tailscale = { ...ctx.world.tailscale, funnel: true, reason: 'funnel_on' };
+  clock += 2_000;
+  getOrigins();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(ctx.world.detectCalls.length, 2);
+  assert.deepEqual(getOrigins(), [], 'Funnel on takes the Serve origin out of the table');
+});
+
+test('JB-239: no request-time probe while Remote Control is off or held', async () => {
+  let clock = 1_000_000;
+  const ctx = setup({ options: { now: () => clock } });
+  await update(ctx, { enabled: true });
+  const getOrigins = ctx.world.runtimes[0].options.getOrigins;
+  ctx.world.mode = 'force_local';
+  await ctx.service.reconcile('config');
+  const calls = ctx.world.detectCalls.length;
+  clock += 60_000;
+  getOrigins();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(ctx.world.detectCalls.length, calls);
+});
+
+// JB-238: the webhook address is a credential: secure store only, never plaintext config or the renderer.
+const HOOK = 'https://ntfy.example/jenny-secret-topic';
+
+test('JB-238: the webhook address goes to the secure store, not the config or the renderer snapshot', async () => {
+  const ctx = setup();
+  const state = await update(ctx, { webhook_url: HOOK });
+  assert.equal(ctx.config.remoteControl.webhookUrl, '');
+  assert.ok(!JSON.stringify(ctx.config).includes('jenny-secret-topic'));
+  assert.ok(!JSON.stringify(state).includes('jenny-secret-topic'), 'the snapshot carries no address');
+  assert.equal(state.has_webhook_url, true);
+  assert.equal(state.webhook_url_display, 'https://ntfy.example/…');
+  assert.ok(!('webhook_url' in state.settings));
+  assert.ok(!JSON.stringify(ctx.world.states).includes('jenny-secret-topic'));
+  const cleared = await update(ctx, { webhook_url: '' });
+  assert.equal(cleared.has_webhook_url, false);
+  assert.equal(cleared.webhook_url_display, '');
+});
+
+test('JB-238: the sender reads the address from the secure store', async () => {
+  let given = null;
+  const ctx = setup({ options: { createPush: (options) => { given = options; return { hasWebhookToken: () => false, abortAll() {}, forgetKeys() {} }; } } });
+  await update(ctx, { enabled: true, webhook_enabled: true, webhook_url: HOOK });
+  assert.equal(given.getConfig().webhookUrl, HOOK);
+  assert.equal(given.getConfig().webhookEnabled, true);
+});
+
+test('JB-238: an address already in the plaintext config is moved to the secure store once', async () => {
+  let given = null;
+  const ctx = setup({ options: { createPush: (options) => { given = options; return { hasWebhookToken: () => false, abortAll() {}, forgetKeys() {} }; } } });
+  ctx.config.remoteControl = normalizeRemoteControl({ webhookEnabled: true, webhookUrl: HOOK });
+  const state = ctx.service.snapshot();
+  assert.equal(ctx.config.remoteControl.webhookUrl, '', 'deleted from the config');
+  assert.equal(state.has_webhook_url, true);
+  assert.ok(!JSON.stringify(state).includes('jenny-secret-topic'));
+  await update(ctx, { enabled: true });
+  assert.equal(given.getConfig().webhookUrl, HOOK, 'the moved address is the one that is sent to');
+});
+
+test('JB-238: with no secure store the plaintext address stays and is never used', async () => {
+  let given = null;
+  const ctx = setup({ secureReady: false, options: { createPush: (options) => { given = options; return { hasWebhookToken: () => false, abortAll() {}, forgetKeys() {} }; } } });
+  ctx.config.remoteControl = normalizeRemoteControl({ webhookEnabled: true, webhookUrl: HOOK });
+  const state = ctx.service.snapshot();
+  assert.ok(!JSON.stringify(state).includes('jenny-secret-topic'));
+  assert.equal(state.has_webhook_url, false);
+  assert.equal(ctx.config.remoteControl.webhookUrl, HOOK, 'kept until a store can take it');
+  ctx.service.snapshot();
+  assert.equal(given === null || given.getConfig().webhookUrl === '', true);
+});
+
+test('the project files switch is read on each call and never restarts the listeners', async () => {
+  const getAppearance = () => null;
+  const onAppearanceChanged = () => () => {};
+  const ctx = setup({ options: { getAppearance, onAppearanceChanged } });
+  await update(ctx, { enabled: true });
+  const { options } = ctx.world.runtimes[0];
+  assert.equal(options.getAppearance, getAppearance);
+  assert.equal(options.onAppearanceChanged, onAppearanceChanged);
+  assert.equal(options.isFilesEnabled(), true);
+  const off = await update(ctx, { files_enabled: false });
+  assert.equal(off.settings.files_enabled, false);
+  assert.equal(ctx.config.remoteControl.filesEnabled, false);
+  assert.equal(options.isFilesEnabled(), false, 'the running runtime sees it at once');
+  await update(ctx, { files_enabled: true });
+  assert.equal(options.isFilesEnabled(), true);
+  assert.equal(ctx.world.runtimes.length, 1, 'no restart');
+  assert.equal(ctx.world.runtimes[0].severed, 0);
 });

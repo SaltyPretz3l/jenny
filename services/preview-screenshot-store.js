@@ -111,7 +111,7 @@ async function savePreviewScreenshot({ fs, workspace, session, content, writeInd
 }
 
 async function createPreviewScreenshot(service, session, input, buildArtifactId, scope) {
-  const workspace = await service._fs.realpath(await service._requireWorkspaceRootForScope(scope));
+  const workspace = await service._fs.realpath(await service._requireWorkspaceRootForScope(scope, { create: true }));
   service._assertSessionScopeCurrent(scope);
   const previous = workspaceLocks.get(workspace) || Promise.resolve();
   const next = previous.catch(() => {}).then(async () => {

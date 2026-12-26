@@ -65,6 +65,7 @@
   min-block-size: 46px;
   padding-block: 11px 6px;
   padding-inline: 16px;
+  font-size: var(--font-size-prose);
 }
 
 .team-thread .team-composer__input,
@@ -290,15 +291,25 @@
   }
 }
 
-/* Below this the bar wraps deliberately: the right group goes to its own row and stays at the end. */
+/* Still one row, so Send stays beside the icons: the model pill gives up its width. */
 @container teambar (max-width: 540px) {
-  .team-composer .team-composer__bar {
-    flex-wrap: wrap;
-    row-gap: 6px;
+  .team-composer__right-group {
+    flex: 1 1 0;
+    justify-content: flex-end;
+  }
+
+  .team-composer__right-group .team-conv-ctl--model,
+  .team-composer__bar .team-conv-ctl--model .inv-chip.composer-model-pill {
+    min-inline-size: 0;
+    max-inline-size: 100%;
   }
 
   .team-conv-ctl--model .composer-model-pill .inv-chip-label {
+    min-inline-size: 0;
     max-inline-size: 16ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 }
 
@@ -347,6 +358,7 @@
   flex: none;
   align-self: center;
   margin-inline-end: 2px;
+  padding-inline: var(--space-4);
   font-size: var(--font-size-caption);
   color: var(--text-muted);
   white-space: nowrap;

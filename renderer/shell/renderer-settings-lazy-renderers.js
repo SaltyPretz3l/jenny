@@ -165,7 +165,11 @@
     const own = String((state?.sessions || []).find((session) => session?.id === snap.session_id)?.preferred_model || '').trim();
     const now = own || String(utils.resolveDefaultChatModel(state).model || '').trim();
     const checkId = snap.check_model || snap.model || now;
-    const checks = checkId ? jt('settings.chat.models.pointer.checks', ' Scheduled checks run on {model}.', { model: utils.displayModelId(checkId) }) : '';
+    // Same test as Model roles: a model too small for checks makes them wait.
+    const entry = (state?.modelList?.data || []).find((item) => item?.id === checkId);
+    const fit = checkId && utils.classifyCheckModel({ model: checkId, engineType: entry?.engine_type || entry?.engineType, parameterSize: entry?.parameter_size || entry?.parameterSize }).fit;
+    const checks = !checkId ? '' : fit ? jt('settings.chat.models.pointer.checks', ' Scheduled checks run on {model}.', { model: utils.displayModelId(checkId) })
+      : jt('settings.chat.models.pointer.checksWait', ' Scheduled checks will wait: {model} is under 7B.', { model: utils.displayModelId(checkId) });
     const text = snap.status !== 'ready' ? jt('settings.chat.models.unavailable', 'Available when the Jenny chat is on.')
       : (snap.model ? utils.displayModelId(snap.model) + '.' : now ? jt('settings.chat.models.pointer.follows', "Follows the chat's picker, now {model}.", { model: utils.displayModelId(now) })
         : jt('settings.chat.models.pointer.followsBare', "Follows the chat's picker.")) + checks;

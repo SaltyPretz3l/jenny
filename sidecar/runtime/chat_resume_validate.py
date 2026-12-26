@@ -64,6 +64,7 @@ def _freeze_live_and_expected_inputs(
     canonical_session_messages: Any,
 ) -> tuple[tuple[Any, ...], tuple[Any, ...]]:
     """Return ``(current, expected)`` frozen inputs for the resume window's calls."""
+    from sidecar.ai.routing.tool_execution_snapshots import freeze_for_approval
     from sidecar.runtime import chat_resume as _resume_hub
     from sidecar.runtime import chat_resume_snapshots
 
@@ -78,7 +79,8 @@ def _freeze_live_and_expected_inputs(
         tool_contract=tool_contract,
     )
     current_frozen_inputs = tuple(
-        kernel._freeze_effective_execution_inputs(
+        freeze_for_approval(
+            kernel,
             call,
             session_id=plan.session_id,
             read_snapshot_cache=live_read_snapshot_cache,
@@ -88,6 +90,8 @@ def _freeze_live_and_expected_inputs(
             trusted_plan_artifact_write=_is_frozen_plan_artifact_write(plan, call),
             execution_context=plan.request_context.execution_context,
             turn_id=plan.request_context.logical_turn_id or plan.request_id,
+            request_context=plan.request_context,
+            request_outcomes=plan.outcomes,
         )
         for call in resume_tool_calls
     )

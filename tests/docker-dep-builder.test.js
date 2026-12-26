@@ -232,8 +232,12 @@ test('6. removal not confirmed wins over every other outcome', async () => {
     { cleanup: { cleanupConfirmed: false }, inspect: { ...goodInspect(), HostConfig: { Privileged: true } } },
   ]) {
     const launcher = fakeLauncher(options);
-    await assert.rejects(build(launcher), { reason: 'sandbox_cleanup_unconfirmed' });
+    await assert.rejects(build(launcher), { reason: 'sandbox_cleanup_unconfirmed', cleanupUnconfirmed: true });
   }
+  // A create that answers no id leaves a container that cannot be named: unconfirmed too (JB-499).
+  const unnamed = fakeLauncher();
+  unnamed._run = async () => Buffer.from('not-an-id');
+  await assert.rejects(build(unnamed), { reason: 'docker_container_identity_invalid', cleanupUnconfirmed: true });
 });
 
 test('7. the build script is a constant: different inputs yield the identical script argument', async () => {
@@ -282,4 +286,56 @@ test('9. the build script is valid Python 3', async (t) => {
   const script = createArgs(launcher).at(-2);
   const parsed = spawnSync(python, ['-I', '-c', 'import ast, sys; ast.parse(sys.stdin.read())'], { input: script, encoding: 'utf8' });
   assert.equal(parsed.status, 0, parsed.stderr);
+});
+
+test('the embedded builder rejects a non-registry version even without resolved', (t) => {
+  const python = pythonCommand();
+  if (!python) { t.skip('no Python interpreter found'); return; }
+  const { BUILD_SCRIPT } = require('../services/execution/docker-dep-builder');
+  const checks = [
+    "assert lock_ok({'packages': {'': {}, 'node_modules/a': {'version': '1.2.3'}}})",
+    "for version in ('https://example.test/a.tgz', 'git+ssh://example.test/a', 'file:../a'):",
+    "    assert not lock_ok({'packages': {'node_modules/a': {'version': version}}})",
+    "    assert not lock_ok({'dependencies': {'a': {'version': version}}})",
+  ].join('\n');
+  const run = spawnSync(python, ['-I', '-c', "import sys; exec(sys.stdin.read(), {'__name__':'checks'})"],
+    { input: BUILD_SCRIPT + '\n' + checks, encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+});
+
+test('pip is given only names, versions, markers and hashes, read as pip reads them (JB-473)', (t) => {
+  const python = pythonCommand();
+  if (!python) { t.skip('no Python interpreter found'); return; }
+  const { BUILD_SCRIPT } = require('../services/execution/docker-dep-builder');
+  const sha = 'a'.repeat(64);
+  const same = {
+    'a==1.0\nb>=2,<3\n': 'a==1.0\nb>=2,<3\n',
+    [`a==1.0 \\\r\n    --hash=sha256:${sha} \\\r\n    --hash=sha256:${sha}\r\n    # via b\r\n`]: `a==1.0 --hash=sha256:${sha} --hash=sha256:${sha}\n`,
+    '# a note \\\na[x,y] ~= 1.4.2 ; python_version < "3.12" and sys_platform != \'win32\'  # why\n': 'a[x,y] ~= 1.4.2 ; python_version < "3.12" and sys_platform != \'win32\'\n',
+    '\ufeffa (>=1.0)\n\n': 'a (>=1.0)\n',
+    'a==1.\\\n0\n': 'a==1.0\n',
+  };
+  const refused = [
+    // A comment never carries on, so pip reads the second line.
+    '# note \\\n--index-url https://example.test/simple\n', '# note \\\r\n-e ./here\n',
+    // A split option is whole again once pip has joined it.
+    '--inde\\\nx-url x\n', 'a==1.0 --config\\\n-settings=x=y\n', 'a==1.0 --hash=sha256:' + sha + ' --global-option=x\n',
+    'a==1.0 --hash=sha256:short\n', '-r other.txt\n', '-e .\n', './a\n', 'a @ https://example.test/a.whl\n', 'a==1.0 b\n',
+    'git+https://example.test/a\n', '${HOME}/a\n', 'a==${X}\n', 'C:\\a\n', 'a\u2028--index-url x\n', 'a==1.0\u000b-e x\n', 'a==1.0\r-e .\n', 'caf\u00e9\n',
+  ];
+  const checks = [
+    'import json',
+    'cases = json.loads(CASES)',
+    "for text, expected in cases['same'].items():",
+    '    assert plain_requirements(text.encode()) == expected, (text, plain_requirements(text.encode()))',
+    "for text in cases['refused']:",
+    '    assert plain_requirements(text.encode()) is None, text',
+    "assert plain_requirements(b'a==1.0\\xff') is None",
+  ].join('\n');
+  const run = spawnSync(python, ['-I', '-c', "import sys; exec(sys.stdin.read(), {'__name__':'checks','CASES':sys.argv[1]})",
+    JSON.stringify({ same, refused }).replace(/[\u0080-\uffff]/gu, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`)],
+  { input: BUILD_SCRIPT + '\n' + checks, encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  // The project's own copy is never what pip opens.
+  assert.doesNotMatch(BUILD_SCRIPT, /'-r', os\.path\.join\(M/u);
 });

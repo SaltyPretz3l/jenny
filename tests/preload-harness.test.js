@@ -345,6 +345,7 @@ test('preload exposes the chat workspace bridge with only its closed methods and
   const captured = captureJennyShellPreload();
   const chatWorkspace = captured.api.api.chatWorkspace;
   assert.deepEqual(Object.keys(chatWorkspace).sort(), [
+    'deleteHelperWorktree',
     'getChangeDiff',
     'getFileRange',
     'getInstructionFile',

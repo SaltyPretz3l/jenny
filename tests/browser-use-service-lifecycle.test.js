@@ -326,6 +326,9 @@ test('capture returns the page image', async () => {
   const shot = await harness.service.capture('chat-a');
   assert.equal(shot.ok, true);
   assert.match(shot.data_url, /^data:image\/jpeg;base64,/);
+  // While the person has the page (a sign-in, a code) nobody else is shown it; handing it back shows it again.
+  harness.service.takeOver('chat-a');
+  assert.equal((await harness.service.capture('chat-a')).ok, false);
 });
 
 test('closed notes are bounded to 32, oldest dropped', async () => {
@@ -378,4 +381,48 @@ test('a closed page cancels its inactivity timer', async () => {
   assert.equal(harness.timers.pending(), 1);
   await harness.service.close('chat-a');
   assert.equal(harness.timers.pending(), 0);
+});
+
+// JB-504: Force local or offline lockdown going on.
+const OFFLINE_CLOSED = /^The browser page was closed because /;
+
+test('lockdown closes that chat\'s page, ends its running step and refuses the next one (JB-504)', async () => {
+  const offline = new Set();
+  const harness = createBrowserUseHarness({ isOffline: (id) => offline.has(id) });
+  const view = await open(harness, 'chat-a');
+  await open(harness, 'chat-b');
+  const { hold, running } = await startBlockedRead(harness, 'chat-a', view);
+  offline.add('chat-a');
+  await harness.service.close('chat-a', { offline: true });
+  const result = await running;
+  assert.equal(result.status, 'browser_closed');
+  assert.match(result.message, OFFLINE_CLOSED);
+  assert.equal(view.webContents.isDestroyed(), true);
+  const { open: shown, busy, closed_reason: why } = harness.service.getState('chat-a');
+  assert.deepEqual([shown, busy, why], [false, false, 'user'], 'the panel shows a closed page');
+  for (const step of [nav, read]) assert.equal((await step(harness, 'chat-a', `late-${step.name}`)).status, 'refused');
+  assert.equal((await read(harness, 'chat-b')).ok, true, 'another chat keeps its page');
+  offline.clear();
+  assert.equal((await nav(harness, 'chat-a', 'after')).ok, true);
+  hold.resolve({ status: 'ok' });
+});
+
+test('Force local closes every page, one the user holds with a step waiting too, and the service still works after it (JB-504)', async () => {
+  let offline = false;
+  const harness = createBrowserUseHarness({ isOffline: () => offline });
+  const view = await open(harness, 'chat-a');
+  await open(harness, 'chat-b');
+  const { hold, running } = await startBlockedRead(harness, 'chat-a', view);
+  harness.service.takeOver('chat-a');
+  await waitFor(() => harness.service.getState('chat-a').waiting);
+  offline = true;
+  await harness.service.closeAll();
+  const result = await running;
+  assert.equal(result.status, 'browser_closed');
+  assert.match(result.message, OFFLINE_CLOSED);
+  assert.equal(harness.electron.views.every((one) => one.webContents.isDestroyed()), true);
+  assert.equal((await nav(harness, 'chat-b', 'late')).status, 'refused');
+  offline = false;
+  assert.equal((await nav(harness, 'chat-b', 'after')).ok, true);
+  hold.resolve({ status: 'ok' });
 });

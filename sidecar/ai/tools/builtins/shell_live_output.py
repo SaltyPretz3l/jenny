@@ -171,6 +171,9 @@ class LiveOutputTap:
                     store.child(job_ref, LIVE_OUTPUT_FILE),
                     body,
                     max_bytes=LIVE_OUTPUT_FILE_MAX_BYTES,
+                    # A display tail rewritten up to once a second for a job's whole life (a
+                    # day for a dev server): fsyncing every rewrite is SSD wear for nothing.
+                    durable=False,
                 )
             except Exception:  # noqa: BLE001 - persistence must never fail the job
                 logger.debug("background live-output.json write failed", exc_info=True)

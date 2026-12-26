@@ -60,7 +60,7 @@
     let browserPanelFailed = false;
     let browserPanelSync = null; // while loading: the newest sync
     // Row 138: the Background tasks panel loads on first open; its global API exists from startup.
-    const BACKGROUND_TASKS_SCRIPTS = [['renderer/features/renderer-background-tasks-panel-render.js', 'rendererBackgroundTasksPanelRender'], ['renderer/features/renderer-background-tasks-output.js', 'rendererBackgroundTasksOutput'], ['renderer/features/renderer-linked-chat-page.js', 'rendererLinkedChatPage'], ['renderer/features/renderer-background-tasks-panel.js', 'rendererBackgroundTasksPanelOwner']];
+    const BACKGROUND_TASKS_SCRIPTS = [['renderer/features/renderer-background-tasks-panel-render.js', 'rendererBackgroundTasksPanelRender'], ['renderer/features/renderer-background-tasks-output.js', 'rendererBackgroundTasksOutput'], ['renderer/chat/renderer-subagent-session-detail.js', 'rendererSubagentSessionDetail'], ['renderer/features/renderer-linked-chat-page.js', 'rendererLinkedChatPage'], ['renderer/features/renderer-run-timeline-view.js', 'rendererRunTimelineView'], ['renderer/features/renderer-background-tasks-panel.js', 'rendererBackgroundTasksPanelOwner']];
     let backgroundTasksPanel = null;
     // Row 195: strip count and Session "Running now" re-read on this coalesced event.
     let signalQueued = false;
@@ -270,6 +270,7 @@
           getPanelSessionId: () => sidePanel.getSessionId(),
           getMessages: (sessionId) => state.messagesBySession?.get?.(sessionId) || [],
           openHelper, claimOwner: (sessionId) => sidePanel.claim(sessionId), onSignalsChanged: signalsChanged,
+          openSession: (sessionId) => callbacks.activateWorkspaceSession?.(sessionId, { mode: 'replace' }), // a promoted helper's chat (2B/2F)
         });
         subagentRailController?.bind?.();
         registerCleanup(() => subagentRailController?.dispose?.());
@@ -397,7 +398,7 @@
           stopSession: owner.createStopSession({ stopSessionStream: (id) => callbacks.stopSessionStream?.(id), getChat: () => windowRef?.jennyShell?.chat }),
           appendClientLog: (...args) => appendClientLog(...args),
           getMessages: (sessionId) => state.messagesBySession?.get?.(sessionId) || [],
-          openHelper,
+          openHelper, getChatTarget: ctx.getChatTarget,
           onSignalsChanged: signalsChanged,
         });
         panel.bind();
@@ -414,7 +415,10 @@
       for (const [src, name] of list) if (!await windowRef?.scriptLoaderUtils?.ensureScript?.({ src, isReady: () => Boolean(windowRef?.[name]), log: appendClientLog })) return false;
       return true;
     };
-    const loadBackgroundTasksPanel = async () => ((await loadScripts(BACKGROUND_TASKS_SCRIPTS)) ? ensureBackgroundTasksPanel() : null);
+    const loadBackgroundTasksPanel = async () => {
+      const styles = Promise.resolve(windowRef?.stylesheetLoaderUtils?.ensureGroup?.('runs')).catch(() => false); // a missing sheet never holds the panel
+      return (await loadScripts(BACKGROUND_TASKS_SCRIPTS)) && (await styles, true) ? ensureBackgroundTasksPanel() : null;
+    };
 
     const listFor = (sessionId) => (backgroundTasksPanel && String(sessionId || '') === String(sidePanel.getSessionId() || '') ? backgroundTasksPanel : null);
     const backgroundTasksApi = {
@@ -434,6 +438,7 @@
       // Row 195: one run's page (Session's "Running now" rows), and what the strip and Session read. Empty until the panel loads (on the first run).
       openRun: (id, options) => backgroundTasksApi.open({ ...options, taskId: id }),
       runningCount: () => backgroundTasksPanel?.runningCount?.() || 0,
+      runningIds: () => (backgroundTasksPanel?.runningRows?.() || []).map((row) => row.id),
       // null: the list is not loaded or shows another chat (two panes), so the caller keeps its own source. A server's
       // address is its label in the list and its detail in Session. Row 206: the finished count and a chat's Stop follow the same rule.
       runningRows: (sessionId) => listFor(sessionId) && (backgroundTasksPanel.runningRows?.() || []).map((row) => (row.kind === 'server' ? { ...row, label: row.detail, detail: row.label } : row)),

@@ -30,7 +30,7 @@ const REASONS = Object.freeze({
   error: { subtype: 'error', exitCode: null },
 });
 const SIGNAL_EXIT_CODES = Object.freeze({ SIGINT: EXIT_CODES.SIGINT, SIGTERM: EXIT_CODES.SIGTERM });
-const RESUMABLE_REASONS = new Set(['tool_cap', 'max_iterations', 'uncertain_progress', 'diminishing_returns', 'context_budget',
+const RESUMABLE_REASONS = new Set(['tool_cap', 'max_iterations', 'uncertain_progress', 'diminishing_returns', 'context_budget', 'output_length',
   'runtime_budget', 'timeout', 'paused']);
 const MAX_DENIALS = 64;
 const RESULT_LIMIT = CLI_LIMITS.result_text;

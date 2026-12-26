@@ -80,11 +80,42 @@
         ? jt('models.library.runtime.buildMissingUnnamed', 'Could not start {model}: its llama-server build is missing. Choose a build in Tune.', { model: model })
         : jt('models.library.runtime.buildMissing', 'Could not start {model}: its llama-server build ({folder}) is missing. Choose a build in Tune.', { model: model, folder: missing[1] });
     }
-    var unsupported = /\bllama_server_model_unsupported:(bundled|custom)\b/.exec(text);
+    if (/\bllama_server_model_file_missing\b/.test(text)) {
+      return jt('models.library.runtime.modelFileMissing', 'Could not start {model}: its file was moved or deleted. Put it back, or remove the model from the list.', { model: model });
+    }
+    if (/\bllama_server_binary_not_found\b/.test(text)) {
+      return jt('models.library.runtime.noBuild', 'Could not start {model}: no llama-server build was found. Choose a build in Tune.', { model: model });
+    }
+    var refused = /\bllama_server_bad_argument:(--?[a-z0-9][a-z0-9-]{0,60})(?![\w-])/i.exec(text);
+    if (refused) {
+      return jt('models.library.runtime.badArgument', 'Could not start {model}: its llama-server build does not know {argument}. Change Extra arguments in Tune.', { model: model, argument: refused[1] });
+    }
+    // Row 262: the projector tail first, or the optional template tail below would take the bare prefix.
+    // No build is named here: the failure alone is no evidence of which build reads the projector.
+    var projector = /\bllama_server_model_unsupported:(bundled|custom):projector\b/.exec(text);
+    if (projector) {
+      return projector[1] === 'bundled'
+        ? jt('models.library.runtime.bundledCantReadProjector', 'Could not start {model}: the bundled llama-server can\'t read this model\'s vision projector. Choose a build that can in Tune.', { model: model })
+        : jt('models.library.runtime.buildCantReadProjector', 'Could not start {model}: its llama-server build can\'t read this model\'s vision projector. Choose a build that can in Tune.', { model: model });
+    }
+    var unsupported = /\bllama_server_model_unsupported:(bundled|custom)(:chat_template)?\b/.exec(text);
     if (!unsupported) return null;
+    if (unsupported[2]) {
+      return unsupported[1] === 'bundled'
+        ? jt('models.library.runtime.bundledCantReadTemplate', 'Could not start {model}: the bundled llama-server can\'t read this model\'s chat template. Choose a newer build in Tune.', { model: model })
+        : jt('models.library.runtime.buildCantReadTemplate', 'Could not start {model}: its llama-server build can\'t read this model\'s chat template. Choose a newer build in Tune.', { model: model });
+    }
     return unsupported[1] === 'bundled'
       ? jt('models.library.runtime.bundledCantRead', 'Could not start {model}: the bundled llama-server can\'t read this file\'s format. Choose a build that can in Tune.', { model: model })
       : jt('models.library.runtime.buildCantRead', 'Could not start {model}: its llama-server build can\'t read this file\'s format. Choose a build that can in Tune.', { model: model });
+  }
+
+  // The same sentence for an error line outside the library ('... for "m": llama_server_bad_argument:--x');
+  // '' for any other line, or when no model is named.
+  function badArgumentSentence(message, modelId) {
+    var text = String(message == null ? '' : message);
+    var model = modelId || (/(?:for|Model) "([^"]+)"/.exec(text) || [])[1];
+    return model && /\bllama_server_bad_argument:/.test(text) ? llamaServerFailureText(text, model) || '' : '';
   }
 
   // Row 142: only a launch code that is about the build (it can't read the file, or it is
@@ -100,5 +131,6 @@
     canonicalOllamaTag: canonicalOllamaTag,
     boundedErrorMessage: boundedErrorMessage,
     llamaServerFailureText: llamaServerFailureText,
+    badArgumentSentence: badArgumentSentence,
   };
 });

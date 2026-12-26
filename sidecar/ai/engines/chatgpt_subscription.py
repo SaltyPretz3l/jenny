@@ -184,6 +184,7 @@ class ChatGPTSubscriptionEngine(BaseEngine):
     MODEL_RESIDENCY = "remote"
     # Responses ``usage.input_tokens`` is the whole prompt, cached or not.
     reports_full_prompt_input_tokens = True
+    image_token_limit = 1600
 
     # Labels for diagnostics and error text; a subclass speaking the same wire to a
     # different provider (row 78 API-key Responses) overrides them.

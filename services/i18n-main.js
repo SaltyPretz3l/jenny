@@ -30,8 +30,37 @@ function resolveUiLanguage({ env = process.env, shellConfigService } = {}) {
   return shellConfigService?.getUiLanguage?.() || 'en';
 }
 
+const DEFAULT_LOCALES_DIR = path.join(__dirname, '..', 'locales');
+
+// Reads locales/<tag>.json for an already-normalized tag. Returns a null-prototype
+// key-to-text map, or null for a missing, oversized or malformed catalog. The shipped
+// file is a flat key-to-text object; a wrapped { tag, strings } catalog is accepted when
+// it names this tag (the two shapes scripts/i18n/catalog-format.js parses).
+function readCatalogStrings(tag, {
+  localesDir = DEFAULT_LOCALES_DIR,
+  readFileSync = fs.readFileSync,
+  maxBytes = Infinity,
+} = {}) {
+  try {
+    const text = readFileSync(path.join(localesDir, `${tag}.json`), 'utf8');
+    if (Buffer.byteLength(text, 'utf8') > maxBytes) return null;
+    const catalog = JSON.parse(text);
+    if (!isPlainObject(catalog)) return null;
+    const wrapped = Object.prototype.hasOwnProperty.call(catalog, 'strings');
+    const source = wrapped ? catalog.strings : catalog;
+    if (!isPlainObject(source) || (wrapped && normalizeTag(catalog.tag) !== tag)) return null;
+    const strings = Object.create(null);
+    for (const [key, value] of Object.entries(source)) {
+      if (typeof value === 'string') strings[key] = value;
+    }
+    return strings;
+  } catch (_error) {
+    return null;
+  }
+}
+
 function createI18nMain({
-  localesDir = path.join(__dirname, '..', 'locales'),
+  localesDir = DEFAULT_LOCALES_DIR,
   readFileSync = fs.readFileSync,
   log = () => {},
 } = {}) {
@@ -46,26 +75,9 @@ function createI18nMain({
       return activeLocale;
     }
     if (!catalogCache.has(activeLocale)) {
-      try {
-        const catalog = JSON.parse(readFileSync(path.join(localesDir, `${activeLocale}.json`), 'utf8'));
-        if (!isPlainObject(catalog)) throw new Error('invalid catalog');
-        // The shipped locales/<tag>.json is a flat key-to-text object; a
-        // wrapped { tag, strings } catalog is accepted when it names this tag
-        // (the same two shapes scripts/i18n/build-catalogs.js parses).
-        const wrapped = Object.prototype.hasOwnProperty.call(catalog, 'strings');
-        const source = wrapped ? catalog.strings : catalog;
-        if (!isPlainObject(source) || (wrapped && normalizeTag(catalog.tag) !== activeLocale)) {
-          throw new Error('invalid catalog');
-        }
-        const strings = Object.create(null);
-        for (const [key, value] of Object.entries(source)) {
-          if (typeof value === 'string') strings[key] = value;
-        }
-        catalogCache.set(activeLocale, strings);
-      } catch (_error) {
-        catalogCache.set(activeLocale, null);
-        log('WARN', 'i18n_main.catalog_unavailable', { tag: activeLocale });
-      }
+      const strings = readCatalogStrings(activeLocale, { localesDir, readFileSync });
+      catalogCache.set(activeLocale, strings);
+      if (!strings) log('WARN', 'i18n_main.catalog_unavailable', { tag: activeLocale });
     }
     activeStrings = catalogCache.get(activeLocale);
     return activeLocale;
@@ -89,6 +101,7 @@ function createI18nMain({
 module.exports = {
   createI18nMain,
   mapAppLocaleToUiLanguage,
+  readCatalogStrings,
   registerMainTranslator,
   resolveUiLanguage,
   t,

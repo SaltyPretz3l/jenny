@@ -478,7 +478,7 @@
     var popover = inventory && inventory.popover;
     var actionButton = inventory && inventory.actionButton;
     if (!summary || !chip) {
-      if (slot.innerHTML !== '') slot.innerHTML = '';
+      if (slot.innerHTML !== '') slot.replaceChildren();
       slot.dataset.ringRendered = '1';
       slot.__contextRingState = null;
       return true;

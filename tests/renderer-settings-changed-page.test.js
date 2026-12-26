@@ -77,8 +77,10 @@ function harness(options = {}) {
   };
   const store = { defaultRunMode: 'auto' };
   registerChatUi(store);
+  const state = { features: { featureFlags: {} }, ui: { activeView: 'settings', activeSettingsSection: 'changes' }, status: { engine: options.engine || 'llama-server' }, ...(options.state || {}) };
   const controller = createChangedSettingsController({
-    state: { features: { featureFlags: {} }, ui: { activeView: 'settings', activeSettingsSection: 'changes' }, status: { engine: options.engine || 'llama-server' } },
+    state,
+    refreshSkills: options.refreshSkills && (() => options.refreshSkills(state)),
     documentRef: dom.window.document,
     windowRef: win,
     revealSetting: (id) => { calls.revealed.push(id); return options.revealFails !== true; },
@@ -102,6 +104,24 @@ test('lists a changed setting from its store and the two Limits bridges, with th
   const row = h.doc.querySelector('[data-changed-id="defaultRunModeSelect"]');
   assert.equal(row.querySelector('.settings-changed-default').textContent, 'Ask');
   assert.equal(row.querySelector('.settings-changed-now').textContent, 'Auto');
+});
+
+test('the skills switches are compared only once they are read, never on the boot seed', async () => {
+  let current = { userEnabled: true, projectEnabled: true, autoIndex: 'auto' }; // the seed, which no one saved
+  const h = harness({
+    state: { skills: { loaded: false } },
+    refreshSkills: async (state) => { await flush(); state.skills = { loaded: true }; current = { userEnabled: true, projectEnabled: false, autoIndex: 'auto' }; },
+  });
+  binding.createSettingsAdapterRegistry().register({
+    id: 'skills', mode: 'patch', optimistic: false, read: () => current, normalize: (source) => ({ ...source }),
+    write: (patch) => Promise.resolve({ ...patch }), ack: (echo, _patch, composed) => ({ ...composed, ...echo }), apply: () => {},
+  });
+  const skills = () => h.names().filter((id) => id.startsWith('skills'));
+  const loading = h.controller.refreshLimits();
+  h.controller.render();
+  assert.deepEqual(skills(), [], 'nothing is claimed from the seed');
+  await loading;
+  assert.deepEqual(skills(), ['skillsUserToggle'], 'the saved values are what counts');
 });
 
 test('putting a limit back writes through its own bridge and re-reads Limits', async () => {

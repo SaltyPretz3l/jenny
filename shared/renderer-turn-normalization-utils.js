@@ -122,6 +122,11 @@
     return deepCloneJsonValue(value);
   }
 
+  function unchangedChecklist(content) {
+    try { return JSON.parse(content)?.unchanged === true; }
+    catch { return false; }
+  }
+
   function extractToolCallId(payload) {
     const source = payload && typeof payload === 'object' && !Array.isArray(payload)
       ? payload
@@ -158,6 +163,7 @@
     cloneSortKey,
     deepCloneJsonValue,
     extractToolCallId,
+    unchangedChecklist,
     normalizeGeneratedArtifact,
     normalizeId,
     normalizeToolLifecycleStatus,

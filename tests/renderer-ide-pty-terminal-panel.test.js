@@ -501,9 +501,10 @@ async function sendWithWriteResult(t, writeResult) {
 }
 
 test('IDE-016: sendCommand returns true only when the write result is ok and complete', async (t) => {
-  const bytes = Buffer.byteLength('echo hi\r\n', 'utf8');
+  const bytes = Buffer.byteLength('echo hi\r', 'utf8');
   const accepted = await sendWithWriteResult(t, { ok: true, written: bytes });
   assert.equal(accepted.sent, true);
+  assert.equal(accepted.api.calls.write[0].data, 'echo hi\r', 'one Enter key: \\r\\n left PowerShell at a >> prompt');
   assert.equal(accepted.logs.filter((l) => l.code === 'ide.pty_send_command_refused').length, 0);
   const noCount = await sendWithWriteResult(t, { ok: true });
   assert.equal(noCount.sent, true, 'an ok result without a byte count is accepted');
@@ -526,7 +527,7 @@ test('IDE-016: a truncated write (written < UTF-8 byte length) and a non-object 
   const harness = createHarness();
   t.after(() => harness.dispose());
   const api = fakePtyApi();
-  api.write = async () => ({ ok: true, written: 'é\r\n'.length });
+  api.write = async () => ({ ok: true, written: 'é\r'.length });
   const { panel } = buildPanel(harness, { api });
   panel.renderTerminalPanel();
   assert.equal(await panel.sendCommand('é'), false, 'the byte length, not the character count, is compared');

@@ -6,6 +6,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { t } = require('./i18n-main');
 const { normalizeString } = require('./shared/normalize');
 const { GENERAL_PROJECT_ID, normalizeProjectId } = require('./projects/project-schema');
 const { ensureJennyDirGitignoreSync } = require('./jenny-project-dir');
@@ -40,8 +41,12 @@ function resolveSkillsAuthority(projectAuthority, { sessionId = '', projectId = 
 }
 
 // Creates a skill scope folder. A project's lives in `.jenny/skills`, so its
-// `.jenny` ignores itself for Git (best effort).
+// `.jenny` ignores itself for Git (best effort). Both came with the repository, so neither is followed when it is a
+// link or junction: that would make, and open, a folder anywhere (JB-455).
 function createScopeFolder(folderPath, { project = false } = {}) {
+  if (project && [path.dirname(folderPath), folderPath].some((folder) => fs.lstatSync(folder, { throwIfNoEntry: false })?.isSymbolicLink())) {
+    throw new Error(t('main.skills.folderResolveFailed', 'Skill folder could not be resolved safely.'));
+  }
   fs.mkdirSync(folderPath, { recursive: true });
   if (project) ensureJennyDirGitignoreSync(path.dirname(folderPath));
 }

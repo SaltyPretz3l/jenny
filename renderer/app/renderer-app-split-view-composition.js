@@ -22,7 +22,7 @@
       hasPendingToolApprovalForSession, isActivityBusy, isSessionStreaming, lifecycleComposition,
       paneLayoutController, paneSharedStore, prepareDroppedAttachments, queueInlineImageAttachment,
       removeQueuedAttachment, renderAll, renderAttachmentTray, renderComposerStatusNotice, renderMessages,
-      resetAttachmentQueue, setFollowLatest, setSessionMessages, setSessionTurnEventState, shellArtifactBridge,
+      resetAttachmentQueue, setComposerStatusNotice, setFollowLatest, setSessionMessages, setSessionTurnEventState, shellArtifactBridge,
       showToastMessage, state, suppressFileDropNavigation, surfaceDom, thinkingController, ThinkingPanelController,
       TOAST_SOURCE, toErrorMessage, workspaceStateController,
     } = deps;
@@ -85,13 +85,15 @@
     hasPendingToolApproval: (sessionId) => hasPendingToolApprovalForSession(sessionId),
     getSendLifecycle: (sessionId) => getChatSendLifecycle(sessionId),
     countQueuedSends: (sessionId) => (state.queuedSendBySession?.get?.(sessionId) ? 1 : 0)
-      + (state.runtimeSendController?.listPending?.(sessionId) || []).length,
+      + (state.runtimeSendController?.listPending?.(sessionId) || []).filter((row) => row.queued !== false).length, // an idle Send is not in line
     appendClientLog: (...a) => appendClientLog(...a),
     // W2-2b: pane 1's attachments (its queue is its session's composer record).
     TOAST_SOURCE, getQueuedAttachments: (sessionId) => window.rendererComposerSessionState?.getQueuedAttachments?.(state, sessionId) || [],
     renderAttachmentTray: (target) => renderAttachmentTray(target),
     // W3-1: pane 1's status notice (the slot keyed to its session) and its failed-send notice.
-    renderComposerStatusNotice: (target) => renderComposerStatusNotice(target), clearComposerStatusNotice: () => clearComposerStatusNotice(),
+    renderComposerStatusNotice: (target) => renderComposerStatusNotice(target), clearComposerStatusNotice: (noticeOptions) => clearComposerStatusNotice(noticeOptions),
+    setComposerStatusNotice: (message, noticeOptions) => setComposerStatusNotice(message, noticeOptions),
+    getRuntimePreferences: (sessionId) => getRuntimePreferencesFromSession((state.sessions || []).find((session) => session?.id === sessionId) || null),
     mountFailedSendNotice: (notice) => window.rendererAppShellBindings?.mountFailedSendNotice?.({ ...notice, getSessionMessages, setSessionMessages, renderAll, appendClientLog }) || null,
     attachmentCallbacks: { resetAttachmentQueue, removeQueuedAttachment, beginAttachmentToken, cancelAttachmentToken, handleAttachmentPicker,
       prepareDroppedAttachments, queueInlineImageAttachment, suppressFileDropNavigation, getDroppedFilePaths, showToastMessage, toErrorMessage,

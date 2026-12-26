@@ -466,7 +466,7 @@ test('a client that stops reading is cut as client_stalled once its buffer passe
   assert.deepEqual(live(fx.scheduler), []);
   await waitFor(() => fx.usageRows().length === 1, 'usage row');
   assert.deepEqual([fx.usageRows()[0].outcome, fx.usageRows()[0].reason], ['cancelled', 'client_stalled']);
-  await stream.until((s) => s.closed || s.aborted, 'socket cut');
+  await stream.resumeUntil((s) => (s.closed || s.aborted) && !s.ended, 'socket cut');
 });
 
 test('a failed usage write refuses the next chat until a write succeeds again', async (t) => {

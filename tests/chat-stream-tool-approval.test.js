@@ -496,6 +496,22 @@ test('waitForToolApproval preserves policy_decision_id across tool_use and appro
   assert.equal(approvalEvents[1].payload.policy_decision_id, 'policy-decision-123');
 });
 
+test('a tool whose Always the store refuses never offers it, whatever the request says', async () => {
+  const emitted = [];
+  const service = {
+    sessionStore: { appendMessage() {}, updateMessage() {} }, emit: (_channel, payload) => emitted.push(payload),
+    pendingToolApprovals: new Map(), currentModel: 'test-model',
+  };
+  const answer = waitForToolApproval(service, 'stream-move', 'session-move', 'req-move', {
+    tool_name: 'chat_configure', tool_call_id: 'call-move', tool_input: { action: 'move_to_project', value: 'project_b' },
+  }, new AbortController());
+  const pending = findPendingApproval(service.pendingToolApprovals, { callId: 'call-move', streamId: 'stream-move' });
+  assert.equal(pending.oneOffOnly, true);
+  assert.equal(emitted.find((event) => event.type === 'tool_approval_needed').oneOffOnly, true);
+  pending.resolve(true, 'approved');
+  await answer;
+});
+
 test('waitForToolApproval threads one_off_only into the pending record, events and messages', async () => {
   const appendCalls = [];
   const emitted = [];

@@ -10,6 +10,8 @@ const { CodexConversationAdapter } = require('../codex-conversation-adapter');
 const { safeResult, identity } = require('../conversation-transfer-contract');
 const { ownedDirectory } = require('../conversation-transfer-assets');
 const { isSessionBusy } = require('../backend/chat-stream-admission');
+const { forcedLocalInference } = require('../backend/api-provider-sidecar-config');
+const { isSessionOfflineLockdownActive } = require('../backend/session-lockdown-gate');
 const { registerCloudModels } = require('./cloud-models-registration');
 const { readRetiredChatgptPluginFacts } = require('./chatgpt-legacy-plugin-choice');
 const { registerIpcInvokeHandlers } = require('../ipc-contract');
@@ -26,8 +28,9 @@ function registerConversationTransfer(ipcMain, { backendService, userDataPath, a
     service = new ConversationTransferService({ receiptStore, log, adapters: {
       jenny: new JennyConversationAdapter({ sessionStore: backendService.sessionStore,
         transferAssetRoot: ownedDirectory(userDataPath, 'conversation-transfer-assets'), attachmentAssetStore: attachmentAssetStore || backendService.attachmentAssetStore,
-        isBusy: (sessionId) => isSessionBusy(backendService, { sessionId, store: backendService.sessionStore }) }),
-      codex: new CodexConversationAdapter({ env, receiptStore }),
+        isBusy: (sessionId) => isSessionBusy(backendService, { sessionId, store: backendService.sessionStore }),
+        isLocked: (session) => isSessionOfflineLockdownActive(backendService.featureFlags, session) }),
+      codex: new CodexConversationAdapter({ env, receiptStore, forcedLocal: () => forcedLocalInference(backendService) }),
     } });
     return service;
   };

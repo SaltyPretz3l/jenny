@@ -19,7 +19,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
-const { readGgufArchitecture } = require('../gguf-header');
+const { readGgufArchitecture, readGgufHeader } = require('../gguf-header');
 const { createRuntimeCatalogSource } = require('../llama-server-runtime-catalog');
 const { isLlamaServerRuntimePath, isLocalAbsolutePath } = require('../shell-config-engines');
 const { runtimeFolderToken, validateRuntimeExecutable } = require('./llama-server-runtime');
@@ -35,6 +35,62 @@ const MAX_CANDIDATES = 3;
 const RUNTIME_LIBRARY = Object.freeze({ win32: 'llama.dll', darwin: 'libllama.dylib' });
 const SERVER_NAME = Object.freeze({ win32: 'llama-server.exe' });
 const ARCHITECTURE = /^[a-z0-9][a-z0-9_.-]{0,39}$/i;
+const PROJECTOR_TYPE = /^[a-z0-9][a-z0-9_.-]{0,39}$/i;
+const MAX_PROJECTOR_ANSWERS = 64;
+
+// Row 262: reviewed evidence of whether a build reads a vision projector type.
+// The architecture name in llama.dll says nothing about the projector, so a
+// build counts only when every file of its split Windows build matches the
+// SHA-256 recorded when it was tested: a build number, a newer version or a
+// folder name is never enough, and replacing any one file drops the evidence.
+// verdict 'reads': Desktop answered fresh images on it; 'rejects': the load
+// exited on `unknown projector type`. Add a row only after that test.
+// chatTemplate 'rejects' (optional): a launch without the projector then exited
+// because the build cannot parse the model's chat template, so loading text only
+// cannot help on that build.
+const IDENTITY_FILES = Object.freeze({
+  win32: Object.freeze(['llama-server.exe', 'llama-server-impl.dll', 'llama.dll', 'mtmd.dll']),
+});
+const PROJECTOR_COMPAT = Object.freeze([
+  // Muse Glimmer 1.5 Q4_K_XL and Q5_K_M with the BF16 projector, 2026-12-21
+  // (the vision recovery work, checkpoint A).
+  Object.freeze({
+    platform: 'win32', build: 10749, architecture: 'muse-glimmer', projectorType: 'muse-glimmer-1.5', verdict: 'rejects',
+    // Checkpoint E live run: without the projector it failed on `common_chat_templates_init`.
+    chatTemplate: 'rejects',
+    sha256: Object.freeze({
+      'llama-server.exe': '8b17d88aa81c800ed296020447bf2145f4870bb1cd8cb8f79ba1eba078135d64',
+      'llama-server-impl.dll': '1ecc045781e5f71dae77442a6a158be7f4f32fb2950161feab77d33ed79472f6',
+      'llama.dll': '25709c8fb35091ae67ef5aa44d6068f617485e3d06efda6958eb7640be29f050',
+      'mtmd.dll': '06eeaa7a8a149a30d2908cc347ded12714d30882adbdfabfa83fe96044c13329',
+    }),
+  }),
+  Object.freeze({
+    platform: 'win32', build: 13514, architecture: 'muse-glimmer', projectorType: 'muse-glimmer-1.5', verdict: 'reads',
+    sha256: Object.freeze({
+      'llama-server.exe': 'd99c83a6ef0db69c7b3b6cc9b3938bbd3285185dcaea9e1eb610bec6d9920bdd',
+      'llama-server-impl.dll': '14915d90837f99b615b2ab402d8cdec4df52dc8cee6b2159db418c186d75a8f8',
+      'llama.dll': 'fec6995b8b66db1d4fc6df2ad78b1fa20b89a7d65039a2f8ac8caab4c07f7ad7',
+      'mtmd.dll': '3ce650b0366cf1f4f9a04b21757eccdbc48461ac42a5f38f5c3c34771ed9a403',
+    }),
+  }),
+]);
+
+// The projector's `clip.vision.projector_type`, lowercased, or '' when the file
+// is missing, malformed or names something outside the bounded shape.
+function readProjectorTypeFromHeader(projectorPath, { fsImpl = fs } = {}) {
+  try {
+    const value = readGgufHeader(projectorPath, { fsImpl })?.kv?.['clip.vision.projector_type'];
+    return typeof value === 'string' && PROJECTOR_TYPE.test(value) ? value.toLowerCase() : '';
+  } catch (_error) {
+    return '';
+  }
+}
+
+async function sha256File(file, fsImpl) {
+  const bytes = fsImpl.promises?.readFile ? await fsImpl.promises.readFile(file) : fsImpl.readFileSync(file);
+  return crypto.createHash('sha256').update(bytes).digest('hex');
+}
 
 // 'yes' | 'no' | 'unknown': whether a build's llama library carries the
 // architecture's name as a NUL-delimited string. A missing library, a read
@@ -83,12 +139,23 @@ function createRuntimeChooser({
   // It names the first build that loads an architecture. Tests pass their own, so none fetches.
   isLocalOnly = () => false,
   catalog: catalogImpl = null,
+  // Row 262: the reviewed projector rows, how a projector's type is read and how a file is digested.
+  projectorCompat = PROJECTOR_COMPAT,
+  readProjectorType = readProjectorTypeFromHeader,
+  digestImpl = sha256File,
   log = () => {},
 } = {}) {
   const pathApi = platform === 'win32' ? path.win32 : path.posix;
   const serverName = SERVER_NAME[platform] || 'llama-server';
   const libraryNames = archSupportImpl || createArchSupport({ fsImpl, platform });
   const keyOf = (value) => (platform === 'win32' ? String(value).toLowerCase() : String(value));
+  const compatRows = (Array.isArray(projectorCompat) ? projectorCompat : []).filter((row) => row && row.platform === platform);
+  const identityFiles = IDENTITY_FILES[platform] || [];
+  // path key -> { signature, digests } for each build a reviewed row names by number;
+  // digests are file name -> sha256 ('' for a missing file). Filled by prepare().
+  const identities = new Map();
+  // projector path key -> { signature, type }.
+  const projectorTypes = new Map();
   // path key -> { path, build } for every build the last prepare() validated.
   let validated = new Map();
   // path key -> { signature, at } for builds whose probe failed: skipped until the
@@ -141,6 +208,7 @@ function createRuntimeChooser({
       return false;
     }
   };
+  const identityPaths = (binaryPath) => identityFiles.map((name) => pathApi.join(pathApi.dirname(binaryPath), name));
   const fileSignature = (file) => {
     try {
       const stat = fsImpl.lstatSync(file);
@@ -149,6 +217,7 @@ function createRuntimeChooser({
       return '';
     }
   };
+  const signatureOf = (files) => files.map(fileSignature).join('|');
   // Folders holding a server file only (so the bound counts real builds), never a
   // dot folder: Jenny's own .downloads and .staging-* sit in {userData}/runtimes.
   const buildsIn = (root) => {
@@ -208,6 +277,7 @@ function createRuntimeChooser({
       }
     }
     validated = next;
+    await identifyBuilds();
     // An option id names a build only while it stays trusted (a removed folder retires it).
     for (const [key, id] of [...idByKey]) {
       if (!validated.has(key)) {
@@ -216,6 +286,74 @@ function createRuntimeChooser({
       }
     }
     return validated.size;
+  }
+
+  // Row 262: digests the split build of each trusted build that a reviewed row names by
+  // number (the number only picks what to digest), again only when a file changed.
+  async function identifyBuilds() {
+    const rowBuilds = new Set(compatRows.map((row) => row.build));
+    for (const key of [...identities.keys()]) {
+      if (!validated.has(key) || !rowBuilds.has(validated.get(key).build)) identities.delete(key);
+    }
+    for (const [key, entry] of validated) {
+      if (!rowBuilds.has(entry.build) || identityFiles.length === 0) continue;
+      const files = identityPaths(entry.path);
+      const signature = signatureOf(files);
+      if (identities.get(key)?.signature === signature) continue;
+      const digests = {};
+      for (const [index, file] of files.entries()) {
+        let digest = '';
+        if (fileSignature(file)) {
+          try {
+            digest = String(await digestImpl(file, fsImpl) || '');
+          } catch (_error) { /* unreadable: no identity */ }
+        }
+        digests[identityFiles[index]] = digest;
+      }
+      identities.set(key, { signature, digests });
+    }
+  }
+
+  // 'reads' | 'rejects' | 'unknown' for a trusted build and a model's architecture and
+  // projector type: a reviewed row whose build and every file digest match, else unknown.
+  function reviewedRow(binaryPath, architecture, projectorType) {
+    if (!binaryPath || !architecture || !projectorType) return null;
+    const key = keyOf(binaryPath);
+    const build = validated.get(key)?.build || 0;
+    const identity = identities.get(key);
+    if (!build || !identity) return null;
+    // JB-318: a file swapped since the last prepare() ends the evidence now, not at the next one.
+    if (signatureOf(identityPaths(binaryPath)) !== identity.signature) return null;
+    return compatRows.find((item) => item.build === build && item.architecture === architecture
+      && item.projectorType === projectorType
+      && identityFiles.every((name) => Boolean(identity.digests[name]) && identity.digests[name] === item.sha256?.[name])) || null;
+  }
+
+  function projectorVerdict(binaryPath, architecture, projectorType) {
+    const row = reviewedRow(binaryPath, architecture, projectorType);
+    return row && (row.verdict === 'reads' || row.verdict === 'rejects') ? row.verdict : 'unknown';
+  }
+
+  // 'rejects' | 'unknown': whether a reviewed row says this build also cannot parse the
+  // model's chat template, so a launch without the projector would fail as well.
+  function chatTemplateVerdict({ binaryPath = '', modelPath = '', projectorType = '' } = {}) {
+    const row = reviewedRow(binaryPath, architectureOf(modelPath), projectorType);
+    return row && row.chatTemplate === 'rejects' ? 'rejects' : 'unknown';
+  }
+
+  // The projector's type, cached by its size and time so a replaced file is read again.
+  function projectorTypeOf(projectorPath) {
+    if (!projectorPath) return '';
+    const signature = fileSignature(projectorPath);
+    if (!signature) return '';
+    const key = keyOf(projectorPath);
+    const known = projectorTypes.get(key);
+    if (known && known.signature === signature) return known.type;
+    const raw = String(read(() => readProjectorType(projectorPath, { fsImpl }), '') || '');
+    const type = PROJECTOR_TYPE.test(raw) ? raw.toLowerCase() : '';
+    projectorTypes.set(key, { signature, type });
+    while (projectorTypes.size > MAX_PROJECTOR_ANSWERS) projectorTypes.delete(projectorTypes.keys().next().value);
+    return type;
   }
 
   // Probes the trusted builds; never throws. Concurrent callers share one run.
@@ -251,7 +389,7 @@ function createRuntimeChooser({
     const choice = [...validated.values()]
       .filter((entry) => keyOf(entry.path) !== bundledKey && archSupport(entry.path, architecture) === 'yes')
       .sort((a, b) => b.build - a.build || (keyOf(a.path) < keyOf(b.path) ? -1 : 1))[0];
-    return choice ? { binaryPath: choice.path, build: choice.build, label: runtimeFolderToken(choice.path, { platform }), architecture } : null;
+    return choice ? { binaryPath: choice.path, build: choice.build, label: runtimeFolderToken(choice.path, { platform }), architecture, reason: 'architecture' } : null;
   }
 
   // Row 142 S3 "Get a build" asks two questions before it offers a download:
@@ -283,9 +421,29 @@ function createRuntimeChooser({
     });
   }
 
-  function chooseFor({ modelPath = '', savedRuntimePath = '' } = {}) {
+  // Row 262: when the build the architecture alone would run is a reviewed rejecter of the
+  // model's projector, the newest trusted build reviewed to read it runs instead. Unknown
+  // support on either side keeps the architecture's answer.
+  function chooseForPair(architecture, projectorType) {
+    const byArchitecture = chooseForArchitecture(architecture);
+    if (!enabled() || !projectorType || validated.size === 0) return byArchitecture;
+    const base = byArchitecture ? byArchitecture.binaryPath : bundledPath();
+    if (projectorVerdict(base, architecture, projectorType) !== 'rejects') return byArchitecture;
+    const baseKey = keyOf(base);
+    const choice = [...validated.values()]
+      .filter((entry) => keyOf(entry.path) !== baseKey && archSupport(entry.path, architecture) !== 'no'
+        && projectorVerdict(entry.path, architecture, projectorType) === 'reads')
+      .sort((a, b) => b.build - a.build || (keyOf(a.path) < keyOf(b.path) ? -1 : 1))[0];
+    return choice
+      ? { binaryPath: choice.path, build: choice.build, label: runtimeFolderToken(choice.path, { platform }), architecture, projectorType, reason: 'projector' }
+      : byArchitecture;
+  }
+
+  // projectorPath: the projector this launch carries ('' for a text launch), resolved by the
+  // caller once and shared by the launch, the relaunch check and the options.
+  function chooseFor({ modelPath = '', savedRuntimePath = '', projectorPath = '' } = {}) {
     if (savedRuntimePath || !enabled() || validated.size === 0) return null;
-    return chooseForArchitecture(architectureOf(modelPath));
+    return chooseForPair(architectureOf(modelPath), projectorTypeOf(projectorPath));
   }
 
   function idFor(binaryPath) {
@@ -304,33 +462,44 @@ function createRuntimeChooser({
     return id;
   }
 
-  // What a model runs on now, and up to three other builds worth offering
-  // (reads 'yes' before 'unknown', newest first). Paths never leave main.
-  function optionsFor({ modelPath = '', savedRuntimePath = '' } = {}) {
+  // What a model runs on now, and up to three other builds worth offering. A build
+  // reviewed to read the model's projector ranks first and a reviewed rejecter is never
+  // offered; then reads 'yes' before 'unknown', newest first. Paths never leave main.
+  function optionsFor({ modelPath = '', savedRuntimePath = '', projectorPath = '' } = {}) {
     const architecture = architectureOf(modelPath);
+    const projectorType = projectorTypeOf(projectorPath);
     const bundled = bundledPath();
-    const auto = chooseFor({ modelPath, savedRuntimePath });
+    const auto = chooseFor({ modelPath, savedRuntimePath, projectorPath });
     let current = { source: 'bundled', build: validated.get(keyOf(bundled))?.build || 0, label: 'bundled', path: bundled };
     if (savedRuntimePath) {
       current = { source: 'saved', build: validated.get(keyOf(savedRuntimePath))?.build || 0, label: runtimeFolderToken(savedRuntimePath, { platform }), path: savedRuntimePath };
     } else if (auto) {
-      current = { source: 'auto', build: auto.build, label: auto.label, path: auto.binaryPath };
+      current = { source: 'auto', build: auto.build, label: auto.label, path: auto.binaryPath, reason: auto.reason };
     }
     const currentKey = current.path ? keyOf(current.path) : '';
     const rank = { yes: 0, unknown: 1 };
+    const projectorRank = { reads: 0, unknown: 1 };
+    const verdictOf = (binaryPath) => (projectorType ? projectorVerdict(binaryPath, architecture, projectorType) : 'unknown');
     const candidates = enabled() ? [...validated.values()]
       .filter((entry) => keyOf(entry.path) !== currentKey)
-      .map((entry) => ({ entry, reads: archSupport(entry.path, architecture) }))
-      .filter((item) => item.reads !== 'no')
-      .sort((a, b) => rank[a.reads] - rank[b.reads] || b.entry.build - a.entry.build)
+      .map((entry) => ({ entry, reads: archSupport(entry.path, architecture), projector: verdictOf(entry.path) }))
+      .filter((item) => item.reads !== 'no' && item.projector !== 'rejects')
+      .sort((a, b) => projectorRank[a.projector] - projectorRank[b.projector]
+        || rank[a.reads] - rank[b.reads] || b.entry.build - a.entry.build)
       .slice(0, MAX_CANDIDATES)
-      .map(({ entry, reads }) => ({
+      .map(({ entry, reads, projector }) => ({
         id: idFor(entry.path), build: entry.build, reads,
         label: keyOf(entry.path) === keyOf(bundled) ? 'bundled' : runtimeFolderToken(entry.path, { platform }),
+        ...(projectorType ? { projector } : {}),
       })) : [];
     return {
       architecture,
-      current: { source: current.source, build: current.build, label: current.label },
+      ...(projectorType ? { projectorType } : {}),
+      current: {
+        source: current.source, build: current.build, label: current.label,
+        ...(current.reason ? { reason: current.reason } : {}),
+        ...(projectorType && current.path ? { projector: verdictOf(current.path) } : {}),
+      },
       candidates,
     };
   }
@@ -342,8 +511,12 @@ function createRuntimeChooser({
     optionsFor,
     pathForId: (id) => (typeof id === 'string' && pathById.get(id)) || '',
     isTrusted: (binaryPath) => Boolean(binaryPath) && validated.has(keyOf(binaryPath)),
+    buildOf: (binaryPath) => (binaryPath && validated.get(keyOf(binaryPath))?.build) || 0,
     isBundled: (binaryPath) => Boolean(binaryPath) && Boolean(bundledPath()) && keyOf(binaryPath) === keyOf(bundledPath()),
     archSupport,
+    projectorVerdict,
+    chatTemplateVerdict,
+    projectorTypeOf,
     catalog,
     bundledReads,
     hasReader,
@@ -355,6 +528,7 @@ function createRuntimeChooser({
 module.exports = {
   MAX_RUNTIME_ROOTS,
   MAX_TRUSTED_BUILDS,
+  PROJECTOR_COMPAT,
   createArchSupport,
   createRuntimeChooser,
 };

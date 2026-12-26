@@ -204,9 +204,10 @@ test('an editor write in flight when Settings reopens settles on the coordinator
     globalThis.window = second.dom.window;
     editorSection.renderEditorSection({ container: second.container, autoSaveVisible: true, ide: state.ui.ide });
     editorSection.bindEditorSection({ container: second.container, state, renderSettings: () => {}, registerListener: listen });
-    const wordWrap = second.container.querySelector('[data-inv-toggle="editorWordWrapToggle"]');
-    assert.ok(wordWrap, 'the second binding renders the word-wrap switch');
-    second.container.dispatchEvent(new second.dom.window.CustomEvent('inv-toggle-change', { bubbles: true, detail: { id: 'editorWordWrapToggle', checked: true } }));
+    const wordWrap = second.container.querySelector('#editorWordWrapToggle');
+    assert.ok(wordWrap, 'the second binding renders the word-wrap choice');
+    wordWrap.value = 'prose';
+    wordWrap.dispatchEvent(new second.dom.window.Event('change', { bubbles: true }));
     await flush();
     assert.equal(acks.length, 1, 'queued behind the first binding\'s write');
     acks[0].resolve();
@@ -217,7 +218,7 @@ test('an editor write in flight when Settings reopens settles on the coordinator
     acks[1].resolve();
     await flush();
     await flush();
-    assert.equal(state.ui.ide.wordWrap, 'on');
+    assert.equal(state.ui.ide.wordWrap, 'prose');
   });
 });
 

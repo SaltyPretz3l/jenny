@@ -28,6 +28,7 @@ function makeFakeMonaco() {
           onDidFocusEditorWidget(cb) { editor.focusCb = cb; return { dispose() {} }; },
           onDidChangeCursorSelection(cb) { editor.cursorCb = cb; return { dispose() {} }; },
           onDidChangeModel(cb) { editor.modelCb = cb; return { dispose() {} }; },
+          onDidChangeModelLanguage(cb) { editor.languageCb = cb; return { dispose() {} }; },
           trigger(source, id) { editor.triggered = id; },
           focus() {},
           getPosition: () => editor.position || { lineNumber: 1, column: 1 },
@@ -61,7 +62,7 @@ function makeFakeMonaco() {
   return { api, editors, models };
 }
 
-function makeHost(overrides = {}) {
+function makeHost(overrides = {}, utils = {}) {
   const dom = new JSDOM('<!doctype html><body><div id="ideEditorHost"></div><div id="groupEl"></div></body>');
   const fake = makeFakeMonaco();
   const events = { dirty: [], model: [], loads: 0, fontRegistered: [], fontReleased: [] };
@@ -72,6 +73,7 @@ function makeHost(overrides = {}) {
       ensureMonacoEditorApi: async () => { events.loads += 1; return fake.api; },
       normalizeEditorLanguage: () => 'javascript',
       registerMonacoFontConsumer: (editor) => { events.fontRegistered.push(editor); return () => events.fontReleased.push(editor); },
+      ...utils,
     },
     imageHostUtils: {},
     onDirtyChange: (path, dirty) => events.dirty.push([path, dirty]),
@@ -507,4 +509,35 @@ test('convertIndentation runs Monaco\'s indentation action on the editor showing
   assert.deepEqual(ran, ['editor.action.indentationToTabs', 'editor.action.indentationToSpaces']);
   assert.equal(await host.convertIndentation('missing.js', 'tabs'), false, 'no editor shows the path');
   host.dispose();
+});
+
+test('row 261: under the prose setting the primary and a split group each wrap by the file they show', async (t) => {
+  const { normalizeEditorLanguage } = require('../renderer/features/renderer-monaco-editor-utils');
+  const built = makeHost({ onMonacoReady: () => built.host.setEditorOptions({ wordWrap: 'prose' }) }, { normalizeEditorLanguage });
+  const { host, fake, groupEl } = built;
+  t.after(() => host.dispose());
+  const wrapOf = (editor) => editor.updates.filter((next) => 'wordWrap' in next).at(-1)?.wordWrap;
+
+  await host.openDocument({ path: 'notes.md', content: 'one' });
+  await host.openDocument({ path: 'app.js', content: 'two' });
+  const primary = fake.editors[0];
+  host.activateDocument('notes.md');
+  const markdown = primary.model;
+  assert.equal(wrapOf(primary), 'on');
+  const group = host.createGroupEditor(groupEl, {});
+  group.setModel(markdown);
+  assert.equal(wrapOf(group), 'on');
+  host.activateDocument('app.js');
+  const code = primary.model;
+  assert.equal(wrapOf(primary), 'off');
+  assert.equal(wrapOf(group), 'on', 'the group keeps its own file');
+  group.setModel(code);
+  assert.equal(wrapOf(group), 'off');
+  code.getLanguageId = () => 'plaintext';
+  primary.languageCb();
+  group.languageCb();
+  assert.deepEqual([wrapOf(primary), wrapOf(group)], ['on', 'on'], 'a language change re-decides');
+  host.setWordWrap('off');
+  assert.deepEqual([wrapOf(primary), wrapOf(group)], ['off', 'off']);
+  assert.ok(fake.editors.every((editor) => editor.updates.every((next) => next.wordWrap !== 'prose')), 'Monaco only hears on or off');
 });

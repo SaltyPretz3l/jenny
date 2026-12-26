@@ -325,7 +325,8 @@ test('buildManagedSidecarConfig forwards Phase 10 resource discipline caps', () 
   assert.equal(config.max_cloud_sub_agent_concurrency, 2);
   assert.equal(config.max_web_tool_calls_per_turn, 3);
   assert.equal(config.max_tool_calls_per_session, 80);
-  assert.equal(config.max_loop_wall_seconds, 7_200);
+  // The working-time default is 0 = explicit unlimited since 4dd5852c5 (row 261).
+  assert.equal(config.max_loop_wall_seconds, 0);
 });
 
 test('buildManagedSidecarConfig forwards a 24-hour working-time limit and rejects above it', () => {
@@ -336,11 +337,11 @@ test('buildManagedSidecarConfig forwards a 24-hour working-time limit and reject
   })).max_loop_wall_seconds;
 
   // Out-of-range values fall back to the schema default (not clamped),
-  // matching the sidecar parser.
+  // matching the sidecar parser. The default is 0 = unlimited since 4dd5852c5 (row 261).
   assert.equal(build(86_400), 86_400);
   assert.equal(build(28_800), 28_800, 'the old ceiling is still a valid setting');
   assert.equal(build(3_600), 3_600, 'a stored value equal to the old default is preserved');
-  assert.equal(build(86_430), 7_200);
+  assert.equal(build(86_430), 0);
 });
 
 test('buildManagedSidecarConfig defaults active sub-agent capacity to one', () => {

@@ -557,13 +557,13 @@ test('Wave 2 IPC: tools.list and sessions backend.retryStart unlock on runtime_p
     backendService: fakeBackend,
     toolExecutor: { registry: { getAllTools: () => [{ name: 'read_file', description: 'Read file', readOnly: true }] } },
     toolPermissionStore: { getAllPolicies: () => ({}), listStoredDecisions: () => [], consumeBlanketRuleRetiredNotice: () => false },
-    ipcAuthorization: {},
+    ipcAuthorization: { authorize: () => true },
   });
   registerSessionIpcHandlers(fakeIpc, {
     backendService: fakeBackend,
     shellConfigService: { getState: () => ({}) },
     startDeferredServices: () => { deferredStarted += 1; },
-    workspaceAuthorization: {},
+    workspaceAuthorization: { authorize: () => true },
   });
 
   const toolsHandler = [...handlers.entries()].find(([k]) => /tools\.list|tools:list/i.test(k))?.[1];

@@ -49,7 +49,8 @@ const DEFINITIONS = [
   ]],
   // The resource is the project the conversation is created in (params.project_id).
   // Row 223 Phase 3: a channel thread promoted into a new conversation of the channel's project (channel-promote.js).
-  ['session.create', 'OM', 'project', 'writer', ['sessions.create', 'team.chat.promote_to_conversation'], []],
+  ['session.create', 'OM', 'project', 'writer', ['sessions.create', 'team.chat.promote_to_conversation',
+    'team.project.tickets.work'], []], // row 272: a chat started from a ticket (tickets/ticket-work.js, which also asks project.tickets)
   ['session.write', 'OM', 'session', 'writer', ['sessions.rename', 'sessions.preferences', 'chat.send',
     'chat.cancel'], []],
   // E5 revisited (slice 3-2): a project admin deletes a conversation.
@@ -113,6 +114,18 @@ const DEFINITIONS = [
   ['PUT /api/v1/projects/:project_id/boards/:board_id/assets/:hash', 'POST /api/v1/projects/:project_id/boards/import']],
   ['board.admin', 'OM', 'project', 'admin', ['team.board.trash', 'team.board.delete', 'team.board.restore',
     'team.board.revert'], []],
+  // Row 272 (tickets/ticket-commands.js): a team project's tickets. Anyone with a row reads and follows them; a reader comments unless
+  // they are read-only in the team; a writer makes and changes them and answers Jenny's suggestions; an admin deletes and restores (the
+  // owner only with a row). The team row asks project.tickets.read for each project before it reads one.
+  ['project.tickets.read', 'OMR', 'project', 'reader', ['team.project.tickets.list', 'team.project.tickets.get',
+    'team.project.tickets.activity', 'team.project.tickets.seen', 'team.project.tickets.follow'], []],
+  ['project.tickets.comment', 'OM', 'project', 'reader', ['team.project.tickets.comment', 'team.project.tickets.comment_edit',
+    'team.project.tickets.comment_delete'], []],
+  ['project.tickets', 'OM', 'project', 'writer', ['team.project.tickets.create', 'team.project.tickets.update',
+    'team.project.tickets.suggestion'], []],
+  ['project.tickets.admin', 'OM', 'project', 'admin', ['team.project.tickets.delete', 'team.project.tickets.restore',
+    'team.project.tickets.trash'], []],
+  ['tickets.mine', 'OMR', 'team', 'none', ['team.tickets.mine', 'team.tickets.sources'], []],
   ['project.root', 'O', 'project', 'none', ['projects.bindRoot'], []],
   ['permission.review', 'O', 'project', 'none', ['permissionReview.getState', 'permissionReview.resolve'], []],
   ['events.subscribe', 'OMR', 'session', 'none', [], ['GET /api/v1/events']],
@@ -270,7 +283,9 @@ const TEAM_PROJECT_ONLY = Object.freeze(new Set(['board.read', 'board.presence',
   'project.settings.read', 'project.settings', 'project.changes.read', 'project.changes', 'project.env.prepare',
   'project.git.read', 'project.git.write', 'project.runner.read', 'project.runner', 'project.runner.admin',
   // Row 226: the daily brief's project row.
-  'chat.brief.project']));
+  'chat.brief.project',
+  // Row 272: project tickets.
+  'project.tickets.read', 'project.tickets.comment', 'project.tickets', 'project.tickets.admin']));
 
 function buildActionTables(definitions) {
   const actions = Object.create(null);

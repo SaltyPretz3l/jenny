@@ -47,6 +47,18 @@ test('a run makes its folder, names it for the children, and removes it after a 
   assert.deepEqual(lines, []);
 });
 
+test('the run folder sits under the temp folder\'s real path, so no test sees an 8.3 alias', (t) => {
+  const real = base(t);
+  const seen = [];
+  const { root } = open('C:\\Users\\RUNNER~1\\Temp', { realpath: (dir) => { seen.push(dir); return real; } });
+  assert.deepEqual(seen, ['C:\\Users\\RUNNER~1\\Temp']);
+  assert.equal(root.dir, path.join(real, 'jenny-test-run-4242-1000'));
+  root.close({ keep: false });
+  const fallback = open(real, { realpath: () => { throw new Error('ENOENT'); } }).root;
+  assert.equal(fallback.dir, path.join(real, 'jenny-test-run-4242-1000'), 'an unreadable real path keeps the folder as given');
+  fallback.close({ keep: false });
+});
+
 test('with no run folder named, the child environment is left alone', () => {
   const env = { TEMP: 'a', TMP: 'b' };
   assert.deepEqual(tempRoot.withRunTempRoot(env), { TEMP: 'a', TMP: 'b' });

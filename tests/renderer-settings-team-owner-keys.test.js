@@ -8,7 +8,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { TEAM, CODE, flush, pushed, snapshot, memberTeam, hostState, NONE, harness } = require('./helpers/team-settings-harness');
+const { TEAM, OTHER, CODE, flush, pushed, snapshot, memberTeam, hostState, NONE, harness } = require('./helpers/team-settings-harness');
 
 const key = (h, el, name) => el.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
 const REVOKED = () => snapshot({ state: 'revoked', label: 'Desk' });
@@ -98,4 +98,36 @@ test('Team chat density is never drawn on the Team page, with or without a team 
     assert.equal(h.q('[data-settings-field="appearanceTeamDensitySelect"]'), null, `${teams.length} teams`);
     h.restore();
   }
+});
+
+// Owner picks 2026-12-25 (C3): the people and invite controls follow the owner to any PC, one set per owned team.
+test('C3: an owner elsewhere invites and admits in each owned team, with no server control; a member sees none of it', async (t) => {
+  const h = harness({ teams: [snapshot(), snapshot({ team_id: OTHER, team_name: 'Lab' })] });
+  t.after(h.restore);
+  await flush();
+  assert.ok(h.headings().includes('Invite someone to Studio') && h.headings().includes('People in Lab'));
+  for (const action of ['stop', 'rename', 'net-code', 'del-open']) assert.equal(h.q(`[data-team-action="${action}"]`), null, action);
+  h.click(`[data-team-action="admit"][data-team-id="${OTHER}"]`);
+  await flush();
+  assert.deepEqual(h.sent('memberAdmit').map((call) => call.payload.team_id), [OTHER]);
+  h.click(`[data-team-action="invite-create"][data-team-id="${OTHER}"]`);
+  await flush();
+  assert.deepEqual(h.sent('inviteCreate').map((call) => call.payload.team_id), [OTHER]);
+  assert.ok(h.modal('[data-team-action="copy-code"]'), 'the code is shown');
+  // A press just as that team drops off never lands on another team.
+  const both = harness({ host: hostState(), teams: [snapshot(), snapshot({ team_id: OTHER, team_name: 'Lab' })] });
+  t.after(both.restore);
+  await flush();
+  const shared = require('../renderer/team/renderer-team-store').getTeamStore();
+  const owned = shared.ownedTeams;
+  t.mock.method(shared, 'ownedTeams', () => owned.call(shared).filter((team) => team.team_id !== OTHER));
+  both.click(`[data-team-action="invite-create"][data-team-id="${OTHER}"]`);
+  await flush();
+  assert.deepEqual(both.sent('inviteCreate'), []);
+
+  const member = harness({ teams: [memberTeam()] });
+  t.after(member.restore);
+  await flush();
+  assert.equal(member.q('[data-team-action="invite-create"]'), null);
+  assert.equal(member.sent('members').length + member.sent('inviteList').length, 0, 'a member on a PC with no server asks for no list');
 });

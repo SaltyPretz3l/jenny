@@ -1,0 +1,126 @@
+/* Team project tickets (row 272, slice S2): the Tickets view, the board, one ticket and My tickets. The rows, the switch,
+ * the fields, the buttons, the message rows, the composer, the modal and the menu are the app's own; these are the rules of
+ * the approved mockup (docs/plans/TEAM_TICKETS_SPEC_2026-12-23.md section 3). Tokens and logical properties only. */
+
+/* The page: the project page's own scroller, a wider measure. */
+.team-page__inner--tickets { max-inline-size: 920px; }
+.team-page__inner--board { max-inline-size: none; }
+.team-page__inner--tickets [hidden] { display: none; }
+.team-page__inner--tickets [data-tk-part="listing"]:not([hidden]) { display: flex; flex-direction: column; gap: var(--space-8); }
+
+/* One line of controls: find, two filters, then list or board, and New ticket at the end. */
+.tk-tools { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-4); }
+.tk-tools__find { flex: 0 1 220px; min-inline-size: 150px; }
+.tk-tools > [data-tk-part="who"], .tk-tools > [data-tk-part="label"] { display: contents; }
+.tk-tools .inv-select-field { flex: none; inline-size: auto; }
+.tk-tools .inv-select-field-control { min-inline-size: 118px; }
+.tk-tools__end { display: flex; align-items: center; gap: var(--space-4); margin-inline-start: auto; }
+
+/* The list. */
+.tk-group + .tk-group { margin-block-start: var(--space-6); }
+.tk-group__head { display: flex; align-items: baseline; margin: 0 0 var(--space-1); }
+.tk-group .team-label-fold, .tk-group__word { font-size: var(--font-size-footnote); font-weight: 600; color: var(--text-secondary); letter-spacing: 0; text-transform: none; margin-inline-start: 0; }
+.tk-group .team-set-count { margin-inline-start: var(--space-3); font-size: var(--font-size-footnote); font-weight: 400; }
+.tk-row.team-row, .tk-main-sec .team-home__row { margin-inline: calc(-1 * var(--space-4)); inline-size: calc(100% + 2 * var(--space-4)); }
+.tk-row.team-row { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto auto 20px; align-items: center; gap: var(--space-4); text-align: start; color: var(--text-primary); }
+.tk-num { color: var(--text-muted); font-size: var(--font-size-footnote); font-variant-numeric: tabular-nums; }
+.tk-row .team-row__note { color: var(--text-muted); font-size: var(--font-size-footnote); }
+.tk-due { color: var(--text-muted); font-size: var(--font-size-footnote); white-space: nowrap; }
+.tk-due[data-soon="true"] { color: var(--text-primary); font-weight: 600; }
+.tk-row[data-closed="true"] .team-row__name { color: var(--text-secondary); }
+.tk-who { display: inline-flex; }
+.tk-nobody { inline-size: 20px; }
+.tk-trash-row { display: flex; align-items: center; gap: var(--space-4); padding-block: var(--space-2); }
+.tk-trash-row .team-row__name { flex: 1; min-inline-size: 0; color: var(--text-secondary); }
+
+/* The board: four columns of words, one soft level of card. */
+.tk-board { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-6); align-items: start; }
+.tk-col { display: flex; flex-direction: column; gap: var(--space-3); min-block-size: 320px; border-radius: var(--radius-md); }
+.tk-col[data-over="true"] { background: var(--rail-hover-bg); }
+.tk-col__head { margin: 0; font-size: var(--font-size-footnote); font-weight: 600; color: var(--text-secondary); }
+.tk-col__head .team-set-count { font-weight: 400; }
+.tk-card { display: grid; gap: var(--space-3); padding: var(--space-4) var(--space-5); border: 0; border-radius: var(--radius-md); background: var(--bg-surface); color: var(--text-primary); font: inherit; text-align: start; cursor: grab; }
+.tk-card:hover { background: var(--rail-hover-bg); }
+.tk-card:focus-visible { outline: var(--focus-ring-width) solid var(--focus-outline); outline-offset: 1px; }
+.tk-card[draggable="false"] { cursor: pointer; }
+.tk-card__title { line-height: 1.4; overflow-wrap: anywhere; }
+.tk-card__foot { display: flex; align-items: center; gap: var(--space-4); min-block-size: 20px; }
+.tk-card__foot .tk-who { margin-inline-start: auto; }
+
+/* One ticket: the story on the left, the facts on the right. */
+.tk-ticket { display: grid; grid-template-columns: minmax(0, 1fr) 210px; grid-template-rows: auto auto 1fr; gap: var(--space-6) var(--space-12); align-items: start; }
+.tk-ticket__main { display: flex; flex-direction: column; gap: var(--space-8); min-inline-size: 0; }
+.tk-back { justify-self: start; grid-column: 1 / -1; margin-block-end: calc(-1 * var(--space-4)); }
+.tk-title { margin: 0; font-size: var(--font-size-title); font-weight: 600; line-height: 1.3; text-wrap: balance; overflow-wrap: anywhere; }
+.tk-title .tk-num { font-size: inherit; font-weight: 400; }
+.tk-link { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
+.tk-link:hover { text-decoration: underline; }
+.tk-link:disabled { color: var(--text-muted); cursor: not-allowed; text-decoration: none; }
+.tk-text { margin: 0; line-height: 1.55; max-inline-size: 65ch; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tk-acts { display: flex; flex-wrap: wrap; gap: var(--space-4); }
+.tk-text + .tk-acts { margin-block-start: var(--space-6); }
+.tk-facts { display: grid; gap: var(--space-6); grid-column: 2; grid-row: 2 / span 2; }
+.tk-facts select:disabled, .tk-facts input:disabled { opacity: 0.55; cursor: not-allowed; }
+.tk-facts .inv-select-field, .tk-facts .inv-date-field { inline-size: 100%; }
+.tk-why { margin: var(--space-2) 0 0; color: var(--text-muted); font-size: var(--font-size-footnote); line-height: 1.45; }
+.tk-main-sec h3 { margin: 0 0 var(--space-3); }
+
+/* Comments use the chat's own message rows; a change is one quiet line between them. */
+.tk-activity .team-msg { padding-inline: 0; }
+.tk-comment-acts { display: flex; align-items: center; gap: var(--space-4); margin-block-start: var(--space-2); color: var(--text-muted); font-size: var(--font-size-footnote); }
+.tk-event { margin: 0; padding-block: var(--space-3); padding-inline-start: 42px; color: var(--text-muted); font-size: var(--font-size-footnote); }
+.tk-activity .team-composer { margin: var(--space-6) 0 0; }
+
+/* What Jenny suggests: the tray on a ticket, and her drafts under a reply. */
+.tk-suggest { display: flex; align-items: center; gap: var(--space-5); padding: var(--space-5) var(--space-6); border-radius: var(--radius-md); background: var(--bg-surface); }
+.tk-suggest p { flex: 1; min-inline-size: 0; margin: 0; line-height: 1.45; overflow-wrap: anywhere; }
+.tk-suggest p span { display: block; color: var(--text-secondary); font-size: var(--font-size-footnote); }
+.tk-drafts { display: grid; gap: var(--space-2); margin-block-start: var(--space-3); padding: var(--space-3) var(--space-5); border-radius: var(--radius-md); background: var(--bg-surface); }
+.tk-draft { display: flex; align-items: center; gap: var(--space-4); min-block-size: 32px; }
+.tk-draft__title { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
+.tk-draft--all { justify-content: flex-end; }
+.tk-block-line { margin: var(--space-2) 0 0; color: var(--text-muted); font-size: var(--font-size-footnote); }
+
+/* The ticket a chat belongs to, beside the project's name in its head. */
+.tk-headlink { flex: none; }
+
+@container teamview (max-width: 720px) {
+  .tk-ticket { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+  .tk-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-column: 1; grid-row: auto; }
+  .tk-board { grid-template-columns: repeat(4, 210px); overflow-x: auto; padding-block-end: var(--space-4); }
+  .tk-tools__end { margin-inline-start: 0; }
+  .tk-row.team-row { grid-template-columns: 30px minmax(0, 1fr) auto 20px; }
+  .tk-row .team-row__note { display: none; }
+}
+
+/* The date field (renderer/inventory/date-field.js), in the select's recessed surface. Home's calendar form styles its own
+ * and keeps it, so these rules stop at its edge. They are here and not with the shared fields, which load at startup. */
+.inv-date-field:where(:not(.cal-form *)) {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.inv-date-field-label:where(:not(.cal-form *)) {
+  font-size: var(--font-size-body);
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.inv-date-field-control:where(:not(.cal-form *)) {
+  box-sizing: border-box;
+  inline-size: 100%;
+  padding: 8px 10px;
+  border-radius: var(--radius-base);
+  border: 1px solid var(--widget-button-secondary-border);
+  background: color-mix(in srgb, var(--bg-base) 94%, black);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--font-size-body);
+  line-height: 1.4;
+}
+
+.inv-date-field-control:where(:not(.cal-form *)):focus {
+  outline: 2px solid var(--focus-outline);
+  outline-offset: 1px;
+}

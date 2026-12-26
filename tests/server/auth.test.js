@@ -115,8 +115,21 @@ test('serialized auth mutations and verify admission keep one password check act
     auth.login({ password: 'correct horse battery staple', rateKey: 'test-b' }),
   ]);
   assert.equal(maxActive, 1);
-  assert.equal([first.ok, second.ok].filter(Boolean).length, 1);
-  assert.equal([first.code, second.code].includes('AUTH_RATE_LIMITED'), true);
+  // JB-277: the second login waits its turn instead of being answered busy.
+  assert.equal(first.ok, true);
+  assert.equal(second.ok, true);
+  // JB-277 follow-up, JB-306: one key holds two places, so two people behind one address both sign in, and a
+  // third pending login from that address is busy instead of filling the queue for everyone else.
+  const sameKey = await Promise.all([1, 2, 3].map(() =>
+    auth.login({ password: 'correct horse battery staple', rateKey: 'test-same' })));
+  assert.deepEqual(sameKey.map((result) => result.ok), [true, true, false]);
+  assert.equal(sameKey[2].code, 'AUTH_RATE_LIMITED');
+  // Past the queue bound a login is still refused as busy, and the checks stay one at a time.
+  const many = await Promise.all(Array.from({ length: 18 }, (_, index) =>
+    auth.login({ password: 'correct horse battery staple', rateKey: `test-q${index}` })));
+  assert.equal(maxActive, 1);
+  assert.equal(many.filter((result) => result.ok).length, 16);
+  assert.equal(many.filter((result) => result.code === 'AUTH_RATE_LIMITED').length, 2);
 });
 
 test('persistence failure never returns a valid login', async () => {

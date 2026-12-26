@@ -250,7 +250,7 @@ def test_effective_helpers_select_local_versus_cloud_values() -> None:
     assert effective_tools_execution_timeout_seconds(cloud) == 1_800.0
     assert effective_chunk_inactivity_seconds(local) == 120.0
     assert effective_chunk_inactivity_seconds(cloud) == 300.0
-    assert effective_max_tools_per_turn(local) == 100_000
+    assert effective_max_tools_per_turn(local) == 1_900  # "No limit": what a paused turn can save
     assert effective_max_tools_per_turn(cloud) == 500
     assert effective_max_tool_calls_per_session(local) == 0
     assert effective_max_tool_calls_per_session(cloud) == 10_000

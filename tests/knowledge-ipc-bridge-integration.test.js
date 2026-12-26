@@ -46,7 +46,7 @@ function wireBridgeToHandlers(knowledgeService, options = {}) {
       handlers.set(channel, handler);
     },
   };
-  registerKnowledgeIpcHandlers(ipcMainLike, knowledgeService, { enabled: true, ...options });
+  registerKnowledgeIpcHandlers(ipcMainLike, knowledgeService, { authorization: { authorize: () => true }, enabled: true, ...options });
 
   const ipcRenderer = {
     invoke(channel, ...args) {
@@ -134,7 +134,7 @@ test('knowledge.addFolder with the flag off fails closed via the real handler ga
   // Flag off => registerKnowledgeIpcHandlers registers nothing, so the invoke
   // rejects as an unknown channel (the intended byte-identical -off posture).
   const handlers = new Map();
-  registerKnowledgeIpcHandlers({ handle: (c, h) => handlers.set(c, h) }, makeService(false), { enabled: false });
+  registerKnowledgeIpcHandlers({ handle: (c, h) => handlers.set(c, h) }, makeService(false), { authorization: { authorize: () => true }, enabled: false });
   assert.equal(handlers.size, 0, 'no knowledge channels are registered when the flag is off');
 });
 

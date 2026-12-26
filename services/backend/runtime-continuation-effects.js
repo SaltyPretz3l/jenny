@@ -25,6 +25,13 @@ function contextForBody(body, events = []) {
   return { decision: body.decision || approvedPendingDecision({ events, pendingCalls, streamId: body.stream_id }),
     sessionId: body.session_id, turnId: body.turn_id, streamId: body.stream_id, pendingCalls, rootPath };
 }
+// The arguments the person saw: the sidecar stamps a mutating call with its own turn and call id, which no
+// card shows. A stamp that names anything but this call stays, so it still fails the comparison.
+function visibleCallArguments(call, { turnId, sessionId }) {
+  const own = { _jenny_turn_id: turnId, _jenny_tool_call_id: call.call_id, _jenny_session_id: sessionId };
+  return Object.fromEntries(Object.entries(call.arguments || {})
+    .filter(([key, value]) => !(Object.hasOwn(own, key) && own[key] && own[key] === value)));
+}
 function decisionProjection(event, context) {
   let call = context.pendingCalls.find(item => item.call_id === context.decision?.call_id);
   let proof = context;
@@ -32,11 +39,12 @@ function decisionProjection(event, context) {
     const completed = completedApprovalCall(event, context);
     if (!completed) return false;
     call = completed;
-    proof = { ...context, decision: { kind: 'approval', call_id: call.call_id }, pendingCalls: [call] };
+    proof = { ...context, decision: { kind: 'approval', call_id: call.call_id }, pendingCalls: [call], refused: completed.refused };
   }
   if (!isDecisionProjection(event, proof)) return false;
   const persisted = stableJson(event.payload.input);
-  const fresh = buildPersistedToolInputSnapshot(call.arguments, { rootPath: context.rootPath || null }).input;
+  if (proof.refused) return persisted === stableJson(call.arguments);
+  const fresh = buildPersistedToolInputSnapshot(visibleCallArguments(call, context), { rootPath: context.rootPath || null }).input;
   return persisted === stableJson(fresh) || persisted === stableJson(legacyPathRedacted(fresh));
 }
 // A tool_use persisted before HB-012 (2026-09-28) stored its input with paths
@@ -54,6 +62,19 @@ function legacyPathRedacted(value) {
 function completedApprovalState(state, toolName) {
   return state === 'approved' || (toolName === 'exit_plan_mode' && PLAN_DECISIONS.includes(state));
 }
+// A call the user or the app refused: asked, answered no, never started, and given back to the model as a failed
+// result the app wrote. Its input is the app's own stored copy on both events, so they are compared as they are.
+function refusedCall(callId, [requested, resolved, , results], related) {
+  const only = [requested, resolved, results];
+  if (related.some(item => item.kind === 'tool_executing') || only.some(items => items.length !== 1)) return null;
+  const [asked, answered, result] = only.map(items => items[0]);
+  const { payload } = result;
+  if (asked.payload.approval_state !== 'pending' || answered.payload.approved !== false || payload.success !== false
+    || payload.approval_state !== 'denied' || !String(result.event_id).endsWith(`:approval:refused:${callId}`)
+    || [asked, answered].some(item => item.payload.tool_name !== payload.tool_name)
+    || related.indexOf(asked) > related.indexOf(answered) || related.indexOf(asked) > related.indexOf(result)) return null;
+  return { call_id: callId, tool_id: payload.tool_name, arguments: payload.tool_input, refused: true };
+}
 function completedApprovalCall(event, context) {
   if (context.pendingCalls.some(call => call.call_id === event.tool_call_id)) return null;
   const related = (context.events || []).filter(item => item.tool_call_id === event.tool_call_id
@@ -66,6 +87,8 @@ function completedApprovalCall(event, context) {
       && item.payload.canonical_event_type === 'tool_execution_started'),
     related.filter(item => item.kind === 'tool_result'),
   ];
+  const refused = refusedCall(event.tool_call_id, stages, related);
+  if (refused) return refused;
   if (stages.some(items => items.length !== 1)) return null;
   const [requested, resolved, execution, result] = stages.map(items => items[0]);
   const payload = execution.payload;
@@ -87,7 +110,7 @@ function allowedPendingDecisionEvent(event, context) {
   if (!Number.isSafeInteger(event.payload?.canonical_seq) || event.payload.canonical_seq < 1
     || !String(event.event_id).startsWith(`${streamId}:`) || event.payload.tool_name !== call.tool_id) return false;
   if (event.kind === 'tool_use' && event.payload.canonical_event_type === 'tool_call_requested'
-    && stableJson(event.payload.tool_input) === stableJson(call.arguments)) return true;
+    && stableJson(event.payload.tool_input) === stableJson(visibleCallArguments(call, context))) return true;
   if (event.tool_call_id !== decision.call_id) return false;
   if (decision.kind === 'approval' && decision.approved === true && event.kind === 'approval_resolved') {
     return event.event_id === `${streamId}:approval:resolved:${decision.call_id}` && event.payload.approved === true;
@@ -100,7 +123,7 @@ function allowedPendingDecisionEvent(event, context) {
 // The same selected material is checked before publication and on hydration.
 // Include inherited events: the Python resume carrier transports the whole array.
 function validateDecisionMaterial(body, events) {
-  if (!body.decision && body.frozen_first_input?.tool_name !== 'session_wait') return;
+  if (!body.decision) return;
   const frozen = body.frozen_first_input;
   if ([frozen.effective_tool_arguments, frozen.execution_context_payload]
     .some(value => Object.hasOwn(value, '_jenny_change_set_id'))
@@ -160,4 +183,4 @@ function validateNoPendingBatchEffects(session, body) {
   }
 }
 
-module.exports = { approvedPendingDecision, contextForBody, decisionProjection, allowedPendingDecisionEvent, validateDecisionMaterial, validateNoPendingBatchEffects };
+module.exports = { approvedPendingDecision, contextForBody, decisionProjection, allowedPendingDecisionEvent, visibleCallArguments, validateDecisionMaterial, validateNoPendingBatchEffects };

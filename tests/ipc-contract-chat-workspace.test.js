@@ -24,6 +24,7 @@ test('chatWorkspace descriptors pin the ten closed-request invokes and the inval
     'chatWorkspace.writeInstructionFile': ['invoke', 'chat-workspace:write-instruction-file'],
     'chatWorkspace.listWorktrees': ['invoke', 'chat-workspace:list-worktrees'],
     'chatWorkspace.selectWorktree': ['invoke', 'chat-workspace:select-worktree'],
+    'chatWorkspace.deleteHelperWorktree': ['invoke', 'chat-workspace:delete-helper-worktree'],
     'chatWorkspace.onChanged': ['subscribe', 'chat-workspace:changed'],
   };
   for (const [methodPath, [kind, channel]] of Object.entries(expected)) {

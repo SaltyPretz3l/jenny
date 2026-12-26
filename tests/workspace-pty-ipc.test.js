@@ -90,7 +90,7 @@ describe('registerWorkspacePtyIpcHandlers', () => {
   test('wires all 5 workspacePty invoke channels and forwards the payload', async () => {
     const ipc = createFakeIpcMain();
     const { proxy } = createRecorder();
-    registerWorkspacePtyIpcHandlers(ipc, proxy);
+    registerWorkspacePtyIpcHandlers(ipc, proxy, { authorize: () => true });
 
     const paths = [
       'workspacePty.spawn',

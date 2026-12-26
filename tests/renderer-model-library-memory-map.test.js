@@ -41,6 +41,14 @@ test('a server started from a file path is named by the file it serves, with the
   assert.equal(frag.querySelector('[data-model-card-action="unload"]').dataset.modelTag, 'qwen:27b', 'Unload still stops that server');
 });
 
+test('a load no card started (the start of the app) shows as starting, not as nothing loaded', () => {
+  const frag = build({ merged: { cards: [activeCard({ active: false })], hardware: GPU }, activeModelId: '', loadingModel: 'qwen:27b', preferredModel: 'other:9b' });
+  assert.ok(frag.querySelector('.mm.mm--loading'));
+  assert.equal(text(frag.querySelector('.mm-name')), 'Qwen 27B NVFP4');
+  assert.ok(!text(frag).includes('Nothing loaded'));
+  assert.equal(text(build({ merged: { cards: [], hardware: GPU }, activeModelId: '', loadingModel: 'new:1b' }).querySelector('.mm-name')), 'new:1b');
+});
+
 test('a loaded model shows its name, meta, Unload and Tune, and a measured bar with ticks', () => {
   const frag = build();
   const root = frag.querySelector('.mm');
@@ -280,4 +288,13 @@ test('a preview patches the bar and legend in place: buttons and the fill keep t
   assert.equal(host.querySelector('.mm-ghost'), null);
   assert.equal(host.querySelector('[data-model-card-action="unload"]'), unload);
   assert.equal(host.querySelector('.mm-fill'), fill);
+});
+
+test('loading a model of unknown size says no estimate', () => {
+  const loading = activeCard({ key: 'big:70b', tag: 'big:70b', displayName: 'Big 70B', active: false, vramRequiredMb: 0 });
+  const frag = build({ merged: { cards: [loading], hardware: GPU }, activation: { status: 'running', key: 'big:70b' } });
+  assert.ok(frag.querySelector('.mm.mm--loading'));
+  assert.ok(!text(frag).includes('Reserving'));
+  assert.ok(!text(frag).includes('will stay free'));
+  assert.ok(!frag.querySelector('.mm-bar').getAttribute('aria-label').includes('0 GB'));
 });

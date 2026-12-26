@@ -120,6 +120,7 @@ function createCheckpointTransactionRunner({
  *    surfaces as { failure } and is NEVER read as "unborn HEAD".
  *  - retention: optional cap overrides (tests/config), defaults above.
  *  - untrackedLimits / fs: optional untracked-capture caps and fs seam (tests).
+ *  - leaveOutOf(root, paths): resolves to a test for the untracked files a checkpoint of this kind does not hold.
  *  - resolveInsideRoot(relPath, root) / trashItem(absolutePath): the service's
  *    path containment and recycle-bin seams for the per-file operations.
  *  - namespace: the ref namespace (workspace-git-checkpoint-refs); turn
@@ -134,6 +135,7 @@ function createWorkspaceGitCheckpointApi({
   log = () => {},
   retention: retentionCaps = {},
   untrackedLimits = {},
+  leaveOutOf = undefined,
   fs = undefined,
   resolveInsideRoot = null,
   trashItem = null,
@@ -158,6 +160,7 @@ function createWorkspaceGitCheckpointApi({
     exec,
     mutate,
     limits: untrackedLimits,
+    leaveOutOf,
     ...(fs ? { fs } : {}),
   });
 
@@ -204,7 +207,7 @@ function createWorkspaceGitCheckpointApi({
   // pinning HEAD itself (used for pre-restore rollback snapshots).
   // Returns { ref, sha, sequence, untracked } or { result } (a terminal
   // soft/failure result the caller must return).
-  async function createSnapshotRef(tx, sessionSegment, op, { allowClean = false } = {}) {
+  async function createSnapshotRef(tx, sessionSegment, op, { allowClean = false, keep = [] } = {}) {
     const head = await probeHeadState(exec, tx.root, tx.signal);
     if (head.failure) return { result: execFailure(op, head.failure) };
     if (!head.hasHead) {
@@ -218,7 +221,7 @@ function createWorkspaceGitCheckpointApi({
     if (stashSha && !SHA_RE.test(stashSha)) {
       return { result: execFailure(op, { message: 'stash create returned an invalid object id' }) };
     }
-    const extended = await untracked.captureCheckpoint(tx, { stashSha });
+    const extended = await untracked.captureCheckpoint(tx, { stashSha, keep });
     if (extended.stale) return { result: tx.stale() };
     if (extended.failure) return { result: execFailure(op, extended.failure) };
     let sha = extended.sha || stashSha;

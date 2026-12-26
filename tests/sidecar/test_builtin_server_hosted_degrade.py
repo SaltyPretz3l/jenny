@@ -321,7 +321,7 @@ def run_team_worker(monkeypatch, boundary: Path, *extra: str) -> dict[str, Any]:
         seen.update(host_config=host_config, workspace=workspace)
         return real_dispatch(payload, tools, workspace, host_config)
 
-    def one_initialize():
+    def one_initialize(**_kwargs):
         inbox: queue.Queue[str | None] = queue.Queue()
         inbox.put(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}))
         inbox.put(None)

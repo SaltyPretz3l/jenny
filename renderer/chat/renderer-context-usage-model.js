@@ -169,7 +169,16 @@
     return total;
   }
 
-  function estimateAttachmentTokens(attachments) {
+  /* A picture's prompt tokens, by size: the sidecar's own count (vision_turn.py vision_token_surcharge). `limit` is the
+     most one picture takes on this engine, as context.preview reports it. */
+  function estimateImageTokens(entry, limit) {
+    var width = normalizePositiveInteger(entry && entry.width);
+    var height = normalizePositiveInteger(entry && entry.height);
+    if (!width || !height) return ATTACHMENT_IMAGE_TOKEN_ESTIMATE;
+    return Math.min(Math.max(Math.ceil(width * height / 600), 85), normalizePositiveInteger(limit) || 4096);
+  }
+
+  function estimateAttachmentTokens(attachments, imageLimit) {
     var list = Array.isArray(attachments) ? attachments : [];
     var total = 0;
     for (var index = 0; index < list.length; index += 1) {
@@ -183,7 +192,7 @@
         continue;
       }
       // Audio is about 13 tokens per second; a clip with no usable duration keeps the flat estimate.
-      total += kind !== 'audio' ? ATTACHMENT_IMAGE_TOKEN_ESTIMATE
+      total += kind !== 'audio' ? estimateImageTokens(entry, imageLimit)
         : Number.isFinite(durationMs) && durationMs > 0 ? Math.ceil(durationMs / 1000 * 13)
           : ATTACHMENT_AUDIO_TOKEN_ESTIMATE;
     }
@@ -543,6 +552,7 @@
     buildMessageTokenMeta: buildMessageTokenMeta,
     createContextUsageStore: createContextUsageStore,
     estimateAttachmentTokens: estimateAttachmentTokens,
+    estimateImageTokens: estimateImageTokens,
     estimateContextMessagesTokens: estimateContextMessagesTokens,
     estimateTextTokens: estimateTextTokens,
     normalizeCompactionContext: normalizeCompactionContext,

@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
+
+from sidecar.ai.mcp.builtin_server_io import _WORKSPACE_MUTATING_TOOLS
 from sidecar.ai.routing.loop_events import ToolOutputChunkEvent
 from sidecar.ai.routing.tool_execution import _build_output_chunk_emitter
 from sidecar.ai.tools.models import ToolCallRequest
@@ -15,6 +18,13 @@ def _emitter(events: list[object]):  # type: ignore[no-untyped-def]
     emit = _build_output_chunk_emitter(runtime, call)
     assert emit is not None
     return emit
+
+
+@pytest.mark.parametrize("tool_name", sorted(_WORKSPACE_MUTATING_TOOLS | {"run_command"}))
+def test_every_tool_that_can_queue_gets_the_emitter_for_its_wait_notice(tool_name: str) -> None:
+    runtime = SimpleNamespace(emit=lambda _event: None)
+    call = ToolCallRequest(tool_id=tool_name, call_id="call-1", arguments={})
+    assert _build_output_chunk_emitter(runtime, call) is not None
 
 
 def test_progress_only_batch_is_forwarded_unchanged() -> None:

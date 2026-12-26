@@ -55,6 +55,7 @@ function keptLabel(key) {
   switch (key) {
     case 'primaryChat': return t('main.dataUsage.kept.primaryChat', 'Your Jenny chat');
     case 'referencedArtifacts': return t('main.dataUsage.kept.referencedArtifacts', 'Generated files a chat still uses');
+    case 'graphicsCache': return t('main.dataUsage.kept.graphicsCache', 'The graphics cache, in use while Jenny runs');
     case 'recentFiles': return t('main.dataUsage.kept.recentFiles', 'Files used in the last few minutes');
     case 'otherQuarantine': return t('main.dataUsage.kept.otherQuarantine', 'Other items set aside by Jenny');
     case 'trackedJobs': return t('main.dataUsage.kept.trackedJobs', 'Output of background jobs a chat still lists');
@@ -219,6 +220,7 @@ async function planCaches(ctx) {
       op: 'browser', group: 'browserCaches', baseKey: 'userData', base: ctx.userDataPath,
       segments: ['browser-caches'], files: measured.files, bytes: measured.bytes, volatile: true,
     });
+    plan.kept.push(keptLabel('graphicsCache'));
   }
   let sawRecent = false;
   for (const [dir, group, floor] of [[COMPILE_CACHE_CHILD, 'compileCache', false], [IMAGE_SCRATCH_CHILD, 'imageScratch', true]]) {

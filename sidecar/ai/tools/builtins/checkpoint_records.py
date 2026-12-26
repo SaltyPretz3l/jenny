@@ -18,10 +18,13 @@ checkpoint far below both quotas can skip listing the directory.
 
 from __future__ import annotations
 
+import hashlib
+import io
 import json
 import logging
 import os
 import threading
+import zlib
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -40,9 +43,13 @@ GZIP_SUFFIX = ".bak.gz"
 # A checkpoint skips the sweep for at most this many checkpoints in a row.
 MAX_SWEEP_SKIPS = 32
 MAX_SWEEP_TALLIES = 64
+MAX_KNOWN_OBJECTS = 1024
 
 _SWEEP_TALLIES: dict[str, tuple[int, int, int]] = {}
 _SWEEP_TALLIES_LOCK = threading.Lock()
+# (workspace, object name) -> its content's and its own (size, sha256).
+_KNOWN_OBJECTS: dict[tuple[str, str], tuple[tuple[int, str], tuple[int, str]]] = {}
+_KNOWN_OBJECTS_LOCK = threading.Lock()
 
 
 @dataclass(frozen=True)
@@ -145,44 +152,81 @@ def snapshot_ref_from_metadata(
     return None
 
 
+def remember_snapshot(
+    store: GuardedWorkspaceStore,
+    name: str,
+    content: tuple[int, str],
+    stored: tuple[int, str],
+) -> None:
+    """Note an object this process wrote or checked, so dedupe need not read it again."""
+    key = (store.cache_key, name)
+    with _KNOWN_OBJECTS_LOCK:
+        _KNOWN_OBJECTS.pop(key, None)
+        _KNOWN_OBJECTS[key] = (content, stored)
+        while len(_KNOWN_OBJECTS) > MAX_KNOWN_OBJECTS:
+            del _KNOWN_OBJECTS[next(iter(_KNOWN_OBJECTS))]
+
+
+def _stored_signature(
+    store: GuardedWorkspaceStore, ref: StoreRef, name: str, content: tuple[int, str]
+) -> tuple[int, str] | None:
+    """The size and sha256 of the object on disk when it holds ``content``, else None.
+
+    The folder's own files are no proof: a cloned or restored project can bring a metadata file
+    and an object that disagree, and Undo would then write the planted bytes (JB-379)."""
+    with _KNOWN_OBJECTS_LOCK:
+        known = _KNOWN_OBJECTS.get((store.cache_key, name))
+    if known is not None:
+        entry = store.stat(ref)
+        if entry is None or entry.is_directory or known[0] != content:
+            return None
+        return known[1] if entry.size_bytes == known[1][0] else None
+    from sidecar.ai.tools import backup_snapshot_codec as codec  # off the startup path
+
+    raw = store.read_bytes(ref, max_bytes=codec.MAX_DECOMPRESSED_BYTES, missing_ok=True)
+    if raw is None:
+        return None
+    try:
+        data = codec.gunzip_bounded(io.BytesIO(raw)) if name.endswith(GZIP_SUFFIX) else raw
+    except (OSError, EOFError, ValueError, zlib.error):
+        return None
+    if (len(data), hashlib.sha256(data).hexdigest()) != content:
+        return None
+    stored = (len(raw), hashlib.sha256(raw).hexdigest())
+    remember_snapshot(store, name, content, stored)
+    return stored
+
+
 def unchanged_snapshot(
     store: GuardedWorkspaceStore,
     metadata: dict[str, Any],
-    content_token: str,
+    content: tuple[int, str],
 ) -> RecordedSnapshot | None:
-    """The newest snapshot when it already holds ``content_token``, else None.
+    """The newest snapshot when it already holds ``content`` (size and sha256), else None.
 
-    Dedupe trusts the metadata's content identity plus the snapshot's size on disk
-    instead of re-reading and re-hashing the snapshot (row 236 W4.3). A snapshot
-    changed in place at the same size is still caught where it matters: Undo checks
-    the object's recorded signature before it restores from it, and refuses.
+    An object this process did not write is read and hashed once; after that its size on disk is
+    enough (row 236 W4.3). One changed in place at the same size is still caught where it matters:
+    Undo checks the object's recorded signature before it restores from it, and refuses.
     """
     last_snapshot = metadata.get("last_snapshot")
-    if not isinstance(last_snapshot, dict) or last_snapshot.get("content_token") != content_token:
-        # Includes format-1 metadata (no token): dedupe by CONTENT identity
+    if not isinstance(last_snapshot, dict) or content != (
+        last_snapshot.get("byte_size"), last_snapshot.get("sha256")
+    ):
+        # Includes format-1 metadata (no hash): dedupe by CONTENT identity
         # only — mtime/size can lie (same-size timestamp-preserving edits).
         return None
     version = last_snapshot.get("version")
     snapshot_name = last_snapshot.get("snapshot_name")
-    stored_size = last_snapshot.get("stored_byte_size", last_snapshot.get("byte_size"))
-    stored_sha256 = last_snapshot.get("stored_sha256", last_snapshot.get("sha256"))
-    if (
-        type(version) is not int
-        or not isinstance(snapshot_name, str)
-        or type(stored_size) is not int
-        or not isinstance(stored_sha256, str)
-    ):
+    if type(version) is not int or not isinstance(snapshot_name, str):
         return None
     snapshot_ref = snapshot_ref_from_metadata(store, last_snapshot)
     if snapshot_ref is None:
         return None
     try:
-        entry = store.stat(snapshot_ref)
+        stored = _stored_signature(store, snapshot_ref, snapshot_name, content)
     except ToolExecutionFailure:
         return None
-    if entry is None or entry.is_directory or entry.size_bytes != stored_size:
-        return None
-    return RecordedSnapshot(snapshot_name, version, stored_size, stored_sha256)
+    return None if stored is None else RecordedSnapshot(snapshot_name, version, *stored)
 
 
 def backup_ref_from_display_path(

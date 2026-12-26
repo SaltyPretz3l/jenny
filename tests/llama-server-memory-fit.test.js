@@ -11,6 +11,7 @@ const {
   memoryDefaultArgs,
   parseFitOutput,
   planLaunchMemory,
+  profileDraftMb,
 } = require('../services/backend/llama-server-memory-fit');
 
 const BINARY = path.join('G:', 'runtime', 'llama-server.exe');
@@ -107,6 +108,42 @@ test('a requested context inside the fit is kept', async () => {
   assert.equal(result.contextSize, 65_536);
   assert.equal(result.fittedContext, 194_048);
   assert.deepEqual(result.extraArgs, ['-np', '1', '-ctk', 'q8_0', '-ctv', 'q8_0', '-ngl', 'all', '--fit-target', '1024']);
+});
+
+// 2026-12-22, RTX 5090: a 1797 MiB DFlash drafter named in a model's extra arguments used 2371 MiB at 32K context
+// and 2100 MiB at 256K, and nothing reserved it.
+const DRAFTER = 'G:/models/qwen/dflash.gguf';
+const DRAFT_FILES = { [TOOL]: 1, [DRAFTER]: 1797 * MIB };
+
+test('a draft model named in the profile arguments is reserved in the dry run', async () => {
+  for (const [args, serverMargin] of [
+    // llama.cpp cannot measure a DFlash drafter in its own fit, so the server's margin carries it too.
+    [['--spec-type', 'draft-dflash2', '--spec-draft-model', DRAFTER], 1024 + 2821],
+    [['--spec-type=draft-simple', `--spec_draft_model=${DRAFTER}`], 1024],
+    [['--spec-type', 'draft-simple', '-md', DRAFTER, '-ngld', 'all'], 1024],
+  ]) {
+    const exec = makeExec('-c 194048 -ngl -1\n');
+    const result = await plan({ profileExtraArgs: args, fsImpl: makeFs(DRAFT_FILES), execFileImpl: exec.execFileImpl });
+    assert.equal(result.marginMb, 1024 + 1797 + 1024, args.join(' '));
+    assert.equal(exec.calls[0].args[exec.calls[0].args.indexOf('--fit-target') + 1], '3845');
+    assert.equal(result.contextSize, 194_048);
+    assert.equal(result.extraArgs.at(-1), String(serverMargin), args.join(' '));
+  }
+});
+
+test('profile drafting that loads nothing on the GPU reserves nothing', () => {
+  const mb = (...args) => profileDraftMb(args, makeFs(DRAFT_FILES));
+  assert.equal(mb('--spec-type', 'draft-dflash2', '--spec-draft-model', DRAFTER), 2821);
+  assert.equal(mb('--spec-type', 'draft-mtp'), 1024, 'a head inside the model still needs its context');
+  assert.equal(mb('--spec-type', 'draft-simple', '-md', 'G:/gone.gguf'), 1024);
+  assert.equal(mb('--spec-type', 'ngram-simple', '-md', DRAFTER), 0);
+  assert.equal(mb('--spec-type', 'draft-simple', '-md', DRAFTER, '-ngld', '0'), 0);
+  assert.equal(mb('--spec-type', 'draft-simple', '-md', DRAFTER, '--spec-draft-device', 'none'), 0);
+  assert.equal(mb(), 0);
+  const beside = path.join(path.dirname(path.resolve(BINARY)), 'draft.gguf');
+  assert.equal(profileDraftMb(['--spec-type', 'draft-simple', '-md', 'draft.gguf'], makeFs({ [beside]: 1797 * MIB }), path.resolve(BINARY)), 2821,
+    'JB-357: a relative path is read from the folder llama-server runs in');
+  assert.equal(profileDraftMb(null), 0);
 });
 
 test('the cap never drops below the floor context', async () => {

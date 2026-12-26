@@ -208,6 +208,47 @@ test('unknown capacity admits no mail and records budget_unknown', (t) => {
     service: hooked.service, sessionId: hooked.id, turnId: 'turn_1', userMessageId: 'u1', preparedMessages: [], supportsMail: () => true,
   });
   assert.equal(viaHook.snapshot.deferred_reason, 'budget_unknown');
+  // An engine that reports no window yet: the window this chat last recorded with the same model is used.
+  const recorded = setup(t, { inbox: [F.makeInbox(1)], status: null });
+  recorded.store.setSessionContextUsage(recorded.id, { version: 1, used_tokens: 10, context_window: 32768, model: 'local-a', usage_source: 'provider' });
+  const admit = model => admitSessionMailForTurn({
+    service: recorded.service, sessionId: recorded.id, turnId: 'turn_1', userMessageId: 'u1', model,
+    preparedMessages: [{ role: 'user', content: 'short prompt' }], supportsMail: () => true, now: F.iso(),
+  });
+  // A window recorded with another model (or with no model named) is not this turn's window.
+  assert.equal(admit('cloud-b').snapshot.deferred_reason, 'budget_unknown');
+  assert.equal(admit('').snapshot.deferred_reason, 'budget_unknown');
+  assert.equal(admit('local-a').published, true);
+  // A helper's first turn has no record yet: its parent's record for the same model stands in.
+  const parent = setup(t, { status: null });
+  parent.store.setSessionContextUsage(parent.id, { version: 1, used_tokens: 10, context_window: 32768, model: 'local-a', usage_source: 'provider' });
+  const helperId = 'sess_child_' + 'a'.repeat(64);
+  parent.store.createSessionWithId(helperId, { title: 'Helper', sessionType: 'helper', helperMeta: {
+    schema_version: 1, helper_id: 'childwork_' + 'a'.repeat(64), parent_session_id: parent.id, root_run_id: 'run_1', depth: 1 } });
+  parent.store.appendMessage(helperId, { id: 'hu1', role: 'user', content: 'the task', turn_id: 'turn_h' });
+  const helperMail = createSessionMailStore(parent.store);
+  assert.equal(helperMail.mutate(helperId, ({ mail }) => ({ mail: { ...mail, inbox: [F.makeInbox(1)], next_receive_sequence: 2 } })).ok, true);
+  const admitHelper = model => admitSessionMailForTurn({
+    service: parent.service, sessionId: helperId, turnId: 'turn_h', userMessageId: 'hu1', model,
+    preparedMessages: [{ role: 'user', content: 'the task' }], supportsMail: () => true, now: F.iso(),
+  });
+  assert.equal(admitHelper('cloud-b').snapshot.deferred_reason, 'budget_unknown');
+  assert.equal(admitHelper('local-a').published, true);
+});
+
+test('a chat with no recorded window takes the one its report\'s sender recorded with the same model', (t) => {
+  const env = setup(t, { status: null });
+  const sender = env.store.createSession({ title: 'Sender' });
+  env.store.setSessionContextUsage(sender.id, { version: 1, used_tokens: 10, context_window: 32768, model: 'local-a', usage_source: 'provider' });
+  const record = F.makeInbox(1, {}, { source: { session_id: sender.id } });
+  assert.equal(env.seed([record]).ok, true);
+  const admit = model => admitSessionMailForTurn({
+    service: env.service, sessionId: env.id, turnId: 'turn_1', userMessageId: 'u1', model,
+    preparedMessages: [{ role: 'user', content: 'wake' }], supportsMail: () => true, now: F.iso(),
+  });
+  assert.equal(admit('cloud-b').snapshot.deferred_reason, 'budget_unknown');
+  assert.equal(admit('').snapshot.deferred_reason, 'budget_unknown');
+  assert.equal(admit('local-a').published, true);
 });
 
 test('the hook derives the remaining budget from the mandatory prompt and the engine window', (t) => {

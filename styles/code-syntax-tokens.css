@@ -1,9 +1,9 @@
 :root {
   --tok-default: var(--widget-tool-code-color);
-  --tok-comment: var(--text-decorative);
+  --tok-comment: oklch(from var(--text-muted) max(l, 0.68) c h);
   --tok-string: var(--accent-amber);
   --tok-number: color-mix(in srgb, var(--tl-status-ok) 65%, var(--text-primary));
-  --tok-keyword: var(--accent-primary);
+  --tok-keyword: oklch(from var(--accent-primary) max(l, 0.68) c h);
   --tok-type: var(--accent-cyan);
   --tok-function: color-mix(in srgb, var(--accent-amber) 55%, var(--text-primary));
   --tok-delimiter: var(--text-secondary);
@@ -13,8 +13,23 @@
   --tok-tag: var(--accent-primary);
   --tok-operator: var(--text-secondary);
   --tok-regexp: color-mix(in srgb, var(--tl-status-error) 70%, var(--text-primary));
-  --tok-constant: var(--accent-strong);
+  --tok-constant: oklch(from var(--accent-strong) max(l, 0.68) c h);
   --tok-annotation: color-mix(in srgb, var(--accent-amber) 60%, var(--text-primary));
+}
+
+/* Accents are picked for fills and links; as code on a light card they fade. Each keeps its hue and is
+   darkened until it reads at 4.5:1 on the code card and on added and removed diff lines (gate 1.9). */
+:root[data-scheme="light"] {
+  --tok-comment: oklch(from var(--text-muted) min(l, 0.41) c h);
+  --tok-string: oklch(from var(--accent-amber) min(l, 0.41) c h);
+  --tok-keyword: oklch(from var(--accent-primary) min(l, 0.41) c h);
+  --tok-type: oklch(from var(--accent-cyan) min(l, 0.41) c h);
+  --tok-function: oklch(from var(--accent-amber) min(l, 0.38) calc(c * 0.6) h);
+  --tok-variable: oklch(from var(--accent-cyan) min(l, 0.38) calc(c * 0.6) h);
+  --tok-constant: oklch(from var(--accent-strong) min(l, 0.41) c h);
+  --tok-annotation: oklch(from var(--accent-amber) min(l, 0.4) calc(c * 0.7) h);
+  --tok-delimiter: oklch(from var(--text-secondary) min(l, 0.41) c h);
+  --tok-operator: var(--tok-delimiter);
 }
 
 .tok-default { color: var(--tok-default); }

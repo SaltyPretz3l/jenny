@@ -46,8 +46,15 @@
   text-overflow: ellipsis;
 }
 
-/* A model load: the name gives way and the "· m:ss" clock stays whole (gate 2026-12-12: a long
-   model name clipped the clock at every width). */
+/* One tight row: a long model name yields before the Team tab does. */
+@media (min-width: 1200px) and (max-width: 1520px) {
+  .workbench-health-pill { max-inline-size: 14ch; }
+  .titlebar-status .titlebar-palette-keys { display: none; }
+}
+
+.workbench-health-pill.workbench-health-pill--state { max-inline-size: 32ch; }
+
+/* A model load: the name gives way and the "· m:ss" clock stays whole. */
 .workbench-health-pill-label--clocked {
   display: inline-flex;
   min-width: 0;

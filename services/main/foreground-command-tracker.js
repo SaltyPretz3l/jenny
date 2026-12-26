@@ -13,12 +13,13 @@
 // never enters the Finished fold (the chat timeline row already owns its history).
 
 const { isFeatureEnabledByDefault } = require('../feature-flags');
+const { displayPartial } = require('../tools/progress-notice');
 
 const FOREGROUND_JOB_PREFIX = 'fg:';
 const PROMOTE_DELAY_MS = 4_000;
 const MAX_COMMAND_CHARS = 400;
 const MAX_OUTPUT_CHARS = 16_000;
-const MAX_ACTIVE_COMMANDS = 32;
+const MAX_ACTIVE_COMMANDS = 128; // past every chat's tools running at once: the oldest is dropped while it still runs
 const TRACKED_FOREGROUND_TOOLS = new Set(['run_command', 'run_temp_script', 'python_execute']);
 
 function isForegroundControlsEnabled(env = process.env) {
@@ -184,7 +185,7 @@ function createForegroundCommandTracker({
         entry.output = combined;
       }
     }
-    entry.partial = typeof partial === 'string' ? partial.slice(0, 4000) : '';
+    entry.partial = typeof partial === 'string' ? displayPartial(partial).slice(0, 4000) : '';
     return true;
   }
 

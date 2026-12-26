@@ -53,7 +53,7 @@ function makeHarness(overrides = {}) {
     setFollowDecorations(id, decorations) { const doc = docs.get(id); if (doc) doc.decorations = decorations; },
     closeDocument(id) { calls.closedDocs.push(id); docs.delete(id); },
     editorFor(id) {
-      if (!docs.has(id) || ide.activeTabPath !== id) return null;
+      if (!(docs.has(id) || id in env.files) || ide.activeTabPath !== id) return null;
       return {
         getVisibleRanges: () => [{ startLineNumber: 1, endLineNumber: env.visibleTo || 40 }],
         getDomNode: () => ({ addEventListener: (type, fn) => { env.userInput = { ...env.userInput, [type]: fn }; } }),
@@ -122,6 +122,9 @@ function delta(callId, text, toolName = 'write_file') {
   return { type: 'tool_input_delta', sessionId: 's1', streamId: 'st1', toolCallId: callId, toolName, argumentsDelta: text, argumentsBytes: bytes, sequence: 1 };
 }
 const result = (callId, extra = {}) => ({ type: 'tool_result', streamId: 'st1', toolName: 'write_file', callId, isError: false, ...extra });
+
+// One stream event, and the draft's repaint after it.
+const note = async (h, event) => { h.store.noteStreamEvent(event); await flush(); };
 
 test('a streamed new file opens a read-only draft tab, takes the editor when safe and grows in place', async () => {
   const h = makeHarness();
@@ -270,8 +273,7 @@ test('written: the showing draft gives way to the real file, a background draft 
 test('a waiting draft says it is not saved yet; denied, failed and stopped drafts stay with Close draft', async () => {
   const h = makeHarness();
   h.store.noteStreamEvent(delta('c1', '{"path":"a.txt","content":"x"}'));
-  h.store.noteStreamEvent({ type: 'tool_approval_needed', sessionId: 's1', streamId: 'st1', toolName: 'write_file', callId: 'c1', input: { path: 'a.txt', content: 'x' } });
-  await flush();
+  await note(h, { type: 'tool_approval_needed', sessionId: 's1', streamId: 'st1', toolName: 'write_file', callId: 'c1', input: { path: 'a.txt', content: 'x' } });
   const id = draftId('c1');
   assert.equal(h.stripText(), 'Draft finished. It is saved only if you allow it in the chat.');
   assert.equal(h.strip().querySelector('.status-dot--pending') !== null, true);
@@ -279,26 +281,31 @@ test('a waiting draft says it is not saved yet; denied, failed and stopped draft
   assert.equal(ideStateUtils.getTab(h.ide, id).live, false);
   assert.equal(h.docs.get(id).decorations.length, 0, 'no caret once the text is whole');
 
-  h.store.noteStreamEvent(result('c1', { approvalState: 'denied', isError: true }));
-  await flush();
+  await note(h, result('c1', { approvalState: 'denied', isError: true }));
   assert.equal(h.stripText(), 'Denied. Nothing was saved.');
   assert.equal(h.strip().querySelector('.ide-follow-strip-meta').textContent, '');
   h.click('close');
   assert.equal(ideStateUtils.getTab(h.ide, id), null);
   assert.equal(h.stripShown(), false);
 
-  h.store.noteStreamEvent(delta('c2', '{"path":"b.txt","content":"x"}'));
-  await flush();
-  h.store.noteStreamEvent(result('c2', { isError: true }));
-  await flush();
+  await note(h, delta('c2', '{"path":"b.txt","content":"x"}'));
+  await note(h, result('c2', { isError: true }));
   assert.equal(h.stripText(), 'This change did not apply. Nothing was saved.');
 
-  h.store.noteStreamEvent(delta('c3', '{"path":"c.txt","content":"x'));
-  await flush();
-  h.store.noteStreamEvent({ type: 'error', streamId: 'st1' });
-  await flush();
+  await note(h, delta('c3', '{"path":"c.txt","content":"x'));
+  await note(h, { type: 'error', streamId: 'st1' });
   assert.equal(h.ide.activeTabPath, draftId('c3'));
   assert.equal(h.stripText(), 'Stopped. Nothing was saved.');
+});
+
+test('an edit that arrives whole, and waits for an answer, shows its first change', async () => {
+  const h = makeHarness({ files: { 'src/a.js': `${Array.from({ length: 90 }, (_, i) => `line ${i + 1}`).join('\n')}\n` } });
+  const input = { path: 'src/a.js', old_string: 'line 75', new_string: 'LINE 75' };
+  await note(h, { type: 'tool_approval_needed', sessionId: 's1', streamId: 'st1', toolName: 'edit_file', callId: 'e1', input,
+    exact_approval: { schema_version: 1, fields: [], bytes: 9, sha256: 'f'.repeat(64) } });
+  assert.deepEqual(h.calls.reveals, [['center', 76]], 'the new line 75, under the old one');
+  await note(h, result('e1', { toolName: 'edit_file' }));
+  assert.deepEqual(h.calls.reveals.at(-1), ['center', 75], 'the written file opens at the change too');
 });
 
 test('at most two ended drafts stay open', async () => {
@@ -315,8 +322,7 @@ test('at most two ended drafts stay open', async () => {
 
 test('a change to an existing file shows in place: replaced lines kept, new lines beneath, old line numbers', async () => {
   const h = makeHarness({ files: { 'src/a.js': 'one\ntwo\nthree\n' } });
-  h.store.noteStreamEvent(delta('e1', '{"path":"src/a.js","old_string":"two","new_string":"TW', 'edit_file'));
-  await flush();
+  await note(h, delta('e1', '{"path":"src/a.js","old_string":"two","new_string":"TW', 'edit_file'));
   const doc = h.docs.get(draftId('e1'));
   assert.equal(doc.text, 'one\ntwo\nTW\nthree\n');
   assert.equal(h.stripText(), 'Jenny is changing this file');
@@ -327,23 +333,20 @@ test('a change to an existing file shows in place: replaced lines kept, new line
   assert.equal(doc.decorations[1].options.linesDecorationsClassName, 'ide-follow-sign--added');
   assert.deepEqual([1, 2, 3, 4].map((line) => doc.lineNumbers(line)), ['1', '2', '2', '3']);
 
-  h.store.noteStreamEvent(delta('e1', 'O"}', 'edit_file'));
-  await flush();
+  await note(h, delta('e1', 'O"}', 'edit_file'));
   assert.equal(doc.text, 'one\ntwo\nTWO\nthree\n');
 });
 
 test('a change to a file that is not there shows its new text only', async () => {
   const h = makeHarness();
-  h.store.noteStreamEvent(delta('e1', '{"path":"new.js","old_string":"a","new_string":"b"}', 'edit_file'));
-  await flush();
+  await note(h, delta('e1', '{"path":"new.js","old_string":"a","new_string":"b"}', 'edit_file'));
   assert.equal(h.docs.get(draftId('e1')).text, '\nb');
 });
 
 test('a path outside the open folder, a folder path, or no open folder gets no draft', async () => {
   const h = makeHarness();
   h.store.noteStreamEvent(delta('c1', '{"path":"D:/elsewhere/a.txt","content":"x'));
-  h.store.noteStreamEvent(delta('c2', '{"path":"../up.txt","content":"x'));
-  await flush();
+  await note(h, delta('c2', '{"path":"../up.txt","content":"x'));
   h.store.requestReveal('c1');
   await flush();
   assert.equal(h.ide.openTabs.length, 0);
@@ -352,22 +355,19 @@ test('a path outside the open folder, a folder path, or no open folder gets no d
 
 test('an absolute path inside the open folder opens by its relative path', async () => {
   const h = makeHarness();
-  h.store.noteStreamEvent(delta('c1', '{"path":"C:\\\\work\\\\app\\\\src\\\\a.js","content":"x'));
-  await flush();
+  await note(h, delta('c1', '{"path":"C:\\\\work\\\\app\\\\src\\\\a.js","content":"x'));
   assert.equal(ideStateUtils.getTab(h.ide, draftId('c1')).filePath, 'src/a.js');
 });
 
 test('a draft tab the user closed stays closed until they ask for it again', async () => {
   const h = makeHarness();
-  h.store.noteStreamEvent(delta('c1', '{"path":"a.txt","content":"x'));
-  await flush();
+  await note(h, delta('c1', '{"path":"a.txt","content":"x'));
   const id = draftId('c1');
   ideStateUtils.closeTab(h.ide, id); // the tab strip's close: the tab and its document
   h.docs.delete(id);
   h.controller.sync();
   assert.equal(h.stripShown(), false);
-  h.store.noteStreamEvent(delta('c1', 'y'));
-  await flush();
+  await note(h, delta('c1', 'y'));
   assert.equal(ideStateUtils.getTab(h.ide, id), null);
 
   h.store.requestReveal('c1');
@@ -378,8 +378,7 @@ test('a draft tab the user closed stays closed until they ask for it again', asy
 
 test('an engine with no argument stream: the draft appears whole when approval is asked', async () => {
   const h = makeHarness();
-  h.store.noteStreamEvent({ type: 'tool_use', sessionId: 's1', streamId: 'st1', toolName: 'write_file', callId: 'w1', input: { path: 'a.txt', content: 'all of it' }, status: 'requested' });
-  await flush();
+  await note(h, { type: 'tool_use', sessionId: 's1', streamId: 'st1', toolName: 'write_file', callId: 'w1', input: { path: 'a.txt', content: 'all of it' }, status: 'requested' });
   assert.equal(h.ide.openTabs.length, 0);
   h.store.noteStreamEvent({
     type: 'tool_approval_needed', sessionId: 's1', streamId: 'st1', toolName: 'write_file', callId: 'w1',
@@ -403,23 +402,20 @@ test('an engine with no argument stream, no approval: the written file opens whe
   const h = makeHarness();
   const use = (callId, path) => ({ type: 'tool_use', sessionId: 's1', streamId: 'st1', toolName: 'write_file', callId, input: { path, content: 'x' }, status: 'requested' });
   h.store.noteStreamEvent(use('w1', 'a.txt'));
-  h.store.noteStreamEvent(result('w1'));
-  await flush();
+  await note(h, result('w1'));
   assert.deepEqual(h.calls.opened, [['a.txt', { preview: true }]]);
   assert.equal(h.calls.taken, 1);
   assert.equal(h.ide.openTabs.some((tab) => tab.draft === true), false);
 
   h.env.safe = false;
   h.store.noteStreamEvent(use('w2', 'b.txt'));
-  h.store.noteStreamEvent(result('w2'));
-  await flush();
+  await note(h, result('w2'));
   assert.equal(h.calls.opened.length, 1);
 });
 
 test('a file too large to show says so and keeps Stop', async () => {
   const h = makeHarness();
-  h.store.noteStreamEvent(delta('c1', '{"path":"big.txt","content":"x'));
-  await flush();
+  await note(h, delta('c1', '{"path":"big.txt","content":"x'));
   const call = h.store.getCall('c1');
   call.tooLarge = true;
   call.bytes = 3 * 1024 * 1024;
@@ -433,8 +429,7 @@ test('a file too large to show says so and keeps Stop', async () => {
 test('the switch: hidden with the feature off, toggling persists and releases every draft', async () => {
   const h = makeHarness();
   assert.equal(h.controller.getSwitch(), true);
-  h.store.noteStreamEvent(delta('c1', '{"path":"a.txt","content":"x'));
-  await flush();
+  await note(h, delta('c1', '{"path":"a.txt","content":"x'));
   assert.equal(h.ide.openTabs.length, 1);
 
   assert.equal(h.controller.toggleSwitch(), false);
@@ -442,13 +437,11 @@ test('the switch: hidden with the feature off, toggling persists and releases ev
   assert.equal(h.calls.persisted, 1);
   assert.equal(h.ide.openTabs.length, 0, 'switching off closes the drafts');
   assert.equal(h.stripShown(), false);
-  h.store.noteStreamEvent(delta('c2', '{"path":"b.txt","content":"x'));
-  await flush();
+  await note(h, delta('c2', '{"path":"b.txt","content":"x'));
   assert.equal(h.ide.openTabs.length, 0);
 
   assert.equal(h.controller.toggleSwitch(), true);
-  h.store.noteStreamEvent(delta('c3', '{"path":"c.txt","content":"x'));
-  await flush();
+  await note(h, delta('c3', '{"path":"c.txt","content":"x'));
   assert.equal(h.ide.openTabs.length, 1);
 
   h.env.flag = false;
@@ -474,27 +467,22 @@ test('the palette entry toggles the switch and shows only in the Workspace with 
 
 test('a released call, a folder switch and dispose close the drafts', async () => {
   const h = makeHarness();
-  h.store.noteStreamEvent(delta('c1', '{"path":"a.txt","content":"x'));
-  await flush();
-  h.store.noteStreamEvent({ type: 'stream_reset', streamId: 'st1' });
-  await flush();
+  await note(h, delta('c1', '{"path":"a.txt","content":"x'));
+  await note(h, { type: 'stream_reset', streamId: 'st1' });
   assert.equal(h.ide.openTabs.length, 0);
 
-  h.store.noteStreamEvent(delta('c2', '{"path":"b.txt","content":"x'));
-  await flush();
+  await note(h, delta('c2', '{"path":"b.txt","content":"x'));
   h.controller.closeAll();
   assert.equal(h.ide.openTabs.length, 0);
   assert.equal(h.stripShown(), false);
 
-  h.store.noteStreamEvent(delta('c3', '{"path":"c.txt","content":"x'));
-  await flush();
+  await note(h, delta('c3', '{"path":"c.txt","content":"x'));
   assert.equal(h.ide.openTabs.length, 1);
   h.controller.dispose();
   assert.equal(h.ide.openTabs.length, 0);
   assert.equal(h.strip(), null);
   assert.equal(h.listeners.size, 0);
-  h.store.noteStreamEvent(delta('c4', '{"path":"d.txt","content":"x'));
-  await flush();
+  await note(h, delta('c4', '{"path":"d.txt","content":"x'));
   assert.equal(h.ide.openTabs.length, 0, 'a disposed controller no longer listens');
 });
 
@@ -522,8 +510,7 @@ test('calls already live when the controller is built are picked up, and no hub 
 test('the tab limit and a failed open leave nothing behind', async () => {
   const h = makeHarness();
   for (let i = 0; i < 64; i += 1) ideStateUtils.openTab(h.ide, `f${i}.txt`);
-  h.store.noteStreamEvent(delta('c1', '{"path":"a.txt","content":"x'));
-  await flush();
+  await note(h, delta('c1', '{"path":"a.txt","content":"x'));
   assert.equal(h.ide.openTabs.length, 64);
   assert.deepEqual(h.calls.closedDocs, [draftId('c1')]);
   assert.equal(h.ide.activeTabPath, 'f63.txt');
@@ -538,20 +525,17 @@ test('the tab limit and a failed open leave nothing behind', async () => {
 test('text that arrives before the path opens an unnamed draft, which takes its name when the path arrives', async () => {
   const h = makeHarness();
   const id = draftId('c1');
-  h.store.noteStreamEvent(delta('c1', '{"content":"one\ntw'));
-  await flush();
+  await note(h, delta('c1', '{"content":"one\ntw'));
   assert.equal(h.ide.activeTabPath, id, 'the draft shows while the path is still unknown');
   assert.equal(ideStateUtils.getTab(h.ide, id).label, 'New File');
   assert.equal(h.docs.get(id).text, 'one\ntw');
   assert.equal(h.stripText(), 'Jenny is writing this file');
 
-  h.store.noteStreamEvent(delta('c1', 'o\nthree'));
-  await flush();
+  await note(h, delta('c1', 'o\nthree'));
   assert.equal(h.docs.get(id).text, 'one\ntwo\nthree');
   assert.deepEqual(h.docs.get(id).writes, ['splice']);
 
-  h.store.noteStreamEvent(delta('c1', '","path":"src/a.js"}'));
-  await flush();
+  await note(h, delta('c1', '","path":"src/a.js"}'));
   const tab = ideStateUtils.getTab(h.ide, id);
   assert.equal(tab.label, 'a.js');
   assert.equal(tab.filePath, 'src/a.js');
@@ -559,8 +543,7 @@ test('text that arrives before the path opens an unnamed draft, which takes its 
   assert.equal(h.docs.get(id).text, 'one\ntwo\nthree', 'naming the draft keeps its text');
   assert.equal(h.ide.activeTabPath, id);
 
-  h.store.noteStreamEvent(result('c1'));
-  await flush();
+  await note(h, result('c1'));
   assert.deepEqual(h.calls.opened, [['src/a.js', { preview: true }]], 'the written file takes the draft\'s place');
   assert.equal(ideStateUtils.getTab(h.ide, id), null);
 });
@@ -576,24 +559,20 @@ test('the Watch link shows an unnamed draft, and a path outside the open folder 
   assert.equal(h.ide.activeTabPath, draftId('c1'));
   assert.equal(h.docs.get(draftId('c1')).text, 'x');
 
-  h.store.noteStreamEvent(delta('c1', '","path":"C:/elsewhere/a.js"}'));
-  await flush();
+  await note(h, delta('c1', '","path":"C:/elsewhere/a.js"}'));
   assert.equal(ideStateUtils.getTab(h.ide, draftId('c1')), null, 'a file outside the folder gets no draft');
   assert.deepEqual(h.calls.closedDocs, [draftId('c1')]);
   assert.equal(h.stripShown(), false);
 
   h.store.noteStreamEvent(delta('c1', ' '));
-  h.store.noteStreamEvent(result('c1'));
-  await flush();
+  await note(h, result('c1'));
   assert.deepEqual(h.calls.opened, [], 'nothing follows a closed draft');
 });
 
 test('an edit whose path is still unknown waits for it', async () => {
   const h = makeHarness({ files: { 'a.txt': 'old\n' } });
-  h.store.noteStreamEvent(delta('c1', '{"new_string":"new","old_string":"old', 'edit_file'));
-  await flush();
+  await note(h, delta('c1', '{"new_string":"new","old_string":"old', 'edit_file'));
   assert.equal(h.ide.openTabs.length, 0);
-  h.store.noteStreamEvent(delta('c1', '","file_path":"a.txt"}', 'edit_file'));
-  await flush();
+  await note(h, delta('c1', '","file_path":"a.txt"}', 'edit_file'));
   assert.equal(h.ide.openTabs.length, 1);
 });

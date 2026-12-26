@@ -497,7 +497,7 @@ const frame = (state, over = {}) => ({ team_id: TEAM, type: 'jenny_stream', chan
   served_by: null, reason: null, message_id: null, ...over });
 const frameOf = (h, root = 'msg_root') => h.chat.jennyFrame(TEAM, CHAN, root);
 
-test('jenny_stream: the latest frame per thread is kept, done drops it, failed stays until a new ask or the thread closes, and the count is bounded', async (t) => {
+test('jenny_stream: the latest frame per thread is kept, done drops it, failed stays until a new ask, and the count is bounded', async (t) => {
   const h = open();
   t.after(h.restore);
   h.chat.sync([snapshot()]);
@@ -520,7 +520,7 @@ test('jenny_stream: the latest frame per thread is kept, done drops it, failed s
   assert.equal(frameOf(h).ask_id, 'ask_2', 'a done of an older ask drops nothing');
   push(h, frame('failed', { ask_id: 'ask_2' }));
   h.chat.watchThread(TEAM, CHAN, 'msg_root')();
-  assert.equal(frameOf(h), null, 'closing the thread forgets a failed frame');
+  assert.equal(frameOf(h).state, 'failed', 'closing the thread keeps it: the channel says the reply failed');
   const count = told.length;
   push(h, frame('exploding'));
   push(h, frame('waiting', { root_id: 7 }));

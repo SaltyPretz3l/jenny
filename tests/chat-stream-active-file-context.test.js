@@ -562,3 +562,13 @@ test('row 214 S7: active file and @-mentions follow links to a credentials folde
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('row 257: a helper session is treated as memory opted out in the turn policy; an ordinary chat is not', async () => {
+  const policyFor = async (sessionSummary) => (await assembleContextForChat(
+    withProjectAuthority({ featureFlags: {}, configService: { getState: () => ({ memory: {} }) }, _emitServiceLog() {} }),
+    makeOptions({ activeFileContext: null, sessionSummary, contextPreferences: normalizeContextPreferences({
+      history_scope: 'fresh', include_personality: false, include_git_context: false, include_codebase_context: false }) }),
+  )).memoryPolicy;
+  assert.equal((await policyFor({ id: 'h1', session_type: 'helper' })).capture, 'off');
+  assert.equal((await policyFor({ id: 'c1', session_type: 'chat' })).capture, 'auto');
+});

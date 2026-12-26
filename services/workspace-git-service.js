@@ -48,6 +48,7 @@ const {
 } = require('./workspace-git-parsers');
 const { buildPathLogHint } = require('./workspace-ide-path-guard');
 const { createWorkspaceGitExtras } = require('./workspace-git-service-extras');
+const { FAST_FORWARD_ARGS, createWorkspaceGitNetwork } = require('./workspace-git-network');
 const { createCheckpointGitExec, createReadOnlyGitExec } = require('./workspace-git-neutralize');
 const { installPrototypeMethods } = require('./shared/install-prototype-methods');
 const { readMethods } = require('./workspace-git-read-ops');
@@ -56,11 +57,14 @@ const { writeMethods } = require('./workspace-git-write-ops');
 // The only git verbs a write may invoke. The guard asserts args[0] is in here,
 // so a buildArgs bug can never smuggle an unexpected mutation past _runWrite.
 // Row 82 G1/G2: `branch` (delete `-d` only) and `apply` (`--cached`, one validated
-// single-file patch), both built in workspace-git-service-extras. No network verb.
+// single-file patch), both built in workspace-git-service-extras. No network verb: those never take this path.
 const WRITE_VERBS = new Set(['add', 'restore', 'commit', 'checkout', 'stash', 'reset', 'update-ref', 'branch', 'apply']);
 
-function assertWriteVerb(verb) {
-  if (!WRITE_VERBS.has(verb)) {
+// Row 269: Pull's local half is the one merge, and only as a pure fast-forward.
+function assertWriteVerb(verb, args = [verb]) {
+  const fastForward = verb === 'merge' && args.length === FAST_FORWARD_ARGS.length + 1
+    && FAST_FORWARD_ARGS.every((arg, index) => args[index] === arg) && /^refs\/remotes\/[^\s]+$/.test(args[args.length - 1]);
+  if (!fastForward && !WRITE_VERBS.has(verb)) {
     throw new Error(`workspace-git write guard: unexpected git verb "${verb}"`);
   }
 }
@@ -131,6 +135,8 @@ class WorkspaceGitService {
     // Row 82 G1/G2 verbs (commit / stash options, index and commit reads, branch -d,
     // apply --cached) run through this instance's _withRepo / _runWrite envelopes.
     this._extras = createWorkspaceGitExtras(this);
+    // Row 269: fetch, pull, push and publish (workspace-git-network).
+    this._network = createWorkspaceGitNetwork(this);
   }
 
   _log(level, event, details = {}) {
@@ -258,7 +264,7 @@ class WorkspaceGitService {
   // realpath contains every path, builds argv from validated inputs only,
   // asserts the verb is in the write allowlist, then executes. Returns a clean
   // degrade shape (ok:false) or { ok:true, root, safePaths, stdout, stderr }.
-  async _runWrite(op, { validate = null, validatePaths = [], buildArgs, signal = null, timeoutMs = null }) {
+  async _runWrite(op, { validate = null, validatePaths = [], buildArgs, signal = null, timeoutMs = null, onOutput = null }) {
     if (!this._gitEnabled()) {
       return this._unavailable(op, 'feature_disabled');
     }
@@ -279,6 +285,7 @@ class WorkspaceGitService {
               validatePaths,
               buildArgs,
               timeoutMs,
+              onOutput,
             }));
           } catch (error) {
             if (isWorkspaceGitResourceError(error)) return this._unavailable(op, error.reason);
@@ -291,7 +298,7 @@ class WorkspaceGitService {
     }
   }
 
-  async _runWriteOperation(op, { operation, validate, validatePaths, buildArgs, timeoutMs = null }) {
+  async _runWriteOperation(op, { operation, validate, validatePaths, buildArgs, timeoutMs = null, onOutput = null }) {
     const root = operation.root;
     if (!operation.isCurrent()) return this._unavailable(op, 'root_changed');
     const detect = await detectRepoScope(this._exec, root, { signal: operation.signal, fs: this._fs, isCurrent: operation.isCurrent });
@@ -330,7 +337,7 @@ class WorkspaceGitService {
     // the first failure, and `finish` (its non-git side effect) runs only after all succeed.
     const commands = Array.isArray(command?.commands) ? command.commands : [command];
     const argvs = commands.map((each) => (Array.isArray(each) ? each : each?.args));
-    for (const args of argvs) assertWriteVerb(args[0]);
+    for (const args of argvs) assertWriteVerb(args[0], args);
     let r = { stdout: '', stderr: '' };
     for (const [index, each] of commands.entries()) {
       // User-initiated writes run the repository's filters, as in any editor (not neutralized).
@@ -338,6 +345,7 @@ class WorkspaceGitService {
         signal: operation.signal,
         input: Array.isArray(each) ? null : each?.input,
         ...(Number.isFinite(timeoutMs) && timeoutMs > 0 ? { timeoutMs } : {}),
+        ...(onOutput ? { onOutput } : {}),
       });
       if (!operation.isCurrent()) return this._unavailable(op, 'root_changed');
       if (!r.success) return this._execFailure(op, r);
@@ -365,6 +373,13 @@ class WorkspaceGitService {
   discardFiles(options = {}) { return this._extras.discardFiles(options); }
   deleteBranch(options = {}) { return this._extras.deleteBranch(options); }
   applyPatch(options = {}) { return this._extras.applyPatch(options); }
+
+  // Row 269 remote state and network steps (workspace-git-network): owner-pressed only.
+  getRemoteState(options = {}) { return this._network.getRemoteState(options); }
+  fetch(options = {}) { return this._network.fetch(options); }
+  pull(options = {}) { return this._network.pull(options); }
+  push(options = {}) { return this._network.push(options); }
+  publish(options = {}) { return this._network.publish(options); }
 
   createCheckpoint(options = {}) { return this._checkpoints.createCheckpoint(options); }
 

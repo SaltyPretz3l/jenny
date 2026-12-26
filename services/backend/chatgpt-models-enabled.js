@@ -12,6 +12,12 @@ function chatgptModelsEnabled(configService) {
   }
 }
 
+// Whether the app's loaded model is a ChatGPT one, so its sidecar stack holds an access token that a later
+// sign-in or sign-out makes stale. Any other engine was given none.
+function chatgptTokenHeld(service) {
+  return String(service?.currentEngineType || '').trim().toLowerCase() === 'chatgpt';
+}
+
 // The retired ChatGPT plugin's on/off choice, read once from its old store
 // files (left on disk): enabled -> true; removed by the user, or turned off after it was
 // on (the migration enabled it, or a retained generation shows it active) ->
@@ -27,5 +33,6 @@ function chatgptChoiceFromRetiredPlugin({ receipt = null, desiredState = '', eve
 
 module.exports = {
   chatgptModelsEnabled,
+  chatgptTokenHeld,
   chatgptChoiceFromRetiredPlugin,
 };

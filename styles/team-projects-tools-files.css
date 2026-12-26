@@ -546,7 +546,3 @@
   font-size: var(--font-size-body);
   color: var(--text-primary);
 }
-
-.team-page .team-set-summary {
-  margin-top: var(--space-6);
-}

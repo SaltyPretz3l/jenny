@@ -273,6 +273,7 @@ test('composer vision gate disables and clears Send as model capability and imag
   assert.equal(document.getElementById('composerSendDisabledReason').textContent, '');
 
   state.attachments.queued = Array.from({ length: 5 }, () => ({ kind: 'image' }));
+  state.status.effective_context_length = 4500; // room for four
   pipeline.renderComposerState();
   assert.equal(document.getElementById('sendButton').disabled, true);
   assert.equal(document.getElementById('composerSendDisabledReason').textContent, 'Remove 1 image to send.');

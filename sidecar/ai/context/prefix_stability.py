@@ -107,10 +107,17 @@ def _message_segment(index: int, message: Mapping[str, Any]) -> Segment:
     images = message.get("images")
     if isinstance(images, list) and images:
         projected["images"] = len(images)
+    tool_calls = message.get("tool_calls")
+    if isinstance(tool_calls, list) and tool_calls:
+        # A saved call repeats its id as call_id; no engine sends it.
+        projected["tool_calls"] = [
+            {key: value for key, value in call.items() if key != "call_id"}
+            if isinstance(call, Mapping) else call
+            for call in tool_calls
+        ]
     text = _canonical(projected)
     content = message.get("content")
     chars = len(content) if isinstance(content, str) else len(text)
-    tool_calls = message.get("tool_calls")
     if isinstance(tool_calls, list) and tool_calls:
         chars += len(_canonical(tool_calls))
     ephemeral_turn_context = TURN_CONTEXT_BASE_KEY in message or (

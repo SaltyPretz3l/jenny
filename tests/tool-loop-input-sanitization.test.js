@@ -8,6 +8,7 @@ const assert = require('node:assert/strict');
 const {
   REDACTED_PATH_TOKEN,
   redactPathLikeText,
+  redactSecretLikeText,
   sanitizeApprovalReason,
   sanitizeApprovalPolicyText,
   sanitizeToolInputValue,
@@ -176,6 +177,12 @@ test('tool-loop path redaction matches the export redactor on the shared path fi
     const summary = item.input.payload.tool_input_summary;
     assert.notEqual(redactPathLikeText(summary), summary, item.name);
     assert.equal(redactPathLikeText(summary), redactTranscriptPaths(summary), item.name);
+  }
+});
+
+test('an Authorization header loses its token, not only the word before it', () => {
+  for (const text of ['Authorization: Bearer abcdefghijklmnop123', '{"authorization": "Bearer abcdefghijklmnop123"}', '-H Authorization=Bearer abcdefghijklmnop123']) {
+    assert.equal(redactSecretLikeText(text).includes('abcdefghijklmnop123'), false, text);
   }
 });
 

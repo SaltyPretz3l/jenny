@@ -13,25 +13,18 @@ profile. Never resolve the profile from the *requested* engine.
 from __future__ import annotations
 
 import math
-import statistics
-from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from sidecar.ai.config_models import is_cloud_engine_type
 from sidecar.ai.feature_flags import is_resource_discipline_enabled
 from sidecar.ai.host_policy import HOST_EXECUTION_POLICY_VERSION
 from sidecar.ai.routing import subagent_finalization as _subagent_finalization
-from sidecar.ai.routing.loop_cap_scaler import (
-    MAX_SCALE_FACTOR as _SCALER_MAX_FACTOR,
-    SLOW_STEP_SECONDS as _SCALER_SLOW_STEP_SECONDS,
-    LoopCapScaler,
-    scaled_cap,
-)
 from sidecar.runtime.chat_models import TerminalChatStateError
 from sidecar.runtime.turn_state import TERMINAL_SUBCODE_TIMEOUT_TOOL, TURN_STATE_TIMEOUT
 
 if TYPE_CHECKING:
     from sidecar.ai.engines.response_format import ResponseFormat
+    from sidecar.ai.routing.loop_cap_scaler import LoopCapScaler, scaled_cap
 
 AGENT_SURFACE_MAIN = "main"
 AGENT_SURFACE_SUB_AGENT = "sub_agent"
@@ -70,6 +63,7 @@ IMAGE_GENERATE_TIMEOUT_SECONDS = 900.0
 # Row 197: the Live tab's tools. A restart waits for a build (10 min limit in
 # services/run-view/build-step.js), the stop before it and the start after it.
 RUN_VIEW_LOOK_TOOL_ID = "run_view_look"
+VIEW_PICTURE_TOOL_ID = "view_picture"  # a picture attached earlier in this chat
 RUN_VIEW_RESTART_TOOL_ID = "run_view_restart"
 RUN_VIEW_RESTART_TIMEOUT_SECONDS = 720.0
 
@@ -81,11 +75,13 @@ BROWSER_USE_TURN_STEPS = 30  # maxStepsPerTurn in services/browser-use/browser-u
 COMPUTER_USE_TOOL_ID = "computer"
 COMPUTER_USE_TURN_HEADROOM_STEPS = 60
 COMPUTER_USE_TURN_STEPS = COMPUTER_USE_TURN_HEADROOM_STEPS  # compatibility alias
-# 100_000 tools-per-turn segment ceiling + BROWSER_USE_TURN_STEPS + COMPUTER_USE_TURN_HEADROOM_STEPS;
-# continuation_checkpoint enforces the matching ceiling.
-UNLIMITED_LOCAL_SEGMENT_TOOLS = 100_000
+# One turn's hard ceiling, "No limit" and larger settings included: what a paused turn can save.
+# tool_quota_state keeps at most 2,000 call records and a saved turn 16,384 events (3-5 a call,
+# continuation_outcomes). Below it the turn ends as an ordinary tool-limit stop the user can
+# resume; the browser and computer steps still fit under the 2,000.
+UNLIMITED_LOCAL_SEGMENT_TOOLS = 1_900
 UNLIMITED_LOCAL_SEGMENT_ITERATIONS = 100_000
-_MAX_CHECKPOINTED_TOOL_CALLS = 100_090
+MAX_CHECKPOINTED_TOOL_CALLS = 1_990
 
 LOOP_PROFILE_CLOUD = "cloud"
 LOOP_PROFILE_LOCAL = "local"
@@ -152,7 +148,8 @@ def max_iterations_for_mode(config: Any, *, mode: str) -> int:
         value = default if cloud else getattr(config, "max_loop_iterations", default)
     if not cloud and _is_explicit_unlimited(value):
         return UNLIMITED_LOCAL_SEGMENT_ITERATIONS
-    return _safe_iteration_limit(value, default=UNLIMITED_LOCAL_SEGMENT_ITERATIONS if not cloud else default)
+    fallback = UNLIMITED_LOCAL_SEGMENT_ITERATIONS if not cloud else default
+    return _safe_iteration_limit(value, default=fallback)
 
 
 def max_iterations_for_agent_surface(config: Any, *, mode: str, agent_surface: str) -> int:
@@ -230,7 +227,10 @@ def effective_max_tools_per_turn(config: Any) -> int:
     raw = getattr(config, "max_tools_per_turn", 0)
     if _is_explicit_unlimited(raw):
         return UNLIMITED_LOCAL_SEGMENT_TOOLS
-    return _safe_iteration_limit(raw, default=UNLIMITED_LOCAL_SEGMENT_TOOLS)
+    return min(
+        _safe_iteration_limit(raw, default=UNLIMITED_LOCAL_SEGMENT_TOOLS),
+        UNLIMITED_LOCAL_SEGMENT_TOOLS,
+    )
 
 
 def turn_tool_call_limit(config: Any, tool_contract: Any) -> int:
@@ -248,7 +248,7 @@ def turn_tool_call_limit(config: Any, tool_contract: Any) -> int:
     )
     if not extra:
         return limit
-    return max(limit, min(limit + extra, _MAX_CHECKPOINTED_TOOL_CALLS))
+    return max(limit, min(limit + extra, MAX_CHECKPOINTED_TOOL_CALLS))
 
 
 def widen_turn_tool_budget(runtime: Any, config: Any, tool_contract: Any) -> None:
@@ -571,6 +571,14 @@ def resume_iteration_ceiling(runtime: Any, config: Any, request_context: Any) ->
         agent_surface=getattr(request_context, "agent_surface", None),
     )
     return ceiling if base is None else max(ceiling, base * MAX_SCALE_FACTOR)
+
+
+def __getattr__(name: str) -> Any:
+    if name in ("LoopCapScaler", "scaled_cap"):
+        from sidecar.ai.routing import loop_cap_scaler
+
+        return getattr(loop_cap_scaler, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 __all__ = ("LoopCapScaler", "scaled_cap")

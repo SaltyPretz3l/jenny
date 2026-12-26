@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const { createJennyShellBridge, getBridgeChannel } = require('./services/ipc-contract');
+const { exposeBootLocale } = require('./services/boot-locale-bridge');
 
 const PREPARE_DROPPED_PATHS_CHANNEL = getBridgeChannel('attachments.prepareDroppedPaths', 'invoke');
 
@@ -27,3 +28,6 @@ contextBridge.exposeInMainWorld('jennyShell', createJennyShellBridge({
     },
   },
 }));
+
+// The active catalog, before the page's first script runs (services/boot-locale-bridge.js).
+exposeBootLocale({ contextBridge, ipcRenderer, search: globalThis.location?.search });

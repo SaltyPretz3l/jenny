@@ -3,6 +3,7 @@
 // Covers the personal read side: bootstrap, session list, create, snapshot and preferences against a fake backend.
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const os = require('node:os');
 
 const { createRemotePersonalAdapter } = require('../../services/remote/remote-personal-adapter');
 const { createSessionAccess } = require('../../services/remote/remote-session-access');
@@ -51,6 +52,7 @@ function createFakes({ sessions, messages = {}, models, projects } = {}) {
           { id: 'qwen4', label: 'Qwen 4', available: true, engine_type: 'llama-server', digest: 'd', size: 5 },
           { id: 'down', label: 'Down', available: false },
           { id: 'team/shared', label: 'Team', available: true },
+          { id: 'silent', label: 'Silent' },
         ],
       };
     },
@@ -115,7 +117,7 @@ test('the adapter needs its backend and session access and exposes frozen handle
   assert.throws(() => createRemotePersonalAdapter({}), TypeError);
   const adapter = build(createFakes());
   assert.equal(Object.isFrozen(adapter), true);
-  assert.deepEqual(Object.keys(adapter.handlers).sort(), ['remote.bootstrap', 'sessions.create', 'sessions.list', 'sessions.preferences', 'sessions.snapshot']);
+  assert.deepEqual(Object.keys(adapter.handlers).sort(), ['chats.archived', 'remote.bootstrap', 'sessions.create', 'sessions.list', 'sessions.preferences', 'sessions.snapshot']);
 });
 
 test('bootstrap carries projects without folders, models, active runs and counts', async () => {
@@ -126,12 +128,12 @@ test('bootstrap carries projects without folders, models, active runs and counts
     getTeamsSummary: () => [{ team_id: 't1', name: 'Team' }],
   });
   const data = await adapter.handlers['remote.bootstrap'](ACTOR, {});
-  assert.deepEqual(Object.keys(data).sort(), ['active_runs', 'boot_epoch', 'capabilities', 'cursor', 'device', 'inbox_counts', 'models', 'projects', 'teams_summary']);
+  assert.deepEqual(Object.keys(data).sort(), ['active_runs', 'appearance', 'boot_epoch', 'capabilities', 'cursor', 'device', 'inbox_counts', 'models', 'projects', 'teams_summary']);
   assert.equal(data.boot_epoch, 'boot_1');
   assert.equal(data.cursor, 42);
   assert.deepEqual(data.device, { device_id: ACTOR.device_id, label: 'Phone' });
   assert.deepEqual(data.projects, [{ project_id: 'project_general', name: 'General' }, { project_id: 'project_a', name: 'Alpha' }]);
-  assert.deepEqual(data.models.map((m) => m.id), ['qwen4', 'down']);
+  assert.deepEqual(data.models.map((m) => [m.id, m.available]), [['qwen4', true], ['down', false], ['silent', true]]);
   assert.deepEqual(Object.keys(data.models[0]).sort(), ['available', 'engine_type', 'id', 'label', 'provider']);
   assert.deepEqual(data.active_runs, [{ session_id: 's1', stream_id: 'st_s1', state: 'streaming' }]);
   assert.deepEqual(data.inbox_counts, { approvals: 2, questions: 1, parked: 0 });
@@ -169,6 +171,24 @@ test('a locked-down chat is absent from the list and the snapshot answers not_fo
   assert.equal(fakes.calls.setSessionPreferences.length, 0);
 });
 
+test('row 257: a helper session is absent from the list and answers not_found exactly like an unknown id', async () => {
+  const helper = summary('helper1', { session_type: 'helper', helper_meta: { schema_version: 1, helper_id: 'h1', parent_session_id: 's1', root_run_id: 'r1', depth: 1 } });
+  const fakes = createFakes({ sessions: [summary('s1'), helper], messages: { helper1: msgs(2), s1: msgs(2) } });
+  const adapter = build(fakes);
+  const list = await adapter.handlers['sessions.list'](ACTOR, {});
+  assert.deepEqual(list.sessions.map((s) => s.session_id), ['s1']);
+  const refused = await refusal(adapter.handlers['sessions.snapshot'](ACTOR, { session_id: 'helper1' }));
+  const unknown = await refusal(adapter.handlers['sessions.snapshot'](ACTOR, { session_id: 'never_existed' }));
+  assert.equal(refused, 'not_found/null');
+  assert.equal(refused, unknown, 'a helper id is indistinguishable from an unknown id');
+  assert.equal(fakes.calls.getSessionMessages, 0, 'a helper is never read');
+  assert.equal(await refusal(adapter.handlers['sessions.preferences'](ACTOR, { session_id: 'helper1', run_mode: 'plan' })), 'not_found/null');
+  assert.equal(fakes.calls.setSessionPreferences.length, 0);
+  assert.equal(fakes.sessionAccess.isVisible('helper1'), false);
+  assert.equal(fakes.sessionAccess.isVisible('s1'), true, 'the ordinary chat stays visible');
+  assert.equal((await adapter.handlers['sessions.snapshot'](ACTOR, { session_id: 's1' })).session.session_id, 's1');
+});
+
 test('list rows have exactly the row keys; the primary chat is first and filters apply', async () => {
   const fakes = createFakes({
     sessions: [
@@ -180,7 +200,7 @@ test('list rows have exactly the row keys; the primary chat is first and filters
   const all = await adapter.handlers['sessions.list'](ACTOR, {});
   assert.deepEqual(all.sessions.map((s) => s.session_id), ['p0', 'a1', 'g1', 'a2']);
   assert.deepEqual(Object.keys(all.sessions[0]).sort(), [
-    'desktop_only_tools', 'is_primary_jenny', 'is_running', 'last_message_preview', 'model', 'plan_mode', 'project_id', 'run_mode', 'session_id', 'title', 'updated_at', 'waiting_count',
+    'desktop_only_tools', 'is_primary_jenny', 'is_running', 'last_message_preview', 'model', 'pinned', 'plan_mode', 'project_id', 'run_mode', 'session_id', 'title', 'updated_at', 'waiting_count',
   ]);
   const g1 = all.sessions.find((s) => s.session_id === 'g1');
   assert.equal(g1.is_running, true);
@@ -265,6 +285,15 @@ test('create refuses an unknown project and never passes a path, preferences or 
   assert.equal(fakes.calls.createSession[1].projectId, 'project_general');
 });
 
+test('JB-363: a chat made from a phone asks before acting when Desktop starts new chats in Auto', async () => {
+  for (const [mode, preferences] of [['auto', { run_mode: 'ask' }], ['plan', undefined], ['ask', undefined]]) {
+    const fakes = createFakes();
+    fakes.backend.configService = { getState: () => ({ defaultRunMode: mode }) };
+    await build(fakes).handlers['sessions.create'](ACTOR, { project_id: 'project_general' });
+    assert.deepEqual(fakes.calls.createSession[0].preferences, preferences, mode);
+  }
+});
+
 test('create maps a backend failure to not_reachable', async () => {
   const fakes = createFakes();
   fakes.backend.createSession = async () => { throw new Error('disk path C:\\secret failed'); };
@@ -279,7 +308,8 @@ test('snapshot reads the cursor before the messages and returns the last page', 
   const adapter = build(fakes, { listPending: () => ({ approvals: [{ id: 'a' }], questions: [], parked: [{ id: 'p' }] }) });
   const snap = await adapter.handlers['sessions.snapshot'](ACTOR, { session_id: 's1', limit: 3 });
   assert.ok(fakes.order.indexOf('cursor') < fakes.order.indexOf('messages:s1'));
-  assert.deepEqual(Object.keys(snap).sort(), ['active_turn', 'boot_epoch', 'cursor', 'has_more', 'messages', 'pending', 'preferences', 'proposals', 'session', 'session_changes', 'work']);
+  assert.deepEqual(Object.keys(snap).sort(), ['active_turn', 'boot_epoch', 'cursor', 'has_more', 'messages', 'pending', 'preferences', 'proposals', 'queue', 'session', 'session_changes', 'work']);
+  assert.deepEqual(snap.queue, []);
   assert.equal(snap.work, null, 'no runtime service, no run to pause');
   assert.equal(snap.cursor, 42);
   assert.equal(snap.boot_epoch, 'boot_1');
@@ -429,6 +459,7 @@ test('v1.1: snapshot pairs suggest_next_step tool_result metadata and projects s
     { id: 'tr2', role: 'tool', kind: 'tool_result', timestamp: 't', tool_result: { call_id: 'c_ns', metadata: { result_kind: 'next_step', schema_version: 1, recap: 'Updated a.css.', question: 'Run tests?', actions: [{ label: 'Run tests', message: 'Please run the tests.' }] } } },
   ];
   const fakes = createFakes({ sessions: [summary('s1', { last_message_preview: 'Updated a.css.' })], messages: { s1: rows } });
+  fakes.backend.projectAuthority = { captureSession: () => ({ root_path: os.tmpdir() }) };
   const adapter = build(fakes);
   const list = await adapter.handlers['sessions.list'](ACTOR, {});
   assert.equal(list.sessions[0].last_message_preview, 'Updated a.css.');
@@ -463,6 +494,13 @@ test('preferences refuse auto, full_auto and an unknown or unavailable model, an
   assert.equal(await refusal(adapter.handlers['sessions.preferences'](ACTOR, { session_id: 's1', preferred_model: 'qwen4', run_mode: 'auto' })), 'desktop_only/run_mode');
   assert.equal(await refusal(adapter.handlers['sessions.preferences'](ACTOR, { session_id: 's1' })), 'invalid_request/bad_params');
   assert.deepEqual(fakes.calls.setSessionPreferences, []);
+});
+
+test('JB-265: a model row that does not say whether it is available can be chosen', async () => {
+  const fakes = createFakes();
+  const adapter = build(fakes);
+  await adapter.handlers['sessions.preferences'](ACTOR, { session_id: 's1', preferred_model: 'silent' });
+  assert.equal(fakes.calls.setSessionPreferences.length, 1);
 });
 
 test('preferences write only the allowed keys and the run mode words follow what Desktop stores', async () => {
@@ -525,4 +563,27 @@ test('sessions.snapshot projects only live, non-expired pending proposals and om
   assert.equal(snap.proposals.length, 1);
   assert.equal(snap.proposals[0].title, 'Live pending');
   assert.equal(snap.proposals[0].decision_state, 'pending');
+});
+
+test('bootstrap says whether project files are open, asked on each call', async () => {
+  let open = true;
+  const adapter = build(createFakes(), { isFilesEnabled: () => open });
+  const files = async () => (await adapter.handlers['remote.bootstrap'](ACTOR, {})).capabilities.files;
+  assert.equal(await files(), true);
+  open = false;
+  assert.equal(await files(), false);
+  assert.equal((await build(createFakes()).handlers['remote.bootstrap'](ACTOR, {})).capabilities.files, true, 'on unless wired off');
+});
+
+test('bootstrap tells the phone the desktop palette and follow-system, or null when the palette id is not one', async () => {
+  const appearance = async (stored) => (await build(createFakes(), { getAppearance: () => stored })
+    .handlers['remote.bootstrap'](ACTOR, {})).appearance;
+  assert.deepEqual(await appearance({ paletteId: 'solar-dusk', followSystemTheme: true, textSize: 'large', customPalette: { x: 1 } }),
+    { palette_id: 'solar-dusk', follow_system: true });
+  assert.deepEqual(await appearance({ paletteId: 'slate' }), { palette_id: 'slate', follow_system: false });
+  assert.deepEqual(await appearance({ paletteId: 'a'.repeat(32), followSystemTheme: 'yes' }), { palette_id: 'a'.repeat(32), follow_system: false });
+  for (const bad of [null, undefined, {}, { paletteId: '' }, { paletteId: 'Slate' }, { paletteId: '-slate' }, { paletteId: 'slate 2' },
+    { paletteId: 'slate_2' }, { paletteId: 'a'.repeat(33) }, { paletteId: 7 }, { followSystemTheme: true }]) {
+    assert.equal(await appearance(bad), null, JSON.stringify(bad));
+  }
 });

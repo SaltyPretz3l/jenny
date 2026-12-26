@@ -16,16 +16,23 @@ const {
   TOOL_NETWORK_CLASSIFICATION,
   applySessionLockdownToToolPreferences,
   assertSessionLockdownAllowsEngine,
+  forceLocalDeniedTools,
   isSessionOfflineLockdownActive,
   isToolAvailableDuringSessionLockdown,
   resolveSessionLockdownRequest,
 } = require('../services/backend/session-lockdown-gate');
+const { DIGEST_NO_TOOLS_MARKER } = require('../services/backend/application-turns');
+const { setSessionPreferences } = require('../services/backend/backend-sessions');
+const { SessionExecutionAuthority } = require('../services/backend/session-execution-authority');
+const { fixture } = require('./helpers/session-runtime-children-fixture');
 
 test('lockdown classification covers every manifest tool exactly once', () => {
   const manifestNames = manifest.tools.map((tool) => tool.name).sort();
   const classifiedNames = Object.keys(TOOL_NETWORK_CLASSIFICATION).sort();
 
-  assert.equal(manifestNames.length, 93);
+  assert.equal(manifestNames.length, 92);
+  // Row 257 Wave 6: it reaches only the helpers of the same chat's run.
+  assert.equal(TOOL_NETWORK_CLASSIFICATION.message_helper, 'none');
   // Row 238: the dataset worker reads only the named files, with DuckDB's external access off.
   assert.equal(TOOL_NETWORK_CLASSIFICATION.dataset_inspect, 'none');
   assert.equal(TOOL_NETWORK_CLASSIFICATION.dataset_query, 'none');
@@ -53,9 +60,6 @@ test('lockdown classification covers every manifest tool exactly once', () => {
   assert.equal(TOOL_NETWORK_CLASSIFICATION.conversations_search, 'none');
   for (const name of ['sessions_list', 'session_status', 'session_transcript', 'session_stop', 'session_prioritize', 'jenny_help',
     'settings_get', 'settings_change', 'chat_organize', 'chat_configure', 'schedule_list', 'schedule_change', 'away_digest']) assert.equal(TOOL_NETWORK_CLASSIFICATION[name], 'none');
-  assert.equal(TOOL_NETWORK_CLASSIFICATION.session_spawn, 'possible');
-  assert.equal(TOOL_NETWORK_CLASSIFICATION.session_wait, 'none');
-  assert.equal(TOOL_NETWORK_CLASSIFICATION.session_result, 'none');
   assert.equal(Object.values(TOOL_NETWORK_CLASSIFICATION).every(
     (classification) => classification === 'none' || classification === 'possible'
   ), true);
@@ -386,7 +390,174 @@ test('row 197 review F2.2: the endpoint read for "is this engine local" is the o
   assert.equal(openAiCompatibleUrlFromService(service), 'http://192.168.1.50:8000', 'NInfer that is not ready is not the target');
   assert.equal(isLocalEngine('openai-compatible', openAiCompatibleUrlFromService(service)), false);
   ninferState = 'ready';
+  // JB-537: managed Strata is an endpoint of this PC as well, and comes before NInfer as it does for the sidecar.
+  service.options.getStrataManager = () => ({ getStatus: () => ({ state: 'ready' }), getBaseUrl: () => 'http://127.0.0.1:8035/v1' });
+  assert.equal(openAiCompatibleUrlFromService(service), 'http://127.0.0.1:8035');
+  assert.equal(isLocalEngine('openai-compatible', openAiCompatibleUrlFromService(service)), true);
   service.hostMode = 'server';
   service.options.modelEndpoint = { engine: 'openai-compatible', apiUrl: 'https://models.example.net' };
   assert.equal(openAiCompatibleUrlFromService(service), 'https://models.example.net', "a hosted server's endpoint comes first");
+});
+
+test('Force local judges the pinned route, then the model that is really loaded; Ollama cloud models are remote (JB-402, JB-414)', () => {
+  const target = { currentEngineType: 'chatgpt', currentModel: 'gpt-5.1', offlineIntelligenceService: { getMode: () => 'local_only' } };
+  const ask = (requestedEngine, requestedModel) => resolveSessionLockdownRequest(target, {}, { requestedEngine, requestedModel }, null);
+  const refused = { code: 'force_local_inference' };
+  assert.throws(() => ask('chatgpt', 'gpt-5.1'), refused);
+  assert.throws(() => ask('ollama', 'qwen3-coder:480b-cloud'), refused);
+  // The cloud model still loaded when the mode went on does not block the move to a local one.
+  for (const engine of ['ollama', '']) {
+    const admitted = ask(engine, 'qwen3.5:9b');
+    assert.throws(() => admitted.assertResolvedEngine(), refused);
+  }
+  Object.assign(target, { currentEngineType: 'ollama', currentModel: 'qwen3.5:9b' });
+  assert.equal(ask('ollama', 'qwen3.5:9b').assertResolvedEngine(), undefined);
+  assert.deepEqual([...forceLocalDeniedTools(target)], ['browser', 'fetch_url', 'web_search']);
+  target.offlineIntelligenceService = { getMode: () => 'disabled' };
+  assert.deepEqual([...forceLocalDeniedTools(target)], []);
+  assert.throws(() => assertSessionLockdownAllowsEngine({ active: true, engineType: 'ollama', model: 'gpt-oss:cloud' }),
+    { code: LOCKDOWN_REMOTE_ENGINE });
+});
+
+test('an allowlist lockdown empties matches nothing, an empty one is no allowlist, and applying it twice changes nothing (JB-436)', () => {
+  const marker = [DIGEST_NO_TOOLS_MARKER];
+  for (const enabled of [marker, ['web_search', 'fetch_url'], ['mcp__docs__search']]) {
+    const locked = applySessionLockdownToToolPreferences({ enabled_tools: enabled }, true);
+    assert.deepEqual(locked.enabled_tools, marker, enabled.join());
+    // The sidecar takes the denied names off the allowlist first, so a denied marker would leave "no allowlist".
+    assert.equal(locked.disabled_tools.includes(DIGEST_NO_TOOLS_MARKER), false);
+    assert.deepEqual(applySessionLockdownToToolPreferences(locked, true), locked, 'request preparation and the send both apply it');
+  }
+  const missing = applySessionLockdownToToolPreferences({}, true).enabled_tools;
+  assert.equal(missing.includes('read_file'), true);
+  assert.deepEqual(applySessionLockdownToToolPreferences({ enabled_tools: [] }, true).enabled_tools, missing);
+});
+
+// JB-435: lockdown switched on while a reply runs.
+function runningChat({ engine = 'ollama', flag = true, helpers = [] } = {}) {
+  const chats = new Map([['chat', { id: 'chat', session_type: 'chat' }], ['other', { id: 'other', session_type: 'chat' }],
+    ...helpers.map((id) => [id, { id, session_type: 'helper', helper_meta: { parent_session_id: 'chat' } }])]);
+  const seen = { stopped: [], denied: [] };
+  const project = { project_id: 'p', root_path: null, root_id: null, root_revision: 1, device_id: null, inode: null };
+  const sessionStore = {
+    getSession: (id) => (chats.has(id) ? { ...chats.get(id) } : null), getSessionSummary: (id) => (chats.has(id) ? { ...chats.get(id) } : null),
+    listSessions: () => [...chats.values()].map((row) => ({ ...row })),
+    getActiveTurn: (id) => ({ stream_id: `stream_${id}` }),
+    setSessionPreferences: (id, patch) => { Object.assign(chats.get(id), patch); return { ...chats.get(id) }; },
+  };
+  const sessionExecutionAuthority = new SessionExecutionAuthority({
+    projectAuthority: { _sessionStore: sessionStore, captureSession: () => project, requireCurrent: (current) => current },
+    permissionStore: { getSnapshot: () => ({ version: 1, legacy_policies: {}, rules: [] }) },
+    knowledgeService: { getSidecarConfig: () => ({ knowledge_roots: [] }) }, resolveProjectWorkspaceServices: () => ({}),
+    isSessionLockedDown: (id) => isSessionOfflineLockdownActive({ session_offline_lockdown: flag }, sessionStore.getSessionSummary(id)),
+  });
+  const service = {
+    currentEngineType: engine, featureFlags: { session_offline_lockdown: flag }, sessionStore, sessionExecutionAuthority,
+    activeStreams: new Map([...chats.keys()].map((id) => [`stream_${id}`, {}])),
+    pendingToolApprovals: new Map([...chats.keys()].flatMap((id) => ['web_search', 'mcp__docs__search', 'write_file']
+      .map((toolName) => [`${id}:${toolName}`, { sessionId: id, toolName }]))),
+    cancelChatStream: (id) => { seen.stopped.push(id); return true; },
+    denyToolCall: (id) => { seen.denied.push(id); return true; },
+  };
+  const capture = (id) => sessionExecutionAuthority.captureSession(id, { requestId: `stream_${id}`, mode: 'assist' });
+  const bindings = new Map([...chats.keys()].map((id) => [id, capture(id)]));
+  const off = (id, tool, binding = bindings.get(id)) => sessionExecutionAuthority.isToolSwitchedOff(binding, tool);
+  return { service, chats, seen, bindings, capture, off };
+}
+
+test('lockdown switched on mid-reply takes every network, MCP and unknown tool from a local reply and denies their cards (JB-435)', async () => {
+  const h = runningChat();
+  await setSessionPreferences(h.service, 'chat', { lockdown: true });
+  assert.deepEqual(h.seen, { stopped: [], denied: ['chat:web_search', 'chat:mcp__docs__search'] });
+  assert.deepEqual(['web_search', 'run_command', 'mcp__docs__search', 'plugin_tool', 'read_file'].map((tool) => h.off('chat', tool)),
+    [true, true, true, true, false]);
+  assert.equal(h.off('other', 'web_search'), false, 'another chat keeps its tools');
+  assert.doesNotThrow(() => h.service.sessionExecutionAuthority.requireCurrent(h.bindings.get('chat')), 'the local reply goes on');
+  assert.equal(h.off('chat', 'web_search', h.capture('chat')), true, 'a binding captured later in the turn starts locked');
+  // Off again: the running turn keeps what it lost; a new binding follows the chat.
+  await setSessionPreferences(h.service, 'chat', { lockdown: false });
+  assert.equal(h.off('chat', 'web_search'), true);
+  assert.equal(h.off('chat', 'web_search', h.capture('chat')), false);
+  // Locked before this app started: the chat itself says so, not something remembered from the switch.
+  h.chats.get('other').lockdown = true;
+  assert.equal(h.off('other', 'mcp__docs__search', h.capture('other')), true);
+});
+
+test('lockdown switched on mid-reply refuses the call itself, not only its card (JB-435)', async () => {
+  const h = runningChat();
+  const authority = h.service.sessionExecutionAuthority;
+  const binding = h.bindings.get('chat');
+  const check = (tool, args) => authority.checkRuntimeOperation(binding, { api_version: '2026-10-15', schema_version: 1, phase: 'check',
+    request_id: 'stream_chat', session_id: 'chat', authority_revision: authority.toExecutionContext(binding).authority_revision,
+    operation_id: `op_${tool}`, tool_name: tool, arguments: args });
+  assert.notEqual(check('web_search', { query: 'x' }).error?.reason, 'tool_disabled');
+  await setSessionPreferences(h.service, 'chat', { lockdown: true });
+  assert.equal(check('web_search', { query: 'x' }).error.reason, 'tool_disabled');
+  assert.notEqual(check('todo_read', {}).error?.reason, 'tool_disabled');
+});
+
+test('lockdown switched on mid-reply stops a reply whose model is not on this PC, for that chat and its helpers only (JB-435)', async () => {
+  const h = runningChat({ engine: 'chatgpt', helpers: ['helper'] });
+  await setSessionPreferences(h.service, 'chat', { lockdown: true });
+  assert.deepEqual(h.seen.stopped, ['stream_chat', 'stream_helper']);
+  const again = h.seen.stopped.length;
+  await setSessionPreferences(h.service, 'chat', { lockdown: true });
+  assert.equal(h.seen.stopped.length, again, 'only the change does it');
+  const off = runningChat({ engine: 'chatgpt', flag: false });
+  await setSessionPreferences(off.service, 'chat', { lockdown: true });
+  assert.deepEqual([off.seen.stopped, off.seen.denied, off.off('chat', 'web_search')], [[], [], false], 'inert while the feature is off');
+});
+
+test('lockdown switched on mid-reply reaches the helpers of the chat, one still waiting to start too (JB-435)', async () => {
+  const h = runningChat({ helpers: ['helper', 'queued'] });
+  h.service.activeStreams.delete('stream_queued');
+  await setSessionPreferences(h.service, 'chat', { lockdown: true });
+  assert.deepEqual(['helper', 'queued', 'other'].map((id) => h.chats.get(id).lockdown === true), [true, true, false]);
+  assert.equal(h.off('helper', 'web_search'), true);
+  assert.equal(h.seen.denied.includes('helper:web_search'), true);
+  assert.equal(h.seen.denied.some((id) => id.startsWith('other:') || id.endsWith(':write_file')), false);
+});
+
+test('lockdown switched on closes the browser page of the chat and its helpers, and a failure there stops nothing else (JB-504)', async () => {
+  const h = runningChat({ helpers: ['helper'] });
+  const closed = [];
+  h.service.toolExecutor = { browserUse: { closeSession: (id, options) => { closed.push([id, options]); if (id === 'chat') throw new Error('gone'); return Promise.reject(new Error('later')); } } };
+  await setSessionPreferences(h.service, 'chat', { lockdown: true });
+  assert.deepEqual(closed, [['chat', { offline: true }], ['helper', { offline: true }]]);
+  assert.equal(h.seen.denied.includes('chat:web_search'), true);
+  await setSessionPreferences(h.service, 'chat', { lockdown: false });
+  assert.equal(closed.length, 2);
+});
+
+test('a turn still choosing its model when lockdown goes on may not land on a remote one (JB-435)', () => {
+  let lockdown = false;
+  const service = { currentEngineType: 'ollama', featureFlags: { session_offline_lockdown: true },
+    sessionStore: { getSessionSummary: (id) => ({ id, lockdown }) } };
+  const admitted = resolveSessionLockdownRequest(service, { id: 'chat' }, { requestedEngine: 'chatgpt', requestedModel: 'gpt-5.1' }, null);
+  service.currentEngineType = 'chatgpt';
+  assert.equal(admitted.assertResolvedEngine(), undefined);
+  lockdown = true;
+  assert.throws(() => admitted.assertResolvedEngine(), { code: LOCKDOWN_REMOTE_ENGINE });
+});
+
+test('a helper of a locked chat is born locked, and a locked chat does not reuse a helper made unlocked (JB-434)', async (t) => {
+  const spawn = (callId) => ({ action: 'spawn', call_id: callId, ordinal: 1, count: 1, task: 'Read the project' });
+  const h = await fixture(t, { turn: true, before: ({ service }) => { service.featureFlags.session_offline_lockdown = true; } });
+  const store = h.service.sessionStore;
+  const made = await h.batch(spawn('open'));
+  assert.equal(made.status, 'ok', JSON.stringify(made));
+  assert.equal(store.getSessionSummary(made.helper_batch.session_id).lockdown, false);
+  // A publication that fails after the session was written is retried on that same session.
+  const prepare = h.runtime.chatAdapter.prepareImmediate;
+  h.runtime.chatAdapter.prepareImmediate = async () => { throw Object.assign(new Error('later'), { code: 'later' }); };
+  assert.notEqual((await h.batch(spawn('retried'))).status, 'ok');
+  h.runtime.chatAdapter.prepareImmediate = prepare;
+  store.setSessionPreferences(h.sessionId, { lockdown: true });
+  const retried = await h.batch(spawn('retried'));
+  assert.equal(retried.error?.reason, 'runtime_child_session_changed', JSON.stringify(retried));
+  const locked = await h.batch(spawn('locked'));
+  assert.equal(locked.status, 'ok', JSON.stringify(locked));
+  assert.equal(store.getSessionSummary(locked.helper_batch.session_id).lockdown, true);
+  const { toolPreferences } = h.runtime.store.get(locked.helper_batch.child_work_id).input.request;
+  assert.equal(toolPreferences.disabled_tools.includes('web_search'), true);
 });

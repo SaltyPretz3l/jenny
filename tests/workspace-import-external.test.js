@@ -397,7 +397,7 @@ test('main registration forwards all three import invokes to the import service'
   };
   registerWorkspaceFsIpcHandlers({
     handle(channel, handler) { handlers.set(channel, handler); },
-  }, {}, { importService });
+  }, {}, { authorization: { authorize: () => true }, importService });
   for (const method of ['previewImport', 'importExternal', 'cancelImport']) {
     const payload = { probe: method };
     await handlers.get(getBridgeChannel(`workspaceFs.${method}`, 'invoke'))(null, payload);

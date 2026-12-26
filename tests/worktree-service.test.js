@@ -26,6 +26,9 @@ const { linkDirectory } = require('./helpers/platform-skips');
 const { buildCommittedRepo, createGitTemplates } = require('./helpers/git-template-repo');
 
 const execFileAsync = promisify(execFile);
+// A git call without its `-c key=value` overrides (JB-426): the command the service asked for.
+const commandOf = (args) => args.filter((arg, at) => arg !== '-c' && args[at - 1] !== '-c');
+const emptyListing = { success: true, stdout: '', stderr: '', message: '' };
 
 async function git(cwd, args) {
   return execFileAsync('git', args, {
@@ -422,7 +425,9 @@ describe('WorktreeService', () => {
     const statusBarrier = new Promise((resolve) => {
       releaseStatusBarrier = resolve;
     });
-    service._runGit = async (_cwd, args) => {
+    service._runGit = async (_cwd, rawArgs) => {
+      const args = commandOf(rawArgs);
+      if (args[0] === 'config') return emptyListing;
       if (args[0] === 'rev-parse') {
         return { success: true, stdout: `${repoRoot}\n`, stderr: '', message: '' };
       }
@@ -502,7 +507,9 @@ describe('WorktreeService', () => {
     const removeCompletion = new Promise((resolve) => {
       releaseRemoveCompletion = resolve;
     });
-    service._runGit = async (_cwd, args) => {
+    service._runGit = async (_cwd, rawArgs) => {
+      const args = commandOf(rawArgs);
+      if (args[0] === 'config') return emptyListing;
       if (args[0] === 'rev-parse') {
         resolveCalls += 1;
         if (resolveCalls > 1) {
@@ -586,7 +593,7 @@ describe('WorktreeService', () => {
     });
     const runGit = service._runGit.bind(service);
     service._runGit = (cwd, args, options) => {
-      if (args[0] === 'worktree' && args[1] === 'remove') {
+      if (commandOf(args)[0] === 'worktree' && commandOf(args)[1] === 'remove') {
         return Promise.resolve({
           success: false,
           reason: 'git_failed',
@@ -699,7 +706,8 @@ describe('WorktreeService', () => {
     const spawned = [];
     const runGit = service._runGit.bind(service);
     service._runGit = (cwd, args, options) => {
-      spawned.push(args.slice(0, 2).join(' '));
+      // The config listings that go before a neutralized call are not the subject here.
+      if (args[0] !== 'config') spawned.push(commandOf(args).slice(0, 2).join(' '));
       return runGit(cwd, args, options);
     };
 
@@ -720,7 +728,7 @@ describe('WorktreeService', () => {
     assert.deepEqual(spawned, [
       'rev-parse --show-toplevel',
       'worktree list',
-      'status --porcelain=v1',
+      'status --ignore-submodules=dirty',
       'worktree remove',
     ]);
   });

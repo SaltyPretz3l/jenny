@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import platform
+import plistlib
 import subprocess
 import sys
 import zipfile
@@ -18,6 +19,8 @@ if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import smoke_packaged_flow as smoke  # noqa: E402
+
+FUSE_VERIFIER = ROOT / "scripts" / "packaging" / "verify-package-fuses.js"
 
 VERIFIED_APP_FILES = (
     "Contents/MacOS/Jenny",
@@ -88,6 +91,37 @@ def verify_sidecar_signing_posture(sidecar_binary: Path) -> None:
     verify_signing_posture(sidecar_binary, label="Mac sidecar")
 
 
+def verify_asar_integrity_plist(app: Path, expected_hash: str) -> None:
+    """Fail unless Info.plist records the SHA-256 of the packaged app.asar header (JB-293)."""
+    with (app / "Contents" / "Info.plist").open("rb") as handle:
+        info = plistlib.load(handle)
+    record = info.get("ElectronAsarIntegrity")
+    if not isinstance(record, dict):
+        raise RuntimeError("Mac Info.plist has no ElectronAsarIntegrity record")
+    entry = record.get("Resources/app.asar")
+    if not isinstance(entry, dict):
+        raise RuntimeError("Mac ElectronAsarIntegrity has no Resources/app.asar entry")
+    if str(entry.get("algorithm", "")).upper() != "SHA256":
+        raise RuntimeError(f"Unexpected Mac ASAR integrity algorithm {entry.get('algorithm')}")
+    if str(entry.get("hash", "")).lower() != expected_hash.lower():
+        raise RuntimeError(
+            f"Mac ASAR integrity hash mismatch: embedded={entry.get('hash')} actual={expected_hash}"
+        )
+
+
+def verify_electron_integrity(app: Path, resources: Path) -> None:
+    """Check the Electron fuses of the app bundle and its ASAR integrity record (JB-293)."""
+    subprocess.run(
+        ["node", str(FUSE_VERIFIER), "--platform", "mac", "--target", str(app)],
+        check=True, timeout=60,
+    )
+    hashed = subprocess.run(
+        ["node", str(FUSE_VERIFIER), "--asar-hash", str(resources / "app.asar")],
+        capture_output=True, text=True, check=True, timeout=60,
+    )
+    verify_asar_integrity_plist(app, hashed.stdout.strip())
+
+
 def verify_release(root: Path = ROOT) -> None:
     if sys.platform != "darwin" or platform.machine() != "arm64":
         raise RuntimeError("Mac release verification requires a native arm64 macOS host")
@@ -101,6 +135,7 @@ def verify_release(root: Path = ROOT) -> None:
     artifact, _ = smoke._validate_packaged_artifact(resources, log_path=log_path)
     verify_sidecar_signing_posture(artifact)
     verify_signing_posture(app, label="Mac app bundle")
+    verify_electron_integrity(app, resources)
     for binary in [app / "Contents/MacOS/Jenny", artifact]:
         subprocess.run(["lipo", str(binary), "-verify_arch", "arm64"], check=True, timeout=30)
     subprocess.run([
@@ -120,10 +155,11 @@ def main() -> int:
     try:
         verify_release()
     except (OSError, RuntimeError, KeyError, json.JSONDecodeError, zipfile.BadZipFile,
-            yaml.YAMLError, subprocess.SubprocessError) as error:
+            yaml.YAMLError, plistlib.InvalidFileException, subprocess.SubprocessError) as error:
         print(f"FAIL: macOS release verification: {error}")
         return 1
-    print("PASS: Apple Silicon release archives, preload, provenance, and sidecar initialize")
+    print("PASS: Apple Silicon release archives, fuses, ASAR integrity, preload, provenance, "
+          "and sidecar initialize")
     return 0
 
 

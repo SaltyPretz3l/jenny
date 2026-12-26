@@ -506,6 +506,10 @@ test('rebuildChatDoneUsage carries the three prompt-cache counters from raw_usag
   assert.equal(rebuilt.cache_creation_1h_input_tokens, 0);
   assert.equal(Object.hasOwn(rebuilt, 'raw_usage'), false, 'the raw dict itself is not forwarded');
   assert.equal(Object.hasOwn(rebuilt, 'cache_creation_5m_input_tokens'), false);
+  assert.equal(Object.keys(rebuilt).some((key) => key.startsWith('long_prompt_')), false);
+  const long = rebuildChatDoneUsage({ ...TERMINAL_USAGE, raw_usage: { long_prompt_input_tokens: 170640, long_prompt_output_tokens: 0 } });
+  assert.equal(long.long_prompt_input_tokens, 170640);
+  assert.equal(Object.hasOwn(long, 'long_prompt_output_tokens'), false);
   const plain = rebuildChatDoneUsage({ ...TERMINAL_USAGE, raw_usage: 'not-a-dict' });
   assert.equal(plain.cache_read_input_tokens, 0);
   assert.equal(plain.cache_creation_input_tokens, 0);

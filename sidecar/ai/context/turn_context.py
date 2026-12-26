@@ -11,9 +11,10 @@ conversation on every follow-up turn.
 That material is gathered into one ``## Turn Context`` row placed immediately
 before the latest user message.
 The leading system run then stays byte-stable across the turns of a session,
-tool-loop iterations still append after the user message, and the next turn
-re-prefills only the previous turn's rows (which Electron does not replay
-byte-identically anyway). Local engines demote the row to the ``user`` role,
+and tool-loop iterations still append after the user message. The saved chat
+never holds the row; on local engines ``retained_rows.py`` puts it back into the
+next request, so a request can hold one row per turn and the last one is the
+current turn's. Local engines demote the row to the ``user`` role,
 so it carries no system authority: its heading says what it is, and nothing in
 the runtime grants a row privileges for carrying that heading.
 
@@ -57,6 +58,10 @@ TURN_CONTEXT_PREAMBLE = (
 # custom prompt that happens to open with "## Turn Context" is not mistaken
 # for the row.
 TURN_CONTEXT_HEADER = f"{TURN_CONTEXT_HEADING}\n{TURN_CONTEXT_PREAMBLE}"
+# The row can end on raw file text (a git diff), and the wires put the user's message
+# right after it: without a closing line a model read the request as one more diff line
+# and refused it as file content.
+TURN_CONTEXT_FOOTER = "End of the background from the runtime. The user's message follows."
 # Where the row keeps its own parts, so runtime overlays can be folded in again
 # (budget advisory, post-compaction re-insert) without stacking duplicates.
 TURN_CONTEXT_BASE_KEY = "turn_context_base"
@@ -91,6 +96,12 @@ def _flag_set() -> bool:
     return read_environment_value(TRAILING_TURN_CONTEXT_FLAG, "1") != "0"
 
 
+def local_template_engine(config: Any) -> bool:
+    """True for the engines whose server reuses the start of the last prompt."""
+    engine_type = str(getattr(config, "engine_type", "") or "").strip().lower()
+    return engine_type in _LOCAL_TEMPLATE_ENGINE_TYPES
+
+
 def trailing_turn_context_enabled(config: Any) -> bool:
     """True when this request should carry its per-turn context trailing.
 
@@ -103,9 +114,9 @@ def trailing_turn_context_enabled(config: Any) -> bool:
     """
     if not _flag_set():
         return False
-    engine_type = str(getattr(config, "engine_type", "") or "").strip().lower()
-    if engine_type in _LOCAL_TEMPLATE_ENGINE_TYPES:
+    if local_template_engine(config):
         return True
+    engine_type = str(getattr(config, "engine_type", "") or "").strip().lower()
     if engine_type == "chatgpt":
         return read_environment_value(CHATGPT_TRAILING_TURN_CONTEXT_FLAG, "1") != "0"
     descriptor = getattr(config, "api_provider_descriptor", None)
@@ -159,14 +170,15 @@ def is_turn_context_row(message: Any) -> bool:
 
 def _render(base: str, runtime_parts: Sequence[str]) -> str:
     blocks = [block for block in (base, *runtime_parts) if block]
-    return "\n\n".join([TURN_CONTEXT_HEADER, *blocks]) if blocks else ""
+    return "\n\n".join([TURN_CONTEXT_HEADER, *blocks, TURN_CONTEXT_FOOTER]) if blocks else ""
 
 
 def _base_of(row: Mapping[str, Any]) -> str:
     if TURN_CONTEXT_BASE_KEY in row:
         return str(row.get(TURN_CONTEXT_BASE_KEY) or "")
-    # A copy that lost its key still starts with the header.
-    return str(row.get("content") or "").removeprefix(TURN_CONTEXT_HEADER).lstrip("\n")
+    # A copy that lost its key still starts with the header and ends with the footer.
+    content = str(row.get("content") or "").removeprefix(TURN_CONTEXT_HEADER)
+    return content.removesuffix(TURN_CONTEXT_FOOTER).strip("\n")
 
 
 def build_turn_context_row(parts: Iterable[str]) -> dict[str, object]:
@@ -189,6 +201,18 @@ def fold_runtime_messages(
     base = _base_of(row)
     parts = [str(part).strip() for part in runtime_parts if str(part or "").strip()]
     return {**dict(row), "content": _render(base, parts), TURN_CONTEXT_BASE_KEY: base}
+
+
+def current_turn_rows(messages: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The rows from this turn's context row on (the last one); all of them without one.
+
+    A request may repeat what earlier turns added (retained_rows.py), so a check for
+    "already said in this turn" looks only here.
+    """
+    for index in range(len(messages) - 1, -1, -1):
+        if is_turn_context_row(messages[index]):
+            return list(messages[index:])
+    return list(messages)
 
 
 def take_turn_context_row(
@@ -231,7 +255,11 @@ def restore_turn_context_row(
     # Function-level: compaction imports this module.
     from sidecar.ai.context.compaction import is_compaction_summary_content
 
-    if row is None or any(is_turn_context_row(message) for message in messages):
+    # Earlier turns' rows (retained_rows.py) may be left in the tail; only this one counts.
+    if row is None or any(
+        is_turn_context_row(message) and message.get("content") == row.get("content")
+        for message in messages
+    ):
         return messages
     start = next(
         (
@@ -260,13 +288,16 @@ __all__ = [
     "TRAILING_RUNTIME_HEADINGS",
     "TRAILING_TURN_CONTEXT_FLAG",
     "TURN_CONTEXT_BASE_KEY",
+    "TURN_CONTEXT_FOOTER",
     "TURN_CONTEXT_HEADER",
     "TURN_CONTEXT_HEADING",
     "TURN_SECTION_NAMES",
     "build_turn_context_row",
+    "current_turn_rows",
     "fold_runtime_messages",
     "is_trailing_runtime_message",
     "is_turn_context_row",
+    "local_template_engine",
     "place_turn_context_row",
     "restore_turn_context_row",
     "split_context_blocks",

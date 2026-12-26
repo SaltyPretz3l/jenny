@@ -36,7 +36,7 @@ test('markdown renders through the shared pipeline into .ide-preview-content (wi
   assert.match(content.innerHTML, /data-md/);
   assert.equal(h.calls.mermaidPasses, 1, 'lazy mermaid pass ran');
   assert.match(h.hostEl.querySelector('.ide-preview-stage-kind').textContent, /Markdown/);
-  assert.deepEqual(h.calls.markdownRenders[0].options, { frontmatter: 'metadata' });
+  assert.deepEqual(h.calls.markdownRenders[0].options, { frontmatter: 'metadata', inlinePaths: false });
 });
 
 test('mermaid sources wrap as a fence before rendering', async (t) => {
@@ -48,7 +48,7 @@ test('mermaid sources wrap as a fence before rendering', async (t) => {
   h.stage.sync(true);
   await settle();
   assert.match(h.hostEl.querySelector('.ide-preview-content').textContent, /```mermaid/);
-  assert.equal(h.calls.markdownRenders[0].options, undefined, 'Mermaid preview does not opt into Markdown frontmatter');
+  assert.equal(h.calls.markdownRenders[0].options?.frontmatter, undefined, 'Mermaid preview does not opt into Markdown frontmatter');
 });
 
 test('html previews mount the frame in fill sizing', async (t) => {

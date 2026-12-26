@@ -280,6 +280,7 @@ function collectDataInventory({
     entries,
     limits
   );
+  collectDirectoryFiles(path.join(userRoot, 'agents'), 'agents', 'personality', entries, limits); // personal specialists
   addFileIfPresent(entries, path.join(userRoot, 'home-calendar.json'), 'calendar/home-calendar.json', 'memory', limits);
   collectDirectoryFiles(path.join(userRoot, 'project-notes'), 'notes', 'memory', entries, limits);
   collectDirectoryFiles(path.join(userRoot, 'boards'), 'boards', 'boards', entries, limits);

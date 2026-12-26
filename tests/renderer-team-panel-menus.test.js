@@ -234,7 +234,7 @@ test('Project Activity makes conversation titles clickable and opens Copy entry 
     timeText: () => '10:00',
     errorText: () => 'err',
     onOpenConversation: (sid) => opened.push(sid),
-    onChange: () => { root.innerHTML = activity.html(); },
+    onChange: () => { root.innerHTML = (activity.rows().activity || {}).body || ''; },
   });
   t.after(() => activity.dispose());
   root.addEventListener('click', (event) => {

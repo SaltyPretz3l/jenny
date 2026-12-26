@@ -16,7 +16,7 @@ imports this module on the first router turn, not at server import.
 from __future__ import annotations
 
 import time
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any, Callable, NamedTuple
 
 from sidecar.ai.tools.contracts import ToolExecutionFailure
 from sidecar.runtime.chat_helpers import notification_context
@@ -24,6 +24,7 @@ from sidecar.runtime.chat_models import (
     ChatRequestContext,
     ChatRequestError,
     ChatResponse,
+    RuntimeHelper,
     TerminalChatStateError,
 )
 from sidecar.runtime.chat_response_builders import (
@@ -76,6 +77,7 @@ def _admission_callbacks(inputs: _RuntimeInputs) -> tuple[Any, Any]:
         response_reader_factory=inputs.electron_tool_reader_factory,
         cancel_handle=inputs.cancel_handle,
         continuation_enabled=request_context.continuation_context is not None,
+        tool_hooks=request_context.tool_hooks,
     )
     inference_admission = build_inference_admission_callback(
         request_id=request_context.request_id,
@@ -138,6 +140,19 @@ def _runtime_common_kwargs(
     }
 
 
+def _helper_feeding_emit(
+    helper: RuntimeHelper, write: Callable[[LoopEvent], None],
+) -> Callable[[LoopEvent], None]:
+    """Row 257 1B: pass each loop event of a helper's request to its parent's live sink first."""
+    from sidecar.runtime.helper_activity import feed_helper_sink
+
+    def _emit(event: LoopEvent) -> None:
+        feed_helper_sink(helper.parent_request_id, helper.tool_call_id, helper.ordinal, event)
+        write(event)
+
+    return _emit
+
+
 def _streaming_runtime(  # noqa: PLR0913 - the turn's fixed inputs plus its stream state
     inputs: _RuntimeInputs,
     *,
@@ -180,8 +195,12 @@ def _streaming_runtime(  # noqa: PLR0913 - the turn's fixed inputs plus its stre
             notification_writer(canonical_msg)
 
     operation_admission, inference_admission = _admission_callbacks(inputs)
+    emit = (
+        _serialize_and_write if request_context.runtime_helper is None
+        else _helper_feeding_emit(request_context.runtime_helper, _serialize_and_write)
+    )
     runtime = LoopRuntime(
-        emit=_serialize_and_write,
+        emit=emit,
         notification_writer=notification_writer,
         streaming=True,
         **_runtime_common_kwargs(

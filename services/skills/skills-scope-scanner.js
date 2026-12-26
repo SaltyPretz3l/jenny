@@ -148,12 +148,26 @@ function listSkillFiles(rootPath, options = {}) {
   });
 }
 
+// A project's `.jenny/skills` comes with the repository: it is read only as two real folders inside the
+// project (JB-455), since a link or junction at either would point the scan anywhere.
+function isRealProjectSkillsRoot(rootPath, fsImpl) {
+  try {
+    const stateDir = path.dirname(rootPath);
+    if (!fsImpl.lstatSync(stateDir).isDirectory() || !fsImpl.lstatSync(rootPath).isDirectory()) return false;
+    const inside = path.relative(fsImpl.realpathSync(path.dirname(stateDir)), fsImpl.realpathSync(rootPath));
+    return inside !== '' && !inside.startsWith(`..${path.sep}`) && !path.isAbsolute(inside);
+  } catch (_error) {
+    return false;
+  }
+}
+
 // One scope's root stat plus its (bounded) skill file walk, with stat signatures.
 function scanScope(scopeDef, fsImpl) {
   const normalizedPath = normalizeString(scopeDef.root);
   let rootExists = false;
   let rootStats = null;
   let files = [];
+  let unsafe = false;
   if (scopeDef.enabled && !scopeDef.blocked && normalizedPath) {
     try {
       rootExists = fsImpl.existsSync(normalizedPath);
@@ -165,6 +179,12 @@ function scanScope(scopeDef, fsImpl) {
     } catch (_error) {
       rootStats = null;
     }
+    // Without stats the folder is neither walked nor watched.
+    if (scopeDef.scope === SCOPE_PROJECT && rootStats?.isDirectory()
+      && !isRealProjectSkillsRoot(normalizedPath, fsImpl)) {
+      unsafe = true;
+      rootStats = null;
+    }
     if (rootStats?.isDirectory()) {
       files = listSkillFiles(normalizedPath, {
         fsImpl,
@@ -173,7 +193,7 @@ function scanScope(scopeDef, fsImpl) {
       });
     }
   }
-  return { scopeDef, normalizedPath, rootExists, rootStats, files };
+  return { scopeDef, normalizedPath, rootExists, rootStats, files, unsafe };
 }
 
 function buildWarning(scopeDef, skillPath, error) {
@@ -192,6 +212,20 @@ function buildWarning(scopeDef, skillPath, error) {
     path: skillPath,
     code,
     message: normalizeString(error?.message) || 'Skill could not be loaded.',
+  };
+}
+
+// A root that is there but must not be, or cannot be, read.
+function unresolvedScope(scopeDef, normalizedPath, error) {
+  return {
+    scope: scopeDef.scope,
+    label: scopeDef.label,
+    path: normalizedPath,
+    enabled: scopeDef.enabled,
+    status: 'invalid',
+    message: t('main.skills.folderResolveFailed', 'Skill folder could not be resolved safely.'),
+    entries: [],
+    warnings: [buildWarning(scopeDef, normalizedPath, error)],
   };
 }
 
@@ -251,6 +285,13 @@ function readScope(scopeScan, seenRealPaths, { realpathImpl, readFileImpl, build
       entries: [],
     };
   }
+  if (scopeScan.unsafe) {
+    const error = Object.assign(new Error('Project skills folder is a link or outside the project.'), { code: 'ELOOP' });
+    const state = unresolvedScope(scopeDef, normalizedPath, error);
+    const [warning] = state.warnings;
+    log('WARN', `skills.${warning.code}`, { scope: scopeDef.scope, path: normalizedPath, message: warning.message });
+    return state;
+  }
   if (!rootStats || !rootStats.isDirectory()) {
     return {
       scope: scopeDef.scope,
@@ -267,16 +308,7 @@ function readScope(scopeScan, seenRealPaths, { realpathImpl, readFileImpl, build
   try {
     realRoot = realpathImpl(normalizedPath);
   } catch (error) {
-    return {
-      scope: scopeDef.scope,
-      label: scopeDef.label,
-      path: normalizedPath,
-      enabled: scopeDef.enabled,
-      status: 'invalid',
-      message: t('main.skills.folderResolveFailed', 'Skill folder could not be resolved safely.'),
-      entries: [],
-      warnings: [buildWarning(scopeDef, normalizedPath, error)],
-    };
+    return unresolvedScope(scopeDef, normalizedPath, error);
   }
   const entries = [];
   const warnings = files.partial ? [{ scope: scopeDef.scope, path: normalizedPath,

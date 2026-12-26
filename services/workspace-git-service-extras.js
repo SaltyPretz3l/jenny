@@ -4,7 +4,7 @@
  * owning service's envelopes: reads through `_withRepo` (flag, root, toplevel and
  * resource admission), writes through the single `_runWrite` chokepoint (serialized
  * mutation lease, path containment, the WRITE_VERBS guard). Nothing here spawns git
- * on its own, and nothing here talks to a remote (G3 is held on owner pick O6).
+ * on its own, and nothing here talks to a remote (that is workspace-git-network.js).
  *
  * Reads: getFileAtIndex (`show :./<path>`), getFileAtCommit (`show <sha>[^]:./<path>`),
  * getCommitFiles (`diff-tree -r --name-status -z`), listStashes, getLastCommitMessage,
@@ -163,7 +163,24 @@ const TRASH_REFUSALS = {
   directory_unsupported: 'Discard works on single files. Delete the folder from your file manager instead.',
   trash_unavailable: "Discard is unavailable in this shell mode — the OS recycle bin isn't reachable. Delete the file from your file manager instead.",
   trash_failed: "The file couldn't be moved to the recycle bin. Delete it from your file manager instead.",
+  replaced: 'Something else is in its place now, and discarding would delete it for good. Move it away first.',
 };
+
+// Git makes room for a tracked file by deleting what is there: a folder with all it holds where the file was, or a file
+// where one of its folders was. Neither goes to the recycle bin, and an ignored one is on no list, so neither is done.
+// A submodule is a folder that is itself tracked: Git leaves it alone. A refusal, or null when the way is free.
+async function discardRefusal({ fs, path, root, relPath }) {
+  const parts = relPath.split('/');
+  for (let depth = 1; depth <= parts.length; depth += 1) {
+    const absolute = path.resolve(root, ...parts.slice(0, depth));
+    const stat = await fs.lstat(absolute).catch(() => null);
+    if (!stat) return null;
+    if (depth < parts.length ? stat.isDirectory() : !stat.isDirectory()) continue;
+    if (depth === parts.length && await fs.lstat(path.join(absolute, '.git')).catch(() => null)) return null;
+    return { ok: false, reason: 'replaced', message: TRASH_REFUSALS.replaced };
+  }
+  return null;
+}
 
 // UIUX-032: an untracked path "discards" by moving to the OS recycle bin. A folder is
 // refused (trashItem would take any tracked files inside with it); a trash error that
@@ -332,15 +349,27 @@ function createWorkspaceGitExtras(svc) {
     }, { signal });
   }
 
-  async function commit({ message, amend = false, signoff = false, signal = null } = {}) {
+  // The commit HEAD names, or '' (no commit yet, or unreadable).
+  async function headCommit(root) {
+    const r = await exec(root, ['rev-parse', '--verify', '--quiet', 'HEAD'], null);
+    return r.success ? String(r.stdout || '').trim() : '';
+  }
+
+  async function commit({ message, amend = false, signoff = false, signal = null, onOutput = null } = {}) {
     const msg = String(message != null ? message : '');
     const flags = [...(amend === true ? ['--amend'] : []), ...(signoff === true ? ['-s'] : [])];
+    let before = null;
     let r;
     try {
       r = await svc._runWrite('commit', {
         validate: () => validateCommitMessage(msg),
-        buildArgs: () => ['commit', ...flags, '-m', msg],
+        buildArgs: async ({ root }) => {
+          // Only a commit that can be stopped needs to know afterwards whether it was made.
+          if (signal) before = { root, head: await headCommit(root) };
+          return ['commit', ...flags, '-m', msg];
+        },
         signal,
+        onOutput,
         // Hooks run inside the commit: the quick-read timeout would kill them.
         timeoutMs: WORKSPACE_GIT_COMMIT_TIMEOUT_MS,
       });
@@ -356,6 +385,11 @@ function createWorkspaceGitExtras(svc) {
     if (!r.ok) {
       if (r.error_code === WORKSPACE_GIT_ERROR_CODES.GIT_COMMAND_FAILED && r.reason === 'nothing_to_commit') {
         return ok('commit', { committed: false, reason: 'nothing_to_commit' });
+      }
+      // Stopped during post-commit: the commit exists, so say so rather than "stopped".
+      if (before && (r.reason === 'aborted' || r.reason === 'timed_out')) {
+        const head = await headCommit(before.root);
+        if (head && head !== before.head) return ok('commit', { committed: true, amended: amend === true, shortSha: head.slice(0, 9) });
       }
       return r;
     }
@@ -482,7 +516,12 @@ function createWorkspaceGitExtras(svc) {
         const unique = [...new Set(safePaths)];
         const probe = await trackedAmong(root, unique, opSignal);
         if (probe.failure) return { skipExec: true, result: svc._execFailure('discardFiles', probe.failure) };
-        outcome = { tracked: unique.filter((rel) => probe.tracked.has(rel)), untracked: [], failed: [] };
+        outcome = { tracked: [], untracked: [], failed: [] };
+        for (const relPath of unique.filter((rel) => probe.tracked.has(rel))) {
+          const blocked = await discardRefusal({ fs: svc._fs, path: svc._path, root, relPath });
+          if (blocked) outcome.failed.push({ path: relPath, reason: blocked.reason, message: blocked.message });
+          else outcome.tracked.push(relPath);
+        }
         const commands = [];
         for (let i = 0; i < outcome.tracked.length; i += DISCARD_RESTORE_CHUNK) {
           commands.push(buildPathspecCommand(['restore', '--worktree'], outcome.tracked.slice(i, i + DISCARD_RESTORE_CHUNK)));
@@ -520,6 +559,7 @@ function createWorkspaceGitExtras(svc) {
 module.exports = {
   createWorkspaceGitExtras,
   classifyHeadPathMiss,
+  discardRefusal,
   trashUntracked,
   validateSingleFilePatch,
   parseNameStatus,

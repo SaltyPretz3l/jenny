@@ -15,7 +15,7 @@ const { PULSE_KINDS } = require('../../services/host/team-chat-extras');
 
 const { ACTIONS, OPERATION_ACTIONS, ROUTE_ACTIONS, RESERVED_ACTIONS, actionForOperation, actionForRoute } = registry;
 const { COLLAB_ACTIONS, EVENTS, LIMITS, PLANNED_OPERATIONS, PLANNED_ROUTES, REASONS, SCHEMA_VERSIONS } = contract;
-const PHASES = ['1', '2', '3', '4', '5', '6', '7', 'E1', 'E2', 'E3', 'E4'];
+const PHASES = ['1', '2', '3', '4', '5', '6', '7', 'E1', 'E2', 'E3', 'E4', 'T']; // T: row 272, project tickets
 
 const usedActions = () => new Set([
   ...Object.keys(OPERATION_ACTIONS).map((operation) => actionForOperation(operation, {})),

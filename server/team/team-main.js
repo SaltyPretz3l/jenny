@@ -40,7 +40,7 @@ const { safeLogger } = require('./safe-logger');
 const { createStandaloneHostLogger } = require('./standalone-log');
 const { writeReadyMarker, removeReadyMarker } = require('./ready-marker');
 const { createTeamApprovals } = require('./team-approvals');
-const { createTeamCommands, TEAM_LIST_LIMIT } = require('./team-commands');
+const { createTeamCommands, TEAM_LIST_LIMIT, TEAM_TICKET_LIMIT } = require('./team-commands');
 const { createTeamCollabHost } = require('./team-collab-host');
 const { createExecutionWiring } = require('./execution/execution-wiring');
 const { createProjectAnnouncer, createTeamProjectCommands, subscribeProjectChanges } = require('./team-project-commands');
@@ -513,13 +513,14 @@ async function startTeamHost(configPath, parent, options = {}) {
     // Project files (slice 3-8b): the transfer core on `<profile>/team-uploads`, the shared audit (Windows: 3-8c).
     files = createTeamProjectFiles({ userDataPath: config.userDataPath, folders, store, authorize, logger, clock,
       serialized: projects.serialized, audit: approvals.audit, backend: () => core?.composition?.backend ?? null,
-      publish, projectsRoot: config.team.projectsRoot ?? null, randomBytes, storage: config.team.storage });
+      publish, projectsRoot: config.team.projectsRoot ?? null, randomBytes, storage: config.team.storage,
+      onPlaced: collab.filesPlaced });
     await files.open();
     alive();
     let usageLog = null;
     const models = createTeamModelSharing({ flowing: config.team.modelRelayFlowing, store, authorize, publish, logger, clock });
     const teamCommands = createTeamCommands({ store, invites, directory: store.directory, logger, internet: internetSetting, settle: mappingSettled,
-      addresses, limiter: createRateLimiter(TEAM_COMMAND_LIMIT), listLimiter: createRateLimiter(TEAM_LIST_LIMIT), chat: chat.commands, projects, nodes: nodeCommands,
+      addresses, limiter: createRateLimiter(TEAM_COMMAND_LIMIT), listLimiter: createRateLimiter(TEAM_LIST_LIMIT), ticketLimiter: createRateLimiter(TEAM_TICKET_LIMIT), chat: chat.commands, projects, nodes: nodeCommands,
       usage: () => usageLog, projectAudit: approvals.audit, files: files.commands, rules: rules.commands, models: models.commands, boards: boards.commands,
       admitChatBoard: boards.admitChat, settings: collab.settings, carriedNames: collab.carriedNames });
     // The pool (slice 4a-4), only with a `pool` block: its gateway is the backend's model endpoint, a
@@ -528,7 +529,7 @@ async function startTeamHost(configPath, parent, options = {}) {
     let poolInputs = {};
     if (config.team.pool) {
       pool = createPool({ contextLength: config.team.pool.contextLength, logger, mayUsePool: poolAccess({ store, authorize }),
-        nodesMustRead: config.team.fileTools === true, mayReadConversation: conversationReader({ store, authorize }),
+        mayReadConversation: conversationReader({ store, authorize }),
         teamModel: () => store.poolNames()?.team_model ?? null });
       const { modelEndpoint } = await pool.start();
       alive();
@@ -544,7 +545,10 @@ async function startTeamHost(configPath, parent, options = {}) {
     engineRoutes = createEngineRoutes({ pool, usageLog, clock, logger });
     try {
       core = createHostCore({ config: coreConfig, clients, authorize, guardRequired: true, maxEventClients: EVENT_CLIENT_CAPACITY,
-        logger, createBackend, teamCommands, sessionScope, teamApprovals: collab.withReview(rules.withApprovals(approvals)), teamCollab: collab.teamCollab, ...poolInputs });
+        logger, createBackend, teamCommands, sessionScope,
+        // JB-276: a revoked member's staged uploads stop counting against the shared pool at once.
+        // A member store that cannot be read counts every record (fails closed on the quota).
+        isActiveMember: (memberId) => !store.open().ok || store.getMember(memberId)?.state === 'active', teamApprovals: collab.withReview(rules.withApprovals(approvals)), teamCollab: collab.teamCollab, ...poolInputs });
     } catch (error) { coreHandle = error.hostCore ?? null; throw error; }
     coreHandle = core;
 

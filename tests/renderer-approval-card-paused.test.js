@@ -125,6 +125,10 @@ test('a waiting request that leaves the list unanswered folds its card; an allow
   assert.deepEqual(acceptParkedList(state, [second]), [second]);
   assert.deepEqual(resolveApprovalCardState(state, REF), { state: 'inactive' });
   assert.equal(resolveApprovalCardState(state, { ...REF, callId: 'call_2' }).state, 'parked');
+  // Its turn still reads as paused until the runtime has ended it: no Resume on a request that is over.
+  state.runtimeSendController = { listPending: () => [PAUSED_ROW] };
+  assert.deepEqual(resolveApprovalCardState(state, REF), { state: 'inactive' });
+  assert.equal(resolveApprovalCardState(state, { ...REF, callId: 'call_3' }).state, 'paused');
   // Allowed, then gone from the list: its turn carried on and the stream settles the card.
   const allowed = parkedState([{ ...second, status: 'approved' }]);
   assert.deepEqual(acceptParkedList(allowed, []), []);
@@ -168,6 +172,10 @@ test('the paused inline card shows the request, Resume and the note, never Allow
   assert.equal(resume.getAttribute('data-resume-key'), 'detached:work_1');
   assert.ok(resume.classList.contains('resume-turn-action'));
   assert.equal(row.querySelector('.tool-approval-paused-note').textContent, 'Resume to answer.');
+  // It has no Deny, so a request it cannot show whole does not say "Deny it".
+  const command = (cardState) => renderApprovalBlock({ toolCallId: 'call_1', toolName: 'run_command', mode: 'inline', cardState, resumeKey: 'k', exactApproval: null });
+  assert.match(command('live'), /data-approval-exact-unavailable/);
+  assert.doesNotMatch(command('paused'), /data-approval-exact-unavailable/);
 });
 
 test('the paused card in the tool details also drops Allow and Deny', () => {

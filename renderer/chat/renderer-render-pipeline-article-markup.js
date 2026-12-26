@@ -16,6 +16,7 @@
   const { isPrimarySessionId = () => false } = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)) || {};
   const resolveArticleLegacyUtils = () => globalThis.rendererRenderPipelineArticleLegacy
     || (typeof require === 'function' ? require('./renderer-render-pipeline-article-legacy') : null);
+  const runTimeline = globalThis.rendererTurnElapsedClock || (typeof require === 'function' ? require('./renderer-turn-elapsed-clock') : null);
   const jt = globalThis.jennyI18n?.t || globalThis.jennyI18nFallback || ((k, d, p) => (p ? String(d).replace(/\{(\w+)\}/g, (m, n) => (n in p ? String(p[n]) : m)) : d));
   const jtn = globalThis.jennyI18n?.tn || ((k, count, p, one, other) => jt.call(null, k, count === 1 ? one : other, { count }));
 
@@ -255,7 +256,7 @@
         editingMessageId: state.ui && typeof state.ui.editingMessageId === 'string'
           ? state.ui.editingMessageId
           : '',
-        branchUnavailable: paneSessionIsPrimary(),
+        branchUnavailable: paneSessionIsPrimary(), resumeTailMessageId: renderOptions.resumeTailMessageId,
       };
       // Footer label: a terminal assistant_error notice outranks the contentful action target (which stays the
       // copy/regenerate target), so a failed turn reads "Failed", never "Completed".
@@ -270,7 +271,7 @@
         formatMessageTokenMeta(tokenMeta)
       );
       const shortMetaLabel = buildShortAssistantMetaLabel(footerMessage, formatMessageClockTime, turnMessages, turn,
-        formatMessageTokenMetaShort(tokenMeta));
+        formatMessageTokenMetaShort(tokenMeta), Boolean(runTimeline?.getRunLine?.(state, getPaneSessionId(), String(turn?.turn_id || '').trim())));
       const hasActiveStreamingMessage = String(projectionContext?.activeStreamingMessageId || '').trim() !== '';
       const isStreaming = hasActiveStreamingMessage && (
         renderOptions.isStreaming === true || turnMessageIds.some(function hasStreamingMessage(messageId) {
@@ -378,7 +379,8 @@
         }
         const statusStr = String(primaryMessage?.status || 'complete');
         const placeholder = renderOptions.tailFirstShell.buildPlaceholder('assistant', statusStr, rawParts.join(' '));
-        const predictedHeight = Math.max(96, Math.min(2400, 72 + sourceRows.length * 44 + Math.ceil(rawLen / 90) * 22));
+        const runLineHeight = runTimeline?.getRunLine(state, getPaneSessionId(), String(turn?.turn_id || '')) ? 26 : 0;
+        const predictedHeight = Math.max(96, Math.min(2400, 72 + runLineHeight + sourceRows.length * 44 + Math.ceil(rawLen / 90) * 22));
         renderOptions.tailFirstShell.shell = { rowIds, toolCallIds, semanticPreview: placeholder.semanticPreview };
         return buildMessageShellArticle({
           className: 'assistant',
@@ -432,8 +434,10 @@
         ? buildTurnOutcomesMarkup(String(turn?.turn_id || '').trim(), turnViewModelForPhase, getPaneSessionId(),
           state.features?.featureFlags?.change_pictures !== false, escapeHtml)
         : '';
+      // Row 270: how long the reply took. getRunLinesKey (the render guard) and resolveRunLineText (the root memo) cover it.
+      const runLineHtml = turnSettled ? runTimeline?.buildRunLineMarkup(state, getPaneSessionId(), String(turn?.turn_id || '').trim(), escapeHtml) || '' : '';
       const finalizedAt = String(actionTargetMessage?.finalizedAt || primaryMessage?.finalizedAt || '').trim();
-      // skipHeightPrediction: the stream-reveal builder keeps only the row list (timeline-perf 2026-09-30).
+      // skipHeightPrediction: builders that keep only the row list, and a segment's birth (row 239 F5).
       // A settled article predicts from rowListHtml (one build, one sink feed); a streaming one keeps its own
       // build (its row list carries streaming-bubble markup) that never feeds the caller's sink. No reservation
       // for the live turn under a following reader (row 131, D5: the overshoot is blank room the reply jumps back from).
@@ -465,6 +469,7 @@
         innerHtml: `
           <div class="chat-message-content">
             ${rowListHtml}
+            ${runLineHtml}
             ${outcomesHtml}
             ${hoverRowHtml}
           </div>
@@ -491,7 +496,7 @@
 
     // `renderOptions` (optional, eighth): { skipHeightPrediction,
     // rowListSegmentSink } for callers that keep only the row list of the
-    // returned markup (renderer-turn-row-list-utils.js documents the sink).
+    // returned markup, or must not reserve a height (renderer-turn-row-list-utils.js documents the sink).
     function buildMessageArticleMarkup(
       message,
       messages,

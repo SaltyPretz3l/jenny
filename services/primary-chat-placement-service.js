@@ -23,6 +23,7 @@ const { randomBytes } = require('crypto');
 const { canonicalizeProjectRootAsync } = require('./projects/project-service');
 const { workspaceRootId } = require('./workspace-root-identity');
 const { agentFolderRefusal } = require('./agent-folder-policy');
+const { isHelperSession } = require('./backend/session-type');
 
 const LIMITS = Object.freeze({ name_chars: 80, folder_chars: 1024, list_max: 50 });
 const CARD_TTL_MS = 30 * 60 * 1000;
@@ -209,7 +210,7 @@ function createPrimaryChatPlacementService({
     if (listed?.ok !== true || !Array.isArray(listed.projects) || !Array.isArray(all)) return refusal('unavailable');
     const stats = new Map();
     for (const summary of all) {
-      if (!summary?.project_id || summary.archived_at || summary.session_role === 'primary') continue;
+      if (!summary?.project_id || summary.archived_at || summary.session_role === 'primary' || isHelperSession(summary)) continue;
       const entry = stats.get(summary.project_id) || { count: 0, last: '' };
       entry.count += 1;
       const at = String(summary.updated_at || '');

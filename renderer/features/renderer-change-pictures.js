@@ -185,7 +185,7 @@
 
       function clearSlot(slot) {
         if (slot.firstChild || slot.hasAttribute('data-cp-key')) {
-          slot.innerHTML = '';
+          slot.replaceChildren();
           slot.removeAttribute('data-cp-key');
         }
       }

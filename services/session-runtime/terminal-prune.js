@@ -112,7 +112,8 @@ function reconcilePruneFailure(store, pruneJournal) {
   return false;
 }
 
-function pruneWorkIds(store, workIds) {
+// Only compacted records go, unless `canDropDetail(work)` proves the detail has no owner left (a deleted helper's).
+function pruneWorkIds(store, workIds, { canDropDetail = null } = {}) {
   store._assertWritable();
   if (!Array.isArray(workIds) || workIds.length < 1 || workIds.length > MAX_PRUNE_BATCH) {
     throw new RuntimeStoreError('prune_request_invalid');
@@ -127,7 +128,8 @@ function pruneWorkIds(store, workIds) {
   }
   for (const workId of uniqueIds) {
     const work = store.get(workId);
-    if (!work || !TERMINAL.has(work.status) || !isTerminalTombstone(work.input) || work.checkpoint_ref) {
+    if (!work || !TERMINAL.has(work.status)
+      || !(canDropDetail?.(work) === true || (isTerminalTombstone(work.input) && !work.checkpoint_ref))) {
       throw new RuntimeStoreError('prune_work_not_eligible');
     }
   }

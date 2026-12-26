@@ -105,17 +105,17 @@ def test_mcp_connect_runs_while_the_engine_probe_runs(
 def test_an_engine_fallback_replans_and_reconnects_from_the_effective_config(
     fakes: type[_FakeClient], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    # The builtin server's argv carries the engine type, so a fallback changes the plan.
+    # A cloud engine's tool calls may run longer, so falling back to a local one changes the plan.
     monkeypatch.setattr(container_mod, "create_engine", lambda _c, **_k: _selection("mock"))
     with caplog.at_level(logging.INFO, logger="sidecar.ai.container"):
-        stack = BrainContainer().configure(dict(_CONFIG))
+        stack = BrainContainer().configure({**_CONFIG, "engine_type": "chatgpt"})
 
     early, final = fakes.instances
     assert early.events == ["configure_start", "configure_end", "close"]
     assert stack.mcp_client is final
     assert final.close_calls == 0
-    final_argv = final.configure_calls[0][0][0].args
-    assert final_argv[final_argv.index("--connections-engine-type") + 1] == "mock"
+    timeouts = [client.kwargs["request_timeout_seconds"] for client in (early, final)]
+    assert timeouts[0] > timeouts[1]
     assert stack.config.mcp_servers == final.configure_calls[0][0]
     assert any("MCP connect plan" in record.getMessage() for record in caplog.records)
     assert _connect_threads() == []
@@ -278,7 +278,7 @@ def test_a_replanned_reinitialize_hands_adopted_transports_back_before_closing(
         events.append(f"build:{len(spawned) - 1}")
         return spawned[-1]
 
-    selections = iter([_selection(), _selection("mock")])
+    selections = iter([_selection(), _selection("chatgpt")])
     monkeypatch.setattr(MCPClient, "_build_transport", build)
     monkeypatch.setattr(container_mod, "MemoryStore", lambda path: MagicMock())
     monkeypatch.setattr(container_mod, "ContextBuilder", lambda *a, **kw: MagicMock())
@@ -291,7 +291,7 @@ def test_a_replanned_reinitialize_hands_adopted_transports_back_before_closing(
     monkeypatch.setattr(container_mod, "create_engine", lambda _c, **_k: next(selections))
 
     container.configure(dict(_CONFIG))
-    # Second generation: the engine falls back, so the early connect is discarded.
+    # Second generation: the engine is a cloud one after all, with a longer tool timeout.
     container.configure(dict(_CONFIG))
 
     # The early connect adopted the live process (no spawn); the replanned one spawned anew.

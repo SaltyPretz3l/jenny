@@ -171,6 +171,14 @@ test('only the newest steps come back, oldest first, each on one bounded line, w
   assert.equal(last.status, null, 'a status that is not a plain token is dropped');
 });
 
+test('an approved call saved as waiting and then as it ran is one step, with the final status', () => {
+  const call = (status) => { const row = step('edit_file', 'src/a.js', status); row.tool_call.call_id = 'call_1'; return row; };
+  const { service } = build({ messages: { [CHILD]: [call('awaiting_approval'), call('completed')] } });
+  const detail = getLinkedChatDetail(service, request());
+  assert.equal(detail.step_count, 1);
+  assert.deepEqual(detail.steps.map((entry) => entry.status), ['completed']);
+});
+
 test('the work is the newest one that has not ended; none, an unreadable store and foreign rows give null', () => {
   const waiting = build({ works: [work('work_done', 'completed', 3), work('work_wait', 'paused', 2), work('work_older', 'pending', 1)] });
   assert.deepEqual(getLinkedChatDetail(waiting.service, request()).work, { work_id: 'work_wait', status: 'paused', revision: 2 });

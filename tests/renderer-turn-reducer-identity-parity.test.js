@@ -282,12 +282,14 @@ test('flag-ON: a mid-turn steer and compaction notice match the live rows on the
   }));
   apply({ type: 'started', streamId: turn });
   apply({ type: 'user_steer', streamId: turn, turnId: turn, message: { id: 'steer_i1', role: 'user', content: 'also x' } });
-  apply({ type: 'context_compacted', streamId: turn, contextCompacted: { strategy: 'micro', tokensBefore: 9, tokensAfter: 4, phase: 'preflight' } });
+  // The bubble a tool call opens has a temporary id until the turn settles; the notice's row id must not depend on it.
+  apply({ type: 'context_compacted', streamId: turn, contextCompacted: { strategy: 'micro', tokensBefore: 9, tokensAfter: 4, phase: 'preflight' } },
+    { primary_assistant_message_id: `${asst}_seg0` });
   const live = state.turns_by_id[turn].rows.slice();
   const steerRow = live.find((row) => row.row_id.includes('user_steer'));
   const noticeRow = live.find((row) => row.kind === 'system_notice');
   assert.equal(steerRow.row_id, `row:${turn}:user_steer:steer_i1`);
-  assert.equal(noticeRow.row_id, `row:${turn}:context_compacted:${asst}`);
+  assert.equal(noticeRow.row_id, `row:context_compacted:${turn}`);
 
   const store = new Map();
   rehydrateSessionLiveState({ sessionId: 'sess_mid', turnEvents: canonical, liveStateStore: store, deterministicRowId: true });

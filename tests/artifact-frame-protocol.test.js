@@ -93,6 +93,7 @@ test('install registers the protocol handler and the artifactFrame.stage invoke 
   const handled = [];
   const invokeHandlers = new Map();
   instance.install({
+    authorization: { authorize: () => true },
     sessionRef: { protocol: { handle: (scheme, handler) => handled.push({ scheme, handler }) } },
     ipcMainLike: { handle: (channel, handler) => invokeHandlers.set(channel, handler) },
   });

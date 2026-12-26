@@ -391,35 +391,11 @@
   color: var(--widget-placeholder-focus-color);
 }
 
-.composer-mode {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-shrink: 0;
-  padding: 1px;
-  border-radius: var(--radius-base);
-  border: 1px solid color-mix(in srgb, var(--widget-composer-signal-border) 32%, transparent);
-  background: color-mix(in srgb, var(--surface-composer-mode-background) 76%, transparent);
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--text-primary) 5%, transparent),
-    0 8px 14px color-mix(in srgb, var(--bg-base) 4%, transparent);
-  white-space: nowrap;
-}
-
 .composer-select-shell {
   position: relative;
   display: inline-flex;
   align-items: center;
   min-width: 0;
-}
-
-.composer-meta .composer-select-shell {
-  min-height: var(--composer-secondary-meta-height);
-  padding: 0 calc(var(--space-3) + 2px);
-  border-radius: var(--radius-base);
-  border: 1px solid var(--composer-secondary-control-border);
-  background: var(--composer-secondary-control-bg);
-  box-shadow: var(--composer-secondary-control-shadow);
 }
 
 .composer-select-shell select {
@@ -512,10 +488,6 @@
   gap: var(--space-3);
 }
 
-.composer-toolbar-right .composer-mode {
-  margin-inline-end: 0;
-}
-
 #composerRunModeSlot,
 .chat-pane[data-pane-id="1"] .composer-run-mode-slot {
   display: inline-flex;
@@ -571,10 +543,6 @@
   white-space: nowrap;
 }
 
-.composer-turn-timer[data-turn-timer-state="done"] {
-  opacity: 0.6;
-}
-
 .composer-send {
   display: grid;
   place-items: center;
@@ -608,8 +576,7 @@
     transform var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
-/* Row 192: Queue keeps Send's size and place (the toolbar never refits for it);
- * its words are its name and tooltip, and the status line under the box. */
+/* Row 192: Queue keeps Send's size and place, so the toolbar never refits. */
 .composer-send.composer-send-queue.composer-send-queue--icon {
   width: var(--composer-primary-control-size);
   padding: 0;
@@ -874,10 +841,8 @@
   overflow-y: auto;
 }
 
-/* Row 38 item 3 (variant A): the project pill sits on the bar as quiet text,
-   "in <name>" plus a caret. It always names the open chat's project (General
-   included) because that is where the message lands; the name takes the accent
-   while the Chats filter hides this chat. */
+/* Row 38 item 3: the project pill is quiet text naming where the message lands;
+   the name takes the accent while the Chats filter hides this chat. */
 .composer-settings-group .composer-project-pill.inv-chip {
   gap: var(--space-1);
   padding-inline: var(--space-2);

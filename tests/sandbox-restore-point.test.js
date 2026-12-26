@@ -99,7 +99,7 @@ function recoveryRig({ chatRoot, ideRoot, trash = createTrash(), sessions = { [S
   registerWorkspaceRecoveryIpcHandlers({
     ipcMainLike: { handle: (channel, handler) => handlers.set(channel, handler) },
     backendService: { projectAuthority, sidecarClient: { request: async () => ({}) } },
-    ipcAuthorization: {},
+    ipcAuthorization: { authorize: () => true },
     gitService,
     ideService: null,
     sandboxTrashItem: trash.trashItem,
@@ -171,6 +171,39 @@ describe('create', () => {
     const second = await points.create({ root: repo, sessionId: SESSION });
     assert.equal(SANDBOX_REF_RE.exec(second.ref)?.[1], '2');
     assert.deepEqual(await refs(repo, 'refs/jenny/checkpoints'), []);
+  });
+
+  test('an untracked credential file stays out of the restore point and of the Undo rollback; one a command made can be undone', async () => {
+    const repo = await seedRepo();
+    await fs.writeFile(path.join(repo, '.env'), 'KEY=untracked-secret\n');
+    await fs.mkdir(path.join(repo, 'sub', '.ssh'), { recursive: true });
+    await fs.writeFile(path.join(repo, 'sub', '.ssh', 'id_rsa'), 'untracked-secret\n');
+    // A bare git store kept inside the folder: its history may hold what was committed once.
+    await fs.mkdir(path.join(repo, 'kept store', 'objects'), { recursive: true });
+    await fs.mkdir(path.join(repo, 'kept store', 'refs'));
+    await fs.writeFile(path.join(repo, 'kept store', 'HEAD'), 'ref: refs/heads/main\n');
+    await fs.writeFile(path.join(repo, 'kept store', 'objects', 'pack'), 'old secret\n');
+    await fs.mkdir(path.join(repo, 'docs'));
+    await fs.writeFile(path.join(repo, 'docs', 'HEAD'), 'no store\n');
+    const points = createSandboxRestorePoints({ omitSensitive: true });
+    assert.deepEqual(await points.probe(repo), { available: true });
+    const point = await points.create({ root: repo, sessionId: SESSION });
+    const held = async (ref) => (await git(repo, ['ls-tree', '-r', '--name-only', `${ref}^3`])).stdout.split(/\r?\n/).filter(Boolean);
+    assert.deepEqual(await held(point.ref), ['docs/HEAD', 'notes.txt']);
+
+    await fs.writeFile(path.join(repo, 'notes.txt'), 'by the command\n');
+    await fs.writeFile(path.join(repo, 'made.pem'), 'made by the command\n');
+    const rig = recoveryRig({ chatRoot: repo, ideRoot: createTrackedTempDir('jenny-sandbox-ide-') });
+    const undone = await rig.invoke('workspaceRecovery.restoreCheckpointFiles', {
+      ref: point.ref, sessionId: SESSION, paths: ['notes.txt'], removePaths: ['made.pem'],
+    });
+    assert.equal(undone.ok, true, JSON.stringify(undone));
+    assert.deepEqual([undone.restored, undone.removed, undone.failed], [['notes.txt'], ['made.pem'], []]);
+    assert.deepEqual(await held(undone.rollbackRef), ['docs/HEAD', 'made.pem', 'notes.txt'], 'Redo has what Undo removed, and no .env');
+    assert.equal(await fs.readFile(path.join(repo, '.env'), 'utf8'), 'KEY=untracked-secret\n');
+
+    const all = await createSandboxRestorePoints({ omitSensitive: false }).create({ root: repo, sessionId: SESSION });
+    assert.ok((await held(all.ref)).includes('.env'), 'the kill switch: a command may change it, so it is held');
   });
 
   test('a clean tree still yields a restore point (HEAD pinned)', async () => {

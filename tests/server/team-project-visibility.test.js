@@ -98,12 +98,15 @@ function installRuntime(f) {
         lanes: { configured_limits: {}, effective_limits: {}, counts: { active_leases: 2, quarantined: 0, by_lane: [] } },
         resources: { configured_limits: {}, counts: { capacity: {}, lease_count: 2, waiter_count: 1, quarantined_count: 0 } },
         work: [row('work_a', f.ids.a, { admission_wait: { reason: 'lane_full', since: '2026-11-11T00:00:00.000Z',
-          blocking_session_id: f.ids.b } }), row('work_b', f.ids.b)],
+          blocking_session_id: f.ids.b, blocking_helper_title: 'Hidden helper' } }), row('work_b', f.ids.b)],
         next_cursor: 'cursor_next' };
     },
     getWork({ work_id: workId }) {
       calls.push(['getWork', workId]);
-      return work.has(workId) ? { ok: true, work: row(workId, work.get(workId)) }
+      // work_a waits behind work_b's conversation, which only some members see.
+      const waiting = workId === 'work_a' ? { admission_wait: { reason: 'model_busy', since: '2026-11-11T00:00:00.000Z',
+        blocking_session_id: f.ids.b, blocking_helper_title: 'Hidden helper' } } : {};
+      return work.has(workId) ? { ok: true, work: row(workId, work.get(workId), waiting) }
         : { ok: false, error: { code: 'CMP-RUNTIME-0002', reason: 'runtime_work_not_found' } };
     },
     getResult({ work_id: workId }) {
@@ -218,6 +221,7 @@ test('T3: the runtime snapshot carries nothing from a conversation the caller ca
   assert.equal(member.ok, true);
   assert.deepEqual(member.runtime.work.map((row) => row.work_id), ['work_a']);
   assert.equal(member.runtime.work[0].admission_wait.blocking_session_id, null, 'the blocking conversation is hidden');
+  assert.equal(Object.hasOwn(member.runtime.work[0].admission_wait, 'blocking_helper_title'), false, 'and a helper title with it');
   assert.equal(member.runtime.work[0].admission_wait.reason, 'lane_full');
   assert.equal(member.runtime.lanes.counts, null);
   assert.equal(member.runtime.resources.counts, null);
@@ -256,7 +260,12 @@ test('T3: getWork and getResult answer like missing work for a hidden conversati
       const hidden = await f.send('member', operation, { work_id: 'work_b' }, extra);
       assert.deepEqual(withoutRequestId(hidden), withoutRequestId(missing), `${operation} ${JSON.stringify(extra)}`);
     }
-    assert.equal((await f.send('member', operation, { work_id: 'work_a' })).ok, true, operation);
+    const visible = await f.send('member', operation, { work_id: 'work_a' });
+    assert.equal(visible.ok, true, operation);
+    if (operation === 'sessionRuntime.getWork') {
+      assert.deepEqual(visible.runtime.work.admission_wait, { reason: 'model_busy', since: '2026-11-11T00:00:00.000Z',
+        blocking_session_id: null }, 'a hidden blocker loses its id and helper title');
+    }
     assert.equal((await f.send('otherMember', operation, { work_id: 'work_b' })).ok, true, operation);
     // A visible work named under another visible conversation keeps its mismatch answer.
     assert.equal(reason(await f.send('member', operation, { work_id: 'work_a' }, { session_id: f.ids.c })),

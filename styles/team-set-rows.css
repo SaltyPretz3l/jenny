@@ -1,0 +1,214 @@
+/* Team: the settings line of the project page and the Daily summary, and an admin's waiting requests (row 273). */
+
+/* The line: what it is, how it is set now, and the button that opens its controls under it (renderer-team-set-rows.js). */
+.team-srow {
+  border-block-start: 1px solid var(--settings-row-hairline);
+}
+
+.team-srow__line {
+  display: grid;
+  grid-template-columns: minmax(0, 11rem) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2) var(--space-6);
+  min-block-size: 44px;
+  padding-block: var(--space-3);
+}
+
+.team-srow__name {
+  font-size: var(--font-size-body);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.team-srow__now {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-body);
+  color: var(--text-secondary);
+}
+
+.team-srow[data-open="true"] .team-srow__now {
+  white-space: normal;
+}
+
+.team-srow__more {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  padding-block: var(--space-2) var(--space-8);
+  padding-inline-start: calc(11rem + var(--space-6));
+}
+
+.team-srow__more[hidden] {
+  display: none;
+}
+
+.team-choices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  margin-block: var(--space-5);
+}
+
+.team-choice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-1) var(--space-4);
+  font-size: var(--font-size-body);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.team-choice input {
+  margin-block-start: 0.3em;
+  accent-color: var(--accent);
+}
+
+.team-choice[data-off="true"] {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.team-choice__help {
+  grid-column: 2;
+  font-size: var(--font-size-footnote);
+  color: var(--text-muted);
+}
+
+/* An admin's waiting requests, above the groups: the one thing on the page that needs an answer. */
+.team-asks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.team-ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4) var(--space-8);
+  padding: var(--space-6) var(--space-8);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.team-ask__what {
+  display: flex;
+  flex: 1 1 18rem;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.team-ask__fact {
+  font-size: var(--font-size-footnote);
+  color: var(--text-muted);
+}
+
+.team-ask__acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+@container teamview (max-width: 720px) {
+  .team-srow__line {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .team-srow__now {
+    grid-area: 2 / 1;
+  }
+
+  .team-srow__more {
+    padding-inline-start: 0;
+  }
+}
+
+/* The Daily summary's form (renderer-team-channel-brief.js): one sentence, then its lines. */
+.team-brief__title {
+  margin: 0;
+  font-size: var(--font-size-heading);
+  font-weight: 600;
+}
+
+.team-newchan .team-brief__form {
+  max-width: 760px;
+  gap: var(--space-8);
+}
+
+.team-brief__say {
+  margin: 0;
+  max-inline-size: 62ch;
+  font-size: var(--font-size-body);
+  line-height: 1.6;
+}
+
+.team-brief__say b {
+  font-weight: 600;
+}
+
+.team-brief__status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: 0;
+  font-size: var(--font-size-footnote);
+  color: var(--text-secondary);
+}
+
+.team-brief__form [hidden] {
+  display: none;
+}
+
+.team-brief__when .inv-time-field-control {
+  height: var(--settings-control-height, 34px);
+  padding-inline: var(--space-4);
+  border: 1px solid var(--settings-control-border, var(--widget-button-secondary-border));
+  border-radius: var(--settings-control-radius, var(--radius-base));
+  background: var(--settings-control-bg, var(--surface-input-background));
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--font-size-footnote);
+}
+
+.team-brief__form .inv-checkbox,
+.team-import .inv-checkbox {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.team-brief__when {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-5);
+}
+
+.team-brief__group {
+  display: grid;
+  gap: var(--space-3);
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.team-brief__why {
+  margin-block: 0;
+  margin-inline-start: 26px;
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
+}
+
+.team-brief-root [data-error="true"] {
+  color: var(--text-danger-emphasis);
+}

@@ -1,3 +1,4 @@
+const { senderReason } = require('./main/ipc-sender-authorization');
 const { getBridgeChannel } = require('./ipc-contract');
 
 const DEFAULT_WINDOW_READY_CHANNEL = getBridgeChannel('lifecycle.signalReady', 'send');
@@ -120,7 +121,7 @@ function createMainWindowStartupLifecycle({
   }
 
   rendererReadyListener = (event) => {
-    if (event?.sender && event.sender !== windowRef.webContents) {
+    if (senderReason(event, windowRef)) {
       return;
     }
     detachRendererReadyListener();

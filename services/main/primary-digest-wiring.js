@@ -35,6 +35,7 @@ function attachPrimaryDigests(backendService, {
   const read = (fn, fallback) => { try { return fn(); } catch { return fallback; } };
   const controls = () => backendService.primaryChatControls || null;
   const store = () => backendService.sessionStore || null;
+  const visibleChat = () => require('../backend/memory-reflection-eligibility').visibleChatPredicate(backendService);
 
   function isWindowPresent() {
     const window = getMainWindow();
@@ -54,7 +55,7 @@ function attachPrimaryDigests(backendService, {
       pendingApprovals: () => backendService.pendingToolApprovals,
       // Row 186: requests stored for the owner count too, so the digest names a chat that waited overnight.
       parkedApprovals: () => backendService.listParkedApprovals?.({ exact: false })?.parked,
-      visibleChat: () => require('../backend/memory-reflection-eligibility').visibleChatPredicate(backendService),
+      visibleChat,
       primaryChatEnabled: () => backendService.featureFlags?.primary_chat !== false,
       log,
     });
@@ -72,21 +73,25 @@ function attachPrimaryDigests(backendService, {
     const mail = read(() => createSessionMailStore(store()).read(primaryId), null);
     const history = read(() => controls()?.getState?.()?.history, null);
     const sessions = listed?.ok === true && Array.isArray(listed.rows) ? [...listed.rows] : [];
-    // Work in a chat past the directory page keeps its real title (else the model hears "Chat deleted").
+    const work = snapshot?.ok === true && Array.isArray(snapshot.work) ? snapshot.work : [];
+    const inbox = mail?.ok === true && Array.isArray(mail.mail?.inbox) ? mail.mail.inbox : [];
+    // A chat past the directory page keeps its real title; one the Jenny chat may not see (lockdown, memory off, a
+    // helper), or that cannot be judged, is left out whole (JB-437). Only a chat that is gone reads "Chat deleted".
     const known = new Set(sessions.map((row) => row.session_id || row.id));
-    for (const row of snapshot?.ok === true && Array.isArray(snapshot.work) ? snapshot.work : []) {
-      const id = row?.session_id;
-      if (!id || known.has(id)) continue;
-      known.add(id);
-      const summary = read(() => store()?.getSessionSummary?.(id), null);
-      if (summary) sessions.push(summary);
+    const hidden = new Set();
+    const mayShow = read(visibleChat, () => false);
+    for (const id of [...work.map((row) => row?.session_id), ...inbox.map((record) => record?.envelope?.source_session_id)]) {
+      if (!id || known.has(id) || hidden.has(id)) continue;
+      const summary = read(() => store().getSessionSummary(id) || null, undefined);
+      if (summary && read(() => mayShow(summary) === true, false)) { known.add(id); sessions.push(summary); }
+      else if (summary !== null) hidden.add(id);
     }
     return composeAwayFacts({
       since, until, primarySessionId: primaryId,
       sources: {
-        work: snapshot?.ok === true && Array.isArray(snapshot.work) ? snapshot.work : [],
+        work: work.filter((row) => !hidden.has(row?.session_id)),
         sessions,
-        mail: mail?.ok === true && Array.isArray(mail.mail?.inbox) ? mail.mail.inbox : [],
+        mail: inbox.filter((record) => !hidden.has(record?.envelope?.source_session_id)),
         schedules: Array.isArray(history) ? history : [],
       },
     });

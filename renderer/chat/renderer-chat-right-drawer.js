@@ -8,9 +8,10 @@
  *   - The detail pane (#chatRightDrawer): one view at a time in two hosts (one shared slot for every side-panel view,
  *     Activity's), a 36px header row (the view's name; Back, Wide, Maximize, Close) and a sash. Two remembered width
  *     classes: compact (Project, Runs, Activity) and wide (the rest). Minimums scale with the text scale.
- *   - solveRoom() is the fit rule. Both show while the room holds the rail, the chat's floor, the strip Chats folds
- *     to, Session and the pane's minimum. When they do not both fit the pane takes Session's place and its header
- *     gets Back (Session stays open underneath: "covered"). When not even one fits beside the chat it folds to 0px
+ *   - solveRoom() is the fit rule. Session is the first to give way: it shows while the rail, Chats as wide as it is,
+ *     the detail pane as wide as it wants to be and Session leave the chat its comfortable width (CHAT_COMFORT).
+ *     Otherwise it fades out and comes back when there is room again. With a pane open the pane's header then gets
+ *     Back (Session stays open underneath: "covered"). When not even the pane fits beside the chat it folds to 0px
  *     (`hidden`, never a strip) and stays open; a user open then shows it as an overlay over the chat, the only width
  *     at which anything covers the chat. Escape or a pointer down outside closes an overlay.
  *   - Maximize (never stored): the pane is laid over the chat and Session, from the chat's start to the rail, until
@@ -29,6 +30,7 @@
 
   const RAIL_WIDTH = 38;
   const SESSION_WIDTH = 280;
+  const CHAT_COMFORT = 480; // under it the message box folds its controls (styles/chat-composer-shell-v2.css)
   const WIDE_READING_MAX = 680;
   const CLASS_DEFAULTS = Object.freeze({ compact: 340, wide: 480 });
   const CLASS_MIN = Object.freeze({ compact: 280, wide: 320 });
@@ -52,23 +54,25 @@
   const ORDER = Object.freeze(['session', 'artifacts', 'changes', 'project', 'runs', 'helpers', 'terminal', 'live-view', 'browser', 'preview', 'activity']);
   const FALLBACK_VIEW = 'artifacts'; // the detail pane's view when none is remembered
 
-  /* The fit rule for both columns (pure). o = { room, rail, centreMin, chatsStrip, sessionOpen, sessionWidth,
-   * detailOpen, wanted, min }, every width already scaled. Returns { session: 'closed' | 'inline' | 'covered' |
-   * 'folded', detail: { mode: 'closed' | 'inline' | 'folded', width, max } }. */
+  /* The fit rule for both columns (pure). o = { room, rail, centreMin, comfort (the chat's width Session leaves it),
+   * chatsStrip, chatsWidth (Chats now), sessionOpen, sessionWidth, detailOpen, wanted, min }, every width already
+   * scaled. The pane is measured against the chat's floor and a folded Chats, Session against the room as it is.
+   * Returns { session: 'closed' | 'inline' | 'covered' | 'folded', detail: { mode: 'closed' | 'inline' | 'folded',
+   * width, max } }. */
   function solveRoom(o) {
     const avail = Math.floor(o.room - o.rail - o.centreMin - o.chatsStrip);
-    const alone = !o.sessionOpen ? 'closed' : (avail >= o.sessionWidth ? 'inline' : 'folded');
+    // What the detail pane may take before Session has to go.
+    const spare = Math.floor(o.room - o.rail - Math.max(o.comfort, o.centreMin) - o.chatsWidth - o.sessionWidth);
+    const alone = !o.sessionOpen ? 'closed' : (spare >= 0 ? 'inline' : 'folded');
     if (!o.detailOpen) return { session: alone, detail: { mode: 'closed', width: 0, max: avail } };
-    const inline = (max) => ({ mode: 'inline', width: Math.max(o.min, Math.min(o.wanted, max)), max });
-    const beside = avail - o.sessionWidth;
-    if (o.sessionOpen && beside >= o.min) return { session: 'inline', detail: inline(beside) };
-    if (avail >= o.min) return { session: o.sessionOpen ? 'covered' : 'closed', detail: inline(avail) };
-    return { session: alone, detail: { mode: 'folded', width: 0, max: avail } };
+    if (avail < o.min) return { session: alone, detail: { mode: 'folded', width: 0, max: avail } };
+    const width = Math.max(o.min, Math.min(o.wanted, avail));
+    return { session: !o.sessionOpen ? 'closed' : (spare >= width ? 'inline' : 'covered'), detail: { mode: 'inline', width, max: avail } };
   }
 
   /* deps = { doc, win, jt, actionButton, sashLib, icons, views?, state ({ sessionOpen, open, activeView, compactWidth,
    *   wideWidth, hiddenTools }), labelOf(id), hasOwnHeader?(id) (the view's panel is on screen in its host; absent:
-   *   always), getRoomWidth(), getCentreMin() (scaled), chatsStrip, getFontScale(), getCentreInset?() (px from the
+   *   always), getRoomWidth(), getCentreMin() (scaled), chatsStrip, getChatsWidth(), getFontScale(), getCentreInset?() (px from the
    *   room's start to the chat's), isWaiting?() -> bool, isInside(node) (a column or the rail), onPersist(state),
    *   onChange(), onAction(name), onMaximized?(bool), onOverlayDismissed(opener, viewId) } */
   function createChatRightDrawer(deps) {
@@ -90,6 +94,8 @@
     let mode = 'closed'; // the detail pane: closed | inline | folded | overlay
     let sessionMode = 'closed'; // Session: closed | inline | covered | folded | overlay
     let room = 0;
+    let fit = null; // solveRoom's last input, for a drag's preview
+    let sessionEnd = RAIL_WIDTH; // Session's distance from the room's end edge while it was last docked
     let last = { cls: '', width: 0, mode: '' };
     let headerKey = '';
     let controlsWidth = 0; // the controls' last measured width; 0: not measured on screen yet
@@ -149,10 +155,12 @@
         const width = Math.max(min, wanted);
         return { session: state.sessionOpen ? 'inline' : 'closed', detail: state.open ? { mode: 'inline', width, max: width } : { mode: 'closed', width: 0, max: width }, min, cls };
       }
-      return Object.assign(solveRoom({
-        room, rail: RAIL_WIDTH, centreMin: d.getCentreMin(), chatsStrip: d.chatsStrip,
+      fit = {
+        room, rail: RAIL_WIDTH, centreMin: d.getCentreMin(), comfort: Math.round(CHAT_COMFORT * scale()),
+        chatsStrip: d.chatsStrip, chatsWidth: d.getChatsWidth(),
         sessionOpen: state.sessionOpen === true, sessionWidth: sessionWidth(), detailOpen: state.open === true, wanted, min,
-      }), { min, cls });
+      };
+      return Object.assign(solveRoom(fit), { min, cls });
     }
 
     function button(name, label, title_, icon, extra) {
@@ -239,6 +247,25 @@
       else { node.style.removeProperty('flex'); node.style.removeProperty('inline-size'); }
     }
 
+    /* Session in or out of the row. It fades (CSS, data-fade) when the room changed around it: the row takes its new
+       shape at once, so the chat is laid out once, and a leaving Session fades where it stood. */
+    function placeSession(detailWidth) {
+      const was = !session.hidden;
+      place(session, sessionMode, sessionWidth());
+      if (was === session.hidden) {
+        if (room > 0 && last.mode) session.dataset.fade = 'true'; else delete session.dataset.fade;
+        session.style.setProperty('--chat-session-fade-end', sessionEnd + 'px');
+        session.style.setProperty('--chat-session-fade-size', sessionWidth() + 'px');
+      }
+      if (!session.hidden) sessionEnd = RAIL_WIDTH + (sessionMode === 'inline' && mode === 'inline' ? detailWidth + 1 : 0); // 1: the sash
+    }
+
+    // While the pane's sash drags, Session leaves and comes back with the pointer; the commit lays the rest out.
+    function previewWidth(px) {
+      const next = fit ? solveRoom(Object.assign({}, fit, { wanted: px })).session : sessionMode;
+      if (next !== sessionMode || next === 'inline') { sessionMode = next; placeSession(px); }
+    }
+
     // The pane over the chat and Session: absolute from the chat's start to the rail (CSS), its place kept by a spacer.
     function applyMaximized(width) {
       if (maximized) {
@@ -269,7 +296,7 @@
       if (mode !== 'inline') maximized = false;
       const showing = mode === 'inline' || mode === 'overlay';
       const width = mode === 'overlay' ? Math.max(solved.min, wantedWidth(solved.cls)) : solved.detail.width;
-      place(session, sessionMode, sessionWidth());
+      placeSession(width);
       session.setAttribute('aria-label', d.labelOf('session'));
       drawer.dataset.widthClass = solved.cls;
       // A class switch animates (CSS: never while dragging, never under reduced motion); a resize does not.
@@ -387,17 +414,24 @@
         splitId: 'chat-drawer', childId: 'drawer', dir: 'row', before: false, cell: drawer, node: null,
         storedPx: solved.detail.width, minPx: solved.min, maxPx: Math.max(solved.min, Math.min(SIZE_MAX, solved.detail.max)),
       } : null),
-      clamp: (_node, _dir, px, target) => Math.min(target.maxPx, Math.max(target.minPx, Math.round(px))),
+      clamp: (_node, _dir, px, target) => {
+        const next = Math.min(target.maxPx, Math.max(target.minPx, Math.round(px)));
+        if (sash.dataset.dragging === 'true') previewWidth(next);
+        return next;
+      },
       commit: (_split, _child, px) => setWidth(px),
     });
     const onSashDown = (event) => { delete drawer.dataset.animate; sashCtl.onPointerDown(event); };
     sash.addEventListener('pointerdown', onSashDown);
     sash.addEventListener('keydown', sashCtl.onKeyDown);
+    sash.addEventListener('pointercancel', () => layout()); // the drag is undone: so is what it did to Session
     header.addEventListener('click', (event) => {
       const hit = event.target && event.target.closest ? event.target.closest('[data-drawer-action]') : null;
       if (hit && typeof d.onAction === 'function') d.onAction(hit.getAttribute('data-drawer-action'), hit);
     });
     drawer.addEventListener('transitionend', (event) => { if (event.target === drawer && event.propertyName === 'flex-basis') delete drawer.dataset.animate; });
+
+    session.addEventListener('transitionend', (event) => { if (event.target === session && event.propertyName === 'opacity') delete session.dataset.fade; });
 
     // ── the overlay: Escape or a pointer down outside the columns and the rail closes it ──
     function dismissOverlay(restoreFocus) {
@@ -464,5 +498,5 @@
     };
   }
 
-  return { createChatRightDrawer, solveRoom, VIEWS, ORDER, RAIL_WIDTH, SESSION_WIDTH };
+  return { createChatRightDrawer, solveRoom, VIEWS, ORDER, RAIL_WIDTH, SESSION_WIDTH, CHAT_COMFORT };
 });

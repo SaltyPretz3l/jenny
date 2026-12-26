@@ -7,6 +7,9 @@ const { normalizeSessionRole } = require('./primary-session');
 const { normalizeSessionWorktreePath } = require('./session-normalizers');
 const { applyTeamSessionFields } = require('./team-message-fields');
 
+// A merge's file list stays on the record: it is large, and only the helper's own row hands it on.
+const withoutMergedPaths = ({ paths: _paths, paths_cut: _cut, ...state }) => state;
+
 // Renderer-facing projection of a normalized session record (the "summary"
 // carried by the session index and every `sessions:*` IPC reply). Extracted
 // from ElectronSessionStore._toSummary so the projection has one reviewable
@@ -36,6 +39,12 @@ function buildSessionSummary(session) {
       state_schema_version: session.plugin_session.state_schema_version,
       state_revision: session.plugin_session.state_revision,
     } : null,
+    // Row 257: the bounded lineage of a helper row only; chat and plugin summaries stay as they were.
+    ...(session.session_type === 'helper' ? { helper_meta: session.helper_meta ?? null } : {}),
+    ...(session.session_type === 'helper' && session.helper_pruned_at ? { helper_pruned_at: session.helper_pruned_at } : {}),
+    ...(session.session_type === 'helper' && session.helper_write_state ? { helper_write_state: withoutMergedPaths(session.helper_write_state) } : {}),
+    // Row 257 2F: a chat that was a helper names where it came from (the Helpers list finds its receipt by it).
+    ...(session.session_type === 'chat' && session.promoted_from ? { promoted_from: { ...session.promoted_from } } : {}),
     diagnostic_mode: session.diagnostic_mode,
     diagnostic_run_id: session.diagnostic_run_id,
     diagnostic_provider: session.diagnostic_provider,

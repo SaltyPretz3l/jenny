@@ -46,6 +46,23 @@
   display: none;
 }
 
+/* The arrow and the words of "Jump to latest", the same in both logs; a chip on its way is out of the box. */
+.team-jump svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.team-jump svg { margin-inline-end: var(--space-2); vertical-align: middle; }
+.team-conv__stage .chat-jump-latest { width: fit-content; gap: var(--space-2); padding-inline: var(--space-4); white-space: nowrap; }
+.team-conv__box [data-in-flight] { display: none; }
+.team-msg[data-pending="true"] .team-acts { display: none; }
+
+/* Placeholder rows over a first page on its way; they take no room, so nothing moves when the messages come. */
+.team-loading { position: absolute; inset: 0; overflow: hidden; padding-block: var(--space-5); pointer-events: none; }
+/* In the messages' own column, the avatar in the rail beside it. */
+.team-loading__row { display: flex; gap: 12px; width: min(var(--team-col-max), calc(100% - 2 * var(--team-rail-gutter))); margin: 0 auto var(--space-5); }
+.team-loading__avatar { flex: 0 0 auto; width: 30px; height: 30px; margin-inline-start: -42px; }
+.team-loading__lines { flex: 1; }
+.team-loading__lines > :first-child { width: 58%; }
+.team-loading__lines > :last-child:not(:first-child) { width: 36%; }
+.team-loading__row:nth-child(even) .team-loading__lines > :first-child { width: 72%; }
+
 .team-day {
   display: flex;
   align-items: center;

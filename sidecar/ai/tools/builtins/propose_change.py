@@ -165,7 +165,7 @@ def propose_change_tool(  # noqa: PLR0911 - one refusal per validation stage.
         workspace.ensure_scratch_dir_safe(path)
         resolved = _resolve_target(path, kind, workspace)
         relative_path = workspace_relative_path(resolved, root)
-        refuse_reserved_internal_path(relative_path, action=_ACTION)
+        refuse_reserved_internal_path(relative_path, action=_ACTION, root=root)
         workspace.ensure_scratch_dir_safe(relative_path)
     except ToolExecutionFailure as error:
         return failure_result(message=error.message, error_code=error.code)

@@ -93,6 +93,7 @@ test('closing a non-active diff tab detaches its models before disposing (CMP-RE
   host.activateDocument('diff://notes.md');
   const diffEditor = fake.getDiffEditor();
   assert.ok(diffEditor?.model, 'diff models are attached after activation');
+  assert.deepEqual([host.getFocusedLanguageId(), host.getWrapLanguageId()], ['', 'javascript'], 'a diff wraps by its own file (the fake knows one language)');
 
   // Switch to a regular file tab: the pane hides but the diff editor keeps
   // holding the diff doc's models (the CMP-RENDER-0001 setup).

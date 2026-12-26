@@ -344,10 +344,13 @@ function buildTerminalPatch(store, sessionId, session, request) {
       ? source.preferencePatch
       : {};
   const lastMessage = messages[messages.length - 1] || null;
+  // The model this turn answered with, as an append records it (a turn with no tool step appends nothing else).
+  const turnModel = messages.findLast((item) => typeof item?.model_used === 'string' && item.model_used.trim())?.model_used;
   return {
     ok: true,
     patch: {
       ...preferencePatch,
+      ...(turnModel ? { last_model_used: turnModel } : {}),
       ...(typeof source.title === 'string' ? { title: source.title } : {}),
       messages,
       message_count: messages.length,
@@ -417,18 +420,22 @@ function createConversationStorePort(store, { kind = 'unknown' } = {}) {
         value: restored ? { restored: true } : null,
       });
     },
-    createSession(sessionId, patch = {}, { durable = false } = {}) {
+    // Row 257: a patch can never name the session type or lineage; only options.helperMeta makes a helper.
+    createSession(sessionId, patch = {}, { durable = false, helperMeta, seed, helperWorktreePath } = {}) {
       const id = normalizeId(sessionId);
       if (!id) return buildCommitResult({ reason: 'invalid_session_id' });
       if (store.getSession(id)) return finalizeCommit(store, id, {
         accepted: false, reason: 'session_exists', value: null,
       });
+      const safe = { ...patch };
+      for (const key of ['sessionType', 'session_type', 'helperMeta', 'helper_meta', 'pluginSession', 'plugin_session', 'helperWorktreePath']) delete safe[key];
+      const helper = helperMeta !== undefined;
       const raw = typeof store.createSessionWithId === 'function'
-        ? store.createSessionWithId(id, patch)
-        : store.upsertSession?.(id, patch, { allowCreate: true });
+        ? store.createSessionWithId(id, helper ? { ...safe, sessionType: 'helper', helperMeta, ...(seed !== undefined ? { seed } : {}), ...(helperWorktreePath ? { helperWorktreePath } : {}) } : safe)
+        : (helper ? null : store.upsertSession?.(id, safe, { allowCreate: true }));
       return finalizeCommit(store, id, {
         accepted: Boolean(raw), applied: Boolean(raw), value: raw,
-        reason: raw ? null : 'create_refused', durableRequested: durable,
+        reason: raw ? null : (helper ? 'helper_meta_invalid' : 'create_refused'), durableRequested: durable,
       });
     },
     updateSession(sessionId, patch = {}, { durable = false, bumpUpdatedAt = true } = {}) {

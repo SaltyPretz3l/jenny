@@ -197,6 +197,7 @@
         headroomMb: cardHeadroomMb(family, context.acceleration, mtpEnabled),
       },
       serving: serving, servingPaused: paused,
+      textOnly: serving && server.textOnly === true,
       servingPort: serving ? context.llamaServer.port : 0,
       // The model's own llama-server build, shown as " · build N"; 0 = bundled.
       customBuild: selectedEngine === 'llama-server' && typeof perModel.runtimePath === 'string' && perModel.runtimePath !== '' ? Number(perModel.runtimeBuild) || 0 : 0,
@@ -378,7 +379,7 @@
       engines: engine.engines,
       selectedEngine: engine.selectedEngine,
       mtp: engine.mtp,
-      serving: engine.serving, servingPaused: engine.servingPaused, servedFile: engine.servedFile,
+      serving: engine.serving, servingPaused: engine.servingPaused, textOnly: engine.textOnly, servedFile: engine.servedFile,
       servingPort: engine.servingPort,
       customBuild: engine.customBuild,
       libraryGguf: Boolean(installedEntry && installedEntry.libraryGguf),
@@ -456,7 +457,7 @@
       engines: engine.engines,
       selectedEngine: engine.selectedEngine,
       mtp: engine.mtp,
-      serving: engine.serving, servingPaused: engine.servingPaused, servedFile: engine.servedFile,
+      serving: engine.serving, servingPaused: engine.servingPaused, textOnly: engine.textOnly, servedFile: engine.servedFile,
       servingPort: engine.servingPort,
       customBuild: engine.customBuild,
       libraryGguf: entry.libraryGguf === true,
@@ -643,7 +644,7 @@
       cards.forEach(function (card) {
         if (card.libraryGguf === true || card[field] !== true || card.selectedEngine === 'llama-server') return;
         card[field] = false;
-        if (field === 'serving') { card.servingPort = 0; card.servedFile = ''; }
+        if (field === 'serving') { card.servingPort = 0; card.servedFile = ''; card.textOnly = false; }
       });
     });
   }

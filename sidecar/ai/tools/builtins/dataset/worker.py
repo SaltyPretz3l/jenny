@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import sys
 import threading
 import time
@@ -44,6 +45,11 @@ else:
 RESULT_SCHEMA_VERSION = 1
 _SAVE_WATCH_INTERVAL_SECONDS = 0.1
 _STAGED_READERS = frozenset({"excel", "sqlite"})
+# DuckDB sums whole numbers as HUGEINT and silently writes that type to Parquet as DOUBLE. The
+# lookahead keeps a struct field that is named like the type.
+_WIDE_INTEGER = re.compile(r"\bU?HUGEINT\b(?=[\[\],)]|$)")
+# Tried in order: the type every reader knows, then the widest exact one.
+_SAVED_INTEGERS = ("BIGINT", "DECIMAL(38,0)")
 
 
 class Refused(Exception):
@@ -218,24 +224,65 @@ def _copy_statement(duckdb: Any, con: Any, select: str, target: str, fmt: str) -
     return copy_sql
 
 
+def _wide_integer_columns(con: Any, select: str) -> dict[str, str]:
+    """Name and type of each column Parquet would turn into rounded decimals."""
+    described = con.execute(f"DESCRIBE {select}").fetchall()
+    return {
+        str(row[0]): str(row[1]) for row in described if _WIDE_INTEGER.search(str(row[1]))
+    }
+
+
+def _with_types(select: str, types: dict[str, str]) -> str:
+    """``select`` with the named columns cast; unchanged when there are none."""
+    if not types:
+        return select
+    casts = ", ".join(
+        f"CAST({_quote_ident(name)} AS {kind}) AS {_quote_ident(name)}"
+        for name, kind in types.items()
+    )
+    return f"SELECT * REPLACE ({casts}) FROM (\n{select}\n)"
+
+
+def _copy_typed(duckdb: Any, con: Any, select: str, target: str, wide: dict[str, str]) -> int:
+    """Write the typed Parquet copy with every whole number exact; returns the row count.
+
+    The query runs again only when a whole number does not fit the first type.
+    """
+    for kind in _SAVED_INTEGERS:
+        types = {name: _WIDE_INTEGER.sub(kind, column) for name, column in wide.items()}
+        copy_sql = _copy_statement(duckdb, con, _with_types(select, types), target, "parquet")
+        try:
+            return int(con.execute(copy_sql).fetchone()[0])
+        except duckdb.ConversionException as error:
+            if not wide:
+                raise
+            failure = error
+    if _SAVED_INTEGERS[-1] in str(failure):
+        raise Refused(
+            "a whole number in the result has more than 38 digits, which save_as cannot store "
+            "exactly; cast that column to VARCHAR to keep every digit"
+        ) from failure
+    raise failure
+
+
 def _save(duckdb: Any, con: Any, request: dict[str, Any], sql: str) -> tuple[dict[str, Any], str]:
     """Write the result; returns the ``saved`` summary and a SELECT over the typed copy.
 
-    The query runs once, into Parquet, which keeps its column types; a CSV is
-    then written from that copy. Inline rows are read from the Parquet copy, so
-    they match what the same SQL returns without ``save_as``. A watcher stops
-    the write when a file passes the byte cap, so a wide result cannot fill
-    the temp drive.
+    The query is written to Parquet, which keeps its column types (whole-number
+    totals need ``_copy_typed``); a CSV is then written from that copy. Inline
+    rows are read from the Parquet copy, so they match what the same SQL returns
+    without ``save_as``. A watcher stops the write when a file passes the byte
+    cap, so a wide result cannot fill the temp drive.
     """
     save = request["save"]
     typed_path, final_path = _save_paths(request)
     body = sql.strip().rstrip(";").strip()
     # The newlines end a trailing ``--`` comment; the row cap bounds the file.
     wrapped = f"SELECT * FROM (\n{body}\n) LIMIT {int(save['max_rows'])}"
-    typed_select = f"SELECT * FROM read_parquet({_quote_literal(typed_path)})"
-    copies = [_copy_statement(duckdb, con, wrapped, typed_path, "parquet")]
-    if final_path != typed_path:
-        copies.append(_copy_statement(duckdb, con, typed_select, final_path, save["format"]))
+    # Checked as it stands before anything runs it, DESCRIBE included.
+    _copy_statement(duckdb, con, wrapped, typed_path, "parquet")
+    wide = _wide_integer_columns(con, wrapped)
+    typed_select = _with_types(f"SELECT * FROM read_parquet({_quote_literal(typed_path)})", wide)
 
     work_dir, cap = Path(str(request["work_dir"])), int(save["max_bytes"])
     done, tripped = threading.Event(), threading.Event()
@@ -258,9 +305,9 @@ def _save(duckdb: Any, con: Any, request: dict[str, Any], sql: str) -> tuple[dic
     watcher = threading.Thread(target=watch, daemon=True)
     watcher.start()
     try:
-        rows = 0
-        for copy_sql in copies:
-            rows = int(con.execute(copy_sql).fetchone()[0])
+        rows = _copy_typed(duckdb, con, wrapped, typed_path, wide)
+        if final_path != typed_path:
+            con.execute(_copy_statement(duckdb, con, typed_select, final_path, save["format"]))
     except duckdb.Error as error:
         if tripped.is_set():
             raise SavedResultTooLarge from error

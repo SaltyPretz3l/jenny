@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 
-const { createLazyBrowserUse, installAppHooks } = require('../services/main/browser-use-composition');
+const { createLazyBrowserUse, installAppHooks, isBrowsingOffline, jennyLoopbackUrls } = require('../services/main/browser-use-composition');
 
 function setup() {
   const app = new EventEmitter();
@@ -66,6 +66,40 @@ test('closing a deleted chat does not start the service just to find nothing', a
   const lazy = createLazyBrowserUse({ getMainWindow: () => null });
   assert.equal(lazy.closeSession('chat-a'), null);
   assert.equal(lazy.closeFinished('chat-a'), false, 'nor does a chat reporting back');
+  assert.equal(await lazy.closeAll(), undefined, 'nor does Force local going on');
   assert.equal(lazy.peek(), null, 'nor does a state read peeking at it');
   await lazy.dispose();
+});
+
+const portsOf = (backend) => jennyLoopbackUrls(backend).map((url) => Number(new URL(url).port));
+
+test('every port of this PC Jenny listens on is one a page may not reach, running or not (JB-492)', () => {
+  const at = (port) => () => ({ getBaseUrl: () => `http://127.0.0.1:${port}` });
+  const state = { remoteControl: { port: 41999 }, localEngines: { vllm: { port: 8101 }, openaiCompatible: { port: 8102, apiUrl: 'http://localhost:8103/v1' } } };
+  const backend = {
+    options: { getLlamaServerManager: at(9001), getNinferManager: at(9002), getStrataManager: at(9003), getTeamEnginePort: at(9004) },
+    semanticCatalogService: { embeddingManager: at(9005)() },
+    configService: { getState: () => state },
+  };
+  assert.deepEqual(portsOf(backend).sort((a, b) => a - b), [1455, 1457, 8101, 8102, 8103, 9001, 9002, 9003, 9004, 9005, 41999]);
+  state.localEngines.openaiCompatible.apiUrl = 'https://models.example:8103/v1';
+  assert.equal(portsOf(backend).includes(8103), false, 'a server elsewhere says nothing about this PC');
+});
+
+test('one unreadable setting does not free the other ports (JB-492)', () => {
+  const broken = () => { throw new Error('gone'); };
+  const ports = portsOf({ options: { getLlamaServerManager: broken, getNinferManager: () => ({ getBaseUrl: () => 'http://127.0.0.1:9002' }) }, configService: { getState: broken } });
+  assert.deepEqual(ports.sort((a, b) => a - b), [1455, 1457, 9002, 41720]);
+});
+
+test('browsing is off under Force local for every chat and under lockdown for that chat only (JB-504)', () => {
+  let mode = 'disabled';
+  const backend = {
+    featureFlags: { session_offline_lockdown: true }, offlineIntelligenceService: { getMode: () => mode },
+    sessionStore: { peekSession: (id) => ({ lockdown: id === 'locked' }) },
+  };
+  assert.deepEqual(['open', 'locked'].map((id) => isBrowsingOffline(backend, id)), [false, true]);
+  mode = 'local_only';
+  assert.equal(isBrowsingOffline(backend, 'open'), true);
+  assert.equal(isBrowsingOffline(null, 'open'), true, 'no answer is a refusal');
 });

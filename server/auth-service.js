@@ -24,6 +24,12 @@ const PASSWORD_MAX_BYTES = 1024;
 const TOKEN_BYTES = 32;
 const SESSION_ID_BYTES = 16;
 const VERIFY_WINDOW_MS = 60 * 1000;
+// The check that runs plus the ones waiting behind it; past this many a login is answered busy (JB-277). Each
+// rate key holds at most one place, so filling the queue takes this many distinct keys at once, and each key
+// still gets only VERIFY_ATTEMPTS_PER_WINDOW checks a minute.
+const VERIFY_QUEUE_MAX = 16;
+// JB-306: two people behind one address may sign in together; one address still cannot fill the queue.
+const VERIFY_QUEUE_PER_KEY = 2;
 const VERIFY_ATTEMPTS_PER_WINDOW = 5;
 const MAX_RATE_KEYS = 1024;
 const AUTH_COOKIE_NAME = '__Host-jenny';
@@ -125,7 +131,10 @@ class AuthService {
     this._verifyPassword = passwordVerifier;
     this._maxVerifyAttempts = requireBoundedInteger(maxVerifyAttempts, VERIFY_ATTEMPTS_PER_WINDOW);
     this._verifyWindowMs = requireBoundedInteger(verifyWindowMs, VERIFY_WINDOW_MS);
-    this._verifyBusy = false;
+    // One password check runs at a time; a few more wait their turn instead of being answered "busy" (JB-277).
+    this._verifyTail = Promise.resolve();
+    this._verifyQueued = 0;
+    this._verifyQueuedKeys = new Map();
     this._rateLimiter = createRateLimiter({
       mode: 'fixed',
       limit: this._maxVerifyAttempts,
@@ -200,20 +209,30 @@ class AuthService {
   }
 
   _allowVerify(key) {
-    if (this._verifyBusy) return false;
+    if (this._verifyQueued >= VERIFY_QUEUE_MAX
+      || (this._verifyQueuedKeys.get(key) || 0) >= VERIFY_QUEUE_PER_KEY) return false;
     return this._rateLimiter.take(key);
   }
 
   async _verify(password, record, rateKey) {
     if (!this._allowVerify(rateKey)) return invalid('AUTH_RATE_LIMITED', 'Authentication verification is temporarily busy.');
-    this._verifyBusy = true;
+    this._verifyQueued += 1;
+    this._verifyQueuedKeys.set(rateKey, (this._verifyQueuedKeys.get(rateKey) || 0) + 1);
+    const run = this._verifyTail.then(async () => {
+      try {
+        return (await this._verifyPassword(password, record)) === true;
+      } catch (_error) {
+        return false;
+      }
+    });
+    this._verifyTail = run.then(() => undefined, () => undefined);
     try {
-      const verified = await this._verifyPassword(password, record);
-      return verified === true;
-    } catch (_error) {
-      return false;
+      return await run;
     } finally {
-      this._verifyBusy = false;
+      this._verifyQueued -= 1;
+      const left = this._verifyQueuedKeys.get(rateKey) - 1;
+      if (left > 0) this._verifyQueuedKeys.set(rateKey, left);
+      else this._verifyQueuedKeys.delete(rateKey);
     }
   }
 

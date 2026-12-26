@@ -21,8 +21,8 @@
     'featureFlags.text_spellcheck': jt('settings.editor.spellCheckUpdateFailed', 'Spell Check Update Failed'),
     'featureFlags.primary_digests': jt('settings.jennyChat.digestsUpdateFailed', 'Digest Setting Update Failed'),
     'featureFlags.change_pictures': jt('settings.changePictures.updateFailed', 'Picture Setting Update Failed'),
-    digestQuietStart: jt('settings.jennyChat.quietHoursUpdateFailed', 'Quiet Hours Update Failed'),
-    digestQuietEnd: jt('settings.jennyChat.quietHoursUpdateFailed', 'Quiet Hours Update Failed'),
+    'featureFlags.prompt_enhance': jt('settings.promptEnhance.updateFailed', 'Enhance Prompt Setting Update Failed'),
+    digestQuietStart: jt('settings.jennyChat.quietHoursUpdateFailed', 'Quiet Hours Update Failed'), digestQuietEnd: jt('settings.jennyChat.quietHoursUpdateFailed', 'Quiet Hours Update Failed'),
     'webSearch.provider': jt('settings.tools.webSearch.providerUpdateFailed', 'Web Search Provider Update Failed'),
     'webSearch.searxngUrl': jt('settings.tools.webSearch.searxngUrlUpdateFailed', 'SearXNG URL Update Failed'),
   });
@@ -634,7 +634,7 @@
         if (!tool || !toolsFields || fieldDescriptors.getSettingDescriptorByControlId(id)) return;
         void toolsFields.commit({ ...fieldDescriptors.getSettingDescriptor('settings-tool-config-web'), id: toolConfigRowId(id), controlId: id, key: `toolConfig.${tool.key}`, copy: { label: tool.label, description: '' } }, tool.checked);
       }, listenerOptions);
-      bindDescriptorFields(settingsView, ['use24HourTime', 'uiLanguageSelect', 'transcriptViewDefaultSelect', 'drawingInstructionsSelect', 'appearanceTeamDensitySelect']);
+      bindDescriptorFields(settingsView, ['use24HourTime', 'helpersWakeJennyToggle', 'helpersModelResumeToggle', 'helpersWriteToggle', 'helpersMessageToggle', 'specialistMemoryReviewToggle', 'uiLanguageSelect', 'transcriptViewDefaultSelect', 'drawingInstructionsSelect', 'appearanceTeamDensitySelect']);
 
       // Dictation (row 84): the switch is a feature flag (features adapter, like
       // spell check); the microphone and the model row bind in the section module.

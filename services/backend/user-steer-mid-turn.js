@@ -15,6 +15,7 @@ const { supportsMidTurnSteer } = require('../session-runtime/inference-protocol'
 const { buildPromptWithAttachments } = require('./chat-stream-reasoning');
 const { validateImageAttachmentsForManagedSend } = require('./managed-sidecar-attachments');
 const { liveManagedStream } = require('./session-mail-mid-turn');
+const { turnProtocolClient, turnView } = require('./turn-stack-slot');
 
 const STEER_ITEM_ID_PATTERN = /^outbox_[a-z0-9_]{1,80}$/;
 // The sidecar parks at most this many items, bytes of content and images per item per turn and drops the
@@ -110,8 +111,8 @@ function wireImages(images) {
 function offerChecked(service, { sessionId, itemId, prompt, attachments }) {
   if (service?.featureFlags?.mid_turn_steer === false) return refuse('disabled');
   if (!validSession(sessionId) || !validId(itemId) || typeof prompt !== 'string' || !Array.isArray(attachments)) return refuse('invalid');
-  if (service.hostMode === 'server' || !supportsMidTurnSteer(service.sidecarClient)) return refuse('unsupported');
   const ctx = liveSteerStream(service, sessionId);
+  if (service.hostMode === 'server' || !supportsMidTurnSteer(turnProtocolClient(service, turnView(service, ctx?.streamId)))) return refuse('unsupported');
   if (!ctx) return refuse('no_live_stream');
   const state = ctx.userSteer;
   if (state.reserved.has(itemId)) return refuse('invalid');
@@ -126,7 +127,7 @@ function offerChecked(service, { sessionId, itemId, prompt, attachments }) {
   const { resolveTurnAttachmentBudget } = require('./managed-sidecar-chat-helpers');
   const { estimateMessagesTokens } = require('./context-budget-trimmer');
   const sessionSummary = service?.sessionStore?.getSessionSummary?.(sessionId) || null;
-  const turnBudget = resolveTurnAttachmentBudget(service, sessionSummary);
+  const turnBudget = resolveTurnAttachmentBudget(turnView(service, ctx.streamId), sessionSummary);
   const storedHistoryTokens = Number(sessionSummary?.context_usage?.prompt_tokens)
     || Number(sessionSummary?.context_usage?.total_tokens)
     || 0;
@@ -135,7 +136,11 @@ function offerChecked(service, { sessionId, itemId, prompt, attachments }) {
     : 0;
   const storedMessages = service?.sessionStore?.getSession?.(sessionId)?.messages;
   if (Array.isArray(storedMessages) && storedMessages.length) {
-    historyTokens = Math.max(historyTokens, estimateMessagesTokens(storedMessages));
+    const { applyCompactionSnapshotToHistory, isCompactionSnapshotEnabled } = require('./session-compaction-snapshot');
+    const snapshot = service.sessionStore.peekSession?.(sessionId)?.compaction_snapshot;
+    const history = snapshot && isCompactionSnapshotEnabled(service.featureFlags, snapshot)
+      ? applyCompactionSnapshotToHistory(snapshot, storedMessages).messages : storedMessages;
+    historyTokens = Math.max(historyTokens, estimateMessagesTokens(history));
   }
   // JB-199: charge existing conversation history, tool schemas, prior steers, and current prompt.
   const steerTokens = Math.ceil((state.acceptedBytes + Buffer.byteLength(prompt, 'utf8')) / 4);

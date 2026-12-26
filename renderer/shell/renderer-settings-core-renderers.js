@@ -23,6 +23,9 @@
     if (setupSettingsSummary) {
       if (!setupSnapshot.loaded) {
         setupSettingsSummary.textContent = jt('settings.shell.setupLoading', 'Loading setup status...');
+      } else if (isComplete && options?.hasModel === false) {
+        // Setup is accepted and a server answers, but no model is picked: the readiness line above says the same.
+        setupSettingsSummary.textContent = jt('settings.shell.setupNoModelChosen', 'No model is chosen yet. Open setup to choose one.');
       } else if (isComplete) {
         setupSettingsSummary.textContent = jt('settings.shell.setupModelReady', 'A model is set up. Open setup to change where replies come from.');
       } else {
@@ -39,7 +42,7 @@
     ].join('|');
     const lastSignature = setupSettingsActions.dataset.setupSignature || '';
     if (!actionButton) {
-      setupSettingsActions.innerHTML = '';
+      setupSettingsActions.replaceChildren();
       return;
     }
     if (nextSignature === lastSignature && setupSettingsActions.firstElementChild) {

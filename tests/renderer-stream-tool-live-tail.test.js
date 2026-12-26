@@ -230,6 +230,22 @@ test('handleToolOutputChunk patches only the current session and never throws', 
   assert.deepEqual(applied, ['call-b']);
 });
 
+test('workspace waits reach the visible chat before the tool row exists', () => {
+  const notices = [];
+  const { timeline, block } = makeTimeline('call-1');
+  let visible = false;
+  const tail = createToolLiveTail({ getChatTimeline: () => visible ? timeline : null });
+  const partial = 'jenny-notice:' + JSON.stringify({ code: 'workspace_busy_waiting', params: { tool: 'edit_file' } });
+  const chunk = chunkPayload('call-1', [], { sequence: 0, toolName: 'edit_file', partial });
+  tail.appendChunk(chunk, (text) => notices.push(text));
+  assert.deepEqual(notices, ['Waiting for another chat to finish a command in this folder.']);
+  visible = true;
+  tail.appendChunk(chunk);
+  assert.equal(block.querySelector('.tool-live-output-partial').textContent, notices[0]);
+  tail.appendChunk({ ...chunk, sequence: 1 });
+  assert.equal(block.querySelector('.tool-live-output-partial').textContent, partial);
+});
+
 test('a throwing live-tail callback does not break the chunk handler', async () => {
   const handlers = createStreamToolHandlers({
     state: { pendingToolApprovals: new Map(), toolCallsByStream: new Map() },

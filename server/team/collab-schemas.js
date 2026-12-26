@@ -23,7 +23,7 @@ const { validateProtectedPaths } = require('./protected-paths');
 const { isCarriedNames } = require('./path-segments');
 
 // New record ids: a prefix and 26 Crockford base32 characters (a 48-bit time then 80 random bits, as a message id).
-const ID_PREFIXES = Object.freeze(['dec_', 'thr_', 'snap_', 'pre_', 'run_', 'q_']);
+const ID_PREFIXES = Object.freeze(['dec_', 'thr_', 'snap_', 'pre_', 'run_', 'q_', 'sug_']);
 const COLLAB_ID_PATTERNS = Object.freeze(Object.fromEntries(ID_PREFIXES.map((prefix) =>
   [prefix, new RegExp(`^${prefix}[0-9A-HJKMNP-TV-Z]{26}$`, 'u')])));
 // A request, session or board id in a record that another store owns: 1 to 128 URL-safe characters.
@@ -106,7 +106,7 @@ function checkVersion(doc, version) {
 const verdict = (valid) => (valid ? { ok: true } : fail('shape_invalid'));
 
 function newCollabId(prefix, nowMs, randomBytes) {
-  if (!ID_PREFIXES.includes(prefix)) throw new TypeError('newCollabId makes dec_, thr_, snap_, pre_, run_ and q_ ids.');
+  if (!ID_PREFIXES.includes(prefix)) throw new TypeError('newCollabId makes dec_, thr_, snap_, pre_, run_, q_ and sug_ ids.');
   return `${prefix}${newMessageId(nowMs, randomBytes).slice('msg_'.length)}`;
 }
 

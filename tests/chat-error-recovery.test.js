@@ -239,6 +239,13 @@ test('a non-retryable chat refusal names the cause and offers no retry', () => {
   assert.equal(classifyAssistantError({ code: 'CMP-CHAT-0001', retryable: true }), 'runtime');
 });
 
+test('a model whose file or llama-server build is missing is not called a temporary failure', () => {
+  const recovery = buildAssistantErrorRecoveryMetadata({ code: 'BACKEND_ERROR', retryable: true,
+    message: 'Could not start llama-server for "m": llama_server_binary_not_found' });
+  assert.equal(recovery.recovery_title, 'This model cannot start');
+  assert.doesNotMatch(recovery.recovery_hint, /temporary/);
+});
+
 test('a model_busy failure keeps the provider buttons but says the model was switching', () => {
   const metadata = buildAssistantErrorRecoveryMetadata({
     code: 'CMP-AI-0002',
@@ -296,6 +303,22 @@ test('a plan_drift preempted turn classifies as approval_preempted with Continue
     .recovery_actions.map((action) => action.id), ['continue_turn', 'open_diagnostics']);
 });
 
+// Row 270: nobody answered an approval in time, so Jenny stopped. The payload as saved in a real chat.
+test('an approval nobody answered classifies as approval_expired and says so', () => {
+  const payload = { category: 'chat', status: 'timeout', terminal_subcode: 'approval', retryable: true,
+    message: 'Turn settled with terminal status timeout.' };
+  const metadata = buildAssistantErrorRecoveryMetadata(payload);
+
+  assert.equal(metadata.recovery_class, 'approval_expired');
+  assert.equal(metadata.recovery_title, 'Nobody answered in time');
+  assert.equal(metadata.recovery_hint, 'Jenny waited for your answer, then stopped. Retry runs the request again.');
+  assert.deepEqual(metadata.recovery_actions.map((action) => action.id), ['retry_turn', 'open_diagnostics']);
+  assert.equal(classifyAssistantError({ retryable: true }, { terminalStatus: 'timeout', terminalSubcode: 'approval' }), 'approval_expired');
+  // Other timeouts keep their own words.
+  assert.equal(classifyAssistantError({ ...payload, terminal_subcode: 'turn' }), 'turn_deadline');
+  assert.equal(classifyAssistantError({ ...payload, terminal_subcode: '', category: 'timeout' }), 'timeout');
+});
+
 test('a preempted turn with another subcode keeps its existing classification', () => {
   assert.equal(classifyAssistantError({ status: 'preempted', terminal_subcode: 'other', retryable: true }), 'retryable');
   assert.equal(classifyAssistantError({ status: 'preempted', retryable: true }), 'retryable');
@@ -337,6 +360,14 @@ test('a generation failure that carries CMP-CLOUD-1005 as its provider_code is a
   };
   assert.equal(classifyAssistantError(payload), 'credit_balance_low');
   assert.equal(classifyAssistantError({ ...payload, provider_code: '', classification: '' }), 'provider');
+});
+
+test('a turn that ran out of retries on a 429 names the rate limit, not the settings', () => {
+  const payload = { code: 'CMP-LOOP-0003', category: 'provider', retryable: true, message: 'model generation failed: Example request failed with status 429' };
+  const titleOf = (extra) => buildAssistantErrorRecoveryMetadata({ ...payload, ...extra }).recovery_title;
+  assert.equal(titleOf({ provider_code: CLOUD_ERROR_CODES.RATE_LIMITED }), 'Provider rate limit');
+  assert.equal(titleOf({ classification: 'rate_limit' }), 'Provider rate limit');
+  assert.equal(titleOf({}), 'Provider issue');
 });
 
 test('other CMP-CLOUD codes keep the generic provider recovery, with no Open Console action', () => {

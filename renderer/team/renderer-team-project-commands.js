@@ -18,7 +18,7 @@
  * push (`refresh()`) and after this part's own calls.
  *
  * `createCommands({ teamId, projectId, call, reader, isAdmin(), projectName(), nameOf(memberId), errorText(error), onChange(), hostFeed })`
- * -> { html(), onClick(event), onKeydown(event), refresh(), dispose() }; the handlers answer true when the event was this part's.
+ * -> { rows(), onClick(event), onKeydown(event), refresh(), dispose() }; the handlers answer true when the event was this part's.
  * `hostFeed`: { read() -> the pushed status or null, listen(fn) -> unsubscribe } (default: the team store's `executions`). */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
@@ -116,7 +116,8 @@
     let hostKey = '';
     let hostKnown = false; // the first answer always draws, even when it says no host status
     let error = '';
-    let note = '';
+    let note = ''; // the last refusal, shown in the line it came from
+    let noteAt = '';
     let confirming = false;
     let busy = false;
     let reading = null;
@@ -179,6 +180,10 @@
     // The first reason outside this row that applies (precedence: role, host switch, host state), as a sentence; '' when none.
     function outside() {
       if (!isAdmin()) return jt('team.projects.commands.onlyAdmins', 'Only {project}’s admins can change these.', { project: column.clean(projectName()) });
+      return hostReason();
+    }
+    // Why no command runs on this team whatever this project says; '' when they can.
+    function hostReason() {
       if (!host) return hostUnknown();
       if (!host.enabled) return hostOff();
       if (host.state === 'preparing') return hostPreparing();
@@ -194,7 +199,7 @@
 
     // ---------------------------------------------------------------- markup
 
-    const notesOf = () => [error, note].filter(Boolean).map((text) => '<p class="team-set-note" role="status">' + escapeHtml(text) + '</p>').join('');
+    const notesOf = (line) => [error, noteAt === line ? note : ''].filter(Boolean).map((text) => '<p class="team-set-note" role="status">' + escapeHtml(text) + '</p>').join('');
     const line = (tone, message) => '<div class="team-relay-state">' + prim('statusRow', 'status-row')({ tone, message, compact: true }) + '</div>';
 
     function depsLine(d) {
@@ -212,11 +217,31 @@
       }
     }
 
-    function html() {
+    function modeNow(base) {
+      const reason = host || isAdmin() ? hostReason() : ''; // someone else's page may not know the host yet
+      if (host && !host.enabled) return jt('team.projects.commands.nowHostOff', 'Off on the host'); // the long reason is in the opened row
+      const why = reason ? ' ' + reason : '';
+      if (data.mode === 'off') return jt('team.projects.commands.nowOff', 'Off.') + why;
+      if (why) return jt('team.projects.commands.nowPaused', 'Paused.') + why;
+      return data.mode === 'copy' ? jt('team.projects.commands.nowCopy', 'On, on a throwaway copy of the project') : jt('team.projects.commands.nowSynced', 'On, and they can change this project’s files');
+    }
+    function depsNow(d) {
+      if (data.mode === 'off') return jt('team.projects.commands.nowDepsOff', 'Needs commands to be on');
+      switch (d.state) {
+        case 'running': return jt('team.projects.commands.nowDepsRunning', 'Downloading…');
+        case 'ready': return jt('team.projects.commands.nowDepsReady', 'Ready, downloaded {when}', { when: whenText(d.at) });
+        case 'stale': return jt('team.projects.commands.nowDepsStale', 'Out of date: the package lists changed');
+        case 'failed': return jt('team.projects.commands.nowDepsFailed', 'The last download failed');
+        default: return jt('team.projects.commands.nowDepsNone', 'Not downloaded');
+      }
+    }
+
+    // The page's two lines.
+    function rows() {
       prune();
       if (!inNotify && modal.isOpen() && !confirming) Promise.resolve().then(() => { if (!disposed) syncModal(); });
-      const heading = '<h4 class="team-sec-quiet">' + escapeHtml(jt('team.projects.commands.heading', 'Commands')) + '</h4>';
-      if (!data) return error ? '<section data-team-project-section="commands">' + heading + notesOf() + '</section>' : '';
+      if (!data) return error ? { commands: { now: error } } : {};
+      const quiet = (text) => '<h4 class="team-sec-quiet">' + escapeHtml(text) + '</h4>';
       const settingsRow = prim('settingsField', 'settings-field');
       const segmentedControl = prim('segmentedControl', 'segmented-control');
       const base = outside();
@@ -233,9 +258,11 @@
       const button = column.button('commands-prepare', label2, { disabled: off || Boolean(reason) || d.state === 'running', ariaDescription: reason });
       const depsRow = settingsRow({ variant: 'row', id: 'teamProjectDepsRow', titleId: 'teamProjectDepsTitle', helpId: ID.depsHelp, label: jt('team.projects.commands.depsLabel', 'Dependencies'), className: reason ? 'settings-field--unavailable' : '',
         controlHtml: button, reason, help: jt('team.projects.commands.depsHelp', 'Downloads the packages this project lists (package-lock.json, requirements.txt) to the team’s host, so tests can run without the internet. It reads those lists only, never the project’s code.') });
-      return '<section data-team-project-section="commands">' + heading + '<p class="team-page__fact">'
+      const depsBody = '<section data-team-project-section="deps">' + quiet(jt('team.projects.commands.depsLabel', 'Dependencies')) + depsRow + (reason ? '' : depsLine(d)) + notesOf('deps') + '</section>';
+      const body = '<section data-team-project-section="commands">' + quiet(jt('team.projects.commands.heading', 'Commands')) + '<p class="team-page__fact">'
         + escapeHtml(jt('team.projects.commands.fact', 'Jenny can run commands in this project, such as its tests, in a locked box on the team’s host PC with no internet. A person allows every command, every time.')) + '</p>'
-        + modeRow + depsRow + (reason ? '' : depsLine(d)) + notesOf() + '</section>';
+        + modeRow + (!isAdmin() && host && !host.enabled ? '<p class="team-page__fact">' + escapeHtml(hostOff()) + '</p>' : '') + notesOf('commands') + '</section>';
+      return { commands: { now: modeNow(base), may: isAdmin(), body }, deps: { now: depsNow(d), may: isAdmin(), body: depsBody } };
     }
 
     // ---------------------------------------------------------------- events
@@ -305,6 +332,7 @@
       if (take(answer)) error = '';
       else {
         note = said(answer);
+        noteAt = 'commands';
         const reason = answer && answer.error ? answer.error.reason : '';
         if (reason === 'team_settings_conflict') void read();
       }
@@ -322,7 +350,7 @@
       busy = false;
       rd.invalidate(ids, ['settings']);
       if (answer && answer.ok === true && answer.deps && typeof answer.deps === 'object') take({ ok: true, settings: { rev: data.rev, execution_mode: data.mode, deps: answer.deps } });
-      else { note = said(answer); void read(); }
+      else { note = said(answer); noteAt = 'deps'; void read(); }
       notify();
       const control = globalThis.document ? globalThis.document.querySelector('[data-project-action="commands-prepare"]') : null;
       if (control && !control.disabled) control.focus({ preventScroll: true });
@@ -371,7 +399,7 @@
     const first = shapeHost(feed && feed.read());
     if (first) setHost(first); else void readHost();
     const refresh = () => { if (own) rd.invalidate(ids, ['settings']); return read(); };
-    return { html, onClick, onKeydown, refresh, sync: syncModal, dispose() {
+    return { rows, onClick, onKeydown, refresh, sync: syncModal, dispose() {
       disposed = true;
       if (typeof stopListening === 'function') stopListening();
       data = null; host = null; error = ''; note = ''; confirming = false; modalSig = '';

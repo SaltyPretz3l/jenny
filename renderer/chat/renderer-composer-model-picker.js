@@ -105,6 +105,7 @@
         backendModel: utils.resolveDefaultChatModel?.(state)?.model ?? String(state.status?.model || state.modelList?.active_model || '').trim(),
         defaultLocal: !utils.describeCloudPill?.({}, state), // row 194: "on this PC" is said only when it is true
         loadedModel: String(state.status?.model || '').trim(),
+        loadedNotDefault: !preferredModel && utils.runsLoadedNotDefault?.(state) === true,
       };
     }
 
@@ -430,6 +431,8 @@
         modelSelect.value = id;
         dispatchChange(modelSelect);
         popover.close(popoverEl, { restoreFocus: true });
+        // The chip gets focus back, not its tooltip: the label it would repeat is the pick itself.
+        (inventory.tooltip || root.inventoryTooltip)?.hide?.();
       }
     }
 

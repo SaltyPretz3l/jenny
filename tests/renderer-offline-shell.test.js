@@ -42,7 +42,7 @@ test('renderer Offline card shows the forced-inference boundary and selected-mod
   assert.equal(document.getElementById('offlineBadge'), null);
   assert.equal(helpOf(document), 'Blocks every cloud model. Ready with llava:7b.');
   const detail = document.querySelector('#offlineLocalOnlyList .settings-field-detail');
-  assert.match(detail.getAttribute('data-tooltip'), /^Governs model inference only\. Tools, extensions, sign-in, updates and other services may still use the network\. It needs an Ollama model as the local default\.$/);
+  assert.match(detail.getAttribute('data-tooltip'), /^Also turns off web search, page fetch, the browser tool, remote MCP servers and downloads\. Commands, local extensions, sign-in and update checks may still use the network\. It needs an Ollama model as the local default\.$/);
   for (const id of ['offlineSummary', 'offlineStatus', 'offlineModelStatus']) assert.equal(document.getElementById(id), null, id);
   // Row 133: the group sits on Models beside the library, so the shortcut button is gone.
   assert.equal(document.getElementById('offlineModelActions'), null);

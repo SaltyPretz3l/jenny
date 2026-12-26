@@ -56,6 +56,7 @@ function setup(t, opts = {}) {
     isChatOnScreen: opts.isChatOnScreen || (() => wb.isVisible('chat')),
     ...(opts.isActive ? { isActive: opts.isActive } : {}),
     ...(opts.onSync ? { onSync: opts.onSync } : {}),
+    ...(opts.loadPictures ? { loadPictures: opts.loadPictures } : {}),
     viewDeps: {
       getTurnViewModels: () => turns,
       buildLedger: () => ({ changes, notices: [] }),
@@ -69,6 +70,18 @@ function setup(t, opts = {}) {
 
 test('the module exposes no tab markup builder any more', () => {
   assert.deepEqual(Object.keys(changesDockModule), ['createChatDockChanges']);
+});
+
+test('the pictures of a changed page fill the mounted view, and go with it', async (t) => {
+  const calls = [];
+  const f = setup(t, { loadPictures: async () => ({
+    attachPanel: (host, deps) => { calls.push(['attach', host.id, deps.getSessionId()]); return { dispose: () => calls.push(['dispose']) }; },
+  }) });
+  f.mod.select('changes');
+  await settle(); await settle();
+  assert.deepEqual(calls, [['attach', 'host', 's1']]);
+  f.mod.select('chat');
+  assert.deepEqual(calls.at(-1), ['dispose']);
 });
 
 test('sync mounts the Changes view into the workbench host only while it is visible', async (t) => {

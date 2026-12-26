@@ -190,5 +190,17 @@
     "file": "renderer/features/renderer-ide-tool-hints.js",
     "text": "winget install Microsoft.VisualStudio.2022.BuildTools",
     "reason": "a terminal command the owner copies and runs as written; never translated"
+  },
+  {
+    "name": "api-provider-names",
+    "file": "renderer/shared/model-load-failure.js",
+    "text": "OpenAI API",
+    "reason": "provider product name; equals services/backend/api-provider-presets.js, which is not translated either"
+  },
+  {
+    "name": "api-provider-names",
+    "file": "renderer/shared/model-load-failure.js",
+    "text": "Anthropic API",
+    "reason": "provider product name; equals services/backend/api-provider-presets.js, which is not translated either"
   }
 ]

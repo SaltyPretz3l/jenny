@@ -15,7 +15,8 @@ holding a fenced mermaid block, which the chat draws as a chart. Which script
 entry plays is derived statelessly from the message
 history (count of user/tool messages), so replays stay deterministic across
 multi-turn sessions and tool-loop continuations without request-local state
-leaking across turns.
+leaking across turns. A ``"version": 2`` script finds its place by identity and
+fails loudly instead (see ``replay_script``).
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ from typing import TYPE_CHECKING, Any, Dict, Generator, List, Optional
 from sidecar.ai.tools.plan_artifact_policy import strip_plan_artifact_write_arg
 
 from .base import BaseEngine, EngineMessage
+from .replay_script import AUXILIARY_TEXT, ReplayScript, ReplayScriptError, is_identity_script
 
 if TYPE_CHECKING:
     from ..tools.models import GenerationResult
@@ -40,6 +42,8 @@ logger = logging.getLogger(__name__)
 DEFAULT_REPLAY_DELAY_MS = 40.0
 _MAX_REPLAY_DELAY_MS = 10_000.0
 _REASONING_CHUNK_CHARS = 24
+_FIXED_INPUT_TOKENS = 32
+_CHARS_PER_TOKEN = 4
 
 _DEFAULT_MERMAID_SOURCE = (
     "flowchart TD\n"
@@ -96,6 +100,7 @@ class ReplayEngine(BaseEngine):
     ) -> None:
         self.model_name: str | None = None
         self._script = self._load_script(script_path)
+        self._v2 = ReplayScript(self._script) if is_identity_script(self._script) else None
         resolved_delay = delay_ms
         if resolved_delay is None:
             script_delay = self._script.get("delay_ms")
@@ -121,6 +126,8 @@ class ReplayEngine(BaseEngine):
                 type(exc).__name__,
             )
             return DEFAULT_SCRIPT
+        if is_identity_script(payload):
+            return payload  # Validated by ReplayScript, which raises: never the demo scenario.
         script = _normalize_script(payload)
         if script is None:
             logger.warning(
@@ -138,6 +145,8 @@ class ReplayEngine(BaseEngine):
         # A real, deterministic context window: without one the token-budget
         # layer cannot size the conversation and fails the very first turn
         # with "Conversation too long to continue".
+        if self._v2 is not None and self._v2.context_length is not None:
+            return self._v2.context_length
         return 32_768
 
     def get_inference_budget_context_length(self) -> int:
@@ -179,6 +188,10 @@ class ReplayEngine(BaseEngine):
         return max(relevant - 1, 0) % call_count
 
     def _resolve_call(self, messages: Optional[List[EngineMessage]]) -> Dict[str, Any]:
+        if self._v2 is not None:
+            # generate() and stream() serve auxiliary requests (titles, summaries), which quote
+            # the chat: matching them against the turns would replay a chat step by accident.
+            return {"text": AUXILIARY_TEXT}
         calls = self._script["calls"]
         call = calls[self._call_index(messages, len(calls))]
         if len(calls) == 1 and self._last_role(messages) == "tool" and call.get("tool_calls"):
@@ -208,11 +221,34 @@ class ReplayEngine(BaseEngine):
                 offered.add(token)
         return offered
 
+    def _scripted_call(
+        self,
+        messages: Optional[List[EngineMessage]],
+        tools: Optional[List[Dict[str, Any]]],
+        response_format: Optional["ResponseFormat"],
+    ) -> tuple[Dict[str, Any], tuple, str]:
+        """The call that plays, its tool requests and a label for the log."""
+        if self._v2 is None or getattr(response_format, "is_json", False):
+            count = len(self._script["calls"]) if self._v2 is None else 0
+            index = self._call_index(messages, count)
+            call = self._resolve_call(messages)
+            requests = self._scripted_tool_requests(call, tools, f"replay-call-{index}")
+            return call, requests, str(index)
+        step = self._v2.resolve(messages)
+        offered = self._offered_tool_ids(tools)
+        for entry in step.call["tool_calls"]:
+            if entry["tool_id"] not in offered and entry.get("unoffered") is not True:
+                raise ReplayScriptError(
+                    f"replay script: {step.label} calls {entry['tool_id']!r}, which was not offered"
+                )
+        requests = self._scripted_tool_requests(step.call, tools, step.request_id)
+        return step.call, requests, step.label
+
     def _scripted_tool_requests(
         self,
         call: Dict[str, Any],
         tools: Optional[List[Dict[str, Any]]],
-        call_index: int,
+        request_id: str,
     ) -> tuple:
         from ..tools.models import ToolCallRequest, ensure_tool_call_id
 
@@ -222,7 +258,7 @@ class ReplayEngine(BaseEngine):
             if not isinstance(entry, dict):
                 continue
             tool_id = str(entry.get("tool_id") or entry.get("name") or "").strip()
-            if not tool_id or tool_id not in offered:
+            if not tool_id or (tool_id not in offered and entry.get("unoffered") is not True):
                 continue
             arguments = entry.get("arguments")
             requests.append(
@@ -233,7 +269,7 @@ class ReplayEngine(BaseEngine):
                         "",
                         provider="replay",
                         tool_name=tool_id,
-                        request_id=f"replay-call-{call_index}",
+                        request_id=request_id,
                         position=position,
                     ),
                 )
@@ -243,6 +279,19 @@ class ReplayEngine(BaseEngine):
     # ------------------------------------------------------------------
     # Streaming
     # ------------------------------------------------------------------
+
+    def _input_tokens(
+        self,
+        messages: Optional[List[EngineMessage]],
+        tools: Optional[List[Dict[str, Any]]],
+    ) -> int:
+        """What this request reports as input usage. A version 2 script reports an estimate of
+        the real request: the budget layer trusts provider usage, so a fixed count would keep a
+        full window from ever being trimmed."""
+        if self._v2 is None:
+            return _FIXED_INPUT_TOKENS
+        size = len(json.dumps([messages or [], tools or []], default=str, ensure_ascii=False))
+        return max(size // _CHARS_PER_TOKEN, _FIXED_INPUT_TOKENS)
 
     def _pause(
         self,
@@ -269,6 +318,7 @@ class ReplayEngine(BaseEngine):
         self,
         call: Dict[str, Any],
         tool_requests: tuple,
+        input_tokens: int = _FIXED_INPUT_TOKENS,
     ) -> "GenerationResult":
         from ..tools.models import GenerationResult, GenerationUsage
 
@@ -280,12 +330,12 @@ class ReplayEngine(BaseEngine):
             tool_calls=tool_requests,
             finish_reason="tool_calls" if tool_requests else "stop",
             usage=GenerationUsage(
-                input_tokens=32,
+                input_tokens=input_tokens,
                 output_tokens=output_tokens,
-                total_tokens=32 + output_tokens,
+                total_tokens=input_tokens + output_tokens,
                 provider="replay",
                 model=str(self.model_name or "replay-default"),
-                last_request_input_tokens=32,
+                last_request_input_tokens=input_tokens,
             ),
             thinking_text=reasoning,
         )
@@ -307,17 +357,15 @@ class ReplayEngine(BaseEngine):
         from ..tools.models import ThinkingDelta
 
         _ = (prompt, max_tokens, temperature, reasoning_effort, prompt_cache_enabled, system)
-        call_index = self._call_index(messages, len(self._script["calls"]))
-        call = self._resolve_call(messages)
+        call, tool_requests, call_label = self._scripted_call(messages, tools, response_format)
         reasoning = str(call.get("reasoning") or "")
         text = str(call.get("text") or "")
-        tool_requests = self._scripted_tool_requests(call, tools, call_index)
         # Deterministic-test engine: always record what was offered vs what
         # the script wanted, so a skipped scripted tool call is diagnosable
         # from the sidecar log alone.
         logger.info(
-            "ReplayEngine: call_index=%s offered_tools=%s scripted_tool_calls=%s emitted=%s",
-            call_index,
+            "ReplayEngine: call=%s offered_tools=%s scripted_tool_calls=%s emitted=%s",
+            call_label,
             sorted(self._offered_tool_ids(tools)),
             [
                 str(entry.get("tool_id") or entry.get("name") or "")
@@ -339,7 +387,7 @@ class ReplayEngine(BaseEngine):
             yield chunk
             if not chunk.isspace():
                 self._pause(cancel_handle, wall_clock_deadline)
-        return self._build_result(call, tool_requests)
+        return self._build_result(call, tool_requests, self._input_tokens(messages, tools))
 
     def stream(
         self,
@@ -410,9 +458,8 @@ class ReplayEngine(BaseEngine):
         response_format: Optional["ResponseFormat"] = None,
     ) -> "GenerationResult":
         _ = (prompt, max_tokens, temperature, reasoning_effort, prompt_cache_enabled, system)
-        call_index = self._call_index(messages, len(self._script["calls"]))
-        call = self._resolve_call(messages)
+        call, tool_requests, _label = self._scripted_call(messages, tools, response_format)
         if response_format is not None and getattr(response_format, "is_json", False):
             text = json.dumps({"response": str(call.get("text") or "")})
             return self._build_result({"text": text}, ())
-        return self._build_result(call, self._scripted_tool_requests(call, tools, call_index))
+        return self._build_result(call, tool_requests, self._input_tokens(messages, tools))

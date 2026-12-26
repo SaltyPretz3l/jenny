@@ -31,10 +31,16 @@ const SHA = /^[a-f0-9]{64}$/u;
 const COMMIT = /^[0-9a-f]{40}$/u;
 const MAX_BRANCH_CHARS = 200;
 
+// The top folders an import left out by name, '' for the files at the top: what an update must not send either.
+const MAX_SKIP = 101;
+const isSkip = (value) => Array.isArray(value) && value.length <= MAX_SKIP && new Set(value).size === value.length
+  && value.every((name) => typeof name === 'string' && name.length <= 255 && !name.includes('/') && !name.includes(path.sep));
+
 const isLink = (value) => isPlainObject(value) && isProjectId(value.project_id) && typeof value.path === 'string'
   && value.path.length > 0 && value.path.length <= MAX_PATH_CHARS && path.isAbsolute(value.path)
   && typeof value.folder === 'string' && value.folder.length > 0 && value.folder.length <= 255
-  && typeof value.leave_out === 'boolean' && Number.isSafeInteger(value.updated_at) && value.updated_at >= 0;
+  && typeof value.leave_out === 'boolean' && Number.isSafeInteger(value.updated_at) && value.updated_at >= 0
+  && (value.skip === undefined || isSkip(value.skip)); // a record that cannot say what it leaves out is not used
 
 const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
 const isLast = (value) => isPlainObject(value) && Object.keys(value).every((key) => ['added', 'replaced', 'imported'].includes(key))
@@ -111,17 +117,18 @@ function createProjectLinks({ userDataPath, log = () => {}, clock = Date.now }) 
 
   /**
    * Remembers the folder and what was sent (`base`: Map or entries of path -> a hash or { sha256, size, mtime_ms }), and
-   * moves the link's time. `last` and `git`: undefined keeps the record's own, null clears it. False when it could not be kept.
+   * moves the link's time. `last` and `git`: undefined keeps the record's own, null clears it; `skip`: undefined keeps it, [] clears it. False when it could not be kept.
    */
-  function set(teamId, projectId, { folderPath, folder, leaveOut, last, git, hostMark }, base) {
+  function set(teamId, projectId, { folderPath, folder, leaveOut, skip, last, git, hostMark }, base) {
     if (!known(teamId, projectId)) return false;
     const state = read(teamId);
     if (!state.writable) return false;
     const was = state.links.get(projectId);
     const note = (given, existing, valid) => (given === undefined ? existing : given !== null && valid(given) ? given : undefined);
+    const out = skip === undefined ? was?.skip : skip;
     const kept = { last: note(last, was?.last, isLast), git: note(git, was?.git, isGit) };
     const link = { project_id: projectId, path: folderPath, folder, leave_out: leaveOut === true, updated_at: clock(),
-      ...(validMark(hostMark) ? { host_mark: hostMark } : {}),
+      ...(out?.length ? { skip: [...out] } : {}), ...(validMark(hostMark) ? { host_mark: hostMark } : {}),
       ...(kept.last ? { last: { ...kept.last } } : {}), ...(kept.git ? { git: { ...kept.git } } : {}) };
     if (!isLink(link) || !writeBase(teamId, projectId, base)) return false;
     state.links.delete(projectId);
@@ -181,4 +188,4 @@ function createProjectLinks({ userDataPath, log = () => {}, clock = Date.now }) 
   return { get, set, remove, readBase, writeBase };
 }
 
-module.exports = { MAX_LINKS, createProjectLinks };
+module.exports = { MAX_LINKS, createProjectLinks, isSkip };

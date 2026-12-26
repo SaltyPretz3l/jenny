@@ -118,6 +118,10 @@ _THINKING_LEVEL_ALIASES = {
     "max": "high",
 }
 _THINKING_LEVEL_BUDGET_TOKENS = {"low": 1_024, "medium": 4_096, "high": 8_192}
+# A native-only template cannot stop thinking: a request for None still thinks at
+# its lowest level first, so a small answer budget (a chat name is 32 tokens)
+# needs this much on top of it.
+_LOWEST_LEVEL_THINKING_TOKENS = 1_024
 # When /props did not answer: known template controls for local families.
 _ORNITH15_THINKING_CONTROL = ThinkingControl(native_effort=False, toggle=True)
 _QWEN4_THINKING_CONTROL = ThinkingControl(
@@ -386,6 +390,7 @@ class OpenAICompatibleEngine(VLLMEngine):
                 payload["reasoning_effort"] = (
                     control.effort_levels[0] if control.effort_levels else "low"
                 )
+                payload["max_tokens"] = int(max_tokens) + _LOWEST_LEVEL_THINKING_TOKENS
             return
         if control.native_effort:
             level = resolve_native_effort(requested, control.effort_levels)

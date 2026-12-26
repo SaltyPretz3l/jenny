@@ -174,6 +174,22 @@ test('access that ends while the search runs ends the results too', async () => 
   assert.deepEqual(found.results, [], 'no hit of the conversation was added');
 });
 
+// JB-470: the file names are walked with yields in between.
+test('a project the member left while its file names are walked gives none of them', async () => {
+  const cast = createCollabCast();
+  let cut = false;
+  const authorize = (actor, action, resource) => {
+    if (action !== 'project.files.read') return cast.authorize(actor, action, resource);
+    return cut && resource.id === 'project_alpha' ? { ok: false, error: { reason: 'team_not_found' } } : { ok: true };
+  };
+  const names = ['falcon-early.md', ...Array.from({ length: 700 }, (_, n) => `other-${n}.md`), 'falcon-late.md'];
+  const w = world(cast, { authorize, options: { yieldTo: async () => { cut = true; }, fileNames: async () => names.map((path) => ({ path })) } });
+  assert.deepEqual((await w.ask('writer', { kinds: ['files'] })).results, []);
+  cut = false;
+  const whole = world(cast, { options: { fileNames: async () => names.map((path) => ({ path })) } });
+  assert.deepEqual((await whole.ask('writer', { kinds: ['files'] })).results.map((hit) => hit.path), ['falcon-early.md', 'falcon-late.md']);
+});
+
 test('only the newest `limit` are kept; `next_before` pages older ones with no repeat; a cursor is bound to its search', async () => {
   const cast = createCollabCast();
   const channels = { chan_team: Array.from({ length: 7 }, (_, n) => message(n + 1, `falcon ${n + 1}`, 20 + n)) };

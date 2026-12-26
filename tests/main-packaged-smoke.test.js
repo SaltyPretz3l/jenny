@@ -94,7 +94,8 @@ test('packaged smoke requests graceful shutdown after writing success output', (
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-packaged-smoke-unit-'));
   const outputPath = path.join(tempDir, 'result.json');
   const ipcMainRef = new FakeIpcMain();
-  const sender = {};
+  const url = require('node:url').pathToFileURL(require('../services/main/ipc-sender-authorization').MAIN_DOCUMENT_PATH).href;
+  const sender = { mainFrame: { url }, getURL: () => url };
   const exitCalls = [];
   const shutdownCalls = [];
   let quitCalls = 0;
@@ -124,7 +125,7 @@ test('packaged smoke requests graceful shutdown after writing success output', (
     });
 
     assert.ok(controller);
-    ipcMainRef.emit('renderer-ready', { sender });
+    ipcMainRef.emit('renderer-ready', { sender, senderFrame: sender.mainFrame });
     controller.markBackendReady({
       phase: 'ready',
       launchSource: 'packaged-binary',

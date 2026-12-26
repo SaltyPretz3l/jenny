@@ -34,6 +34,7 @@
   const buildThemeConfig = themeUtils.buildThemeConfig;
   const normalizeMermaidLabelContainers = themeUtils.normalizeMermaidLabelContainers;
   const normalizeMermaidEdgeAndClusterColors = themeUtils.normalizeMermaidEdgeAndClusterColors;
+  const assessMermaidSource = themeUtils.assessMermaidSource;
 
   function toFiniteNumber(value, fallback = 0) {
     const parsed = Number.parseFloat(String(value ?? '').trim());
@@ -65,6 +66,10 @@
     return frameUtils.registerDocumentDisconnect(windowRef, ownerDocument, isConnected, onDisconnect);
   }
 
+  function tooLargeResult(assessment) {
+    return { ok: false, tooLarge: true, reason: assessment.reason, error: jt('artifacts.mermaid.previewUnavailable', 'Preview unavailable. Mermaid source is shown below.') };
+  }
+
   function createMermaidFrame(host, source, options = {}) {
     if (!host || typeof host.appendChild !== 'function' || typeof host.innerHTML !== 'string') {
       return function noopDispose() {};
@@ -78,6 +83,14 @@
     const ownerDocument = host.ownerDocument || (typeof document !== 'undefined' ? document : null);
     const windowRef = ownerDocument?.defaultView || (typeof window !== 'undefined' ? window : null);
     if (!ownerDocument || !windowRef) {
+      return function noopDispose() {};
+    }
+
+    // JB-309: the sandboxed frame runs on this process's UI thread too, so it has the same limits as the direct path.
+    const assessment = assessMermaidSource(source);
+    if (!assessment.ok) {
+      host.replaceChildren();
+      if (typeof options.onFailure === 'function') options.onFailure(tooLargeResult(assessment));
       return function noopDispose() {};
     }
 
@@ -102,7 +115,7 @@
     let timeoutId = 0;
     let unregisterDisconnect = null;
 
-    host.innerHTML = '';
+    host.replaceChildren();
 
     const iframe = ownerDocument.createElement('iframe');
     iframe.src = frameSrc;
@@ -287,6 +300,17 @@
     renderGate.bump();
     var renderToken = renderGate.capture();
 
+    // Oversized or deeply nested model output never reaches mermaid.render on
+    // the UI thread (and the runtime is not even loaded for it): callers fall
+    // back to their existing "source shown below" presentation via onFailure,
+    // and `tooLarge` tells them not to try the iframe renderer either.
+    var assessment = assessMermaidSource(source);
+    if (!assessment.ok) {
+      console.warn('[mermaid-direct] diagram too large to draw inline:', assessment.reason);
+      if (onFailure) onFailure(tooLargeResult(assessment));
+      return;
+    }
+
     // Lazy-load the Mermaid runtime on first direct render; the readiness check
     // below is authoritative (ensureMermaidRuntime resolves true iff
     // window.mermaid.render exists), so its return value needs no separate test.
@@ -316,7 +340,7 @@
       }
 
       var renderId = 'mermaid-direct-' + (++requestSequence);
-      host.innerHTML = '';
+      host.replaceChildren();
 
       var cleanedSource = sanitizeMermaidPreviewSource(String(source).trim());
       var result = await windowRef.mermaid.render(renderId, cleanedSource);
@@ -350,7 +374,7 @@
     } catch (err) {
       if (!renderGate.isCurrent(renderToken)) return;
       console.warn('[mermaid-direct] render error:', err);
-      host.innerHTML = '';
+      host.replaceChildren();
       if (onFailure) onFailure({ ok: false, error: String(err && err.message || err || jt('artifacts.mermaid.renderFailed', 'Mermaid render failed.')) });
     }
   }

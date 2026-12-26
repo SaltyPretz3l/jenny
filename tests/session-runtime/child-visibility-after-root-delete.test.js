@@ -15,6 +15,7 @@ const {
   sessionIneligibility,
   visibleChatPredicate,
 } = require('../../services/backend/memory-reflection-eligibility');
+const { isRuntimeChildSession } = require('../../services/main/desktop-notifier');
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
@@ -80,4 +81,57 @@ test('an unreadable runtime store fails closed like an unreadable lineage store'
   const throwing = fakeService([]);
   throwing.sessionRuntime.store.listSummaries = () => { throw new Error('io'); };
   assert.equal(visibleChatPredicate(throwing)(chat('plain')), false);
+});
+
+// Row 257 2F (D16): a helper the owner opened as a full chat is an ordinary chat everywhere a chat is judged (memory,
+// the conversation index, recap, conversations_* and toasts), though its old child_chat work stays in the runtime
+// store. A helper, and a child chat of an approved run, stay children; a patch cannot forge the breadcrumb.
+test('a helper opened as a chat follows chat rules; a helper and an approved-run child chat stay children', async t => {
+  const crumb = (helperId, origin) => ({ helper_id: helperId, origin_session_id: origin, promoted_at: new Date().toISOString() });
+  const judge = (h, id) => ({
+    visible: visibleChatPredicate(h.service)(h.service.sessionStore.listSessions().find(summary => summary.id === id)),
+    ineligible: sessionIneligibility(h.service, h.service.sessionStore.getSession(id)),
+    toastChild: isRuntimeChildSession(h.runtime, id, { sessionStore: h.service.sessionStore }),
+  });
+
+  const run = await fixture(t);
+  const child = await run.spawn();
+  run.starts[0].complete();
+  await waitFor(() => run.starts.length === 2, 'child starts');
+  run.starts[1].complete();
+  await waitFor(() => run.runtime.store.get(child.child_work_id).status === 'completed', 'child finishes');
+  await tick();
+  run.service.sessionStore.updateSession(child.session_id, { promoted_from: crumb('work_1', run.sessionId) });
+  assert.equal(Object.hasOwn(run.service.sessionStore.getSession(child.session_id), 'promoted_from'), false, 'no patch writes the breadcrumb');
+  assert.deepEqual(judge(run, child.session_id), { visible: false, ineligible: 'child_session', toastChild: true }, 'an approved-run child chat');
+
+  const h = await fixture(t, { turn: true });
+  const parentStart = h.starts[0].request.runtimeOperationGateway.inference;
+  const base = { schema_version: 1, api_version: '2026-10-15', kind: 'inference', request_id: parentStart.requestId,
+    session_id: h.sessionId, authority_revision: parentStart.authorityRevision };
+  parentStart.handle({ ...base, operation_id: 'parent_inference', phase: 'admit', engine_type: 'mock' });
+  parentStart.handle({ ...base, operation_id: 'parent_inference', phase: 'settle', status: 'succeeded', cleanup: 'confirmed',
+    consumption: 'unknown', charge_consumption: true });
+  const spawned = await h.batch({ action: 'spawn', call_id: 'delegate_1', ordinal: 1, count: 1, task: 'Read the project' });
+  assert.equal(spawned.status, 'ok', JSON.stringify(spawned));
+  const helper = spawned.helper_batch.session_id;
+  await waitFor(() => h.starts.find(entry => entry.request.sessionId === helper), 'helper starts');
+  h.starts.find(entry => entry.request.sessionId === helper).complete();
+  await waitFor(() => h.runtime.store.get(spawned.helper_batch.child_work_id).status === 'completed', 'helper settles');
+  h.starts[0].complete();
+  await waitFor(() => h.runtime.store.get(h.started.work_id).status === 'completed', 'parent settles');
+  await tick();
+  assert.deepEqual(judge(h, helper), { visible: false, ineligible: 'helper_session', toastChild: true }, 'a helper');
+  const helperId = h.service.sessionStore.getSession(helper).helper_meta.helper_id;
+  // The profile omits the helper transcript, but the ordinary turn and its child grant still prove lineage.
+  const { validateLineageCrosslinks } = require('../../services/data-lifecycle/runtime-lineage-archive');
+  const works = new Map([h.started.work_id, helperId].map(id => [id, h.runtime.store.get(id)]));
+  const context = { works, sessions: new Set([h.sessionId]), budgets: { records: [] } };
+  const lineage = h.runtime.lineageStore.exportPortableSnapshot();
+  assert.equal(validateLineageCrosslinks(lineage, context), true);
+  works.delete(helperId);
+  assert.throws(() => validateLineageCrosslinks(lineage, context), { code: 'runtime_lineage_session_missing' });
+  assert.ok(h.service.sessionStore.promoteHelperToChat(helper, { promotedFrom: crumb(helperId, h.sessionId) }));
+  assert.deepEqual(judge(h, helper), { visible: true, ineligible: null, toastChild: false }, 'a promoted chat is a chat');
+  assert.deepEqual(judge(run, child.session_id), { visible: false, ineligible: 'child_session', toastChild: true }, 'still a child');
 });

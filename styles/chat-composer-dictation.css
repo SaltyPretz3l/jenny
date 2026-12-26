@@ -15,8 +15,8 @@
   color: var(--accent-cyan);
 }
 
-/* Squeezed, the mic keeps its size like Send and Stop. */
-.composer[data-toolbar-compact] .composer-rail > .composer-dictate-button {
+/* Squeezed, the mic and Enhance prompt keep their size like Send and Stop. */
+.composer[data-toolbar-compact] .composer-rail > :is(.composer-dictate-button, .composer-enhance-button) {
   flex: none;
 }
 
@@ -161,6 +161,35 @@
   .composer-dictation-label--working {
     animation: none;
   }
+}
+
+/* Enhance prompt (row 247; owner picks D1 A, D2 A, D3 A, 2026-12-23): the button beside the mic. Its line
+   above the draft uses the line classes above; these are the additions. */
+
+.composer-enhance-button[aria-disabled="true"] {
+  opacity: 0.46;
+  cursor: default;
+}
+
+.composer-enhance-line .composer-enhance-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.composer-enhance-line .composer-enhance-actions {
+  display: inline-flex;
+  flex: none;
+  gap: var(--space-4);
+  margin-inline-start: auto;
+}
+
+.composer-enhance-line .composer-dictation-action {
+  margin-inline-start: 0;
+}
+
+/* The words being rewritten step back; they stay readable and editable. */
+.composer-input[data-enhancing="true"] {
+  color: var(--text-secondary);
 }
 
 /* Settings > Dictation: the fixed shortcut, shown as a key. */

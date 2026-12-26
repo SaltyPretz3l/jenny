@@ -82,7 +82,7 @@ test('workspace IPC handlers delegate round-trip state through shell config serv
     handle(channel, handler) {
       handlers.set(channel, handler);
     },
-  }, shellConfigService);
+  }, shellConfigService, { authorization: { authorize: () => true } });
 
   assert.deepEqual(await handlers.get('workspace:get-state')(), {
     activeSessionId: 'sess_1',
@@ -108,6 +108,7 @@ test('workspace-root IPC exposes two-phase transitions and legacy aliases stay p
       handlers.set(channel, handler);
     },
   }, {
+    authorization: { authorize: () => true },
     getState() {
       return {
         workspaceRoot: 'G:/workspace/project',
@@ -212,7 +213,7 @@ test('workspace IDE debounced updates require the exact ready root context', asy
   };
   registerWorkspaceIpcHandlers({
     handle(channel, handler) { handlers.set(channel, handler); },
-  }, configService, { getRootContext: () => context });
+  }, configService, { authorization: { authorize: () => true }, getRootContext: () => context });
 
   const update = handlers.get('workspace-ide:update-state');
   const preferenceUpdate = await handlers.get('workspace-ide:update-settings')(null, { fontSize: 18 });
@@ -311,7 +312,7 @@ test('workspace IDE IPC reports a future-schema write refusal and preserves byte
     };
     registerWorkspaceIpcHandlers({
       handle(channel, handler) { handlers.set(channel, handler); },
-    }, configService, { getRootContext: () => context });
+    }, configService, { authorization: { authorize: () => true }, getRootContext: () => context });
 
     const result = await handlers.get('workspace-ide:update-state')(null, {
       expectedRootId: rootId,
@@ -347,6 +348,7 @@ test('auxiliary IPC handlers delegate chat UI zoom state through shell config se
   };
 
   registerAuxiliaryIpcHandlers({
+    ipcAuthorization: { authorize: () => true },
     ipcMainLike: {
       handle(channel, handler) {
         handlers.set(channel, handler);
@@ -382,6 +384,7 @@ test('auxiliary IPC handlers delegate chat UI zoom state through shell config se
 
   assert.deepEqual(await handlers.get('chat-ui:get-state')(), {
     zoomPercent: 110,
+    freshProfile: false,
   });
   assert.deepEqual(await handlers.get('chat-ui:update-settings')(null, { zoomPercent: 125 }), {
     zoomPercent: 125,
@@ -405,6 +408,7 @@ test('auxiliary IPC handlers persist app zoom and apply it live to the requestin
   };
 
   registerAuxiliaryIpcHandlers({
+    ipcAuthorization: { authorize: () => true },
     ipcMainLike: {
       handle(channel, handler) {
         handlers.set(channel, handler);
@@ -456,6 +460,7 @@ test('auxiliary artifact IPC handlers preserve structured artifact error codes',
   const { ArtifactWorkspaceError, ARTIFACT_ERROR_CODES } = require('../services/artifact-workspace-errors');
 
   registerAuxiliaryIpcHandlers({
+    ipcAuthorization: { authorize: () => true },
     ipcMainLike: {
       handle(channel, handler) {
         handlers.set(channel, handler);
@@ -508,6 +513,7 @@ test('auxiliary proactive reminder IPC rejects over-limit reminder payloads with
   const { PROACTIVE_ERROR_CODES } = require('../services/backend/error-codes');
 
   registerAuxiliaryIpcHandlers({
+    ipcAuthorization: { authorize: () => true },
     ipcMainLike: {
       handle(channel, handler) {
         handlers.set(channel, handler);
@@ -573,6 +579,7 @@ test('auxiliary attachment prepare only forwards workspace-root files', async ()
   let preparedPaths = [];
 
   registerAuxiliaryIpcHandlers({
+    ipcAuthorization: { authorize: () => true },
     ipcMainLike: {
       handle(channel, handler) {
         handlers.set(channel, handler);
@@ -624,6 +631,7 @@ function registerToolsListHandler({ backendService, registryTools = [] }) {
   const { registerAuxiliaryIpcHandlers } = require('../services/auxiliary-ipc-handlers');
 
   registerAuxiliaryIpcHandlers({
+    ipcAuthorization: { authorize: () => true },
     ipcMainLike: {
       handle(channel, handler) {
         handlers.set(channel, handler);

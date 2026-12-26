@@ -37,6 +37,18 @@ function removeDir(dir) {
   fs.rmSync(dir, REMOVE_OPTIONS);
 }
 
+// The run folder sits under the temp folder's native real path. On Windows a
+// temp folder named through an 8.3 alias (a hosted runner's C:\Users\RUNNER~1)
+// would otherwise reach every test, and the stores that refuse an alias on the
+// way to their root (file-checks.js `ownDirectory`) would refuse the fixtures.
+function realBaseDir(baseDir, realpath) {
+  try {
+    return realpath(baseDir);
+  } catch {
+    return baseDir;
+  }
+}
+
 /** Removes the run folders in `baseDir` whose runner is gone, or that are older than any run. */
 function sweepStaleTempRoots({ baseDir, isPidAlive = defaultIsPidAlive, remove = removeDir, now = Date.now } = {}) {
   let entries;
@@ -71,10 +83,12 @@ function sweepStaleTempRoots({ baseDir, isPidAlive = defaultIsPidAlive, remove =
 function openRunTempRoot({
   env = process.env, baseDir = os.tmpdir(), pid = process.pid, now = Date.now, isPidAlive = defaultIsPidAlive,
   log = (line) => console.error(line), mkdir = (dir) => fs.mkdirSync(dir), remove = removeDir,
+  realpath = fs.realpathSync.native,
 } = {}) {
   if (env[TEMP_ROOT_ENV_VAR]) return { dir: env[TEMP_ROOT_ENV_VAR], owned: false, close() {} };
-  sweepStaleTempRoots({ baseDir, isPidAlive, remove, now });
-  const dir = path.join(baseDir, `jenny-test-run-${pid}-${now()}`);
+  const realBase = realBaseDir(baseDir, realpath);
+  sweepStaleTempRoots({ baseDir: realBase, isPidAlive, remove, now });
+  const dir = path.join(realBase, `jenny-test-run-${pid}-${now()}`);
   try {
     mkdir(dir);
   } catch (error) {

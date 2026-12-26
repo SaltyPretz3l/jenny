@@ -184,7 +184,21 @@ test('cancelled bridge result persists before terminal settlement and releases t
 });
 
 test('the sandbox bridge passes every Electron-owned shell-free tool through (seam 17 of a new manifest tool)', () => {
-  assert.deepEqual([...SANDBOX_BRIDGE_TOOLS].sort(), ['app_view', 'ask_user', 'away_digest', 'browser', 'chat_configure', 'chat_organize', 'complete_session_handoff', 'conversation_open', 'conversations_recent', 'conversations_search', 'exit_plan_mode', 'home', 'jenny_help', 'project_create', 'project_notes', 'projects_list', 'propose_command', 'propose_session', 'run_command', 'run_view_look', 'schedule_change', 'schedule_list', 'session_export', 'session_prioritize', 'session_status', 'session_stop', 'session_transcript', 'sessions_list', 'settings_change', 'settings_get', 'suggest_next_step', 'task_board', 'terminal_read']);
+  assert.deepEqual([...SANDBOX_BRIDGE_TOOLS].sort(), ['app_view', 'ask_user', 'away_digest', 'browser', 'chat_configure', 'chat_organize', 'complete_session_handoff', 'conversation_open', 'conversations_recent', 'conversations_search', 'exit_plan_mode', 'home', 'jenny_help', 'project_create', 'project_notes', 'projects_list', 'propose_command', 'propose_session', 'run_command', 'run_view_look', 'schedule_change', 'schedule_list', 'session_export', 'session_prioritize', 'session_status', 'session_stop', 'session_transcript', 'sessions_list', 'settings_change', 'settings_get', 'suggest_next_step', 'task_board', 'terminal_read', 'view_picture']);
+});
+test('a command stopped while it ran is the user\'s stop, not a failure', async () => {
+  const { service, options } = fixture('auto');
+  service.commandSandbox.execute = async () => ({ success: false, status: 'cancelled', stdout: 'half', cleanup_confirmed: true });
+  const result = await executeSandboxCommand(service, options);
+  assert.equal(result.error_code, 'CMP-TOOL-0041');
+  assert.match(result.output, /^Stopped before it finished\.\nhalf/);
+});
+test('a command cut off at its time limit says so and how long it had', async () => {
+  const { service, options } = fixture('auto');
+  service.commandSandbox.execute = async () => ({ success: false, status: 'timed_out', stdout: 'half', cleanup_confirmed: true });
+  const result = await executeSandboxCommand(service, options);
+  assert.equal(result.error_code, 'CMP-TOOL-0008');
+  assert.match(result.output, /^Stopped after \d+ s, its time limit\.\nhalf/);
 });
 test('a refusal retrying cannot fix names its limits and is recorded for the card Run', async () => {
   const { service, options } = fixture('auto');
@@ -240,7 +254,7 @@ test('a program missing from the sandbox image is named, even when a pipe hides 
 
 // Row 214 S4: what the sandbox left out is said in the command's output, also for a failed command.
 const LEFT_OUT = { omitted_count: 7, omitted: ['.env', '.aws', 'a/b.pem', 'c/id_rsa', 'k.key', 'x.pfx', 'y.pem'].map((item) => ({ path: item, reason: 'sensitive' })) };
-const LEFT_OUT_LINE = 'Left out of the sandbox: 7 credentials or key file(s) (.env, .aws, a/b.pem, c/id_rsa, k.key, ...). '
+const LEFT_OUT_LINE = 'Left out of the sandbox: 7 credential or key files or folders (.env, .aws, a/b.pem, c/id_rsa, k.key, ...). '
   + "They stay on this computer; the variables Jenny passes from the project's .env are not affected. "
   + 'A command that reads one of these files from disk will not find it.';
 test('a run that left credential files out says so after the command output, and a failed run does too', async () => {
@@ -251,7 +265,12 @@ test('a run that left credential files out says so after the command output, and
   assert.equal(failed.output, `out\nboom\n${LEFT_OUT_LINE}\n[exit code 2]`);
   assert.equal(failed.success, false);
   const few = await completedRun({ success: true, stdout: 'ok', exit_code: 0, omitted_count: 1, omitted: [{ path: '.env', reason: 'sensitive' }] });
-  assert.match(few.output, /^ok\nLeft out of the sandbox: 1 credentials or key file\(s\) \(\.env\)\. They stay/u);
+  assert.match(few.output, /^ok\nLeft out of the sandbox: 1 credential or key file or folder \(\.env\)\. It stays on .* reads it from disk/u);
+});
+test('a workspace that changed while the card waited says so in words, with nothing for the user to run', async () => {
+  const setup = fixture('auto');
+  setup.service.commandSandbox.execute = async () => { throw Object.assign(new Error('x'), { reason: 'snapshot_changed' }); };
+  assert.equal((await executeSandboxCommand(setup.service, setup.options)).output, 'The workspace changed while this command waited, so it did not run. Ask for it again.');
 });
 test('nothing is said, and no count recorded, when nothing was left out', async () => {
   for (const extra of [{}, { omitted_count: 0, omitted: [] }]) {

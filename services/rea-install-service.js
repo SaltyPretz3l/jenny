@@ -10,6 +10,7 @@ const { sanitizeSpawnEnv, maskTokensInText } = require('./backend/sanitize-spawn
 const { downloadPinnedFile } = require('./pinned-download');
 const { probeMcpReadiness } = require('./mcp-readiness-probe');
 const { removeTreeSync } = require('./fs-remove-no-follow');
+const { readLocalOnly, stopInstallOnLocalOnly } = require('./ollama-local-only-gate');
 const { createRequestId } = require('./setup-service-helpers');
 
 function boundedError(value) {
@@ -26,7 +27,7 @@ function refusal(code, message = code) {
 }
 
 const INSTALL_CODES = new Set(['download_failed', 'integrity_mismatch', 'npm_failed', 'install_invalid',
-  'probe_failed', 'publish_failed', 'connection_update_failed']);
+  'probe_failed', 'publish_failed', 'connection_update_failed', 'local_only']);
 
 function installError(code, message) {
   return Object.assign(new Error(message || code), { code });
@@ -49,14 +50,14 @@ class ReaInstallService extends EventEmitter {
     now = () => new Date(), probeImpl = probeMcpReadiness, downloadImpl = downloadPinnedFile,
     removeTree = removeTreeSync, requestIdProvider = createRequestId, logger = () => {},
     npmTimeoutMs = 600000, probeTimeoutMs = 120000, nodeProbeTimeoutMs = 10000,
-    responseStartTimeoutMs = 30000, downloadInactivityMs = 60000 } = {}) {
+    responseStartTimeoutMs = 30000, downloadInactivityMs = 60000, isLocalOnly = () => false } = {}) {
     super();
     if (!manifest || typeof manifest !== 'object' || !userDataPath || !discovery) {
       throw new TypeError('manifest, userDataPath and discovery are required');
     }
     Object.assign(this, { manifest, discovery, skillsService, fetchImpl, execFile, fsImpl,
       platform, env, now, probeImpl, downloadImpl, removeTree, requestIdProvider, logger,
-      npmTimeoutMs, probeTimeoutMs, nodeProbeTimeoutMs, responseStartTimeoutMs, downloadInactivityMs });
+      npmTimeoutMs, probeTimeoutMs, nodeProbeTimeoutMs, responseStartTimeoutMs, downloadInactivityMs, isLocalOnly });
     const prefixDir = path.join(userDataPath, 'rea');
     const currentDir = path.join(prefixDir, 'current');
     const packageDir = path.join(currentDir, 'node_modules', manifest.package);
@@ -239,12 +240,19 @@ class ReaInstallService extends EventEmitter {
       const node = await this._node();
       if (!node.found) return refusal('node_missing');
       if (!node.supported) return refusal('node_unsupported');
+      if (readLocalOnly(this.isLocalOnly)) return refusal('local_only');
       // A renderer-supplied id is also a directory suffix: never accept separators or traversal.
       const id = typeof requestId === 'string' && /^[A-Za-z0-9_-]{1,120}$/.test(requestId)
         ? requestId : String(this.requestIdProvider()).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 120);
       entry = { requestId: id, status: 'running', phase: 'downloading', percent: 0,
         downloadedBytes: 0, totalBytes: this.manifest.tarballBytes, code: '', error: '',
-        version: this.manifest.version, skillCopied: false, skillScopeEnabled: false, lastEmitAt: 0 };
+        version: this.manifest.version, skillCopied: false, skillScopeEnabled: false, lastEmitAt: 0,
+        abortController: new AbortController(), cancelled: false };
+      // npm has no progress to watch, so it is checked before and after.
+      const stopIfLocalOnly = () => {
+        stopInstallOnLocalOnly(this.isLocalOnly, entry);
+        if (entry.localOnly) throw installError('local_only');
+      };
       this._active = entry;
       this._log('INFO', 'rea_install.started', { requestId: id });
       staging = path.join(this.prefixDir, `staging-${id}`);
@@ -258,7 +266,9 @@ class ReaInstallService extends EventEmitter {
         sha256 = await this.downloadImpl({ url: this.manifest.tarballUrl, destPath: tarballPath,
           expectedBytes: this.manifest.tarballBytes, fetchImpl: this.fetchImpl, fsImpl: this.fsImpl,
           responseStartTimeoutMs: this.responseStartTimeoutMs, inactivityMs: this.downloadInactivityMs,
+          abortController: entry.abortController, isCancelled: () => entry.cancelled,
           onProgress: ({ downloadedBytes, totalBytes }) => {
+            stopInstallOnLocalOnly(this.isLocalOnly, entry);
             entry.downloadedBytes = downloadedBytes;
             entry.totalBytes = totalBytes;
             entry.percent = totalBytes > 0 ? Math.min(100, downloadedBytes / totalBytes * 100) : 0;
@@ -270,12 +280,14 @@ class ReaInstallService extends EventEmitter {
         throw installError('integrity_mismatch', 'Downloaded rea tarball does not match its pinned fingerprint or size');
       }
       this._emit(entry, 'installing');
+      stopIfLocalOnly();
       try {
         await this._exec([this.npmCliPath, 'install', '--prefix', staging, '--ignore-scripts',
           '--no-audit', '--no-fund', '--no-package-lock', '--loglevel', 'error', tarballPath], {
           cwd: staging, windowsHide: true, timeout: this.npmTimeoutMs, maxBuffer: 4 * 1024 * 1024,
           env: { ...sanitizeSpawnEnv(this.env, { extraDeny: [/^JENNY_/i] }), npm_config_update_notifier: 'false' } });
       } catch (error) { throw installError('npm_failed', error.message); }
+      stopIfLocalOnly();
       const stagedPackage = path.join(staging, 'node_modules', this.manifest.package);
       if (this._installedVersion(stagedPackage) !== this.manifest.version) throw installError('install_invalid');
       this._emit(entry, 'probing');
@@ -313,7 +325,7 @@ class ReaInstallService extends EventEmitter {
       return this._finish(entry);
     } catch (error) {
       if (staging) this._cleanup(staging, entry?.requestId);
-      const failure = publicInstallError(error);
+      const failure = publicInstallError(entry?.localOnly ? installError('local_only') : error);
       return entry ? this._finish(entry, failure) : refusal(failure.code, failure.message);
     } finally { this._busy = false; }
   }

@@ -13,6 +13,7 @@ from sidecar.ai.context.messages import compact_semantic_messages, sanitize_sema
 from sidecar.ai.engines.base import ModelModality
 from sidecar.ai.engines.media_input import AudioClip
 from sidecar.ai.engines.vision_input import VisionImage
+from sidecar.ai.engines.vllm_engine import VLLMEngine
 from sidecar.ai.routing.vision_turn import (
     AUDIO_REFUSAL_MESSAGE,
     VisionAnchorError,
@@ -21,6 +22,7 @@ from sidecar.ai.routing.vision_turn import (
     engine_messages_with_vision_degradation,
     engine_supports_audio,
     engine_supports_vision,
+    image_token_limit,
     vision_token_surcharge,
 )
 
@@ -124,10 +126,20 @@ def test_semantic_compaction_drops_vision_images_and_image_bytes() -> None:
 
 @pytest.mark.parametrize(
     ("width", "height", "expected"),
-    [(64, 48, 255), (1024, 1024, 765), (10_000, 10_000, 4096)],
+    [(64, 48, 85), (512, 384, 328), (1024, 1024, 1748), (10_000, 10_000, 4096)],
 )
 def test_vision_token_surcharge(width: int, height: int, expected: int) -> None:
     assert vision_token_surcharge((_image(width, height),)) == expected
+    assert vision_token_surcharge((_image(width, height),), 1024) == min(expected, 1024)
+
+
+def test_image_token_limit_is_the_engines_own() -> None:
+    engine = VLLMEngine(host="http://127.0.0.1:8133")
+    assert image_token_limit(engine) == 4096
+    engine._served_props_ok = True  # llama-server answered /props
+    assert image_token_limit(engine) == 1024
+    assert image_token_limit(SimpleNamespace()) == 4096
+    assert image_token_limit(SimpleNamespace(image_token_limit="many")) == 4096
 
 
 def test_vision_token_surcharge_is_zero_without_images() -> None:

@@ -571,7 +571,7 @@ function normalizeWorkspaceIde(value = {}, { platform = process.platform } = {})
     showGenerated,
     followJenny,
     explorerSortMode,
-    wordWrap: source.wordWrap === 'on' ? 'on' : 'off',
+    wordWrap: source.wordWrap === 'on' || source.wordWrap === 'prose' ? source.wordWrap : 'off',
     fontSize,
     tabSize,
     minimap,

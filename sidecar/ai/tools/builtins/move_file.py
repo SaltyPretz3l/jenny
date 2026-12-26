@@ -174,6 +174,9 @@ def _validate_batch(
     source_keys: list[str | None] = [None] * len(raw_moves)
     destination_keys: list[str | None] = [None] * len(raw_moves)
 
+    from sidecar.ai.tools.builtins.git_protected_paths import configured_git_places
+
+    git_places = configured_git_places(root)
     for index, item in enumerate(raw_moves):
         if not isinstance(item, dict):
             failures[index].append("entry must be an object")
@@ -185,6 +188,7 @@ def _validate_batch(
             workspace=workspace,
             root=root,
             overwrite=overwrite,
+            git_places=git_places,
         )
         plans[index] = plan
         source_keys[index] = source_key
@@ -205,6 +209,7 @@ def _validate_entry(  # noqa: PLR0913 - explicit per-entry validation context.
     workspace: WorkspaceGuard,
     root: Path,
     overwrite: bool,
+    git_places: list[list[str]],
 ) -> tuple[_MovePlan | None, str | None, str | None]:
     source = _resolve_source(item.get("source"), workspace, root, reasons)
     destination, destination_identity, destination_parent_device = _resolve_destination(
@@ -215,11 +220,11 @@ def _validate_entry(  # noqa: PLR0913 - explicit per-entry validation context.
 
     if source is not None:
         status["source"] = source.relative_path
-        _refuse_jenny_path(source.relative_path, "source", reasons)
+        _refuse_reserved_path(source.relative_path, "source", git_places, reasons)
     if destination is not None:
         destination_relative = destination.relative_to(root).as_posix()
         status["destination"] = destination_relative
-        _refuse_jenny_path(destination_relative, "destination", reasons)
+        _refuse_reserved_path(destination_relative, "destination", git_places, reasons)
     if source is None or destination is None:
         return None, source_key, destination_key
     _refuse_unprotecting_move(item.get("source"), source, destination_relative, reasons)
@@ -336,12 +341,20 @@ def _nearest_existing_parent_device(parent: Path, root: Path) -> int:
             ) from error
 
 
-def _refuse_jenny_path(relative_path: str, side: str, reasons: list[str]) -> None:
+def _refuse_reserved_path(
+    relative_path: str, side: str, git_places: list[list[str]], reasons: list[str]
+) -> None:
+    from sidecar.ai.tools.builtins.git_protected_paths import git_protected_place
+
     if is_reserved_internal_path(relative_path):
         reasons.append(
             f"{side} is under .jenny; the .jenny directory holds Jenny's "
             "backups and trash"
         )
+    elif place := git_protected_place(
+        relative_path, places=git_places, or_holds_one=True
+    ):
+        reasons.append(f"{side} is {place}; file tools cannot change files there")
 
 
 def _refuse_unprotecting_move(

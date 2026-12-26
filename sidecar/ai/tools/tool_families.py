@@ -466,14 +466,22 @@ BROWSER_STEP_FALLBACK = "Browser step finished."
 BROWSER_STEP_FAILED = "Browser step failed."
 COMPUTER_STEP_FALLBACK = "Computer step finished."
 COMPUTER_STEP_FAILED = "Computer step failed."
+# Saved for a call without a step summary, by tools whose output is seen in the turn only:
+# (finished, failed).
+_SAVED_STEP_FALLBACKS = {
+    "browser": (BROWSER_STEP_FALLBACK, BROWSER_STEP_FAILED),
+    "run_view_look": ("Live picture.", "Live picture."),
+    "run_view_restart": ("Live restart finished.", "Live restart failed."),
+}
 
 
 def saved_tool_output(tool_name: str, output: str, metadata: object) -> str:
     """The output a finished tool call keeps in saved turn events (roadmap row 114).
 
-    The model reads a browser page in full during the turn. Anything stored keeps only the
-    step summary the tool put in its metadata, so exports, transcripts and memory search never
-    hold page text. Mirrors ``savedToolOutput`` in ``chat-stream-tool-payload-utils.js``.
+    The model reads a browser page or a Live restart's build output (JB-458) in full during the
+    turn. Anything stored keeps only the step summary the tool put in its metadata, so exports,
+    transcripts and memory search never hold that text. Mirrors ``savedToolOutput`` in
+    ``chat-stream-tool-payload-utils.js``.
     """
     if tool_name == "computer":
         # Row 196: a computer step keeps its one line, never the picture or what it typed.
@@ -482,11 +490,12 @@ def saved_tool_output(tool_name: str, output: str, metadata: object) -> str:
             return line.strip()[:200]
         failed = isinstance(metadata, dict) and bool(metadata.get("failure_class"))
         return COMPUTER_STEP_FAILED if failed else COMPUTER_STEP_FALLBACK
-    if tool_name != "browser":
+    fallbacks = _SAVED_STEP_FALLBACKS.get(tool_name)
+    if fallbacks is None:
         return output
     summary = metadata.get("step_summary") if isinstance(metadata, dict) else None
     if isinstance(summary, str) and summary.strip():
         return summary
     # A failed call carries its failure class; "finished" misreported it (row 129, B12).
     failed = isinstance(metadata, dict) and bool(metadata.get("failure_class"))
-    return BROWSER_STEP_FAILED if failed else BROWSER_STEP_FALLBACK
+    return fallbacks[1] if failed else fallbacks[0]

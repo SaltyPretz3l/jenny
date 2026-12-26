@@ -153,10 +153,10 @@ test('a Working tree row resolves its own file for path, diff and opening', asyn
   const h = buildPage();
   const row = wtRow(h, 'src/b.js', 10);
   assert.equal(rightClick(h, row).defaultPrevented, true);
-  assert.equal(item(h, 'Open in IDE at line').label, 'Open in IDE at line 10');
+  assert.equal(item(h, 'Open in Workspace at line').label, 'Open in Workspace at line 10');
   item(h, 'Copy path').action();
   item(h, 'Copy diff').action();
-  item(h, 'Open in IDE').action();
+  item(h, 'Open in Workspace').action();
   await settle();
   assert.deepEqual(h.clipboard, ['src/b.js', viewActions.buildUnifiedPatch('src/b.js', HUNKS_B)]);
   assert.deepEqual(h.opened.workingTree, ['src/b.js']);
@@ -197,7 +197,7 @@ test('a ledger inline row resolves its file for path, diff and opening', async (
   rightClick(h, row);
   item(h, 'Copy path').action();
   item(h, 'Copy diff').action();
-  item(h, 'Open in IDE').action();
+  item(h, 'Open in Workspace').action();
   await settle();
   assert.deepEqual(h.clipboard, [info.path, viewActions.buildUnifiedPatch(info.path, info.change.hunks)]);
   assert.deepEqual(h.opened.ledger, [info.changeId]);
@@ -433,4 +433,16 @@ test('opened unmodified lines survive a redraw while Copy diff and getFileHunks 
   assert.equal(root.querySelector('[data-changes-gap-refresh]'), null);
   pageActions.dispose();
   page.dispose();
+});
+
+test('focus on a gap that is loading moves to its file, never to the page', () => {
+  const { window } = new JSDOM('<body><div class="file-diff" data-diff-id="tc:1"><button data-file-diff-toggle data-diff-id="tc:1">a.js</button><button data-changes-gap-at="0">9 unmodified lines</button></div></body>');
+  const { body } = window.document;
+  const gap = body.querySelector('[data-changes-gap-at]');
+  const key = viewActions.captureFocusKey(gap);
+  assert.equal(viewActions.restoreFocusKey(body, key), true);
+  assert.equal(window.document.activeElement, gap);
+  gap.disabled = true;
+  assert.equal(viewActions.restoreFocusKey(body, key), true);
+  assert.equal(window.document.activeElement, body.querySelector('[data-file-diff-toggle]'));
 });

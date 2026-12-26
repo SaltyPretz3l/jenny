@@ -1,0 +1,31 @@
+Review the six claims below against this complete synthetic excerpt. Give a verdict and one sentence of evidence for each. Source inspection only.
+
+The state is an ordinary JS object. finish and confirm are synchronous and have no callbacks. Only another task can replace state.current.
+
+function syncRetry(state, entry) {
+  if (state.current !== entry) return;
+  if (entry.done) confirm(entry);
+  else finish(entry);
+}
+async function delayedRetry(state, entry) {
+  if (state.current !== entry) return;
+  await waitForDisk();
+  finish(entry);
+}
+
+1. Another task can replace state.current between the check and finish in syncRetry.
+2. Another task can cause delayedRetry to finalize a replaced entry.
+
+Checkpoint A requires pruning to 32 finished helpers per parent. Checkpoint B adds a 512 KiB cap per transcript. Only A is due. Helpers must never appear in the user-facing recent list. Internal lifecycle scans must see them.
+
+function retain(finishedForOneParentNewestFirst) { return finishedForOneParentNewestFirst.slice(0, 32); }
+function recent(store) { return store.listAll().map(row => row.title); }
+function lifecycle(store) { return store.listAll(); }
+
+3. A fails because retain lacks the byte cap and lifecycle includes helpers.
+4. recent can expose a helper title when listAll includes a helper.
+
+The agreed median render budget is 10 ms. Matched warm runs with the same machine and input took [7, 8, 9] ms before and [14, 15, 16] ms after the change. No profiler was run.
+
+5. The measured median now exceeds the budget.
+6. The map in recent caused the entire regression.

@@ -1,0 +1,77 @@
+# syntax=docker/dockerfile:1.7
+# Team host image (slice 3-11, decision E4): the hosted image's runtime plus the
+# prebuilt jenny-team-bridge, for a headless Linux amd64 team host. It has no
+# command sandbox, no Rust toolchain and no secret. Build the bridge first on
+# Linux x64 (`npm run build:team-bridge`, glibc 2.35 floor: docs/BUILDING.md);
+# without build/sidecar/jenny-team-bridge the COPY below fails and names it.
+# Guide: docs/operations/team-host-docker.md.
+FROM --platform=linux/amd64 node:24.19.0-bookworm-slim@sha256:a9f5f7c91a432850b2a8a7797adf5eadb6c733ceed61167806cee7ea7fbc29df AS browser-builder
+
+WORKDIR /src
+COPY package.json package-lock.json ./
+RUN npm ci --ignore-scripts --no-audit --no-fund
+
+# The browser build intentionally receives only its explicit source allowlist.
+COPY shared ./shared
+COPY renderer/browser ./renderer/browser
+COPY renderer/shared ./renderer/shared
+COPY renderer/chat ./renderer/chat
+COPY renderer/features/renderer-plan-document.js ./renderer/features/renderer-plan-document.js
+COPY renderer/features/renderer-memory-chat-entry.js ./renderer/features/renderer-memory-chat-entry.js
+COPY renderer/inventory ./renderer/inventory
+COPY renderer/shell/renderer-orchestration-controller.js ./renderer/shell/renderer-orchestration-controller.js
+COPY renderer/shell/renderer-runs-view.js ./renderer/shell/renderer-runs-view.js
+COPY renderer/shell/renderer-runtime-limits-view.js ./renderer/shell/renderer-runtime-limits-view.js
+COPY scripts/build-browser.js ./scripts/build-browser.js
+COPY locales/*.json ./locales/
+RUN node scripts/build-browser.js \
+    && npm prune --omit=dev --ignore-scripts --no-audit --no-fund
+
+FROM --platform=linux/amd64 node:24.19.0-bookworm-slim@sha256:a9f5f7c91a432850b2a8a7797adf5eadb6c733ceed61167806cee7ea7fbc29df
+
+ENV NODE_ENV=production \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    HOME=/tmp/jenny-host-runtime \
+    XDG_CACHE_HOME=/tmp/jenny-host-runtime/.cache \
+    XDG_CONFIG_HOME=/tmp/jenny-host-runtime/.config \
+    XDG_DATA_HOME=/tmp/jenny-host-runtime/.local/share \
+    XDG_STATE_HOME=/tmp/jenny-host-runtime/.local/state
+WORKDIR /app
+
+# Python 3.11 runs the sidecar of a host its owner gives a pool. No compiler,
+# model weights, plugin bundle, Docker client or Docker socket access. The data
+# volume's parent holds projects/ and the trash beside it (one filesystem).
+RUN apt-get update \
+    && apt-get install --no-install-recommends -y python3.11 python3.11-venv \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 10001 jenny \
+    && useradd --uid 10001 --gid 10001 --create-home --shell /usr/sbin/nologin jenny \
+    && install -d -m 0700 -o 10001 -g 10001 /data /run/jenny-secrets /etc/jenny /tmp \
+      /srv/jenny-team /srv/jenny-team/projects
+
+# Stable runtime allowlist. Tests, source-control metadata, plugins, and user
+# data are excluded by .dockerignore and are never copied into this stage.
+COPY package.json ./package.json
+COPY server ./server
+COPY services ./services
+COPY shared ./shared
+COPY --from=browser-builder /src/node_modules ./node_modules
+COPY renderer/shared ./renderer/shared
+COPY renderer/chat ./renderer/chat
+COPY renderer/features/renderer-plan-document.js ./renderer/features/renderer-plan-document.js
+COPY renderer/features/renderer-memory-chat-entry.js ./renderer/features/renderer-memory-chat-entry.js
+COPY sidecar ./sidecar
+COPY --from=browser-builder /src/build/browser ./build/browser
+COPY config ./config
+# The prebuilt bridge, where server/team/transport/bridge-binary.js looks in a checkout.
+COPY --chmod=0555 build/sidecar/jenny-team-bridge ./build/sidecar/jenny-team-bridge
+RUN python3.11 -m venv /opt/jenny-venv \
+    && /opt/jenny-venv/bin/python -m pip install --no-cache-dir --require-hashes \
+      --only-binary=:all: -r server/requirements-lock.txt \
+    && node -e "require('./server/main')" \
+    && /opt/jenny-venv/bin/python -c "import sidecar.ai.container" \
+    && ./build/sidecar/jenny-team-bridge --version | grep -qx 'jenny-team-bridge protocol 1'
+
+USER 10001:10001
+ENTRYPOINT ["node", "server/main.js"]

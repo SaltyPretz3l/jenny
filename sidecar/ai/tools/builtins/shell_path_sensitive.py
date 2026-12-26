@@ -9,6 +9,7 @@ from collections import deque
 from pathlib import Path
 from typing import Callable, NamedTuple
 
+from sidecar.ai.tools.builtins.grep_search_file import is_link_entry
 from sidecar.ai.tools.builtins.shell_security_tokens import _strip_surrounding_quotes
 
 MAX_DIR_SENSITIVE_SCAN = 100_000
@@ -356,7 +357,11 @@ def _is_verified_public_ca_bundle(path: str) -> bool:
     """True only when *path* is a bounded PEM file containing solely public CERTIFICATE blocks."""
     try:
         info = os.lstat(path)
-        if not stat.S_ISREG(info.st_mode) or info.st_size == 0 or info.st_size > _MAX_PUBLIC_CA_BUNDLE_BYTES:
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_size == 0
+            or info.st_size > _MAX_PUBLIC_CA_BUNDLE_BYTES
+        ):
             return False
         with open(path, encoding="utf-8") as handle:
             in_cert = False
@@ -391,10 +396,11 @@ def _scan_dir_entry(
     inside_fn, resolved_sensitive_fn = guards
     name = entry.name
     try:
-        if entry.is_symlink():
-            if not follow_symlinks:
-                return False
-            return not inside_fn(entry.path, bound) or resolved_sensitive_fn(entry.path, bound)
+        # A junction is a link too, though not a "symlink" to Python (JB-459).
+        if is_link_entry(entry):
+            return follow_symlinks and (
+                not inside_fn(entry.path, bound) or resolved_sensitive_fn(entry.path, bound)
+            )
         if entry.is_dir(follow_symlinks=False):
             if is_shell_sensitive_parts([name, "x"]):
                 return True
@@ -402,9 +408,9 @@ def _scan_dir_entry(
             return False
         if not is_shell_sensitive_parts([name]):
             return False
-        if name.lower() in _PUBLIC_CA_BUNDLE_NAMES and _is_verified_public_ca_bundle(entry.path):
-            return False
-        return True
+        return not (
+            name.lower() in _PUBLIC_CA_BUNDLE_NAMES and _is_verified_public_ca_bundle(entry.path)
+        )
     except OSError:
         return False
 

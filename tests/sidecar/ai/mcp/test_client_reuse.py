@@ -131,6 +131,24 @@ def test_identical_row_and_inputs_reuse_the_live_transport(
     assert transport.close_calls == 1
 
 
+def test_switching_a_tool_off_keeps_the_transport_and_switching_it_on_rebuilds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    builds = _Builds(monkeypatch)
+    previous = _configured((_config(),))
+
+    narrowed = _configured((_config(disabled_tools=("lookup",)),), reuse_from=previous)
+    assert len(builds.spawned) == 1, "a narrowed list reuses the live server"
+    assert narrowed._transports["rea"] is builds.spawned[0]
+    assert narrowed.available_tools == []
+
+    widened = _configured((_config(),), reuse_from=narrowed)
+    assert len(builds.spawned) == 2, "a tool switched back on needs a fresh tools/list"
+    assert [tool.name for tool in widened.available_tools] == ["mcp__rea__lookup"]
+    for client in (previous, narrowed, widened):
+        client.close()
+
+
 @pytest.mark.parametrize(
     ("previous_row", "current_row", "inputs"),
     [
@@ -310,6 +328,8 @@ def test_reuse_key_covers_every_config_field_and_the_transport_inputs() -> None:
     names = {field.name for field in dataclasses.fields(MCPServerConfig)}
     assert {"env", "inspect_timeout_seconds", "read_only_auto_allow"} <= names
     for field in dataclasses.fields(MCPServerConfig):
+        if field.name == "disabled_tools":
+            continue  # applied by _adopt, not part of the transport (see below)
         variant = _changed(field.name, getattr(base, field.name))
         changed = dataclasses.replace(base, **{field.name: variant})
         assert reuse_key(changed, **_INPUTS) != key, field.name

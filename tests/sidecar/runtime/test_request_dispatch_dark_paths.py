@@ -268,6 +268,18 @@ def test_plan_build_step_budget_resets_to_the_task_cap_and_never_shortens(
     assert fresh.completed_iterations == 15
 
 
+def test_plan_build_step_budget_stays_inside_one_execution_segment() -> None:
+    """An unlimited local cap resolves to the segment ceiling; completed + remaining
+    must not pass it or the next approval's continuation checkpoint is refused."""
+    from sidecar.ai.routing.iteration_limits import UNLIMITED_LOCAL_SEGMENT_ITERATIONS as ceiling
+
+    plan = _StepBudgetPlan(remaining_iterations=5, completed_iterations=2, wall_clock_deadline=None)
+
+    fresh = request_dispatch_chat._fresh_build_budget(plan, 0.0, ceiling)
+
+    assert fresh.completed_iterations + fresh.remaining_iterations == ceiling
+
+
 def test_plan_build_step_budget_applies_without_a_working_time_deadline() -> None:
     plan = _StepBudgetPlan(
         remaining_iterations=15, completed_iterations=15, wall_clock_deadline=None

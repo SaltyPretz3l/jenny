@@ -75,7 +75,7 @@
         });
         if (!queuedEntry) {
           setComposerStatusNotice(jt('chat.send.outboxFull', 'The send outbox is full. Cancel or send an existing item first.'), {
-            owner: 'send:outbox_full', tone: 'warning',
+            owner: 'send:outbox_full', tone: 'warning', ...c.paneNotice,
           });
           renderComposerState();
           return null;

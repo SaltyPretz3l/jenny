@@ -15,12 +15,15 @@
 const PILL_STATE = 'computer-pill:state';
 const PILL_RESUME = 'computer-pill:resume';
 const PILL_STOP = 'computer-pill:stop';
+const PILL_APPROVE = 'computer-pill:approve';
+const PILL_DENY = 'computer-pill:deny';
 const PILL_SIZE = 'computer-pill:size';
 // The chord the helper registers, as the owner reads it: Ctrl+Alt+Shift+F12.
 const STOP_KEY = require('./turn-watch').STOP_CHORD.split('+').map((part) => part[0].toUpperCase() + part.slice(1)).join('+');
 const MARGIN = 16;
+const PILL_HIT_MARGIN_PX = 8;
 const PILL_DEFAULT = Object.freeze({ width: 300, height: 40 });
-const PILL_LIMITS = Object.freeze({ minWidth: 120, maxWidth: 560, minHeight: 28, maxHeight: 64 });
+const PILL_LIMITS = Object.freeze({ minWidth: 120, maxWidth: 640, minHeight: 28, maxHeight: 64 });
 
 const VERBS = Object.freeze({
   click: 'clicking', drag: 'clicking', move: 'clicking', scroll: 'clicking',
@@ -38,10 +41,16 @@ const clamp = (value, min, max) => Math.min(max, Math.max(min, Math.round(value)
  * @param {(key: string, english: string, params?: object) => string} t
  */
 function pillView(turn, stopKeyRegistered, t) {
+  const approval = turn.state === 'approval' && turn.approval && typeof turn.approval === 'object' ? turn.approval : null;
   const paused = turn.state === 'paused';
-  const name = String(turn.programName || '').slice(0, 80);
+  const name = String(approval?.programName || turn.programName || '').slice(0, 80);
   let text = t('computerUse.pill.thinking', 'Thinking');
-  if (paused) text = t('computerUse.pill.paused', 'Paused: you have control');
+  if (approval) {
+    if (approval.kind === 'open') text = t('computerUse.pill.approveOpen', 'Open {name}?', { name });
+    else if (approval.kind === 'file_dialog') text = t('computerUse.pill.approveFileDialog', 'Allow file dialog in {name}?', { name });
+    else if (approval.viewOnly) text = t('computerUse.pill.approveViewOnly', 'Look at {name} (view only)?', { name });
+    else text = t('computerUse.pill.approveGrant', 'Allow {name}?', { name });
+  } else if (paused) text = t('computerUse.pill.paused', 'Paused: you have control');
   else if (turn.state === 'step' && name && VERBS[turn.action]) {
     const verb = VERBS[turn.action];
     if (verb === 'clicking') text = t('computerUse.pill.clicking', 'Clicking in {name}', { name });
@@ -51,11 +60,15 @@ function pillView(turn, stopKeyRegistered, t) {
   }
   return {
     paused,
-    dot: paused ? 'warn' : 'active',
+    approval: Boolean(approval),
+    tooltip: approval ? String(approval.programPath || '').slice(0, 512) : '',
+    dot: paused || approval ? 'warn' : 'active',
     text,
-    keyHint: stopKeyRegistered === false ? t('computerUse.pill.noStopKey', 'Stop key not available: use Stop') : STOP_KEY,
-    resumeLabel: t('computerUse.pill.resume', 'Resume'),
-    stopLabel: t('computerUse.pill.stop', 'Stop'),
+    keyHint: stopKeyRegistered === false ? t('computerUse.pill.noStopKey', 'Stop key not available: use End turn') : STOP_KEY,
+    resumeLabel: t('computerUse.pill.resume', 'Resume Jenny'),
+    stopLabel: t('computerUse.pill.stop', 'End turn'),
+    allowLabel: t('computerUse.pill.allow', 'Allow'),
+    denyLabel: t('computerUse.pill.deny', 'Deny'),
   };
 }
 
@@ -77,6 +90,7 @@ function pillView(turn, stopKeyRegistered, t) {
  */
 function createTurnOverlay({
   BrowserWindow, screen, ipcMain, pillPage, framePage, preload, authorizeSender, onResume, onStop,
+  onApprove = null, onDeny = null, onPillDragStart = null, onPillDragEnd = null,
   stopKeyRegistered = () => null, positions = null, t = (_key, english, params) => english.replace(/\{(\w+)\}/g, (m, k) => (params && k in params ? String(params[k]) : m)), log = () => {},
 }) {
   let frame = null;
@@ -107,6 +121,14 @@ function createTurnOverlay({
       if (!fromPill(event) || !shown) return { ok: false };
       return onStop(shown.sessionId);
     });
+    ipcMain.handle(PILL_APPROVE, async (event) => {
+      if (!fromPill(event) || !shown?.approval || typeof onApprove !== 'function') return { ok: false };
+      return onApprove(shown.sessionId, shown.approval.callId);
+    });
+    ipcMain.handle(PILL_DENY, async (event) => {
+      if (!fromPill(event) || !shown?.approval || typeof onDeny !== 'function') return { ok: false };
+      return onDeny(shown.sessionId, shown.approval.callId);
+    });
     ipcMain.handle(PILL_SIZE, async (event, size) => {
       if (!fromPill(event) || !alive(pill) || !shown) return { ok: false };
       const width = Number(size?.width);
@@ -120,7 +142,7 @@ function createTurnOverlay({
   function unregisterHandlers() {
     if (!handlersOn) return;
     handlersOn = false;
-    for (const channel of [PILL_RESUME, PILL_STOP, PILL_SIZE]) {
+    for (const channel of [PILL_RESUME, PILL_STOP, PILL_APPROVE, PILL_DENY, PILL_SIZE]) {
       try { ipcMain.removeHandler(channel); } catch (_error) { /* already gone */ }
     }
   }
@@ -199,9 +221,13 @@ function createTurnOverlay({
     frame.setIgnoreMouseEvents(true);
     const spot = pillSpot(display, PILL_DEFAULT.width, PILL_DEFAULT.height);
     pill = overlayWindow({ ...spot, movable: true });
-    pill.on('moved', saveSpot);
+    pill.on('will-move', () => { if (!placing && shown) try { onPillDragStart?.(shown.sessionId); } catch (_e) { /* never throws */ } });
+    pill.on('moved', () => {
+      saveSpot();
+      if (!placing && shown) try { onPillDragEnd?.(shown.sessionId); } catch (_e) { /* never throws */ }
+    });
     for (const [win, page] of [[frame, framePage], [pill, pillPage]]) {
-      win.webContents.once?.('did-finish-load', () => { send(win, win === frame ? { paused: shown?.view?.paused === true } : shown?.view); if (alive(win)) win.showInactive(); });
+      win.webContents.once?.('did-finish-load', () => { send(win, win === frame ? { paused: shown?.view?.paused === true || shown?.view?.approval === true } : shown?.view); if (alive(win)) win.showInactive(); });
       win.loadFile(page).catch((error) => warn('computer_use.overlay_load_failed', error));
     }
   }
@@ -221,30 +247,43 @@ function createTurnOverlay({
     shown = null;
   }
 
-  /** A turn state from the service: { sessionId, state, action, programName, screenPoint }. */
+  function containsScreenPoint(pt) {
+    if (!alive(pill) || !pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.y)) return false;
+    try {
+      const dip = pill.getBounds();
+      const rect = typeof screen.dipToScreenRect === 'function' ? screen.dipToScreenRect(pill, dip) : dip;
+      return pt.x >= rect.x - PILL_HIT_MARGIN_PX && pt.x <= rect.x + rect.width + PILL_HIT_MARGIN_PX
+        && pt.y >= rect.y - PILL_HIT_MARGIN_PX && pt.y <= rect.y + rect.height + PILL_HIT_MARGIN_PX;
+    } catch (_error) {
+      return false;
+    }
+  }
+
+  /** A turn state from the service: { sessionId, state, action, programName, screenPoint, approval? }. */
   function update(turn) {
     if (!turn || typeof turn.sessionId !== 'string') return;
     if (turn.state === 'idle') {
       if (shown?.sessionId === turn.sessionId) destroy();
       return;
     }
-    if (!['thinking', 'step', 'paused'].includes(turn.state)) return;
+    if (!['thinking', 'step', 'paused', 'approval'].includes(turn.state)) return;
     if (shown && shown.sessionId !== turn.sessionId && alive(pill)) return; // one chat drives it until that turn ends
     const display = displayFor(turn.screenPoint);
     if (!display) return;
     const view = pillView(turn, safeRegistered(), t);
+    const approval = turn.state === 'approval' && turn.approval ? turn.approval : null;
     const displayId = String(display.id);
     try {
       if (!alive(frame) || !alive(pill)) {
         destroy();
-        shown = { sessionId: turn.sessionId, displayId, workArea: display.workArea || display.bounds, view };
+        shown = { sessionId: turn.sessionId, displayId, workArea: display.workArea || display.bounds, view, approval };
         create(display);
         return;
       }
       if (shown.displayId !== displayId) moveTo(display);
-      const pausedChanged = shown.view.paused !== view.paused;
-      shown = { sessionId: turn.sessionId, displayId, workArea: display.workArea || display.bounds, view };
-      if (pausedChanged) send(frame, { paused: view.paused }); // the frame draws only the colour
+      const warnChanged = (shown.view.paused || shown.view.approval) !== (view.paused || view.approval);
+      shown = { sessionId: turn.sessionId, displayId, workArea: display.workArea || display.bounds, view, approval };
+      if (warnChanged) send(frame, { paused: view.paused || view.approval }); // the frame draws only the colour
       send(pill, view);
     } catch (error) {
       warn('computer_use.overlay_failed', error);
@@ -262,7 +301,7 @@ function createTurnOverlay({
     unregisterHandlers();
   }
 
-  return { update, dispose, isShown: () => Boolean(shown) };
+  return { update, dispose, containsScreenPoint, isShown: () => Boolean(shown) };
 }
 
-module.exports = { PILL_RESUME, PILL_SIZE, PILL_STATE, PILL_STOP, STOP_KEY, createTurnOverlay, pillView };
+module.exports = { PILL_APPROVE, PILL_DENY, PILL_RESUME, PILL_SIZE, PILL_STATE, PILL_STOP, STOP_KEY, createTurnOverlay, pillView };

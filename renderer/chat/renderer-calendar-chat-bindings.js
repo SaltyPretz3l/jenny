@@ -12,6 +12,7 @@
   const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
   const boundContainers = new Set();
   let liveJournalIds = null;
+  let undoneJournalIds = new Set();
   let journalUnsubscribe = null;
   let firstBindComplete = false;
   let journalGeneration = 0;
@@ -46,8 +47,13 @@
     return liveJournalIds === null || liveJournalIds.has(String(id));
   }
 
+  function isUndoneJournalEntry(id) {
+    return undoneJournalIds.has(String(id));
+  }
+
   function syncUndoVisibility(container) {
     container?.querySelectorAll?.('[data-cal-undo-journal]').forEach((element) => {
+      if (isUndoneJournalEntry(element.dataset.calUndoJournal)) { markUndone(element); return; }
       element.hidden = !hasLiveJournalEntry(element.dataset.calUndoJournal);
       delete element.dataset.calUndoEvicted;
     });
@@ -62,6 +68,7 @@
         && !entry.undoneAt
         && !entry.supersededAt)
       .map((entry) => entry.id));
+    undoneJournalIds = new Set(journal.entries.filter((entry) => entry?.undoneAt).map((entry) => String(entry.id)));
     boundContainers.forEach(syncUndoVisibility);
   }
 
@@ -70,6 +77,7 @@
     span.className = 'cal-chat__undone';
     span.textContent = jt("ide.changes.undone", "Undone");
     liveJournalIds?.delete(String(trigger.dataset.calUndoJournal));
+    undoneJournalIds.add(String(trigger.dataset.calUndoJournal));
     trigger.replaceWith(span);
   }
 
@@ -157,6 +165,7 @@
 
   function _resetForTests() {
     liveJournalIds = null;
+    undoneJournalIds = new Set();
     boundContainers.clear();
     journalUnsubscribe?.();
     journalUnsubscribe = null;
@@ -168,6 +177,7 @@
   return {
     bindCalendarChatInteractions,
     hasLiveJournalEntry,
+    isUndoneJournalEntry,
     isCalendarBlockExpanded,
     syncUndoVisibility,
     applyJournal,

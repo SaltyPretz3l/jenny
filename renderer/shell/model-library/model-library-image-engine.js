@@ -42,6 +42,7 @@
 
   function installFailureMessage(reason) {
     switch (reason) {
+      case 'local_only': return jt('models.library.runtime.localOnly', 'Local only is on, so Jenny downloads nothing.');
       case 'download_failed':
       case 'download_inactivity':
       case 'response_timeout':
@@ -371,7 +372,7 @@
       if (onChange) onChange();
       var target = host();
       if (!target) return;
-      if (!isEnabled()) { target.innerHTML = ''; return; }
+      if (!isEnabled()) { target.replaceChildren(); return; }
       loadComfy();
       var active = documentRef && documentRef.activeElement;
       var key = active && target.contains(active) ? focusKeyOf(active) : '';

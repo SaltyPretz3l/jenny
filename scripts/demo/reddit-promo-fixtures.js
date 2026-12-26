@@ -86,7 +86,15 @@ const FINAL_REPLY_WITH_SKETCH = [
   '```',
 ].join('\n');
 
+const MAYA_ASK = '@Jenny can you add undo to scoreboard.js and sketch how it works?';
+const JO_ASK = '@Jenny what happens if we hit undo twice?';
+// Matches NEW_SCOREBOARD_BLOCK: two pops revert two changes; an empty history returns null.
+const JO_REPLY = 'It’ll undo the last two score changes. If there’s nothing left to undo, it stops.';
+
 module.exports = {
+  MAYA_ASK,
+  JO_ASK,
+  JO_REPLY,
   SCOREBOARD_JS,
   SCOREBOARD_CSS,
   OLD_SCOREBOARD_BLOCK,

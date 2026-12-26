@@ -303,13 +303,13 @@ test('a long message is not rendered again for a reaction: its body is keyed by 
   assert.equal(renders, 1, 'an edit does');
 });
 
-test('the foot reads in order: chips, the replies link, Pinned by, Seen by, then the outbox words and a refusal', async (t) => {
+test('the foot reads in order: chips, the replies link, Seen by, then the outbox words and a refusal', async (t) => {
   const stamp = new Date().toISOString();
   const { h } = await open({ messages: [message(1), message(2, { reactions: { '👍': [ME] }, reply_count: 2, last_reply_at: stamp, pinned: { by: ME, at: stamp } })],
     channel: { reads: [{ member_id: ME, seq: 2 }] } });
   t.after(h.restore);
   const row = rowOf(h, 2);
-  assert.deepEqual([...foot(row).children].map((el) => el.className.split(' ')[0]), ['team-reacts', 'team-thread-link', 'team-pinmark', 'team-seen'], 'chips, replies link, pin mark, seen by');
+  assert.deepEqual([...foot(row).children].map((el) => el.className.split(' ')[0]), ['team-reacts', 'team-thread-link', 'team-seen'], 'chips, replies link, seen by');
   row.querySelector('[data-team-msg-action="more"]').click();
   assert.ok(menu(h));
   key(h, menu(h), 'Escape');
@@ -505,4 +505,23 @@ test('the picker\'s openers toggle it shut with a real mouse (pointerdown, then 
   press(smiley());
   press(addChip());
   assert.equal(picker(h), null, 'the other opener of the same message closes it as well');
+});
+
+test('the pin mark stands on the pinned message, above its words, not under them', async (t) => {
+  const { h } = await open({ messages: [message(1, { pinned: { by: ME, at: new Date().toISOString() } })] });
+  t.after(h.restore);
+  const row = rowOf(h, 1);
+  const mark = row.querySelector('.team-pinmark');
+  assert.ok(mark.compareDocumentPosition(row.querySelector('.team-msg__text')) & 4, 'before the words');
+});
+
+test('a message menu taller than it first measured is moved back inside the window', async (t) => {
+  const { h } = await open({ messages: [message(1)] });
+  t.after(h.restore);
+  const row = rowOf(h, 1);
+  const win = row.ownerDocument.defaultView;
+  Object.defineProperty(win.HTMLElement.prototype, 'offsetHeight', { configurable: true, get() { return this.classList.contains('inv-context-menu') ? 560 : 0; } });
+  row.dispatchEvent(new win.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 10, clientY: 400 }));
+  assert.equal(menu(h).style.top, (win.innerHeight - 564) + 'px');
+  key(h, menu(h), 'Escape');
 });

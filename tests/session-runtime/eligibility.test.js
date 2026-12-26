@@ -198,40 +198,11 @@ test('admission tokens remain bounded and cleanup does not retain historical ses
   assert.equal(h.coordinator.snapshot().admission_count, 0);
 });
 
-
-test('dependency waits retain no broker resources and resume once only after readiness', async t => {
-  let ready = false;
-  const h = harness(t, { dependencyReady: (work, child) => {
-    assert.equal(work.work_id, 'parent'); assert.equal(child, 'child'); return ready;
-  } });
-  h.add('parent');
-  assert.equal(h.coordinator.track('parent', [{ type: 'dependency', work_id: 'child' }]).status, 'tracked');
-  await tick();
-  assert.deepEqual(h.calls, []);
-  assert.equal(h.broker.snapshot().lease_count, 0);
-  ready = true;
-  h.coordinator.wake();
-  await tick();
-  assert.deepEqual(h.calls, [['parent', 4]]);
-  h.coordinator.wake();
-  await tick();
-  assert.equal(h.calls.length, 1);
-});
-
-test('dependency waits obey OFF, explicit pause and before-checkpoint admission invalidation', async t => {
-  const h = harness(t, { dependencyReady: () => false });
+test('a wait admitted before its session was cleared is refused, and a fresh one is tracked', t => {
+  const h = harness(t);
   h.add('parent');
   const token = h.coordinator.captureAdmission('session_1');
   h.coordinator.clearSession('session_1');
-  const dependency = [{ type: 'dependency', work_id: 'child' }];
-  assert.equal(h.coordinator.track('parent', dependency, { admission: token }).reason, 'runtime_wait_controlled');
-  assert.equal(h.coordinator.track('parent', dependency).status, 'tracked');
-  h.enable(false);
-  h.enable(true);
-  h.coordinator.dependencyReady = () => true;
-  h.coordinator.wake();
-  await tick();
-  assert.deepEqual(h.calls, []);
-  h.works.get('parent').control_request = { kind: 'pause' };
-  assert.equal(h.coordinator.track('parent', dependency).reason, 'runtime_wait_not_live');
+  assert.equal(h.coordinator.track('parent', resources, { admission: token }).reason, 'runtime_wait_controlled');
+  assert.equal(h.coordinator.track('parent', resources).status, 'tracked');
 });

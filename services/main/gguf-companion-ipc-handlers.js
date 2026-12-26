@@ -9,6 +9,7 @@
 const path = require('path');
 
 const { registerIpcInvokeHandlers } = require('../ipc-contract');
+const { localOnlyReader } = require('../ollama-local-only-gate');
 
 const REASON = /^[a-z][a-z0-9_]{0,79}$/;
 
@@ -73,7 +74,7 @@ function registerGgufCompanions(ipcMainLike, {
     getCatalog,
     getAccelerationCatalog,
     isEnabled: () => true,
-    isLocalOnly: () => shellConfigService?.getState?.()?.offlineIntelligence?.mode === 'local_only',
+    isLocalOnly: localOnlyReader(() => shellConfigService),
     logger: log,
   });
   registerGgufCompanionIpcHandlers(ipcMainLike, { service, authorization, log });

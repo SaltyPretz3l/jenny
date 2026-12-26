@@ -14,6 +14,7 @@ const {
 } = require('./chat-turn-admission');
 const { startLocalEngineChatStream: _startLocalEngineChatStream } = require('./local-engine-requests');
 const { CANCEL_REASON_USER, normalizeCancelReason } = require('./chat-stream-terminal-utils');
+const { normalizeMessageAuthor } = require('./message-author');
 const { getManagedActiveTurnState } = require('./backend-active-turn-state');
 
 const chatMethods = {
@@ -51,16 +52,18 @@ const chatMethods = {
     // embedded hosts retain the legacy entry check.
     if (!this.sessionRuntime) assertChatTurnAdmissible(this, sessionId);
     assertLinkedFirstTurnAdmissible(this, sessionId);
+    // Trusted option only (a team host's redo): whose turn this is. No IPC handler passes one, and a payload's own is ignored.
+    const author = normalizeMessageAuthor(options.author);
     return _startLocalEngineChatStream(this, {
       sessionId, prompt, visiblePrompt, traceId, preferredModel, reasoningEffort,
       attachments, interactiveResponse, interactiveRoundCount, planMode,
       contextPreferences, activeFileContext, mentionContents, toolPreferences,
       approvalMode, debugOptions, clientTiming, skillInvocation, imagePromptPin,
-      boardId, editedMessageId, failureRetry,
+      boardId, editedMessageId, failureRetry, ...(author ? { author } : {}),
     }, options);
   },
 
-  async editAndRegenerate(payload = {}) {
+  async editAndRegenerate(payload = {}, { author } = {}) {
     const sessionId = String(payload.sessionId || '').trim();
     const editedMessageId = String(payload.editedMessageId || '').trim();
     const failureRetry = payload.failureRetry === true;
@@ -68,7 +71,7 @@ const chatMethods = {
       throw new TypeError('Edit-and-regenerate requires sessionId and editedMessageId.');
     }
     assertRegenerateAnchorAdmissible(this, sessionId, editedMessageId);
-    return this.startChatStream({ ...payload, sessionId, editedMessageId, failureRetry });
+    return this.startChatStream({ ...payload, sessionId, editedMessageId, failureRetry }, author ? { author } : {});
   },
 
   cancelChatStream(streamId, reason) {

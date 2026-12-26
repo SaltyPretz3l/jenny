@@ -1,24 +1,13 @@
-/* styles/chat-thinking-steps.css: the Thinking view's step rows (row 206 follow-up,
-   owner picks D1 A and D2 A, 2026-12-05). Imported after chat-machinery.css, whose
-   one-liner grammar it narrows for this view.
-
-   A step reads like a run line: name, file, words, then the chevron; the time shows
-   on hover. A link never sits inside the button, so the file chip stays a sibling of
-   the toggle: the header is a grid and the toggle a subgrid spanning every column.
-   The whole row stays one focusable, hoverable button, its parts land in named
-   columns, and the chip and its menu button take the columns after the name, above
-   the toggle. Percent caps from the flex grammar are reset here: in a content-sized
-   track they resolve against the track itself and would clip at rest.
-
-   Row 221 C7: every other view now lays a file step out the same way (name, file, words,
-   status cluster at the far end) from chat-tool-block-v2.css. This sheet is that grid with
-   the cluster next to the words, plus the view-only choices (time on hover, muted nested
-   name, the pulled-back start edge, the settled pencil hidden). */
+/* The Thinking view's step rows (row 206). Imported after chat-machinery.css, whose one-liner grammar it narrows.
+   A step reads like a run line: name, file, words, chevron; the time shows on hover. It uses the file-step grid of
+   chat-tool-block-v2.css (row 221 C7) with the status cluster next to the words, plus the view-only choices: time
+   on hover, muted nested name, the pulled-back start edge, the settled pencil hidden. Percent caps from the flex
+   grammar are reset: in a content-sized track they resolve against the track and would clip at rest. */
 .chat-timeline[data-transcript-view="thinking"] .turn-row-list .tool-call-row--minimal .tool-call-row-header {
   display: grid;
   /* The name keeps its width (up to its cap) so the file and words give way first. */
   grid-template-columns:
-    [dot] auto [icon] auto [name] minmax(min-content, auto) [file] minmax(0, max-content) [more] auto
+    [dot] auto [icon] auto [name] minmax(min-content, auto) [file] minmax(auto, max-content) [more] auto
     [words] minmax(0, max-content) [fail] auto [meta] auto minmax(0, 1fr);
   column-gap: 0;
 }
@@ -45,7 +34,6 @@
   z-index: 1;
   justify-self: start;
   max-width: 100%;
-  margin-inline-start: var(--space-3);
 }
 .chat-timeline[data-transcript-view="thinking"] .turn-row-list .tool-call-row--minimal .chat-path-more { grid-row: 1; grid-column: more; }
 .chat-timeline[data-transcript-view="thinking"] .turn-row-list .tool-call-row--minimal .tool-call-row-summary { grid-column: words; max-width: none; margin-inline-start: var(--space-3); }

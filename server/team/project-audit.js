@@ -53,7 +53,7 @@ const {
 const PROJECT_AUDIT_FILE = 'team-project-audit.json';
 // Schema 1 (no `project_floors`), schema 2 (no `board_id` on an entry) and schema 3 (no `approval_id`, `call_id` or
 // `plan_decision`) are read and upgraded in memory; the next append writes schema 4.
-const PROJECT_AUDIT_SCHEMA_VERSION = 5;
+const PROJECT_AUDIT_SCHEMA_VERSION = 6;
 const PROJECT_AUDIT_LIMITS = Object.freeze({
   MAX_ENTRIES: 10_000,
   MAX_BYTES: 4 * 1024 * 1024,
@@ -88,6 +88,12 @@ function boardKind(detail, proposal = false) {
 function brainKind() {
   return Object.freeze({ session_id: false, board_id: false, actor_member_id: true, prompter_member_id: false,
     tool_name: false, decision: false, detail: Object.freeze(['rev']) });
+}
+
+// A ticket kind: the acting member and the ticket's number.
+function ticketKind(more) {
+  return Object.freeze({ session_id: false, board_id: false, actor_member_id: true, prompter_member_id: false,
+    tool_name: false, decision: false, detail: Object.freeze(['ticket']), ...more });
 }
 
 // A conversation status kind: the acting member and the conversation; no detail.
@@ -202,9 +208,15 @@ const PROJECT_AUDIT_KIND_RULES = Object.freeze({
     session_id: false, board_id: false, actor_member_id: true, prompter_member_id: false, tool_name: false, decision: false,
     detail: Object.freeze(['ok', 'duration_ms', 'manifests']),
   }),
+  // Row 272 (schema 6, tickets/ticket-commands.js): a project admin deleted or restored a ticket, and a member accepted what Jenny
+  // suggested (the prompter, and the conversation when it was a Project Chat). The ticket's number; its title is in no key.
+  ticket_deleted: ticketKind({}),
+  ticket_restored: ticketKind({}),
+  ticket_suggestion_accepted: ticketKind({ session_id: OPTIONAL, prompter_member_id: true }),
 });
 // The schema that added a kind: a file of an older schema holding it is not of its schema, so it is refused.
-const KIND_SINCE = Object.freeze({ execution_mode_changed: 5, env_prepare_started: 5, env_prepare_finished: 5 });
+const KIND_SINCE = Object.freeze({ execution_mode_changed: 5, env_prepare_started: 5, env_prepare_finished: 5,
+  ticket_deleted: 6, ticket_restored: 6, ticket_suggestion_accepted: 6 });
 // The detail keys bounded below a count's own range: the mode's three values and the outcome's two.
 const DETAIL_MAX = Object.freeze({ mode: 2, ok: 1 });
 // Not the membership log's `PROJECT_AUDIT_KINDS` (audit-log.js), a different list.
@@ -307,7 +319,7 @@ function parseDocument(stored) {
   }
   if (!Object.hasOwn(stored, 'project_floors')) return null;
   const { project_floors: floors, ...rest } = stored;
-  const older = version === 2 || version === 3 || version === 4;
+  const older = version === 2 || version === 3 || version === 4 || version === 5;
   const base = older ? { ...rest, entries: liftEntries(rest.entries, version) } : rest;
   if (!validBase(base, older ? version : PROJECT_AUDIT_SCHEMA_VERSION) || !validFloors(floors, base)) return null;
   return older ? { ...base, schema_version: PROJECT_AUDIT_SCHEMA_VERSION, project_floors: floors } : stored;

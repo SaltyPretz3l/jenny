@@ -84,12 +84,12 @@ const words = (node) => node.textContent.replace(/\s+/g, ' ').trim();
 test('header: the pane name, and "N running" only while something runs; the count follows a push', async () => {
   const h = harness();
   await h.panel.open({ sessionId: 's1' });
-  assert.equal(h.title(), 'Background tasks2 running');
+  assert.equal(h.title(), 'Runs2 running');
   assert.equal(h.panelEl.querySelector('.background-tasks-running').textContent, '2 running');
   h.push([done('dddddddddddd')]);
-  assert.equal(h.title(), 'Background tasks', 'nothing runs: no count');
+  assert.equal(h.title(), 'Runs', 'nothing runs: no count');
   h.push(JOBS);
-  assert.equal(h.title(), 'Background tasks2 running');
+  assert.equal(h.title(), 'Runs2 running');
   assert.match(rr.headerHtml(1), />1 running</);
   assert.equal(rr.headerHtml(0).includes('running'), false);
   h.close();
@@ -343,7 +343,7 @@ test('a linked chat row still opens its own page, with Back and its name in the 
   assert.equal(h.$('[data-bgt-output]'), null);
   h.$('[data-bgt-back]').click();
   assert.ok(h.$('.background-tasks-list'));
-  assert.equal(h.title(), 'Background tasks3 running');
+  assert.equal(h.title(), 'Runs3 running');
   h.close();
 });
 

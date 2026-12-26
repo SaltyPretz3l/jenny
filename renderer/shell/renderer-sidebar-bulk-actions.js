@@ -8,9 +8,12 @@
   const jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, params); };
   const ROW = '.conversation-item[data-session-id]';
   const RANGE_KEYS = ['ArrowUp', 'ArrowDown', 'Home', 'End'];
+  // The most chats one bulk scratch save takes: MAX_SCRATCH_EXPORT_SESSIONS in project-application-service.js.
+  const SCRATCH_EXPORT_MAX = 200;
 
   function createSidebarBulkActions(deps) {
     const { state, windowRef, callbacks, scheduler } = deps;
+    const scratchExportMax = Number.isInteger(deps.scratchExportMax) && deps.scratchExportMax > 0 ? deps.scratchExportMax : SCRATCH_EXPORT_MAX;
     const doc = windowRef.document;
     const groups = doc.getElementById('conversationGroups');
     const search = doc.getElementById('conversationSearch');
@@ -200,11 +203,8 @@
       });
       if (!scheduled) release();
     }
-    function isGeneralPersonal(item) {
-      if (!item || item.session_type === 'plugin' || item.team_id) return false;
-      const pid = String(item.project_id || '').trim();
-      return !pid || pid === 'general' || pid === 'project_general';
-    }
+    // Project chats too: one made from a General chat can still hold files the move had to leave behind.
+    const mayHoldScratch = (item) => Boolean(item) && item.session_type !== 'plugin' && !item.team_id;
     function runScheduledDelete(targetIds) {
       if (busy || disposed) return;
       try { scheduleDelete(targetIds); }
@@ -218,13 +218,13 @@
       const api = windowRef.jennyShell?.projects;
       if (typeof api?.listGeneralScratch !== 'function') { scheduleDelete(ids); return; }
       const candidates = ids.filter((id) => !isBusy(id));
-      const generalIds = candidates.filter((id) => isGeneralPersonal(summary(id)));
-      if (!generalIds.length) { scheduleDelete(ids); return; }
+      const personalIds = candidates.filter((id) => mayHoldScratch(summary(id)));
+      if (!personalIds.length) { scheduleDelete(ids); return; }
       setBusy(true); paint();
       const withScratch = [];
       const inspectFailed = [];
       try {
-        for (const id of generalIds) {
+        for (const id of personalIds) {
           if (disposed) return;
           try {
             const res = await api.listGeneralScratch({ session_id: id });
@@ -250,7 +250,49 @@
         if (cleanIds.length) scheduleDelete(cleanIds);
         return;
       }
+      const deletableIds = candidates.filter((id) => !inspectFailed.includes(id));
+      // JB-261: Save files asks for one folder for every chat with scratch files (a subfolder each), then offers
+      // to delete the chats whose files were saved; a cancelled folder choice offers the choices again.
+      const saveFiles = async () => {
+        if (disposed) return;
+        // JB-283: one save takes at most SCRATCH_EXPORT_MAX chats (the service refuses more); the rest are kept and
+        // counted in the "could not be saved" note below, instead of the whole save failing.
+        const batch = withScratch.slice(0, scratchExportMax);
+        const saved = await Promise.resolve().then(() => api.exportGeneralScratch({ session_ids: batch })).catch(() => null);
+        if (disposed) return;
+        if (saved?.canceled || saved?.reason === 'canceled') { offerChoices(); return; }
+        const savedIds = saved?.ok === true && Array.isArray(saved.results)
+          ? saved.results.filter((r) => r?.ok === true && batch.includes(r.session_id)).map((r) => r.session_id) : [];
+        if (!savedIds.length) {
+          callbacks.showToastMessage?.(jt('sidebar.sessionActions.saveFilesFailed', 'Could not save files; chat was kept.'), { tone: 'warning' });
+          return;
+        }
+        const kept = withScratch.length - savedIds.length;
+        const deleteIds = [...savedIds, ...cleanIds];
+        const done = jt('sidebar.sessionActions.saveFilesDone', 'Saved {count} file(s).', { count: saved.exportedCount || 0 });
+        callbacks.showToastMessage?.(
+          kept ? `${done} ${jt('sidebarBulkActions.saveFilesSomeKept', 'Files from {count} chat(s) could not be saved; those chats will be kept.', { count: String(kept) })}` : done,
+          {
+            tone: kept ? 'warning' : 'info',
+            durationMs: 15000,
+            actions: [{
+              id: 'sidebar-bulk-delete-saved',
+              label: jt('sidebarBulkActions.deleteSavedChats', 'Delete {count} chat(s)', { count: String(deleteIds.length) }),
+              kind: 'primary',
+              onClick: () => runScheduledDelete(deleteIds),
+            }],
+          }
+        );
+      };
       const actions = [];
+      if (withScratch.length && typeof api.exportGeneralScratch === 'function') {
+        actions.push({
+          id: 'sidebar-bulk-save-files',
+          label: jt('sidebar.sessionActions.saveFiles', 'Save files'),
+          kind: 'primary',
+          onClick: saveFiles,
+        });
+      }
       if (cleanIds.length > 0) {
         actions.push({
           id: 'sidebar-bulk-delete-clean',
@@ -259,7 +301,6 @@
           onClick: () => runScheduledDelete(cleanIds),
         });
       }
-      const deletableIds = candidates.filter((id) => !inspectFailed.includes(id));
       if (deletableIds.length > 0) {
         actions.push({
           id: 'sidebar-bulk-delete-all',
@@ -268,15 +309,18 @@
           onClick: () => runScheduledDelete(deletableIds),
         });
       }
-      callbacks.showToastMessage?.(
-        jt('sidebarBulkActions.deleteScratchWarning', '{count} selected chat(s) have scratch files that will be permanently deleted. Open them to save files first, or choose how to proceed.', { count: String(withScratch.length) }),
-        {
-          title: jt('sidebar.sessionActions.saveFilesTitle', 'Save scratch files'),
-          tone: 'warning',
-          durationMs: 15000,
-          actions,
-        }
-      );
+      function offerChoices() {
+        callbacks.showToastMessage?.(
+          jt('sidebarBulkActions.deleteScratchWarning', '{count} selected chat(s) have scratch files that will be permanently deleted. Open them to save files first, or choose how to proceed.', { count: String(withScratch.length) }),
+          {
+            title: jt('sidebar.sessionActions.saveFilesTitle', 'Save scratch files'),
+            tone: 'warning',
+            durationMs: 15000,
+            actions,
+          }
+        );
+      }
+      offerChoices();
     }
     function confirmDelete(ids) {
       const api = windowRef.jennyShell?.projects;

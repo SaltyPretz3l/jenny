@@ -31,6 +31,8 @@ _ALWAYS_NEUTRAL_CONFIG = (
     ("credential.helper", ""),
     ("core.pager", "cat"),
     ("log.showSignature", "false"),
+    # "diff" would show a submodule's own files, under its config's programs (JB-426).
+    ("diff.submodule", "short"),
     # Non-ASCII paths print literally instead of as octal escapes.
     ("core.quotePath", "false"),
     # Always emit repo-root-relative paths so sensitive-path redaction matches repo_root.
@@ -38,12 +40,15 @@ _ALWAYS_NEUTRAL_CONFIG = (
 )
 _EXECUTABLE_CONFIG_KEY = re.compile(
     r"^(?:"
-    r"filter\..+\.(?:clean|smudge|process|required)"
-    r"|diff\..+\.(?:command|textconv)"
-    r"|credential\..+\.helper"
+    # The name may be empty: `[filter ""]` is a driver git runs (JB-501).
+    r"filter\..*\.(?:clean|smudge|process|required)"
+    r"|diff\..*\.(?:command|textconv)"
+    r"|credential\..*\.helper"
     r")$",
-    re.IGNORECASE,
+    re.IGNORECASE | re.DOTALL,
 )
+# Each override is one more command-line argument; a listing past this is refused.
+_MAX_EXECUTABLE_CONFIG_KEYS = 256
 _UNVERIFIED_CONFIG_MESSAGE = (
     "The repository's Git configuration could not be verified, so the read-only "
     "command was not run."
@@ -101,6 +106,24 @@ def neutralizing_config_arguments(configured_keys: Iterable[str]) -> list[str]:
     return arguments
 
 
+def _require_overridable(configured_keys: list[str]) -> list[str]:
+    """Refuse a config whose programs cannot all be switched off on the command line (JB-472).
+
+    ``-c`` splits at the first ``=``, so ``[filter "a=b"]`` would keep its program, and a name that
+    is not valid UTF-8 reads back as another one. Electron's twin: ``workspace-git-neutralize.js``.
+    """
+    executable = [key for key in configured_keys if _EXECUTABLE_CONFIG_KEY.fullmatch(key)]
+    if len(executable) > _MAX_EXECUTABLE_CONFIG_KEYS or any(
+        "=" in key or "\ufffd" in key for key in executable
+    ):
+        raise ToolExecutionFailure(
+            code=CMP_TOOL_IO_FAILED,
+            message=_UNVERIFIED_CONFIG_MESSAGE,
+            retryable=False,
+        )
+    return configured_keys
+
+
 def _configured_keys(result: object) -> list[str]:
     output_details = getattr(result, "output", None)
     discovery_incomplete = any(
@@ -127,7 +150,9 @@ def _configured_keys(result: object) -> list[str]:
             message=_UNVERIFIED_CONFIG_MESSAGE,
             retryable=False,
         )
-    return [key.decode("utf-8", errors="replace") for key in output.split(b"\0") if key]
+    return _require_overridable(
+        [key.decode("utf-8", errors="replace") for key in output.split(b"\0") if key]
+    )
 
 
 def _stat_identity(path: Path) -> tuple[int, int] | None:
@@ -237,6 +262,41 @@ def _discover_config_keys(
     return _configured_keys(discovery)
 
 
+def _trust_arguments(trusted_repo_root: Path | None) -> list[str]:
+    if trusted_repo_root is None:
+        return []
+    return ["-c", f"safe.directory={trusted_repo_root.as_posix()}"]
+
+
+def configured_git_keys(
+    *,
+    cwd: Path,
+    timeout_seconds: float,
+    env: dict[str, str],
+    trusted_repo_root: Path | None = None,
+    repo_root: Path | None = None,
+) -> list[str]:
+    """Every configured key name, for ``neutralizing_config_arguments``.
+
+    Raises ``ToolExecutionFailure`` when the listing cannot be verified.
+    """
+    cache_key = (
+        config_keys_cache_key(repo_root, trusted_repo_root=trusted_repo_root, env=env)
+        if repo_root is not None
+        else None
+    )
+    cached = _cached_config_keys(cache_key)
+    if cached is not None:
+        return list(cached)
+    configured_keys = _discover_config_keys(
+        get_owned_process_service(),
+        ["git", *_trust_arguments(trusted_repo_root), "config", "--list", "-z", "--name-only"],
+        cwd=cwd, timeout_seconds=timeout_seconds, env=env,
+    )
+    _store_config_keys(cache_key, configured_keys)
+    return configured_keys
+
+
 def run_owned_git_process(  # noqa: PLR0913 - explicit process contract.
     arguments: list[str],
     *,
@@ -246,35 +306,18 @@ def run_owned_git_process(  # noqa: PLR0913 - explicit process contract.
     trusted_repo_root: Path | None = None,
     repo_root: Path | None = None,
 ) -> OwnedProcessResult:
-    trust_arguments = (
-        ["-c", f"safe.directory={trusted_repo_root.as_posix()}"]
-        if trusted_repo_root is not None
-        else []
+    configured_keys = configured_git_keys(
+        cwd=cwd, timeout_seconds=timeout_seconds, env=env,
+        trusted_repo_root=trusted_repo_root, repo_root=repo_root,
     )
-    service = get_owned_process_service()
-    cache_key = (
-        config_keys_cache_key(repo_root, trusted_repo_root=trusted_repo_root, env=env)
-        if repo_root is not None
-        else None
-    )
-    cached = _cached_config_keys(cache_key)
-    if cached is not None:
-        configured_keys = list(cached)
-    else:
-        configured_keys = _discover_config_keys(
-            service,
-            [arguments[0], *trust_arguments, "config", "--list", "-z", "--name-only"],
-            cwd=cwd, timeout_seconds=timeout_seconds, env=env,
-        )
-        _store_config_keys(cache_key, configured_keys)
     arguments = [
         arguments[0],
         *neutralizing_config_arguments(configured_keys),
-        *trust_arguments,
+        *_trust_arguments(trusted_repo_root),
         *arguments[1:],
     ]
     try:
-        return service.run(
+        return get_owned_process_service().run(
             arguments,
             cwd=cwd,
             timeout_seconds=timeout_seconds,
@@ -345,6 +388,7 @@ __all__ = [
     "CONFIG_KEYS_TTL_SECONDS",
     "OwnedProcessResult",
     "config_keys_cache_key",
+    "configured_git_keys",
     "git_environment",
     "neutralizing_config_arguments",
     "reset_config_keys_cache",

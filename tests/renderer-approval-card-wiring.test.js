@@ -108,6 +108,20 @@ function bindTimeline(t, html, { state, approve, renderAll, tools, notices }) {
 
 const flush = async () => { for (let i = 0; i < 8; i += 1) await Promise.resolve(); };
 
+test('Allow on a card whose chat went to Plan folds the card without an error; the reply says why itself', async (t) => {
+  for (const [session, told] of [[{ run_mode: 'plan' }, 0], [{ plan_mode: true }, 0], [{ run_mode: 'propose' }, 0], [{ run_mode: 'ask' }, 1]]) {
+    const notices = [];
+    const state = { currentSessionId: 'sess_1', sessions: [{ id: 'sess_1', ...session }] };
+    const { click } = bindTimeline(t, renderApprovalBlock({ toolCallId: 'call_1', toolName: 'todo_write', mode: 'inline' }), {
+      state, approve: () => Promise.resolve(false), renderAll: () => {}, notices,
+    });
+    click('.tool-approve-btn');
+    await flush();
+    assert.deepEqual([...state.inactiveApprovalCallIds], ['call_1']);
+    assert.equal(notices.length, told, JSON.stringify(session));
+  }
+});
+
 test('a refused answer marks the call inactive and repaints the transcript', async (t) => {
   const state = { currentSessionId: 'sess_1' };
   const renders = [];
@@ -237,4 +251,22 @@ test('a missing answerParked bridge leaves the waiting card untouched', async (t
   await flush();
   assert.equal(h.chatTimeline.querySelector('.tool-approve-btn').disabled, false);
   assert.deepEqual([h.live, h.renders, h.notices], [[], [], []]);
+});
+
+test('a press on a waiting card that has only just taken the dock\'s place answers nothing (JB-464)', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  const calls = [];
+  const h = parkedHarness(t, async (request) => { calls.push(request); return { ok: true }; });
+  // The dock stamps the card when it shows it (renderer-approval-dock.js).
+  h.chatTimeline.querySelector('.tool-approval-block').setAttribute('data-approval-shown-at', String(Date.now()));
+  t.mock.timers.tick(499);
+  h.click('[data-action="approve-parked"]');
+  h.click('[data-action="deny-parked"]');
+  await flush();
+  assert.deepEqual(calls, []);
+  assert.equal(h.chatTimeline.querySelector('.tool-approve-btn').disabled, false);
+  t.mock.timers.tick(1);
+  h.click('[data-action="approve-parked"]');
+  await flush();
+  assert.deepEqual(calls, [{ parked_id: 'parked_1', decision: 'approve' }]);
 });

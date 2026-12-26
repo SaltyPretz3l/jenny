@@ -70,6 +70,7 @@ test('local discovery hides diffusion folders, exposes diffusion rows, and retai
   let persisted = [];
   const handlers = new Map();
   const registered = registerLlamaServerIpcHandlers({ handle: (channel, handler) => handlers.set(channel, handler) }, {
+    authorization: { authorize: () => true },
     getManager: () => null,
     repoRoot: path.join(root, 'repo'),
     getLibraryRoots: () => [library],
@@ -110,6 +111,7 @@ test('mixed discovery picks the first chat main and diffusion rows are unique, s
   };
   const handlers = new Map();
   const registered = registerLlamaServerIpcHandlers({ handle: (channel, handler) => handlers.set(channel, handler) }, {
+    authorization: { authorize: () => true },
     getManager: () => null,
     userDataPath,
     repoRoot: path.join(root, 'repo'),

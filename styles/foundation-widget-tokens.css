@@ -135,8 +135,12 @@
   --widget-attachment-color: var(--widget-collapsed-item-color);
   --widget-attachment-meta-color: #9098bb;
   --widget-attachment-remove-color: #c8d0f2;
-  --widget-attachment-clear-color: #aeb7db;
 
   /* Activity States */
   --widget-activity-pending-color: #e6ecff;
+}
+
+/* Dark text at 42% on a light card is under 3:1; this rest strength keeps the thumb findable there. */
+:root[data-scheme="light"] {
+  --scrollbar-thumb-rest: 54%;
 }

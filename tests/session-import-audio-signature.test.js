@@ -22,9 +22,6 @@ function createStores(t) {
   t.after(() => store.dispose());
   const attachmentStore = new AttachmentAssetStore({
     rootDir: path.join(directory, 'attachments'),
-    nativeImage: { createFromBuffer: () => ({
-      isEmpty: () => false, getSize: () => ({ width: 1, height: 1 }),
-    }) },
   });
   return { store, attachmentStore };
 }
@@ -77,7 +74,8 @@ test('import persists the sniffed WAV MIME instead of the claimed MPEG MIME', (t
 
 test('import persists the sniffed image MIME instead of the claimed JPEG MIME', (t) => {
   const { store, attachmentStore } = createStores(t);
-  const bytes = Buffer.from('89504e470d0a1a0a', 'hex');
+  // Larger than a new picture may be: a restored chat keeps it (JB-361).
+  const bytes = require('./helpers/png-bytes').pngBytes('', { width: 9000, height: 6000 });
   const result = importSession(store, importPayload(bytes, 'image/jpeg', 'image'), attachmentStore);
   const restored = store.getSession(result.id).messages[0].attachments[0];
 

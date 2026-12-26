@@ -271,6 +271,12 @@ test('chat-path load is still refused by a stream from another session', async (
   }]);
 });
 
+test('row 212: a cloud reply on the second stack does not refuse a local model load', async () => {
+  const service = makeManagedSwitchService({ activeStreams: new Map([['cloud', { stackSlot: 'second' }]]) });
+  await loadModel(service, { model: 'next:12b', engine_type: 'openai-compatible' });
+  assert.deepEqual(service.calls, ['modelsUnload', 'ensureRunning', 'initialize']);
+});
+
 // The sidecar's OWN 30s unload timeout returns data with no error_code and no
 // category, so it arrives as CMP-SIDECAR-0005/'rpc'. Slice 2 raised the Electron
 // budget to 35s precisely to make this the expected shape; request_dispatch.py now

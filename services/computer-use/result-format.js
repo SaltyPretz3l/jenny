@@ -9,7 +9,7 @@
 const MAX_STEP_SUMMARY_CHARS = 200;
 const MAX_FIELD_CHARS = 80;
 const ACTIONS = Object.freeze(['screenshot', 'click', 'drag', 'move', 'scroll', 'type', 'key', 'wait', 'open', 'focus', 'windows']);
-const STATUSES = Object.freeze(['done', 'resumed', 'refused', 'declined', 'paused_by_user', 'busy', 'budget', 'no_target', 'not_found',
+const STATUSES = Object.freeze(['done', 'resumed', 'refused', 'declined', 'paused_by_user', 'stopped_by_user', 'busy', 'budget', 'no_target', 'not_found',
   'unavailable', 'invalid', 'failed', 'cancelled']);
 
 const NO_TARGET = 'No window is in front for Jenny. Use focus or open first.';
@@ -90,6 +90,10 @@ function formatForModel(result) {
     // The pixel range is stated outright: on a small picture the model slips into a 0 to 1,000 scale (Sitting B).
     lines.push(`Picture: ${result.width} x ${result.height} pixels; points are x 0 to ${result.width - 1}, y 0 to ${result.height - 1}; `
       + `signature ${oneLine(result.signature, 32)}, screen changed: ${result.screenChanged ? 'yes' : 'no'}`);
+    if (result.mark && Number.isFinite(result.mark.x) && Number.isFinite(result.mark.y)) {
+      const label = action === 'click' ? 'Last click' : 'Last pointer';
+      lines.push(`${label}: (${Math.round(result.mark.x)}, ${Math.round(result.mark.y)}) — marked with a crosshair on this picture.`);
+    }
   }
   return lines.join('\n');
 }

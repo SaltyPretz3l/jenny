@@ -35,6 +35,7 @@ const { beginModelTransition } = require('./managed-engine-load');
 const { isStrataModel, persistStrataBootTarget } = require('./strata-load-path');
 const { resolveScannedLlamaServerModel } = require('./llama-server-model-entries');
 const { CLOUD_ENGINE_TYPES } = require('../model-size-class');
+const { countPrimaryStreams } = require('./turn-stack-slot');
 
 // A managed launch the VRAM check refused carries its user copy in the preflight.
 function managedLaunchError(service, kind, model, status) {
@@ -55,19 +56,6 @@ function normalizeModelLoadRequest(service, request) {
     engineType: explicitEngineType || hintedEngineType,
     engineSource: explicitEngineType ? 'request' : hintedEngineType ? 'catalog' : '',
   };
-}
-
-// Streams other than `excludedStreamId`. A chat turn is already registered in
-// activeStreams before it resolves its model, so it must not see itself.
-function countActiveStreamsExcluding(activeStreams, excludedStreamId) {
-  if (!activeStreams || typeof activeStreams.size !== 'number') return 0;
-  const excluded = String(excludedStreamId || '');
-  if (!excluded || typeof activeStreams.keys !== 'function') return activeStreams.size;
-  let count = 0;
-  for (const streamId of activeStreams.keys()) {
-    if (String(streamId) !== excluded) count += 1;
-  }
-  return count;
 }
 
 // A load that fails leaves the team selection as it was before it (TEAM_NODE_PROTOCOL_SPEC "4b member
@@ -93,6 +81,7 @@ async function loadModel(service, model, options = {}) {
     auto: options.auto === true,
     intentToken: options.intentToken,
     admit: () => { planModelSwitch(service, model, { ...options, admitOnly: true }); },
+    check: () => assertManagedLaunchable(service, planModelSwitch(service, model, { ...options, admitOnly: true })),
   }, async (signal) => {
     const previousSelection = service._teamEngineSelection || null;
     try {
@@ -249,9 +238,10 @@ function planModelSwitch(service, model, options = {}) {
     // switch refuses rather than double-loading. The test is "is anyone ELSE
     // streaming": the chat path reaches loadModel from resolveModel, by which point
     // attachController has already put its own turn in activeStreams, so it passes
-    // ownStreamId to exclude itself. It stays guarded against every OTHER session's
+    // ownStreamId to exclude itself. A reply on the second stack (a cloud model, row 212) uses no
+    // engine here, so it is not counted. It stays guarded against every OTHER session's
     // stream; models.load from the IPC excludes nothing, so any stream refuses it.
-    const otherActiveStreams = countActiveStreamsExcluding(
+    const otherActiveStreams = countPrimaryStreams(
       service.activeStreams,
       options.ownStreamId
     );
@@ -319,6 +309,13 @@ async function managedLoadRequiredMb(service, { managedLoad, perModel, ninferArt
   return 0;
 }
 
+// Throws why a managed llama-server model cannot start here (no build, a file the chat gate refuses).
+async function assertManagedLaunchable(service, { managedLoad, teamSelection, manager, requestedModelName, perModel }) {
+  if (!managedLoad || teamSelection) return;
+  const blocker = await manager.launchBlocker?.({ modelTag: requestedModelName, modelPath: perModel.modelPath });
+  if (blocker) throw managedLaunchError(service, 'llama-server', requestedModelName, { state: 'stopped', lastError: blocker });
+}
+
 async function switchModel(service, model, options = {}) {
     const {
       requestedModelName, requestedEngineType, teamSelection, manager, managed, token, perModel, scannedModel, managedLoad,
@@ -339,6 +336,9 @@ async function switchModel(service, model, options = {}) {
         signal?.removeEventListener?.('abort', onAbort);
       }
     };
+    aborted();
+    // Checked before anything is stopped: a model that cannot start leaves the running one running.
+    await assertManagedLaunchable(service, { managedLoad, teamSelection, manager, requestedModelName, perModel });
     aborted();
     if ((managedLoad || ninferLoad) && !teamSelection) {
       // Checked before anything is stopped (as the Ollama load below): a card another program

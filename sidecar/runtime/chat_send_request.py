@@ -25,6 +25,10 @@ from sidecar.runtime.chat_normalization import (
     normalize_messages,
     plan_mode_from_params,
     propose_request_from_params,
+    runtime_helpers_background_from_params,
+    runtime_helpers_fork_from_params,
+    runtime_helpers_resume_from_params,
+    runtime_helpers_write_from_params,
     runtime_policy_flags_from_params,
     session_role_from_params,
     session_start_date_from_params,
@@ -34,8 +38,10 @@ from sidecar.runtime.vision_attachments import normalize_media_attachments
 if TYPE_CHECKING:
     from sidecar.ai.engines.media_input import AudioClip, VideoStills
     from sidecar.runtime.chat_continuation_resume import HydratedBeforeToolDispatchResume
+    from sidecar.runtime.chat_models import RuntimeHelper
     from sidecar.runtime.continuation_context import ContinuationContext
     from sidecar.runtime.execution_context import ExecutionContext
+    from sidecar.runtime.helper_specialist import OfferedSpecialist
 
 
 class _ChatSendInputs(NamedTuple):
@@ -64,9 +70,17 @@ class _ChatSendInputs(NamedTuple):
     continuation_context: ContinuationContext | None
     runtime_continuation_resume: HydratedBeforeToolDispatchResume | None
     inference_budget_required: bool
-    runtime_children_enabled: bool
     runtime_child_read_only: bool
+    runtime_helpers_enabled: bool
+    runtime_helpers_background: bool
+    runtime_helpers_resume: bool
+    runtime_helpers_write: bool
+    runtime_helpers_fork: bool
+    runtime_helpers_specialists: tuple[OfferedSpecialist, ...]
+    tool_hooks: tuple[str, ...]
+    runtime_helper: RuntimeHelper | None
     session_offline_lockdown: bool
+    downloads_blocked: bool
     handoff_preparation: HandoffPreparation | None
     session_role: str | None
 
@@ -79,6 +93,22 @@ class _AgentIdentity(NamedTuple):
     agent_depth: int
     agent_surface: str
     parent_approval_plan_hash: str
+
+
+def _offered_specialists(params: dict[str, Any], enabled: bool) -> tuple[OfferedSpecialist, ...]:
+    if params.get("runtime_helpers_specialists") is None:
+        return ()
+    from sidecar.runtime.helper_specialist import offered_specialists_from_params  # on use
+
+    return offered_specialists_from_params(params, enabled)
+
+
+def _tool_hooks(params: dict[str, Any]) -> tuple[str, ...]:
+    if "tool_hooks" not in params:
+        return ()
+    from sidecar.runtime.tool_hook_admission import tool_hooks_from_params
+
+    return tool_hooks_from_params(params)
 
 
 def _read_chat_send_inputs(
@@ -110,9 +140,14 @@ def _read_chat_send_inputs(
         runtime_continuation_resume,
     ) = continuation_request_state_from_params(
         params, request_id=request_id, session_id=session_id)
-    (inference_budget_required, runtime_children_enabled, runtime_child_read_only,
-     session_offline_lockdown) = runtime_policy_flags_from_params(
-        params, execution_context, continuation_context, config, stream_notifications)
+    (inference_budget_required, runtime_child_read_only,
+     session_offline_lockdown, runtime_helpers_enabled,
+     runtime_helper) = runtime_policy_flags_from_params(
+        params, execution_context, config, stream_notifications)
+    runtime_helpers_background = runtime_helpers_background_from_params(
+        params, runtime_helpers_enabled)
+    runtime_helpers_resume = runtime_helpers_resume_from_params(params, runtime_helpers_enabled)
+    runtime_helpers_write = runtime_helpers_write_from_params(params, runtime_helpers_enabled)
     handoff_preparation = handoff_preparation_from_params(params)
     session_role = session_role_from_params(params)
     return _ChatSendInputs(
@@ -134,9 +169,17 @@ def _read_chat_send_inputs(
         continuation_context=continuation_context,
         runtime_continuation_resume=runtime_continuation_resume,
         inference_budget_required=inference_budget_required,
-        runtime_children_enabled=runtime_children_enabled,
         runtime_child_read_only=runtime_child_read_only,
+        runtime_helpers_enabled=runtime_helpers_enabled,
+        runtime_helpers_background=runtime_helpers_background,
+        runtime_helpers_resume=runtime_helpers_resume,
+        runtime_helpers_write=runtime_helpers_write,
+        runtime_helpers_fork=runtime_helpers_fork_from_params(params, runtime_helpers_enabled),
+        runtime_helpers_specialists=_offered_specialists(params, runtime_helpers_enabled),
+        tool_hooks=_tool_hooks(params),
+        runtime_helper=runtime_helper,
         session_offline_lockdown=session_offline_lockdown,
+        downloads_blocked=session_offline_lockdown or params.get("downloads_blocked") is True,
         handoff_preparation=handoff_preparation,
         session_role=session_role,
     )

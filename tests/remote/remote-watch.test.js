@@ -8,6 +8,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 
+const { validateEmptyRequest } = require('../../services/primary-chat-contract');
 const { createRemoteWatch } = require('../../renderer/shell/renderer-remote-watch');
 const markup = require('../../renderer/shell/renderer-health-pill-markup-utils');
 
@@ -37,9 +38,11 @@ function setup({ state, getStateFails = false, noBridge = false, popoverHtml = '
     },
     onState: (cb) => { push = cb; return () => { calls.unsubscribed += 1; push = null; }; },
     revokeDevice: async (payload) => { calls.revoke.push(payload); return { ok: true }; },
+    setFullControl: async (payload) => { calls.full = payload; return { ok: true }; },
   };
   const watch = createRemoteWatch({
     bridge,
+    primaryChat: { disarmFullAuto: async (request) => { calls.disarmed = validateEmptyRequest(request).ok; } },
     showToastMessage: (message, options) => { calls.toasts.push({ message, options }); return 'toast'; },
     openSettingsSection: (id) => { calls.sections.push(id); },
     documentRef,
@@ -209,4 +212,28 @@ test('turning Remote Control on does not announce phones that were already paire
   h.push(snap([device(ID_A, 'Pixel', false), device(ID_B, 'iPhone', false)]));
   assert.deepEqual(h.calls.toasts, []);
   h.watch.stop();
+});
+
+test('Full Auto turned on from a phone raises one toast that can end it; old log lines raise none', async () => {
+  const entry = (at, action = 'full_auto_arm') => ({ at, action, device_id: ID_A, label: 'Pixel' });
+  const withLog = (log) => ({ ...snap([device(ID_A, 'Pixel', true)]), full_control: { log } });
+  const { watch, calls, push } = setup({ state: withLog([entry(5)]) });
+  await watch.start();
+  push(withLog([entry(6, 'check_passed'), entry(5)]));
+  assert.equal(calls.toasts.length, 0);
+  push(withLog([entry(9), entry(6, 'check_passed'), entry(5)]));
+  push(withLog([entry(9), entry(6, 'check_passed'), entry(5)]));
+  assert.equal(calls.toasts.length, 1);
+  assert.match(calls.toasts[0].message, /Pixel turned on Full Auto/);
+  await calls.toasts[0].options.actions[0].onClick();
+  assert.equal(calls.disarmed, true, 'a request the PC accepts');
+  push(withLog([{ ...entry(12, 'terminal_open'), device_id: ID_B, label: 'iPhone' }, entry(11, 'terminal_open'), entry(9)]));
+  assert.deepEqual(calls.toasts.slice(1).map((toast) => toast.message), ['iPhone opened a terminal on this PC.', 'Pixel opened a terminal on this PC.']);
+  await calls.toasts[1].options.actions[0].onClick();
+  assert.deepEqual(calls.full, { device_id: ID_B, step: 'end_terminal' });
+  push(withLog([entry(20, 'pc_tools'), entry(12, 'terminal_open')])); // JB-555
+  assert.equal(calls.toasts.at(-1).message, 'Pixel let Jenny use the browser or this PC.');
+  await calls.toasts.at(-1).options.actions[0].onClick();
+  assert.deepEqual(calls.full, { device_id: ID_A, step: 'end_pc_tools' });
+  watch.stop();
 });

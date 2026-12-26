@@ -19,6 +19,14 @@ const FIRST_IDLE_MS = 60_000;
 const FIRST_START_WAIT_MS = 10 * 60_000;
 const FIRST_SETTERS = new Set(['user', 'primary']);
 const FIRST_TASK_CACHE_MAX = 64;
+// Row 257 1B: foreground helpers one parent turn may run beyond `runnable_turns`.
+const MAX_ATTACHED_TURNS = 3;
+const MAX_SERVED_GROUPS = 64;
+// JB-322: a turn's background may be a live read, since a helper can move to the background while it runs.
+const isBackgroundTurn = (record) => {
+  if (typeof record.background !== 'function') return Boolean(record.background);
+  try { return record.background() === true; } catch (_error) { return false; }
+};
 
 // Only application adapters call this factory with trusted provider/configuration
 // metadata. Wire objects and model-supplied objects are not admission routes.
@@ -63,7 +71,8 @@ function waiting(reason, records, queued = false, heldForFirst = false) {
 
 class RuntimeLaneAdmission {
   constructor({ limits, maxRunnableTurns = 16, maxInferenceRequests = 16,
-    createId = randomUUID, onChange = null, now = Date.now, sameTask = null, setTimer = setTimeout } = {}) {
+    createId = randomUUID, onChange = null, now = Date.now, sameTask = null, setTimer = setTimeout,
+    clearTimer = clearTimeout } = {}) {
     this.limits = normalizeSessionRuntime(limits);
     this.capacity = { turn: positiveBound(maxRunnableTurns), inference: positiveBound(maxInferenceRequests) };
     this.createId = createId;
@@ -72,13 +81,19 @@ class RuntimeLaneAdmission {
     this.leases = new Map();
     // ownerId -> { key, firstAt, lastAt } for mid-turn re-admits still waiting.
     this.inferenceWaiters = new Map();
+    // Row 257 1C fairness among background requests: group -> grant sequence, and wake grants in a row.
+    this.groupServed = new Map();
+    this.groupSequence = 0;
+    this.wakeStreak = 0;
     // { sessionId, key, setBy, setAt, lastActiveAt, idleSince, related } | null: the chat whose task
     // goes first. `idleSince` is null while a turn of the task runs; `related` remembers sameTask answers.
     this.first = null;
     // (firstSessionId, sessionId) -> true when sessionId is a helper chat of the first chat.
     this.sameTask = typeof sameTask === 'function' ? sameTask : null;
     this.setTimer = setTimer;
+    this.clearTimer = clearTimer;
     this.firstWake = null;
+    this.firstWakeAt = 0;
   }
 
   setLimits(limits) {
@@ -92,23 +107,37 @@ class RuntimeLaneAdmission {
   // `runnable_turns` so an orchestrating chat can run while a worker chat streams or waits on
   // an approval; generation stays serialized by the inference lane. Per-session exclusion and
   // the downstream capacity still apply, and a priority turn never displaces an ordinary one.
-  tryAcquireTurn({ sessionId, route, signal, priority = false } = {}) {
+  // `attachedTo` (row 257 1B) names the parent session of a foreground helper: while that session
+  // holds an active turn lease on the lane, up to MAX_ATTACHED_TURNS of its helpers go beyond the limit.
+  // `background` (row 257 1C; a boolean, or a function read at each admission) marks a turn the owner is not
+  // waiting on (a detached helper, a wake). `owner`
+  // marks an owner-typed turn: it may take the priority slot while every ordinary turn on the lane is
+  // background, so background work never locks the owner out; two owner chats still queue as before.
+  tryAcquireTurn({ sessionId, route, signal, priority = false, attachedTo = null, background = false, owner = false } = {}) {
     if (typeof sessionId !== 'string' || !TOKEN.test(sessionId)) {
       throw new TypeError('runtime_session_identity_invalid');
     }
-    return this._acquire('turn', { sessionId, route, signal, priority: priority === true });
+    return this._acquire('turn', { sessionId, route, signal, priority: priority === true, owner: owner === true,
+      background: typeof background === 'function' || background === true ? background : null,
+      attachedTo: typeof attachedTo === 'string' && TOKEN.test(attachedTo) ? attachedTo : null });
   }
 
   // sessionId (optional) only names the holder in a waiter's blockers, so a send held behind
   // another chat's generation can say which chat it waits for. `queue` marks a mid-turn re-admit
   // the sidecar keeps polling: queued owners are granted oldest first among themselves, so a chat
   // whose tool calls finish in milliseconds cannot win every gap against a polling one.
-  tryAcquireInference({ ownerId, route, signal, sessionId = null, queue = false } = {}) {
+  // `background` ({ group, wake }, row 257 1C) marks a request of background work: it is granted only when
+  // no interactive request is queued, and background requests take turns round-robin by group (one
+  // chat's helpers and wakes share a group). A running request is never cut off for anyone.
+  tryAcquireInference({ ownerId, route, signal, sessionId = null, queue = false, background = null } = {}) {
     if (typeof ownerId !== 'string' || !TOKEN.test(ownerId)) {
       throw new TypeError('runtime_inference_owner_invalid');
     }
     const holder = typeof sessionId === 'string' && TOKEN.test(sessionId) ? sessionId : null;
-    return this._acquire('inference', { ownerId, route, signal, sessionId: holder, queue: queue === true });
+    // An over-long group is cut, never dropped: dropping it would make background work interactive.
+    const group = typeof background?.group === 'string' && background.group ? background.group.slice(0, 512) : null;
+    return this._acquire('inference', { ownerId, route, signal, sessionId: holder, queue: queue === true,
+      background: group === null ? null : { group, wake: background.wake === true } });
   }
 
   // Puts one chat's running task first on its lane: other chats' model requests wait while it
@@ -214,7 +243,8 @@ class RuntimeLaneAdmission {
     });
   }
 
-  _acquire(kind, { sessionId = null, ownerId = null, route, signal, priority = false, queue = false }) {
+  _acquire(kind, { sessionId = null, ownerId = null, route, signal, priority = false, queue = false, attachedTo = null,
+    background = null, owner = false }) {
     if (!isRuntimeRoute(route)) throw new TypeError('runtime_provider_route_untrusted');
     if (signal?.aborted) return Object.freeze({ status: 'rejected', reason: 'cancelled' });
     const key = laneKey(route);
@@ -223,6 +253,10 @@ class RuntimeLaneAdmission {
     let kindCount = 0;
     let keyCount = 0;
     let priorityKeyCount = 0; // turns on this lane holding its one extra slot
+    let attachedKeyCount = 0; // helper turns on this lane attached to a parent turn
+    const ordinaryRecords = []; // turns on this lane in an ordinary slot
+    let parentActive = false;
+    let parentAttached = 0;
     const kindRecords = [];
     for (const record of this.leases.values()) {
       if (record.kind !== kind) continue;
@@ -231,10 +265,14 @@ class RuntimeLaneAdmission {
       if (record.key === key) {
         keyCount += 1;
         if (record.priority) priorityKeyCount += 1;
+        if (record.attachedTo) attachedKeyCount += 1;
+        if (!record.priority && !record.attachedTo) ordinaryRecords.push(record);
+        if (attachedTo && record.sessionId === attachedTo && record.state === 'active') parentActive = true;
       }
+      if (attachedTo && record.attachedTo === attachedTo) parentAttached += 1;
       if (kind === 'turn' && record.sessionId === sessionId) sessionBusy = true;
     }
-    const ordinaryKeyCount = keyCount - priorityKeyCount;
+    const ordinaryKeyCount = keyCount - priorityKeyCount - attachedKeyCount;
     if (sessionBusy) return waiting('session_busy', kindRecords.filter(record => record.sessionId === sessionId));
     if (kindCount >= this.capacity[kind]) {
       return waiting('downstream_capacity', kindRecords);
@@ -244,7 +282,12 @@ class RuntimeLaneAdmission {
     // Ordinary turns count only ordinary holders. A priority turn takes the lane's single extra slot
     // while it is free (so the primary alone never blocks a worker), else an ordinary slot like anyone
     // else: two priority sessions never add up to two extra slots.
-    const usesPrioritySlot = kind === 'turn' && priority && priorityKeyCount < 1;
+    // Read only for an owner-typed turn: a live background read may reach the session store.
+    const ownerSlot = owner && ordinaryRecords.length > 0 && ordinaryRecords.every(isBackgroundTurn);
+    const usesPrioritySlot = kind === 'turn' && (priority || ownerSlot) && priorityKeyCount < 1;
+    // An attached helper takes an ordinary slot while one is free, so it never leaves one idle.
+    const usesAttachedSlot = kind === 'turn' && !usesPrioritySlot && parentActive
+      && parentAttached < MAX_ATTACHED_TURNS && ordinaryKeyCount >= limit;
     const first = kind === 'inference' ? this._firstOn(key) : null;
     const inFirstTask = first !== null && this._inFirstTask(first, sessionId);
     if (inFirstTask) first.lastActiveAt = this.now();
@@ -253,25 +296,30 @@ class RuntimeLaneAdmission {
     const picker = first !== null && first.picker !== null && sessionId === first.picker;
     const heldUntil = first && !inFirstTask && !picker ? this._firstHeldUntil(first, key) : 0;
     // The first chat is never queued behind the chats it is ahead of.
-    const waitersAhead = queue && !inFirstTask && !picker ? this._inferenceWaitersAhead(ownerId, key) : 0;
+    const waitersAhead = kind === 'inference' && !inFirstTask && !picker
+      ? this._inferenceWaitersAhead(ownerId, key, queue, background) : 0;
     const laneFull = kind === 'turn'
-      ? (!usesPrioritySlot && ordinaryKeyCount >= limit)
+      ? (!usesPrioritySlot && !usesAttachedSlot && ordinaryKeyCount >= limit)
       : keyCount + waitersAhead >= limit;
     if (heldUntil || laneFull) {
-      if (queue) this._noteInferenceWaiter(ownerId, key);
+      if (queue) this._noteInferenceWaiter(ownerId, key, background);
       // A caller that does not poll (a reply's first request) is retried through onChange.
       else if (heldUntil && Number.isFinite(heldUntil)) this._wakeAt(heldUntil);
+      // Held only by polling waiters, which may stop without a lane change. (An open-ended first-chat
+      // hold is not: the first chat's release announces it.)
+      else if (!heldUntil && kind === 'inference' && keyCount < limit) this._wakeAt(this.now() + INFERENCE_WAITER_TTL_MS);
       return waiting('lane_capacity', heldUntil ? [{ sessionId: first.sessionId, quarantinedAt: null }]
         : kindRecords.filter(record => record.key === key), queue && keyCount < limit, Boolean(heldUntil));
     }
     if (queue) this.inferenceWaiters.delete(ownerId);
+    if (kind === 'inference' && background) this._noteBackgroundGrant(key, background);
     const id = this.createId();
     if (typeof id !== 'string' || !TOKEN.test(id) || this.leases.has(id)) {
       throw new Error('runtime_lane_identity_conflict');
     }
     const lease = Object.freeze({ id });
     this.leases.set(id, { lease, kind, sessionId, ownerId, route, key, priority: usesPrioritySlot,
-      state: 'active', quarantinedAt: null });
+      attachedTo: usesAttachedSlot ? attachedTo : null, background, state: 'active', quarantinedAt: null });
     // A pick waiting for this chat's first turn starts now, not at somebody's next look: a turn
     // that ends before any model request would otherwise leave it on the start window.
     if (kind === 'turn' && this.first?.key === null) this._firstAlive();
@@ -338,8 +386,11 @@ class RuntimeLaneAdmission {
   }
 
   // One pending wake: a held caller that does not poll is tried again once the grace can have ended.
+  // The earliest one wins: a waiter's 3 s retry is not held behind a later grace wake.
   _wakeAt(at) {
-    if (this.firstWake) return;
+    if (this.firstWake && this.firstWakeAt <= at) return;
+    if (this.firstWake) this.clearTimer(this.firstWake);
+    this.firstWakeAt = at;
     this.firstWake = this.setTimer(() => {
       this.firstWake = null;
       this._changed();
@@ -355,21 +406,62 @@ class RuntimeLaneAdmission {
     if (record.kind === 'turn') this._firstAlive();
   }
 
-  _inferenceWaitersAhead(ownerId, key) {
+  // How many polling waiters go before this request. An interactive request counts the interactive
+  // waiters queued before it when it polls, and none when it is a reply's first request. A background
+  // request is behind every interactive waiter; among background waiters it takes its round-robin
+  // place, and one that does not poll (or has not queued yet) is behind all of them.
+  _inferenceWaitersAhead(ownerId, key, queue, background) {
     const cutoff = this.now() - INFERENCE_WAITER_TTL_MS;
     const own = this.inferenceWaiters.get(ownerId);
-    let ahead = 0;
+    let interactive = 0;
+    let older = 0;
+    const others = [];
     for (const [id, waiter] of this.inferenceWaiters) {
       if (waiter.lastAt < cutoff) { this.inferenceWaiters.delete(id); continue; }
-      if (id !== ownerId && waiter.key === key && (!own || waiter.firstAt < own.firstAt)) ahead += 1;
+      if (id === ownerId || waiter.key !== key) continue;
+      if (waiter.group !== null) { others.push(waiter); continue; }
+      interactive += 1;
+      if (!own || waiter.firstAt < own.firstAt) older += 1;
     }
-    return ahead;
+    if (!background) return queue ? older : 0;
+    if (!queue || !own || own.group === null) return interactive + others.length;
+    return interactive + this._backgroundOrder([own, ...others]).indexOf(own);
   }
 
-  _noteInferenceWaiter(ownerId, key) {
+  // Background waiters in grant order: round-robin by group (the group served longest ago first, oldest
+  // waiter first inside a group). After two wake grants in a row past a waiting helper, the oldest
+  // helper goes first.
+  _backgroundOrder(waiters) {
+    const byGroup = new Map();
+    for (const waiter of waiters.toSorted((a, b) => a.firstAt - b.firstAt)) {
+      if (!byGroup.has(waiter.group)) byGroup.set(waiter.group, []);
+      byGroup.get(waiter.group).push(waiter);
+    }
+    const groups = [...byGroup.keys()].toSorted((a, b) => (this.groupServed.get(a) || 0) - (this.groupServed.get(b) || 0));
+    const order = [];
+    for (let round = 0; order.length < waiters.length; round += 1) {
+      for (const group of groups) if (byGroup.get(group)[round]) order.push(byGroup.get(group)[round]);
+    }
+    const helper = this.wakeStreak >= 2 ? order.find(waiter => !waiter.wake) : null;
+    return helper ? [helper, ...order.filter(waiter => waiter !== helper)] : order;
+  }
+
+  _noteBackgroundGrant(key, background) {
+    let helperWaiting = false;
+    for (const waiter of this.inferenceWaiters.values()) {
+      if (waiter.key === key && waiter.group !== null && !waiter.wake) { helperWaiting = true; break; }
+    }
+    this.wakeStreak = background.wake && helperWaiting ? this.wakeStreak + 1 : 0;
+    this.groupServed.delete(background.group);
+    this.groupServed.set(background.group, this.groupSequence += 1);
+    if (this.groupServed.size > MAX_SERVED_GROUPS) this.groupServed.delete(this.groupServed.keys().next().value);
+  }
+
+  _noteInferenceWaiter(ownerId, key, background = null) {
     const now = this.now();
     const current = this.inferenceWaiters.get(ownerId);
-    this.inferenceWaiters.set(ownerId, { key, firstAt: current?.key === key ? current.firstAt : now, lastAt: now });
+    this.inferenceWaiters.set(ownerId, { key, firstAt: current?.key === key ? current.firstAt : now, lastAt: now,
+      group: background ? background.group : null, wake: background?.wake === true });
   }
 
   _changed() {

@@ -13,6 +13,8 @@
  * refused until someone decides otherwise.
  */
 
+const { isPortOpen } = require('../backend/process-utils');
+
 const MAX_URL_LENGTH = 4096;
 const MAX_DNS_CACHE_ENTRIES = 256;
 const DNS_CACHE_TTL_MS = 30_000;
@@ -221,14 +223,21 @@ function classifyUrl(rawUrl, options = {}) {
   };
 }
 
+/** Whether any program on this PC listens on a port. */
+async function listensOnThisPc(port) {
+  const answers = await Promise.all(['127.0.0.1', '::1'].map((host) => isPortOpen(port, host)));
+  return answers.includes(true);
+}
+
 /**
  * @param {object} deps
  * @param {(host: string) => Promise<{endpoints: Array<{address: string}>}>} deps.resolveHost
  *   Electron `session.resolveHost`, bound to the view's own session.
  * @param {() => Iterable<number>} [deps.reservedPorts] Read per check: engine ports move.
+ * @param {(port: number) => Promise<boolean>} [deps.portInUse] Whether a program on this PC listens there.
  * @param {() => number} [deps.now]
  */
-function createUrlGuard({ resolveHost, reservedPorts, now = Date.now } = {}) {
+function createUrlGuard({ resolveHost, reservedPorts, portInUse = null, now = Date.now } = {}) {
   const dnsCache = new Map();
 
   async function lookup(host) {
@@ -254,13 +263,28 @@ function createUrlGuard({ resolveHost, reservedPorts, now = Date.now } = {}) {
     while (dnsCache.size >= MAX_DNS_CACHE_ENTRIES) dnsCache.delete(dnsCache.keys().next().value);
     const result = lookup(host);
     dnsCache.set(host, { result, expires: at + DNS_CACHE_TTL_MS });
+    // Every request waits on this, so a lookup that failed must not outlive the network trouble behind it.
+    void result.then(({ reason }) => {
+      if (reason === 'unresolved_host' && dnsCache.get(host)?.result === result) dnsCache.delete(host);
+    });
     return result;
   }
 
   /** Synchronous and DNS-free, for `will-navigate`, which must answer before it returns. */
   function classify(rawUrl, { kind = 'navigation' } = {}) {
-    const ports = typeof reservedPorts === 'function' ? reservedPorts() : [];
-    return classifyUrl(rawUrl, { kind, reservedPorts: ports });
+    const verdict = classifyUrl(rawUrl, { kind });
+    // Only an address on this PC needs the ports: reading them copies the settings, and a page makes many requests.
+    return verdict.isLoopback && typeof reservedPorts === 'function' ? classifyUrl(rawUrl, { kind, reservedPorts: reservedPorts() }) : verdict;
+  }
+
+  /**
+   * Chromium asks DNS again when it connects, so a name can pass the check with a public answer and then turn to
+   * this PC (JB-582). A program here cannot show a certificate for the name, which covers https and wss; over plain
+   * http a port that something here listens on is refused, whatever the name. Port 80 is left to checkObservedIp.
+   */
+  async function couldReachThisPc({ scheme, port }) {
+    return typeof portInUse === 'function' && (scheme === 'http:' || scheme === 'ws:') && port !== PLAIN_DEFAULT_PORT
+      && await portInUse(port);
   }
 
   /** The Refuse-tier verdict for one request, including the DNS check. */
@@ -268,7 +292,8 @@ function createUrlGuard({ resolveHost, reservedPorts, now = Date.now } = {}) {
     const verdict = classify(rawUrl, { kind });
     if (!verdict.allowed || !verdict.needsDns) return verdict;
     const dns = await checkName(verdict.host);
-    return dns.ok ? verdict : { ...verdict, allowed: false, reason: dns.reason };
+    if (!dns.ok) return { ...verdict, allowed: false, reason: dns.reason };
+    return await couldReachThisPc(verdict) ? { ...verdict, allowed: false, reason: 'port_used_here' } : verdict;
   }
 
   /**
@@ -294,6 +319,7 @@ module.exports = {
   classifyAddress,
   classifyUrl,
   createUrlGuard,
+  listensOnThisPc,
   normalizeHostname,
   withDefaultScheme,
 };

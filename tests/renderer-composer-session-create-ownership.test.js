@@ -57,3 +57,32 @@ test('task-session create never restores its draft over a session the user switc
   assert.equal(state.ui.activeView, 'home', 'no forced navigation into the new session');
   assert.equal(state.queuedSendBySession.size, 0);
 });
+
+// While any chat is busy, New chat makes a local draft at once. It must take the box from the chat being left:
+// a queued send had already cleared the box, and that chat's older draft text came back on return (2026-12-25).
+test('New chat while a chat is busy keeps the box and its files with the chat being left', (t) => {
+  const { createLifecycleSessionActions } = require('../renderer/shell/renderer-lifecycle-session-actions');
+  const { createComposerSessionState } = require('../renderer/chat/renderer-composer-session-state');
+  const chatInput = { value: '', selectionStart: 0, selectionEnd: 0, focus() {}, setSelectionRange() {} };
+  const file = { id: 'att_1', path: 'C:/a.txt' };
+  const state = { currentSessionId: 'a', sessions: [{ id: 'a' }], attachments: { queued: [file] } };
+  const composer = createComposerSessionState({ state, getChatInput: () => chatInput });
+  composer.restoreForSession('a');
+  state.attachments.queued = [file];
+  chatInput.value = 'queued words';
+  composer.captureActive('a', 'input');
+  chatInput.value = ''; // the send took them
+  const noop = () => {};
+  const actions = createLifecycleSessionActions({ state, chatInput, INTERACTIVE_SEQUENCE_IDLE: 'idle', appendClientLog: noop,
+    normalizeReasoningEffort: (value) => value, mergeRequestedRuntimePreferences: (current) => current,
+    getCurrentRuntimePreferences: () => ({ contextPreferences: {} }), getComposerSessionStateController: () => composer,
+    fwd: { clearComposerStatusNotice: noop, isAnySendBusy: () => true, upsertSessionSummary: noop, setSessionMessages: noop, renderAll: noop } });
+  return actions.handleCreateSession().then((draft) => {
+    assert.equal(state.currentSessionId, draft);
+    assert.deepEqual([chatInput.value, state.attachments.queued.length], ['', 0], 'the new chat starts empty');
+    composer.captureActive(draft, 'session_switch');
+    state.currentSessionId = 'a';
+    composer.restoreForSession('a');
+    assert.deepEqual([chatInput.value, state.attachments.queued.map((entry) => entry.id)], ['', ['att_1']]);
+  });
+});

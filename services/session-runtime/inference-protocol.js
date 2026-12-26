@@ -14,9 +14,13 @@ const RUNTIME_INFERENCE_ADMISSION_VERSION = 1;
 
 function beginRuntimeInferenceInitialization(client) {
   const token = Object.freeze({});
+  const previous = initializations.get(client);
+  // Kept apart from the reset below, for a turn on the second stack only (agreedProtocolClient).
+  const agreed = previous?.process !== client.process ? null
+    : previous.version !== null ? { ...previous, agreed: null } : previous.agreed;
   initializations.set(client, { token, process: client.process, version: null, toolVersion: null,
     continuationVersion: null, budgetVersion: null, commandProposalVersion: null, inferencePerformanceVersion: null,
-    chatWorkspace: null, subagentControl: null });
+    chatWorkspace: null, subagentControl: null, agreed: agreed || null });
   return token;
 }
 
@@ -37,6 +41,17 @@ function completeRuntimeInferenceInitialization(client, token, result, options =
   state.subagentControl = result?.subagent_control_version === SUBAGENT_CONTROL_VERSION && options?.requestedSubagentControl
     ? intersectSubagentControlCapabilities(options.requestedSubagentControl, result.subagent_control_capabilities) : null;
   return state.version !== null;
+}
+
+// Row 212: a client for the checks below that reads what this process last agreed to, even while the loaded
+// model's stack is being replaced or after that failed. The reset is what keeps requests off a stack that is
+// changing, so only a turn on the second stack, which that load leaves alone, may look past it.
+function agreedProtocolClient(client) {
+  const state = client && initializations.get(client);
+  if (!state || state.version !== null || !state.agreed) return client;
+  const agreed = Object.create(client); // its `process` stays the client's own: a new process has agreed to nothing
+  initializations.set(agreed, state.agreed);
+  return agreed;
 }
 
 function invalidateRuntimeInferenceProtocol(client) {
@@ -155,7 +170,7 @@ function supportsRuntimeContinuationProtocol(client) {
   try { return assertRuntimeContinuationProtocol(client) === true; } catch (_error) { return false; }
 }
 
-module.exports = { RUNTIME_INFERENCE_ADMISSION_VERSION, beginRuntimeInferenceInitialization,
+module.exports = { RUNTIME_INFERENCE_ADMISSION_VERSION, agreedProtocolClient, beginRuntimeInferenceInitialization,
   completeRuntimeInferenceInitialization, invalidateRuntimeInferenceProtocol, assertRuntimeInferenceProtocol,
   assertRuntimeOperationsProtocol, assertRuntimeContinuationProtocol, supportsRuntimeContinuationProtocol,
   assertRuntimeBudgetProtocol, assertCommandProposalProtocol, supportsCommandProposalProtocol,

@@ -360,3 +360,59 @@ describe('Session Rail lazy worktree picker & Undo toast (Row 237 Slice 3)', () 
     assert.equal(worktreesMod.refusalMessage('worktree_stale', jt), 'That worktree folder is no longer available.');
   });
 });
+
+describe('A helper copy in the worktree menu (owner, 2026-12-25)', () => {
+  async function openMenu(t, { files, ignored = 0, answer = 'delete', result = { ok: true } }) {
+    const dom = new JSDOM('<body><button id="anchor"></button></body>', { pretendToBeVisual: true });
+    const win = dom.window;
+    const asked = []; const deleted = []; const toasts = [];
+    win.inventoryHelpOverlay = { createHelpOverlay: () => ({}) };
+    win.rendererIdeConfirmDialog = { createIdeConfirmDialog: () => ({ choose: async (payload) => { asked.push(payload); return answer; } }) };
+    const menu = worktreesMod.createWorktreeMenu({ win, doc: win.document, tray: win.document.body, jt, getSessionId: () => 's1',
+      scheduleFetch: () => {}, getShowToast: () => (msg) => toasts.push(msg),
+      bridge: {
+        listWorktrees: async () => ({ ok: true, worktrees: [
+          { select_id: 'main', branch: 'main', kind: 'main', current: true, selectable: true },
+          { select_id: 'wt_1', branch: 'jenny-helper/tidy', folder_name: 'tidy', source: 'jenny', selectable: true, helper_copy: { files, ignored, digest: 'd1' } }] }),
+        selectWorktree: async () => assert.fail('a delete never switches the chat'),
+        deleteHelperWorktree: async (request) => { deleted.push(request); return result; },
+      } });
+    t.after(() => { menu.dispose(); win.close(); });
+    menu.toggle(win.document.getElementById('anchor'));
+    await flush();
+    const el = win.document.getElementById('sessionWorktreeMenu');
+    return { win, el, asked, deleted, toasts, bin: el.querySelector('[data-worktree-delete]') };
+  }
+
+  test('says what is in it, asks first, and deletes what was shown', async (t) => {
+    const f = await openMenu(t, { files: 4 });
+    assert.equal(f.el.querySelectorAll('[data-worktree-delete]').length, 1, 'only the copy has a bin');
+    assert.equal(f.el.querySelector('.worktree-menu-line .project-menu-detail').textContent, 'Left by a helper · 4 files changed');
+    assert.equal(f.bin.getAttribute('aria-label'), 'Delete the copy jenny-helper/tidy');
+    f.bin.click();
+    await flush();
+    assert.match(f.asked[0].message, /jenny-helper\/tidy .*\(4 files changed\).*cannot be undone/);
+    assert.deepEqual(f.deleted, [{ schema_version: 1, session_id: 's1', worktree_id: 'wt_1', digest: 'd1' }]);
+    assert.deepEqual(f.toasts, ['Copy deleted.']);
+  });
+
+  test('Cancel deletes nothing; a refusal says why; an empty copy says so', async (t) => {
+    const kept = await openMenu(t, { files: 0, answer: 'cancel' });
+    assert.match(kept.el.textContent, /Left by a helper · no changes/);
+    kept.bin.click();
+    await flush();
+    assert.match(kept.asked[0].message, /It has no changes\./);
+    assert.deepEqual([kept.deleted, kept.toasts], [[], []]);
+    const refused = await openMenu(t, { files: null, result: { ok: false, reason: 'copy_in_use' } });
+    refused.bin.click();
+    await flush();
+    assert.deepEqual(refused.toasts, ['A chat still works in that copy, so it was not deleted.']);
+    const half = await openMenu(t, { files: 1, ignored: 2, result: { ok: false, reason: 'copy_half_deleted' } });
+    half.bin.click();
+    await flush();
+    assert.match(half.asked[0].message, /\(1 file changed\).*Files in it that Git ignores go too\.$/);
+    assert.match(half.toasts[0], /Its changes may be gone already\./);
+    const ignored = await openMenu(t, { files: 0, ignored: 1, answer: 'cancel' });
+    assert.match(ignored.el.textContent, /Left by a helper · only files Git ignores/);
+  });
+});

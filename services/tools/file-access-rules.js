@@ -14,6 +14,10 @@
 // Each check re-reads the target from disk (inspectExternalTarget): a link, a junction, a
 // folder or a missing file at the named path is refused, while an editor save that
 // replaces the file in place keeps it readable (owner, 2026-12-15).
+//
+// A folder rule may leave items out (`exclusions`, schema v2; owner, 2026-12-23). An exclusion wins
+// over every rule of its project, so it is checked across all of them before any grant and again
+// after a disk probe (file-access-exclusions.js); the grant also names them for the sidecar's walks.
 
 const fs = require('node:fs');
 const { randomUUID } = require('node:crypto');
@@ -32,10 +36,14 @@ const {
   pathApi,
   refusalMessage,
 } = require('./file-access-target');
+const {
+  MAX_EXCLUSIONS_PER_RULE, MAX_EXCLUSIONS_TOTAL, copyRule, excludedFrom, inspectExclusion, isLeftOut,
+  listExclusions, listExclusionsAsync, newExclusionId, validExclusions,
+} = require('./file-access-exclusions');
 
-const FILE_ACCESS_SCHEMA_VERSION = 1;
+const FILE_ACCESS_SCHEMA_VERSION = 2;
 const MAX_FILE_ACCESS_RULES = 200;
-const RULE_KEYS = Object.freeze(['created_at', 'id', 'kind', 'path', 'project_id', 'root_id']);
+const RULE_KEYS = Object.freeze(['created_at', 'exclusions', 'id', 'kind', 'path', 'project_id', 'root_id']);
 const DOCUMENT_KEYS = Object.freeze(['revision', 'rules', 'schema_version']);
 const RULE_ID_RE = /^far_[0-9a-f]{32}$/u;
 const RULE_KINDS = Object.freeze(['file', 'folder']);
@@ -61,7 +69,16 @@ function validRule(value) {
     && typeof value.root_id === 'string' && value.root_id.length > 0 && value.root_id.length <= 256
     && typeof value.path === 'string' && value.path.length > 0 && value.path.length <= MAX_PATH_CHARS
     && !value.path.includes('\0')
-    && typeof value.created_at === 'string' && !Number.isNaN(Date.parse(value.created_at));
+    && typeof value.created_at === 'string' && !Number.isNaN(Date.parse(value.created_at))
+    && validExclusions(value);
+}
+
+// v1 -> v2: every rule left nothing out. In memory only; the next save writes v2, which an older
+// Jenny reads as a newer file and grants nothing from.
+function upgradeDocument(value) {
+  if (!isPlainObject(value) || value.schema_version !== 1 || !Array.isArray(value.rules)) return value;
+  return { ...value, schema_version: 2,
+    rules: value.rules.map((rule) => (isPlainObject(rule) && !Object.hasOwn(rule, 'exclusions') ? { ...rule, exclusions: [] } : null)) };
 }
 
 function validateDocument(value) {
@@ -75,7 +92,8 @@ function validateDocument(value) {
   if (!Number.isSafeInteger(value.revision) || value.revision < 0) return { ok: false, reason: 'invalid_revision' };
   if (!Array.isArray(value.rules) || value.rules.length > MAX_FILE_ACCESS_RULES
     || !value.rules.every(validRule)
-    || new Set(value.rules.map((rule) => rule.id)).size !== value.rules.length) {
+    || new Set(value.rules.map((rule) => rule.id)).size !== value.rules.length
+    || value.rules.reduce((sum, rule) => sum + rule.exclusions.length, 0) > MAX_EXCLUSIONS_TOTAL) {
     return { ok: false, reason: 'invalid_rules' };
   }
   return { ok: true, document: JSON.parse(JSON.stringify(value)) };
@@ -106,7 +124,7 @@ class FileAccessRuleStore {
       this._markReadOnly('unreadable_or_corrupt');
       return;
     }
-    const validation = validateDocument(read.value);
+    const validation = validateDocument(upgradeDocument(read.value));
     if (!validation.ok) {
       this._markReadOnly(validation.reason);
       return;
@@ -172,6 +190,7 @@ class FileAccessRuleStore {
       name: displayName(rule.path, this._platform),
       status: rootId && rule.root_id !== rootId ? 'folder_changed'
         : this._inspect(rule, rootPaths).ok ? 'ok' : 'needs_review',
+      exclusions: listExclusions(rule, { fsImpl: this._fs, platform: this._platform }),
     }));
   }
 
@@ -192,6 +211,7 @@ class FileAccessRuleStore {
           name: displayName(rule.path, this._platform),
           status: rootId && rule.root_id !== rootId ? 'folder_changed'
             : (await this._inspectAsync(rule, rootPaths)).ok ? 'ok' : 'needs_review',
+          exclusions: await listExclusionsAsync(rule, { fsImpl: this._fs, platform: this._platform }),
         };
       }
     };
@@ -201,8 +221,9 @@ class FileAccessRuleStore {
 
   // `authority` is the project's captured authority (project_id, root_id, root_path).
   // `kind` is 'file' or 'folder'. A target that a rule of this project already names or holds is not saved
-  // again: the error carries that rule.
-  save({ authority, targetPath, kind = 'file', expectedRevision }) {
+  // again: the error carries that rule. `exclusions` only ever comes from the record of a rule just
+  // removed (Undo), so both come back in one commit.
+  save({ authority, targetPath, kind = 'file', expectedRevision, exclusions = [] }) {
     if (!authority?.project_id || !authority.root_path || !authority.root_id) {
       throw new FileAccessRuleError('project_unavailable', 'The project has no folder.');
     }
@@ -216,8 +237,11 @@ class FileAccessRuleStore {
     }
     const existing = this._rulesFor(authority.project_id)
       .find((rule) => rule.root_id === authority.root_id && this._covers(rule, target.path));
+    if (isLeftOut(target.path, this._rulesFor(authority.project_id), this._platform)) {
+      throw new FileAccessRuleError('left_out', `This ${kind} was left out of an allowed folder. Remove that first.`);
+    }
     if (existing) {
-      throw new FileAccessRuleError('already_allowed', `This ${kind} is already allowed.`, { rule: { ...existing } });
+      throw new FileAccessRuleError('already_allowed', `This ${kind} is already allowed.`, { rule: copyRule(existing) });
     }
     if (this._document.rules.length >= MAX_FILE_ACCESS_RULES) {
       throw new FileAccessRuleError('capacity', `At most ${MAX_FILE_ACCESS_RULES} file access rules can be saved.`);
@@ -225,17 +249,57 @@ class FileAccessRuleStore {
     const rule = {
       id: `far_${randomUUID().replace(/-/gu, '')}`, kind, path: target.path,
       project_id: authority.project_id, root_id: authority.root_id,
-      created_at: new Date().toISOString(),
+      created_at: new Date().toISOString(), exclusions: exclusions.map((entry) => ({ ...entry })),
     };
     this._commit({ ...this._document, rules: [...this._document.rules, rule] }, expectedRevision);
-    return { ...rule };
+    return copyRule(rule);
+  }
+
+  _replaceExclusions(rule, exclusions, expectedRevision) {
+    const next = { ...rule, exclusions };
+    this._commit({ ...this._document, rules: this._document.rules.map((entry) => (entry === rule ? next : entry)) }, expectedRevision);
+    return copyRule(next);
+  }
+
+  // Leave one file or folder out of a folder rule of `projectId`.
+  saveExclusion({ projectId, ruleId, targetPath, kind, expectedRevision }) {
+    const rule = this._folderRule(projectId, ruleId);
+    const target = inspectExclusion(targetPath, { rule, kind, fsImpl: this._fs, platform: this._platform });
+    if (!target.ok) throw new FileAccessRuleError(target.code, target.message);
+    if (isLeftOut(target.path, [rule], this._platform)) {
+      throw new FileAccessRuleError('already_left_out', `This ${kind} is already left out.`);
+    }
+    if (rule.exclusions.length >= MAX_EXCLUSIONS_PER_RULE) {
+      throw new FileAccessRuleError('capacity', `At most ${MAX_EXCLUSIONS_PER_RULE} items can be left out of one folder.`);
+    }
+    const exclusion = { id: newExclusionId(), kind, path: target.path };
+    return this._replaceExclusions(rule, [...rule.exclusions, exclusion], expectedRevision);
+  }
+
+  _folderRule(projectId, ruleId) {
+    const rule = this._rulesFor(projectId).find((entry) => entry.id === ruleId && entry.kind === 'folder');
+    if (!rule) throw new FileAccessRuleError('not_found', 'The folder rule was not found.');
+    return rule;
+  }
+
+  // The folder a picker for left-out items opens in.
+  folderPath(projectId, ruleId) {
+    return this._folderRule(projectId, ruleId).path;
+  }
+
+  removeExclusion({ ruleId, id, expectedRevision }) {
+    const rule = this._document.rules.find((entry) => entry.id === ruleId);
+    const exclusion = rule?.exclusions.find((entry) => entry.id === id);
+    if (!exclusion) throw new FileAccessRuleError('not_found', 'The item was not found.');
+    this._replaceExclusions(rule, rule.exclusions.filter((entry) => entry !== exclusion), expectedRevision);
+    return { exclusion: { ...exclusion }, projectId: rule.project_id };
   }
 
   remove({ id, expectedRevision }) {
     const rule = this._document.rules.find((entry) => entry.id === id);
     if (!rule) throw new FileAccessRuleError('not_found', 'The rule was not found.');
     this._commit({ ...this._document, rules: this._document.rules.filter((entry) => entry.id !== id) }, expectedRevision);
-    return { ...rule };
+    return copyRule(rule);
   }
 
   // Memory only, no disk: whether any saved rule names or holds this path. A read matches a rule only when
@@ -265,6 +329,9 @@ class FileAccessRuleStore {
     if (roots.some((root) => isSameOrWithin(wanted, root, this._platform))) {
       return { early: { rule: null, reason: 'inside_project' } };
     }
+    if (isLeftOut(wanted, this._rulesFor(projectAuthority.project_id), this._platform)) {
+      return { early: { rule: null, reason: 'left_out' } };
+    }
     const candidates = this._rulesFor(projectAuthority.project_id)
       .filter((entry) => entry.root_id === projectAuthority.root_id && kinds.includes(entry.kind)
         && this._covers(entry, wanted))
@@ -286,11 +353,20 @@ class FileAccessRuleStore {
           reason = 'too_broad';
           continue;
         }
-        return { rule: { ...rule }, path: target.path, kind: rule.kind, reason: 'rule_matched' };
+        return this._grant(rule, target.path);
       }
       reason = target.reason;
     }
     return { rule: null, reason };
+  }
+
+  // The answer for a matched rule, from the rules as they are now: an exclusion of any rule of the
+  // project refuses the real path too, and a folder's answer names what was left out inside it.
+  _grant(rule, realPath) {
+    const projectRules = this._rulesFor(rule.project_id);
+    if (isLeftOut(realPath, projectRules, this._platform)) return { rule: null, reason: 'left_out' };
+    return { rule: copyRule(rule), path: realPath, kind: rule.kind, reason: 'rule_matched',
+      excluded: rule.kind === 'folder' ? excludedFrom(realPath, projectRules, this._platform) : [] };
   }
 
   _ruleStillActive(rule) {
@@ -318,7 +394,8 @@ class FileAccessRuleStore {
         }
         // Re-verify after async disk inspection: a rule removed while the probe was in flight never grants.
         if (this._ruleStillActive(rule)) {
-          return { rule: { ...rule }, path: target.path, kind: rule.kind, reason: 'rule_matched' };
+          return isLeftOut(resolved.wanted, this._rulesFor(rule.project_id), this._platform)
+            ? { rule: null, reason: 'left_out' } : this._grant(rule, target.path);
         }
         reason = this._readOnlyReason ? 'rules_unavailable' : 'rule_revoked';
         continue;

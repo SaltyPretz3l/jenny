@@ -32,10 +32,11 @@
   const MENTION = /<@(member_[A-Za-z0-9_-]{1,64}|jenny|channel)>/g;
   const SKIP_MENTIONS = new Set(['CODE', 'PRE', 'A', 'SCRIPT', 'STYLE']);
   const SKIP_MENTION_CLASSES = ['markdown-sketch-block', 'markdown-mermaid-block', 'markdown-math', 'katex'];
-  const MARKDOWN_OPTIONS = Object.freeze({ mermaid: 'rich', rawHtml: 'escape', images: 'omit', inlinePaths: false });
+  const MARKDOWN_OPTIONS = Object.freeze({ mermaid: 'rich', rawHtml: 'escape', images: 'omit', inlinePaths: false, breaks: true });
   const DIAGRAM_SELECTOR = '.markdown-mermaid-block[data-mermaid-source]:not([data-mermaid-rendered]), .markdown-code-block:not(.markdown-mermaid-source):not([data-sketch-rendered]) > pre > code.language-sketch';
   const MATH_SELECTOR = '.markdown-math[data-math-tex]:not([data-math-rendered])';
-  const RICH_CANDIDATE_SELECTOR = DIAGRAM_SELECTOR + ', ' + MATH_SELECTOR;
+  const BOARD_SELECTOR = 'pre > code.language-board'; // Jenny's proposed board changes: one line (renderer-board-block-row.js)
+  const RICH_CANDIDATE_SELECTOR = DIAGRAM_SELECTOR + ', ' + MATH_SELECTOR + ', ' + BOARD_SELECTOR;
   const RICH_PRESENT_SELECTOR = '.markdown-mermaid-block[data-mermaid-source], .markdown-sketch-block, [data-mermaid-rendered], [data-sketch-rendered], [data-math-rendered], .markdown-math[data-math-tex]';
   const CLAIM_SKEW_MS = 60_000;
 
@@ -70,6 +71,7 @@
     if (!rootEl.querySelector(RICH_CANDIDATE_SELECTOR)) return false;
     const hasDiagrams = hasHydratable(rootEl, DIAGRAM_SELECTOR);
     const hasMath = hasHydratable(rootEl, MATH_SELECTOR);
+    if (rootEl.querySelector(BOARD_SELECTOR)) globalThis.rendererMermaidRuntimeLoader?.renderBoardBlocks?.(rootEl, { isStreaming: Boolean(isStreaming) });
     if (!hasDiagrams && !hasMath) return false;
     if (hasDiagrams) {
       const md = markdown();
@@ -189,7 +191,19 @@
 
   // What a drawn body depends on besides the names in it: its text and when it was last edited. A reaction or a
   // pin raises the revision and changes neither, so the Markdown is not rendered again for it (slice 2b-2).
-  function bodyKey(message) { return String(message.edited_at || '') + '\u0000' + String(message.text || ''); }
+  function bodyKey(message) { return String(message.edited_at || '') + '\u0000' + String(message.text || '') + ticketKey(message.text); }
+  // Row 272: a text with a link to a ticket is drawn again once a title was read (renderer-team-ticket-links.js).
+  function ticketKey(text) {
+    const links = String(text || '').includes('/ticket/project_') ? globalThis.rendererTeamTicketLinks || (typeof require === 'function' ? require('./renderer-team-ticket-links') : null) : null;
+    return links ? '\u0000' + links.titlesVersion() : '';
+  }
+
+  // Row 272: Jenny's `tickets` block is drawn as one line under her reply (renderer-team-ticket-suggest.js), not as code.
+  function spokenText(message) {
+    const tickets = message.author?.kind === 'jenny' && String(message.text).includes('```')
+      ? globalThis.rendererTeamTicketSuggest || (typeof require === 'function' ? require('./renderer-team-ticket-suggest') : null) : null;
+    return tickets ? tickets.hideBlock(message.text) : message.text;
+  }
 
   // Sanitized HTML for a message text; `doc` builds the detached element mentions and chips are marked in.
   // `options`: extra markdown options (the Team conversation's live words pass `cachePolicy: 'bypass'`).
@@ -275,7 +289,7 @@
       const keepAttr = row.bodyKeep ? ' data-keep="' + escapeHtml(row.bodyKeep) + '"' : '';
       body = '<div class="team-msg__text chat-bubble-markdown" dir="auto"' + keepAttr + '>' + html + '</div>';
     }
-    // The foot (slice 2b-2): the chips on a line of their own, then in words the replies link, the pin mark and "Seen by",
+    // The foot (slice 2b-2): the chips on a line of their own, then in words the replies link and "Seen by" (`pin`, the pin mark, stands above the text),
     // then the outbox words, the delete confirm and a refusal.
     let foot = row.chips || '';
     // A deleted root still opens: its replies stay readable.
@@ -287,7 +301,7 @@
     foot += (row.facts || '') + (row.foot || '');
     // `before` / `after` (trusted markup): Jenny's work block above and live status/cards below in a Team project
     // conversation. Channels and teammates pass no `before`.
-    return gutter + '<div class="team-msg__body">' + (row.first ? metaHtml(author, message, row.author) : '') + (row.before || '') + body + (row.after || '')
+    return gutter + '<div class="team-msg__body">' + (row.first ? metaHtml(author, message, row.author) : '') + (row.pin || '') + (row.before || '') + body + (row.after || '')
       + (!message.deleted && ctx.teamId && refsApi() ? refsApi().sentHtml(ctx.teamId, message) : '') + (row.files && !message.deleted ? row.files : '')
       + (foot ? '<div class="team-msg__foot">' + foot + '</div>' : '') + '</div>' + (row.acts || '');
   }
@@ -393,7 +407,7 @@
     return () => { const row = rowOf(id); return row ? row.querySelectorAll(selector) : null; };
   }
 
-  return { PIN_ICON, CLOSE_ICON, NO_ANSWER, openerOf, bodyHtml, bodyKey, hydrateRichBlocks, hasRichBlocks, listText, rowInnerHtml, threadLink, dayKey, dayLabel, timeText, lastSeenText, sameRun, toMs, isOwnMessage, pendingPosts, isOpenPost,
+  return { PIN_ICON, CLOSE_ICON, NO_ANSWER, openerOf, bodyHtml, bodyKey, ticketKey, spokenText, hydrateRichBlocks, hasRichBlocks, listText, rowInnerHtml, threadLink, dayKey, dayLabel, timeText, lastSeenText, sameRun, toMs, isOwnMessage, pendingPosts, isOpenPost,
     relatedEntries, mentionKey, rowOf, patchRows, moveRowFocus, words,
     // The delegated click and Enter or Space on a sent chip, and the tab's redraw when its late names arrive (the tab's hooks).
     sentClick: (event, teamId) => { const api = refsApi(); return Boolean(api && api.sentClick(event, teamId)); },

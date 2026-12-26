@@ -16,7 +16,7 @@ const { isUnattendedTurn } = require('./unattended-turn');
 
 // Steps the model can answer or move on from. Everything else counts as a failure, so the loop's
 // repeated-error stop still catches a model that keeps retrying a refused step.
-const RECOVERABLE_STATUSES = new Set(['resumed', 'refused', 'declined', 'paused_by_user', 'busy', 'no_target', 'not_found', 'budget']);
+const RECOVERABLE_STATUSES = new Set(['resumed', 'refused', 'declined', 'paused_by_user', 'stopped_by_user', 'busy', 'no_target', 'not_found', 'budget']);
 // Why a step was refused, as a fixed code the chat turns into a short reason; never the helper's own words.
 const REFUSAL_REASONS = new Set(REFUSAL_CODES);
 const MAX_NAME_CHARS = 60;

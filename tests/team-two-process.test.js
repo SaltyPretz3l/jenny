@@ -9,6 +9,7 @@
 const assert = require('node:assert/strict');
 const nodeTest = require('node:test');
 
+const { sharedConversation } = require('./helpers/team-node-gate');
 const { chatTurn, gatewayChat, message, startTwoProcess, until } = require('./helpers/team-node-two-process');
 
 const test = (name, fn) => nodeTest(name, { timeout: 60_000 }, fn);
@@ -35,7 +36,7 @@ test('a streamed turn goes through the pool gateway to the member\'s engine and 
   const h = await startTwoProcess(t, { script: { marker: MARKER } });
   assert.deepEqual([h.started.ok, h.started.started.ok, h.started.status.state], [true, true, 'idle'], JSON.stringify(h.started));
   await onlineNode(h);
-  const turn = await h.m.pool.turnRoute.acquire(chatTurn(h.seats.owner, 'session_general_1'));
+  const turn = await h.m.pool.turnRoute.acquire(chatTurn(h.seats.owner, await sharedConversation(h)));
   const chat = gatewayChat(h.m, turn.token, message(`${MARKER} hello`));
   await until(() => chat.state.ended, 'the answer ends', 20_000);
   turn.release({ ok: true });
@@ -53,7 +54,7 @@ test('a streamed turn goes through the pool gateway to the member\'s engine and 
 test('a cancel on the gateway side reaches the engine: its request is aborted', async (t) => {
   const h = await startTwoProcess(t, { script: { mode: 'hold' } });
   await onlineNode(h);
-  const turn = await h.m.pool.turnRoute.acquire(chatTurn(h.seats.owner, 'session_general_1'));
+  const turn = await h.m.pool.turnRoute.acquire(chatTurn(h.seats.owner, await sharedConversation(h)));
   const chat = gatewayChat(h.m, turn.token, message('hold on'));
   await until(() => chat.state.text.includes('first'), 'the first delta reaches the gateway', 20_000);
   chat.request.destroy();
@@ -67,7 +68,7 @@ test('a cancel on the gateway side reaches the engine: its request is aborted', 
 test('a request just under 8 MiB reaches the engine whole', async (t) => {
   const h = await startTwoProcess(t, { script: { marker: MARKER } });
   await onlineNode(h);
-  const turn = await h.m.pool.turnRoute.acquire(chatTurn(h.seats.owner, 'session_general_1'));
+  const turn = await h.m.pool.turnRoute.acquire(chatTurn(h.seats.owner, await sharedConversation(h)));
   const body = message(`${MARKER}${'x'.repeat(8 * MIB - 4096)}`);
   const size = Buffer.byteLength(JSON.stringify(body));
   assert.ok(size < 8 * MIB);

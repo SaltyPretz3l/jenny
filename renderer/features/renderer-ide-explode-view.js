@@ -238,7 +238,7 @@
       edgeIndex.clear();
       incidence.clear();
       spotlightId = null;
-      contentEl.innerHTML = '';
+      contentEl.replaceChildren();
       contentEl.classList.remove('ide-explode-content--spotlit');
 
       const nodes = (graph.nodes || []).filter((n) => n && positions[n.id]);
@@ -304,7 +304,7 @@
     function dispose() {
       if (disposed) return;
       disposed = true;
-      if (contentEl) contentEl.innerHTML = '';
+      if (contentEl) contentEl.replaceChildren();
       nodeIndex.clear();
       edgeIndex.clear();
       incidence.clear();

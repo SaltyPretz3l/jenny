@@ -244,12 +244,16 @@ test('C3/C4: Team CSS unifies column width on --chat-measure-cap, removes 860px 
   }
   const css = loadCascade();
   assertDeclares(css, '.team-main--chat', {
-    '--team-col-max': 'calc(var(--chat-measure-cap) + 42px)',
+    // 160c20e5e: the sprite rail hangs outside the column in the gutter, so the column is the cap itself (no + 42px).
+    '--team-col-max': 'var(--chat-measure-cap)',
     // The composer and its trays follow Local Chat's composer cap (120ch at most in Wide).
-    '--team-composer-col-max': 'calc(var(--composer-measure-cap) + 42px)',
+    '--team-composer-col-max': 'var(--composer-measure-cap)',
   });
-  assertDeclares(css, '.team-main--chat .team-composer-root > :is(.team-typing, .team-composer__scope, .team-composer)', { 'inline-size': 'min(var(--team-composer-col-max), 100%)' });
-  assertDeclares(css, '.team-main--chat .team-scroll > :is(.team-day, .team-new, .team-msg, .team-conv-note, .team-pruned, .team-chan-event, .team-timeline-error)', { 'inline-size': 'min(var(--team-col-max), 100%)' });
+  // 160c20e5e: the composer column and the timeline column both leave the rail gutter on each side.
+  assertDeclares(css, '.team-main--chat .team-composer-root > :is(.team-typing, [data-team-box="above"], .team-composer__scope, .team-composer)',
+    { 'inline-size': 'min(var(--team-composer-col-max), calc(100% - 2 * var(--team-rail-gutter)))' });
+  assertDeclares(css, '.team-main--chat .team-timeline > .team-scroll', { '--team-col-w': 'min(var(--team-col-max), calc(100cqi - 2 * var(--team-rail-gutter)))' });
+  assertDeclares(css, '.team-main--chat .team-timeline > .team-scroll > .team-msg', { 'inline-size': 'calc(var(--team-col-w) + 2 * var(--team-msg-px))' });
   assertDeclares(css, '.team-conv--channel:not([data-board="true"]) .team-conv__scroll .team-msg__text', { 'font-size': 'var(--font-size-prose)' });
   assertDeclares(css, '.team-conv--channel[data-board="true"] .team-msg__text', { 'font-size': 'var(--font-size-body)' });
 });
@@ -333,4 +337,29 @@ test('D3 B + F6: pre-tool lead-in dims immediately above live steps while tools 
   assert.ok(liveRow().querySelector('.team-live-line--writing'), 'quiet Writing line sits under streaming answer');
   click(m, liveRow().querySelector('.team-steps__head'));
   assert.match(liveRow().querySelector('.team-steps__body > .team-steps__lead-note').textContent, /Checking subfolders next\./);
+});
+
+test('a teammate\'s message posted while Jenny streams leaves the streamed words on screen and growing', async (t) => {
+  const ask = message('u1', 'user', 'Take your time', { author: { kind: 'member', member_id: DOT }, turn_id: 'turn_1' });
+  const active_turn = { stream_id: 'stream_1', turn_id: 'turn_1', user_message_id: 'u1', status: 'running' };
+  const m = mount(t, { open: { ok: true, snapshot: snapshot({ messages: [ask], active_turn }) } });
+  await flush();
+  const stream = (type, extra = {}) => m.event('chat_stream', { stream_id: 'stream_1', event: { type, ...extra } });
+  const settle = () => { m.advance(100); m.frame(); };
+  const row = () => m.q('.team-msg[data-turn-id="turn_1"]');
+  stream('started');
+  stream('delta', { content: 'one two ' });
+  settle();
+  assert.match(row().textContent, /one two/);
+  const side = message('tm1', 'user', 'plain side message', { kind: 'team_message', author: { kind: 'member', member_id: MAYA } });
+  m.conv.push({ kind: 'snapshot', session_id: S1, snapshot: snapshot({ messages: [ask, side], active_turn }) });
+  settle();
+  stream('delta', { content: 'three' });
+  settle();
+  assert.match(row().textContent, /one two three/);
+  const rows = [...m.root.querySelectorAll('[data-conv-region="log"] .team-msg, [data-conv-region="live"] .team-msg')];
+  assert.deepEqual(rows.map((el) => el.dataset.turnId || el.dataset.messageId), ['u1', 'turn_1', 'tm1'], 'the order on screen is kept');
+  stream('complete');
+  settle();
+  assert.match(row().textContent, /one two three/, 'the reply stays until the host\'s page holds it');
 });

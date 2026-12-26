@@ -1,6 +1,7 @@
 'use strict';
 const { editable } = require('./pending-input');
 const { TERMINAL } = require('./terminal-retention-contract');
+const { isHelperRooted } = require('./helper-root');
 function projectWorkCoordination(runtime, work, { childOffset = 0, lineageRevision = null } = {}) {
   const result = { editable: editable(work), root_run_id: null, parent_work_id: null,
     children: [], child_count: 0, next_child_offset: null, lineage_revision: null, budget: null, progress: null,
@@ -12,8 +13,9 @@ function projectWorkCoordination(runtime, work, { childOffset = 0, lineageRevisi
     result.parent_work_id = work.input?.child_run?.parent_work_id || null;
     if (rootId) {
       result.root_run_id = rootId;
-      const budget = runtime.budgetStore.inspect(rootId, { limit: 1 });
-      result.budget = { limits: budget.limits, charged: budget.charged, over_limit: budget.over_limit,
+      // A turn-rooted helper (row 257 1B) has no root budget.
+      const budget = isHelperRooted(work) ? null : runtime.budgetStore.inspect(rootId, { limit: 1 });
+      if (budget) result.budget = { limits: budget.limits, charged: budget.charged, over_limit: budget.over_limit,
         unresolved_reservation_count: budget.unresolved_reservation_count,
         unknown_consumption_count: budget.unknown_consumption_count };
       if (runtime.lineageStore.rootIds.has(rootId)) {
@@ -85,7 +87,7 @@ function runProgress(runtime, record) {
     return { steps: view.progress.completed_iterations, tool_calls: view.progress.tool_calls_consumed, wait: view.wait };
   }
   const rootId = record.input?.root_run?.root_run_id || record.input?.child_run?.root_run_id;
-  if (!rootId) return null;
+  if (!rootId || isHelperRooted(record)) return null;
   const budget = runtime.budgetStore.inspect(rootId, { limit: 1 });
   return { steps: budget.charged.inference_requests, tool_calls: null, wait: null };
 }

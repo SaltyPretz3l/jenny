@@ -159,11 +159,12 @@ const jennySet = (reply) => (Number.isSafeInteger(reply.rev) && reply.rev >= 0 &
 
 // Row 226: a channel's brief (or none) and the projects a #team or custom channel's brief may name; a saved brief; a run.
 const PROJECT_OPTIONS_MAX = 64;
+const nextAt = (reply) => (typeof reply.next_at === 'string' && Number.isFinite(Date.parse(reply.next_at)) ? reply.next_at : null); // null from an older host
 const briefGot = (reply, params) => ((reply.brief === null || (isBrief(reply.brief) && reply.brief.channel_id === params.channel_id))
   && Array.isArray(reply.projects) && reply.projects.length <= PROJECT_OPTIONS_MAX && reply.projects.every(isProjectOption)
-  ? { ok: true, brief: reply.brief === null ? null : briefView(reply.brief), projects: reply.projects.map((row) => ({ ...row })) } : invalid());
+  ? { ok: true, brief: reply.brief === null ? null : briefView(reply.brief), next_at: nextAt(reply), projects: reply.projects.map((row) => ({ ...row })) } : invalid());
 const briefSaved = (reply, params) => (isBrief(reply.brief) && reply.brief.channel_id === params.channel_id
-  ? { ok: true, brief: briefView(reply.brief) } : invalid());
+  ? { ok: true, brief: briefView(reply.brief), next_at: nextAt(reply) } : invalid());
 const briefRan = () => ({ ok: true });
 
 // A new sub-channel's answer: a sub-channel id of the project asked, and its revision.

@@ -196,6 +196,7 @@ def test_board_block_rides_the_trailing_row_and_leaves_the_leading_run_alone() -
 
     assert "board" not in tc.LEADING_CONTEXT_BLOCK_KINDS
     assert "session_evidence" not in tc.LEADING_CONTEXT_BLOCK_KINDS  # per-turn: trails
+    assert "project_hooks" not in tc.LEADING_CONTEXT_BLOCK_KINDS  # row 244: first request only
     with_board = tc.split_context_blocks(_config("ollama"), (personality, board))
     without = tc.split_context_blocks(_config("ollama"), (personality,))
     assert with_board == ((personality,), (board,))
@@ -236,6 +237,17 @@ def test_row_is_placed_before_the_latest_user_message() -> None:
     assert taken == row
 
 
+def test_the_row_says_where_it_ends() -> None:
+    # A git diff ends on a file's own line; the user's message comes right after the row.
+    row = tc.build_turn_context_row(["## Git\n+++ b/a.py\n+# checked 3"])
+    assert str(row["content"]).endswith(f"+# checked 3\n\n{tc.TURN_CONTEXT_FOOTER}")
+    # A copy without its key folds overlays in ahead of the one closing line.
+    bare = {"role": "system", "content": row["content"]}
+    folded = str(tc.fold_runtime_messages(bare, ["## Recalled Memories\n- likes tea"])["content"])
+    assert folded.count(tc.TURN_CONTEXT_FOOTER) == 1
+    assert folded.endswith(f"- likes tea\n\n{tc.TURN_CONTEXT_FOOTER}")
+
+
 def test_empty_row_holds_the_slot_for_late_overlays() -> None:
     builder = ContextBuilder(None)
     row = tc.build_turn_context_row(["", "  "])
@@ -251,7 +263,7 @@ def test_empty_row_holds_the_slot_for_late_overlays() -> None:
     assert [m["content"] for m in folded][0] == "prompt"
     assert tc.is_turn_context_row(folded[1])
     assert str(folded[1]["content"]).startswith(tc.TURN_CONTEXT_HEADER)
-    assert str(folded[1]["content"]).endswith("- likes tea")
+    assert str(folded[1]["content"]).endswith(f"- likes tea\n\n{tc.TURN_CONTEXT_FOOTER}")
     assert tc.place_turn_context_row([{"role": "user", "content": "hi"}], None) == [
         {"role": "user", "content": "hi"}
     ]
@@ -266,7 +278,7 @@ def test_folding_runtime_overlays_is_idempotent() -> None:
     cleared = tc.fold_runtime_messages(twice, [])
 
     assert once == twice
-    assert str(once["content"]).endswith("- likes tea")
+    assert str(once["content"]).endswith(f"- likes tea\n\n{tc.TURN_CONTEXT_FOOTER}")
     assert cleared["content"] == row["content"]
 
 
@@ -500,3 +512,39 @@ def test_sidecar_drops_codebase_block_when_grep_search_callable_and_keeps_when_d
     )
     assert row_deferred is not None
     assert "[Codebase grounding]" in str(row_deferred["content"])
+
+
+def test_with_earlier_turns_rows_in_the_request_only_the_last_one_is_this_turns() -> None:
+    """``retained_rows.py`` puts earlier turns' rows back, so a request can hold several."""
+    earlier = {"role": "system", "content": tc.build_turn_context_row(["Branch: old"])["content"]}
+    row = tc.build_turn_context_row(["Branch: new"])
+    prompt: dict[str, object] = {"role": "system", "content": "prompt"}
+    first: dict[str, object] = {"role": "user", "content": "one"}
+    second: dict[str, object] = {"role": "user", "content": "two"}
+    messages = tc.place_turn_context_row([prompt, earlier, first, second], row)
+
+    folded = ContextBuilder(None).insert_runtime_system_messages(
+        messages, [f"{MEMORY_RECALL_HEADING}\n- likes tea", "## Plan Mode\nread only"]
+    )
+    assert folded[0] == prompt
+    assert folded[1]["content"] == "## Plan Mode\nread only", "leading, ahead of the first row"
+    assert folded[2:4] == [earlier, first], "an earlier turn stays as it was sent"
+    assert str(folded[4]["content"]).endswith(f"- likes tea\n\n{tc.TURN_CONTEXT_FOOTER}")
+
+    assert tc.current_turn_rows(messages) == messages[3:]
+    assert tc.current_turn_rows([prompt, first]) == [prompt, first], "no row: nothing to go by"
+
+    # A mid-turn compaction took this turn's row away; an earlier one does not stand in for it.
+    restored = tc.restore_turn_context_row([prompt, earlier, second], row)
+    assert row in restored
+
+
+def test_the_tool_loop_holds_this_turns_row() -> None:
+    from sidecar.ai.routing.tool_loop_run import _ToolLoopRun
+
+    earlier = tc.build_turn_context_row(["Branch: old"])
+    row = tc.build_turn_context_row(["Branch: new"])
+    go = {"role": "user", "content": "go"}
+    loop = SimpleNamespace(working_messages=[earlier, go, row, go], turn_context_row=None)
+    assert _ToolLoopRun._hold_turn_context_row(loop) is row  # type: ignore[arg-type]
+    assert loop.turn_context_row == row

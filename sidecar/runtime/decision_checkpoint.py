@@ -51,15 +51,11 @@ def _previous(context: Any) -> tuple[list[dict], dict | None]:
     if hydrated is None:
         return [], None
     checkpoint = hydrated.checkpoint()
-    if checkpoint["kind"] not in {
-        "before_decision_wait", "before_dependency_wait", "before_tool_dispatch"
-    }:
+    if checkpoint["kind"] not in {"before_decision_wait", "before_tool_dispatch"}:
         raise ValueError("decision_predecessor_kind_unsupported")
     encoded = encode_continuation_checkpoint(checkpoint)
     previous = (checkpoint["completed_effect_refs"] if "completed_effect_refs" in checkpoint
                 else outcome_refs(hydrated.completed_outcomes()))
-    if checkpoint["kind"] == "before_dependency_wait" and not previous:
-        raise ValueError("dependency_outcomes_unavailable")
     return previous, {
         "schema_version": 1, "checkpoint_id": checkpoint["identity"]["checkpoint_id"],
         "sha256": encoded.sha256, "bytes": len(encoded.body),
@@ -150,6 +146,8 @@ class DecisionSnapshot:
                     self.mutation.transition("release", self.context, params["decision"])
                 except Exception:  # noqa: BLE001  # fail-soft
                     error.add_note("Mutation checkpoint release remains unconfirmed.")
+                    # JB-310: a held lock would keep recovery away until the sidecar restarts.
+                    self.mutation.release_owner()
             raise
         raise ToolLoopSuspended(reference)
 

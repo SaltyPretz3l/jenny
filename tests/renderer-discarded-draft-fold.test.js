@@ -158,6 +158,13 @@ test('receipt does not render while the row is streaming or when the count is em
   assert.ok(!bridged.includes('chat-discarded-receipt'));
 });
 
+test('a reply redone for its checklist says so, not that it skipped a tool', () => {
+  const html = createRenderer().buildTurnRowListMarkup([textRow('a1', 'assistant_1', 'Done')], [
+    { id: 'assistant_1', role: 'assistant', discarded_drafts: { count: 1, latest_reason: 'checklist_update' } },
+  ]);
+  assert.match(html, /1 draft discarded · its checklist still had open steps/);
+});
+
 test('receipt with an unknown reason uses the short generic phrase', () => {
   const html = createRenderer().buildTurnRowListMarkup([textRow('a1', 'assistant_1', 'Done')], [
     { id: 'assistant_1', role: 'assistant', discarded_drafts: { count: 1, latest_reason: 'brand_new' } },

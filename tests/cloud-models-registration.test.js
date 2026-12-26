@@ -54,7 +54,7 @@ function fakeAuth({ signedIn = false } = {}) {
   };
 }
 
-function setup({ config = {}, auth = fakeAuth(), backend = {}, readLegacyPluginFacts,
+function setup({ config = {}, auth = fakeAuth(), backend = {}, shellConfig = {}, readLegacyPluginFacts,
   saveFails = false, legacyChoiceTimeoutMs } = {}) {
   let state = { preferredEngineType: 'ollama', chatgptModelsEnabled: null, ...config };
   const shellConfigService = {
@@ -65,6 +65,7 @@ function setup({ config = {}, auth = fakeAuth(), backend = {}, readLegacyPluginF
       return state;
     },
     updatePreferredEngineType(value) { state = { ...state, preferredEngineType: value }; },
+    ...shellConfig,
   };
   const refreshes = [];
   const backendService = {
@@ -80,7 +81,7 @@ function setup({ config = {}, auth = fakeAuth(), backend = {}, readLegacyPluginF
   };
   const events = [];
   const ipc = fakeIpc();
-  const handle = registerCloudModels(ipc, {
+  const handle = registerCloudModels(ipc, { authorization: { authorize: () => true },
     backendService,
     shellConfigService,
     sendBridgeEvent: (channel, payload) => events.push({ channel, payload }),
@@ -361,10 +362,51 @@ test('a sign-in transition drops the cached model lists so Composer picks up Cha
   handle.dispose();
 });
 
+test('under Force local nothing reads the ChatGPT catalog or its token, and a change of mode is noticed (JB-433)', async (t) => {
+  const auth = fakeAuth({ signedIn: true });
+  let tokens = 0;
+  auth.getAccessToken = async () => { tokens += 1; return 'token'; };
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    requests.push(String(url));
+    return new Response('', { status: 503 });
+  });
+  let mode = 'local_only';
+  let onSaved = null;
+  // The startup read runs too: ChatGPT was the last engine.
+  const { handle, backendService, events } = setup({ auth, config: { preferredEngineType: 'chatgpt', lastChatgptModel: 'gpt-6-astra' },
+    backend: { offlineIntelligenceService: { getMode: () => mode } }, shellConfig: { on: (_name, fn) => { onSaved = fn; }, off: () => { onSaved = null; } } });
+  const setMode = (next) => { mode = next; onSaved(); };
+  await backendService._awaitChatgptStartupCatalog();
+  assert.equal((await handle.catalog.refresh()).models, null);
+  assert.deepEqual([tokens, requests], [0, []]);
+
+  backendService._modelListLastResult = { at: Date.now(), value: { data: [] }, engineType: 'ollama' };
+  setMode('disabled');
+  assert.equal(backendService._modelListLastResult, null, 'the lists read under the old mode are dropped');
+  assert.deepEqual(events.map((event) => event.channel), ['cloudModels.onChanged', 'apiProviders.onChanged']);
+  await handle.catalog.refresh();
+  assert.deepEqual([tokens, requests.length], [1, 1]);
+
+  // A read still running when the mode is turned on is stopped.
+  handle.catalog.invalidate();
+  let signal = null;
+  globalThis.fetch.mock.mockImplementation((_url, init) => { signal = init.signal; return new Promise(() => {}); });
+  const running = handle.catalog.refresh();
+  await new Promise((resolve) => setImmediate(resolve));
+  setMode('local_only');
+  assert.equal(signal.aborted, true);
+  assert.equal((await running).models, null);
+  onSaved();
+  assert.equal(events.length, 4, 'another saved setting is not a change of mode');
+  handle.dispose();
+  assert.equal(onSaved, null);
+});
+
 test('the core registrar creates the ChatGPT auth service the plugin runtime used to create', () => {
   const created = [];
   const backendService = { chatgptAuthService: null, secureStore: { marker: true } };
-  const handle = registerCloudModels(fakeIpc(), {
+  const handle = registerCloudModels(fakeIpc(), { authorization: { authorize: () => true },
     backendService,
     shellConfigService: { getState: () => ({ chatgptModelsEnabled: null }) },
     processRef: { env: {} },

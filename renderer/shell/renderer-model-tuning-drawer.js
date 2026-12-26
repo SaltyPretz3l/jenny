@@ -131,7 +131,7 @@
     });
     var buildBodyHtml = view.buildBodyHtml, statusHtml = view.statusHtml, updateDirtyState = view.updateDirtyState;
     var restart = applyUtils.createTuningRestart({
-      s: s, windowRef: windowRef, root: root, owedRestarts: owedRestarts, confirmDialog: confirmDialog,
+      s: s, shellState: shellState, windowRef: windowRef, root: root, owedRestarts: owedRestarts, confirmDialog: confirmDialog,
       getStreamingSessionIds: getStreamingSessionIds, render: render, paintStatus: paintStatus,
       deriveEngineState: deriveEngineState, resolveEngineType: resolveEngineType,
     });

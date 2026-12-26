@@ -14,11 +14,8 @@ const KEYS = ['api_version', 'authority_revision', 'continuation_context', 'elig
 const DECISION_KEYS = [...KEYS.split(','), 'decision', 'completed_effect_refs', 'prior_checkpoint_ref', 'prior_effect_count'].sort().join(',');
 const RESOURCE_KEYS = [...KEYS.split(','), 'completed_effect_refs', 'prior_checkpoint_ref', 'prior_effect_count'].sort().join(',');
 const APPROVAL_KEYS = [...DECISION_KEYS.split(','), 'approval_inputs_bytes', 'approval_inputs_sha256'].sort().join(',');
-const DEPENDENCY_KEYS = [...KEYS.split(','), 'completed_spawn_refs'].sort().join(',');
-const REPEATED_KEYS = [...DEPENDENCY_KEYS.split(','), 'completed_wait_refs', 'prior_checkpoint_ref', 'prior_effect_count'].sort().join(',');
 const MUTATION_KEYS = [...DECISION_KEYS.split(','), 'mutation_ref'].sort().join(',');
 const MUTATION_APPROVAL_KEYS = [...APPROVAL_KEYS.split(','), 'mutation_ref'].sort().join(',');
-const MIXED_KEYS = [...REPEATED_KEYS.split(','), 'completed_effect_refs'].sort().join(',');
 const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 const PUBLICATION_ERROR_CODES = new Set([
   'EACCES', 'EPERM', 'ENOSPC', 'EIO', 'ENOENT',
@@ -38,7 +35,7 @@ function reject(operationId, reason) {
 // checkpoint only the exact operation which this request's resource owner
 // already classified as waiting, before any producer was dispatched.
 function createRuntimeContinuationOperationHandler({ context, sessionId, traceId = null, coordinator,
-  resourceOperations, persistCanonicalPrefix, assertCurrent, historySelector, getCurrentWork = null, dependencyOperations = null, getCanonicalEvents = null, validateDecision = null, validateResource = null, onPublicationFailure = null } = {}) {
+  resourceOperations, persistCanonicalPrefix, assertCurrent, historySelector, getCurrentWork = null, validateDecision = null, validateResource = null, onPublicationFailure = null } = {}) {
   const captured = normalizeContinuationContext(context);
   const capturedHistory = normalizeHistorySelector(historySelector);
   if (!ID.test(sessionId || '') || typeof coordinator?.publish !== 'function'
@@ -65,13 +62,6 @@ function createRuntimeContinuationOperationHandler({ context, sessionId, traceId
       ? (validateResource?.(params)?.valid === true ? resourceOperations.validateResourceWait(id, first?.tool_id, params.frozen_input?.visible_tool_arguments) : null)
       : params.phase === 'decision_checkpoint'
       ? (pauseRequested() && validateDecision?.(params) ? { kind: 'explicit_pause', resource_class: null, dependency_id: null } : null)
-      : params.phase === 'dependency_checkpoint'
-      ? dependencyOperations?.validateWait(id, first?.tool_id, params.frozen_input?.visible_tool_arguments,
-        params.completed_spawn_refs, getCanonicalEvents?.(), (params.prior_checkpoint_ref || Object.hasOwn(params, 'completed_effect_refs')) ? {
-          completed_wait_refs: params.completed_wait_refs, prior_checkpoint_ref: params.prior_checkpoint_ref,
-          ...quota, prior_effect_count: params.prior_effect_count, position: params.position, eligibility: params.eligibility,
-          tool_calls: params.tool_calls, frozen_input: params.frozen_input,
-          ...(Object.hasOwn(params, 'completed_effect_refs') ? { completed_effect_refs: params.completed_effect_refs } : {}) } : null)?.wait
       : params.phase === 'pause_probe'
       ? (pauseRequested() ? { kind: 'explicit_pause', resource_class: null, dependency_id: null } : null)
       : resourceOperations.validateResourceWait(id, first?.tool_id, params.frozen_input?.visible_tool_arguments);
@@ -79,7 +69,7 @@ function createRuntimeContinuationOperationHandler({ context, sessionId, traceId
     try {
       if (assertCurrent() !== true || !wait()) return reject(id, 'runtime_continuation_wait_unavailable');
       stage = 'canonical_prefix';
-      const prefix = await persistCanonicalPrefix(params.phase === 'decision_checkpoint' ? DECISION_KEYS : params.phase === 'dependency_checkpoint' ? () => Boolean(wait()) : null, params.tool_calls, ['decision_checkpoint', 'resource_checkpoint'].includes(params.phase) ? params : null);
+      const prefix = await persistCanonicalPrefix(params.tool_calls, ['decision_checkpoint', 'resource_checkpoint'].includes(params.phase) ? params : null);
       if (!hasDurableProof(prefix?.commit) || !Number.isSafeInteger(prefix?.through_seq) || prefix.through_seq < 0) {
         return reject(id, 'runtime_continuation_prefix_not_durable');
       }
@@ -109,10 +99,7 @@ function createRuntimeContinuationOperationHandler({ context, sessionId, traceId
         frozen_input_bytes: params.frozen_input_bytes, frozen_input_sha256: params.frozen_input_sha256,
       }, decisionProgress: decisionProof ? { ...quota, ...(Object.hasOwn(params, 'mutation_ref') ? { mutation_ref: params.mutation_ref } : {}), decision: params.decision, completed_effect_refs: params.completed_effect_refs,
         prior_checkpoint_ref: params.prior_checkpoint_ref, prior_effect_count: params.prior_effect_count } : null,
-      completedSpawnRefs: params.completed_spawn_refs || null,
-      dependencyProgress: params.phase === 'dependency_checkpoint' && (params.prior_checkpoint_ref || Object.hasOwn(params, 'completed_effect_refs')) ? {
-        ...quota, ...(Object.hasOwn(params, 'completed_effect_refs') ? { completed_effect_refs: params.completed_effect_refs } : {}), completed_wait_refs: params.completed_wait_refs,
-        prior_checkpoint_ref: params.prior_checkpoint_ref, prior_effect_count: params.prior_effect_count } : null, position: params.position, eligibility: decisionProof || resourceProof
+      position: params.position, eligibility: decisionProof || resourceProof
         ? { ...params.eligibility, emitted_tool_execution_count: (decisionProof || resourceProof).emittedCount } : params.eligibility, traceId,
       wait: { kind: 'resource', operation_id: id, ...resourceWait } });
       stage = 'commit_validation';
@@ -139,12 +126,12 @@ function createRuntimeContinuationOperationHandler({ context, sessionId, traceId
     let fingerprint;
     let copy;
     try {
-      if (!params || Object.keys(params).filter(key => key !== 'quota_state').sort().join(',') !== (params.phase === 'resource_checkpoint' ? RESOURCE_KEYS : params.phase === 'decision_checkpoint' ? (Object.hasOwn(params, 'mutation_ref') ? (Object.hasOwn(params, 'approval_inputs_bytes') ? MUTATION_APPROVAL_KEYS : MUTATION_KEYS) : Object.hasOwn(params, 'approval_inputs_bytes') ? APPROVAL_KEYS : DECISION_KEYS) : params.phase === 'dependency_checkpoint' ? (Object.hasOwn(params, 'completed_effect_refs') ? MIXED_KEYS : Object.hasOwn(params, 'prior_checkpoint_ref') ? REPEATED_KEYS : DEPENDENCY_KEYS) : KEYS) || !ID.test(id)
+      if (!params || Object.keys(params).filter(key => key !== 'quota_state').sort().join(',') !== (params.phase === 'resource_checkpoint' ? RESOURCE_KEYS : params.phase === 'decision_checkpoint' ? (Object.hasOwn(params, 'mutation_ref') ? (Object.hasOwn(params, 'approval_inputs_bytes') ? MUTATION_APPROVAL_KEYS : MUTATION_KEYS) : Object.hasOwn(params, 'approval_inputs_bytes') ? APPROVAL_KEYS : DECISION_KEYS) : KEYS) || !ID.test(id)
         || (Object.hasOwn(params, 'approval_inputs_bytes') && params.decision?.kind !== 'approval')
         || (params.decision?.kind === 'approval' && params.tool_calls?.length > 1
           && !Object.hasOwn(params, 'approval_inputs_bytes'))
         || params.api_version !== API_VERSION || params.schema_version !== 1
-        || params.kind !== 'continuation' || !['checkpoint', 'pause_probe', 'dependency_checkpoint', 'decision_checkpoint', 'resource_checkpoint'].includes(params.phase)
+        || params.kind !== 'continuation' || !['checkpoint', 'pause_probe', 'decision_checkpoint', 'resource_checkpoint'].includes(params.phase)
         || params.request_id !== captured.source_attempt.stream_id || params.session_id !== sessionId
         || params.authority_revision !== captured.source_attempt.authority_revision
         || stableJson(normalizeContinuationContext(params.continuation_context)) !== stableJson(captured)

@@ -7,6 +7,7 @@ const { normalizeDiscardedDrafts } = require('./chat-stream-discarded-drafts');
 const { normalizeSubagentMetadata } = require('./subagent-report-metadata');
 const { validateAnyContextRow } = require('./session-handoff-context');
 const { normalizeImagePromptPin } = require('./image-prompt-pin');
+const { boundSavedApprovalFields } = require('./tool-loop-input-sanitization');
 const { messageAuthorFor } = require('./message-author');
 const { messageBoardStampFor } = require('../boards/board-turn-stamp');
 const { applyTeamMessageRule } = require('./team-message-fields');
@@ -322,6 +323,7 @@ function normalizeToolCallMetadata(value) {
     approval_state: normalizeString(value.approval_state || 'auto'),
     duration_ms: Math.max(0, Number(value.duration_ms) || 0),
     parent_stream_id: normalizeId(value.parent_stream_id),
+    ...boundSavedApprovalFields(value),
     ...(Object.keys(externalPayloads).length ? { external_payloads: externalPayloads } : {}),
   };
 }

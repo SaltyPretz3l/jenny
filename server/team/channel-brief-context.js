@@ -17,6 +17,8 @@
 //   each source within the recap's own window and byte bound (catch-up-context.js), and all of it within
 //   BRIEF_READ_BYTES, three recap transcripts: a source past it is not read and not counted. A file's contents are never
 //   read; a direct conversation never is.
+// - Nothing inside a source can open or close its `<brief_source>` block (`escapeSource`, JB-467): a transcript's own
+//   envelopes and line breaks stay as they are.
 // - The model gets fixed instructions (`briefSystemText`) and the transcript; people's words ride the recap's
 //   envelopes, escaped there.
 
@@ -30,8 +32,11 @@ const BRIEF_READ_BYTES = 3 * LIMITS.CATCH_UP_READ_BYTES;
 const BRIEF_CHATS_PER_PROJECT = 20;
 const DECISION_BODY_CHARS = 400;
 const FORGED = /<(\/?)(decision|channel|project_chat|brief_source)(?=[\s>/]|$)/giu;
+// `<` too: a transcript is joined already, so a member's last word can stand right before a closing envelope.
+const FORGED_SOURCE = /<(\/?)(brief_source)(?=[\s<>/]|$)/giu;
 
 const bytes = (text) => Buffer.byteLength(text, 'utf8');
+const escapeSource = (text) => String(text).replace(FORGED_SOURCE, '&lt;$1$2');
 const escapeOwn = (text) => String(text).replace(FORGED, '&lt;$1$2').replace(/[\r\n]+/gu, ' ');
 // A name inside a source header's attribute: no quote or angle bracket of its own.
 const escapeName = (text) => escapeOwn(text).replace(/["<>]/gu, "'");
@@ -155,7 +160,7 @@ async function gather({ sources, since, chat, speakers, sessions, decisions, lab
     if (full()) break;
     signal?.throwIfAborted?.();
     const got = attempt(() => channelTranscript({ store: chat, channelId, speakers: speakers(channelId), since }), null);
-    if (!got || !add(`<brief_source kind="channel" name="${escapeName(labelOf(channelId))}">\n${got.transcript}\n</brief_source>`)) continue;
+    if (!got || !add(`<brief_source kind="channel" name="${escapeName(labelOf(channelId))}">\n${escapeSource(got.transcript)}\n</brief_source>`)) continue;
     counts.channels += 1;
     counts.messages += got.scope.messages;
     if (channelProject(channelId)) read.add(channelProject(channelId));
@@ -164,7 +169,7 @@ async function gather({ sources, since, chat, speakers, sessions, decisions, lab
     if (full()) break;
     signal?.throwIfAborted?.();
     const got = await Promise.resolve().then(() => sessions.transcript(sessionId, { since })).catch(() => null);
-    if (!got || !add(`<brief_source kind="project_chat" project="${escapeName(labelOf(projectId))}">\n${got.transcript}\n</brief_source>`)) continue;
+    if (!got || !add(`<brief_source kind="project_chat" project="${escapeName(labelOf(projectId))}">\n${escapeSource(got.transcript)}\n</brief_source>`)) continue;
     counts.chats += 1;
     read.add(projectId);
   }

@@ -38,7 +38,7 @@ test('focus finds an open window by program name or by title, asks once, and ret
   const shot = await t.run({ action: 'screenshot' });
   assert.deepEqual([shot.signature, shot.screenChanged], ['sig7', true]);
   assert.equal((await t.run({ action: 'screenshot' })).screenChanged, false);
-  assert.deepEqual(t.world.ops('capture').at(-1).args, { hwnd: 102, max_long_edge: 1280, area: 'bounds' });
+  assert.deepEqual(t.world.ops('capture').at(-1).args, { hwnd: 102, program: 'C:\\Apps\\Paint\\paint.exe', max_long_edge: 1280, area: 'bounds' });
 });
 
 test('focus: no open match answers not_found (with a hint when the finder knows it); hidden, cloaked and tool windows do not count', async () => {
@@ -264,6 +264,7 @@ test('the standard dialog asks a person once per program, and a no stops the inp
   const quiet = setup();
   await focused(quiet);
   quiet.world.windows.push(win(160, 99, 'Open', { class: '#32770' }), win(161, 11, 'No class'));
+  quiet.world.programs[160] = 'C:\\Apps\\Paint\\paint.exe';
   await quiet.run(CLICK);
   assert.deepEqual(quiet.asks.map((ask) => ask.kind), ['grant'], 'another process\'s dialog, or no class field, asks nothing');
 
@@ -322,7 +323,7 @@ test('the watch starts and resumes on the first input action of a turn, and stop
   assert.equal(s.world.ops('watch.start').length, 0, 'looking does not start it');
   await focused(s);
   const names = s.world.names();
-  assert.deepEqual(s.world.ops('watch.start')[0].args, { stop_chord: 'ctrl+alt+shift+f12' }, 'the chord the pill and Settings name');
+  assert.deepEqual(s.world.ops('watch.start')[0].args, { stop_chord: 'ctrl+alt+shift+f12', move_px: 48 }, 'the chord and 48px threshold');
   assert.ok(names.indexOf('watch.start') < names.indexOf('watch.resume') && names.indexOf('watch.resume') < names.indexOf('input.focus'));
   await s.run(CLICK);
   await s.run(CLICK);
@@ -358,7 +359,7 @@ test('a stop chord or the owner\'s input event pauses the holder\'s turn; with n
   s.world.host.emit('event', 'watch.stop_chord', {});
   s.world.reset();
   const stopped = await s.run(CLICK);
-  assert.deepEqual([stopped.status, stopped.message], ['paused_by_user', 'The owner pressed Stop. End the turn now.']);
+  assert.deepEqual([stopped.status, stopped.message], ['stopped_by_user', 'The owner pressed Stop. End the turn now.']);
   assert.equal(s.world.calls.length, 0);
 
   const t = setup();
@@ -546,10 +547,10 @@ test('a reused window handle refuses the picture; a view-only focus waits for th
   d.world.errors['windows.list'] = new Error('helper hiccup');
   const blind = await d.run(CLICK);
   assert.deepEqual([blind.status, d.world.ops('input.click').length], ['failed', 0]);
-  assert.match(blind.message, /could not check for an Open or Save window/);
+  assert.match(blind.message, /could not check which windows are open/);
 });
 
-test('once a person answers a program\'s file dialog, later steps skip the window list; bad keys and a typed ref are invalid (REVIEW 2)', async () => {
+test('once a person answers a program\'s file dialog, later steps ask nobody; bad keys and a typed ref are invalid (REVIEW 2)', async () => {
   const s = setup();
   await focused(s);
   s.world.windows.push(win(150, 11, 'Open', { class: '#32770' }));
@@ -557,7 +558,7 @@ test('once a person answers a program\'s file dialog, later steps skip the windo
   assert.deepEqual(s.asks.map((ask) => ask.kind), ['grant', 'file_dialog']);
   s.world.reset();
   assert.equal((await s.run(CLICK)).status, 'done');
-  assert.equal(s.world.ops('windows.list').length, 0);
+  assert.deepEqual([s.asks.length, s.world.ops('program.identify').length], [2, 1], 'only the picture asks whose window it is');
 
   s.world.reset();
   for (const input of [{ action: 'key', chord: 'constructor' }, { action: 'key', chord: 'ctrl+toString' }, { action: 'type', text: 'a', ref: 'r1' }]) {
@@ -567,4 +568,22 @@ test('once a person answers a program\'s file dialog, later steps skip the windo
   assert.equal(badKey.action, 'key');
   assert.match(stepSummary(badKey), /^Computer: key /);
   assert.equal(s.world.calls.length, 0);
+});
+
+test('row 277: the last picture is kept only while its turn runs, and a locked PC takes no step at all', async () => {
+  let locked = false;
+  const s = setup({ options: { isScreenLocked: () => locked } });
+  await focused(s);
+  const seen = s.service.lastPicture('chat-1');
+  assert.equal(Buffer.isBuffer(seen.buffer), true);
+  assert.equal(s.service.lastPicture('another'), null);
+  s.world.reset();
+  locked = true;
+  for (const action of [{ action: 'screenshot' }, CLICK, { action: 'open', name: 'game' }]) {
+    const outcome = await s.run(action);
+    assert.deepEqual([outcome.status, /locked/.test(outcome.message)], ['refused', true], action.action);
+  }
+  assert.equal(s.world.calls.length, 0, 'nothing reached the helper');
+  await s.service.onTurnEnd('chat-1');
+  assert.equal(s.service.lastPicture('chat-1'), null);
 });

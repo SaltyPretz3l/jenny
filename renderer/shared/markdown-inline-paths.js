@@ -66,6 +66,17 @@
     return resolver.parseAbsolutePathText(rawText);
   }
 
+  function markChip(node, target) {
+    node.classList.add('chat-inline-path');
+    node.setAttribute('role', 'link');
+    node.setAttribute('tabindex', '0');
+    node.setAttribute('data-chat-path-open', target.path);
+    node.setAttribute('data-chat-path', target.path);
+    if (target.isDir) node.setAttribute('data-chat-path-kind', 'dir');
+    if (target.line) node.setAttribute('data-chat-path-line', String(target.line));
+    if (target.column) node.setAttribute('data-chat-path-column', String(target.column));
+  }
+
   // contentRoot: the decorate template's DocumentFragment (or any container).
   // Fenced blocks (code inside <pre>) are never decorated.
   function decorateInlinePathChips(contentRoot) {
@@ -80,20 +91,16 @@
       if (!pathTarget) {
         return;
       }
-      codeNode.classList.add('chat-inline-path');
-      codeNode.setAttribute('role', 'link');
-      codeNode.setAttribute('tabindex', '0');
-      codeNode.setAttribute('data-chat-path-open', pathTarget.path);
-      codeNode.setAttribute('data-chat-path', pathTarget.path);
-      if (pathTarget.isDir) {
-        codeNode.setAttribute('data-chat-path-kind', 'dir');
-      }
-      if (pathTarget.line) {
-        codeNode.setAttribute('data-chat-path-line', String(pathTarget.line));
-      }
-      if (pathTarget.column) {
-        codeNode.setAttribute('data-chat-path-column', String(pathTarget.column));
-      }
+      markChip(codeNode, pathTarget);
+    });
+    // A named link to a project file ("[the guide](docs/README.md)"): the sanitizer dropped its href and left the path
+    // (shared/safe-markdown.js). A path inside it that is already a chip keeps its own.
+    contentRoot.querySelectorAll('a[data-md-file]').forEach((link) => {
+      const match = /^(.*?)(?::(\d+)(?::(\d+))?)?$/.exec(link.getAttribute('data-md-file'));
+      link.removeAttribute('data-md-file');
+      if (link.hasAttribute('href') || !match[1] || link.querySelector('[data-chat-path-open]')) return;
+      markChip(link, { path: match[1], line: Number(match[2]) || null, column: Number(match[3]) || null });
+      if (!link.hasAttribute('title')) link.setAttribute('title', match[0]);
     });
   }
 

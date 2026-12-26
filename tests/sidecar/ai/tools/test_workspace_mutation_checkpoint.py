@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import json
 
 import pytest
 
@@ -17,7 +18,7 @@ from tests.sidecar.ai.tools.test_workspace_mutation_journal import _create_recor
 def pinned(tmp_path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()
-    store = WorkspaceMutationJournalStore(tmp_path / "recovery")
+    store = WorkspaceMutationJournalStore(tmp_path / "workspace-recovery")
     record = _create_record(workspace, 1, state="in_progress", operation_status="applied")
     assert store.write_transition(record, workspace_root=workspace).ok
     reference = mutation_reference(record)
@@ -212,7 +213,7 @@ def test_application_reconciliation_targets_only_abandoned_preparation(pinned, c
 
 
 @pytest.mark.parametrize("confirmed", [False, True])
-def test_discard_never_writes_a_runtime_checkpoint(pinned, confirmed, monkeypatch):
+def test_discard_never_writes_a_runtime_checkpoint(pinned, confirmed):
     from types import SimpleNamespace
 
     from sidecar.ai.routing.mutation_run_settlement import discard_approval_mutations
@@ -223,18 +224,50 @@ def test_discard_never_writes_a_runtime_checkpoint(pinned, confirmed, monkeypatc
         assert transition("confirm").ok
     path = store.live_owner_path(ref["workspace_id"], ref["change_set_id"])
     live.acquire_live_owner(path, session_id=record["session_id"], turn_id=record["turn_id"])
-    monkeypatch.setattr("sidecar.ai.routing.mutation_run_settlement.run_journal_owner",
-                        lambda _run: (store, str(workspace)))
+    # A real config so run_journal_store resolves the store and the
+    # checkpoint guard is actually exercised (a None config returns early).
+    config = SimpleNamespace(electron_state_root=str(store.version_root.parent.parent),
+        tools_workspace_root=str(workspace))
     plan = SimpleNamespace(change_set_id=ref["change_set_id"], session_id=record["session_id"],
         request_id=record["turn_id"], request_context=None, outcomes=[])
     before = store.journal_path(ref["workspace_id"], ref["change_set_id"]).read_bytes()
     try:
-        discard_approval_mutations(plan, config=None)
+        discard_approval_mutations(plan, config=config)
         assert store.journal_path(ref["workspace_id"], ref["change_set_id"]).read_bytes() == before
         with live.recovery_ownership(path) as abandoned:
             assert not abandoned
     finally:
         live.release_live_owner(path, session_id=record["session_id"], turn_id=record["turn_id"])
+
+
+def test_checkpoint_bound_during_settlement_keeps_lock(pinned, monkeypatch):
+    from types import SimpleNamespace
+
+    from sidecar.ai.routing import mutation_run_settlement as settlement
+    from sidecar.ai.tools import workspace_mutation_live_owner as live
+
+    store, workspace, record, ref, _binding, transition = pinned
+    path = store.live_owner_path(ref["workspace_id"], ref["change_set_id"])
+    scope = {"session_id": record["session_id"], "turn_id": record["turn_id"]}
+    live.acquire_live_owner(path, **scope)
+    config = SimpleNamespace(electron_state_root=str(store.version_root.parent.parent),
+                             tools_workspace_root=str(workspace))
+    run = SimpleNamespace(**scope, logical_turn_id=record["turn_id"],
+                          _jenny_change_set_id=ref["change_set_id"],
+                          kernel=SimpleNamespace(_config=config))
+
+    def bind_after_read(*args, **kwargs):
+        assert transition("bind").ok
+        return False
+
+    monkeypatch.setattr(settlement, "has_runtime_checkpoint", bind_after_read)
+    try:
+        settlement.settle_run_change_set(run, reason="done")
+        assert live.is_held_owner(path, **scope)
+        loaded = store.load(ref["workspace_id"], ref["change_set_id"])
+        assert has_runtime_checkpoint(loaded.record, allow_preparing=True)
+    finally:
+        live.release_live_owner(path, **scope)
 
 
 def test_runtime_prepare_confirm_claim_uses_same_owner(pinned, monkeypatch):
@@ -267,6 +300,45 @@ def test_runtime_prepare_confirm_claim_uses_same_owner(pinned, monkeypatch):
     live.release_live_owner(path, session_id=record["session_id"], turn_id=record["turn_id"])
 
 
+def test_failed_publication_and_failed_release_still_free_the_live_lock(pinned, monkeypatch):
+    """JB-310: the binding stays as evidence, and recovery can reach the journal without a restart."""
+    from types import SimpleNamespace
+
+    from sidecar.ai.tools import workspace_mutation_live_owner as live
+    from sidecar.runtime import decision_checkpoint, mutation_continuation
+    store, workspace, record, ref, binding, _transition = pinned
+    scope = {"session_id": record["session_id"], "turn_id": record["turn_id"]}
+    path = store.live_owner_path(ref["workspace_id"], ref["change_set_id"])
+    live.acquire_live_owner(path, **scope)
+    frozen = mutation_continuation.FrozenMutationCheckpoint(
+        store, str(workspace), json.dumps({**scope, "work_id": binding["work_id"]}), json.dumps(ref),
+        json.dumps([{"call_id": "call_1", "tool_id": "write_file"}]))
+    real = mutation_continuation.checkpoint_transition
+
+    def transition(*args, action, **kwargs):
+        if action == "release":
+            raise OSError("disk full")
+        return real(*args, action=action, **kwargs)
+
+    def no_publication(**_kwargs):
+        raise ValueError("publication_failed")
+
+    monkeypatch.setattr(mutation_continuation, "checkpoint_transition", transition)
+    monkeypatch.setattr(decision_checkpoint, "_exchange", no_publication)
+    attempt = SimpleNamespace(stream_id="stream_1", to_wire=lambda: binding["source_attempt"])
+    decision = {"decision_id": binding["decision_id"]}
+    snapshot = decision_checkpoint.DecisionSnapshot(
+        SimpleNamespace(work_id=binding["work_id"], source_attempt=attempt),
+        json.dumps({"decision": decision}).encode(), frozen)
+    with pytest.raises(ValueError, match="publication_failed"):
+        snapshot.suspend({"schema_version": 1, "request_id": "stream_1", "decision": decision},
+                         write_message=None, response_reader_factory=None, cancel_handle=None)
+    with live.recovery_ownership(path) as abandoned:
+        assert abandoned
+    loaded = store.load(ref["workspace_id"], ref["change_set_id"])
+    assert has_runtime_checkpoint(loaded.record, allow_preparing=True)
+
+
 def test_claim_contention_is_bounded_typed_and_path_free(pinned, monkeypatch):
     import time
     from types import SimpleNamespace
@@ -296,3 +368,34 @@ def test_claim_contention_is_bounded_typed_and_path_free(pinned, monkeypatch):
         assert caught.value.message == "mutation_checkpoint_claim_failed"
         assert caught.value.to_error_data()["effects"] == "none"
         assert store.journal_path(ref["workspace_id"], ref["change_set_id"]).read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    ("outcome", "waits"),
+    [
+        ({"success": False, "metadata": {"app_refused": True}}, True),
+        ({"success": False, "metadata": {"outcome": "conflict"}}, True),
+        ({"success": True, "metadata": {"changed": False}}, True),
+        ({"success": True, "metadata": {}}, False),
+    ],
+)
+def test_an_edit_that_changed_nothing_lets_the_next_card_wait(tmp_path, monkeypatch, outcome, waits):
+    """Row 186's ghost card: no journal exists after a refused edit, which is not a lost journal."""
+    from types import SimpleNamespace
+
+    from sidecar.ai.tools.workspace_mutation_journal_store import WorkspaceMutationJournalStore
+    from sidecar.runtime import mutation_continuation as continuation
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    store = WorkspaceMutationJournalStore(tmp_path / "recovery")
+    monkeypatch.setattr(continuation, "_owner", lambda *_: (store, str(workspace)))
+    context = SimpleNamespace(continuation_context=SimpleNamespace(
+        work_id="work_1", turn_id="turn_1", enclosing_session_id="session_1"))
+    plan = SimpleNamespace(change_set_id="00000000-0000-7000-8000-000000000001", request_context=context,
+                           outcomes=[SimpleNamespace(tool_name="edit_file", **outcome)])
+    if waits:
+        assert continuation.prepare_mutation_checkpoint(plan, [], config=None) is None
+    else:
+        with pytest.raises(ValueError, match="mutation_checkpoint_capture_failed"):
+            continuation.prepare_mutation_checkpoint(plan, [], config=None)

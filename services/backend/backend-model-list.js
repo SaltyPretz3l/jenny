@@ -12,6 +12,8 @@ const { normalizePreferredEngineType } = require('../shell-config-engines');
 const { managedServerKindForModel } = require('./ninfer-load-path');
 const { t } = require('../i18n-main');
 const { chatgptModelsEnabled } = require('./chatgpt-models-enabled');
+const { forcedLocalInference } = require('./api-provider-sidecar-config');
+const { forceLocalBlocks } = require('./session-lockdown-gate');
 const {
   apiProviderCatalogKey, apiProviderListPayload, withApiProviderEntries,
 } = require('./api-provider-runtime');
@@ -238,21 +240,29 @@ function listModels(service) {
     const teamEndpoint = desiredEngineType === 'openai-compatible'
       && resolveManagedServerOwner(service, resolveOpenAICompatibleApiUrl(service))?.kind === 'team-engine';
     // Signed-in ChatGPT models sit next to the local ones whatever engine runs; with them off none is listed.
-    const showChatgpt = chatgptModelsEnabled(service.configService);
+    // Under Force local they cannot run, so they are not even read (JB-433).
+    const showChatgpt = chatgptModelsEnabled(service.configService) && !forcedLocalInference(service);
     const fetchChatgpt = showChatgpt && desiredEngineType !== 'chatgpt'
       && service.chatgptAuthService?.hasCredential?.() === true;
     // The per-engine catalog reads are independent: they run together (each is a sidecar round trip). A
     // failed primary read fails the list; the other engines' catalogs are best effort.
     const read = async (engineType) => service.listModelsForEngine(engineType);
+    const readPrimary = () => {
+      if (teamEndpoint) return { data: [], available: true };
+      return forceLocalBlocks(service, desiredEngineType) ? { data: [], available: false } : read(desiredEngineType);
+    };
     const [primarySettled, ollamaSettled, chatgptSettled] = await Promise.allSettled([
-      teamEndpoint ? { data: [], available: true } : read(desiredEngineType),
+      readPrimary(),
       desiredEngineType !== 'ollama' ? read('ollama') : null,
       fetchChatgpt ? read('chatgpt') : null,
     ]);
     if (primarySettled.status === 'rejected') throw primarySettled.reason;
     const payload = primarySettled.value;
     let data = tagModelListEntries(payload.data, desiredEngineType);
-    if (desiredEngineType === 'openai-compatible' && payload.available !== false && data.length > 0) {
+    // Row 262 E: a llama-server loaded text only for one load answers "no vision" for a model that
+    // has it; that answer is not remembered, so the next load still offers images.
+    const textOnlyServer = service.options?.getLlamaServerManager?.()?.getStatus?.()?.textOnly === true;
+    if (desiredEngineType === 'openai-compatible' && payload.available !== false && data.length > 0 && !textOnlyServer) {
       rememberObservedCapabilities(service, data);
     }
     const primaryHasModels = data.length > 0;
@@ -351,15 +361,14 @@ function listModelsForEngine(service, engineType, options = {}) {
       || inferEngineTypeFromModel(service.currentModel || service.defaultModel)
       || 'mock'
     );
-    if (!service.sidecarClient) {
-      return Promise.resolve({
-        object: 'list',
-        active_model: service.currentModel || '',
-        engine_type: desiredEngineType,
-        available: false,
-      reason: t('main.backend.sidecarNotReady', 'Managed sidecar is not ready yet.'),
-        data: [],
-      });
+    const unavailable = (reason) => Promise.resolve({
+      object: 'list', active_model: service.currentModel || '', engine_type: desiredEngineType, available: false, reason, data: [],
+    });
+    if (!service.sidecarClient) return unavailable(t('main.backend.sidecarNotReady', 'Managed sidecar is not ready yet.'));
+    // Before the caches: a list read before Force local went on is not an answer now.
+    // Reading a catalog is contact too, so under Force local only an engine on this PC is asked (JB-433, JB-536).
+    if (forceLocalBlocks(service, desiredEngineType)) {
+      return unavailable(t('settings.apiProviders.errorForceLocal', 'Force local inference is on, so Jenny does not contact this address. Turn it off under Local use.'));
     }
     const inspectModelId = String(options?.inspectModelId || '').trim();
     const cacheKey = `${desiredEngineType}::${inspectModelId}`;

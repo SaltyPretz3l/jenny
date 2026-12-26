@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
@@ -179,6 +180,8 @@ def validate_provider_tool_call_limits(
 
 def canonicalize_tool_call_arguments(
     tool_calls: tuple[ToolCallRequest, ...],
+    *,
+    workspace_root: str | os.PathLike[str] | None = None,
 ) -> tuple[
     tuple[ToolCallRequest, ...],
     list[dict[str, str]],
@@ -188,6 +191,10 @@ def canonicalize_tool_call_arguments(
 
     Runs after ``canonicalize_tool_calls``, which already stripped the
     sidecar-only plan-artifact capability from every call's arguments.
+
+    ``workspace_root`` is the request's bound root. A simple git path operand
+    is pinned behind ``--`` only when it exists under that root (and the call's
+    ``cwd``); without a root nothing is pinned.
     """
 
     canonical_calls: list[ToolCallRequest] = []
@@ -205,6 +212,20 @@ def canonicalize_tool_call_arguments(
         except ToolExecutionFailure as error:
             conflicts.append((call, error))
             continue
+        # Pin simple implicit paths before policy, approval and dispatch see the call.
+        command = arguments.get("command")
+        if call.tool_id == "run_command" and isinstance(command, str):
+            from sidecar.ai.tools.builtins.shell_git_security import explicit_git_read_paths
+
+            cwd = arguments.get("cwd")
+            arguments = {
+                **arguments,
+                "command": explicit_git_read_paths(
+                    command,
+                    root=workspace_root,
+                    cwd=cwd if isinstance(cwd, str) else None,
+                ),
+            }
         canonical_call = call
         if arguments != call.arguments:
             canonical_call = replace(call, arguments=arguments)

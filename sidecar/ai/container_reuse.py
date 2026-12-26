@@ -33,6 +33,7 @@ from typing import Any
 
 from sidecar.ai.config import RuntimeConfig
 from sidecar.ai.container_mcp_connect import MCPConnectPlan
+from sidecar.ai.container_slots import SECOND_SLOT, bound_slot
 from sidecar.ai.engines.load_cancel import bound_load_cancel_handle
 from sidecar.ai.model_profile_resolution import _apply_context_length_override
 from sidecar.runtime.diagnostics import log_event
@@ -116,12 +117,24 @@ class ReusePlan:
         return found
 
     def reusable_mcp(self, plan: MCPConnectPlan, *, final: bool = True) -> Any:
-        """The previous live client when ``plan`` is unchanged and every server is healthy."""
+        """The previous live client when ``plan`` is unchanged and every server is healthy.
+
+        A second stack shares the first one's client as it is. Only the client's default timeout
+        may differ (a cloud turn's is longer): every tool call carries its own. A server that is
+        down is the first stack's to retry.
+        """
         from sidecar.ai.mcp.client_reuse import is_reusable
 
-        client = self.reusable(MCP_CLIENT, plan, final=False)
-        if client is not None and not is_reusable(client, plan.servers):
-            client = None
+        if bound_slot() == SECOND_SLOT:
+            recorded = getattr(self._previous, "reuse_keys", {}).get(MCP_CLIENT)
+            same = recorded is not None and plan == replace(
+                recorded, request_timeout_seconds=plan.request_timeout_seconds
+            )
+            client = getattr(self._previous, MCP_CLIENT) if same else None
+        else:
+            client = self.reusable(MCP_CLIENT, plan, final=False)
+            if client is not None and not is_reusable(client, plan.servers):
+                client = None
         if final:
             self._keys[MCP_CLIENT] = plan
             (self._rebuilt if client is None else self._reused).append(MCP_CLIENT)

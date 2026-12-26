@@ -57,8 +57,8 @@ const START_GRACE_MS = 2 * HOUR_MS;
 const FAILED = 'team_jenny_failed';
 const PASS_THROUGH = new Set(['team_chat_not_found', 'member_revoked', 'member_pending', 'team_unavailable', 'team_jenny_not_in_dm']);
 // The quiet lines' fixed English fallback; the renderer words them from `brief_note`. No name, no number.
-const NOTE_TEXT = Object.freeze({ missed: "Today's daily brief did not run.", nothing: 'Nothing new since the last brief. No brief today.',
-  paused: 'The daily brief is paused.' });
+const NOTE_TEXT = Object.freeze({ missed: "Today's daily summary did not run.", nothing: 'Nothing new since the last one. No summary today.',
+  paused: 'The daily summary is paused.' });
 
 /** Whether daily briefs are on (default on; off with their own switch or with channel @Jenny's). */
 function briefsEnabled(env = process.env) {
@@ -189,6 +189,9 @@ function createChannelBriefs({
     return written;
   }
 
+  // When the brief runs next, as an instant: the host's clock decides it, and a reader's PC may be in another time zone.
+  const nextAt = (brief) => { const due = brief ? nextDue(brief, clock()) : null; return due === null ? null : new Date(due).toISOString(); };
+
   function get({ deviceId, channelId }) {
     const refused = admitOp(deviceId, channelId);
     if (refused) return refused;
@@ -199,7 +202,7 @@ function createChannelBriefs({
     const listed = (attempt(projects, []) || []).filter((row) => typeof row?.project_id === 'string')
       .map((row) => ({ project_id: row.project_id, name: typeof row.name === 'string' && row.name ? row.name : row.project_id }));
     const options = kind === 'team' || kind === 'channel' ? projectOptions(directory, listed, audienceOf(channelId)) : [];
-    return { ok: true, brief: found ? briefView(found) : null, projects: options };
+    return { ok: true, brief: found ? briefView(found) : null, next_at: nextAt(found), projects: options };
   }
 
   async function set({ live, deviceId, channelId, params }) {
@@ -209,12 +212,13 @@ function createChannelBriefs({
     const { expected_rev: expectedRev, ...settings } = params;
     const kind = channelKind(channelId);
     if (!Number.isSafeInteger(expectedRev) || expectedRev < 0 || !isBriefSettings(settings) || !coversFitChannel(settings.covers, kind)) return invalid();
-    if (settings.model !== null && attempt(() => offers(settings.model), false) !== true) return hostFailure('invalid', 'conversation_model_not_offered');
+    // Turning one off is never refused for what it reads, its model or its PC: only what will run is checked.
+    if (settings.on && settings.model !== null && attempt(() => offers(settings.model), false) !== true) return hostFailure('invalid', 'conversation_model_not_offered');
     const R = audienceOf(channelId);
     if (R.size === 0) return unavailable();
     const source = saveRefusal({ brief: { channel_id: channelId, covers: settings.covers }, R, directory, sessions });
-    if (source) return hostFailure('forbidden', source);
-    if (settings.runs_on !== null && (!R.has(settings.runs_on) || attempt(() => directory.memberActor(settings.runs_on))?.state !== 'active')) {
+    if (settings.on && source) return hostFailure('forbidden', source);
+    if (settings.on && settings.runs_on !== null && (!R.has(settings.runs_on) || attempt(() => directory.memberActor(settings.runs_on))?.state !== 'active')) {
       return hostFailure('forbidden', 'team_brief_pc_forbidden');
     }
     const all = readAll();
@@ -238,7 +242,7 @@ function createChannelBriefs({
     if (written?.ok !== true) return written ?? unavailable();
     log('INFO', 'team_channel_brief.set', { channel_kind: kind, on: settings.on });
     arm();
-    return { ok: true, brief: briefView(record) };
+    return { ok: true, brief: briefView(record), next_at: nextAt(record) };
   }
 
   function run({ deviceId, channelId }) {

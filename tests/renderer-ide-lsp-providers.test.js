@@ -108,7 +108,9 @@ function setup(options = {}) {
   const fakeMonaco = makeMonaco(options);
   const fakeBridge = makeBridge();
   const applied = [];
-  const edits = { apply: async (edit, opts) => { applied.push({ edit, opts }); return options.applyOutcome || { applied: true }; } };
+  const project = { epoch: 1 };
+  const edits = { mark: () => project.epoch, isStale: (since) => since !== project.epoch,
+    apply: async (edit, opts) => { applied.push({ edit, opts }); return options.applyOutcome || { applied: true }; } };
   const providers = createIdeLspProviders({
     getMonaco: () => fakeMonaco.monaco,
     bridge: fakeBridge.bridge,
@@ -118,7 +120,7 @@ function setup(options = {}) {
     uriOfPath,
   });
   const provider = (kind, languageId = 'python') => fakeMonaco.registrations.find((r) => r.kind === kind && r.languageId === languageId).provider;
-  return Object.assign({ providers, applied, provider, answers: fakeBridge.bridge.answers }, fakeMonaco, fakeBridge);
+  return Object.assign({ providers, applied, provider, project, answers: fakeBridge.bridge.answers }, fakeMonaco, fakeBridge);
 }
 
 const position = { lineNumber: 3, column: 5 };
@@ -414,7 +416,7 @@ test('rename asks the server, hands the edit to edits.apply and returns no edits
   assert.deepEqual(result, { edits: [] });
   assert.equal(ctx.applied.length, 1);
   assert.equal(ctx.applied[0].edit, workspaceEdit);
-  assert.deepEqual(ctx.applied[0].opts, { kind: 'rename', title: 'Rename old to new', oldName: 'old', newName: 'new' });
+  assert.deepEqual(ctx.applied[0].opts, { kind: 'rename', title: 'Rename old to new', oldName: 'old', newName: 'new', since: 1 });
   assert.deepEqual(ctx.requests.at(-1).opts.params, { position: lspPosition, newName: 'new' });
 });
 
@@ -503,12 +505,24 @@ test('quick fixes: only near a diagnostic, and the chosen fix runs through edits
 
   const run = ctx.commands.get(COMMAND_ID);
   await run(null, offered.actions[0].command.arguments[0]);
-  assert.deepEqual(ctx.applied.at(-1), { edit: fixEdit, opts: { kind: 'fix', title: 'Change spelling to label' } });
+  assert.deepEqual(ctx.applied.at(-1), { edit: fixEdit, opts: { kind: 'fix', title: 'Change spelling to label', since: 1 } });
   await run(null, offered.actions[1].command.arguments[0]);
   const executed = ctx.requests.at(-1);
   assert.equal(executed.method, 'workspace/executeCommand');
   assert.deepEqual(executed.opts.params, { command: 'x.run', arguments: [1, 2] });
   assert.equal(executed.opts.path, 'a.ts');
+});
+
+test('a project change while the server answers: the edit carries the old mark and no command is sent (JB-462)', async () => {
+  const ctx = setup();
+  ctx.providers.start();
+  ctx.setReady('python', true);
+  ctx.answers.set('textDocument/rename', () => { ctx.project.epoch = 2; return { ok: true, result: { changes: [] } }; });
+  await ctx.provider('Rename').provideRenameEdits(makeModel('a.py', 'python'), position, 'new', noToken);
+  assert.equal(ctx.applied.at(-1).opts.since, 1, 'the mark is from before the question');
+  ctx.answers.set('codeAction/resolve', () => { ctx.project.epoch = 3; return { ok: true, result: { title: 'Fix', command: { command: 'x.run' } } }; });
+  await ctx.commands.get(COMMAND_ID)(null, { path: 'a.py', languageId: 'python', action: { title: 'Fix', data: 1 } });
+  assert.equal(ctx.requests.at(-1).method, 'codeAction/resolve');
 });
 
 test('a quick fix the server left unresolved is resolved first, and a refused edit skips its command', async () => {

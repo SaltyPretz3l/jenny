@@ -53,7 +53,6 @@ const browserTool = require('./builtin/browser-tool');
 function createDefaultRegistry(options = {}) {
   const registry = new ToolRegistry();
   registry.registerTool(withManifestSchema(jennyStatusTool));
-  for (const tool of require('./builtin/session-runtime-tools')) registry.registerTool(withManifestSchema(tool));
   registry.registerTool(withManifestSchema(exitPlanModeTool));
   registry.registerTool(withManifestSchema(askUserTool));
   registry.registerTool(withManifestSchema(proposeGitActionTool));
@@ -61,8 +60,11 @@ function createDefaultRegistry(options = {}) {
   registry.registerTool(withManifestSchema(proposeSessionTool));
   registry.registerTool(withManifestSchema(completeSessionHandoffTool));
   registry.registerTool(withManifestSchema(sessionMessageTool));
+  registry.registerTool(withManifestSchema(require('./builtin/message-helper-tool'))); // row 257 Wave 6: helpers only
   // Row 69 W4b: the bundled app guide; flag-less and read-only, so it is always registered.
   registry.registerTool(withManifestSchema(jennyHelpTool));
+  // Look again at a picture attached earlier; offered only in a chat that has one (backend/chat-picture-tool-gate.js).
+  registry.registerTool(withManifestSchema(require('./builtin/view-picture-tool')));
   // Row 224 B6: read-only, flag-less listing of the project's build, run and test targets.
   registry.registerTool(withManifestSchema(listBuildTargetsTool));
   // Row 224 C8c: read-only language-server questions, answered from the editor's own servers.

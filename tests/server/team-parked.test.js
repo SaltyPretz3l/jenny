@@ -127,8 +127,8 @@ test('store: createTeamParkedStore needs a profile folder', () => {
 function world(t, { policy = {}, writers = 2, files = {}, eligible = true, project = P, enabled = true, prompter = ALICE, isWriter = () => true } = {}) {
   const dir = tempProfile(t);
   const state = { clock: T0, files: new Map(Object.entries(files)), eligible, calls: { eligible: 0, answer: [], close: [] },
-    audit: [], rows: new Map(), published: [] };
-  const read = { ok: true, review_mode: 'any_writer', protected_paths: [], approval_ttl_ms: LIMITS.APPROVAL_TTL_DEFAULT_MS, ...policy };
+    audit: [], rows: new Map(), published: [], cards: new Map(), onRead: () => {} };
+  const read = state.policy = { ok: true, review_mode: 'any_writer', protected_paths: [], approval_ttl_ms: LIMITS.APPROVAL_TTL_DEFAULT_MS, ...policy };
   const approvals = {
     projectOf: () => project,
     prompterFor: () => prompter,
@@ -149,7 +149,9 @@ function world(t, { policy = {}, writers = 2, files = {}, eligible = true, proje
   };
   const parked = createTeamParked({
     userDataPath: dir, review, approvals, service, timers: TIMERS, clock: () => state.clock, enabled, isWriter,
+    cardDigest: (approvalId) => state.cards.get(approvalId) ?? null,
     folders: { readListed: async (_project, relative) => {
+      state.onRead();
       const bytes = state.files.get(relative);
       if (bytes === REFUSED) return { ok: false, reason: 'download_changed' }; // there, but the confined read refuses it
       return bytes === undefined ? { ok: false, absent: true } : { ok: true, size: bytes.length, bytes };
@@ -157,7 +159,7 @@ function world(t, { policy = {}, writers = 2, files = {}, eligible = true, proje
     pool: () => ({ turnRoute: { eligible: () => { state.calls.eligible += 1; return state.eligible; } } }),
     publish: (type, payload) => state.published.push([type, payload]),
   });
-  const host = { parkedDecisions: {
+  const host = { sessionTurnActors: { seedResumeCaller: (...args) => { state.seeded = args; } }, parkedDecisions: {
     get: (id) => state.rows.get(id) ?? null,
     list: ({ statuses }) => [...state.rows.values()].filter((row) => statuses.includes(row.status)),
   } };
@@ -166,9 +168,17 @@ function world(t, { policy = {}, writers = 2, files = {}, eligible = true, proje
   const store = createTeamParkedStore({ userDataPath: dir });
   const meta = (n = 1) => { store.open(); return store.get(record(n).approval_id); };
 
-  // Row 186's wait for call `n` exists and the backend reports it parked; resolves once the record is written.
+  // The live card of call `n` opens: its file's digest is taken now (project-changes-track.js `cardOpened`).
+  function openCard(n = 1, target = 'src/a.css') {
+    const bytes = state.files.get(target);
+    state.cards.set(record(n).approval_id, Promise.resolve(bytes === REFUSED ? { ok: false, path: target }
+      : { ok: true, path: target, existed: bytes !== undefined, sha256: bytes === undefined ? null : sha(bytes) }));
+  }
+  // Row 186's wait for call `n` exists and the backend reports it parked; resolves once the record is written. The card
+  // opened just before, unless the test opened it itself or asks for none.
   async function park(n = 1, { toolName = 'write_file', toolInput = { path: 'src/a.css' }, parkedAtMs = state.clock,
-    expiresInMs = 7 * 24 * HOUR } = {}) {
+    expiresInMs = 7 * 24 * HOUR, card = true } = {}) {
+    if (card && !state.cards.has(record(n).approval_id)) openCard(n, toolInput.path);
     const row = { parked_id: `parked_id${n}`, session_id: SESSION, call_id: `call${n}`, tool_name: toolName, status: 'parked',
       preview: `write ${n}`, parked_at: parkedAtMs, expires_at: parkedAtMs + expiresInMs };
     state.rows.set(row.parked_id, row);
@@ -180,7 +190,7 @@ function world(t, { policy = {}, writers = 2, files = {}, eligible = true, proje
     decision_revision: `parked_id${n}`, stream_id: 'stream_1', approved: true, ...params } });
   const answer = (n, params, memberId = BOB) => parked.answer({ command: command(n, params), memberId, recheck: () => null });
   const kinds = () => state.audit.map((entry) => entry.kind);
-  return { state, parked, park, command, answer, meta, kinds, host, dir };
+  return { state, parked, store, openCard, park, command, answer, meta, kinds, host, dir };
 }
 
 const reasonOf = (value) => value?.error?.reason ?? null;
@@ -220,6 +230,24 @@ test('onParked writes no record for a conversation in no project or with no know
   const unknown = world(t, { prompter: null });
   await unknown.park(1);
   assert.equal(unknown.meta(1), null);
+});
+
+// JB-441 (a): a teammate's edit while the card was live is a changed file, not the file the card was about.
+test('onParked keeps the digest of when the live card opened, and writes no record for a file with none', async (t) => {
+  const w = world(t, { files: { 'src/a.css': Buffer.from('as read') } });
+  w.openCard(1);
+  w.state.files.set('src/a.css', Buffer.from('a teammate wrote this'));
+  await w.park(1);
+  assert.equal(w.meta(1).target_sha256, sha('as read'));
+  assert.equal(reasonOf(await w.answer(1, {})), 'team_approval_target_changed');
+  assert.deepEqual(w.state.calls.answer, []);
+  await w.park(2, { card: false });
+  assert.equal(w.meta(2), null, 'no digest: the sweep closes the wait');
+  w.openCard(3, 'src/other.css');
+  await w.park(3);
+  assert.equal(w.meta(3), null, 'a digest of another file is none');
+  await w.park(4, { card: false, toolName: 'read_file' });
+  assert.notEqual(w.meta(4), null, 'a call that writes no file needs none');
 });
 
 // ---------------------------------------------------------------- mayPark
@@ -307,6 +335,15 @@ test('answer: an Allow of an unchanged file with an eligible GPU audits, then re
   assert.equal(w.state.calls.eligible, 1);
   assert.deepEqual(w.state.calls.answer, [{ parked_id: 'parked_id1', decision: 'approve' }]);
   assert.equal(w.meta(1), null);
+});
+
+test('answer: an Allow kept for a GPU keeps what changed in the record during the file read (JB-441)', async (t) => {
+  const w = world(t, { files: { 'src/a.css': Buffer.from('same') }, eligible: false });
+  await w.park(1);
+  const reviewer = { member_id: BOB, by: ALICE, at: '2026-12-07T10:00:00.000Z', note: 'please look' };
+  w.state.onRead = () => { w.parked.tagParked({ sessionId: SESSION, approvalId: record(1).approval_id, reviewer }); };
+  assert.deepEqual(await w.answer(1, {}), { ok: true, state: 'ready_waiting_gpu' });
+  assert.deepEqual(w.meta(1).requested_reviewer, reviewer);
 });
 
 test('answer: an Allow with no eligible GPU keeps the decision as ready_waiting_gpu and resumes nothing', async (t) => {
@@ -456,6 +493,7 @@ test('sweep: no orphan is closed while a record is still being written', async (
   const row = { parked_id: 'parked_id1', session_id: SESSION, call_id: 'call1', tool_name: 'write_file', status: 'parked',
     parked_at: T0, expires_at: T0 + HOUR };
   w.state.rows.set(row.parked_id, row);
+  w.openCard(1);
   w.parked.onParked({ approvalId: record(1).approval_id, streamId: 'stream_1', parked: row, toolInput: { path: 'src/a.css' } });
   await w.parked.sweep();
   assert.deepEqual(w.state.calls.close, []);
@@ -506,6 +544,38 @@ test('Resume now re-checks the role of the member who allowed it: one no longer 
   assert.equal(reasonOf(await w.parked.resume({ command: w.command(1), memberId: ALICE, recheck: () => null })), 'team_approval_not_ready');
   assert.deepEqual(w.state.calls.answer, []);
   assert.deepEqual([w.meta(1).state, w.meta(1).decision], ['parked', null]);
+});
+
+// JB-441 (b): the file read takes time; the giver's role and the policy are asked again after it.
+test('Resume now: an Allow whose giver lost the role during the file read goes back to waiting', async (t) => {
+  let writer = true;
+  const w = world(t, { files: { 'src/a.css': Buffer.from('same') }, eligible: false, isWriter: () => writer });
+  await w.park(1);
+  await w.answer(1, {});
+  Object.assign(w.state, { eligible: true, onRead: () => { writer = false; } });
+  assert.equal(reasonOf(await w.parked.resume({ command: w.command(1), memberId: ALICE, recheck: () => null })), 'team_approval_not_ready');
+  assert.deepEqual([w.state.calls.answer, w.meta(1).state, w.meta(1).decision], [[], 'parked', null]);
+  writer = true;
+  assert.notEqual(reasonOf(await w.answer(1, {})), null, 'the role goes again during this read');
+  assert.deepEqual([w.state.calls.answer, w.kinds()], [[], ['approval_decided']], 'an Allow by one who is no writer is not audited');
+});
+
+test('a review policy tightened during the file read refuses the Allow and the resume', async (t) => {
+  const w = world(t, { files: { 'src/a.css': Buffer.from('same') }, eligible: false });
+  await w.park(1);
+  await w.park(2);
+  await w.answer(1, {}, ALICE);
+  Object.assign(w.state, { eligible: true, onRead: () => { w.state.policy.review_mode = 'second_eyes'; } });
+  assert.equal(reasonOf(await w.parked.resume({ command: w.command(1), memberId: BOB, recheck: () => null })), 'team_second_eyes_self_approval');
+  assert.equal(w.meta(1).state, 'parked', 'the forbidden Allow is dropped (JB-526)');
+  w.state.policy.review_mode = 'any_writer';
+  assert.equal(reasonOf(await w.answer(2, {}, ALICE)), 'team_second_eyes_self_approval');
+  assert.deepEqual([w.state.calls.answer, w.kinds()], [[], ['approval_decided']], 'only the first Allow is in the audit');
+  Object.assign(w.state, { eligible: false, onRead: () => {} });
+  await w.answer(2, {}, ALICE); // kept for a GPU under any_writer, then the policy forbids it: a peer may answer (JB-526)
+  w.state.eligible = true;
+  w.state.policy.review_mode = 'second_eyes';
+  assert.deepEqual([await w.answer(2, {}, BOB), w.state.seeded], [{ ok: true }, [SESSION, ALICE]], 'and the resumed turn is the prompter\'s');
 });
 
 test('a target the confined read refuses (a hard link, a link) is never resumed: no record at park, changed at resume', async (t) => {

@@ -84,6 +84,8 @@ function service(t, overrides = {}) {
     isLibraryFull: overrides.isLibraryFull || (() => false),
     ...(overrides.isOllamaName ? { isOllamaName: overrides.isOllamaName, ollamaCheckMs: overrides.ollamaCheckMs } : {}),
     ...(overrides.fsImpl ? { fsImpl: overrides.fsImpl } : {}),
+    ...(overrides.retryDelaysMs ? { retryDelaysMs: overrides.retryDelaysMs } : {}),
+    ...(overrides.logger ? { logger: overrides.logger } : {}),
     saveModel: overrides.saveModel || (async (entry) => { calls.save.push(entry); return { ok: true, modelTag: entry.tag }; }),
   });
   // `staging` is where the files gather (the scan skips it); `dir` is the folder's name once all are verified.
@@ -176,6 +178,104 @@ test('a checksum mismatch fails the job and the file is gone', async (t) => {
   assert.equal(fs.existsSync(path.join(dir, `${SHARD2}.jenny-partial`)), false);
   assert.equal(fs.existsSync(path.join(dir, SHARD2)), false);
   assert.equal(calls.save.length, 0);
+});
+
+// A downloader that fails `failures` times with `reason` on the named file (leaving 7 more bytes in its partial,
+// as a stalled transfer does), then behaves like writingDownload.
+function stallingDownload(calls, { reason, failures, on = SHARD1 }) {
+  const inner = writingDownload(calls);
+  let left = failures;
+  return async (options) => {
+    if (path.basename(options.partialPath) !== `${on}.jenny-partial` || left <= 0) return inner(options);
+    left -= 1;
+    calls.push(options);
+    let have = 0;
+    try { have = fs.statSync(options.partialPath).size; } catch (_error) { /* new */ }
+    fs.writeFileSync(options.partialPath, Buffer.alloc(have + 7, 1));
+    options.onProgress?.({ receivedBytes: have + 7, totalBytes: options.bytes });
+    return { ok: false, reason };
+  };
+}
+
+const FAST = [0, 0];
+const attemptsOn = (calls, name) => calls.filter((call) => path.basename(call.partialPath) === `${name}.jenny-partial`).length;
+
+test('a stalled file is retried and resumes from its kept partial, so the job finishes', async (t) => {
+  const calls = { download: [] };
+  const lines = [];
+  const logger = (level, event, fields) => lines.push([level, event, fields]);
+  const { svc, dir, calls: seen } = service(t, {
+    download: stallingDownload(calls.download, { reason: 'download_inactivity', failures: 1 }), retryDelaysMs: FAST, logger,
+  });
+  assert.deepEqual(await svc.start({ repo: REPO, versionId: 'UD-Q4_K_XL' }), { ok: true });
+  await svc.whenIdle();
+  assert.equal((await svc.status()).state, 'done');
+  assert.equal(attemptsOn(calls.download, SHARD1), 2, 'one stall, one retry');
+  assert.equal(attemptsOn(calls.download, SHARD2), 1, 'the next file is not retried');
+  assert.equal(fs.statSync(path.join(dir, SHARD1)).size, 100);
+  assert.equal(seen.save.length, 1);
+  assert.deepEqual(lines.filter(([, event]) => event === 'hf_gguf_download.retry').map(([, , fields]) => fields),
+    [{ reason: 'download_inactivity', attempt: 1 }]);
+});
+
+test('a stalled file that never recovers fails after three attempts with the original reason', async (t) => {
+  const calls = { download: [] };
+  const { svc } = service(t, {
+    download: stallingDownload(calls.download, { reason: 'response_timeout', failures: 9 }), retryDelaysMs: FAST,
+  });
+  await svc.start({ repo: REPO, versionId: 'UD-Q4_K_XL' });
+  await svc.whenIdle();
+  const status = await svc.status();
+  assert.equal(status.state, 'failed');
+  assert.equal(status.reason, 'response_timeout');
+  assert.equal(attemptsOn(calls.download, SHARD1), 3);
+  assert.equal(attemptsOn(calls.download, SHARD2), 0);
+});
+
+test('a dropped connection (download_failed) is retried too', async (t) => {
+  const calls = { download: [] };
+  const { svc } = service(t, {
+    download: stallingDownload(calls.download, { reason: 'download_failed', failures: 2, on: SHARD2 }), retryDelaysMs: FAST,
+  });
+  await svc.start({ repo: REPO, versionId: 'UD-Q4_K_XL' });
+  await svc.whenIdle();
+  assert.equal((await svc.status()).state, 'done');
+  assert.equal(attemptsOn(calls.download, SHARD2), 3);
+});
+
+test('a permanent refusal is never retried', async (t) => {
+  for (const reason of ['hf_gated', 'not_found', 'sha256_mismatch', 'insufficient_space', 'size_mismatch', 'partial_rejected']) {
+    const calls = { download: [] };
+    const { svc } = service(t, { download: stallingDownload(calls.download, { reason, failures: 9 }), retryDelaysMs: FAST });
+    await svc.start({ repo: REPO, versionId: 'UD-Q4_K_XL' });
+    await svc.whenIdle();
+    const status = await svc.status();
+    assert.equal(status.state, 'failed', reason);
+    assert.equal(status.reason, reason);
+    assert.equal(attemptsOn(calls.download, SHARD1), 1, `${reason} is tried once`);
+  }
+});
+
+test('a cancel is never retried and a cancel during the backoff wait ends the job at once', async (t) => {
+  const calls = { download: [] };
+  const cancelled = service(t, { download: stallingDownload(calls.download, { reason: 'cancelled', failures: 9 }), retryDelaysMs: FAST });
+  await cancelled.svc.start({ repo: REPO, versionId: 'UD-Q4_K_XL' });
+  await cancelled.svc.whenIdle();
+  assert.equal((await cancelled.svc.status()).state, 'cancelled');
+  assert.equal(attemptsOn(calls.download, SHARD1), 1);
+
+  const waiting = { download: [] };
+  const { svc, staging } = service(t, {
+    download: stallingDownload(waiting.download, { reason: 'download_inactivity', failures: 9 }), retryDelaysMs: [600_000, 600_000],
+  });
+  await svc.start({ repo: REPO, versionId: 'UD-Q4_K_XL' });
+  while (waiting.download.length < 1) await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve)); // the job is now in its backoff wait
+  assert.deepEqual(svc.cancel(), { ok: true });
+  await svc.whenIdle();
+  assert.equal((await svc.status()).state, 'cancelled');
+  assert.equal(attemptsOn(waiting.download, SHARD1), 1, 'no attempt after the cancel');
+  assert.equal(fs.statSync(path.join(staging, `${SHARD1}.jenny-partial`)).size, 7, 'the partial is kept');
 });
 
 test('not enough space is refused before the first byte with both figures, counting partial bytes', async (t) => {
@@ -322,7 +422,7 @@ test('production wiring saves the finished model as the entry "Add GGUF file" wr
   assert.deepEqual(await save({ modelPath: path.join(os.tmpdir(), 'nowhere.gguf'), dir, tag: 'other' }), { ok: false, reason: 'missing' });
   assert.equal(await tasks[0](), null, 'quit with nothing running settles at once');
   assert.equal(typeof wired.service.status, 'function');
-  assert.equal(registerHfGguf({ handle() { throw new Error('nothing registers'); } }, {}), null);
+  assert.equal(registerHfGguf({ handle() { throw new Error('nothing registers'); } }, { authorization: { authorize: () => true },}), null);
 });
 
 // Row 216 phase 2: main passes the storage root as `userDataPath`; a model only counts as inside Jenny's models
@@ -453,4 +553,32 @@ test('the Ollama name check compares the way the Add GGUF flow does, and a faili
   assert.equal(await check('qwen4-35b-a3b-ud-q4_k_xl'), false);
   assert.equal(await createOllamaNameCheck({ getOllamaTags: async () => { throw new Error('down'); } })('mistral'), false);
   assert.equal(await createOllamaNameCheck({})('mistral'), false, 'no source wired: nothing is taken');
+});
+
+test('the download folder: an unusable choice refuses instead of saving elsewhere, and a running job keeps its folder', async (t) => {
+  const { registerHfGguf } = require('../services/main/hf-gguf-ipc-handlers');
+  const userDataPath = path.dirname(fixture(t));
+  const blocked = path.join(userDataPath, 'a-file');
+  fs.writeFileSync(blocked, 'x');
+  const storage = { modelsDownloadDir: blocked };
+  const handlers = new Map();
+  let dialogs = 0;
+  const wired = registerHfGguf({ handle: (channel, handler) => handlers.set(channel, handler) }, {
+    userDataPath, repoRoot: userDataPath, authorization: { authorize: () => true },
+    getModelsRoot: () => path.join(userDataPath, 'models'), // the scan's own fallback
+    dialogImpl: { showOpenDialog: async () => { dialogs += 1; return { canceled: true }; } },
+    shellConfigService: {
+      getState: () => ({ storage }), getLocalEngines: () => ({}),
+      setModelsDownloadDir: (dir) => { storage.modelsDownloadDir = dir; },
+    },
+  });
+  wired.lister.listing = () => record();
+  assert.deepEqual(await wired.service.start({ repo: REPO, versionId: 'Q2_K' }), { ok: false, reason: 'folder_rejected' });
+  assert.equal(fs.existsSync(path.join(userDataPath, 'models')), false);
+  assert.equal((await handlers.get('llama-server:get-download-destination')({}, {})).destination, blocked);
+
+  wired.service.status = () => ({ ok: true, state: 'running' });
+  assert.deepEqual(await handlers.get('llama-server:choose-download-destination')({}, {}), { ok: false, reason: 'busy' });
+  assert.equal(dialogs, 0);
+  assert.equal(storage.modelsDownloadDir, blocked);
 });

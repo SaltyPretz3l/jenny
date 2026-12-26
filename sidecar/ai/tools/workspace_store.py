@@ -56,6 +56,8 @@ _quarantine_name = _ops.quarantine_name
 _recover_pending = _ops.recover_pending
 _store_failure = _ops.store_failure
 _unlink_if_identity = _ops.unlink_if_identity
+StoreWriteMode = _ops.StoreWriteMode
+_sync_written = _ops.sync_written
 
 logger = logging.getLogger(__name__)
 
@@ -295,8 +297,11 @@ class GuardedWorkspaceStore:
         payload: object,
         *,
         max_bytes: int = MAX_STORE_WRITE_BYTES,
+        durable: bool = True,
     ) -> StoredObject:
-        return self.write_bytes_atomic(ref, encode_json_payload(payload), max_bytes=max_bytes)
+        return self.write_bytes_atomic(
+            ref, encode_json_payload(payload), max_bytes=max_bytes, durable=durable
+        )
 
     def write_bytes_atomic(
         self,
@@ -305,14 +310,10 @@ class GuardedWorkspaceStore:
         *,
         max_bytes: int = MAX_STORE_WRITE_BYTES,
         mode: int | None = None,
+        durable: bool = True,
     ) -> StoredObject:
-        return self._write_bytes_atomic(
-            ref,
-            content,
-            max_bytes=max_bytes,
-            mode=mode,
-            exclusive=False,
-        )
+        write = StoreWriteMode(durable=durable)  # durable=False: see StoreWriteMode
+        return self._write_bytes_atomic(ref, content, max_bytes=max_bytes, mode=mode, write=write)
 
     def write_unique_bytes(
         self,
@@ -332,7 +333,7 @@ class GuardedWorkspaceStore:
                     content,
                     max_bytes=max_bytes,
                     mode=0o600,
-                    exclusive=True,
+                    write=StoreWriteMode(exclusive=True),
                 )
             except FileExistsError:
                 continue
@@ -524,7 +525,7 @@ class GuardedWorkspaceStore:
                         b"",
                         max_bytes=0,
                         mode=0o600,
-                        exclusive=True,
+                        write=StoreWriteMode(exclusive=True),
                     )
                 except FileExistsError:
                     pass
@@ -591,7 +592,7 @@ class GuardedWorkspaceStore:
         *,
         max_bytes: int,
         mode: int | None,
-        exclusive: bool,
+        write: StoreWriteMode,
     ) -> StoredObject:
         limit = bounded_workspace_store_limit(max_bytes, MAX_STORE_WRITE_BYTES)
         if len(content) > limit:
@@ -599,7 +600,7 @@ class GuardedWorkspaceStore:
         with self._lock:
             resolved = self._prepare(ref, create_parents=True)
             if resolved.leaf_identity is not None:
-                if exclusive:
+                if write.exclusive:
                     raise FileExistsError(self.display_path(ref))
                 if not stat_module.S_ISREG(resolved.leaf_identity.mode):
                     raise _store_failure("workspace store write target is not a regular file")
@@ -626,19 +627,19 @@ class GuardedWorkspaceStore:
                 with os.fdopen(fd, "wb") as handle:
                     handle.write(content)
                     handle.flush()
-                    os.fsync(handle.fileno())
+                    _sync_written(write, descriptor=handle.fileno())
                 self._revalidate(resolved)
                 if not _node_identity(temp_path).same_object(temp_identity):
                     raise _store_failure("workspace store temp identity changed")
                 os.chmod(temp_path, mode or existing_mode or 0o600)
                 self._before_operation(ref)
                 self._revalidate(resolved)
-                if exclusive:
+                if write.exclusive:
                     link_exclusive(temp_path, resolved.path)
                     temp_path.unlink()
                 else:
                     os.replace(temp_path, resolved.path)
-                fsync_directory(resolved.path.parent)
+                _sync_written(write, parent=resolved.path.parent)
             except FileExistsError:
                 _unlink_if_identity(
                     temp_path,

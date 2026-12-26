@@ -43,7 +43,7 @@ test('Runtime limits: one settings row per limit with the shared Default meta, t
   h.setSnapshot(capped);
   h.controller.bind(); await settle();
   const rows = [...h.limitsHost.querySelectorAll('.settings-field--row[data-settings-field^="runtime_limit_"]')];
-  assert.equal(rows.length, 11);
+  assert.equal(rows.length, 9);
   assert.equal(h.limitsHost.querySelectorAll('h3').length, 1, 'one title, no second heading');
   assert.equal(h.limitsHost.querySelector('.runs-row'), null, 'no work list here');
   const localTurns = limitInput(h, 'limit_local_runnable_turns');

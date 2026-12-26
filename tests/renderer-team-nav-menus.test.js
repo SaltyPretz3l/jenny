@@ -124,7 +124,7 @@ test('M3: the log has one instruction, hidden from sight and referenced by the l
   const help = h.window.document.getElementById(log.getAttribute('aria-describedby'));
   assert.equal(help.textContent, 'Arrow keys move between messages. R replies, L copies a link, Shift+F10 opens more actions.');
   assert.equal(help.classList.contains('sr-only'), true);
-  assert.equal(h.view.qa('[data-team-region="timeline"] .sr-only').length, 1, 'once per log, not once per message');
+  assert.equal(h.view.qa('[data-team-region="timeline"] .sr-only:not([data-team-log-announce])').length, 1, 'once per log, not once per message');
   assert.deepEqual([...log.querySelectorAll('.team-msg')].map((el) => el.tabIndex).sort(), [-1, 0], 'one tab stop');
   assert.ok([...log.querySelectorAll('.team-acts button')].every((el) => el.tabIndex === -1), 'the row buttons stay out of the tab order');
 });

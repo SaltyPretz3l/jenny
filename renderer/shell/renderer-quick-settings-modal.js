@@ -213,13 +213,15 @@
 
       function renderTheme() {
         const current = readAppearance();
+        // Following the system theme, the palette on screen is the system's, not the stored one.
+        const shown = appearanceUtils?.resolveEffectivePaletteId?.(current, windowRef) || current.paletteId;
         buildInventoryHtml(themeRow.control, inv('segmentedControl', {
           id: 'quickSettingsPalette',
           ariaLabel: jt('quickSettings.theme', 'Theme'),
-          value: current.paletteId,
+          value: shown,
           options: paletteOptions(presets),
         }));
-        showPaletteLabel(current.paletteId);
+        showPaletteLabel(shown);
       }
 
       themeRow.control.addEventListener('inv-segmented-change', (event) => {
@@ -228,7 +230,7 @@
         showPaletteLabel(paletteId);
         writeAdapterValue(
           adapters.appearance,
-          Object.assign({}, readAppearance(), { paletteId }),
+          Object.assign({}, readAppearance(), { paletteId, followSystemTheme: false }), // as in Settings: a pick ends following
           renderTheme,
           'appearance-palette'
         );

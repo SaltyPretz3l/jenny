@@ -11,7 +11,7 @@ const path = require('node:path');
 const { randomUUID, createHash } = require('node:crypto');
 const { mapWithConcurrency } = require('../bounded-concurrency');
 const { sandboxError, digest } = require('./sandbox-errors');
-const { removeSnapshot, inside, sandboxOmitSensitive, isOmittedEntry, omittedSummary } = require('./desktop-workspace-snapshot');
+const { removeSnapshot, inside, sandboxOmitSensitive, isGitStore, isOmittedEntry, omittedSummary } = require('./desktop-workspace-snapshot');
 const { removeFile } = require('../fs-remove-no-follow');
 const { PROTECTED_NAMES, foldName, isSyncExcluded, discoverProtectionPolicy, gitDirFromGitfile,
   protectionPolicy } = require('./sandbox-protected-paths');
@@ -73,6 +73,7 @@ async function scanFolder({ root, policy, limits, signal, omitSensitive = false 
         let real;
         try { real = path.resolve(await fs.realpath(full)); } catch { real = null; }
         if (real !== path.resolve(full)) { skipped.push({ path: relative, reason: 'link' }); continue; }
+        if (omitSensitive && await isGitStore(full)) continue; // a bare repository: its history holds what was committed once
         entries.set(relative, { dir: true });
         await visit(full, relative, depth + 1);
       } else if (info.isFile()) {

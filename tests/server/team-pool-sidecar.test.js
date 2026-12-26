@@ -15,6 +15,7 @@ const path = require('node:path');
 const { createHostedBackend } = require('../../services/host/service-composition');
 const { createPoolComposition } = require('../../server/team/pool-composition');
 const { terminalFor, waitFor } = require('./helpers/team-pool-fixture');
+const { failureReason, reasonText } = require('../../renderer/team/renderer-team-project-timeline');
 
 const MEMBER = Object.freeze({ kind: 'member', member_id: 'member_alice' });
 const REPLY = 'Hello from the pool node.';
@@ -127,5 +128,69 @@ test('a real sidecar streams a member turn through the pool gateway and fails cl
       await pool.stop();
       fs.rmSync(root, { recursive: true, force: true });
       fs.rmSync(runtimeHome, { recursive: true, force: true });
+    }
+  });
+
+// Sends the first words of a claimed stream job, then drops out the way a member's PC does.
+function failingNode(scheduler, nodeId, drop) {
+  const first = Buffer.from(`data: ${JSON.stringify({ id: 'chatcmpl-pool', object: 'chat.completion.chunk', created: 0, model: 'alpha',
+    choices: [{ index: 0, delta: { role: 'assistant', content: 'partial words ' }, finish_reason: null }] })}\n\n`);
+  let seq = 0;
+  let done = false;
+  const timers = [setInterval(() => {
+    scheduler.touchNode(nodeId);
+    if (done) return;
+    seq += 1;
+    const claimed = scheduler.claim(nodeId, seq);
+    if (!claimed.ok || !claimed.job) return;
+    const jobId = claimed.job.job_id;
+    if (JSON.parse(scheduler.jobRequest(jobId, nodeId).request.toString('utf8')).stream !== true) return;
+    done = true;
+    scheduler.acceptChunk(jobId, nodeId, 0, first, false);
+    timers.push(setTimeout(() => drop(jobId), 500));
+  }, 20)];
+  return { stop() { clearInterval(timers[0]); timers.slice(1).forEach(clearTimeout); } };
+}
+
+test('D7: a serving PC whose engine stops, or that leaves mid-answer, leaves a saved reason that does not blame the host',
+  { timeout: 120_000 }, async () => {
+    const drops = { 'engine stopped': (scheduler, jobId, nodeId) => scheduler.failJob(jobId, nodeId, 'engine_error'),
+      'PC left': (scheduler, _jobId, nodeId) => scheduler.unregisterNode(nodeId) };
+    for (const [how, drop] of Object.entries(drops)) {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-pool-sidecar-'));
+      const runtimeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-pool-runtime-'));
+      const pool = createPoolComposition({ contextLength: 32768, randomBytes: crypto.randomBytes, logger: () => {}, mayUsePool: () => true });
+      let host;
+      let node;
+      try {
+        const { modelEndpoint } = await pool.start();
+        host = createHostedBackend({ hostMode: 'server', userDataPath: root, runtimeHome, workspaceRoot: null,
+          repoRoot: path.resolve(__dirname, '../..'), modelEndpoint, turnRoute: pool.turnRoute,
+          pythonExecutable: process.env.JENNY_TEST_PYTHON || path.resolve('.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python'),
+          credentialService: { get: (key) => (key === 'openai_compatible_api_key' ? pool.modelCredential() : null),
+            getStatus: () => ({ ready: true }) } });
+        await host.start();
+        const { backend } = host;
+        pool.bindRuntime({ lanes: backend.sessionRuntime.lanes });
+        const registered = pool.scheduler.registerNode({ deviceId: 'device_node', memberId: 'member_node', slots: 1,
+          models: [{ id: 'alpha', context_length: 32768, vision: false, thinking: false }] });
+        node = failingNode(pool.scheduler, registered.node_id, (jobId) => drop(pool.scheduler, jobId, registered.node_id));
+        const sessionId = (await backend.createSession({ title: how })).data.id;
+        const failed = terminalFor(backend, sessionId);
+        const submitted = await backend.runtimeApplicationService.submit({ session_id: sessionId,
+          idempotency_key: 'pool_drop', prompt: 'Say hello.', preferred_model: modelEndpoint.model }, { author: MEMBER });
+        assert.equal(submitted.ok, true, JSON.stringify(submitted));
+        assert.equal((await failed).event.type, 'error', how);
+        const saved = () => backend.sessionStore.getSessionMessages(sessionId).findLast((row) => row.role === 'assistant');
+        await waitFor(() => Boolean(saved()));
+        assert.equal(reasonText(failureReason(saved())), 'The model stopped before the answer was finished.',
+          `${how}: ${saved().error_code}`);
+      } finally {
+        node?.stop();
+        if (host) { await host.stop(); host.dispose(); }
+        await pool.stop();
+        fs.rmSync(root, { recursive: true, force: true });
+        fs.rmSync(runtimeHome, { recursive: true, force: true });
+      }
     }
   });

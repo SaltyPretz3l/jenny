@@ -61,6 +61,7 @@ test('first open, teamData false: no throw, the section loads without the gate a
   await flush();
   assert.deepEqual(s.requested, manifest.teamSection.map(([src]) => src), 'the section scripts only; the gate is never requested');
   assert.ok(h.window.document.querySelector('link[href="styles/team-settings.css"]'), 'the stylesheet loads');
+  assert.ok(h.window.document.querySelector('link[href="styles/team-avatars.css"]'), 'and the avatar button has its style before the Team tab opens');
   assert.equal(shown.length, 1);
   assert.equal(shown[0].teamData, false);
   assert.deepEqual(h.headings(), ['You', 'Host a team', 'Join a team']);

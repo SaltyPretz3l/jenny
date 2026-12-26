@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 
 const { createComposerV2StatusController } = require('../renderer/chat/renderer-composer-v2-status');
 const { createMultiStreamController } = require('../renderer/chat/renderer-multi-stream-utils');
+const { budgetAttachmentEntries } = require('../services/attachment-service');
 
 test('composer status delegates stream wrappers to the multi-stream controller', () => {
   const previousController = global.rendererMultiStreamController;
@@ -41,6 +42,17 @@ test('composer status delegates stream wrappers to the multi-stream controller',
   } finally {
     global.rendererMultiStreamController = previousController;
   }
+});
+
+test('files over the limit are counted the same whether main or the full tray turned them away', () => {
+  const controller = createComposerV2StatusController({
+    state: { attachments: {}, ui: {}, pendingToolApprovals: new Map() },
+    callbacks: { appendClientLog() {}, getRendererElapsedMs() { return 0; } },
+  });
+  const over = { path: 'x', reason: 'Attachment limit reached (20 files max).' };
+  assert.equal(controller.buildAttachmentToastMessage({ accepted: [], rejected: [over, over] }, 1, 20),
+    'Added 20 attachments. 3 files were not added: a message takes up to 20.');
+  assert.match(controller.buildAttachmentToastMessage({ accepted: [], rejected: [over, { path: 'y', reason: 'Too large.' }] }, 0, 1), /Too large\..*1 file was not added/);
 });
 
 test('composer status only treats the active session as busy while background sessions stream', () => {
@@ -279,4 +291,28 @@ test('the attachment budget passes image, audio and video entries whole and stil
   ]);
   assert.deepEqual(accepted.map((entry) => entry.id), ['v', 'i', 'a']);
   assert.deepEqual(skipped.map((entry) => entry.id), ['t']);
+});
+
+function attachmentController() {
+  const state = { currentSessionId: 'session-1', attachments: {}, ui: {}, pendingToolApprovals: new Map(), activeStreamId: '', activeStreamSessionId: '', sendPreflight: null };
+  return createComposerV2StatusController({ state, callbacks: { appendClientLog() {}, getRendererElapsedMs() { return 0; } } });
+}
+
+test('the composer cut never leaves half an emoji', () => {
+  const { accepted } = attachmentController().buildAttachmentBudget([
+    { id: 't', kind: 'text', text: `${'a'.repeat(399_999)}\u{1F600}${'b'.repeat(100)}` },
+  ]);
+  assert.equal(accepted[0].text, `${'a'.repeat(399_999)}\n...[truncated]`);
+});
+
+test('a file sent again after a failed send delivers the same range for the same window', () => {
+  const controller = attachmentController();
+  const delivered = (entries) => budgetAttachmentEntries(entries, { contextWindowTokens: 1_000_000 }).accepted
+    .map((entry) => [entry.id, entry.deliveredRange, entry.text]);
+  // Blank lines at the cut are trimmed, so the cut text ends short of the cap.
+  const text = `${'a'.repeat(399_990)}${'\n'.repeat(20)}${'b'.repeat(59_990)}`;
+  const first = controller.buildAttachmentBudget([{ id: 't', kind: 'text', text, truncatedFromChars: text.length }]);
+  // The failed payload keeps what was accepted, and the retry budgets it again.
+  const retry = controller.buildAttachmentBudget(structuredClone(first.accepted));
+  assert.deepEqual(delivered(retry.accepted), delivered(first.accepted));
 });

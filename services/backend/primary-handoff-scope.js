@@ -9,6 +9,7 @@
 
 const { GENERAL_PROJECT_ID } = require('../projects/project-schema');
 const { isPrimaryRole } = require('./primary-session');
+const { isHelperSession } = require('./session-type');
 
 // The newest transcript rows scanned for the chat Jenny looked at last.
 const SUGGESTION_SCAN_ROWS = 400;
@@ -54,7 +55,7 @@ const projectOf = (summary) => summary.project_id || GENERAL_PROJECT_ID;
 
 function chatProject(store, sessionId, projectIds) {
   const summary = attempt(() => store.peekSessionSummary?.(sessionId), null);
-  const projectId = summary && !isPrimaryRole(summary) ? projectOf(summary) : null;
+  const projectId = summary && !isPrimaryRole(summary) && !isHelperSession(summary) ? projectOf(summary) : null;
   return projectIds.has(projectId) ? projectId : null;
 }
 
@@ -79,7 +80,7 @@ function suggestHandoffProject(service, primarySessionId, projects) {
   }
   const summaries = attempt(() => store.listSessions?.(), null);
   const recent = (Array.isArray(summaries) ? summaries : [])
-    .find((summary) => summary && !isPrimaryRole(summary) && !summary.archived_at && projectIds.has(projectOf(summary)));
+    .find((summary) => summary && !isPrimaryRole(summary) && !isHelperSession(summary) && !summary.archived_at && projectIds.has(projectOf(summary)));
   return recent ? projectOf(recent) : null;
 }
 
@@ -104,7 +105,7 @@ function otherWorkNames(service, projectId, projects) {
   }
   const summaries = attempt(() => service.sessionStore.listSessions?.(), null);
   for (const summary of Array.isArray(summaries) ? summaries : []) {
-    if (summary && !isPrimaryRole(summary) && projectOf(summary) !== projectId) add(summary.title);
+    if (summary && !isPrimaryRole(summary) && !isHelperSession(summary) && projectOf(summary) !== projectId) add(summary.title);
   }
   return names;
 }

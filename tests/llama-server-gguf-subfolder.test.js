@@ -132,6 +132,7 @@ function writeQuantFolder(folder, quantDir, stem, shardBytes) {
 async function listEntries(root, getLibraryRoots = () => []) {
   const ipc = createFakeIpcMain();
   registerLlamaServerIpcHandlers(ipc, {
+    authorization: { authorize: () => true },
     getManager: () => null,
     userDataPath: path.join(root, 'user-data'),
     repoRoot: path.join(root, 'repo'),
@@ -256,6 +257,7 @@ test('a scan entry carries ramBytes for an embedding-only shard and no key for a
 function registerScan(root, { getManager = () => null } = {}) {
   const ipc = createFakeIpcMain();
   registerLlamaServerIpcHandlers(ipc, {
+    authorization: { authorize: () => true },
     getManager,
     userDataPath: path.join(root, 'user-data'),
     repoRoot: path.join(root, 'repo'),

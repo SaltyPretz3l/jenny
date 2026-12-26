@@ -189,3 +189,28 @@ test('no offline llama-server rows are emitted when no manager is wired', () => 
   makeFakeGguf(path.join(storageRoot, 'models', 'Qwen4-35B-A3B-UD-Q4_K_XL', 'Qwen4-35B-A3B-UD-Q4_K_XL.gguf'), 128);
   assert.deepEqual(llamaServerModelEntries(makeService({ storageRoot, manager: false })), []);
 });
+
+// Row 262 E: a server loaded text only for one load says "no vision" for a model that has it.
+test('listModels does not remember capabilities while the managed llama-server runs text only', async () => {
+  const userDataPath = makeTempDir('jenny-ls-textonly-');
+  const llama = { state: 'ready', alias: 'glimmer-vision', textOnly: true };
+  const service = {
+    ...makeService({ userDataPath }),
+    currentEngineType: 'openai-compatible',
+    currentModel: 'glimmer-vision',
+    sidecarClient: {},
+    providerIntegrationRegistry: null,
+    async listModelsForEngine(engineType) {
+      return engineType === 'openai-compatible'
+        ? { available: true, data: [{ id: 'glimmer-vision', capabilities: { vision: false } }] }
+        : { available: false, data: [] };
+    },
+  };
+  service.options.getLlamaServerManager = () => ({ getStatus: () => llama });
+  await listModels(service);
+  assert.equal(readObservedCapabilities(service, 'glimmer-vision'), null, 'the text-only answer is not kept');
+  llama.textOnly = false;
+  service._modelListLastResult = null; // past the list's short cache
+  await listModels(service);
+  assert.deepEqual(readObservedCapabilities(service, 'glimmer-vision'), { vision: false }, 'a normal load is remembered');
+});

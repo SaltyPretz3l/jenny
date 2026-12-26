@@ -15,6 +15,7 @@
 const crypto = require('node:crypto');
 const fsSync = require('node:fs');
 const fsPromises = require('node:fs/promises');
+const os = require('node:os');
 const nodePath = require('node:path');
 
 const { WORKSPACE_FS_ERROR_CODES } = require('../../backend/error-codes');
@@ -23,6 +24,9 @@ const { writeJsonAtomicAsync } = require('../../backend/session-storage-fs-utils
 const { VersionedWorkspaceFileService } = require('../../versioned-workspace-file-service');
 const {
   DEFAULT_MAX_OUTSIDE_BYTES,
+  isDevicePath,
+  isNetworkPath,
+  linkLeavesThisPc,
   pathHint,
   readOutsideSnapshot,
   samePath,
@@ -55,8 +59,15 @@ function statKey(stats) {
 
 function isVolumeRootOrShare(dirPath, platform) {
   const text = String(dirPath || '');
-  if (platform === 'win32' && /^\\\\/.test(text)) return true;
+  if (platform === 'win32' && isNetworkPath(text)) return true;
   return nodePath.parse(text).root === text;
+}
+
+// A drive root, a share's root, the home folder or a folder above it: too much to hand one file's preview (JB-367).
+function isBroadFolder(dirPath, homeDir = os.homedir()) {
+  if (nodePath.parse(dirPath).root === dirPath) return true;
+  const toHome = nodePath.relative(dirPath, homeDir);
+  return toHome !== '..' && !toHome.startsWith(`..${nodePath.sep}`) && !nodePath.isAbsolute(toHome);
 }
 
 class OutsideFileService {
@@ -65,6 +76,7 @@ class OutsideFileService {
     watch = fsSync.watch,
     platform = process.platform,
     userDataPath = '',
+    homeDir = os.homedir(),
     getWorkspaceRoot = () => null,
     sendBridgeEvent = () => {},
     showItemInFolder = null,
@@ -79,6 +91,7 @@ class OutsideFileService {
     this._fs = fs;
     this._watch = watch;
     this._platform = platform;
+    this._homeDir = homeDir;
     this._restorePath = userDataPath ? nodePath.join(userDataPath, RESTORE_FILE) : '';
     this._getWorkspaceRoot = getWorkspaceRoot;
     this._sendBridgeEvent = sendBridgeEvent;
@@ -170,11 +183,14 @@ class OutsideFileService {
     return relative.split(nodePath.sep).join('/');
   }
 
-  async _resolveOne(rawPath) {
+  async _resolveOne(rawPath, source) {
     const name = nodePath.basename(String(rawPath || '')).slice(0, 256);
+    if (this._platform === 'win32' && isDevicePath(rawPath)) return { failed: { name, code: WORKSPACE_FS_ERROR_CODES.NOT_A_FILE } };
     let realPath;
     let stats;
     try {
+      const away = this._platform === 'win32' ? await linkLeavesThisPc(this._fs, String(rawPath)) : '';
+      if (away === 'device' || (away === 'network' && source === 'restore')) return { failed: { name, code: WORKSPACE_FS_ERROR_CODES.NOT_A_FILE } };
       realPath = await this._fs.realpath(String(rawPath));
       stats = await this._fs.stat(realPath);
     } catch (_error) {
@@ -193,7 +209,7 @@ class OutsideFileService {
     if (!list.length) return null;
     const request = { source: String(source || 'launch'), items: [], failures: [] };
     for (const rawPath of list) {
-      const resolved = await this._resolveOne(rawPath);
+      const resolved = await this._resolveOne(rawPath, request.source);
       if (resolved.failed) {
         if (request.source !== 'restore') request.failures.push(resolved.failed);
         continue;
@@ -261,8 +277,13 @@ class OutsideFileService {
   // Images beside or below the granted file, for the Markdown preview. The
   // fixed-root versioned service refuses anything that resolves outside the
   // file's folder (PATH_OUTSIDE_ROOT) and checks the image allowlist and bytes.
+  // A file in a drive root or the home folder reaches only the images beside it.
   async readImage(payload = {}) {
     const grant = this._grant(payload.id);
+    const steps = String(payload.relPath || '').split(/[\\/]+/).filter((step) => step && step !== '.');
+    if (steps.length > 1 && isBroadFolder(grant.dirLabel, this._homeDir)) {
+      throw workspaceFsError(WORKSPACE_FS_ERROR_CODES.PATH_OUTSIDE_ROOT, 'That image is not beside the file.', pathHint(grant.realPath));
+    }
     if (!grant.imageService) {
       const rootPath = grant.dirLabel;
       const rootId = `outside_${grant.id}`;
@@ -326,7 +347,9 @@ class OutsideFileService {
       return null;
     }
     if (!parsed || parsed.version !== RESTORE_VERSION || !Array.isArray(parsed.paths)) return null;
-    const paths = parsed.paths.filter((entry) => typeof entry === 'string' && nodePath.isAbsolute(entry)).slice(0, MAX_RESTORED);
+    // Looking up a file on a share signs in to that host, so one never comes back on its own at launch (JB-365).
+    const paths = parsed.paths.filter((entry) => typeof entry === 'string' && nodePath.isAbsolute(entry)
+      && !(this._platform === 'win32' && isNetworkPath(entry))).slice(0, MAX_RESTORED);
     return this.intake(paths, 'restore');
   }
 

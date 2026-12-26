@@ -11,7 +11,7 @@
  * rules, requests or a finished transfer.
  *
  * `createActivity({ teamId, projectId, call, nameOf(id), conversationTitle(id), timeText(ms), errorText, onChange() })`
- * -> { html(), onClick(target), refresh(), dispose() }. */
+ * -> { rows(), onClick(target), refresh(), dispose() }. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(require('./renderer-team-project-column'));
@@ -50,7 +50,8 @@
   function sentence(entry, who, where) {
     const actor = who(entry.actor_member_id);
     const prompter = who(entry.prompter_member_id);
-    const tool = entry.tool_name || '';
+    const rules = globalThis.rendererTeamProjectRules || require('./renderer-team-project-rules');
+    const tool = entry.kind.startsWith('rule_') ? rules.toolPhrase(entry.tool_name || '') : entry.tool_name || ''; // a rule's tool in words
     const title = column.clean(where(entry.session_id));
     const d = entry.detail || {};
     const params = { actor, prompter, tool, conversation: title };
@@ -100,6 +101,19 @@
           : jt('team.activity.boardRejectedOne', '{actor} rejected a board change that {prompter} asked Jenny for', { actor, prompter });
       case 'file_reverted': return jt('team.activity.fileReverted', '{actor} put a file back to an earlier copy.', { actor });
       case 'file_edited_inline': return jt('team.activity.fileEdited', '{actor} edited a file in Files.', { actor });
+      case 'review_policy_changed': // the log holds the settings after the change, so two lines side by side tell what moved
+        if (d.second_eyes === undefined || d.protected_paths === undefined) return jt('team.activity.reviewChanged', '{actor} changed how reviews work', { actor });
+        return d.second_eyes ? jtn('team.activity.reviewChangedOn', d.protected_paths, { actor, n: number(d.protected_paths) }, '{actor} changed how reviews work: second eyes on, {n} protected path', '{actor} changed how reviews work: second eyes on, {n} protected paths')
+          : jtn('team.activity.reviewChangedOff', d.protected_paths, { actor, n: number(d.protected_paths) }, '{actor} changed how reviews work: second eyes off, {n} protected path', '{actor} changed how reviews work: second eyes off, {n} protected paths');
+      case 'execution_mode_changed': return jt('team.activity.commandsChanged', '{actor} changed where commands run', { actor });
+      case 'env_prepare_started': return jt('team.activity.depsStarted', '{actor} started preparing the packages', { actor });
+      case 'env_prepare_finished':
+        return d.ok === 1 ? jt('team.activity.depsReady', 'The packages {actor} asked for are ready', { actor }) : jt('team.activity.depsFailed', 'The packages {actor} asked for could not be prepared', { actor });
+      case 'question_answered':
+        return title ? jt('team.activity.questionAnswered', '{actor} answered Jenny’s question in “{conversation}”', params) : jt('team.activity.questionAnsweredHere', '{actor} answered Jenny’s question', params);
+      case 'approval_target_changed':
+        return title ? jt('team.activity.targetChanged', '{actor} allowed {tool} in “{conversation}”, but the file had changed, so nothing was done', params)
+          : jt('team.activity.targetChangedHere', '{actor} allowed {tool}, but the file had changed, so nothing was done', params);
       case 'conversation_resolved':
         return title ? jt('team.activity.chatResolved', '{actor} resolved “{conversation}”.', params) : jt('team.activity.chatResolvedHere', '{actor} resolved a chat.', params);
       case 'conversation_reopened':
@@ -188,16 +202,19 @@
       onChange();
     }
 
-    function html() {
+    // The page's line: the latest thing that happened, and the log under it.
+    function rows() {
       bindDoc();
+      if (!loaded && !error) return {};
       const shown = all ? entries : entries.slice(0, FIRST_SHOWN);
       const lines = shown.map((item) => '<li><time>' + escapeHtml(timeText(item.entry.at)) + '</time><span dir="auto">' + item.html + '</span></li>').join('');
       const more = !all && entries.length > FIRST_SHOWN ? 'show' : (all && olderFrom ? 'older' : '');
       const label = more === 'older' ? jt('team.activity.earlier', 'Show earlier activity') : jt('team.activity.showAll', 'Show all activity');
       const after = more ? '<div class="team-set-after">' + inv().actionButton({ label, variant: 'ghost', size: 'sm', title: label, disabled: reading, dataset: { 'project-action': 'activity-more' } }) + '</div>' : '';
       const empty = !entries.length && loaded && !error ? '<p class="team-page__fact">' + escapeHtml(jt('team.activity.none', 'Nothing has happened in this project yet.')) + '</p>' : '';
-      return '<section data-team-project-section="activity" data-activity-id="' + activityId + '"><h4 class="team-sec-quiet">' + escapeHtml(jt('team.activity.heading', 'Activity')) + '</h4>' + empty
-        + (lines ? '<ul class="team-set-log">' + lines + '</ul>' : '') + after + (error ? '<p class="team-set-note" role="status">' + escapeHtml(error) + '</p>' : '') + '</section>';
+      const now = entries.length ? jt('team.activity.now', 'Latest: {what}, {time}', { what: entries[0].text.replace(/[.。]$/, ''), time: timeText(entries[0].entry.at) }) : error || jt('team.activity.nowNone', 'Nothing yet');
+      return { activity: { now, may: false, body: '<section data-team-project-section="activity" data-activity-id="' + activityId + '"><h4 class="team-sec-quiet">' + escapeHtml(jt('team.activity.heading', 'Activity')) + '</h4>' + empty
+        + (lines ? '<ul class="team-set-log">' + lines + '</ul>' : '') + after + (error ? '<p class="team-set-note" role="status">' + escapeHtml(error) + '</p>' : '') + '</section>' } };
     }
 
     function onClick(target) {
@@ -248,8 +265,7 @@
     // The first read starts after the page holds this section (its first redraw would otherwise make another).
     void Promise.resolve().then(() => { if (!disposed) void load(); });
     return {
-      html,
-      latest: () => (loaded && !error ? (entries.length ? entries[0].entry.at : 0) : null),
+      rows,
       onClick,
       onContextMenu,
       refresh: load,

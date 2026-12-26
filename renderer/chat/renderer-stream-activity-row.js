@@ -70,7 +70,7 @@
     'tool_progress',
     'tool_test_progress',
   ]);
-  const TERMINAL_TYPES = new Set(['complete', 'error']);
+  const TERMINAL_TYPES = new Set(['complete', 'error', 'runtime_paused']);
   // Chrome-only telemetry: proves nothing about turn progress, so it neither
   // resets the silence timer nor dismisses a visible row.
   const IGNORED_TYPES = new Set(['context_usage']);

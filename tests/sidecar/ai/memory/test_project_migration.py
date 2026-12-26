@@ -8,6 +8,7 @@ import pytest
 from sidecar.ai.memory.contracts import GENERAL_PROJECT_ID, build_text_digest
 from sidecar.ai.memory.store import MemoryStore
 from sidecar.ai.memory.store_migrations import (
+    SCHEMA_VERSION,
     _execute_schema_script,
     run_migrations,
 )
@@ -122,7 +123,7 @@ def test_v7_migration_preserves_rows_scope_and_sequence_highwater(tmp_path: Path
     store = MemoryStore(db_path)
     try:
         # The v8 rebuild chains straight into the v9 rebuild and the v10 step on open.
-        assert store._connection.execute("PRAGMA user_version").fetchone()[0] == 10
+        assert store._connection.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         memory = find_row(store, 7, project_id=GENERAL_PROJECT_ID)
         assert memory is not None
         assert memory.project_id == GENERAL_PROJECT_ID
@@ -152,7 +153,7 @@ def test_v7_migration_preserves_rows_scope_and_sequence_highwater(tmp_path: Path
     reopened = MemoryStore(db_path)
     try:
         assert find_row(reopened, 7, project_id=GENERAL_PROJECT_ID) is not None
-        assert reopened._connection.execute("PRAGMA user_version").fetchone()[0] == 10
+        assert reopened._connection.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
     finally:
         reopened.close()
 

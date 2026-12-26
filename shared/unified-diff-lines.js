@@ -41,8 +41,42 @@
     return { kind: 'meta', content: text };
   }
 
+  const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
+
+  /**
+   * Splits one file's unified diff into the hunks renderer-file-diff-view.js draws:
+   * [{ oldStart, oldLines, newStart, newLines, lines }], every line keeping its marker.
+   * Never cuts or drops a changed line: an approval is read from what this returns, so a
+   * diff the sender cut short is taken as far as it goes, whatever its header counts say.
+   * Header lines and "\ No newline at end of file" are left out; text with no hunk
+   * header gives no hunks.
+   */
+  function parseUnifiedDiffHunks(text) {
+    const rows = String(text == null ? '' : text).split('\n');
+    if (rows[rows.length - 1] === '') rows.pop();
+    const hunks = [];
+    for (const raw of rows) {
+      const row = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
+      // Content always carries a marker, so a row starting "@@" is a header, whole or cut.
+      if (row.startsWith('@@')) {
+        const header = HUNK_HEADER.exec(row);
+        if (header) {
+          const count = (value) => (value === undefined ? 1 : Number(value));
+          hunks.push({
+            oldStart: Number(header[1]), oldLines: count(header[2]), newStart: Number(header[3]), newLines: count(header[4]), lines: [],
+          });
+        }
+        continue;
+      }
+      if (!hunks.length || row.startsWith('\\')) continue;
+      hunks[hunks.length - 1].lines.push(row === '' ? ' ' : row);
+    }
+    return hunks;
+  }
+
   return {
     classifyUnifiedDiffLine,
     classifyHunkLine,
+    parseUnifiedDiffHunks,
   };
 });

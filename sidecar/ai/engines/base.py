@@ -148,13 +148,15 @@ class BaseEngine(ABC):
     # cache hit (Ollama's ``prompt_eval_count``), which cannot calibrate the
     # context estimate.
     reports_full_prompt_input_tokens: bool = False
+    # The most prompt tokens one picture can take: a server scales a larger one down to it.
+    image_token_limit: int = 4096
     # True when the provider bounds thinking itself (effort, max_tokens): the
     # router keeps the char budget but skips the repetition check (row 166 P1l).
     provider_bounds_thinking: bool = False
     # How long the provider keeps a prompt prefix cached after its last use, biased to
     # "still warm" (row 230 O4): a chat idle longer than this is cold, so trimming old tool
     # output costs no cache. An hour covers OpenAI's in-memory retention and a local
-    # server's slot; Anthropic's ephemeral cache lives five minutes.
+    # server's slot; Anthropic's lives an hour or five minutes, so that engine sets its own.
     prompt_cache_lifetime_seconds: int = 3_600
     # Row 230 O2: summarise by the live request plus one message, so the summary reads the
     # prompt cache. Off on every engine until a replay shows summary quality holds on it;

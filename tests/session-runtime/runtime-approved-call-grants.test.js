@@ -64,3 +64,17 @@ test('a wait with no completed effect is proven only by an answered card', () =>
   assert.throws(() => prove([resolvedEvent({ approved: false })]), /runtime_resource_progress_unproven/);
   assert.throws(() => prove([resolvedEvent({ tool_name: 'write_file' })]), /runtime_resource_progress_unproven/);
 });
+
+// Live gate 2.30: the sidecar stamps a command with its own turn and call, which the card never shows.
+test('an answered command still proves with its own stamp, and not with another call\'s', () => {
+  const input = { command: 'node --test slow.test.js', timeout_seconds: 120 };
+  const card = { event_id: `turn_1:tool_use:0:${STREAM}`, kind: 'tool_use', status: 'pending_approval', turn_id: 'turn_1', tool_call_id: 'call_1',
+    payload: { approval_id: `approval_session_1_${STREAM}_call_1`, parent_stream_id: STREAM, tool_name: 'run_command', input } };
+  const proveStamped = stamp => proveResourcePrefix({ work: { session_id: 'session_1', turn_id: 'turn_1', attempt: { stream_id: STREAM } }, completedRefs: [],
+    pendingCalls: [{ call_id: 'call_1', tool_id: 'run_command', arguments: { ...input, ...stamp } }], position: { tool_calls_consumed: 1 },
+    events: [card, resolvedEvent({ tool_name: 'run_command' })] });
+  const own = { _jenny_turn_id: 'turn_1', _jenny_tool_call_id: 'call_1' };
+  assert.equal(proveStamped(own).valid, true);
+  for (const other of [{ ...own, _jenny_turn_id: 'turn_2' }, { ...own, _jenny_tool_call_id: 'call_2' }, { ...own, _jenny_change_set_id: 'x' },
+    { ...own, command: 'node other.js' }]) assert.throws(() => proveStamped(other), /runtime_resource_progress_unproven/);
+});

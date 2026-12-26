@@ -61,7 +61,7 @@
         + '<p class="fr-sandbox-note">' + escapeHtml(note) + '</p></div>';
     }
 
-    // Fire-and-forget once acceptance succeeds: never blocks finishing setup if Docker is stopped or busy.
+    // Fire-and-forget once setup is finished: never blocks finishing setup if Docker is stopped or busy.
     function commit() {
       if (!visible || committed || variant !== 'first' || !bridge || typeof bridge.setEnabled !== 'function') return;
       committed = true;

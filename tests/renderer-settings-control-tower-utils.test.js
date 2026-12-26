@@ -78,6 +78,12 @@ test('Readiness lists each area as a success row when nothing needs attention', 
   assert.equal(doc.querySelector('.settings-control-tower-badge'), null, 'no uppercase pill badges');
 });
 
+test('a chosen model that is not loaded yet counts as ready: the first message loads it', () => {
+  const base = { setup: { loaded: true, setupComplete: true }, offline: { preferredLocalModel: 'gpt-oss:20b' } };
+  assert.equal(itemIds(buildSettingsControlTowerModel({ state: base })).includes('model-unavailable'), false);
+  assert.equal(itemIds(buildSettingsControlTowerModel({ state: { ...base, offline: {} } })).includes('model-unavailable'), true);
+});
+
 test('Readiness lists Force local as ready only while it is on', () => {
   const on = buildSettingsControlTowerModel({ state: { ...READY_STATE, offline: { localOnly: true, localReady: true } } });
   assert.equal(on.attentionCount, 0);

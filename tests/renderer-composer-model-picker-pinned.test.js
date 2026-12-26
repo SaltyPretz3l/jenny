@@ -331,3 +331,21 @@ test('a pinned model list keeps the same hairlines and its one active row', (t) 
   assert.deepEqual([...h.host.querySelectorAll('.composer-model-picker-option.is-active')].map((row) => row.dataset.pickerModel), ['qwen3:27b']);
   assert.equal(h.host.querySelectorAll('.composer-model-picker-check').length, 1, 'one check, on the saved model');
 });
+
+test('picking a model leaves no tooltip on the chip it hands focus back to', (t) => {
+  const tooltip = require('../renderer/inventory/tooltip');
+  inventory.tooltip = tooltip;
+  const h = harness(t, { sessionId: 'other', preferred: 'qwen3:8b' });
+  t.after(() => { delete inventory.tooltip; tooltip.hide({ force: true }); });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  tooltip.initTooltipHandlers(h.document);
+  h.pill.setAttribute('data-tooltip', 'Model: qwen3:8b');
+  // Picked from the search box by keyboard, the focus the chip gets back counts as visible focus.
+  const matches = h.pill.matches.bind(h.pill);
+  h.pill.matches = (selector) => (selector === ':focus-visible' ? true : matches(selector));
+  h.open();
+  h.host.querySelector('[data-picker-model="lfm3:2b"]').click();
+  assert.equal(h.document.activeElement, h.pill, 'focus still returns to the chip');
+  t.mock.timers.tick(1000);
+  assert.equal(h.document.querySelector('.inv-tooltip--visible'), null);
+});

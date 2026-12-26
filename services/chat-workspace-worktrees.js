@@ -13,18 +13,18 @@
  * - Never touches global IDE toolsWorkspaceRoot.
  */
 
-const fsSync = require('node:fs');
 const path = require('node:path');
 const {
   fail,
   succeed,
+  validateDeleteHelperWorktreeRequest,
   validateSelectWorktreeRequest,
   validateSessionRequest,
 } = require('./chat-workspace-contract');
 const { buildEnvironmentSection, clipLabel } = require('./chat-workspace-summary-sections');
 const { sessionIsBusy } = require('./projects/project-application-service');
 const { deterministicGitWorktreeId, verifyLinkedWorktreeSync } = require('./worktree-git-link');
-const { normalizeComparablePath } = require('./worktree-path-policy');
+const { comparableRealPath, normalizeComparablePath } = require('./worktree-path-policy');
 
 function executionUnsupportedReason(service) {
   let raw;
@@ -38,18 +38,6 @@ function executionUnsupportedReason(service) {
   if (env === 'hosted') return 'hosted_unsupported';
   if (env === 'sandbox') return 'sandbox_unsupported';
   return 'unavailable';
-}
-
-function comparableRealPath(targetPath) {
-  if (typeof targetPath !== 'string' || !targetPath.trim()) return '';
-  try {
-    const resolved = typeof fsSync.realpathSync?.native === 'function'
-      ? fsSync.realpathSync.native(targetPath)
-      : fsSync.realpathSync(targetPath);
-    return normalizeComparablePath(resolved);
-  } catch {
-    return normalizeComparablePath(path.resolve(targetPath));
-  }
 }
 
 function resolvePrimaryProjectRoot(service, session) {
@@ -174,13 +162,32 @@ async function listWorktrees(service, raw) {
   if (!listed || listed.success !== true) {
     return fail(listed?.reason || 'git_list_failed');
   }
-  const rows = (Array.isArray(listed.worktrees) ? listed.worktrees : [])
-    .filter((row) => row && typeof row.select_id === 'string' && row.select_id)
-    .map((row) => sanitizeWorktreeRow(row, worktreeMissing));
+  const found = (Array.isArray(listed.worktrees) ? listed.worktrees : [])
+    .filter((row) => row && typeof row.select_id === 'string' && row.select_id);
+  // Copies helpers left behind say what is in them and can be deleted from the menu (owner, 2026-12-25).
+  const copies = await service._getHelperWorktrees?.()?.leftCopies(primaryRoot, found.map((row) => row.registry_id).filter(Boolean))
+    .catch(() => null);
+  const rows = found.map((row) => ({ ...sanitizeWorktreeRow(row, worktreeMissing),
+    ...(copies?.has(row.registry_id) ? { helper_copy: copies.get(row.registry_id) } : {}) }));
   return succeed({
     worktrees: sortWorktrees(rows),
     worktree_missing: worktreeMissing,
   });
+}
+
+async function deleteHelperWorktree(service, raw) {
+  const checked = validateDeleteHelperWorktreeRequest(raw);
+  if (!checked.ok) return fail(checked.reason);
+  const { session_id: sessionId, worktree_id: worktreeId, digest } = checked.value;
+  const known = service._readSession(sessionId);
+  if (!known.ok) return fail(known.reason);
+  const envReason = executionUnsupportedReason(service);
+  if (envReason) return fail(envReason);
+  const copies = service._getHelperWorktrees?.() || null;
+  const primaryRoot = resolvePrimaryProjectRoot(service, known.session);
+  if (!copies || !primaryRoot) return fail(copies ? 'no_workspace' : 'unavailable');
+  const result = await copies.deleteLeftCopy(primaryRoot, { worktreeId, digest });
+  return result.ok ? succeed({}) : fail(result.reason);
 }
 
 async function selectWorktree(service, raw) {
@@ -265,6 +272,7 @@ async function selectWorktree(service, raw) {
 
 module.exports = {
   buildMissingWorktreeEnvironment,
+  deleteHelperWorktree,
   listWorktrees,
   selectWorktree,
 };

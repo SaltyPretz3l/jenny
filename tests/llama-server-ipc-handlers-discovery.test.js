@@ -45,6 +45,7 @@ test('listLocalGgufs also scans the directory of every persisted per-model path'
 
   const ipc = createFakeIpcMain();
   registerLlamaServerIpcHandlers(ipc, {
+    authorization: { authorize: () => true },
     getManager: () => null,
     userDataPath,
     repoRoot,
@@ -74,6 +75,7 @@ test('listLocalGgufs also scans the directory of every persisted per-model path'
 test('listLocalGgufs survives a throwing persisted-models getter', async () => {
   const ipc = createFakeIpcMain();
   registerLlamaServerIpcHandlers(ipc, {
+    authorization: { authorize: () => true },
     getManager: () => null,
     userDataPath: path.join(os.tmpdir(), 'jenny-llama-ipc-none'),
     repoRoot: path.join(os.tmpdir(), 'jenny-llama-ipc-none'),
@@ -94,6 +96,7 @@ test('listLocalGgufs scans absolute library-root subdirectories by tag name', as
 
   const ipc = createFakeIpcMain();
   registerLlamaServerIpcHandlers(ipc, {
+    authorization: { authorize: () => true },
     getManager: () => null,
     userDataPath: path.join(root, 'user-data'),
     repoRoot: path.join(root, 'repo'),
@@ -125,6 +128,7 @@ test('listLocalGgufs maps an Ollama blob to a same-size library GGUF and drafter
 
   const ipc = createFakeIpcMain();
   registerLlamaServerIpcHandlers(ipc, {
+    authorization: { authorize: () => true },
     getManager: () => null,
     userDataPath: path.join(root, 'user-data'),
     repoRoot: path.join(root, 'repo'),
@@ -159,6 +163,7 @@ test('listLocalGgufs maps an Ollama blob to a same-size GGUF in a built-in root'
 
   const ipc = createFakeIpcMain();
   registerLlamaServerIpcHandlers(ipc, {
+    authorization: { authorize: () => true },
     getManager: () => null,
     userDataPath,
     repoRoot: path.join(root, 'repo'),
@@ -188,6 +193,7 @@ test('listLocalGgufs maps an Ollama blob to a same-size GGUF in a persisted fold
 
   const ipc = createFakeIpcMain();
   registerLlamaServerIpcHandlers(ipc, {
+    authorization: { authorize: () => true },
     getManager: () => null,
     userDataPath: path.join(root, 'user-data'),
     repoRoot: path.join(root, 'repo'),
@@ -214,6 +220,7 @@ test('listLocalGgufs exposes an unmatched Ollama blob and its projector status',
 
   const ipc = createFakeIpcMain();
   registerLlamaServerIpcHandlers(ipc, {
+    authorization: { authorize: () => true },
     getManager: () => null,
     userDataPath: path.join(root, 'user-data'),
     repoRoot: path.join(root, 'repo'),
@@ -249,6 +256,7 @@ test('listLocalGgufs root and persisted keys suppress Ollama blob lookups', asyn
 
   const ipc = createFakeIpcMain();
   registerLlamaServerIpcHandlers(ipc, {
+    authorization: { authorize: () => true },
     getManager: () => null,
     userDataPath,
     repoRoot: path.join(root, 'repo'),
@@ -281,6 +289,7 @@ test('listLocalGgufs keeps a persisted entry beside a root entry with the same k
 
   const ipc = createFakeIpcMain();
   registerLlamaServerIpcHandlers(ipc, {
+    authorization: { authorize: () => true },
     getManager: () => null,
     userDataPath,
     repoRoot: path.join(root, 'repo'),
@@ -313,6 +322,7 @@ test('listLocalGgufs re-homes an Ollama blob onto a same-size GGUF in a library 
 
   const ipc = createFakeIpcMain();
   registerLlamaServerIpcHandlers(ipc, {
+    authorization: { authorize: () => true },
     getManager: () => null,
     userDataPath: path.join(root, 'user-data'),
     repoRoot: path.join(root, 'repo'),
@@ -338,6 +348,7 @@ test('listLocalGgufs lists every Ollama blob even though all blobs share one dir
 
   const ipc = createFakeIpcMain();
   registerLlamaServerIpcHandlers(ipc, {
+    authorization: { authorize: () => true },
     getManager: () => null,
     userDataPath: path.join(root, 'user-data'),
     repoRoot: path.join(root, 'repo'),
@@ -365,6 +376,7 @@ test('listLocalGgufs rescans a persisted Ollama blob path (extensionless sha256 
 
   const ipc = createFakeIpcMain();
   registerLlamaServerIpcHandlers(ipc, {
+    authorization: { authorize: () => true },
     getManager: () => null,
     userDataPath: path.join(root, 'user-data'),
     repoRoot: path.join(root, 'repo'),
@@ -395,6 +407,7 @@ test('listLocalGgufs does not list a built-in root twice when it is also a libra
 
   const ipc = createFakeIpcMain();
   registerLlamaServerIpcHandlers(ipc, {
+    authorization: { authorize: () => true },
     getManager: () => null,
     userDataPath,
     repoRoot: path.join(root, 'repo'),
@@ -417,6 +430,7 @@ test('listLocalGgufs never size-matches a zero-byte library GGUF or an unreadabl
 
   const ipc = createFakeIpcMain();
   registerLlamaServerIpcHandlers(ipc, {
+    authorization: { authorize: () => true },
     getManager: () => null,
     userDataPath: path.join(root, 'user-data'),
     repoRoot: path.join(root, 'repo'),
@@ -445,6 +459,7 @@ test('listLocalGgufs caps Ollama lookups AFTER dropping tags that already have e
 
   const ipc = createFakeIpcMain();
   registerLlamaServerIpcHandlers(ipc, {
+    authorization: { authorize: () => true },
     getManager: () => null,
     userDataPath,
     repoRoot: path.join(root, 'repo'),
@@ -463,6 +478,7 @@ test('listLocalGgufs stops querying Ollama blobs once the per-refresh budget is 
   const lookups = [];
   const ipc = createFakeIpcMain();
   registerLlamaServerIpcHandlers(ipc, {
+    authorization: { authorize: () => true },
     getManager: () => null,
     userDataPath: '',
     repoRoot: path.join(os.tmpdir(), 'jenny-llama-no-repo'),
@@ -486,6 +502,7 @@ test('listLocalGgufs caches Ollama blob lookups for 30 seconds by tag list', asy
 
   const ipc = createFakeIpcMain();
   registerLlamaServerIpcHandlers(ipc, {
+    authorization: { authorize: () => true },
     getManager: () => null,
     userDataPath: path.join(root, 'user-data'),
     repoRoot: path.join(root, 'repo'),
@@ -526,6 +543,7 @@ test('listLocalGgufs survives throwing Ollama tag and blob getters', async (t) =
 
   const tagIpc = createFakeIpcMain();
   registerLlamaServerIpcHandlers(tagIpc, {
+    authorization: { authorize: () => true },
     ...baseOptions,
     getOllamaTags: async () => { throw new Error('tags failed'); },
   });
@@ -534,6 +552,7 @@ test('listLocalGgufs survives throwing Ollama tag and blob getters', async (t) =
 
   const blobIpc = createFakeIpcMain();
   registerLlamaServerIpcHandlers(blobIpc, {
+    authorization: { authorize: () => true },
     ...baseOptions,
     getOllamaTags: async () => ['ollama-model'],
     getOllamaBlob: async () => { throw new Error('blob failed'); },
@@ -548,6 +567,7 @@ test('chooseLibraryFolder returns cancel and pick results without logging the pa
   const logs = [];
   const ipc = createFakeIpcMain();
   registerLlamaServerIpcHandlers(ipc, {
+    authorization: { authorize: () => true },
     getManager: () => null,
     getMainWindow: () => 'main-window',
     dialogImpl: {

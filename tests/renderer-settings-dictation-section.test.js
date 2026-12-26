@@ -115,3 +115,10 @@ test('the shortcut row names the fixed chord', async (t) => {
   t.after(h.restore);
   assert.equal(h.q('.settings-dictation-kbd').textContent, 'Ctrl+Space');
 });
+
+test('a download Local only stopped says why', async (t) => {
+  const h = harness({ model: { state: 'failed', error: { reason: 'local_only' } } });
+  t.after(h.restore);
+  await flush();
+  assert.match(h.q('#dictationModelList').textContent, /Local only is on, so Jenny downloads nothing\./);
+});

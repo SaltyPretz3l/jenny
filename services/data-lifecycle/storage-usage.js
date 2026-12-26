@@ -79,6 +79,7 @@ class StorageUsageService {
   constructor({
     userDataPath,
     storageRoot = '',
+    getModelsDir = () => '',
     runtimePath = '',
     getWorkspaceRoot = () => '',
     sessionStore = null,
@@ -103,6 +104,7 @@ class StorageUsageService {
     this.userDataPath = userDataPath;
     // '' unless models, engines and runtimes live in a folder of their own (row 216 phase 2).
     this.storageRoot = separateStorageRoot(userDataPath, storageRoot, platform);
+    this.getModelsDir = getModelsDir;
     this.runtimePath = runtimePath;
     this.getWorkspaceRoot = getWorkspaceRoot;
     this.sessionStore = sessionStore;
@@ -195,6 +197,7 @@ class StorageUsageService {
     return {
       userDataPath: this.userDataPath,
       storageRoot: this.storageRoot,
+      modelsDir: this.getModelsDir(),
       runtimePath: this.runtimePath,
       workspaceRoot,
       workspaceJennyEntries,

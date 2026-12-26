@@ -114,7 +114,6 @@
     linear-gradient(180deg, rgba(24, 19, 26, 0.94), rgba(14, 11, 15, 0.97)),
     rgba(14, 11, 15, 0.94);
   --surface-composer-signal-background: rgba(18, 14, 18, 0.82);
-  --surface-composer-mode-background: rgba(18, 14, 18, 0.78);
   --widget-composer-signal-border: rgba(184, 164, 143, 0.16);
   --surface-auth-overlay: rgba(8, 6, 9, 0.78);
   --surface-popover-background: linear-gradient(180deg, rgba(24, 19, 26, 0.98), rgba(14, 11, 15, 0.98));
@@ -229,7 +228,6 @@
   --widget-attachment-color: #e6ddd0;
   --widget-attachment-meta-color: #a39789;
   --widget-attachment-remove-color: #b7aa98;
-  --widget-attachment-clear-color: #7f7468;
 
   /* ── Popover badge & stop ── */
   --widget-stop-bg: rgba(214, 104, 88, 0.16);

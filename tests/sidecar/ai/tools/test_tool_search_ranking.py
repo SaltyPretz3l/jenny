@@ -19,11 +19,17 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
+
 from sidecar.ai.tools.assembly import (
     ToolAssemblyContext,
     assemble_tool_contract,
 )
-from sidecar.ai.tools.catalog import MANAGED_SIDECAR_SURFACE, CanonicalToolAvailability
+from sidecar.ai.tools.catalog import (
+    MANAGED_SIDECAR_SURFACE,
+    CanonicalToolAvailability,
+    manifest_descriptors,
+)
 from sidecar.ai.tools.tool_search import (
     ToolResolutionContext,
     build_search_index,
@@ -136,3 +142,58 @@ class TestToolSearchSuppression:
         assert entry.available is False
         assert entry.reason == TOOL_NOT_EXPOSED_REASON
         assert entry.prompt_schema is None
+
+
+# Row 248, defect 8: a word also matches its own singular or plural. "reminder" did not find
+# ``home`` ("reminders"), so a small window needed four to six searches to set one.
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("reminder", "home"),
+        ("reminders", "home"),
+        ("reminder schedule automation notify", "home"),
+        ("+reminder", "home"),
+        ("images", "image_generate"),
+        ("datasets", "dataset_query"),
+        ("memory", "memory_store"),
+        ("memories", "memory_store"),
+        ("branches", "branch_list"),
+    ],
+)
+def test_a_word_matches_its_singular_and_plural(query, expected):
+    tools = [
+        _entry("home", "List calendar events and update reminders."),
+        _entry("image_generate", "Render one picture."),
+        _entry("dataset_query", "Run SQL on a file."),
+        _entry("memory_store", "Keep a fact."),
+        _entry("branch_list", "List what Git has."),
+    ]
+    index = build_search_index(frozenset(tool.name for tool in tools), tools)
+    assert [tool.name for tool in index.search(query)][:1] == [expected]
+
+
+@pytest.mark.parametrize("query", ["notes", "+notes", "uses", "its", "times"])
+def test_a_plural_is_not_cut_down_to_another_word(query):
+    tool = _entry("other", "Does not tell us how it was; cannot be tim.")
+    assert build_search_index(frozenset({"other"}), [tool]).search(query) == []
+
+
+@pytest.mark.parametrize(
+    "query",
+    ["reminder schedule automation", "reminder schedule automation cron", "remind notify", "reminder"],
+)
+def test_the_searches_a_model_made_for_a_reminder_find_home(query):
+    # Queries of the row 248 live runs. "automation" matches a tool by name, which drops every tool that
+    # only mentions the other words, so ``home`` carries a search hint, which is never dropped.
+    tools = manifest_descriptors()
+    index = build_search_index(frozenset(tool.name for tool in tools), tools)
+    assert "home" in [tool.name for tool in index.search(query, 10)]
+
+
+@pytest.mark.parametrize("query", ["remind", "remi", "clas", "is", "sta"])
+def test_a_part_of_a_word_in_a_description_is_still_no_match(query):
+    tool = _entry("home", "Update reminders for a class; this shows status.")
+    index = build_search_index(frozenset({"home"}), [tool])
+    assert index.search(query) == []

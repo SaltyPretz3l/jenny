@@ -329,7 +329,8 @@
     function listState() {
       const has = activeTeams().length > 0;
       const shown = shownTeam();
-      return { menu: has, copy: has && !shown, foot: shown ? jt('board.team.foot', 'Shared with the members of {project}. The host can read it.', { project: iso(shown.name) }) : '' };
+      return { menu: has, copy: has && !shown, footShort: shown ? jt('board.team.footShort', 'Shared. Host can read.') : '',
+        foot: shown ? jt('board.team.foot', 'Shared with the members of {project}. The host can read it.', { project: iso(shown.name) }) : '' };
     }
 
     function sync() {

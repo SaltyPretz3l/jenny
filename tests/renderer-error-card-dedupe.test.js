@@ -363,6 +363,25 @@ test('an approval_preempted card shows Continue and Open diagnostics, and no Ret
   assert.match(html, /inv-error-action--primary" data-inv-error-action="continue_turn"/);
 });
 
+// Row 270: an approval nobody answered is a calm card in plain words, with the raw status text left out.
+test('an approval_expired card is calm, offers Retry and drops the raw status line', () => {
+  const html = errorRecoveryUtils.renderTimelineErrorCard({
+    id: 'msg_expired_1', session_id: 'sess_1', stream_error: 'Turn settled with terminal status timeout.', retryable: true,
+    terminal_status: 'timeout', terminal_subcode: 'approval',
+    recovery_class: 'approval_expired', recovery_title: 'Nobody answered in time',
+    recovery_hint: 'Jenny waited for your answer, then stopped. Retry runs the request again.', next_action: 'retry_turn',
+    recovery_actions: [
+      { id: 'retry_turn', kind: 'retry', label: 'Retry turn', priority: 10 },
+      { id: 'open_diagnostics', kind: 'diagnostics', label: 'Open diagnostics', priority: 30 },
+    ],
+  });
+  assert.match(html, /data-error-severity="calm"/);
+  assert.match(html, /chat-error-card-title">Nobody answered in time</);
+  assert.match(html, /Jenny waited for your answer, then stopped/);
+  assert.ok(!html.includes('Turn settled with terminal status'));
+  assert.deepEqual(actionIdsOf(html), ['retry_turn', 'open_diagnostics']);
+});
+
 test('an approval_preempted card never falls back to Regenerate, even when marked retryable', () => {
   const html = errorRecoveryUtils.renderTimelineErrorCard({ ...PREEMPTED_CARD, retryable: true });
   assert.deepEqual(actionIdsOf(html), ['continue_turn', 'open_diagnostics']);

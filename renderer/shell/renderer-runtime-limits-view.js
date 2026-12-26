@@ -18,7 +18,7 @@
   const locale = () => { try { return globalThis.jennyI18n?.tag?.() || undefined; } catch (_error) { return undefined; } };
   const number = (value) => { try { return new Intl.NumberFormat(locale()).format(value); } catch (_error) { return String(value); } };
   // Fallback ranges when a (hosted, paged) snapshot carries no limit_defaults.
-  const RANGES = { runnable_turns: [1, 16], inference_requests: [1, 64], descendants: [0, 512], descendant_depth: [0, 8],
+  const RANGES = { runnable_turns: [1, 16], inference_requests: [1, 64], descendants: [0, 512],
     tool_operations: [1, 64], native_processes: [1, 64], tests: [1, 16] };
 
   // Every configured_limits key, in reading order, with a plain label.
@@ -30,8 +30,6 @@
       { group: 'cloud', key: 'inference_requests', label: jt('runtime.limits.cloudRequests', 'Cloud model requests at once') },
       { group: 'local', key: 'descendants', label: jt('runtime.limits.localSubagents', 'Subagents per local chat') },
       { group: 'cloud', key: 'descendants', label: jt('runtime.limits.cloudSubagents', 'Subagents per cloud chat') },
-      { group: 'local', key: 'descendant_depth', label: jt('runtime.limits.localDepth', 'Subagent depth, local chats') },
-      { group: 'cloud', key: 'descendant_depth', label: jt('runtime.limits.cloudDepth', 'Subagent depth, cloud chats') },
       { group: 'resources', key: 'tool_operations', label: jt('runtime.limits.toolOperations', 'Tool operations at once') },
       { group: 'resources', key: 'native_processes', label: jt('runtime.limits.programs', 'Programs at once') },
       { group: 'resources', key: 'tests', label: jt('runtime.limits.tests', 'Test runs at once') },

@@ -41,8 +41,7 @@
   display: none;
 }
 
-/* ── Featherweight header (spec register) ───────────────────────────────────
- * Plain flex row, hairline bottom border, no background, no gradient. */
+/* Header: a plain flex row with a hairline under it. */
 .ide-chat-dock-header {
   display: flex;
   align-items: center;
@@ -86,9 +85,16 @@
   color: var(--text-primary);
 }
 
-/* The shown Chat tab names the chat (ellipsised) and ends in the picker's chevron. */
+/* The shown Chat tab names the chat (ellipsised) and ends in the picker's chevron. In a narrow column a long
+   name gives way first, so the tabs after it stay readable. */
+.wb-tab[data-wb-tab="chat"][aria-selected="true"] {
+  flex-shrink: 1;
+  min-inline-size: 4.75em;
+}
+
 .wb-tab[data-wb-tab="chat"] .wb-tab-label {
   display: inline-block;
+  min-inline-size: 0;
   max-inline-size: 16em;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -136,8 +142,7 @@
   outline-offset: -1px;
 }
 
-/* ── Dock body: recreates .chat-view's grid context for the 3 moved nodes ──
- * transcript | deck | composer. ID selectors out-specify the nodes' inherited
+/* Dock body: .chat-view's grid context for the 3 moved nodes, transcript | deck | composer. ID selectors out-specify the nodes' inherited
  * .chat-view grid placements. The body is also the @container the narrow
  * rules below key off, and the var scope that replaces the 100vw-derived
  * width formulas from chat-media-queries.css (plan §9). */
@@ -382,4 +387,14 @@
   .ide-chat-dock-body .inv-artifact-figure--attachment {
     --inv-image-attachment-size: min(220px, 100%);
   }
+}
+
+.room-project-empty {
+  margin: 0;
+  padding: var(--space-4);
+  color: var(--text-secondary);
+}
+
+.wb-view-host:has(> #artifactReviewPanel:not(.hidden)) > .room-project-empty {
+  display: none;
 }

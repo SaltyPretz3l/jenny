@@ -28,6 +28,7 @@ const RUNTIME_SKILLS_NAME = 'skills';
 
 const KNOWN_USER_DATA_CHILDREN = Object.freeze([
   '.jenny',
+  'agents', // the owner's personal specialists (specialists/specialist-files.js)
   'attachments',
   'backend-sidecar',
   'background-memory',
@@ -36,6 +37,7 @@ const KNOWN_USER_DATA_CHILDREN = Object.freeze([
   'board-assets',
   // Project boards, their journals and proposals, and the board index (boards/board-store.js).
   'boards',
+  'background-jobs.json', // main/background-job-record.js
   'Cache',
   // Before and after pictures of changed pages (change-pictures/picture-store.js).
   'change-pictures',
@@ -57,6 +59,7 @@ const KNOWN_USER_DATA_CHILDREN = Object.freeze([
   'engines',
   // Per-chat "Export" copies and the primary-chat reset copy (primary-chat-reset.js).
   'exports',
+  'file-access-rules.json',
   'GPUCache',
   'GrShaderCache',
   'home-ai-journal.json',
@@ -93,9 +96,11 @@ const KNOWN_USER_DATA_CHILDREN = Object.freeze([
   'project-delete-operations.json',
   'profile-owner.json', // host/profile-ownership.js
   'project-notes',
+  'project-tool-rules.json',
   'projects.json',
   'QuotaManager',
   'QuotaManager-journal',
+  'remote-action-log.json', // remote/remote-action-log.js (row 277)
   'run-commands.json', // run-view/run-command-store.js (row 197)
   'run-gpu-memory.json', // run-view/run-gpu-memory.js (row 197)
   'secure-state.json',

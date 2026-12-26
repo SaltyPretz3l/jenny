@@ -51,6 +51,7 @@ const { isSensitiveSegment, sensitiveSegment, validateRelativePath } = require('
 const { PATH_INVALID, ROOT_UNAVAILABLE, TARGET_EXISTS } = require('./project-folders');
 const { storagePreset } = require('./storage-presets');
 const { createProjectManifests } = require('./project-manifests');
+const { rawAnswer, rawLimit } = require('./project-file-raw');
 const { createProjectQuota } = require('./project-quota');
 const { safeLogger } = require('./safe-logger');
 const { TRANSFER_LIMITS, foldKey, validateManifest } = require('./transfer-manifest');
@@ -107,6 +108,7 @@ const notFound = () => hostFailure('forbidden', 'team_not_found');
 const stale = () => hostFailure('conflict', 'team_upload_stale');
 const BUSY = 'team_project_busy';
 const busy = () => hostFailure('conflict', BUSY);
+const DENIED = 'upload_denied'; // the install's stop when the member lost the right; the member reads the refusal itself
 const uploadLimit = () => hostFailure('limit', 'team_upload_limit');
 const forbidden = (failure) => failure?.error?.code === FORBIDDEN;
 
@@ -152,7 +154,7 @@ function viewEntries(files, dir) {
  */
 function createProjectFiles({
   core = null, folders, store, authorize, serialized, audit = () => null, turnRunning = () => true,
-  publish = () => {}, roots = [], statfs, clock = Date.now,
+  publish = () => {}, onPlaced = () => {}, roots = [], statfs, clock = Date.now,
   randomBytes = crypto.randomBytes, logger = null, limits, viewLimits, storage,
 } = {}) {
   if (typeof authorize !== 'function' || typeof serialized !== 'function' || !store || !folders) {
@@ -346,9 +348,16 @@ function createProjectFiles({
     if (!taken.ok) return { answer: taken, cleanup: forgetUpload(record, { done: true }) };
     const kept = folders.carried?.(record.projectId); // wave 4: a name un-carried since begin is not installed
     if (taken.files.some((entry) => sensitiveSegment(entry.path, kept) !== null)) { forgetUpload(record, { done: true }); return { answer: hostFailure('invalid', PATH_INVALID), cleanup: true }; }
+    // The build awaits: the member's right is asked again with the turn rule, right before anything lands (JB-440).
+    let denied = null;
+    const ready = () => {
+      denied = refusalFor(actor.device_id, UPLOAD, record.projectId);
+      if (denied) return DENIED;
+      return turnRunning(record.projectId) !== false ? BUSY : null;
+    };
     const installed = await (record.merge ? folders.mergeInstall : folders.install)(record.projectId, record.folderName,
       record.id, taken.files.map((entry) => ({ path: entry.path, size: entry.size, stagedPath: entry.stagedPath })),
-      { ready: () => (turnRunning(record.projectId) !== false ? BUSY : null) });
+      { ready });
     forgetUpload(record, { done: true });
     // Row 225: a merge that stopped part-way keeps the files it placed. They are counted, audited and answered as
     // placed, with the reason it stopped (`stopped`); the member's import sends the rest later.
@@ -357,11 +366,12 @@ function createProjectFiles({
     // upload and removes its staging. The build links the staged files into the install folder and unlinks the staged
     // names, so the verified bytes are no longer in the staging to keep; the member's upload ends with the same
     // reason word, and the client discards and starts again (it never sends a second commit).
-    if (!installed.ok && part === null) return { answer: installRefusal(installed.reason), cleanup: true };
+    if (!installed.ok && part === null) return { answer: denied ?? installRefusal(installed.reason), cleanup: true };
     const { files: placedFiles, bytes: placedBytes } = part ?? installed;
     quota.installed(record.projectId, placedBytes, placedFiles);
     listings.delete(record.projectId);
     walking.delete(record.projectId);
+    onPlaced(record.projectId, taken.files.slice(0, placedFiles).map((entry) => `${record.folderName}/${entry.path}`)); // row 271: the open viewers look again
     if (!appended({ kind: 'files_uploaded', project_id: record.projectId, actor_member_id: record.memberId,
       detail: { files: placedFiles, bytes: placedBytes, skipped: part ? record.fileCount - placedFiles : 0 } })) {
       log('WARN', 'team.project_files.upload_unrecorded', { project_id: record.projectId, upload_id: record.id });
@@ -476,15 +486,13 @@ function createProjectFiles({
   async function readView({ params, actor }) {
     const refused = projectGate(params.project_id);
     if (refused) return refused;
-    // A picture is read whole up to the image cap (not at all past it); anything else as before.
-    const limitFor = (head, size) => {
-      if (!pictureMime(params.path, head)) return view.readBytes;
-      return size <= view.imageBytes ? size : 0;
-    };
-    const read = await folders.readListed(params.project_id, params.path, view.readBytes, { limitFor });
+    // A picture is read whole up to the image cap (not at all past it); anything else as before. Row 271: `raw`, any file.
+    const pictureLimit = (head, size) => (!pictureMime(params.path, head) ? view.readBytes : (size <= view.imageBytes ? size : 0));
+    const read = await folders.readListed(params.project_id, params.path, view.readBytes, { limitFor: params.raw === true ? rawLimit : pictureLimit });
     const again = refusalFor(actor.device_id, VIEW, params.project_id);
     if (again) return again;
     if (!read.ok) return viewFailure(read);
+    if (params.raw === true) return rawAnswer(params.path, read) ?? viewFailure(read);
     const mime = pictureMime(params.path, read.head);
     if (mime && read.size > view.imageBytes) return { ok: true, path: params.path, size: read.size, too_large: true };
     if (mime) return { ok: true, path: params.path, size: read.size, image: { mime, data_base64: read.bytes.toString('base64') } };

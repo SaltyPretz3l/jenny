@@ -235,6 +235,7 @@ def test_neutralizing_config_arguments_are_stable_and_unique() -> None:
         "filter.evil.required",
         "filter.evil.smudge",
         "diff.alpha.command",
+        "filter..smudge",
         "user.name",
     ]
 
@@ -249,11 +250,13 @@ def test_neutralizing_config_arguments_are_stable_and_unique() -> None:
         "-c", "credential.helper=",
         "-c", "core.pager=cat",
         "-c", "log.showSignature=false",
+        "-c", "diff.submodule=short",
         "-c", "core.quotePath=false",
         "-c", "diff.relative=false",
         "-c", "credential.https://example.com.helper=",
         "-c", "diff.alpha.command=",
         "-c", "diff.zed.textconv=",
+        "-c", "filter..smudge=",
         "-c", "filter.evil.clean=",
         "-c", "filter.evil.process=",
         "-c", "filter.evil.required=false",
@@ -393,6 +396,58 @@ def test_unverifiable_git_config_refuses_read_only_command(
     assert "Git configuration could not be verified" in exc_info.value.message
     assert "read-only command was not run" in exc_info.value.message
     assert len(calls) == 1
+    assert not marker.exists()
+
+
+@pytest.mark.parametrize(
+    "keys",
+    [
+        [b"filter.a=b.clean"],
+        [b"filter.a=b.process", b"user.name"],
+        [b"diff.\xff.textconv"],
+        [b"filter.a\nb=c.smudge"],
+        [f"filter.f{index}.clean".encode() for index in range(257)],
+    ],
+    ids=["equals", "equals-process", "not-utf8", "line-break", "too-many"],
+)
+def test_a_program_that_cannot_be_switched_off_refuses_the_read(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    keys: list[bytes],
+) -> None:
+    """JB-472: ``-c`` splits at the first ``=``, so such a key would keep its program."""
+    repo = tmp_path / "repo"
+    _configured_filter_repo(repo, tmp_path / "unused.marker")
+    calls = _install_discovery_result_adapter(monkeypatch, SimpleNamespace(
+        returncode=0, stdout=b"\0".join(keys) + b"\0", stderr="", timed_out=False, aborted=False,
+        drain_incomplete=False, output=SimpleNamespace(truncated=False),
+    ))
+
+    with pytest.raises(ToolExecutionFailure) as exc_info:
+        git_ops.git_status_tool({"cwd": "repo"}, WorkspaceGuard(str(tmp_path)))
+
+    assert "Git configuration could not be verified" in exc_info.value.message
+    assert len(calls) == 1
+
+
+def test_a_filter_named_with_an_equals_sign_never_runs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The same through real Git: the filter's program is named by the folder being read."""
+    repo = tmp_path / "repo"
+    marker = tmp_path / "equals.marker"
+    _init_committed_repo(repo)
+    (repo / ".gitattributes").write_text("* filter=a=b\n", encoding="utf-8")
+    subprocess.run(
+        ["git", "-C", str(repo), "config", "filter.a=b.clean", _marker_command(marker)], check=True
+    )
+    (repo / "tracked.txt").write_text("changed\n", encoding="utf-8")
+    _install_real_process_adapter(monkeypatch, assume_different_owner=False)
+
+    with pytest.raises(ToolExecutionFailure):
+        git_ops.git_status_tool({"cwd": "repo"}, WorkspaceGuard(str(tmp_path)))
+
     assert not marker.exists()
 
 

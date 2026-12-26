@@ -7,6 +7,8 @@ const { createMainWindowStartupLifecycle } = require('../main-window-startup-lif
 const { attachSpellcheckMenuBridge } = require('./spellcheck-menu-bridge');
 const { installApplicationMenu } = require('./app-menu');
 const { buildFeatureFlags } = require('../feature-flags');
+const { getBootLocaleChannel } = require('./boot-locale');
+const { createTrustedSenderAuthorizer } = require('./ipc-sender-authorization');
 const { getDefaultAppearancePreferences, resolvePaletteBootColors } = require('../../shared/appearance-utils');
 
 const DEFAULT_WINDOW_BACKGROUND = '#0b0d14';
@@ -114,8 +116,10 @@ function createMainWindowWithDeps({
     browserWindowOptions.y = initialWindowState.y;
   }
   // An agent run that must not appear over the owner's screen (row 190's CDP layout pass): JENNY_WINDOW_OFFSCREEN=1
-  // opens the window far off every display. Honoured only with the inactive reveal of agent launches and smokes.
-  if (revealWindowInactive && /^(1|true|yes|on)$/i.test(String(env.JENNY_WINDOW_OFFSCREEN || '').trim())) {
+  // opens the window far off every display. Honoured only with the inactive reveal of agent launches and smokes. Such a
+  // window is never maximized: Windows would bring it back onto the nearest display, in front of the owner's work.
+  const offscreen = revealWindowInactive && /^(1|true|yes|on)$/i.test(String(env.JENNY_WINDOW_OFFSCREEN || '').trim());
+  if (offscreen) {
     browserWindowOptions.x = -20000;
     browserWindowOptions.y = -20000;
   }
@@ -139,7 +143,7 @@ function createMainWindowWithDeps({
       windowRef,
       ipcMainRef,
       revealInactive: revealWindowInactive,
-      revealMaximized: initialWindowState.isMaximized === true,
+      revealMaximized: initialWindowState.isMaximized === true && !offscreen,
       emitStartupAuditMark,
       logReady: (source, activeWindow, meta) => {
         log('INFO', 'window.ready', {
@@ -245,6 +249,16 @@ function createMainWindowWithDeps({
     }
   } catch (_error) {
     // Language projection is optional; the renderer falls back to storage.
+  }
+  try {
+    // The preload asks for this window's catalog before first paint (boot-locale.js).
+    getBootLocaleChannel({ ipcMain: ipcMainRef, log })?.prepare(
+      windowRef.webContents,
+      query.jennyUiLanguage,
+      createTrustedSenderAuthorizer({ getMainWindow: () => windowRef, log }),
+    );
+  } catch (_error) {
+    // Without a prepared catalog the window starts with its English source strings.
   }
   // The env-only startup_animation kill switch must be on the page before its
   // first paint: the boot curtain mounts its sky at construction, long before

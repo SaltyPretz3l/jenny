@@ -44,6 +44,7 @@ class ArtifactWorkspaceService {
     fsImpl,
     pathImpl,
     projectAuthorityProvider,
+    generalScratchProvider,
   } = {}) {
     this._configService = configService || null;
     this._sessionMessageReader = typeof sessionMessageReader === 'function'
@@ -57,7 +58,7 @@ class ArtifactWorkspaceService {
     this._fs = fsImpl || fs;
     this._path = pathImpl || path;
     this._sessionAuthority = new ArtifactSessionAuthority({
-      configService: this._configService, projectAuthorityProvider, sanitizeSessionId,
+      configService: this._configService, projectAuthorityProvider, generalScratchProvider, sanitizeSessionId,
     });
     this._writeLocks = new Map();
     this._pruneProtectedSessionIds = new Map();
@@ -72,6 +73,20 @@ class ArtifactWorkspaceService {
 
   _captureSessionScope(sessionId, admittedAuthority = null, options) {
     return this._sessionAuthority.capture(sessionId, admittedAuthority, options); }
+
+  // True when the session has a project folder or a scratch-eligible General chat. Planning a
+  // scratch path creates nothing, so this is safe to call before expensive work.
+  _canStoreSessionArtifacts(sessionId, admittedAuthority = null) {
+    try {
+      return Boolean(this._captureSessionScope(sanitizeSessionId(sessionId), admittedAuthority).rootPath);
+    } catch (_error) {
+      return false; // a capture that throws (no root, stale or missing authority) could not save either
+    }
+  }
+
+  canStoreSessionArtifacts(sessionId) {
+    return this._canStoreSessionArtifacts(sessionId);
+  }
 
   _assertSessionScopeCurrent(scope) {
     return this._sessionAuthority.assertCurrent(scope); }
@@ -92,8 +107,10 @@ class ArtifactWorkspaceService {
     return this._requireWorkspaceRootForScope(this._captureSessionScope('legacy-artifact-session'));
   }
 
-  async _requireWorkspaceRootForScope(scope) {
+  // `create` (writes only) makes a General chat's scratch folder on first use.
+  async _requireWorkspaceRootForScope(scope, { create = false } = {}) {
     this._assertSessionScopeCurrent(scope);
+    if (create && scope.generalScratch) this._sessionAuthority.ensureGeneralScratchRoot(scope);
     const workspaceRoot = scope.rootPath;
     if (!workspaceRoot) {
       throw artifactError(
@@ -112,12 +129,13 @@ class ArtifactWorkspaceService {
         'Tools workspace root cannot be Jenny\'s own internal state directory (.jenny).'
       );
     }
-    const stats = await this._fs.stat(resolved).catch(() => null);
+    // A General scratch folder is never followed through a link, and one not made yet means no artifacts.
+    const stats = await (scope.generalScratch ? this._fs.lstat(resolved) : this._fs.stat(resolved)).catch(() => null);
     this._assertSessionScopeCurrent(scope);
     if (!stats?.isDirectory()) {
       throw artifactError(
-        ARTIFACT_ERROR_CODES.WORKSPACE_ROOT_UNAVAILABLE,
-        'Tools workspace root is unavailable.'
+        scope.generalScratch && !stats ? ARTIFACT_ERROR_CODES.WORKSPACE_ROOT_MISSING : ARTIFACT_ERROR_CODES.WORKSPACE_ROOT_UNAVAILABLE,
+        scope.generalScratch && !stats ? 'Tools workspace root is not configured.' : 'Tools workspace root is unavailable.'
       );
     }
     return resolved;

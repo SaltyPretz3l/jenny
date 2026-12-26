@@ -1,5 +1,6 @@
 /* —— Markdown content styles (scoped to .chat-bubble-markdown) —— */
 
+/* phone:code-block:start */
 :is(.chat-bubble-markdown, .tool-result-body) {
   --markdown-heading-margin-top: 1.6em;
   --markdown-heading-margin-bottom: 0.4em;
@@ -26,6 +27,7 @@
   word-wrap: break-word;
   overflow-wrap: break-word;
 }
+/* phone:code-block:end */
 
 .reasoning-row-panel-body.chat-bubble-markdown {
   --markdown-inline-code-size: 0.9em;
@@ -134,6 +136,12 @@
   text-decoration: underline;
 }
 
+/* A project file's link where nothing opens it: plain text. */
+.chat-bubble-markdown a[data-md-file]:not([role]) {
+  color: inherit;
+  text-decoration: none;
+}
+
 /* —— Inline code —— */
 .chat-bubble-markdown code:not(pre code) {
   /* Palette-safe wash (raw white 7% read as a light-mode smudge). */
@@ -162,6 +170,7 @@
   font-size: var(--markdown-inline-code-size);
 }
 
+/* phone:code-block:start */
 /* —— Code blocks —— */
 .markdown-code-block, :is(.chat-bubble-markdown, .tool-result-body) .markdown-code-block {
   margin: var(--markdown-block-gap, 0.8em) 0;
@@ -214,7 +223,7 @@
   letter-spacing: 0;
   padding: 2px 8px;
   cursor: pointer;
-  opacity: 0.8;
+  opacity: 0.92; /* fainter than this and the label drops under 4.5:1 on light palettes */
   transition: 
     background-color var(--motion-duration-fast) var(--motion-ease-standard),
     border-color var(--motion-duration-fast) var(--motion-ease-standard),
@@ -416,6 +425,7 @@
   word-break: break-word;
 }
 
+/* phone:code-block:end */
 /* —— Blockquotes —— */
 .chat-bubble-markdown blockquote {
   margin: var(--markdown-flow-gap) 0;
@@ -449,6 +459,8 @@
 
 .chat-bubble-markdown ul { list-style-type: disc; }
 .chat-bubble-markdown ol { list-style-type: decimal; }
+/* Three-digit numbers. */
+.chat-bubble-markdown ol:has(> :nth-child(100)) { padding-inline-start: 2.5em; }
 
 .chat-bubble-markdown .contains-task-list {
   padding-inline-start: 0.2em;

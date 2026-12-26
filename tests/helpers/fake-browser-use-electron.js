@@ -26,7 +26,7 @@ function createJpegImage(width = 800, height = 600) {
 
 function createFakeSession(partition, options = {}) {
   const session = new EventEmitter();
-  const listeners = { onBeforeRequest: null, onCompleted: null, onBeforeRedirect: null };
+  const listeners = { onBeforeRequest: null, onResponseStarted: null, onCompleted: null, onBeforeRedirect: null };
   const webRequest = {};
   for (const name of Object.keys(listeners)) {
     webRequest[name] = (filter, listener) => { listeners[name] = listener ? { filter, listener } : null; };
@@ -60,6 +60,7 @@ function createFakeSession(partition, options = {}) {
       if (!entry) return Promise.resolve({ cancel: false, unfiltered: true });
       return new Promise((resolve) => entry.listener(details, resolve));
     },
+    responded(details) { listeners.onResponseStarted?.listener(details); },
     completed(details) { listeners.onCompleted?.listener(details); },
     redirected(details) { listeners.onBeforeRedirect?.listener(details); },
     /** Emits will-download and reports whether the handler cancelled it. */

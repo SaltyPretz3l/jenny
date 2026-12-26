@@ -1,8 +1,6 @@
-/* View nav (Home / Chat / Workspace / Diagnostics), folded into the title
-   bar row (top chrome, one row). It starts `.hidden` until
-   renderer-top-nav-shell.js shows it. The bar stays the OS drag region: only
-   the tabs opt out, so the gaps between them still move the window. Below
-   1200px the same nav is the title bar's 40px second row. */
+/* View tabs in the title bar row; below 1200px, its 40px second row. `.hidden`
+   until renderer-top-nav-shell.js shows them. Only the tabs opt out of the
+   OS drag region. */
 
 .toprail {
   grid-area: nav;
@@ -71,7 +69,7 @@
 
 .toprail-tab:focus-visible {
   outline: 2px solid var(--focus-outline);
-  outline-offset: 2px;
+  outline-offset: -2px;
 }
 
 /* Active = the underline only; no fill behind the selected view. */
@@ -112,12 +110,6 @@
     transform var(--motion-duration-regular) var(--motion-ease-emphasis),
     width var(--motion-duration-regular) var(--motion-ease-emphasis);
   pointer-events: none;
-}
-
-/* The nav tabs are text only; Settings is the gear button in the title bar's
-   right cluster, not a tab. */
-.toprail-tab__label {
-  white-space: nowrap;
 }
 
 /* The one count a tab may carry (Team: people waiting to be let in). The tab's

@@ -117,3 +117,10 @@ test('row 230 C9: the projection names what set the compaction point, and only w
   assert.equal(heard, 2, 'a changed reason is a real change');
   resetForTests();
 });
+
+test('a live count just under the estimate is what the panel shows too, as the ring does', () => {
+  const { withLive } = require('../renderer/chat/renderer-context-preview');
+  const next = withLive({ used: 150, draft: 0, detail: {} }, 140);
+  assert.equal(next.used, 140);
+  assert.equal(next.draft, 0);
+});

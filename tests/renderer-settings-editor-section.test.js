@@ -35,10 +35,10 @@ test('renderEditorSection builds six controls reflecting the slice values', () =
     // Each select is a descriptor row (settingsField + meta line), routed by its control id.
     assert.ok(container.querySelector('[data-settings-field="editorFontSizeSelect"] #editorFontSizeSelect'));
     // Toggles reflect state via aria-checked.
-    const wrap = container.querySelector('[data-inv-toggle="editorWordWrapToggle"]');
+    const wrap = container.querySelector('#editorWordWrapToggle');
     const minimap = container.querySelector('[data-inv-toggle="editorMinimapToggle"]');
     const lineNos = container.querySelector('[data-inv-toggle="editorLineNumbersToggle"]');
-    assert.equal(wrap.getAttribute('aria-checked'), 'true');
+    assert.deepEqual([wrap.value, ...[...wrap.options].map((option) => option.value)], ['on', 'off', 'prose', 'on']);
     assert.equal(minimap.getAttribute('aria-checked'), 'false');
     assert.equal(lineNos.getAttribute('aria-checked'), 'false');
     // No raw <select>/<input> authored here - all come from inventory primitives.
@@ -503,6 +503,7 @@ test('the Terminal group lists the start folder row between the shell and scroll
     const saved = container.querySelector(START_FOLDER_ROW);
     assert.equal(saved.querySelector('input[readonly]').value, 'D:\\Installs');
     assert.equal(saved.querySelector(USE_DOWNLOADS).textContent, 'Use Downloads');
+    assert.equal(saved.querySelector('input[readonly]').dataset.tooltip, 'D:\\Installs', 'a cut path reads in full on hover');
     editorSection.renderEditorSection({ container, ide: { terminalStartFolder: 'relative\\path' } });
     assert.equal(container.querySelector(START_FOLDER_ROW + ' input[readonly]').value, 'Downloads folder (default)', 'an invalid stored value reads as the default');
   });

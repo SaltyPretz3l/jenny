@@ -37,15 +37,15 @@ function submit(store, suffix) {
 
 function serviceFor(store) {
   const limits = {
-    local: { runnable_turns: 4, inference_requests: 6, descendants: 8, descendant_depth: 2 },
-    cloud: { runnable_turns: 2, inference_requests: 4, descendants: 0, descendant_depth: 0 },
+    local: { runnable_turns: 4, inference_requests: 6, descendants: 8 },
+    cloud: { runnable_turns: 2, inference_requests: 4, descendants: 0 },
     resources: { tool_operations: 4, native_processes: 3, tests: 2 },
   };
   const lanes = new RuntimeLaneAdmission({ limits, maxRunnableTurns: 3, maxInferenceRequests: 5 });
   const resourceBroker = new ResourceBroker({ limits: limits.resources, now: () => 10 });
   const real = new SessionRuntimeScheduler({
     store, lanes: new RuntimeLaneAdmission({ limits: { local: { runnable_turns: 1, inference_requests: 1,
-      descendants: 0, descendant_depth: 0 } }, maxRunnableTurns: 1, maxInferenceRequests: 1 }),
+      descendants: 0 } }, maxRunnableTurns: 1, maxInferenceRequests: 1 }),
     resolveRoute: () => null, validateWork: () => true, claimCanonical: () => true,
     startProducer: () => true, pauseProducer: () => true,
   });
@@ -98,4 +98,20 @@ test('finished rows stay index-only and the projection refuses a malformed start
   assert.throws(() => projectWorkRecord({ ...record, started: 'yes' }), RuntimeProjectionError);
   assert.throws(() => projectWorkRecord({ ...record, recovery_kind: 'reboot' }), RuntimeProjectionError);
   assert.equal(projectWorkRecord(record).work.started, null, 'a record read with no decoration claims nothing');
+});
+
+test('a work read tells a person\'s waiting message from work the app queued, with its whole visible text (row 277 G8)', () => {
+  const store = new RuntimeStore(createTrackedTempDir('jenny-runtime-waiting-text-'), { createId: idFactory(), now: clock() });
+  const read = (suffix, input) => {
+    const { record } = store.submit({ idempotencyKey: `message_key_${suffix}`, projectId: 'project_s', sessionId: 'session_s', purpose: 'chat', input,
+      authority: { project_id: 'project_s', root_path: 'G:\\private', root_id: 'root_s', root_revision: 1, device_id: 'device_s', inode: 'inode_s' },
+      workId: `work_m${suffix}`, turnId: `turn_m${suffix}` });
+    const { work } = projectWorkRecord(record);
+    return [work.user_message, work.waiting_text, work.rewritten];
+  };
+  const long = 'y'.repeat(500);
+  assert.deepEqual(read('1', { kind: 'immediate_chat', request: { visiblePrompt: long, prompt: 'expanded' } }), [true, long, false]);
+  assert.deepEqual(read('2', { kind: 'immediate_chat', request: { prompt: 'expanded' } }), [true, null, false], 'what only the model gets is never sent');
+  assert.deepEqual(read('3', { kind: 'immediate_chat', request: { visiblePrompt: 'Check the build', prompt: 'x', applicationTurn: 'scheduled_check' } }), [false, null, false]);
+  assert.deepEqual(read('4', { kind: 'command_proposal', command: 'npm test' }), [false, null, false]);
 });

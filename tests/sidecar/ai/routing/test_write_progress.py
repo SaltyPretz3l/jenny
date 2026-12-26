@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from sidecar.ai.context.turn_context import build_turn_context_row
 from sidecar.ai.routing.router import ToolExecutionOutcome
 from sidecar.ai.routing.write_progress import (
     ESCALATION_FLAG,
@@ -13,6 +14,7 @@ from sidecar.ai.routing.write_progress import (
     WriteProgress,
     gated_generation_payload,
     repin_after_compaction,
+    write_progress_nudge_row,
 )
 
 
@@ -341,6 +343,21 @@ def test_command_without_source_changed_key_falls_back_to_workspace_changed() ->
     progress.observe([_changed("run_command", workspace_changed=True)])
 
     assert progress.reads_since_write == 0
+
+
+def test_a_resumed_turn_counts_only_its_own_instructions() -> None:
+    """A local engine's request repeats what earlier turns added (retained_rows.py)."""
+    earlier = {"role": "system", "content": _nudged().outstanding}
+    loop = SimpleNamespace(
+        request_context=SimpleNamespace(plan_approved_in_turn=True),
+        tool_contract=SimpleNamespace(available_names=("write_file",)),
+        working_messages=[earlier, build_turn_context_row(["Branch: main"])],
+        outcomes=[],
+    )
+
+    write_progress_nudge_row(loop, _reads(1))
+
+    assert loop._write_progress.nudges_sent == 0
 
 
 def test_rehydration_never_arms_the_tool_gate() -> None:

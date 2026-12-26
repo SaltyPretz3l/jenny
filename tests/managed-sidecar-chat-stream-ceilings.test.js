@@ -15,14 +15,14 @@ const assert = require('node:assert/strict');
 const {
   buildAutomaticCompactionSendContext,
   createChatStreamWatchdog,
-  createModelWaitClock,
-  createModelWaitNotice,
   resolveChatStreamCeilings,
 } = require('../services/backend/managed-sidecar-chat-helpers');
+const { createModelWaitClock, createModelWaitNotice } = require('../services/backend/managed-sidecar-model-wait');
 const {
   CHAT_STREAM_IDLE_TIMEOUT_MS,
   MANAGED_LOCAL_MAX_LOOP_WALL_SECONDS,
   isSessionBusy,
+  resolveLocalWallBasisSeconds,
   resolveLocalChatStreamIdleTimeoutMs,
 } = require('../services/backend/chat-stream-admission');
 
@@ -31,7 +31,8 @@ const {
 // seconds in sidecar/ai/config_models.py).
 const SIDECAR_CLOUD_WALL_MS = 28_800_000;
 const SIDECAR_CLOUD_TOOL_TIMEOUT_MS = 1_800_000;
-const SIDECAR_LOCAL_WALL_MS = MANAGED_LOCAL_MAX_LOOP_WALL_SECONDS * 1_000;
+// The default local working time is 0 = unlimited (row 261); the idle guard uses the 24-hour basis.
+const SIDECAR_LOCAL_WALL_MS = resolveLocalWallBasisSeconds(MANAGED_LOCAL_MAX_LOOP_WALL_SECONDS) * 1_000;
 
 test('automatic compaction send context is full-session only with frame-fallback rollback', () => {
   const messages = [{ id: 'u1', role: 'user', content: 'old prompt' }];
@@ -55,20 +56,139 @@ test('automatic compaction send context is full-session only with frame-fallback
   }).eligible, false);
 });
 
-test('local and unknown engine types use finite local ceilings', () => {
+test('local and unknown engine types keep a finite idle ceiling and no backstop at the unlimited default', () => {
   for (const engineType of [
     '', undefined, null, 'ollama', 'vllm', 'openai-compatible', 'mock', 'replay', 'anything-else',
   ]) {
     const ceilings = resolveChatStreamCeilings(engineType);
     assert.deepEqual(
       ceilings,
-      // 2026-11-11: default local working time is 7200s. Idle caps at the
-      // 660s activity ceiling + 60s margin so hang detection stays in minutes;
-      // only the absolute backstop scales with the wall budget.
-      { idleTimeoutMs: 720_000, absoluteTimeoutMs: 7_260_000 },
+      // Row 261: the default local working time is 0 = unlimited. Idle caps at the 660s activity
+      // ceiling + 60s margin so hang detection stays in minutes; unlimited has no absolute backstop.
+      { idleTimeoutMs: 720_000, absoluteTimeoutMs: Infinity },
       `engineType=${String(engineType)}`
     );
   }
+});
+
+test('an explicit unlimited working-time limit (0) keeps minute-scale idle detection and arms no backstop', () => {
+  assert.deepEqual(resolveChatStreamCeilings('ollama', 0), { idleTimeoutMs: 720_000, absoluteTimeoutMs: Infinity });
+  const realSetTimeout = global.setTimeout;
+  const delays = [];
+  global.setTimeout = (_callback, delay) => { delays.push(delay); return { unref() {} }; };
+  try {
+    const watchdog = createChatStreamWatchdog({ isAborted: () => false, onTimeout: () => assert.fail('no timeout'), localMaxLoopWallSeconds: 0 });
+    watchdog.applyEngineType('ollama');
+    const resume = watchdog.pauseForApproval();
+    resume({ freshBudget: true });
+    assert.deepEqual(delays, [720_000, 720_000], 'only the idle guard is armed, before and after an approval wait');
+  } finally {
+    global.setTimeout = realSetTimeout;
+  }
+  assert.equal(resolveLocalChatStreamIdleTimeoutMs({ configService: { getState: () => ({ maxLoopWallSeconds: 0 }) } }), 720_000);
+});
+
+test('unattended local turns, auto-resume included, cap unlimited work at two hours (JB-219)', () => {
+  // Two hours plus the settlement margin, so a finite two-hour sidecar wall still winds down first.
+  for (const applicationTurn of ['scheduled_check', 'wake', 'digest', 'auto_resume']) {
+    assert.equal(resolveChatStreamCeilings('ollama', 0, applicationTurn).absoluteTimeoutMs, 7_260_000, applicationTurn);
+    assert.equal(resolveChatStreamCeilings('ollama', 86_400, applicationTurn).absoluteTimeoutMs, 7_260_000, applicationTurn);
+  }
+  // A shorter configured limit keeps its own, shorter backstop.
+  assert.equal(resolveChatStreamCeilings('ollama', 600, 'auto_resume').absoluteTimeoutMs, 1_800_000);
+  // Interactive unlimited stays unlimited (owner, 2026-12-19), and so does an unknown marker.
+  assert.equal(resolveChatStreamCeilings('ollama', 0, '').absoluteTimeoutMs, Infinity);
+  assert.equal(resolveChatStreamCeilings('ollama', 0, 'handoff_preparation').absoluteTimeoutMs, Infinity);
+});
+
+function installWatchdogFakeTimers(t) {
+  const realSetTimeout = global.setTimeout;
+  const realClearTimeout = global.clearTimeout;
+  const realDateNow = Date.now;
+  const scheduled = [];
+  const clock = { now: 0 };
+  global.setTimeout = (callback, delay) => {
+    const handle = { callback, delay, at: clock.now, cleared: false, unref() {} };
+    scheduled.push(handle);
+    return handle;
+  };
+  global.clearTimeout = (handle) => { if (handle) handle.cleared = true; };
+  Date.now = () => clock.now;
+  t.after(() => {
+    global.setTimeout = realSetTimeout;
+    global.clearTimeout = realClearTimeout;
+    Date.now = realDateNow;
+  });
+  clock.advance = (ms) => {
+    clock.now += ms;
+    for (const handle of scheduled) {
+      if (!handle.cleared && !handle.fired && handle.at + handle.delay <= clock.now) {
+        handle.fired = true;
+        handle.callback();
+      }
+    }
+  };
+  clock.active = () => scheduled.filter((handle) => !handle.cleared && !handle.fired);
+  return clock;
+}
+
+test('a queued unattended turn fails with the deadline error once its lane waits pass its own cap (JB-219)', (t) => {
+  const clock = installWatchdogFakeTimers(t);
+  const timeouts = [];
+  let aborted = false;
+  const watchdog = createChatStreamWatchdog({ isAborted: () => aborted,
+    onTimeout: (message) => { timeouts.push(message); aborted = true; },
+    localMaxLoopWallSeconds: 0, applicationTurn: 'auto_resume' });
+  watchdog.armAbsolute();
+  // Two separate waits for the lane add up: the second ends the turn when the total passes the cap.
+  const resumeFirst = watchdog.pauseForModelWait();
+  clock.advance(5_000_000);
+  resumeFirst();
+  assert.deepEqual(timeouts, []);
+  watchdog.pauseForModelWait();
+  clock.advance(2_259_999);
+  assert.deepEqual(timeouts, []);
+  clock.advance(1);
+  assert.equal(timeouts.length, 1);
+  assert.match(timeouts[0], /waited for the model longer than its cap of 7260000ms/);
+  watchdog.clear();
+  assert.deepEqual(clock.active(), []);
+});
+
+test('an unlimited interactive turn may wait for the lane without bound, and a granted wait clears its timer (JB-219)', (t) => {
+  const clock = installWatchdogFakeTimers(t);
+  const interactive = createChatStreamWatchdog({ isAborted: () => false,
+    onTimeout: () => assert.fail('an unlimited interactive turn never times out while queued'), localMaxLoopWallSeconds: 0 });
+  interactive.armAbsolute();
+  const resume = interactive.pauseForModelWait();
+  assert.deepEqual(clock.active(), []);
+  clock.advance(100 * 86_400_000);
+  resume();
+  interactive.clear();
+  const unattended = createChatStreamWatchdog({ isAborted: () => false,
+    onTimeout: () => assert.fail('a granted wait leaves no lane timer behind'), localMaxLoopWallSeconds: 0,
+    applicationTurn: 'scheduled_check' });
+  unattended.armAbsolute();
+  const resumeUnattended = unattended.pauseForModelWait();
+  clock.advance(1_000);
+  resumeUnattended();
+  resumeUnattended();
+  // Only the absolute backstop and the idle timer remain; the lane timer is gone.
+  assert.equal(clock.active().length, 2);
+  unattended.clear();
+  clock.advance(10 * 86_400_000);
+});
+
+test('JB-270: an interactive turn with a finite cap waits for the lane like a human wait', (t) => {
+  const clock = installWatchdogFakeTimers(t);
+  const interactive = createChatStreamWatchdog({ isAborted: () => false,
+    onTimeout: () => assert.fail('a queued interactive turn is not ended by the lane wait'), localMaxLoopWallSeconds: 600 });
+  interactive.armAbsolute();
+  const resume = interactive.pauseForModelWait();
+  assert.deepEqual(clock.active(), [], 'no lane timer and the clocks are parked');
+  clock.advance(3 * 3_600_000);
+  resume();
+  interactive.clear();
 });
 
 test('local ceilings follow the configured working-time limit', () => {
@@ -425,9 +545,11 @@ test('the model wait notice names the blocker and who put it first (row 136)', (
   const runtime = { getEventBase: () => ({ streamId: 'stream_b', sessionId: 'chat_b' }) };
   let wait = { blocking_session_id: 'chat_a', held_for_first: true };
   const notice = createModelWaitNotice(service, runtime, { inferenceWait: () => wait });
-  assert.deepEqual(notice.describe(), { blockingSessionId: 'chat_a', heldForFirst: true, firstSetBy: 'primary' });
+  assert.deepEqual(notice.describe(), { blockingSessionId: 'chat_a', heldForFirst: true, firstSetBy: 'primary',
+    holderKind: '', holderTitle: '' });
   wait = { blocking_session_id: null, held_for_first: false };
-  assert.deepEqual(notice.describe(), { blockingSessionId: '', heldForFirst: false, firstSetBy: '' });
+  assert.deepEqual(notice.describe(), { blockingSessionId: '', heldForFirst: false, firstSetBy: '',
+    holderKind: '', holderTitle: '' });
   // Nothing to say when the gateway names no wait behind another chat, or keeps none at all.
   wait = null;
   assert.equal(notice.describe(), null);
@@ -439,4 +561,38 @@ test('the model wait notice names the blocker and who put it first (row 136)', (
       firstSetBy: '', streamId: 'stream_b', sessionId: 'chat_b' }],
     ['chat-stream', { type: 'model_waiting', waitState: 'granted', streamId: 'stream_b', sessionId: 'chat_b' }],
   ]);
+});
+
+test('Stop reaches an unattended turn through the same active-turn registry as a typed one (JB-219)', async (t) => {
+  const { startManagedSidecarChatStream } = require('../services/backend/managed-sidecar-chat');
+  const { cancelChatStream } = require('../services/backend/backend-chat-stream');
+  const { buildManagedChatRequest, createManagedChatServiceStub } = require('./helpers/managed-sidecar-chat-lifecycle-helpers');
+  const { cleanupTrackedResources } = require('./helpers/resource-cleanup');
+  t.after(() => cleanupTrackedResources());
+  for (const applicationTurn of ['scheduled_check', 'wake', 'digest', 'auto_resume']) {
+    const service = createManagedChatServiceStub();
+    const sessionId = `session_unattended_stop_${applicationTurn}`;
+    service.sessionStore.createSessionWithId(sessionId, {});
+    let sendSignal = null;
+    service.sidecarManager = { process: { pid: 4242 }, getStatus: () => ({ phase: 'ready' }) };
+    service.sidecarClient = {
+      connected: true,
+      chatSend(_params, options = {}) {
+        sendSignal = options.signal;
+        return new Promise((_resolve, reject) => {
+          options.signal?.addEventListener('abort', () => reject(options.signal.reason), { once: true });
+        });
+      },
+    };
+    const stream = await startManagedSidecarChatStream(service, buildManagedChatRequest({
+      sessionId, prompt: 'unattended work', applicationTurn,
+    }));
+    const controller = service.activeStreams.get(stream.streamId);
+    assert.ok(controller, `${applicationTurn}: the turn is registered for Stop`);
+    while (!sendSignal) await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(cancelChatStream(service, stream.streamId), true, applicationTurn);
+    await controller._pendingPromise.catch(() => {});
+    assert.equal(sendSignal.aborted, true, `${applicationTurn}: Stop aborts the model request`);
+    assert.equal(service.activeStreams.has(stream.streamId), false, applicationTurn);
+  }
 });

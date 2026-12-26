@@ -469,7 +469,7 @@ test('events: the answered event on allow and change; the admin count after a me
   assert.equal(counts.length, before + 1);
 });
 
-test('always edge cases: approved false with ask, no rules wiring, and a demoted asker\'s request stays decidable', BOUNDED, async (t) => {
+test('always edge cases: approved false with ask, no rules wiring, and a demoted asker\'s request closes', BOUNDED, async (t) => {
   const s = await rulesSetup(t);
   const approval = s.openApproval(s.sP, { call: 'call_false_ask' });
   await s.look('carl', s.sP);
@@ -478,7 +478,7 @@ test('always edge cases: approved false with ask, no rules wiring, and a demoted
   assert.deepEqual(s.decided, []);
   await s.ask('carl');
   await s.h.ok(s.send('alice', 'team.project.members.setRole', { project_id: s.P, member_id: s.member('carl'), role: 'reader' }));
-  assert.equal((await s.h.ok(s.answer('alice', 1, 'allow'))).outcome, 'allowed');
+  assert.equal(reasonOf(await s.answer('alice', 1, 'allow')), 'team_rule_request_not_found', 'a reader asks for nothing (JB-550)');
   // A team host built without the rules wiring refuses `always` and applies nothing.
   const bare = await setup(t);
   const bareApproval = bare.openApproval(bare.sP, { call: 'call_bare' });

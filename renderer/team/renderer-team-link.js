@@ -23,6 +23,8 @@
  *   for the shown team and a conversation the project store lists for it (`ctx.conversationListed` when the caller
  *   gives one). Its chip is labelled with the conversation's title, and a click opens that conversation through the
  *   notify intent with the message id (row 223 Phase 7: the chat lands on it, renderer-team-project-landing.js). Channel tokens are unchanged.
+ * - Row 272: a project ticket is `jenny-team:<team_id>/ticket/<project_id>/<number>`, valid in the shown team for a project this member has. Its chip
+ *   says "Ticket #14" and the title once this window has read it (renderer-team-ticket-links.js), else the project's name; a click opens the ticket.
  * Host text is untrusted: chip words go through `escapeHtml`. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
@@ -42,6 +44,7 @@
   const CHANNEL_TOKEN = /jenny-team:(team_[A-Za-z0-9_-]{1,64})\/(chan_[A-Za-z0-9_-]{1,140})(?![A-Za-z0-9_/-])/g;
   const CONV_TOKEN = /jenny-team:(team_[A-Za-z0-9_-]{1,64})\/conv\/(sess_[A-Za-z0-9_-]{1,123})\/([A-Za-z0-9_-]{1,128})(?![A-Za-z0-9_/-])/g;
   const CONV_ONLY_TOKEN = /jenny-team:(team_[A-Za-z0-9_-]{1,64})\/conv\/(sess_[A-Za-z0-9_-]{1,123})(?![A-Za-z0-9_/-])/g;
+  const TICKET_TOKEN = /jenny-team:(team_[A-Za-z0-9_-]{1,64})\/ticket\/(project_[A-Za-z0-9_-]{1,128})\/([1-9][0-9]{0,5})(?![A-Za-z0-9_/-])/g;
   const TEAM_ID = /^team_[A-Za-z0-9_-]{1,64}$/;
   const SESSION_ID = /^sess_[A-Za-z0-9_-]{1,123}$/;
   const CONV_MESSAGE_ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -62,6 +65,7 @@
     const state = store ? store.team(teamId) : null;
     return state && Array.isArray(state.conversations) ? state.conversations.find((row) => row && row.session_id === sessionId) || null : null;
   }
+  const ticketProject = (teamId, projectId) => projectStore()?.project?.(teamId, projectId) || null;
   function conversationListed(ctx, teamId, sessionId) {
     return ctx && teamId === ctx.teamId && typeof ctx.conversationListed === 'function' ? ctx.conversationListed(sessionId) === true : Boolean(storedConversation(teamId, sessionId));
   }
@@ -119,6 +123,9 @@
       if (!scope || !scope.conversation(m[2])) continue;
       found.push({ teamId: m[1], sessionId: m[2], conversationOnly: true, index: m.index, length: m[0].length, other: other(m[1]) });
     }
+    for (const m of String(text).matchAll(TICKET_TOKEN)) {
+      if (m[1] === ctx.teamId && ticketProject(m[1], m[2])) found.push({ teamId: m[1], projectId: m[2], ticket: Number(m[3]), index: m.index, length: m[0].length, other: false });
+    }
     return found.sort((a, b) => a.index - b.index).slice(0, MAX_CHIPS);
   }
 
@@ -130,13 +137,19 @@
     const base = title || jt('team.link.conversation', 'Project conversation');
     return { where: link.conversationOnly ? base : base + ' · ' + jt('team.link.message', 'message'), text: '' };
   }
+  function ticketWords(link) {
+    const tickets = globalThis.rendererTeamTicketLinks || (typeof require === 'function' ? require('./renderer-team-ticket-links') : null);
+    const title = tickets ? tickets.titleOf(link.teamId, link.projectId, link.ticket) : '';
+    return { where: jt('team.tickets.chip', 'Ticket #{number}', { number: link.ticket }), text: title || (ticketProject(link.teamId, link.projectId) || {}).name || '' };
+  }
   // A link's chip words. The caller's `label` reads the shown team's channels; a link into another team (named first), and a
   // channel's own token, are worded here.
   function wordsOf(link, label, ctx) {
     const peer = link.other && ctx && typeof ctx.otherTeam === 'function' ? ctx.otherTeam(link.teamId) : null;
     const channelName = () => '#' + (peer ? peer.channelName(link.channelId) : ctx.channelNameOf(link.channelId));
     let words;
-    if (link.sessionId) words = conversationWords(link);
+    if (link.ticket) words = ticketWords(link);
+    else if (link.sessionId) words = conversationWords(link);
     else if (link.channelOnly) words = { where: channelName(), text: '' };
     else if (peer) words = { where: channelName() + ' · ' + jt('team.link.message', 'message'), text: '' };
     else words = label(link);
@@ -150,10 +163,11 @@
 
   function chipHtml(link, { where, text }) {
     let dataset = { 'link-channel': link.channelId, 'link-seq': String(link.seq), 'link-message': link.messageId, 'link-root': link.rootId || '' };
-    if (link.sessionId) dataset = link.messageId ? { 'link-session': link.sessionId, 'link-message': link.messageId } : { 'link-session': link.sessionId };
+    if (link.ticket) dataset = { 'link-ticket': String(link.ticket), 'link-project': link.projectId };
+    else if (link.sessionId) dataset = link.messageId ? { 'link-session': link.sessionId, 'link-message': link.messageId } : { 'link-session': link.sessionId };
     else if (link.channelOnly) dataset = { 'link-channel': link.channelId, 'link-only': 'true' };
     if (link.other) dataset['link-team'] = link.teamId;
-    const title = link.channelOnly ? jt('team.link.goChannel', 'Go to this channel') : link.conversationOnly ? jt('team.link.goConversation', 'Go to this conversation') : jt('team.link.go', 'Go to this message');
+    const title = link.ticket ? jt('team.tickets.go', 'Go to this ticket') : link.channelOnly ? jt('team.link.goChannel', 'Go to this channel') : link.conversationOnly ? jt('team.link.goConversation', 'Go to this conversation') : jt('team.link.go', 'Go to this message');
     return inv().actionButton({ plain: true, className: 'team-msglink', title,
       dataset,
       trustedHtml: '<span class="team-msglink__where">' + escapeHtml(where) + '</span>'
@@ -196,7 +210,8 @@
   function chipTarget(chip) {
     const d = chip.dataset;
     let target;
-    if (d.linkSession) target = { session_id: d.linkSession, message_id: d.linkMessage };
+    if (d.linkTicket) target = { ticket: Number(d.linkTicket), project_id: d.linkProject };
+    else if (d.linkSession) target = { session_id: d.linkSession, message_id: d.linkMessage };
     else if (d.linkOnly) target = { channel_id: d.linkChannel, channel_only: true };
     else target = { channel_id: d.linkChannel, message_id: d.linkMessage, seq: Number(d.linkSeq), root_id: d.linkRoot || null };
     return d.linkTeam ? { ...target, team_id: d.linkTeam } : target;
@@ -263,6 +278,7 @@
       const stale = () => disposed || mine !== turn;
       note('');
       if (target && target.team_id && target.team_id !== teamId) { openOtherTeam(target); return; }
+      if (target && target.ticket) { requestIntent({ kind: 'ticket', teamId, projectId: target.project_id, number: target.ticket }); return; }
       if (target && typeof target.session_id === 'string') { openConversation(teamId, target.session_id, target.message_id); return; }
       if (target && target.channel_only) {
         if (target.channel_id === channelId) showScreen('channel');

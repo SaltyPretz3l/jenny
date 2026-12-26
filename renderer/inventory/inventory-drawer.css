@@ -8,7 +8,7 @@
 /* The panel starts under the title bar: the window controls stack above this tier, so a
    full-height panel put its close button beneath Jenny's own Close. */
 .inv-drawer-panel { min-width: 0; height: calc(100% - var(--titlebar-height, 0px)); margin-top: var(--titlebar-height, 0px); overflow: hidden auto; background: var(--bg-surface); border-left: 1px solid var(--border-subtle); box-shadow: var(--shadow-float); }
-.inv-drawer-header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 20px 22px; background: inherit; border-bottom: 1px solid var(--border-subtle); }
+.inv-drawer-header { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 20px 22px; background: inherit; border-bottom: 1px solid var(--border-subtle); }
 .inv-drawer-header h2 { margin: 0; font-size: var(--font-size-heading); font-weight: 500; }
 .inv-drawer-close { width: 36px; height: 36px; border: 0; border-radius: 8px; color: inherit; background: transparent; font-size: var(--font-size-title); cursor: pointer; }
 .inv-drawer-close:hover, .inv-drawer-close:focus-visible { background: color-mix(in srgb, var(--text-primary) 5%, transparent); outline: 2px solid var(--border-focus); outline-offset: 2px; }

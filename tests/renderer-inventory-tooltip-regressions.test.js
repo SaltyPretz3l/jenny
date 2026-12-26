@@ -278,6 +278,22 @@ test('an anchor that asks for below gets it while it fits; others stay above-fir
   assert.equal(place('below', dom.window.innerHeight - 21), false, 'no room below falls back to above');
 });
 
+test('a tooltip that would end up under the window controls goes below its anchor', (t) => {
+  const dom = new JSDOM('<div class="window-controls"></div><button id="rail">Session</button>');
+  const { document } = dom.window;
+  const rail = document.getElementById('rail');
+  t.after(() => { Tooltip.hide({ force: true }); dom.window.close(); });
+  document.querySelector('.window-controls').getBoundingClientRect = () => ({ left: 1320, right: 1455, top: 0, bottom: 40 });
+  const at = (left, top) => {
+    rail.getBoundingClientRect = () => ({ left, right: left + 36, top, bottom: top + 36, width: 36, height: 36 });
+    Tooltip.show(rail, 'Session');
+    return document.querySelector('[role="tooltip"]').classList.contains('inv-tooltip--below');
+  };
+  assert.equal(at(1410, 44), true);
+  assert.equal(at(1410, 200), false, 'lower down it stays above');
+  assert.equal(at(300, 44), false, 'clear of the controls it stays above');
+});
+
 test('a tooltip near the right window edge aligns to its anchor instead of covering what lies past it', (t) => {
   // The right drawer's Close button sits beside the drawer's scrollbar: a centred, window-clamped
   // tooltip ran over that scrollbar.
@@ -544,4 +560,38 @@ test('window resize and blur dismiss unpinned tooltips (F4)', (t) => {
   assert.equal(tooltipVisible(document), true);
   dom.window.dispatchEvent(new Event('blur'));
   assert.equal(tooltipVisible(document), false, 'blur hides unpinned tooltip');
+});
+
+test('a select whose chosen text is cut gets it as its tooltip, and loses it when it fits', (t) => {
+  const selectField = require('../renderer/inventory/select-field');
+  const options = [{ value: 'first', label: "Follow the chat's picker" }, { value: 'off', label: 'Off' }];
+  const dom = new JSDOM(selectField({ id: 'role', value: 'first', options }));
+  const { document, MouseEvent, Event } = dom.window;
+  const select = document.getElementById('role');
+  let room = 80;
+  Object.defineProperty(select, 'clientWidth', { get: () => room });
+  Object.defineProperty(select, 'scrollWidth', { get: () => select.selectedOptions[0].textContent.length * 8 });
+  t.after(() => {
+    Tooltip.hide({ force: true });
+    dom.window.close();
+  });
+  selectField.initCutTooltipHandlers(document);
+  const enter = () => select.dispatchEvent(new MouseEvent('mouseenter'));
+  enter();
+  assert.equal(select.getAttribute('data-tooltip'), "Follow the chat's picker");
+  assert.equal(select.hasAttribute('title'), false);
+  select.value = 'off';
+  select.dispatchEvent(new Event('change', { bubbles: true }));
+  assert.equal(select.hasAttribute('data-tooltip'), false, 'the new choice fits');
+  select.value = 'first';
+  room = 400;
+  enter();
+  assert.equal(select.hasAttribute('data-tooltip'), false, 'nothing is cut in a wide select');
+  room = 80;
+  enter();
+  select.querySelector('option').dispatchEvent(new MouseEvent('mouseenter'));
+  assert.equal(select.hasAttribute('data-tooltip'), false, 'no tooltip over the open list');
+  select.setAttribute('data-tooltip', 'Authored help');
+  enter();
+  assert.equal(select.getAttribute('data-tooltip'), 'Authored help', 'an authored tooltip is left alone');
 });

@@ -1,10 +1,13 @@
-/* Artifact Panel V2 rules are scoped to .artifact-review-panel.artifact-panel-v2 (installed with
-   the V3 chrome); the panel edge owns the artifact frame. Every row inside the panel (header,
-   controls, output toolbar, code body, detail note, footer) starts and ends on
-   --side-panel-gutter (foundation.css) so the edges line up. */
+/* Artifact Panel V2 rules are scoped to .artifact-panel-v2 (installed with the V3 chrome), whose edge owns the frame.
+   Every row in it starts and ends on --side-panel-gutter (foundation.css). */
 
 .artifact-review-panel.artifact-panel-v2 {
   padding: 0;
+}
+
+/* The panel slides in from 24px off; its host must not scroll sideways. */
+.wb-view-host:has(> .artifact-review-panel) {
+  overflow-x: hidden;
 }
 
 .artifact-panel-v2-stepper {

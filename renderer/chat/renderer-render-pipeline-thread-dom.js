@@ -116,7 +116,9 @@ root.rendererRenderPipelineThreadDomUtils = factory();
         ? dividerByMessageId.get(messageId)
         : null;
       const dividerLabel = divider ? `${String(divider.label || '')}|${String(divider.ariaLabel || '')}` : '';
-      parts.push(`${messageId}:${contentFingerprint}:${canToggle ? (expanded ? '1' : '0') : 'x'}:${dividerLabel}`);
+      // Row 270: a reply's "Worked for" line comes from its turn events, which can land after its text settled.
+      const runLine = typeof renderOptions?.resolveRunLineText === 'function' ? renderOptions.resolveRunLineText(messageId) : '';
+      parts.push(`${messageId}:${contentFingerprint}:${canToggle ? (expanded ? '1' : '0') : 'x'}:${dividerLabel}:${runLine}`);
       const children = Array.isArray(node.children) ? node.children : [];
       for (let index = 0; index < children.length; index += 1) {
         collectRootMarkupKeyParts(children[index], sessionId, forcedOpenIds, renderOptions, parts);

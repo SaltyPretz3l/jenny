@@ -17,6 +17,7 @@ function createNinferRuntime({
   log = () => {},
   InstallService = null,
   ArtifactService = null,
+  isLocalOnly,
 } = {}) {
   const runtime = new EventEmitter();
   runtime.enabled = flags?.ninfer !== false;
@@ -33,8 +34,8 @@ function createNinferRuntime({
   const { NinferRuntimeInstallService } = InstallService ? { NinferRuntimeInstallService: InstallService } : require('../ninfer-runtime-install');
   const { NinferArtifactDownloadService } = ArtifactService ? { NinferArtifactDownloadService: ArtifactService } : require('../ninfer-artifact-download');
   const logger = (level, event, fields) => log(String(level || 'info').toUpperCase(), event, fields);
-  const install = new NinferRuntimeInstallService({ userDataPath, logger });
-  const artifacts = new NinferArtifactDownloadService({ userDataPath, logger });
+  const install = new NinferRuntimeInstallService({ userDataPath, logger, isLocalOnly });
+  const artifacts = new NinferArtifactDownloadService({ userDataPath, logger, isLocalOnly });
   const getState = () => ({ enabled: true, install: install.getState(), artifacts: artifacts.getState() });
   const changed = () => runtime.emit('changed', getState());
   install.on('changed', changed);

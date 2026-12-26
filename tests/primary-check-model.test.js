@@ -123,6 +123,8 @@ test('a model of an engine family the list does not carry is sized by its name, 
   assert.equal((await createCheckModelGate(other)({})).status, 'fit');
   const small = service({ primaryChat: { checkModel: 'gemma3:2b' }, models: managedOnly, currentEngineType: 'openai-compatible' });
   assert.equal((await createCheckModelGate(small)({})).status, 'too_small');
+  const gone = service({ primaryChat: { checkModel: 'gone-model:latest' }, models: managedOnly, currentEngineType: 'openai-compatible' });
+  assert.equal((await createCheckModelGate(gone)({})).status, 'unavailable', 'no list and no size: never called too small');
   const listedFamily = service({ primaryChat: { checkModel: 'deleted:70b' }, models: [{ id: 'qwen3.8:27b', engine_type: 'ollama' }] });
   assert.equal((await createCheckModelGate(listedFamily)({})).status, 'unavailable');
 });

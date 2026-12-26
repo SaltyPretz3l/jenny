@@ -16,7 +16,7 @@ from sidecar.ai.routing import tool_execution
 from sidecar.ai.routing.tool_execution import approval_if_needed, filter_tool_calls_by_policy
 from sidecar.ai.tools.builtins.shell_security import ClassificationResult, CommandVerdict
 from sidecar.ai.tools.models import ToolCallRequest
-from sidecar.ai.tools.policy import tool_policy_call_key
+from sidecar.ai.tools.policy import evaluate_tool_policy, tool_policy_call_key
 from sidecar.runtime import turn_state
 
 
@@ -1411,3 +1411,45 @@ def test_python_that_would_end_jenny_is_hard_denied_before_any_card() -> None:
     assert denied.decision.stage == "hard_safety_deny"
     assert "would end Jenny itself" in denied.decision.reason
     assert all(call.call_id != "call-self-kill" for call in result.allowed)
+
+
+@pytest.mark.parametrize(
+    ("command", "asks"),
+    [
+        ("git push origin main", True), ("npm test && git push", True), ("echo $(date)", True),
+        ("npm test", False),
+    ],
+)
+def test_an_ask_before_rule_asks_in_auto_run_and_over_a_saved_allow(
+    command: str, asks: bool,
+) -> None:
+    """Row 252: a fresh ask is a mandatory card; its answer covers the call it was given for."""
+    descriptor = SimpleNamespace(**{**vars(_write_file_descriptor()), "name": "run_command"})
+    kernel = SimpleNamespace(
+        _config=RuntimeConfig(safety_mode="normal", tools_shell_enabled=True),
+        _is_direct_deferred_tool_call=lambda call, context: False,
+        _mcp_client=SimpleNamespace(tool_descriptor=lambda name: descriptor),
+    )
+    call = ToolCallRequest(tool_id="run_command", arguments={"command": command}, call_id="c1")
+    decision = evaluate_tool_policy(
+        descriptor=descriptor, arguments=call.arguments, mode="assist",
+        snapshot={"version": 3, "legacy_policies": {}, "rules": [
+            {"id": "saved", "decision": "auto", "match": {"tool_id": "run_command"}},
+            {"id": "ptr_1", "decision": "ask", "fresh_approval": True,
+             "match": {"command_start": "git push"}},
+        ]},
+    )
+
+    def ask(pre_granted: bool) -> object | None:
+        return approval_if_needed(
+            kernel, (call,), mode="assist", mode_allows_side_effecting=True,
+            require_approval=True, approvals_pre_granted=pre_granted, resolution_context=None,
+            tool_contract=_Contract(descriptor), approval_mode="auto_run",
+            policy_decisions_by_call={tool_policy_call_key(call): decision},
+        )
+
+    approval = ask(False)
+    assert (approval is not None) is asks
+    if approval is not None:
+        assert approval.policy_decision_id is None  # nothing to save an "Always allow" from
+    assert ask(True) is None

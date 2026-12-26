@@ -508,25 +508,6 @@ class CanonicalTurnEventCollector {
       }
       return capturedReplacementKeys.has(kind);
     }
-    if (this.canonicalPrimary && capturedLiveEvents.length) {
-      return this.mergePromotedObservations(normalizedTurnId, mergeCapturedWithProjected({
-        projectedEvents,
-        capturedLiveEvents,
-        capturedReplacesProjectedEvent,
-        messageById,
-      }));
-    }
-    // source_citations rides inside its producing tool's span (it carries the
-    // same tool_call_id), so both merge paths below emit it directly after
-    // the tool_result instead of stranding it (non-tool captured kinds are
-    // otherwise only drained on the reasoning path).
-    const isToolSpanKind = (kind) => TOOL_RELATED_KINDS.has(kind) || kind === 'source_citations';
-    const capturedToolEvents = capturedLiveEvents.filter((event) =>
-      isToolSpanKind(normalizeId(event?.kind))
-    );
-    const hasCapturedReasoning = capturedLiveEvents.some((event) =>
-      normalizeId(event?.kind) === 'reasoning_phase'
-    );
     // Live-captured text segments supersede their projected counterparts so a
     // segment never persists twice (once from capture, once from projection).
     const capturedTextEventByKey = new Map();
@@ -551,6 +532,26 @@ class CanonicalTurnEventCollector {
         || capturedTextEventByKey.get(`seg:${normalizeId(event?.payload?.segment_id)}`)
         || null;
     }
+    if (this.canonicalPrimary && capturedLiveEvents.length) {
+      return this.mergePromotedObservations(normalizedTurnId, mergeCapturedWithProjected({
+        projectedEvents,
+        capturedLiveEvents,
+        capturedReplacesProjectedEvent,
+        capturedTextCounterpart,
+        messageById,
+      }));
+    }
+    // source_citations rides inside its producing tool's span (it carries the
+    // same tool_call_id), so both merge paths below emit it directly after
+    // the tool_result instead of stranding it (non-tool captured kinds are
+    // otherwise only drained on the reasoning path).
+    const isToolSpanKind = (kind) => TOOL_RELATED_KINDS.has(kind) || kind === 'source_citations';
+    const capturedToolEvents = capturedLiveEvents.filter((event) =>
+      isToolSpanKind(normalizeId(event?.kind))
+    );
+    const hasCapturedReasoning = capturedLiveEvents.some((event) =>
+      normalizeId(event?.kind) === 'reasoning_phase'
+    );
     const groupedCapturedToolEvents = new Map();
     for (const event of capturedToolEvents) {
       const callId = normalizeId(event.tool_call_id);

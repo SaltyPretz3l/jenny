@@ -62,6 +62,8 @@ function createProjectWorkspaceServiceResolver(service, { gitFactory = options =
           && service.configService?.getState?.()?.commandSandbox?.enabled !== true
           && service.featureFlags?.workspace_git === true }),
       logger: (level, event, details) => service._emitServiceLog?.(level, event, details),
+      // Set by the desktop shell after this resolver is built; without it a new file is never discarded.
+      trashItemImpl: typeof service.discardFile === 'function' ? (target) => service.discardFile(target) : null,
     });
     const artifactService = sessionId && service.artifactService?.forSessionAuthority
       ? service.artifactService.forSessionAuthority(captured, sessionId) : null;

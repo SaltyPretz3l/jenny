@@ -70,6 +70,8 @@ const FEATURE_FLAG_ROWS = [
   { key: 'text_spellcheck', env: 'TEXT_SPELLCHECK', default: true, override: true },
   // Row 84 mic + shortcut (Settings > Dictation); the env var force-denies it.
   { key: 'dictation', env: 'DICTATION', default: true, override: true, forceDeny: true },
+  // Row 247 Enhance prompt button beside the mic (Settings > Chat); the env var force-denies it.
+  { key: 'prompt_enhance', env: 'PROMPT_ENHANCE', default: true, override: true, forceDeny: true },
   // Row 86 "While you were away" digests in the Jenny chat: DEFAULT-OFF for
   // everyone (owner, 2026-11-02), the user turns them on in Settings; the env
   // var force-denies them.
@@ -82,6 +84,8 @@ const FEATURE_FLAG_ROWS = [
   { key: 'change_pictures_parallel_capture', env: 'CHANGE_PICTURES_PARALLEL_CAPTURE', default: true },
 
   // ---- Internal, env-only (no Settings toggle) ----
+  // Row 270: the "Worked for" line under a reply of a minute or more. =0 draws none.
+  { key: 'run_timeline', env: 'RUN_TIMELINE', default: true },
   // Environment OFF cannot be overridden by stored preferences.
   { key: 'session_runtime', env: 'SESSION_RUNTIME', default: true, forceDeny: true },
   // Full cumulative `aggregate` values on live delta frames. Checkpoints avoid
@@ -109,6 +113,8 @@ const FEATURE_FLAG_ROWS = [
   // Row 196: the `computer` tool, the real mouse and keyboard in programs the owner grants. On here, but each chat's
   // Computer switch defaults off (DEFAULT_OFF_FAMILIES); Windows only. =0 leaves the tool unregistered.
   { key: 'tools_computer_use_enabled', env: 'TOOLS_COMPUTER_USE', default: true },
+  // view_picture: the model may look again at a picture attached earlier (backend/chat-picture-tool-gate.js). =0 hides it.
+  { key: 'tools_view_picture', env: 'TOOLS_VIEW_PICTURE', default: true },
   // Row 238: dataset_inspect and dataset_query, read-only SQL over large data files. =0 leaves both unregistered.
   { key: 'tools_dataset_enabled', env: 'TOOLS_DATASET', default: true },
   // The `verify` tool, which lets the model run one of the user's own saved
@@ -139,6 +145,9 @@ const FEATURE_FLAG_ROWS = [
   { key: 'deferred_approvals', env: 'DEFERRED_APPROVALS', default: true },
   // Row 180: a message sent while a turn works is taken at the model's next tool-loop step (=0: offers refused).
   { key: 'mid_turn_steer', env: 'MID_TURN_STEER', default: true },
+  // Row 212: a ChatGPT or API-key chat answers beside a chat on the loaded model
+  // (services/backend/turn-stack-slot.js). JENNY_ENABLE_TWO_MODEL_STREAMING=0 makes it wait and switch models.
+  { key: 'two_model_streaming', env: 'TWO_MODEL_STREAMING', default: true },
   // Default-on kill switches. Row 76 (plan PRIMARY_CHAT_CONTROLS_2026-10-25.md):
   // the primary's standing launch permission, activity log and Pause/Reset/Forget
   // controls; row 88: settings_get/settings_change; row 94: chat_organize/
@@ -328,6 +337,9 @@ const FEATURE_FLAG_ROWS = [
   // the terminal, Run tasks and the test runner; =0 gives every spawn the base environment
   // and never starts the jenny-toolchain helper for it.
   { key: 'project_env', env: 'PROJECT_ENV', default: true },
+  // Row 244: the owner's own scripts from a project's .jenny/hooks.json, each run only after the
+  // owner reviewed its exact contents. Desktop only. =0 runs none and hides the Settings group.
+  { key: 'project_hooks', env: 'PROJECT_HOOKS', default: true, forceDeny: true },
   // Row 224 C1: language servers for a Workspace project (found on PATH, never downloaded),
   // run inside the jenny-toolchain helper after the owner confirmed the project's tooling.
   // =0 starts none.
@@ -370,6 +382,27 @@ const FEATURE_FLAG_ROWS = [
   // Row 257 Wave 0: Desktop subagent A+B controls (independently negotiated with sidecar; =0 disables each).
   { key: 'subagent_stop', env: 'SUBAGENT_STOP', default: true, forceDeny: true },
   { key: 'subagent_message', env: 'SUBAGENT_MESSAGE', default: true, forceDeny: true },
+  // Row 257 1E: a finished helper wakes its parent chat (also needs Settings > Chat > Wake Jenny when helpers finish).
+  { key: 'subagent_auto_wake', env: 'SUBAGENT_AUTO_WAKE', default: true, forceDeny: true },
+  // Row 257 1F: background helpers (a delegate task's `background: true`) on the unified runtime; off runs them in the foreground.
+  { key: 'subagent_background', env: 'SUBAGENT_BACKGROUND', default: true, forceDeny: true },
+  // Row 257 Wave 1: children run as durable hidden 'helper' sessions on the session runtime (on since
+  // checkpoint 1F; =0 returns read helpers to the sidecar's in-process path).
+  { key: 'subagent_unified_runtime', env: 'SUBAGENT_UNIFIED_RUNTIME', default: true, forceDeny: true },
+  // Row 257 Wave 3: follow up with a finished helper as its next attempt (exact copy of its transcript, or fresh).
+  { key: 'subagent_resume', env: 'SUBAGENT_RESUME', default: true, forceDeny: true },
+  // Row 257 Wave 3: Jenny (the model) may resume a finished helper exactly (`delegate` task `resume`); also needs
+  // Settings > Chat > Helpers "Let Jenny resume helpers".
+  { key: 'subagent_model_resume', env: 'SUBAGENT_MODEL_RESUME', default: true, forceDeny: true },
+  // Row 257 Wave 4: helpers that write, in a Git worktree of their own or (after the owner confirms) in the project
+  // folder; also needs Settings > Chat > Helpers "Let helpers edit files".
+  { key: 'subagent_write_helpers', env: 'SUBAGENT_WRITE_HELPERS', default: true, forceDeny: true },
+  // Row 257 Wave 5: reusable specialists (built-in, project and personal), approved by content hash.
+  { key: 'subagent_specialists', env: 'SUBAGENT_SPECIALISTS', default: true, forceDeny: true },
+  // Row 257 Wave 6: a helper started with a redacted, frozen copy of the chat.
+  { key: 'subagent_context_fork', env: 'SUBAGENT_CONTEXT_FORK', default: true, forceDeny: true },
+  // Row 257 Wave 6: helpers of one run may message each other; also needs "Let helpers message each other".
+  { key: 'subagent_sibling_messaging', env: 'SUBAGENT_SIBLING_MESSAGING', default: true, forceDeny: true },
 ];
 
 const FEATURE_FLAG_TABLE = Object.freeze(FEATURE_FLAG_ROWS.map((row) => Object.freeze(row)));

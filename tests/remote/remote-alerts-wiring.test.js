@@ -50,7 +50,7 @@ test('a Team approval waiting alerts on the team surface after the delay', async
   await w.emit('team.onProject', activity(1));
   assert.deepEqual(w.notified, [], 'not before the delay');
   await w.tick();
-  assert.deepEqual(w.notified, [{ event: 'approval_waiting', count: 1, surface: 'team' }]);
+  assert.deepEqual(w.notified, [{ event: 'approval_waiting', count: 1, surface: 'team', waiting: 1 }]);
 });
 
 test('a Team approval alert is not sent while Desktop is active', async (t) => {

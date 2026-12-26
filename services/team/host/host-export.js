@@ -118,6 +118,9 @@ function titleOf(entry, channel, mine, ownerId, nameOf) {
   if (entry.kind === 'team') return '#team';
   if (entry.kind === 'channel' && typeof channel.name === 'string') return `#${channel.name}`;
   if (entry.kind === 'project' && !channel.archived && mine.has(projectId)) return `#${mine.get(projectId)}`;
+  if (entry.kind === 'project_sub' && typeof channel.name === 'string' && mine.has(channel.project_id)) {
+    return `#${channel.name} (${mine.get(channel.project_id)})`;
+  }
   if (entry.kind === 'dm' && list(channel.participants).includes(ownerId)) {
     return list(channel.participants).filter((m) => m !== ownerId).map(nameOf).join(' and ');
   }
@@ -151,7 +154,7 @@ async function writeReadableCopy({ root, out, doc, ownerId, teamName, projectNam
   let index;
   try { index = readJsonFile(path.join(root, 'profile', 'team-chat', 'index.json')); } catch { index = null; }
   for (const entry of list(index?.channels)) {
-    if (typeof entry?.channel_id !== 'string' || !/^chan_[A-Za-z0-9_-]{1,80}$/u.test(entry.channel_id)) continue;
+    if (typeof entry?.channel_id !== 'string' || !/^chan_[A-Za-z0-9_-]{1,160}$/u.test(entry.channel_id)) continue;
     const dir = path.join(root, 'profile', 'team-chat', entry.channel_id);
     try {
       const title = titleOf(entry, readJsonFile(path.join(dir, 'channel.json')), mine, ownerId, nameOf);

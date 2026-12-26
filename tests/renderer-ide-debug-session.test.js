@@ -231,3 +231,115 @@ test('startTarget sends the id and file only, and says in the console when the t
   assert.equal((await s.startTarget({ id: 'again' })).code, 'busy');
   s.dispose();
 });
+
+// ---- JB-510: an answer that began in the old project changes nothing in the new one ----------
+
+const deferred = () => { let resolve; const promise = new Promise((done) => { resolve = done; }); return { promise, resolve }; };
+
+test('JB-510: a launch that finishes after a project switch is stopped and leaves the new project alone', async (t) => {
+  for (const method of ['start', 'startTarget']) {
+    const gate = deferred();
+    const fake = fakeApi();
+    fake.api[method] = (payload) => { fake.calls.push([method, payload]); return gate.promise; };
+    const s = createIdeDebugSession({ getApi: () => fake.api });
+    t.after(() => s.dispose());
+    s.begin();
+    await flush();
+    const pending = method === 'start' ? s.start({ path: 'a.py', languageId: 'python' }) : s.startTarget({ id: 'x' });
+    s.resetForRoot();
+    await flush();
+    gate.resolve({ ok: true, state: 'running', envIgnored: true });
+    const answer = await pending;
+    await flush();
+    assert.equal(answer.ok, false, method);
+    assert.equal(fake.calls.filter(([m]) => m === 'stop').length, 1, `${method}: the late program is stopped`);
+    assert.equal(s.getState().state, 'idle');
+    assert.equal(s.getState().kind, null);
+    assert.deepEqual(s.getState().console, []);
+  }
+});
+
+test('JB-510: a late launch that failed says nothing in the new project, and a newer launch is not stopped', async (t) => {
+  const gates = [deferred(), deferred()];
+  let next = 0;
+  const { s, calls } = await session(t, { start: () => { const gate = gates[next]; next += 1; return gate ? gate.promise : { ok: true, state: 'running' }; } });
+  const failed = s.start({ path: 'a.py', languageId: 'python' });
+  s.resetForRoot();
+  gates[0].resolve({ ok: false, code: 'not_found' });
+  await failed;
+  assert.equal(s.getState().lastError, null);
+  assert.equal(calls.filter(([m]) => m === 'stop').length, 0);
+
+  const old = s.start({ path: 'a.py', languageId: 'python' });
+  s.resetForRoot();
+  assert.equal((await s.start({ path: 'b.py', languageId: 'python' })).ok, true);
+  gates[1].resolve({ ok: true, state: 'running' });
+  await old;
+  assert.equal(calls.filter(([m]) => m === 'stop').length, 0, 'the new project\'s session is left running');
+  assert.equal(s.getState().state, 'running');
+});
+
+test('JB-510: a switch drops the old breakpoints at once and a late read cannot bring them back', async (t) => {
+  const gate = deferred();
+  const later = deferred();
+  const reads = [gate.promise, later.promise];
+  const fake = fakeApi({ breakpoints: () => reads.shift() });
+  const s = createIdeDebugSession({ getApi: () => fake.api });
+  t.after(() => s.dispose());
+  s.begin();
+  await s.toggleBreakpoint('index.js', 4);
+  s.resetForRoot();
+  assert.deepEqual(s.breakpointPaths(), [], 'gone before the new project answers');
+  later.resolve({ ok: true, files: { 'index.js': [{ line: 2 }] } });
+  await flush();
+  gate.resolve({ ok: true, files: { 'index.js': [{ line: 9 }] } });
+  await flush();
+  assert.deepEqual(s.getBreakpoints('index.js'), [{ line: 2, verified: false }]);
+});
+
+test('JB-510: a queued breakpoint change for the old project is never sent, and its late answer changes nothing', async (t) => {
+  const gate = deferred();
+  const sent = [];
+  const { s } = await session(t, {
+    setBreakpoints: (payload) => { sent.push(payload.breakpoints.map((b) => b.line)); return sent.length === 1 ? gate.promise : { ok: true, breakpoints: payload.breakpoints }; },
+  });
+  const first = s.toggleBreakpoint('main.ts', 1);
+  const second = s.toggleBreakpoint('main.ts', 2);
+  await flush();
+  s.resetForRoot();
+  await flush();
+  const fresh = s.toggleBreakpoint('main.ts', 7);
+  await flush();
+  assert.deepEqual(sent, [[1], [7]], 'the new project does not wait behind the old one');
+  gate.resolve({ ok: false, code: 'failed' });
+  await Promise.all([first, second, fresh]);
+  await flush();
+  assert.deepEqual(sent, [[1], [7]]);
+  assert.deepEqual(s.getBreakpoints('main.ts').map((b) => b.line), [7]);
+  assert.equal(s.getState().lastError, null);
+});
+
+test('JB-510: late status, control and console answers of the old project are dropped', async (t) => {
+  const status = deferred();
+  const stop = deferred();
+  const evaluate = deferred();
+  const fake = fakeApi({ stop: () => stop.promise, evaluate: () => evaluate.promise });
+  let first = true;
+  const real = fake.api.status;
+  fake.api.status = (payload) => { if (first) { first = false; return status.promise; } return real(payload); };
+  const s = createIdeDebugSession({ getApi: () => fake.api });
+  t.after(() => s.dispose());
+  s.begin();
+  await s.start({ path: 'a.py', languageId: 'python' });
+  const stopping = s.stop();
+  const line = s.evaluateConsole('x');
+  s.resetForRoot();
+  status.resolve({ ok: true, state: 'running', kind: 'python' });
+  stop.resolve({ ok: false, code: 'no_session' });
+  evaluate.resolve({ ok: true, result: 'old secret' });
+  await Promise.all([stopping, line]);
+  await flush();
+  assert.equal(s.getState().state, 'idle');
+  assert.equal(s.getState().lastError, null);
+  assert.deepEqual(s.getState().console, []);
+});

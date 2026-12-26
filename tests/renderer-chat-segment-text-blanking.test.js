@@ -255,3 +255,17 @@ test('multi-segment turn keeps earlier segments visible while a later segment st
     assert.equal(html.includes(REASON_1), true, 'segment-0 reasoning must render after settle');
   }
 });
+
+// A chat reopened mid-turn reads its rows from main, which stores the first segment under `_seg0`: the live row's id
+// (the bare base id) then resolves to nothing, and the fallback took that row for the one being streamed.
+test('a chat reopened while its second segment is live keeps the first segment\'s own text', () => {
+  const { createTurnRowRenderUtils } = require('../renderer/chat/renderer-turn-row-render-utils');
+  const renderer = createTurnRowRenderUtils({ MESSAGE_STATUS: { STREAMING: 'streaming' }, escapeHtml: String, renderMarkdown: String,
+    renderStreamingMarkdownUnits: (text) => ({ html: text, units: [{ html: text }] }) });
+  const row = (id, text) => ({ row_id: id, turn_id: 'turn_live', kind: 'assistant_text', primary_message_id: id, payload: { text } });
+  const messages = ['assistant_s_seg0', 'assistant_s_seg1'].map((id) => ({ id, role: 'assistant', status: '' }));
+  const html = renderer.buildTurnRowListMarkup([row('assistant_s', STATEMENT), row('assistant_s_seg1', FINAL)], messages,
+    { isStreaming: true, streamUnits: [{ html: `${FINAL} live` }] });
+  assert.equal(countOccurrences(html, STATEMENT), 1);
+  assert.equal(countOccurrences(html, `${FINAL} live`), 1, 'the last text row alone follows the stream');
+});

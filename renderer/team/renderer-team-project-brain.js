@@ -10,14 +10,13 @@
  * The brief and the decisions are one document on the host with one revision. Every write names the revision last read (`expected_rev`).
  * The brief editor sends the revision read when it opened; a `team_brain_conflict` keeps the person's text, reads again, says who
  * saved first and offers "Show {name}’s version", "Save over it" (sends the re-read revision) and Cancel. A decision write that meets
- * a conflict says so and reads again. The JENNY.md switch (a Settings row) saves at once with the saved text unchanged. One call at a time (every write control
- * is disabled while one is out), the focus goes back to the control that was used, a `brain_changed` push reads both again when its
+ * a conflict says so and reads again. The JENNY.md switch saves at once with the saved text unchanged. One call at a time, the focus goes back to the control that was used, a `brain_changed` push reads both again when its
  * revision is newer and leaves an open editor or form alone. Off on this host (`team_brain_off`): one fact line, no controls.
  * Nothing is kept outside this instance; `dispose()` drops it all and ignores late answers. Host and member text is untrusted: the
  * brief goes through the sanitizing markdown path (`markdownUtils.renderMarkdown`), everything else through `escapeHtml`.
  *
  * `createBrain({ teamId, projectId, call, reader, isAdmin(), canWrite(), projectName(), nameOf(id), conversationTitle(sessionId), timeText(ms),
- * errorText(error), onChange(), channelName(channelId), open(intent) })` -> { html(), onClick(event), onInput(target), onKeydown(event),
+ * errorText(error), onChange(), channelName(channelId), open(intent) })` -> { rows(), onClick(event), onInput(target), onKeydown(event),
  * onToggle(event), refresh(rev), reveal(decisionId), dispose() }; the handlers answer true when the event was this part's. `reader` is the page's
  * one read of the brief and the decisions (renderer-team-project-data.js); alone the part makes its own. `channelName` and `open` default
  * to the chat store's names and the notify module's intents. */
@@ -267,7 +266,7 @@
 
     const note = (...lines) => lines.filter(Boolean).map((line) => '<p class="team-set-note" role="status">' + escapeHtml(line) + '</p>').join('');
     const fact = (line) => '<p class="team-page__fact">' + escapeHtml(line) + '</p>';
-    const section = (name, heading, body, count = '') => '<section data-team-project-section="' + name + '" data-brain-id="' + brainId + '"><h4>' + escapeHtml(heading)
+    const section = (name, heading, body, count = '') => '<section data-team-project-section="' + name + '" data-brain-id="' + brainId + '"><h4 class="team-sec-quiet">' + escapeHtml(heading)
       + (count ? ' <span class="team-set-count">' + escapeHtml(count) + '</span>' : '') + '</h4>' + body + '</section>';
     function btn(action, label, { variant = 'secondary', title = label, disabled = false, id = '', dataset = {}, pressed } = {}) {
       return inv().actionButton({ label, variant, size: 'sm', title, disabled, domId: id, ariaPressed: pressed, dataset: { 'project-action': action, ...dataset } });
@@ -374,22 +373,24 @@
       if (next && !next.disabled && typeof next.focus === 'function') next.focus({ preventScroll: true });
     }
 
-    function briefSection() {
+    function briefRows() {
       const brief = data.brief;
       const may = canWrite();
       const who = brief.text && brief.updated_by ? jt('team.brain.savedBy', '{name} · {date}', { name: nameOf(brief.updated_by), date: timeText(isoMs(brief.updated_at)) }) : '';
       const edit = btn('brain-edit', jt('team.brain.edit', 'Edit brief'), { disabled: !may || busy, id: ID.edit, title: may ? jt('team.brain.edit', 'Edit brief') : readerWhy('brief') });
       const body = (brief.text ? '<div class="team-brief__text chat-bubble-markdown" dir="auto">' + markdown(brief.text) + '</div>'
-        : fact(jt('team.brain.briefEmpty', 'No brief yet. Tell Jenny what this project is, its conventions and what to avoid.'))) + '<div class="team-page__acts">' + edit + '</div>';
+        : fact(jt('team.brain.briefAsk', 'Tell Jenny what this project is, its conventions and what to avoid.'))) + '<div class="team-page__acts">' + edit + '</div>';
       // A reader's reason is the page's group line (the Edit button and the switch keep it as their title); no project files is this row's own.
       const noFiles = data.mdAvailable ? '' : jt('team.brain.noFiles', 'This team’s host offers no project files, so there is no JENNY.md to read.');
-      const mdWhy = !may ? readerWhy('brief') : noFiles;
+      const mdWhy = !may ? jt('team.brain.readerMd', 'Only {project}’s writers and admins can turn reading JENNY.md on or off.', { project: project() }) : noFiles;
       const label = jt('team.brain.mdLabel', 'Also read JENNY.md from the project folder');
       const switchHtml = settingsRow({ id: 'teamBrainMdRow', titleId: 'teamBrainMdTitle', label, className: mdWhy ? 'settings-field--unavailable' : '', reason: noFiles,
         help: jt('team.brain.mdDescription', 'JENNY.md at the top of {project}’s files, up to 8 KB.', { project: project() }),
         controlHtml: inv().toggleSwitch({ id: ID.md, domId: ID.md, bare: true, labelledBy: 'teamBrainMdTitle', checked: brief.include_jenny_md, disabled: Boolean(mdWhy) || busy, tooltip: mdWhy || label }) });
-      const intro = fact(jt('team.brain.briefFact', 'Jenny reads this in every Project Chat here and when someone asks @Jenny in this project’s channels.'));
-      return section('brief', jt('team.brain.briefHeading', 'Brief for Jenny'), intro + body + switchHtml + note(readError, editor ? '' : notes.brief), who);
+      const said = note(readError, editor ? '' : notes.brief);
+      const first = brief.text.split('\n').map((line) => line.replace(/^[\s#>*-]+|[*_`]{1,3}(?=\S)|(?<=\S)[*_`]{1,3}(?!\w)/g, '').trim()).find(Boolean);
+      return { brief: { now: first ? column.clean(first, 200) : jt('team.brain.nowNone', 'Nothing yet'), may, body: section('brief', jt('team.brain.briefHeading', 'Brief for Jenny'), fact(jt('team.brain.briefFact', 'Jenny reads this in every Project Chat here and when someone asks @Jenny in this project’s channels.')) + body + (who ? '<p class="team-group__who">' + escapeHtml(who) + '</p>' : '') + said) },
+        notes: { now: brief.include_jenny_md ? jt('team.brain.nowMd', 'JENNY.md is read') : jt('team.brain.nowNoMd', 'JENNY.md is not read'), may, body: section('notes', label, switchHtml + said) } };
     }
 
     // `{name} · {date} · {source}`: the source is a link that opens the channel or the conversation, or plain words.
@@ -413,7 +414,7 @@
         + '<span class="team-set-person__fact">' + factHtml(d) + '</span></div><div class="team-set-person__acts">' + acts + '</div></li>';
     }
 
-    function decisionsSection() {
+    function decisionsRow() {
       const active = data.decisions.filter((d) => !d.archived);
       const archived = data.decisions.filter((d) => d.archived);
       const may = canWrite();
@@ -422,9 +423,10 @@
       const rows = active.map((d) => row(d, act('decision-edit', jt('team.brain.editDecision', 'Edit'), d, { id: ID.row + d.id }) + act('decision-archive', jt('team.brain.archive', 'Archive'), d))).join('');
       const full = data.decisions.length >= DECISIONS_MAX ? errorText({ reason: 'team_brain_full' }) : '';
       const add = '<div class="team-page__acts">' + btn('decision-new', jt('team.brain.new', 'New decision'), { disabled: !may || busy || Boolean(full), title: !may ? why : full || jt('team.brain.new', 'New decision'), id: ID.add }) + '</div>' + (may && full ? fact(full) : '');
-      return section('decisions', jt('team.brain.decisionsHeading', 'Decisions'), fact(jt('team.brain.decisionsFact', 'What the team agreed. Jenny reads them, newest first.'))
+      return { may, now: active.length ? jt('team.brain.nowDecisions', '{n} agreed. Latest: {title}', { n: number(active.length), title: column.clean(active[0].title, TITLE_MAX) }) : jt('team.brain.nowNoDecisions', 'None yet'),
+        body: section('decisions', jt('team.brain.decisionsHeading', 'Decisions'), fact(jt('team.brain.decisionsFact', 'What the team agreed. Jenny reads them, newest first.'))
         + (rows ? '<ul class="team-set-list">' + rows + '</ul>' : fact(jt('team.brain.decisionsEmpty', 'No decisions yet. Save one from a message’s menu, or add one here.')))
-        + add + archivedFold(archived) + note(form || confirm ? '' : notes.decisions), jt('team.brain.decisionsCount', '{n} of {max}', { n: number(data.decisions.length), max: number(DECISIONS_MAX) }));
+        + add + archivedFold(archived) + note(form || confirm ? '' : notes.decisions), jt('team.brain.decisionsCount', '{n} of {max}', { n: number(data.decisions.length), max: number(DECISIONS_MAX) })) };
     }
 
     function archivedFold(archived) {
@@ -440,15 +442,14 @@
         + fact(jt('team.brain.archivedFact', 'Archived decisions no longer reach Jenny.')) + (admin ? '' : fact(why)) + '</details>';
     }
 
-    function html() {
-      if (disposed) return '';
+    function rows() { // the page's lines (renderer-team-project-groups.js): one without a body only says why
+      if (disposed) return {};
       bindDoc();
       prune();
       if (!inNotify && modal.isOpen() && !hasModal()) Promise.resolve().then(() => { if (!disposed) syncModal(); });
-      const heading = jt('team.brain.briefHeading', 'Brief for Jenny');
-      if (off) return section('brief', heading, fact(jt('team.brain.off', 'The brief and decisions are turned off on this team.')));
-      if (!data) return readError ? section('brief', heading, note(readError)) : '';
-      return briefSection() + decisionsSection();
+      if (off) return { brief: { now: jt('team.brain.off', 'The brief and decisions are turned off on this team.') } };
+      if (!data) return readError ? { brief: { now: readError } } : {};
+      return { ...briefRows(), decisions: decisionsRow() };
     }
 
     // ------------------------------------------------------------ events
@@ -586,7 +587,7 @@
 
     bindDoc();
     void read();
-    return { html, onClick, onContextMenu, onInput, onKeydown: () => false, onToggle, refresh, reveal, sync: syncModal, dispose() {
+    return { rows, onClick, onContextMenu, onInput, onKeydown: () => false, onToggle, refresh, reveal, sync: syncModal, dispose() {
       disposed = true;
       modalSig = '';
       modal.dispose();

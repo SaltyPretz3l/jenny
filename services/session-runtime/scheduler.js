@@ -6,6 +6,7 @@ const { normalizeReason } = require('./lifecycle');
 const { reclaimAbandonedWork, sameAttempt } = require('./abandoned-work-reclaim');
 const { deferCleanupAttention } = require('./cleanup-attention');
 const { persistFencedCancellation } = require('./fenced-cancellation');
+const { retrySettlementPersistence } = require('./settlement-persistence');
 const { AdmissionWaits } = require('./admission-waits');
 const { TERMINAL: TERMINAL_OUTCOMES } = require('./terminal-retention-contract');
 
@@ -20,13 +21,58 @@ function deferred() {
   return { promise, resolve };
 }
 
+// Row 257 1C: pending background helpers are tried after the other pending work, in the store's order.
+function backgroundLast(owner, ready) {
+  if (!owner.isBackgroundPending || ready.length < 2) return ready;
+  const late = [];
+  const isLate = item => { try { return owner.isBackgroundPending(item) === true; } catch (_error) { return false; } };
+  const first = ready.filter(item => {
+    const background = isLate(item);
+    if (background) late.push(item);
+    return !background;
+  });
+  if (late.length) return [...first, ...sameModelFirst(owner, late)];
+  owner.modelSkips?.clear();
+  owner.modelAhead?.clear();
+  owner.modelBehind?.clear();
+  return ready;
+}
+
+// Row 257 1F: among background helpers, one on the local model already loaded goes first, so a helper does not
+// reload the model while another could run on it. A helper put behind is counted as passed over when one put
+// ahead of it in the previous pass has left the queue (it ran first), before this pass decides; once
+// MODEL_SKIP_CAP have run ahead of it, it keeps its place, so a helper on another model never starves. Passes
+// that dispatch nothing never age it. Owner work is never reordered.
+const MODEL_SKIP_CAP = 3;
+function sameModelFirst(owner, late) {
+  if (!owner.isOnLoadedModel) return late;
+  const skips = owner.modelSkips;
+  const waiting = new Set(late.map(item => item.work_id));
+  for (const id of skips.keys()) if (!waiting.has(id)) skips.delete(id);
+  if ([...owner.modelAhead].some(id => !waiting.has(id))) {
+    for (const id of owner.modelBehind) if (waiting.has(id)) skips.set(id, (skips.get(id) || 0) + 1);
+  }
+  owner.modelAhead.clear();
+  owner.modelBehind.clear();
+  if (late.length < 2) return late;
+  const onModel = item => { try { return owner.isOnLoadedModel(item) === true; } catch (_error) { return false; } };
+  const ahead = [];
+  const behind = [];
+  for (const item of late) ((skips.get(item.work_id) || 0) >= MODEL_SKIP_CAP || onModel(item) ? ahead : behind).push(item);
+  if (!ahead.length || !behind.length) return late;
+  for (const item of ahead) owner.modelAhead.add(item.work_id);
+  for (const item of behind) owner.modelBehind.add(item.work_id);
+  return [...ahead, ...behind];
+}
+
 class SessionRuntimeScheduler {
   constructor({ store, lanes, resolveRoute, validateWork, prepareCanonical = null,
     claimCanonical, startProducer, cancelProducer = null, pauseProducer = null, discardPending = null,
     provePausedCleanup = null, enabled = true, createId = randomUUID,
     onAttention = null, onSuspended = null, captureEligibility = null, releaseEligibility = null,
     validateCheckpoint = null, onWorkChange = null, cleanupAttentionGraceMs = 5000, setTimer = setTimeout, now = Date.now,
-    isPriorityTurn = null, memberTurns = false } = {}) {
+    isPriorityTurn = null, isAttachedTurn = null, turnClass = null, isBackgroundPending = null, isOnLoadedModel = null,
+    memberTurns = false } = {}) {
     for (const operation of [resolveRoute, validateWork, claimCanonical, startProducer]) {
       if (typeof operation !== 'function') throw new TypeError('runtime_scheduler_port_required');
     }
@@ -47,8 +93,16 @@ class SessionRuntimeScheduler {
     this.incarnation = createId();
     // Work whose turn takes the lane's priority slot (the primary Jenny chat); never throws.
     this.isPriorityTurn = typeof isPriorityTurn === 'function' ? isPriorityTurn : () => false;
+    this.isAttachedTurn = typeof isAttachedTurn === 'function' ? isAttachedTurn : () => null; // parent session id of a foreground helper
     // A team host's turns alternate between members (member-turn-order.js); otherwise the store's own order.
-    this.passOrder = memberTurns === true ? require('./member-turn-order').memberTurnOrder : (_owner, ready) => ready;
+    // Row 257 1C: 'background' (a detached helper, a wake), 'owner' (an owner-typed turn) or null; never throws.
+    this.turnClass = typeof turnClass === 'function' ? turnClass : () => null;
+    this.isBackgroundPending = typeof isBackgroundPending === 'function' ? isBackgroundPending : null;
+    this.isOnLoadedModel = typeof isOnLoadedModel === 'function' ? isOnLoadedModel : null; // row 257 1F
+    this.modelSkips = new Map(); // waiting background work id -> same-model helpers that ran ahead of it
+    this.modelAhead = new Set(); // the background work ids the last pass put ahead
+    this.modelBehind = new Set(); // the background work ids the last pass put behind
+    this.passOrder = memberTurns === true ? require('./member-turn-order').memberTurnOrder : backgroundLast;
     this.onAttention = typeof onAttention === 'function' ? onAttention : null;
     this.onSuspended = typeof onSuspended === 'function' ? onSuspended : null;
     this.captureEligibility = typeof captureEligibility === 'function' ? captureEligibility : () => null;
@@ -309,13 +363,7 @@ class SessionRuntimeScheduler {
     } catch (error) {
       return this._admissionFailure(work, error);
     }
-    // The priority predicate reads the session index, so it runs only when the ordinary slot is full.
-    let admission = this.lanes.tryAcquireTurn({ sessionId: work.session_id, route });
-    if (admission.status !== 'granted' && admission.reason === 'lane_capacity') {
-      let priority;
-      try { priority = this.isPriorityTurn(work) === true; } catch (_error) { priority = false; }
-      if (priority) admission = this.lanes.tryAcquireTurn({ sessionId: work.session_id, route, priority: true });
-    }
+    const admission = this._acquireTurn(work, route);
     if (admission.status !== 'granted') return this._waiting(work, admission);
     this.admissionWaits.clear(workId);
     try {
@@ -390,6 +438,23 @@ class SessionRuntimeScheduler {
       throw new Error('runtime_attempt_stale');
     }
     return current;
+  }
+
+  // The ordinary slot first; then the lane's priority slot (the primary chat, or an owner-typed turn
+  // behind background work) and the attached slot (a foreground helper of a running turn).
+  _acquireTurn(work, route) {
+    const safely = (read, fallback) => { try { return read(); } catch (_error) { return fallback; } };
+    const turnClass = safely(() => this.turnClass(work), null);
+    const turn = { sessionId: work.session_id, route, background: () => this.turnClass(work) === 'background' };
+    let admission = this.lanes.tryAcquireTurn(turn);
+    if (admission.status === 'granted' || admission.reason !== 'lane_capacity') return admission;
+    // The priority predicate reads the session index, so it runs only when the ordinary slot is full.
+    const priority = safely(() => this.isPriorityTurn(work) === true, false);
+    if (priority || turnClass === 'owner') {
+      admission = this.lanes.tryAcquireTurn({ ...turn, priority, owner: turnClass === 'owner' });
+    }
+    const attachedTo = admission.status !== 'granted' ? safely(() => this.isAttachedTurn(work), null) : null;
+    return attachedTo ? this.lanes.tryAcquireTurn({ ...turn, attachedTo }) : admission;
   }
 
   async _start(entry) {
@@ -473,7 +538,8 @@ class SessionRuntimeScheduler {
       this.notifyLaneAvailability();
     } else { this.notifyLaneAvailability(); // a quarantined lease still blocks: waiting work re-learns why
       deferCleanupAttention(this.cleanupAttention, () => this.active.get(entry.work.work_id) === entry,
-        () => this._attention(entry.work.work_id, new Error('runtime_cleanup_quarantined'))); }
+        () => this._attention(entry.work.work_id, new Error('runtime_cleanup_quarantined')));
+      if (proven && !suspended && !persisted) retrySettlementPersistence(this, entry, outcome); }
     return Object.freeze({ status: persisted ? status : 'needs_attention', work_id: entry.work.work_id });
   }
 
@@ -545,6 +611,7 @@ class SessionRuntimeScheduler {
     const current = status === 'paused' ? this.store.get(id) : null;
     if (current?.control_request?.kind !== 'cancel') {
       this.cancellationFences.delete(id);
+      try { this.onWorkChange?.({ ...entry.work, status }, { settled: true }); } catch (error) { this._attention(id, error); }
       entry.resolveCleanup?.(Object.freeze({ status, work_id: id, cleanup_confirmed: true }));
       return;
     }

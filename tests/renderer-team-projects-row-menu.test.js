@@ -48,12 +48,14 @@ test('row 169: a conversation row is a link and a menu button; a running turn is
   assert.deepEqual([button.getAttribute('aria-label'), button.getAttribute('title'), button.getAttribute('aria-haspopup'), button.getAttribute('aria-expanded')],
     ['Actions for Palette loader cleanup', 'Actions for Palette loader cleanup', 'menu', 'false']);
   assert.equal(row.querySelector('.team-row__trail'), null, 'no facts, no trail');
-  push({ kind: 'activity', session_id: S1, running: true, approvals: 2 });
+  push({ kind: 'activity', session_id: S1, running: true, approvals: 0 });
   const dot = convRow(h, S1).querySelector('.status-dot--active');
   assert.deepEqual([dot.getAttribute('role'), dot.getAttribute('aria-label')], ['img', 'running']);
   assert.equal(convRow(h, S1).querySelector('.team-row__role'), null, 'the word is gone');
   assert.ok(!convLink(h, S1).textContent.includes('running'));
-  assert.equal(label(convLink(h, S1)), 'Palette loader cleanup, running, 2 approvals waiting');
+  push({ kind: 'activity', session_id: S1, running: true, approvals: 2 });
+  assert.equal(label(convLink(h, S1)), 'Palette loader cleanup, 2 approvals waiting');
+  assert.equal(convRow(h, S1).querySelector('.status-dot--active'), null, 'it waits: no running mark');
   assert.equal(convRow(h, S1).querySelector('.team-row__trail .team-wait').textContent, '2');
   const fresh = h.view.q('[data-team-tab-action="conv-new"]');
   assert.equal(fresh.querySelector('.team-row__name').textContent, 'New chat', 'the plus is in the glyph slot, not in the name');
@@ -416,7 +418,7 @@ test('C10: Needs review is the amber dot with its title after the name, outside 
   push({ kind: 'activity', session_id: S2, running: true, approvals: 2 });
   assert.equal(convLink(h, S2).querySelector('.team-row__trail .team-wait').textContent, '2', 'the approvals count has its own mark');
   assert.equal(convLink(h, S2).querySelectorAll('.status-dot--pending').length, 2, 'the review dot and the count\'s dot');
-  assert.equal(label(convLink(h, S2)), 'Blog post draft, running, 2 approvals waiting, needs review');
+  assert.equal(label(convLink(h, S2)), 'Blog post draft, 2 approvals waiting, needs review');
   assert.equal(convLink(h, S1).querySelector('.team-wait'), null, 'an open chat has no mark');
   assert.equal(label(convLink(h, S1)), 'Palette loader cleanup');
   assert.equal(label(convLink(h, S4)), 'Token audit, pinned');
@@ -551,4 +553,21 @@ test('C10: resolving the chat that is open keeps it open and drawn', async (t) =
   assert.equal(column.viewOf(OTHER), column.conversationPage(S1), 'the page stays');
   assert.deepEqual(order(h), ['S4', 'S2', 'fold', 'S1'], 'under the shut fold, as the open chat');
   assert.equal(label(convLink(h, S1)), 'Palette loader cleanup, resolved');
+});
+
+test('a chat that waits on a question shows the waiting mark and words, never the running mark', async (t) => {
+  const { h, push } = await openProjects();
+  t.after(h.restore);
+  push({ kind: 'activity', session_id: S1, running: true, approvals: 0, questions: 1 });
+  const row = () => h.view.q(`[data-session-id="${S1}"]`);
+  assert.equal(convLink(h, S1).getAttribute('aria-label'), 'Palette loader cleanup, Jenny has a question');
+  assert.equal(row().querySelector('.team-wait').textContent, '1');
+  assert.equal(row().querySelector('.status-dot--active'), null);
+  h.view.q(`[data-team-tab-action="project-fold"][data-project-id="${P1}"]`).click();
+  assert.equal(projectRow(h, P1).getAttribute('aria-label'), 'jenny-site, Jenny has a question');
+  assert.equal(projectRow(h, P1).querySelector('.team-wait').textContent, '1');
+  assert.equal(projectRow(h, P1).querySelector('.status-dot--active'), null);
+  push({ kind: 'activity', session_id: S1, running: true, approvals: 0 });
+  assert.equal(projectRow(h, P1).getAttribute('aria-label'), 'jenny-site, running');
+  assert.equal(projectRow(h, P1).querySelector('.team-wait'), null);
 });

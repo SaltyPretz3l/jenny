@@ -7,6 +7,49 @@
   }
   root.rendererMermaidThemeUtils = factory();
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  // Model output is untrusted: a huge or deeply nested diagram would freeze the
+  // UI thread, so such sources are never handed to mermaid.render directly.
+  const MAX_SOURCE_LENGTH = 50000;
+  const MAX_EDGES = 500;
+  const MAX_SUBGRAPH_DEPTH = 20;
+
+  // Link operators that complete an edge: -->, ---, -.->, -.-, ==>, ===, --x, --o, <-->, ->, ->>,
+  // -->>. The bare `--`, `==` or `-.` that opens a labelled link (`A -- text --> B`,
+  // `A -. text .-> B`) is not counted, so that link counts once.
+  const EDGE_PATTERN = /<?-{2,}[>xo]|-{3,}|<?={2,}>|={3,}|-\.+->?|-{1,2}>>?/g;
+  const SUBGRAPH_OPEN = /^subgraph(?:\s|$)/i;
+  const SUBGRAPH_CLOSE = /^end(?:\s|;|$)/i;
+
+  function countEdges(source) {
+    const matches = source.match(EDGE_PATTERN);
+    return matches ? matches.length : 0;
+  }
+
+  function measureSubgraphDepth(source) {
+    let depth = 0;
+    let maxDepth = 0;
+    // `;` separates statements on one line as well as a newline does.
+    const lines = source.split(/[\n;]/);
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i].trim();
+      if (SUBGRAPH_OPEN.test(line)) {
+        depth += 1;
+        if (depth > maxDepth) maxDepth = depth;
+      } else if (depth > 0 && SUBGRAPH_CLOSE.test(line)) {
+        depth -= 1;
+      }
+    }
+    return maxDepth;
+  }
+
+  function assessMermaidSource(source) {
+    const text = String(source == null ? '' : source);
+    if (text.length > MAX_SOURCE_LENGTH) return { ok: false, reason: 'source-too-long' };
+    if (countEdges(text) > MAX_EDGES) return { ok: false, reason: 'too-many-edges' };
+    if (measureSubgraphDepth(text) > MAX_SUBGRAPH_DEPTH) return { ok: false, reason: 'subgraphs-too-deep' };
+    return { ok: true };
+  }
+
   /** Return true if the value looks like a simple CSS color (hex, rgb/a, hsl/a, named). */
   function isSimpleColor(value) {
     if (!value) return false;
@@ -132,6 +175,8 @@
         config: {
           startOnLoad: false,
           securityLevel: 'strict',
+          maxTextSize: MAX_SOURCE_LENGTH,
+          maxEdges: MAX_EDGES,
           theme: 'base',
           layout: 'dagre',
           look: 'classic',
@@ -198,6 +243,9 @@
       config: {
         startOnLoad: false,
         securityLevel: 'strict',
+        // Mermaid's own guard matches the pre-render limits above.
+        maxTextSize: MAX_SOURCE_LENGTH,
+        maxEdges: MAX_EDGES,
         theme: 'base',
         // Preserve Jenny's diagram layout and palette treatment across Mermaid 12.
         layout: 'dagre',
@@ -358,6 +406,10 @@
     blendHexColors,
     getMermaidPaletteMode,
     buildThemeConfig,
+    assessMermaidSource,
+    MAX_SOURCE_LENGTH,
+    MAX_EDGES,
+    MAX_SUBGRAPH_DEPTH,
     normalizeMermaidLabelContainers,
     normalizeMermaidEdgeAndClusterColors,
   };

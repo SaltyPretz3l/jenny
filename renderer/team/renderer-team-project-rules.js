@@ -1,9 +1,9 @@
 /* Team tab: "Always allowed" on a project page (row 123, slice 3-10; the owner's design in picks_3-10.md fork 3,
  * on the host's rules from slice 3-12, TEAM_PROJECTS_SPEC "3-12 as built").
  *
- * One section per open project page: the count of rules, the sentence (non-admins add how to ask), an admin's
- * waiting requests ("{Name} asks" with Allow, Change… and Decline…), the rules in force ("{tool}", where, set by,
- * Remove for admins) and an admin's "Add a rule" (the same tool and where form, no request). The list is read with
+ * The page's line "Without asking" (row 273): the sentence (non-admins add how to ask), the rules in force (what Jenny may do,
+ * where, set by, Remove for admins) and an admin's "Add a rule". An admin's waiting requests stand at the top of the page
+ * (`waitingHtml()`: "{Name} asks: …" with Allow, Only one folder… and No…, the same tool and where form). The list is read with
  * `projectRules` when the page opens and again on the project's `rules_changed` and `rule_requests` pushes; nothing
  * is kept after the page closes. One answer wins (the host's rule); a losing answer shows its reason's sentence.
  *
@@ -20,7 +20,7 @@
  * typed fields are kept across redraws by the page (column.writeKeeping).
  *
  * `createRules({ teamId, projectId, call, isAdmin(), nameOf(id), conversationTitle(id), timeText(ms), errorText(error),
- * onChange() })` -> { html(), count(), waiting() (the open requests an admin must answer, else 0), onClick(target), onInput(target),
+ * onChange() })` -> { rows(), waitingHtml(), onClick(target), onInput(target),
  * onSelect(target), refresh(), dispose() }.
  *
  * `createPausedWatch({ read(), clock(), live(), redraw() })` -> { paused(), check() }: the conversation's own read of the same
@@ -29,11 +29,11 @@
  * when a read failed); `paused()` is true until a read said it is not (fail closed), and `redraw()` runs when it changes. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('./renderer-team-project-column'));
+    module.exports = factory(require('./renderer-team-project-column'), require('./renderer-team-set-rows'));
     return;
   }
-  root.rendererTeamProjectRules = factory(root.rendererTeamProjectColumn);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (column) {
+  root.rendererTeamProjectRules = factory(root.rendererTeamProjectColumn, root.rendererTeamSetRows);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (column, setRows) {
   'use strict';
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
@@ -60,6 +60,16 @@
     return '<li class="team-set-person"><div class="team-set-person__who"><span class="team-set-person__name" dir="auto">' + escapeHtml(name) + '</span>'
       + (fact ? '<span class="team-set-person__fact" dir="auto">' + escapeHtml(fact) + '</span>' : '') + '</div><div class="team-set-person__acts">' + actions + '</div>' + extra + '</li>';
   }
+
+  // What a rule lets Jenny do, in words.
+  const toolText = (tool) => (tool === 'write_file' ? jt('team.rules.toolWrite', 'Adding or replacing files') : jt('team.rules.toolEdit', 'Editing files'));
+
+  // The same words inside a sentence; any other tool id is left as it is.
+  const toolPhrase = (tool) => (tool === 'write_file' ? jt('team.rules.phraseWrite', 'adding or replacing files') : tool === 'edit_file' ? jt('team.rules.phraseEdit', 'editing files') : tool);
+
+  // How a receipt names its call: a tool this client has no words for is never shown by its id.
+  const toolHead = (tool) => (!tool ? '' : tool === 'write_file' || tool === 'edit_file' ? toolText(tool)
+    : tool === 'run_command' ? jt('team.rules.toolRun', 'Running a command') : jt('team.rules.toolOther', 'Using a tool'));
 
   // "anywhere in this project" or "in {folder} only".
   function whereText(folder) {
@@ -119,7 +129,7 @@
           summary: jt('team.rules.declineHeading', 'Tell {name} why. They see this in the conversation where they asked.', { name: asker }),
           bodyHtml, actions: [{ id: 'cancel', label: cancel, disabled: locked }, { id: 'decline', label: jt('team.rules.declineGo', 'Decline'), variant: 'primary', disabled: locked }] } };
       }
-      const fields = select('teamRuleTool', jt('team.rules.tool', 'Tool'), form.tool, TOOLS.map((tool) => ({ value: tool, label: tool })), 'tool', locked)
+      const fields = select('teamRuleTool', jt('team.rules.tool', 'Tool'), form.tool, TOOLS.map((tool) => ({ value: tool, label: toolText(tool) })), 'tool', locked)
         + select('teamRuleWhere', jt('team.rules.where', 'Where'), form.where, [{ value: 'any', label: jt('team.rules.whereAny', 'Anywhere in this project') },
           { value: 'folder', label: jt('team.rules.whereFolder', 'Only in a folder') }], 'where', locked)
         + (form.where === 'folder' ? textInput('teamRuleFolder', jt('team.rules.folder', 'Folder'), form.folder, FOLDER_MAX, 'folder', locked) : '');
@@ -142,8 +152,13 @@
       const doc = globalThis.document;
       if (!prev || !doc || disposed) return null;
       const scope = '[data-team-project-section="rules"] ';
+      const line = doc.getElementById(setRows.toggleId('rules'));
+      if (line && line.getAttribute('aria-expanded') !== 'true') {
+        const again = doc.querySelector('[data-project-action="rule-' + prev.kind + '"][data-request-seq="' + prev.seq + '"]:not([disabled])');
+        return again || line;
+      }
       if (prev.kind !== 'add') {
-        const same = doc.querySelector(scope + '[data-project-action="rule-' + prev.kind + '"][data-request-seq="' + prev.seq + '"]:not([disabled])');
+        const same = doc.querySelector('[data-project-action="rule-' + prev.kind + '"][data-request-seq="' + prev.seq + '"]:not([disabled])');
         if (same) return same;
       }
       const add = doc.querySelector(scope + '[data-project-action="rule-add"]:not([disabled])');
@@ -235,13 +250,14 @@
       const seq = String(request.request_seq);
       const from = conversationTitle(request.session_id);
       const fact = from
-        ? jt('team.rules.requestFact', 'always allow {tool} · from “{conversation}” · {time}', { tool: request.tool_name, conversation: column.clean(from), time: timeText(request.asked_at) })
-        : jt('team.rules.requestFactNoTitle', 'always allow {tool} · {time}', { tool: request.tool_name, time: timeText(request.asked_at) });
+        ? jt('team.rules.askedFrom', 'From “{conversation}” · {time}', { conversation: column.clean(from), time: timeText(request.asked_at) }) : timeText(request.asked_at);
       const acts = pausable('rule-allow', jt('team.rules.allow', 'Allow'), { variant: 'primary', title: jt('team.rules.allowTitle', 'Always allow {tool} anywhere in this project, as {name} asked', { tool: request.tool_name, name: asker }),
         disabled: busy.has('allow:' + seq), dataset: { 'request-seq': seq } })
-        + pausable('rule-change', jt('team.rules.change', 'Change…'), { title: jt('team.rules.changeTitle', 'Allow it narrower: another tool, or one folder'), dataset: { 'request-seq': seq } })
-        + pausable('rule-decline', jt('team.rules.decline', 'Decline…'), { title: jt('team.rules.declineTitle', 'Say no, with a reason {name} sees', { name: asker }), dataset: { 'request-seq': seq } });
-      return row(jt('team.rules.asks', '{name} asks', { name: asker }), fact, acts);
+        + pausable('rule-change', jt('team.rules.oneFolder', 'Only one folder…'), { title: jt('team.rules.changeTitle', 'Allow it narrower: another tool, or one folder'), dataset: { 'request-seq': seq } })
+        + pausable('rule-decline', jt('team.rules.no', 'No…'), { title: jt('team.rules.declineTitle', 'Say no, with a reason {name} sees', { name: asker }), dataset: { 'request-seq': seq } });
+      const ask = request.tool_name === 'write_file' ? jt('team.rules.askWrite', '{name} asks: let Jenny add or replace files here without asking each time.', { name: asker })
+        : jt('team.rules.askEdit', '{name} asks: let Jenny edit files here without asking each time.', { name: asker });
+      return '<li class="team-ask"><div class="team-ask__what"><span dir="auto">' + escapeHtml(ask) + '</span><span class="team-ask__fact" dir="auto">' + escapeHtml(fact) + '</span></div><div class="team-ask__acts">' + acts + '</div></li>';
     }
 
     function ruleRow(rule, admin) {
@@ -253,29 +269,42 @@
         disabled: busy.has('confirm:' + rule.rule_seq), dataset: { 'rule-seq': String(rule.rule_seq) } }) : '';
       const remove = admin ? pausable('rule-remove', jt('team.rules.remove', 'Remove'), { title: jt('team.rules.removeTitle', 'Stop always allowing {tool} {where}', { tool: rule.tool_name, where: whereText(rule.folder) }),
         disabled: busy.has('remove:' + rule.rule_seq), dataset: { 'rule-seq': String(rule.rule_seq) } }) : '';
-      return row(rule.tool_name, fact, confirm + remove);
+      return row(toolText(rule.tool_name), fact, confirm + remove);
     }
 
-    function html() {
+    // The requests an admin must answer, at the top of the page; '' for anyone else.
+    function waitingHtml() {
+      const open = data && isAdmin() ? data.requests.filter((request) => request.state === 'open') : [];
+      return open.length ? '<section data-team-project-section="asks"><ul class="team-asks" aria-label="' + escapeHtml(jt('team.rules.waitingLabel', 'Waiting for an admin')) + '">' + open.map(requestRow).join('') + '</ul>' + (form ? '' : noteHtml(note)) + '</section>' : '';
+    }
+
+    function nowText() {
+      if (paused()) return secondEyes() ? jt('team.rules.nowSecondEyes', 'Paused: every change needs a second person') : jt('team.rules.nowPaused', 'Paused: every change asks a person');
+      const used = data.rules.filter((rule) => rule.confirmed_at !== null).map((rule) => jt('team.rules.nowRule', '{what} {where}', { what: toolText(rule.tool_name), where: whereText(rule.folder) }));
+      if (used.length > 2) return used[0] + ' · ' + jt('team.setRow.more', '{count} more', { count: used.length - 1 });
+      return used.length ? used.join(' · ') : jt('team.rules.nowNone', 'Nothing. A person allows every change');
+    }
+
+    function rowsOf() {
       prune();
       if (!inNotify && modal.isOpen() && !form) Promise.resolve().then(() => { if (!disposed) syncModal(); });
+      if (!data) return error ? { rules: { now: error } } : {};
       const admin = isAdmin();
-      const rules = data ? data.rules : [];
+      const { rules } = data;
       const count = jtn('team.rules.count', rules.length, {}, '{count} rule', '{count} rules');
       const copy = jt('team.rules.copy', 'Changes Jenny may make in this project without asking, for everyone’s turns.')
         + (admin ? '' : ' ' + jt('team.rules.copyAsk', 'Project admins set these; you can ask for one from an approval.'));
-      const requests = admin && data ? data.requests.filter((request) => request.state === 'open') : [];
       const listed = rules.map((rule) => ruleRow(rule, admin));
       if (undo && admin) listed.splice(Math.min(undo.at, listed.length), 0, row(jt('team.rules.removed', 'Rule removed.'), '',
         pausable('rule-undo', jt('team.rules.undo', 'Undo'), { title: jt('team.rules.undoTitle', 'Always allow {tool} {where} again', { tool: undo.tool, where: whereText(undo.folder) }), disabled: busy.has('undo') })));
-      const rows = requests.map(requestRow).join('') + listed.join('');
+      const rows = listed.join('');
       const add = admin ? '<div class="team-page__acts">' + pausable('rule-add', jt('team.rules.add', 'Add a rule'), { title: jt('team.rules.addTitle', 'Always allow a file tool in this project, for everyone’s turns'), disabled: rules.length >= 32 }) + '</div>' : '';
       const notes = [error, form ? '' : note].map(noteHtml).join('');
-      return '<section data-team-project-section="rules"><h4>' + escapeHtml(jt('team.rules.heading', 'Always allowed')) + ' <span class="team-set-count">' + escapeHtml(data ? count : '') + '</span></h4>'
+      return { rules: { now: nowText(), may: admin, body: '<section data-team-project-section="rules"><h4 class="team-sec-quiet">' + escapeHtml(jt('team.rules.heading', 'Always allowed')) + ' <span class="team-set-count">' + escapeHtml(count) + '</span></h4>'
         + '<p class="team-page__fact">' + escapeHtml(copy) + '</p>'
         + (paused() ? '<p class="team-page__fact">' + escapeHtml(secondEyes() ? jt('team.rules.pausedSecondEyes', 'Paused while Second Eyes is on: every change Jenny makes needs a second person, whatever these rules say.')
           : jt('team.rules.paused', 'Paused while project files are on: every change Jenny makes asks a person, whatever these rules say. The host’s owner turns project files on and off in Settings, Team.')) + '</p>' : '')
-        + (rows ? '<ul class="team-set-list' + (paused() ? ' team-set-list--paused" aria-disabled="true' : '') + '">' + rows + '</ul>' : '') + add + notes + '</section>';
+        + (rows ? '<ul class="team-set-list' + (paused() ? ' team-set-list--paused" aria-disabled="true' : '') + '">' + rows + '</ul>' : '') + add + notes + '</section>' } };
     }
 
     function openForm(kind, seq) {
@@ -283,7 +312,7 @@
       if (kind === 'add' && data && data.rules.length >= 32) return;
       const request = seq ? requestOf(seq) : null;
       if (kind !== 'add' && !request) return;
-      form = { kind, request_seq: seq || 0, tool: request ? request.tool_name : TOOLS[0], where: 'any', folder: '', reason: '' };
+      form = { kind, request_seq: seq || 0, tool: request ? request.tool_name : TOOLS[0], where: kind === 'change' ? 'folder' : 'any', folder: '', reason: '' };
       note = '';
       notify();
     }
@@ -330,11 +359,8 @@
       return true;
     }
 
-    // The open requests an admin must answer (the page's pending mark); 0 for anyone else, or before the read.
-    const waiting = () => (data && isAdmin() ? data.requests.filter((request) => request.state === 'open').length : 0);
-
     void read();
-    return { html, count: () => (data ? data.rules.length : null), waiting, onClick, onInput, onSelect, refresh: read, sync: syncModal,
+    return { rows: rowsOf, waitingHtml, onClick, onInput, onSelect, refresh: read, sync: syncModal,
       dispose() { disposed = true; form = null; undo = null; busy.clear(); modalSig = ''; modal.dispose(); } };
   }
 
@@ -358,5 +384,5 @@
     return { paused: () => state !== false, check };
   }
 
-  return { createRules, createPausedWatch };
+  return { createRules, createPausedWatch, toolPhrase, toolHead };
 });

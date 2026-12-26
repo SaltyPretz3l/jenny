@@ -120,6 +120,7 @@ module.exports = {
   apiProvidersAvailable,
   buildApiProviderSidecarConfig,
   buildApiProviderSidecarSecrets,
+  forcedLocalInference,
   readApiProvidersConfig,
   resolveApiProviderSelection,
   resolveSelectionCost,

@@ -114,6 +114,8 @@
       commands.set(normalizedName, Object.freeze({
         description: String(description || '').trim(),
         ...(typeof config.tag === 'string' && config.tag.trim() ? { tag: config.tag.trim().slice(0, 32) } : {}),
+        // Row 257 Wave 5: a specialist's /helper-<id>; `label` is its name, which the menu shows and searches.
+        ...(config.kind === 'specialist' ? { kind: 'specialist', label: String(config.label || '').trim().slice(0, 80) } : {}),
         handler,
         requiresSession: config.requiresSession === undefined ? action !== 'attach' : config.requiresSession !== false,
         // Row 90: listed only while the Jenny chat is current (the handler still refuses a typed one elsewhere).
@@ -143,6 +145,7 @@
           name,
           description: entry.description,
           ...(entry.tag ? { tag: entry.tag } : {}),
+          ...(entry.kind ? { kind: entry.kind, label: entry.label } : {}),
           action: entry.action,
           actionLabel: entry.action === 'insert' ? 'Insert' : entry.action === 'attach' ? 'Attach' : 'Run',
           ...(entry.skill ? { skill: entry.skill } : {}),

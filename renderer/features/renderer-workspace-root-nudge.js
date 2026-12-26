@@ -138,6 +138,7 @@
     // A failed adopt says so in plain words; the raw reason goes to the log.
     var text = candidate.failed
       ? jt('workspace.rootNudge.useFolderDidNotWork', 'Couldn\'t put this chat in {folder}.', { folder: folder })
+      : candidate.ownFiles ? jt('workspace.rootNudge.ownFiles', 'Files Jenny makes stay with this chat, not in a project folder.')
       : jt('workspace.rootNudge.noFolderYet', 'This chat has no folder, so file tools are off.');
     return chipOpen('use-folder', candidate.key)
       + '<span class="workspace-root-nudge-text">' + escapeHtml(text) + '</span>'
@@ -359,7 +360,7 @@
       if (!slot) return;
       var model = projectPillModel();
       if (!model) {
-        if (slot.innerHTML) { slot.innerHTML = ''; slot.__jennyPillKey = ''; }
+        if (slot.innerHTML) { slot.replaceChildren(); slot.__jennyPillKey = ''; }
         return;
       }
       if (slot.__jennyPillKey === model.key) return;
@@ -390,7 +391,8 @@
         rootPath: rootPath,
         idle: idle,
         failed: failed,
-        key: ['use-folder', sessionId, idle ? 'idle' : 'busy', failed ? 'failed' : '', rootPath].join('|'),
+        ownFiles: session.general_scratch_enabled === true,
+        key: ['use-folder', session.general_scratch_enabled === true ? 'own' : '', sessionId, idle ? 'idle' : 'busy', failed ? 'failed' : '', rootPath].join('|'),
       };
     }
 
@@ -625,7 +627,7 @@
       unsubscribeProjects = null;
       switcherRef = null;
       var slot = pillSlot();
-      if (slot) { slot.innerHTML = ''; slot.__jennyPillKey = ''; }
+      if (slot) { slot.replaceChildren(); slot.__jennyPillKey = ''; }
       removeExistingChip();
     }
 

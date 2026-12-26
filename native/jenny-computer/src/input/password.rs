@@ -1,6 +1,8 @@
 //! Whether the focused field is a password field, asked two ways: the classic edit-control style and UI
 //! Automation. Either saying yes is a yes; a failure of either is only no answer, never an error. The
-//! classic way answers only for an edit control: for any other window it cannot tell (JB-034).
+//! classic way answers only for an edit control: for any other window it cannot tell (JB-034). A control
+//! whose class only sounds like one can say yes with that style, but its "no" counts for nothing: it may
+//! hide what is typed in its own way (JB-563).
 
 use std::cell::RefCell;
 
@@ -51,10 +53,18 @@ fn classic() -> Option<bool> {
     }
     // SAFETY: a plain query on a window handle; a stale handle answers 0.
     let style = unsafe { GetWindowLongW(info.hwndFocus, GWL_STYLE) };
-    let edit = class_name(info.hwndFocus)
-        .to_ascii_lowercase()
-        .contains("edit");
-    edit.then_some(style & ES_PASSWORD != 0)
+    classic_answer(&class_name(info.hwndFocus), style & ES_PASSWORD != 0)
+}
+
+/// What the style bit says for a control of this class. Only Windows' own edit controls, also as Windows
+/// Forms and rich edit name them, keep the promise that a missing bit means an ordinary field.
+fn classic_answer(class: &str, password_style: bool) -> Option<bool> {
+    let class = class.to_ascii_lowercase();
+    if !class.contains("edit") {
+        return None;
+    }
+    let own = class == "edit" || class.contains(".edit.") || class.starts_with("richedit");
+    (password_style || own).then_some(password_style)
 }
 
 fn create_automation() -> Option<IUIAutomation> {
@@ -108,5 +118,29 @@ pub fn focused_is_password() -> Option<bool> {
         (_, Some(true)) => Some(true),
         (None, None) => None,
         _ => Some(false),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::classic_answer;
+
+    #[test]
+    fn only_a_real_edit_control_may_say_a_field_is_ordinary() {
+        for class in [
+            "Edit",
+            "EDIT",
+            "RichEditD2DPT",
+            "RICHEDIT50W",
+            "WindowsForms10.EDIT.app.0.141b42a_r6_ad1",
+        ] {
+            assert_eq!(classic_answer(class, false), Some(false), "{class}");
+            assert_eq!(classic_answer(class, true), Some(true), "{class}");
+        }
+        for class in ["TMaskEdit", "SecureEditBox"] {
+            assert_eq!(classic_answer(class, false), None, "{class}");
+            assert_eq!(classic_answer(class, true), Some(true), "{class}");
+        }
+        assert_eq!(classic_answer("Chrome_WidgetWin_1", true), None);
     }
 }

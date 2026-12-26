@@ -82,6 +82,7 @@ def _builder(tmp_path) -> ContextBuilder:
     root = tmp_path / "bundled"
     for directory, frontmatter in (
         ("po-review", "name: Product Owner Review\ncommand: po-review"),
+        ("review", "name: Code Review\ncommand: review"),
         ("insight-dir", "name: Harness Insight"),
     ):
         (root / directory).mkdir(parents=True)
@@ -136,14 +137,49 @@ def test_no_mention_or_a_disabled_skill_renders_nothing(tmp_path) -> None:
     disabled = ContextBuilder(
         tmp_path / "workspace",
         skill_scopes=(SkillScope(scope="bundled", root=tmp_path / "bundled", enabled=True),),
-        disabled_skill_ids=("bundled/po-review",),
+        disabled_skill_ids=("bundled/po-review", "bundled/review"),
         skills_system_enabled=True,
     )
     assert disabled.build_mentioned_skill_system_message("Please /po-review it") == ""
+    assert disabled.build_review_skill_system_message() == ""
 
 
 def _invoked_rows(messages: list[dict[str, object]]) -> list[str]:
     return [str(row["content"]) for row in messages if "## Invoked Skill:" in str(row["content"])]
+
+
+@pytest.mark.parametrize("text", [
+    "Review row 257 checkpoints 1A and 1B. No code changes.",
+    "Could you perform a code review on row 257?",
+    "Please verify these findings. No code changes",
+    "Audit the session runtime for reliability issues",
+    "Performance review of the renderer",
+])
+def test_engineering_review_without_index(tmp_path, text):
+    builder = _builder(tmp_path)
+    config = SimpleNamespace(engine_type="openai-compatible", skills_auto_index="auto")
+    rows = build_dynamic_system_messages(context_builder=builder, config=config, latest_user_content=text)
+    assert len(_invoked_rows(rows)) == 1
+    assert "Body of review." in _invoked_rows(rows)[0]
+    assert "Runtime Skills Overlay" not in str(rows)
+    config.skills_auto_index = "off"
+    assert not _invoked_rows(build_dynamic_system_messages(
+        context_builder=builder, config=config, latest_user_content=text,
+    ))
+
+
+@pytest.mark.parametrize("text", [
+    "Performance review of an employee", "Performance review of my team member",
+    "Review my resume", "Summarize the roadmap", "Example:\nReview row 257",
+    "Review the code and fix it", "Review the code with /po-review",
+])
+def test_no_unrequested_review(tmp_path, text):
+    rows = build_dynamic_system_messages(
+        context_builder=_builder(tmp_path),
+        config=SimpleNamespace(engine_type="ollama", skills_auto_index="auto"),
+        latest_user_content=text,
+    )
+    assert "Body of review." not in str(rows)
 
 
 def test_the_dynamic_overlay_applies_a_mention_only_without_an_explicit_invocation(

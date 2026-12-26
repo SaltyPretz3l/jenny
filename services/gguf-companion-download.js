@@ -26,6 +26,7 @@ const {
   SAVE_AS, companionDownloadUrl, isSeparateMtpFamily, matchCompanionEntry,
 } = require('./gguf-companion-catalog');
 const { downloadPinnedHfFile, freeBytes, hashFile } = require('./hf-resumable-download');
+const { downloadWithRetry } = require('./hf-download-retry');
 const { companionHeaderHints, lookupCompanionFiles } = require('./gguf-companion-lookup');
 const { placeVerifiedFile, regularFileSize, removeFileQuietly, samePath } = require('./gguf-place');
 
@@ -64,6 +65,8 @@ function createGgufCompanionService({
   isEnabled = () => true,
   isLocalOnly = () => false,
   download = downloadPinnedHfFile,
+  // Waits before the 2nd and 3rd attempt at a file that stalled or dropped; tests pass short ones.
+  retryDelaysMs,
   lookupFiles = lookupCompanionFiles,
   now = Date.now,
   readHeader = readGgufHeader,
@@ -365,9 +368,10 @@ function createGgufCompanionService({
 
   async function run(op, dir, file, paths) {
     let reason = '';
+    let wentLocalOnly = false;
     try {
       assertFolder(dir);
-      const result = await download({
+      const result = await downloadWithRetry(download, {
         url: companionDownloadUrl(file),
         partialPath: paths.partialPath,
         bytes: file.bytes,
@@ -379,12 +383,23 @@ function createGgufCompanionService({
           op.receivedBytes = Number(receivedBytes) || 0;
           op.totalBytes = Number(totalBytes) || file.bytes;
         },
+      }, {
+        delaysMs: retryDelaysMs,
+        signal: op.controller.signal,
+        // Local only turned on during the wait: no further request to Hugging Face.
+        beforeRetry: () => {
+          if (!isLocalOnly()) return;
+          wentLocalOnly = true;
+          op.controller.abort();
+        },
+        onRetry: (fields) => log('retry', { kind: op.kind, ...fields }),
       });
       if (!result?.ok) throw companionError(String(result?.reason || 'download_failed'));
       await place(dir, file, paths, op.controller.signal);
     } catch (error) {
       reason = typeof error?.reason === 'string' ? error.reason : 'download_failed';
     }
+    if (wentLocalOnly && reason) reason = 'local_only';
     if (operation === op) operation = null;
     if (reason && reason !== 'cancelled') failures.set(failureKey(op.key, op.kind), reason);
     else failures.delete(failureKey(op.key, op.kind));

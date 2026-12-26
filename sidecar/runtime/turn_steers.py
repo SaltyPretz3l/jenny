@@ -13,8 +13,8 @@ from __future__ import annotations
 import logging
 import re
 import threading
-from collections.abc import Callable
 from collections import OrderedDict
+from collections.abc import Callable
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
@@ -30,6 +30,7 @@ MAX_STEER_IMAGES_PER_ITEM = 4
 # generation, so the turn's total is bounded too (charged once, never refunded).
 MAX_STEER_IMAGES_PER_TURN = 8
 MAX_ITEMS_PER_FRAME = 16
+_MAX_ACCEPTED_STEER_IDS = 1024
 
 _ITEM_ID_RE = re.compile(r"^outbox_[a-z0-9_]{1,80}$")
 
@@ -84,13 +85,13 @@ class PendingSteerQueue:
                     dropped += 1
                     continue
                 self._accepted_ids[item.item_id] = None
-                if len(self._accepted_ids) > 1024:
+                if len(self._accepted_ids) > _MAX_ACCEPTED_STEER_IDS:
                     # Evict oldest non-live withdrawn id first to bound memory (JB-215).
                     live_ids = set(self._counted)
                     for old_id in list(self._accepted_ids):
                         if old_id not in live_ids:
                             del self._accepted_ids[old_id]
-                            if len(self._accepted_ids) <= 1024:
+                            if len(self._accepted_ids) <= _MAX_ACCEPTED_STEER_IDS:
                                 break
                 self._counted[item.item_id] = size
                 self._images_taken += len(item.images)

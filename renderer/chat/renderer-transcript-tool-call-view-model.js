@@ -399,9 +399,12 @@
       // Defense in depth (mirrors buildLegacyToolCallViewModel): an unmatched
       // projected row can leak a non-terminal status even though a real result
       // exists, so settle it from the result. Resultless tools yield a null
-      // resultMeta and are left untouched (a genuine live/interrupted call).
+      // resultMeta and are left untouched (a genuine live/interrupted call). A completed row still
+      // asks: an approved terminal command that was then refused completed as a call, but never ran.
       let resolvedStatus = canonicalStatus || payload.state || toolUse.status;
-      if (resultMeta && NON_TERMINAL_RENDER_STATES.has(normalizeToolRenderStatus(resolvedStatus))) {
+      const renderStatus = normalizeToolRenderStatus(resolvedStatus);
+      if (resultMeta && (NON_TERMINAL_RENDER_STATES.has(renderStatus)
+        || (renderStatus === 'completed' && !isToolResultError(resultMeta)))) {
         resolvedStatus = typeof toolCallUtils.statusForToolResult === 'function'
           ? toolCallUtils.statusForToolResult(resultMeta)
           : (isToolResultError(resultMeta) ? 'errored' : 'completed');

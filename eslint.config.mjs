@@ -32,6 +32,8 @@ export default [
       // scripts/build/build-sketch.js from vendor/sketchy).
       "sketch-frame.bundle.js",
       "sketch-core.bundle.cjs",
+      // Generated 3D viewer bundle (gitignored; scripts/build/build-live-3d.js).
+      "live-3d.bundle.js",
       "PORT_BUNDLES/**",
       ".claude/**",
       ".venv/**",
@@ -71,6 +73,15 @@ export default [
       globals: {
         ...globals.node,
       },
+    },
+  },
+  {
+    // Browser ES modules that scripts/build/build-live-3d.js bundles.
+    files: ["scripts/build/live-3d/**/*.mjs"],
+    languageOptions: {
+      ecmaVersion: "latest",
+      sourceType: "module",
+      globals: { ...globals.browser },
     },
   },
   {

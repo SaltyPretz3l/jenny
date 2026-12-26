@@ -329,10 +329,10 @@
   }
 
   // Project links (chat path controller): a file in another registered project. A click opens the
-  // read-only preview; only an explicit Open in IDE switches the Workspace to that project (never a
+  // read-only preview; only an explicit Open in Workspace switches the Workspace to that project (never a
   // plain click). A decline or a throw is deps.fail(display, error). deps:
   // preview(target), ide(target) (either may be null), canPreview(), fail(display, error).
-  // claim(detail) is the preview panel's own Open in IDE re-entering the open-file event with a
+  // claim(detail) is the preview panel's own Open in Workspace re-entering the open-file event with a
   // projectId: true when it was taken.
   function createProjectLinks(deps) {
     function open(link, useIde) {
@@ -350,12 +350,12 @@
       open({ projectId: detail.projectId, path, line: clampLine(detail.line), column: clampLine(detail.column), display: path }, true);
       return true;
     }
-    // The path menu for a project target: Open Preview (when the rail can take it), Open in IDE (when
+    // The path menu for a project target: Open Preview (when the rail can take it), Open in Workspace (when
     // wired), then the caller's Copy Path item.
     function menuItems(link, jt, copyItem) {
       const items = [];
       if (deps.preview && deps.canPreview()) items.push({ label: jt('chat.pathOpen.openPreview', 'Open Preview'), action: () => open(link, false) });
-      if (deps.ide) items.push({ label: jt('chat.pathOpen.openInIde', 'Open in IDE'), action: () => open(link, true) });
+      if (deps.ide) items.push({ label: jt('chat.pathOpen.openInWorkspace', 'Open in Workspace'), action: () => open(link, true) });
       return items.concat([copyItem]);
     }
     return { open, claim, menuItems };
@@ -451,6 +451,7 @@
   // The hover "more" button (row 95 P1): inserted lazily after a path chip, so the render path
   // and cached HTML never carry it. It opens the chip's own context menu.
   const MORE_CLASS = 'chat-path-more';
+  const HELPER_TEXT = '.subagent-answer, .subagent-transcript-note'; // a helper's report and notes resolve like chat prose
   const CHIP_SELECTOR = '.tool-path-chip[data-chat-path-open], .chat-inline-path[data-chat-path-open]';
   function ensureMoreButton(chip, label) {
     const next = chip.nextElementSibling;
@@ -550,6 +551,7 @@
     ensureMoreButton,
     MORE_CLASS,
     CHIP_SELECTOR,
+    HELPER_TEXT,
     setContextProvider,
     getContext,
     getWorkspaceRoot,

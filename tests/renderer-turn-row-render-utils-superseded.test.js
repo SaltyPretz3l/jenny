@@ -107,3 +107,17 @@ test('a calm stop under the latest plan it cut off is not shown; a failure card 
   renderer.buildTurnRowListMarkup([planRow, errorRow('assistant_old')], [planMessage('p2'), planMessage('p3'), failed], {});
   assert.equal(cards, 2, 'a stop under an older plan keeps its card');
 });
+
+test('a user Stop notice draws nothing in the timeline, not even the bare code row', () => {
+  const renderer = createTurnRowRenderUtils({
+    renderAssistantFailureNotice: (message) => errorRecoveryUtils.renderTimelineErrorCard(message),
+  });
+  const stopped = {
+    id: 'assistant_stop', role: 'assistant', status: 'error', turn_id: 'turn_old', stream_error: 'Stream cancelled.',
+    error_code: 'CMP-SIDECAR-0002', terminal_status: 'cancelled', terminal_subcode: 'user_cancel', recovery_class: 'cancelled',
+  };
+  const row = { row_id: 'row:stop', turn_id: 'turn_old', kind: 'system_notice', primary_message_id: 'assistant_stop',
+    payload: { subkind: 'assistant_error', stream_error: 'Stream cancelled.', error_code: 'CMP-SIDECAR-0002' } };
+  const markup = renderer.buildTurnRowListMarkup([row], [stopped], { siblingRows: [row] });
+  assert.equal(/chat-error|CMP-SIDECAR-0002|Stream cancelled/.test(markup), false, markup);
+});

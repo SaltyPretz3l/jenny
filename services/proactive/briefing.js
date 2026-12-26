@@ -3,6 +3,7 @@ const GIT_TIMEOUT_MS = 10000;
 
 const { clipText, normalizeString } = require('../backend/path-utils');
 const { t } = require('../i18n-main');
+const { createReadOnlyGitExec } = require('../workspace-git-neutralize');
 const {
   formatDateKey,
   getSystemTimeZone,
@@ -49,11 +50,13 @@ function formatHomeDateLabel(date, timeZone) {
   }
 }
 
+// One git command as the `(root, args) => result` call createReadOnlyGitExec wraps. Never rejects.
 function gitExec(execFileImpl, workspaceRoot, args, timeoutMs = GIT_TIMEOUT_MS) {
-  return new Promise((resolve, reject) => {
+  return new Promise((resolve) => {
     let child;
+    const fail = (reason, message) => resolve({ success: false, reason, stdout: '', message });
     const timer = setTimeout(() => {
-      reject(new Error('Git activity timed out.'));
+      fail('timed_out', 'Git activity timed out.');
       try { child?.kill(); } catch (_error) { /* deadline still settles the read */ }
     }, timeoutMs);
     try {
@@ -64,15 +67,15 @@ function gitExec(execFileImpl, workspaceRoot, args, timeoutMs = GIT_TIMEOUT_MS) 
         (error, stdout, stderr) => {
           clearTimeout(timer);
           if (error) {
-            reject(new Error(String(stderr || error.message || error)));
+            fail('git_failed', String(stderr || error.message || error));
             return;
           }
-          resolve(String(stdout || ''));
+          resolve({ success: true, stdout: String(stdout || '') });
         }
       );
     } catch (error) {
       clearTimeout(timer);
-      reject(error);
+      fail('git_failed', String(error?.message || error));
     }
   });
 }
@@ -80,7 +83,16 @@ function gitExec(execFileImpl, workspaceRoot, args, timeoutMs = GIT_TIMEOUT_MS) 
 async function readGitSnapshot(workspaceRoot, execFileImpl = execFile) {
   // One deadline for the whole snapshot, so Home waits at most GIT_TIMEOUT_MS.
   const deadline = Date.now() + GIT_TIMEOUT_MS;
-  const git = (args) => gitExec(execFileImpl, workspaceRoot, args, Math.max(1, deadline - Date.now()));
+  // Home reads this unasked, so no program the repository's config names may run (JB-425).
+  const read = createReadOnlyGitExec(
+    (root, args) => gitExec(execFileImpl, root, args, Math.max(1, deadline - Date.now())),
+    { ignoreSubmodules: 'all' }
+  );
+  const git = async (args) => {
+    const result = await read(workspaceRoot, args);
+    if (!result.success) throw new Error(result.message);
+    return result.stdout;
+  };
   try {
     const branch = clipText(await git(['rev-parse', '--abbrev-ref', 'HEAD']), 80) || 'unknown';
     const statusRaw = await git(['status', '--porcelain']);

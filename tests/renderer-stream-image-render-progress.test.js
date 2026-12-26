@@ -116,3 +116,42 @@ test('settled calls and streams are forgotten; bad payloads and other calls are 
   render.dispose();
   assert.equal(render.apply(progress('load')), false);
 });
+
+const stopEvent = (dom, detail) => dom.window.dispatchEvent(new dom.window.CustomEvent('jenny:chat-stop-requested',
+  { detail: { sessionId: 'session-1', streamId: 'stream-1', ...detail } }));
+const stopState = (pending) => ({ phase: pending.querySelector('.inv-artifact-figure-phase').textContent,
+  stopHidden: pending.querySelector('[data-inv-image-cancel]').hidden });
+
+test('Stop says so on the pending figure at once, offers no Stop, and later progress does not undo it', async () => {
+  const { dom, timeline, pending } = makeTimeline();
+  const render = createImageRenderProgress({ getChatTimeline: () => timeline });
+  render.apply(progress('load'));
+
+  stopEvent(dom);
+  const stopped = { phase: 'Stopped · bringing the chat model back', stopHidden: true };
+  assert.deepEqual(stopState(pending()), stopped);
+  render.apply(progress('load'));
+  assert.deepEqual(stopState(pending()), stopped);
+
+  timeline.innerHTML = pendingMarkup('call-1');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(stopState(pending()), stopped);
+
+  // A refused or failed cancel leaves the render running.
+  stopEvent(dom, { resumed: true });
+  assert.deepEqual(stopState(pending()), { phase: 'Loading the image model', stopHidden: false });
+  render.dispose();
+});
+
+test('Stop before any progress reads Stopped; another chat or a disposed module leaves the figure alone', () => {
+  const { dom, timeline, pending } = makeTimeline();
+  const hidden = createImageRenderProgress({ getChatTimeline: () => timeline, isSessionVisible: () => false });
+  stopEvent(dom);
+  assert.deepEqual(stopState(pending()), { phase: 'Starting…', stopHidden: false });
+  hidden.dispose();
+
+  const render = createImageRenderProgress({ getChatTimeline: () => timeline });
+  stopEvent(dom);
+  assert.deepEqual(stopState(pending()), { phase: 'Stopped', stopHidden: true });
+  render.dispose();
+});

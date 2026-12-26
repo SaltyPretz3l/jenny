@@ -360,7 +360,10 @@
         return state.setup;
       }
       await finishSetup();
-      if (!disposed && options && options.started === true) focusComposer();
+      if (!disposed && options && options.started === true) {
+        if (state.ui && state.ui.activeView !== 'chat') setActiveView('chat'); // "Start chatting" opens the chat from Settings too
+        focusComposer();
+      }
       return state.setup;
     }
 
@@ -574,7 +577,7 @@
       activeSceneName = '';
       sheetVariant = '';
       var rootEl = ensureModalRoot();
-      if (rootEl) rootEl.innerHTML = '';
+      if (rootEl) rootEl.replaceChildren();
     }
 
     function closeModal() {
@@ -594,6 +597,7 @@
       if (!rootEl) return null;
       disposeActiveScene();
       joinStartupInert(rootEl);
+      var openMemory = typeof d.openMemory === 'function' ? d.openMemory : callbacks.openMemory;
       var sceneDeps = {
         state: state.setup,
         shellState: state,
@@ -621,11 +625,10 @@
               return res;
             });
           },
-        openMemory: typeof d.openMemory === 'function'
-          ? d.openMemory
-          : (typeof callbacks.openMemory === 'function' ? callbacks.openMemory : null),
+        // Settings opens behind the sheet's backdrop, so the sheet closes first; nothing is recorded as accepted.
+        openMemory: typeof openMemory === 'function' ? function reviewMemory() { closeModal(); return openMemory(); } : null,
       };
-      ['variant', 'openRoute', 'saveAcceptance', 'finish', 'onEngineRetry', 'copyDetails', 'openDiagnostics', 'initialMemoryEnabled', 'saveMemoryPreference', 'openMemory'].forEach(function copySheetOverride(key) {
+      ['variant', 'openRoute', 'commandSandbox', 'saveAcceptance', 'finish', 'onEngineRetry', 'copyDetails', 'openDiagnostics', 'initialMemoryEnabled', 'saveMemoryPreference', 'openMemory'].forEach(function copySheetOverride(key) {
         if (overrides && overrides[key] !== undefined) sceneDeps[key] = overrides[key];
       });
       var scene = factory(sceneDeps);

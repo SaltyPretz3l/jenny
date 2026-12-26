@@ -575,6 +575,7 @@ def finish_reply(loop: _Loop, result: Any, response_text: str) -> Any | None:
         ),
     )
     with_reasoning = bool(str(result.thinking_text or "").strip())
+    cut_off = str(getattr(result, "finish_reason", "") or "").strip().lower() == "length"
     return loop._finish_text(
         response_text,
         reasoning=result.thinking_text,
@@ -582,4 +583,6 @@ def finish_reply(loop: _Loop, result: Any, response_text: str) -> Any | None:
         reason=loop._final_reason(
             "final_response_with_reasoning" if with_reasoning else "final_response"
         ),
+        # The text stays as the model left it: the chat says under it that it was cut off.
+        resumable_stop="output_length" if cut_off else None,
     )

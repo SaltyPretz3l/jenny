@@ -173,14 +173,17 @@ function validateUndoSettingChangeRequest(raw) {
 }
 
 // Row 94: the `sessions.onChanged` invalidation `{ session_ids, reason }`, bounded; null when there is nothing to invalidate.
+// Row 277 G12: projects can change with no chat to name.
 function sessionsChangedPayload(event) {
   const ids = Array.isArray(event && event.session_ids)
     ? event.session_ids.filter((id) => typeof id === 'string' && id.length >= 1 && id.length <= 128).slice(0, 20) : [];
-  if (!ids.length) return null;
+  if (!ids.length && event?.projects_changed !== true) return null;
   // Row 94 P2: a project made or removed by the Jenny chat also tells the project switcher to re-read.
   // Row 229 R1.5: `messages_changed` says a turn started outside this window stored rows; an open chat re-reads them.
   return { session_ids: ids, reason: 'primary_chat_manage', ...(event.projects_changed === true ? { projects_changed: true } : {}),
-    ...(event.messages_changed === true ? { messages_changed: true } : {}) };
+    ...(event.messages_changed === true ? { messages_changed: true } : {}),
+    // Row 277 G8: the messages waiting in these chats changed; the strip above the composer reads them again.
+    ...(event.queue_changed === true ? { queue_changed: true } : {}) };
 }
 
 // Row 94: the same request shape for Activity's Undo of a Jenny-made chat change.

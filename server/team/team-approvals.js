@@ -79,6 +79,7 @@ const RECEIPT_KINDS = Object.freeze({
   approval_decided: (entry) => OUTCOMES[entry.decision] ?? null,
   approval_expired: () => 'expired',
   question_answered: () => 'answered',
+  approval_target_changed: () => 'changed', // allowed, but its file had changed: nothing ran
 });
 
 // The schema 4 id keys of an entry: the backend's approval id and call id when each fits the log's id rule, else null

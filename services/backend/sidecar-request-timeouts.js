@@ -31,6 +31,7 @@ const REQUEST_TIMEOUT_MS_BY_METHOD = Object.freeze({
   // Settings > Memory page (row 58 W4).
   'memory.erase': 10_000,
   'memory.operations': 10_000,
+  'memory.specialist': 10_000,
   'memory.recall': 1_500,
   // Background reflection: one bounded local generation (max_tokens 700).
   'memory.reflect': 120_000,
@@ -46,6 +47,7 @@ const REQUEST_TIMEOUT_MS_BY_METHOD = Object.freeze({
   'commit.generate_message': 30_000,
   // Row 112: one short local generation naming a new chat.
   'session.generate_title': 20_000,
+  'prompt.enhance': 90_000, // a 4,000-character draft on a slow local model
   // /handoff: one bounded local generation over a clipped transcript.
   'handoff.generate_note': 120_000,
   'hardware.profile': 10_000,

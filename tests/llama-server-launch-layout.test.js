@@ -33,6 +33,15 @@ test('a spill plan (no -ngl, llama.cpp fits by itself), auto, or a custom placem
   assert.equal(launchMemoryLayout(['-ngl', 'all', '-dev', 'CUDA0']).placement, 'all', 'one card is the plain case');
 });
 
+test('a draft model on the GPU is named, resolved beside the engine; one kept off the card is not', () => {
+  const path = require('node:path');
+  const engine = path.resolve('engines', 'llama-server.exe');
+  assert.equal(launchMemoryLayout(['-ngl', 'all', '-md', 'draft.gguf'], engine).draftPath, path.resolve('engines', 'draft.gguf'));
+  assert.equal(launchMemoryLayout(['-ngl', 'all', '-md', 'draft.gguf']).draftPath, undefined, 'relative to an unknown engine');
+  assert.equal(launchMemoryLayout(['-ngl', 'all', '--model-draft', 'draft.gguf', '-ngld', '0'], engine).draftPath, undefined);
+  assert.equal(launchMemoryLayout(['-ngl', 'all', '--no-mmproj-offload']).projectorOffGpu, true);
+});
+
 test('an unrelated --flag=value is not a placement: --fit=off or a template kwarg leaves every layer on the GPU', () => {
   assert.equal(launchMemoryLayout(['-ngl', 'all', '--fit=off', '--chat-template-kwargs={"x":1}']).placement, 'all');
   assert.equal(launchMemoryLayout(['-ngl', 'all', '--n-cpu-moe=4']).placement, 'custom', 'a known flag in = form still counts');

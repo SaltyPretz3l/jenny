@@ -1,0 +1,23 @@
+/* Git from the phone (row 277): views/git-view.js and views/git-log-view.js. Tokens and logical properties only. */
+
+/* A row and the button that moves its file, side by side. */
+.rp-git-row { display: flex; align-items: center; }
+.rp-git-row .rp-row { flex: 1; min-inline-size: 0; }
+.rp-git-row .rp-row:disabled { cursor: default; }
+.rp-git-row .rp-row:disabled .rp-row__title { color: var(--text-muted); }
+.rp-git-row .rp-row:disabled .rp-row__fact { white-space: normal; }
+.rp-git-row .rp-roundbtn { margin-inline-end: var(--rp-gutter); }
+.rp-git-row .rp-roundbtn:disabled { color: var(--text-muted); cursor: default; }
+
+.rp-git-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-4); padding-inline-end: var(--rp-gutter); }
+/* It stands over plain rows, not over a card, so it starts where they do. */
+.rp-git-head .rp-subhead { margin-inline-start: var(--rp-gutter); }
+.rp-git-head .btn { flex: none; min-block-size: 44px; min-inline-size: 44px; }
+
+.rp-git-job { display: flex; align-items: center; gap: var(--space-4); padding-inline: var(--rp-gutter); }
+.rp-git-job .rp-note { flex: 1; min-inline-size: 0; }
+.rp-git-job .btn { flex: none; min-block-size: 44px; }
+
+/* File names and addresses can be long, and the page never scrolls sideways. */
+.rp-git-files { overflow-wrap: anywhere; }
+.rp-git-diff { padding-inline: var(--rp-gutter); min-inline-size: 0; }

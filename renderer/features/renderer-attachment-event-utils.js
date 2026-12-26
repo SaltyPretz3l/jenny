@@ -92,9 +92,9 @@
       }
       event.preventDefault();
       const token = beginTrackedAttachmentToken();
-      const displayName =
-        String(file.name || '').trim()
-        || jt('attachments.pastedImageFileName', 'Pasted Image {timestamp}.png', { timestamp: new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-') });
+      const given = String(file.name || '').trim();
+      const displayName = given && !/^image\.[a-z]{3,4}$/i.test(given) ? given
+        : window.rendererComposerPictures?.pastedPictureName?.(file.type || 'image/png', ...sessionArgs()) || given || 'image.png';
       try {
         const bytes = new Uint8Array(await file.arrayBuffer());
         safeLog('INFO', 'composer.paste.image_decoded', { mimeType: file.type || 'image/png', sizeBytes: bytes.byteLength, displayName });
@@ -268,6 +268,17 @@
       const openButton = event.target.closest('[data-attachment-open]');
       if (openButton) {
         openTrayImage(openButton);
+        return;
+      }
+
+      const fitButton = event.target.closest('[data-attachment-fit]');
+      if (fitButton) {
+        const queue = window.rendererComposerPictures;
+        if (fitButton.dataset.attachmentFit === 'remove') queue?.removeUnfittingPictures?.(...sessionArgs());
+        else {
+          fitButton.disabled = true; // the tray is drawn again when something changed; when nothing could be, the button comes back
+          void Promise.resolve(queue?.makePicturesSmaller?.(...sessionArgs())).finally(() => { fitButton.disabled = false; });
+        }
         return;
       }
 

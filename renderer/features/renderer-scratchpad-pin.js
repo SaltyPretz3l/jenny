@@ -298,9 +298,9 @@
       lastSig = sig;
       if (pinned.length === 0) {
         lastStripSig = null;
-        tabsEl.innerHTML = '';
+        tabsEl.replaceChildren();
         tabsEl.hidden = true;
-        layerEl.innerHTML = '';
+        layerEl.replaceChildren();
         layerEl.hidden = true;
         return;
       }
@@ -330,7 +330,7 @@
           focusEditor();
         }
       } else {
-        layerEl.innerHTML = '';
+        layerEl.replaceChildren();
         layerEl.hidden = true;
       }
     }
@@ -541,11 +541,11 @@
         }
       }
       if (tabsEl) {
-        tabsEl.innerHTML = '';
+        tabsEl.replaceChildren();
         tabsEl.hidden = true;
       }
       if (layerEl) {
-        layerEl.innerHTML = '';
+        layerEl.replaceChildren();
         layerEl.hidden = true;
       }
       bound = false;

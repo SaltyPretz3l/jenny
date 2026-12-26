@@ -16,7 +16,8 @@
 const fsPromises = require('node:fs/promises');
 const nodePath = require('node:path');
 
-const { runWorkspaceGit, literalPathspec } = require('./workspace-git-executor');
+const { runWorkspaceGit, singleFilePathspecs } = require('./workspace-git-executor');
+const { createReadOnlyGitExec } = require('./workspace-git-neutralize');
 const { probeHeadState } = require('./workspace-git-root-guard');
 const { looksBinary, stillContained, withFileFacts } = require('./workspace-file-lines');
 
@@ -26,6 +27,9 @@ const MAX_UNTRACKED_READS = 200;
 const MAX_UNTRACKED_FILE_BYTES = 256 * 1024;
 const MAX_UNTRACKED_TOTAL_BYTES = 4 * 1024 * 1024;
 const GIT_ARGS_PREFIX = ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '-M'];
+// One neutralized executor for every read here and in the branch comparison: a repository's config names programs
+// git runs on a plain diff (JB-424). Shared, so that config is listed once.
+const readWorkspaceGit = createReadOnlyGitExec(runWorkspaceGit);
 
 function stableReason(value, fallback = 'git_failed') {
   const token = typeof value === 'string' ? value : '';
@@ -180,7 +184,7 @@ function synthesizeAdditionDiff(filePath, text) {
 }
 
 function createWorkspaceGitChangeSummary({
-  exec = runWorkspaceGit,
+  exec = readWorkspaceGit,
   fs = fsPromises,
   path = nodePath,
   now = () => new Date(),
@@ -295,12 +299,14 @@ function createWorkspaceGitChangeSummary({
     if (change === 'untracked') return untrackedDiff(entry.path, resolved, change);
     const headInfo = await readHead(root, signal);
     if (headInfo.failed) return { ok: false, reason: 'git_failed' };
-    const specs = [literalPathspec(entry.path)];
-    if (typeof entry.origPath === 'string' && entry.origPath) specs.push(literalPathspec(entry.origPath));
+    const origPath = typeof entry.origPath === 'string' ? entry.origPath : '';
+    const specs = singleFilePathspecs(entry.path, origPath);
     const args = [...GIT_ARGS_PREFIX, headInfo.hasHead ? 'HEAD' : '--cached', '--', ...specs];
     const result = await runRead(root, args, signal);
     if (!result.success) return { ok: false, reason: 'git_failed' };
-    return withFileFacts(diffResult(entry.path, change, String(result.stdout || '')), resolved, { fs });
+    const facts = await withFileFacts(diffResult(entry.path, change, String(result.stdout || '')), resolved, { fs });
+    // The diff of a renamed file holds lines of the old one: a caller that hides files by name needs both.
+    return origPath ? { ...facts, orig_path: origPath } : facts;
   }
 
   // The lines and the fingerprint come from the one bounded read the diff was built from.
@@ -342,6 +348,7 @@ module.exports = {
   isInside,
   nowIso,
   parseNumstat,
+  readWorkspaceGit,
   resolveContained,
   summarizeFiles,
   synthesizeAdditionDiff,

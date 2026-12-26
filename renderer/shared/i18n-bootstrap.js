@@ -60,9 +60,12 @@
     if (tag === 'en') {
       return;
     }
-    if (doc.readyState === 'loading') {
+    // The preload exposes the catalog main prepared for this window before loadFile
+    // (services/boot-locale-bridge.js). It is used only when it is for this tag.
+    var boot = globalScope.jennyBootLocale;
+    if (boot && boot.tag === tag && typeof boot.catalogJson === 'string') {
       try {
-        doc.write('<script src="locales/' + tag + '.catalog.js"></scr' + 'ipt>');
+        i18n.load({ tag: tag, strings: JSON.parse(boot.catalogJson) });
       } catch (catalogError) {
         // A missing or invalid catalog leaves the English source strings intact.
       }

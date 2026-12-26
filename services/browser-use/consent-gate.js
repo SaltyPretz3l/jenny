@@ -22,6 +22,9 @@ const APPROVAL_SCHEMA_VERSION = 1;
 const MAX_LABEL_CHARS = 200;
 const MAX_CARD_URL_CHARS = 512;
 const MAX_GRANTED_SITES = 256;
+const MAX_LOCAL_PORTS = 64;
+// Each ownership check starts a program, so a page that tries every port must not start one for each.
+const MAX_OWNERSHIP_CHECKS_AT_ONCE = 4;
 // Long enough for a slow site to start the navigation the click caused, and to
 // redirect within itself before the new address commits.
 const LINK_ALLOWANCE_TTL_MS = 10_000;
@@ -29,6 +32,9 @@ const LINK_ALLOWANCE_TTL_MS = 10_000;
 // that merely contains a word from the list.
 const MAX_WORDS_IN_RISKY_LINK = 4;
 const DEFAULT_PORTS = new Set([80, 443]);
+// Names for this same computer; what the user said about localhost holds for the number a page calls it by.
+const LOCALHOST_ADDRESSES = new Set(['127.0.0.1', '::1']);
+const LOCAL_PORT_MENTION = /(?<![a-z0-9.@-])(localhost|127\.0\.0\.1|\[::1\]):([0-9]{1,5})(?![0-9])/giu;
 const KEYS_ALLOWED_ON_SECRET_FIELDS = new Set(['Tab', 'Escape']);
 
 const RISKY_ACTION_PATTERN = new RegExp(`\\b(?:${[
@@ -50,6 +56,7 @@ const REFUSALS = Object.freeze({
   resolves_to_private_address: PRIVATE_NETWORK_REFUSAL,
   internal_name: 'Refused: that name looks like a host on an internal network.',
   reserved_port: 'Refused: that local port belongs to Jenny or a model engine.',
+  port_used_here: 'Refused: a program on this PC uses that port, and a plain http address could be turned to it. Use the https address of the site.',
   resolver_unavailable: UNRESOLVED_REFUSAL,
   unresolved_host: UNRESOLVED_REFUSAL,
   file_input: 'Refused: file upload fields cannot be used.',
@@ -125,6 +132,11 @@ function sendsFormData(facts) {
   return Boolean(form?.present) && (form.method === 'post' || form.hasSecretField === true);
 }
 
+// A form with no web address (`javascript:`) sends nothing anywhere, so there is no destination to refuse.
+function refusesForm(formVerdict) {
+  return Boolean(formVerdict) && !formVerdict.allowed && formVerdict.reason !== 'unsupported_scheme';
+}
+
 function evaluateNavigate(verdict, { currentKey = '', grants = new Set(), userText = '', ownedServer = false } = {}) {
   if (!verdict?.allowed) return decision('refuse', verdict?.reason || 'invalid_url');
   const key = siteKey(verdict);
@@ -135,26 +147,33 @@ function evaluateNavigate(verdict, { currentKey = '', grants = new Set(), userTe
   return decision('ask', 'new_site', { kind: 'navigate', host: key, label: key });
 }
 
-function evaluateClick(facts, { currentKey = '', linkVerdict = null, formKey = '' } = {}) {
+function evaluateClick(facts, { currentKey = '', linkVerdict = null, destination = null, formVerdict = null, formDestination = null } = {}) {
   if (facts?.isFileInput) return decision('refuse', 'file_input');
   if (linkVerdict && !linkVerdict.allowed) return decision('refuse', linkVerdict.reason);
+  const submits = isSubmitControl(facts);
+  if (submits && refusesForm(formVerdict)) return decision('refuse', formVerdict.reason);
+  // One card per action, and where the link goes matters more than what it is called.
+  if (destination?.tier === 'ask') return destination;
   const label = cleanLabel(facts?.name);
-  const card = { kind: 'click', host: currentKey, label };
+  // The card names where the form goes, which can be another site than the page it is on (JB-491).
+  const card = { kind: 'click', host: (submits && siteKey(formVerdict)) || currentKey, label };
   if (looksRisky(label, facts?.isAnchor === true)) return decision('ask', 'risky_words', card);
-  // The card names where the form goes, which can be another site than the page it is on.
-  if (isSubmitControl(facts) && sendsFormData(facts)) return decision('ask', 'form_post', { ...card, host: formKey || currentKey });
+  if (submits && sendsFormData(facts)) return decision('ask', 'form_post', card);
+  if (submits && formDestination?.tier === 'ask') return formDestination;
   return decision('pass', linkVerdict ? 'link' : 'plain_click');
 }
 
-function evaluateType(facts, { submit = false, currentKey = '', formKey = '' } = {}) {
+function evaluateType(facts, { submit = false, currentKey = '', formVerdict = null, formDestination = null } = {}) {
   if (facts?.isFileInput) return decision('refuse', 'file_input');
   if (facts?.isSecret) return decision('refuse', 'secret_field');
   if (!submit) return decision('pass', 'typing');
+  if (refusesForm(formVerdict)) return decision('refuse', formVerdict.reason);
   const label = cleanLabel(facts?.name);
-  const card = { kind: 'submit', host: formKey || currentKey, label };
+  const card = { kind: 'submit', host: siteKey(formVerdict) || currentKey, label };
   if (looksRisky(label, false)) return decision('ask', 'risky_words', card);
   // The label here is one field's name, which says nothing about the form as a whole.
   if (sendsFormData(facts)) return decision('ask', 'form_post', { ...card, label: '' });
+  if (formDestination?.tier === 'ask') return formDestination;
   return decision('pass', 'plain_submit');
 }
 
@@ -212,6 +231,10 @@ function askForConsent(choice, { authorize, callId, toolInput, signal }, now) {
  */
 function createConsentGate({ urlGuard, getCurrentUrl, isOwnedServer = null, now = Date.now }) {
   const grants = new Set();
+  // Local ports the user named in this chat or typed by hand: a page may call them, which is less than opening them.
+  const localPorts = new Set();
+  const ownership = new Map();
+  let ownershipChecks = 0;
   let linkAllowance = null;
   let ownedServerAllowance = null;
   let blockedNavigation = null;
@@ -233,7 +256,47 @@ function createConsentGate({ urlGuard, getCurrentUrl, isOwnedServer = null, now 
   }
 
   function removeGrant(key) {
+    localPorts.delete(String(key ?? ''));
     return grants.delete(String(key ?? ''));
+  }
+
+  function noteLocalPort(key) {
+    localPorts.delete(key);
+    localPorts.add(key);
+    while (localPorts.size > MAX_LOCAL_PORTS) localPorts.delete(localPorts.values().next().value);
+  }
+
+  function noteOpenedByHand(verdict) {
+    if (verdict?.allowed && verdict.isLoopback) noteLocalPort(siteKey(verdict));
+  }
+
+  // Answers at once when the answer is known, else a promise. A failed or crowded-out check is a no.
+  function ownsLocalPort(verdict) {
+    if (typeof isOwnedServer !== 'function') return false;
+    const key = siteKey(verdict);
+    const known = ownership.get(key);
+    if (known && known.expires > now()) return known.answer;
+    if (ownershipChecks >= MAX_OWNERSHIP_CHECKS_AT_ONCE) return false;
+    ownershipChecks += 1;
+    const answer = Promise.resolve()
+      .then(() => isOwnedServer(verdict, {}))
+      .then((owned) => owned === true, () => false)
+      .finally(() => { ownershipChecks -= 1; });
+    ownership.delete(key);
+    ownership.set(key, { answer, expires: now() + LINK_ALLOWANCE_TTL_MS });
+    while (ownership.size > MAX_LOCAL_PORTS) ownership.delete(ownership.keys().next().value);
+    return answer;
+  }
+
+  /**
+   * Whether a local page may call another port of this machine (JB-492). Every port is another application,
+   * so it takes the user's word for that port, or a server this chat started. Returns a boolean or a promise of one.
+   */
+  function allowsLocalRequest(verdict) {
+    if (verdict?.allowed !== true || verdict.isLoopback !== true) return false;
+    const spellings = LOCALHOST_ADDRESSES.has(verdict.host) ? [verdict, { ...verdict, host: 'localhost' }] : [verdict];
+    const allowed = spellings.some((one) => grants.has(siteKey(one)) || localPorts.has(siteKey(one)) || namedByUser(one, latestUserText));
+    return allowed || ownsLocalPort(verdict);
   }
 
   const hasBlockedNavigation = () => blockedNavigation !== null;
@@ -254,8 +317,8 @@ function createConsentGate({ urlGuard, getCurrentUrl, isOwnedServer = null, now 
     withheld = { reason };
   }
 
-  function noteBlockedDownload(host) {
-    blockedNavigation = { host: String(host || ''), reason: 'download' };
+  function noteBlockedNavigation(host, reason) {
+    blockedNavigation = { host: String(host || ''), reason };
   }
 
   function holdsLinkAllowance(key) {
@@ -295,6 +358,8 @@ function createConsentGate({ urlGuard, getCurrentUrl, isOwnedServer = null, now 
 
   function forCall({ authorize, callId, toolInput, signal, userText = '' } = {}) {
     latestUserText = String(userText || '');
+    for (const [, host, port] of latestUserText.matchAll(LOCAL_PORT_MENTION)) noteLocalPort(`${host.toLowerCase()}:${Number(port)}`);
+    ownership.clear(); // a server may have started or stopped since the last step
     const call = { authorize, callId, toolInput, signal };
 
     function cancelled(extra = {}) {
@@ -302,6 +367,7 @@ function createConsentGate({ urlGuard, getCurrentUrl, isOwnedServer = null, now 
     }
 
     async function settle(choice, url) {
+      if (signal?.aborted) return cancelled();
       if (choice.tier === 'pass') return { proceed: true };
       if (choice.tier === 'refuse') return { proceed: false, status: 'refused', message: refusalMessage(choice.reason) };
       const { allowed, unanswerable, waitedMs } = await askForConsent({ ...choice, url }, call, now);
@@ -313,8 +379,36 @@ function createConsentGate({ urlGuard, getCurrentUrl, isOwnedServer = null, now 
       return { proceed: true, humanWaitMs: waitedMs };
     }
 
-    async function linkVerdictFor(facts) {
-      return facts?.isAnchor && facts.href ? urlGuard.check(facts.href, { kind: 'navigation' }) : null;
+    // Whether a destination may open without a question. A local address may also be a server this chat started.
+    async function chooseDestination(verdict) {
+      const judge = (ownedServer) => evaluateNavigate(verdict, { currentKey: currentKey(), grants, userText: latestUserText, ownedServer });
+      const choice = judge(false);
+      if (choice.tier !== 'ask' || !verdict.isLoopback || typeof isOwnedServer !== 'function') return choice;
+      try {
+        return judge((await isOwnedServer(verdict, { signal })) === true);
+      } catch (_error) {
+        return choice; // fail closed: fall back to asking
+      }
+    }
+
+    function noteDestination(choice, verdict, answer) {
+      if (!answer.proceed) return;
+      if (choice.tier === 'ask') grantSite(choice.host);
+      if (choice.reason === 'owned_server') {
+        ownedServerAllowance = { host: verdict.host, port: verdict.port, expires: now() + LINK_ALLOWANCE_TTL_MS };
+      }
+    }
+
+    // A link to this machine is judged like a navigate, because every port there is another application (JB-432).
+    async function linkFor(facts) {
+      const linkVerdict = facts?.isAnchor && facts.href ? await urlGuard.check(facts.href, { kind: 'navigation' }) : null;
+      const destination = linkVerdict?.allowed && linkVerdict.isLoopback ? await chooseDestination(linkVerdict) : null;
+      return { linkVerdict, destination };
+    }
+
+    function noteLink({ linkVerdict, destination }, answer) {
+      if (destination) noteDestination(destination, linkVerdict, answer);
+      noteLinkAllowance(linkVerdict, answer);
     }
 
     function noteLinkAllowance(linkVerdict, answer) {
@@ -323,12 +417,17 @@ function createConsentGate({ urlGuard, getCurrentUrl, isOwnedServer = null, now 
       }
     }
 
-    function formVerdictFor(facts) {
-      return facts?.form?.present && facts.form.action ? urlGuard.check(facts.form.action, { kind: 'navigation' }) : null;
+    // Only an action that sends the form is about where the form goes (JB-491). A local one is judged like a link.
+    async function formFor(facts, submits) {
+      const formVerdict = submits && facts?.form?.present && facts.form.action
+        ? await urlGuard.check(facts.form.action, { kind: 'navigation' }) : null;
+      const formDestination = formVerdict?.allowed && formVerdict.isLoopback ? await chooseDestination(formVerdict) : null;
+      return { formVerdict, formDestination };
     }
 
     // The user approved sending this form, so the page it posts to may load.
-    function noteFormAllowance(choice, formVerdict, answer) {
+    function noteForm(choice, { formVerdict, formDestination }, answer) {
+      if (formDestination && (choice === formDestination || formDestination.tier === 'pass')) noteDestination(formDestination, formVerdict, answer);
       if (choice.tier === 'ask') noteLinkAllowance(formVerdict, answer);
     }
 
@@ -336,40 +435,25 @@ function createConsentGate({ urlGuard, getCurrentUrl, isOwnedServer = null, now 
       async beforeNavigate(url) {
         ownedServerAllowance = null;
         const verdict = await urlGuard.check(url, { kind: 'navigation' });
-        let choice = evaluateNavigate(verdict, { currentKey: currentKey(), grants, userText: latestUserText });
-        if (choice.tier === 'ask' && verdict.isLoopback && typeof isOwnedServer === 'function') {
-          let owned = false;
-          try {
-            owned = (await isOwnedServer(verdict, { signal })) === true;
-          } catch (_error) { /* fail closed: fall back to asking */ }
-          if (signal?.aborted) return cancelled();
-          if (owned) {
-            choice = evaluateNavigate(verdict, {
-              currentKey: currentKey(), grants, userText: latestUserText, ownedServer: true,
-            });
-          }
-        }
+        const choice = await chooseDestination(verdict);
         const answer = await settle(choice, String(url).slice(0, MAX_CARD_URL_CHARS));
-        if (answer.proceed && choice.tier === 'ask') grantSite(choice.host);
-        if (answer.proceed && choice.reason === 'owned_server') {
-          ownedServerAllowance = { host: verdict.host, port: verdict.port, expires: now() + LINK_ALLOWANCE_TTL_MS };
-        }
+        noteDestination(choice, verdict, answer);
         return answer;
       },
       async beforeClick(facts) {
-        const linkVerdict = await linkVerdictFor(facts);
-        const formVerdict = isSubmitControl(facts) ? await formVerdictFor(facts) : null;
-        const choice = evaluateClick(facts, { currentKey: currentKey(), linkVerdict, formKey: siteKey(formVerdict) });
+        const link = await linkFor(facts);
+        const form = await formFor(facts, isSubmitControl(facts));
+        const choice = evaluateClick(facts, { ...link, ...form, currentKey: currentKey() });
         const answer = await settle(choice, cardUrl(facts));
-        noteLinkAllowance(linkVerdict, answer);
-        noteFormAllowance(choice, formVerdict, answer);
+        noteLink(link, answer);
+        noteForm(choice, form, answer);
         return answer;
       },
       async beforeType(facts, { submit = false } = {}) {
-        const formVerdict = submit ? await formVerdictFor(facts) : null;
-        const choice = evaluateType(facts, { submit, currentKey: currentKey(), formKey: siteKey(formVerdict) });
+        const form = await formFor(facts, submit);
+        const choice = evaluateType(facts, { ...form, submit, currentKey: currentKey() });
         const answer = await settle(choice, cardUrl(facts));
-        noteFormAllowance(choice, formVerdict, answer);
+        noteForm(choice, form, answer);
         return answer;
       },
       async beforeSelect(facts) {
@@ -377,12 +461,13 @@ function createConsentGate({ urlGuard, getCurrentUrl, isOwnedServer = null, now 
       },
       async beforePress(key, facts) {
         const activates = key === 'Enter' || key === 'Space';
-        const linkVerdict = activates ? await linkVerdictFor(facts) : null;
-        const formVerdict = activates ? await formVerdictFor(facts) : null;
-        const choice = evaluatePress(key, facts, { currentKey: currentKey(), linkVerdict, formKey: siteKey(formVerdict) });
+        // A key pressed while editing inside a link types there; it does not follow the link.
+        const link = await linkFor(activates && !facts?.isEditable ? facts : null);
+        const form = await formFor(facts, facts?.isEditable ? key === 'Enter' : activates && isSubmitControl(facts));
+        const choice = evaluatePress(key, facts, { ...link, ...form, currentKey: currentKey() });
         const answer = await settle(choice, cardUrl(facts));
-        noteLinkAllowance(linkVerdict, answer);
-        noteFormAllowance(choice, formVerdict, answer);
+        noteLink(link, answer);
+        noteForm(choice, form, answer);
         return answer;
       },
       takeBlockedNavigation,
@@ -391,7 +476,9 @@ function createConsentGate({ urlGuard, getCurrentUrl, isOwnedServer = null, now 
     };
   }
 
-  return { forCall, noteBlockedDownload, noteWithheld, otherGrantedSites, removeGrant, reviewPageNavigation, takeBlockedNavigation, takeWithheld };
+  return {
+    allowsLocalRequest, forCall, noteBlockedNavigation, noteOpenedByHand, noteWithheld, otherGrantedSites, removeGrant, reviewPageNavigation, takeBlockedNavigation, takeWithheld,
+  };
 }
 
 module.exports = {

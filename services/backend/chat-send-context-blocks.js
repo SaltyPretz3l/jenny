@@ -51,9 +51,12 @@ const CONTEXT_BLOCK_KINDS = Object.freeze([
   // Closed facts per persisted tool result, only on an /insight turn
   // (session-evidence-summary.js). Per-turn, so it trails like 'board'.
   'session_evidence',
+  // Row 244: notes from the project's own session_start hooks, only on a chat's first request
+  // since start-up (project-hook-events.js). Per-turn, so it trails like 'board'.
+  'project_hooks',
 ]);
 const CONTEXT_BLOCK_KIND_SET = new Set(CONTEXT_BLOCK_KINDS);
-const MAX_CONTEXT_BLOCKS = 11;
+const MAX_CONTEXT_BLOCKS = 12;
 // Generous by design: context-budget-trimmer.js already trims these blocks to
 // the model's MEASURED effective window, so these ceilings are a
 // transport-integrity backstop against a runaway block, not a context policy. A

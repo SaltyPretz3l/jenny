@@ -1,4 +1,4 @@
-/* Dynamic skill slash commands plus the send-path slash dispatch seam (UMD). */
+/* Dynamic skill slash commands, the specialists' /helper-<id> commands and the send-path slash dispatch seam (UMD). */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(require('./renderer-composer-v2-state'), require('../inventory/chip'));
@@ -40,7 +40,7 @@
     if (!host) return null;
     const pending = stateUtilsRef()?.getPendingSkillInvocation?.(state) || null;
     if (!pending) {
-      if (host.dataset.skillId) host.innerHTML = '';
+      if (host.dataset.skillId) host.replaceChildren();
       host.dataset.skillId = '';
       host.classList.add('hidden');
       return null;
@@ -107,7 +107,7 @@
       const names = new Set(BUILT_INS);
       const listed = typeof registry?.listCommands === 'function' ? registry.listCommands() : [];
       for (const entry of Array.isArray(listed) ? listed : []) {
-        if (entry?.action !== 'attach') names.add(String(entry?.name || '').replace(/^\//, ''));
+        if (entry?.action !== 'attach' && entry?.kind !== 'specialist') names.add(String(entry?.name || '').replace(/^\//, ''));
       }
       return names;
     }
@@ -151,6 +151,8 @@
         const current = owned.get(command);
         if (current && JSON.stringify(current) === JSON.stringify(skill)) continue;
         if (current) registry.unregister?.('/' + command);
+        // A skill wins over a specialist's command of the same name.
+        if (registry.listCommands?.().some((entry) => entry.name === '/' + command && entry.kind === 'specialist')) registry.unregister?.('/' + command);
         const registered = registry.register?.('/' + command, skill.description, null, {
           action: 'attach',
           skill,
@@ -203,6 +205,33 @@
     return { refresh, ensureScope, dispose };
   }
 
+  // ---- Specialists as /helper-<id> (row 257 Wave 5) ------------------------
+
+  const HELPER_COMMAND = /^\/helper-/i;
+  const SPECIALISTS_FRESH_MS = 5000;
+
+  // The commands' module (renderer-specialist-commands.js) loads when a chat is first open, never at boot.
+  function lazySpecialistCommands(options) {
+    let commands = null;
+    let loading = null;
+    let disposed = false;
+    const ready = () => globalThis.rendererSpecialistCommands || (typeof require === 'function' ? require('./renderer-specialist-commands') : null);
+    const script = (name, file) => Promise.resolve(globalThis.scriptLoaderUtils?.ensureScript?.({ src: 'renderer/chat/' + file, isReady: () => Boolean(globalThis[name]) }));
+    function ensureScope(request) {
+      if (disposed) return null;
+      if (!commands && !ready()) {
+        if (!String(options.state?.currentSessionId || '').trim()) return null;
+        loading = loading || script('rendererSubagentLauncher', 'renderer-subagent-launcher.js')
+          .then((ok) => ok && script('rendererSpecialistCommands', 'renderer-specialist-commands.js'))
+          .finally(() => { loading = null; });
+        return loading.then(() => (ready() ? ensureScope(request) : null));
+      }
+      commands = commands || ready().shareSpecialistCommands(options);
+      return commands.ensureScope(request);
+    }
+    return { ensureScope, dispose() { disposed = true; commands?.dispose(); } };
+  }
+
   function createSendSlashDispatch(deps) {
     const options = deps || {};
     const state = options.state;
@@ -244,6 +273,20 @@
       chatInput.addEventListener('focus', syncSkillsScope);
       chatInput.addEventListener('input', syncSkillsScope);
     }
+    // Specialists are first asked for when a chat is open, never at boot.
+    const windowRef = chatInput?.ownerDocument?.defaultView || globalThis;
+    const specialists = registry && typeof options.shell?.specialists?.list === 'function' ? lazySpecialistCommands({
+      registry, state, shell: options.shell, windowRef, documentRef: chatInput?.ownerDocument || windowRef.document,
+      log: options.log || function noop() {}, now: options.now || (() => Date.now()), showToastMessage: options.showToastMessage,
+      announce: options.announce || ((message, key) => windowRef.rendererLiveAnnouncerInstance?.announce?.(message, { key })),
+      confirm: options.confirm, newLaunchId: options.newLaunchId,
+    }) : null;
+    const SPECIALIST_SYNC_EVENTS = ['focus', 'input', 'jenny:open-slash-menu']; // the last is the + menu's Commands row
+    const syncSpecialists = (event) => {
+      const menu = event.type !== 'focus' && (event.type !== 'input' || /^\/[a-z0-9_-]*$/i.test(String(chatInput.value || '')));
+      specialists.ensureScope(menu ? { maxAgeMs: SPECIALISTS_FRESH_MS } : {})?.catch(function noop() {});
+    };
+    if (specialists) for (const type of SPECIALIST_SYNC_EVENTS) chatInput?.addEventListener?.(type, syncSpecialists);
     // Row 91: "/image " typed or picked from the menu becomes the image chip at once.
     function composerSessionId() {
       return String(sessionContext?.getSessionId?.() ?? state?.currentSessionId ?? '').trim();
@@ -279,7 +322,7 @@
       if (focus) chatInput?.focus?.();
     }
 
-    function dispatch(prompt, rawSettings) {
+    function dispatch(prompt, rawSettings, specialistsRead = false) {
       let settings = rawSettings || {};
       if (settings.editedMessageId) return { handled: false, prompt, settings };
       // Row 91: "/image words" arms the chat and sends the words; the armed chat's
@@ -314,6 +357,15 @@
       // A command typed right after a chat switch matches THAT chat's skills.
       const scopeSync = skillCommands.ensureScope({ maxAgeMs: SKILLS_FRESH_MS });
       if (scopeSync) return scopeSync.then(() => dispatch(prompt, rawSettings));
+      if (specialists && HELPER_COMMAND.test(trimmed)) {
+        // A queued message stays a message: a command run from the outbox would start a helper on every drain.
+        if (settings.outboxDispatch) return { handled: false, prompt, settings: nextSettings };
+        const read = specialistsRead ? null : specialists.ensureScope({ maxAgeMs: SPECIALISTS_FRESH_MS });
+        if (read) {
+          const from = composerSessionId();
+          return read.then(() => (composerSessionId() === from ? dispatch(prompt, rawSettings, true) : { handled: true, prompt, settings: nextSettings }));
+        }
+      }
       const originDraft = String(chatInput?.value || '');
       const receipt = typeof registry.execute === 'function'
         ? registry.execute(trimmed)
@@ -393,6 +445,8 @@
       chatInput?.removeEventListener?.('focus', syncSkillsScope);
       chatInput?.removeEventListener?.('input', syncSkillsScope);
       chatInput?.removeEventListener?.('input', armTypedImageCommand);
+      for (const type of SPECIALIST_SYNC_EVENTS) chatInput?.removeEventListener?.(type, syncSpecialists);
+      specialists?.dispose();
       skillCommands.dispose();
     }
 

@@ -80,3 +80,51 @@ test('Keep planning opens a two-row field that Cancel, Escape and a redraw keep;
   controller.dispose();
   dom.window.close();
 });
+
+// JB-506: only #chatTimeline was watched, so a plan in the second pane had no buttons at all.
+test('a plan in the second pane gets its buttons, takes no focus from the first, and is let go with its pane', async () => {
+  const markup = (id, state) => documentUi.fullDocumentMarkup({ tool_call_id: id, title: `Plan ${id}`, steps: ['Build'], state, plan_id: `plan-${id}` });
+  const dom = new JSDOM(`<!doctype html><body><section id="chatView"><div class="chat-pane" data-pane-id="0">`
+    + `<main id="chatTimeline" data-chat-node="chatTimeline">${markup('zero', 'accepted')}</main><textarea id="chatInput"></textarea></div></section></body>`,
+  { pretendToBeVisual: true });
+  const decisions = [];
+  dom.window.jennyShell = { tools: { approve: async (...args) => { decisions.push(args); return true; } } };
+  const doc = dom.window.document;
+  const tick = () => new Promise((resolve) => dom.window.setTimeout(resolve, 0));
+  const controller = createPlanDocumentController({ windowRef: dom.window, actionButton, textField });
+  const box = doc.getElementById('chatInput');
+  box.focus();
+  const openPane = (html) => {
+    const pane = doc.createElement('div');
+    pane.className = 'chat-pane';
+    pane.dataset.paneId = '1';
+    pane.dataset.paneFocused = 'false';
+    pane.innerHTML = `<main data-chat-node="chatTimeline">${html}</main>`;
+    doc.getElementById('chatView').append(pane);
+    return pane;
+  };
+  const buttons = (rootNode) => [...rootNode.querySelectorAll('[data-plan-decision]')].map((node) => node.dataset.planDecision);
+
+  let side = openPane('');
+  await tick();
+  side.firstChild.innerHTML = markup('side', 'pending');
+  await tick();
+  assert.deepEqual(buttons(side), ['feedback', 'accepted', 'approved_auto', 'approved']);
+  assert.equal(doc.activeElement, box, 'the box the person types in keeps the caret');
+  assert.ok(doc.querySelector('#chatTimeline [data-action="plan-build-accepted"]'), 'each chat has its own latest plan');
+  side.querySelector('[data-plan-decision="approved"]').click();
+  await tick();
+  assert.deepEqual(decisions.map(([ref, payload]) => [ref, payload.decision]), [['side', 'approved']]);
+
+  // Closed and opened again with its plan already drawn.
+  side.remove();
+  await tick();
+  side = openPane(markup('again', 'pending'));
+  await tick();
+  assert.deepEqual(buttons(side), ['feedback', 'accepted', 'approved_auto', 'approved']);
+  controller.dispose();
+  side.querySelector('[data-plan-decision="approved"]').click();
+  await tick();
+  assert.equal(decisions.length, 1, 'nothing is left listening');
+  dom.window.close();
+});

@@ -502,6 +502,10 @@
       approvalToastIdBySession.delete(normalizedSessionId);
       safeDismissToast(toastId);
     }
+    // A toast raised while its chat was away goes once that chat is on screen, in either pane.
+    timelineVisibilityTracker?.setShownListener?.((sessionId) => {
+      if (approvalToastIdBySession.has(sessionId) && isVisibleChatSession(sessionId)) dismissApprovalToast(sessionId);
+    });
 
     return {
       markHiddenRenderableEvent,

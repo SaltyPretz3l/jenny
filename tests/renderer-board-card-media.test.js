@@ -372,7 +372,7 @@ test('pasted text: one web address becomes a link, other text a note cut to the 
   const others = [...await h.added('link'), ...await h.added('note')];
   const apart = (a, b) => a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
   assert.ok(others.length > 0 && others.every((card) => apart(card, pasted)), 'a paste covers no card that is already there');
-  assert.deepEqual([pasted.w, pasted.h], [10, 10], 'a picture narrower than 320 px keeps its size');
+  assert.deepEqual([pasted.w, pasted.h], [160, 160], 'a small picture still gets a card it shows in');
 });
 
 test('a read-only board takes no paste or drop and says so once; a drop of eleven adds ten and counts the rest', async (t) => {
@@ -416,5 +416,64 @@ test('at most 64 picture URLs are kept: the oldest is revoked when a 65th is mad
   assert.deepEqual(revoked, ['blob:x/1']);
   part.dispose();
   assert.equal(revoked.length, media.URL_CACHE + 1, 'dispose revokes the rest');
+  window.close();
+});
+
+// JB-542: the board a picture was chosen for is the only board it may land on.
+test('a board switch while a picture is read, stored or chosen adds no card to the other board and says so', async () => {
+  const dom = new JSDOM('<!doctype html><body></body>');
+  const { window } = dom;
+  const png = pngBytes(4, 4);
+  const run = async ({ switchAt, viaTool = false }) => {
+    let board = 'board_a';
+    const stored = [];
+    const added = [];
+    const notes = [];
+    const move = (when) => { if (when === switchAt) board = 'board_b'; };
+    const ctx = { document: window.document, windowRef: window, boardCard, notify: (message) => notes.push(message),
+      editor: { canEdit: () => true, getBoard: () => ({ id: board, cards: {} }), addCard: async (card) => { added.push([board, card.data.asset]); return { ok: true, id: 'c' }; } },
+      source: { addAsset: async (request) => { stored.push(request.boardId); move('store'); return { ok: true, asset: 'a1', width: 4, height: 4 }; } } };
+    const file = { name: 'x.png', type: 'image/png', size: png.length, arrayBuffer: async () => { move('read'); return png.buffer; } };
+    if (viaTool) {
+      window.inventoryFileInput = (doc, options) => {
+        const input = fileInput(doc, options);
+        input.click = () => { move('choose'); Object.defineProperty(input, 'files', { value: [file] }); input.dispatchEvent(new window.Event('change')); };
+        return input;
+      };
+      media.createMediaPart(ctx).tools[0].run();
+      await flush();
+    } else await media.addPictureFromFile(ctx, file, null);
+    return { stored, added, notes };
+  };
+  assert.deepEqual(await run({ switchAt: 'read' }), { stored: [], added: [], notes: [media.refusalText('io')] });
+  assert.deepEqual(await run({ switchAt: 'store' }), { stored: ['board_a'], added: [], notes: [media.refusalText('io')] });
+  assert.deepEqual(await run({ switchAt: 'choose', viaTool: true }), { stored: [], added: [], notes: [media.refusalText('io')] });
+  assert.deepEqual(await run({ switchAt: 'never', viaTool: true }), { stored: ['board_a'], added: [['board_a', 'a1']], notes: [] });
+  window.close();
+});
+
+test('files dropped together all go on the board they were dropped on; a switch adds none to the other board and is said once (JB-542)', async () => {
+  const dom = new JSDOM('<!doctype html><body><div id="board"></div></body>');
+  const { window } = dom;
+  window.jennyShell = { attachments: { getPathForFile: (file) => `C:\\p\\${file.name}` } };
+  const run = async (switchAfter) => {
+    let board = 'board_a';
+    const asked = [];
+    const added = [];
+    const notes = [];
+    const ctx = { document: window.document, windowRef: window, boardCard, notify: (message) => notes.push(message),
+      surface: { element: window.document.getElementById('board'), toBoard: () => ({ x: 0, y: 0 }) },
+      editor: { canEdit: () => true, getBoard: () => ({ id: board, cards: {} }), addCard: async (card) => { added.push([board, card.data.path]); return { ok: true, id: 'c' }; } },
+      source: { resolveFile: async (request) => { asked.push(request.boardId); if (asked.length === switchAfter) board = 'board_b'; return { ok: true, path: `f${asked.length}.txt` }; } } };
+    const part = dropPaste.createDropPastePart(ctx);
+    const event = new window.Event('drop', { cancelable: true });
+    event.dataTransfer = { types: ['Files'], files: ['a.txt', 'b.txt', 'c.txt'].map((name) => ({ name, type: 'text/plain', size: 1 })), getData: () => '' };
+    ctx.surface.element.dispatchEvent(event);
+    await flush();
+    part.dispose();
+    return { asked, added, notes };
+  };
+  assert.deepEqual(await run(2), { asked: ['board_a', 'board_a'], added: [['board_a', 'f1.txt']], notes: [fileKind.refusalText('io')] });
+  assert.equal((await run(0)).added.length, 3);
   window.close();
 });

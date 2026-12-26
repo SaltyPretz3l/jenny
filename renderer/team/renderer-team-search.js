@@ -96,7 +96,7 @@
   // "Jump to"; `teamId` the team the intents name.
   function createSearch({ root, lists, panel, ctx, call, hostWords, onJump, onState, names, teamId }) {
     const doc = root.ownerDocument;
-    const placeholder = jt('team.search.placeholderAll', 'Search names and messages');
+    const placeholder = jt('team.search.placeholderTeam', 'Search the team');
     root.innerHTML = inv().actionButton({ size: 'sm', className: 'team-search__back', dataset: { 'team-search': 'back' }, label: '…' })
       + textField({ className: 'search-shell rail-search-field team-search', placeholder, ariaLabel: placeholder, spellcheck: false })
       + '<div class="team-results" role="region" aria-label="' + escapeHtml(jt('team.search.results', 'Search results')) + '">'
@@ -387,9 +387,9 @@
       error = null;
       current = '';
       drawnRows = '';
-      rowsBox.innerHTML = '';
+      rowsBox.replaceChildren();
       drawnGoto = '';
-      gotoBox.innerHTML = '';
+      gotoBox.replaceChildren();
       draw();
       setActive(false);
     }
@@ -495,7 +495,7 @@
         const direct = Boolean(ctx().direct);
         if (direct !== wasDirect) { // the scope changed: the results are cleared and the query is asked again
           wasDirect = direct;
-          if (active() && wanted) { gen += 1; found = null; current = ''; error = null; drawnRows = ''; rowsBox.innerHTML = ''; ask(wanted, { force: true }); return; }
+          if (active() && wanted) { gen += 1; found = null; current = ''; error = null; drawnRows = ''; rowsBox.replaceChildren(); ask(wanted, { force: true }); return; }
           found = null; // hidden results from the other scope are not shown again
         }
         const online = Boolean(ctx().online);

@@ -968,3 +968,30 @@ test('managed sidecar resolveModel lazy-loads the ollama fallback model after st
   assert.equal(loadedModel, DEFAULT_MANAGED_OLLAMA_FALLBACK_MODEL);
   assert.equal(resolved, DEFAULT_MANAGED_OLLAMA_FALLBACK_MODEL);
 });
+
+test('Force local withholds the ChatGPT token and the crash address, and turns the web tools off (JB-402, JB-404, JB-416)', () => {
+  const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-shell-managed-force-local-'));
+  trackDirectory(userDataPath);
+  const service = new BackendService({ userDataPath, repoRoot: process.cwd(), pythonExecutable: process.execPath,
+    safeStorage: createFakeSafeStorage(), defaultModel: DEFAULT_MANAGED_SHELL_MODEL });
+  let mode = 'disabled';
+  service.offlineIntelligenceService = { getMode: () => mode };
+  service.featureFlags = { ...service.featureFlags, tools_browser_use_enabled: true };
+  service.currentEngineType = 'chatgpt';
+  service.chatgptAuthService = { getCachedAccessToken: () => 'test-token', hasCredential: () => true };
+  service.secureStore = { getSentryDsn: () => 'https://key@crash.example.test/1' };
+  service.configService = { getState: () => ({ tools: { web: true } }) };
+  const read = () => ({ config: buildManagedSidecarConfig(service),
+    secrets: buildManagedSidecarSecrets(service, { telemetrySettings: { crashReportingOptIn: true } }) });
+  const open = read();
+  assert.equal(open.config.tools_browser_use_enabled, true);
+  assert.equal(open.config.tools_web_enabled, true);
+  assert.equal(open.secrets.chatgpt_access_token, 'test-token');
+  assert.equal(JSON.stringify(open.secrets).includes('crash.example.test'), true);
+  mode = 'local_only';
+  const held = read();
+  assert.equal(held.config.tools_browser_use_enabled, false);
+  assert.equal(held.config.tools_web_enabled, false);
+  assert.equal(held.secrets.chatgpt_access_token, undefined);
+  assert.equal(JSON.stringify(held.secrets).includes('crash.example.test'), false);
+});

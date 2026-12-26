@@ -2,6 +2,7 @@
 
 const { createRejectedEntry } = require('../attachment-service');
 const { t } = require('../i18n-main');
+const { smallerPicture } = require('../attachment-picture-resize');
 const { MEDIA_AUDIO_EXTENSIONS, MEDIA_VIDEO_EXTENSIONS, prepareMixedEntries } = require('../attachment-media-intake');
 const { ensureSessionAttachmentAuthority } = require('../projects/session-attachment-authority');
 
@@ -149,6 +150,23 @@ function createAttachmentIpcHandlers({ backendService, shellConfigService, dialo
         if (typeof log === 'function') { log('WARN', 'attachments.save_image_asset', { ok: false, bytesKind, byteLength, mimeType: payload?.mimeType || '', sourceKind: payload?.sourceKind || '', message: error?.message || String(error) }); }
         throw error;
       }
+    },
+    // Row 275: a smaller copy of a queued picture; the page swaps it in and releases the original.
+    'attachments.makePictureSmaller': async (_, request, scope = {}) => {
+      const captured = captureImport(scope);
+      const picture = { id: String(request?.id || ''), kind: 'image', assetPath: String(request?.assetPath || '') };
+      const assetPath = attachmentAssetStore?.resolveManagedAssetRealPath(picture.assetPath, { kind: 'image' });
+      // As in publishImport: with project access on, no owner to ask means no (JB-397).
+      const mine = captured.owner ? captured.owner.importedInScope(captured.token, picture) : !backendService?.projectAuthority;
+      if (!assetPath || !mine) {
+        throw new Error(t('main.attachments.assetUnavailable', 'attachment asset is unavailable'));
+      }
+      const smaller = await smallerPicture(assetPath, request?.maxEdge);
+      const result = attachmentAssetStore.saveImageBuffer(smaller.bytes, {
+        mimeType: smaller.mimeType, displayName: request?.displayName, sourceKind: request?.sourceKind,
+      });
+      publishImport(captured, { accepted: [result], rejected: [] });
+      return result;
     },
     'attachments.releaseAssets': (_, assetPaths) => {
       if (!attachmentAssetStore) {

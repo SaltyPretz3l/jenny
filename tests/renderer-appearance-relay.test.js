@@ -145,3 +145,16 @@ test('a missing bridge binds nothing and never throws', () => {
   assert.equal(utils.bindAppearanceRelay(), utils.disposeAppearanceRelay);
   assert.equal(utils.disposeAppearanceRelay(), undefined);
 });
+
+test('row 261: applying a palette ends follow-system-theme, as picking one in Settings does; another field leaves it', () => {
+  const h = createHarness();
+  h.utils.bindAppearanceRelay();
+  h.state.ui.appearance = { ...h.state.ui.appearance, followSystemTheme: true };
+  const width = appearanceModel.getChatWidthPresets().map((p) => p.id).find((id) => id !== h.state.ui.appearance.chatWidthId);
+  h.request({ request_id: 'ar_1', op: 'apply', values: { chatWidthId: width } });
+  assert.equal(h.state.ui.appearance.followSystemTheme, true);
+  const palette = appearanceModel.getPalettePresets().map((p) => p.id).find((id) => id !== h.state.ui.appearance.paletteId);
+  h.request({ request_id: 'ar_2', op: 'apply', values: { paletteId: palette } });
+  assert.equal(h.state.ui.appearance.followSystemTheme, false);
+  assert.equal(h.writes.at(-1).followSystemTheme, false);
+});

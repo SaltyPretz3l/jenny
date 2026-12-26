@@ -6,6 +6,7 @@ import json
 import sys
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 from sidecar.ai.context.runtime_message_markers import (
     APPROVED_PLAN_OVERLAY_HEADING,
@@ -13,6 +14,7 @@ from sidecar.ai.context.runtime_message_markers import (
     PLAN_MODE_OVERLAY_HEADING,
     PLAN_REVISION_OVERLAY_HEADING,
     PROPOSE_MODE_OVERLAY_HEADING,
+    SPECIALISTS_HEADING,
 )
 from sidecar.ai.feature_flags import read_only_commands_enabled
 
@@ -91,6 +93,12 @@ def append_propose_mode_runtime_overlay(
         runtime_system_messages.append(overlay)
 
 
+def _has_own_specialists(offered: tuple[Any, ...]) -> bool:
+    from sidecar.runtime.helper_specialist import BUILTIN_SPECIALISTS  # loaded on use
+
+    return any(row.name not in BUILTIN_SPECIALISTS for row in offered)
+
+
 def append_mode_runtime_overlays(
     runtime_system_messages: list[str],
     *,
@@ -117,6 +125,16 @@ def append_mode_runtime_overlays(
         propose_mode_active=bool(getattr(request_context, "propose_mode", False)),
         read_only_commands=read_only_commands,
     )
+    offered = getattr(request_context, "runtime_helpers_specialists", ()) or ()
+    # Only the built-in ones: `delegate` names those itself, so an unused feature adds no text.
+    if offered and _has_own_specialists(offered):
+        runtime_system_messages.append("\n".join((
+            SPECIALISTS_HEADING,
+            "The user set these up. To use one, name it in a delegate task's `specialist` field "
+            "when its description fits the task or the user asks for it; it brings its own "
+            "instructions and tools, and its own model unless you name one.",
+            *(f"- {row.name} ({row.mode}): {row.description}" for row in offered),
+        )))
     contract = str(getattr(request_context, "sub_agent_delegation_contract", "") or "").strip()
     if contract:
         runtime_system_messages.append(f"{DELEGATION_CONTRACT_HEADING}\n{contract}")

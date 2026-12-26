@@ -231,6 +231,8 @@ test('the session project lookup loads the switcher once, waits for it, and stop
   assert.equal(refreshes, 1);
   assert.ok(notified >= 1, 'the hero hears when the switcher arrives');
   assert.deepEqual(lookup.getSessionProject({ id: 'a', project_id: 'p1' }), { name: 'jenny', path: 'D:\\Work\\jenny' });
+  const inWorktree = lookup.getSessionProject({ id: 'a', project_id: 'p1', worktree_active: true });
+  assert.equal(heroCopy({ kind: 'ready', loaded: true, project: inWorktree }).hint, 'In a separate worktree', 'never the main folder');
   assert.deepEqual(lookup.getSessionProject({ id: 'a', project_id: 'p2' }), { name: 'Notes', path: '' });
   assert.equal(lookup.getSessionProject({ id: 'a', project_id: 'gone' }), null);
   const before = notified;
@@ -252,4 +254,13 @@ test('the setup footnote appears only when a reply can happen, and names the mod
   assert.equal(setupFootnote({ kind: 'downloading', model: 'qwen3:4b' }), '');
   assert.equal(setupFootnote({ kind: 'failed', model: 'qwen3:8b' }), '');
   assert.equal(setupFootnote({ kind: 'ready', model: '' }), '');
+});
+
+test('a failed Hugging Face download says it did not download, in the words the setup row uses, with one working Retry', () => {
+  const view = deriveHeroView({ backend: { phase: 'ready' }, hfDownload: { state: 'failed', reason: 'sha256_mismatch', versionId: 'Q4_K_M' } });
+  const copy = heroCopy(view);
+  assert.equal(copy.title, "Q4_K_M didn't download");
+  assert.match(copy.subtitle, /did not pass verification/);
+  assert.doesNotMatch(copy.subtitle, /llama-server|sha256/);
+  assert.deepEqual(Array.from(copy.actionsHtml.matchAll(/data-hero-action="([^"]+)"/g), (match) => match[1]), ['retry']);
 });

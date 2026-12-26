@@ -8,12 +8,19 @@
 const { remoteError, isRemoteError } = require('./remote-errors');
 const { REMOTE_LIMITS, KIB } = require('./remote-limits');
 const { runModeIntent, transportCapabilities } = require('./remote-policy');
+const { NO_AUTHORITY, RAISES_RUN_MODE, WIDENS_AUTO } = require('./remote-authority');
 const {
   cleanText, projectActiveTurn, projectMessage, projectModel, projectProject, projectProposalPreview,
-  projectSessionChanges, projectSessionRow,
+  projectSessionChanges, projectSessionRow, editPathsOf,
 } = require('./remote-snapshot-projector');
 const { createChatProposalStore } = require('../backend/chat-proposal-store');
 const { sessionRootPath } = require('../backend/parked-approval-gate');
+const { readRuns } = require('./remote-queue-adapter');
+const { isPlain } = require('./remote-replay');
+const { placeOf } = require('./remote-files-changes');
+const { resolveContained } = require('../workspace-git-change-summary');
+const { buildReasoningEffortOptions, normalizeReasoningEffort } = require('../../shared/reasoning-effort-profiles');
+const { resolveDefaultChatModel } = require('../backend/backend-chat-model-resolution');
 
 const GENERAL_PROJECT_ID = 'project_general';
 const DEFAULT_PAGE = 30;
@@ -25,6 +32,8 @@ const TITLE_MAX = 120;
 const PROJECTS_MAX = 256;
 const MODELS_MAX = 200;
 const TEAM_MODEL_PREFIX = 'team/';
+const PALETTE_ID_RE = /^[a-z][a-z-]*$/;
+const PALETTE_ID_MAX = 32;
 
 const NO_PENDING = Object.freeze({ approvals: Object.freeze([]), questions: Object.freeze([]), parked: Object.freeze([]) });
 const NO_COUNTS = Object.freeze({ approvals: 0, questions: 0, parked: 0 });
@@ -50,45 +59,11 @@ function count(value) {
   return Number.isSafeInteger(value) && value > 0 ? value : 0;
 }
 
-// The run Pause and Resume act on (row 180): the newest running, pending or paused work row of the
-// chat, carried as its id, revision and state only. Any failed read shows no run, so the phone
-// offers no control rather than a wrong one.
-const CONTROLLABLE_WORK = new Set(['running', 'pending', 'paused']);
-const WORK_READ_LIMIT = 100;
-// R5.2: runs come newest first, 100 to a page. A live run older than the newest 100 is found by reading on,
-// up to this many pages (500 runs of one chat); the scan stops at the first page that holds a live run.
-const WORK_READ_PAGES_MAX = 5;
-
-// The newest controllable row of one page, or null.
-function newestLive(rows, sessionId) {
-  let newest = null;
-  for (const row of rows) {
-    if (!row || row.session_id !== sessionId || !CONTROLLABLE_WORK.has(row.status)) continue;
-    if (typeof row.work_id !== 'string' || !Number.isSafeInteger(row.revision)) continue;
-    if (!newest || count(row.submission_sequence) > count(newest.submission_sequence)) newest = row;
-  }
-  return newest;
-}
-
-function readWork(backendService, sessionId) {
-  const service = backendService.runtimeApplicationService;
-  if (!service || typeof service.getSnapshot !== 'function') return null;
-  let newest = null;
-  try {
-    let cursor = null;
-    // Synchronous pages of one index revision, so the cursor cannot go stale between them.
-    for (let page = 0; page < WORK_READ_PAGES_MAX && !newest; page += 1) {
-      const snapshot = service.getSnapshot({ session_id: sessionId, limit: WORK_READ_LIMIT, ...(cursor ? { cursor } : {}) });
-      if (!snapshot || snapshot.ok !== true || !Array.isArray(snapshot.work)) return null;
-      newest = newestLive(snapshot.work, sessionId);
-      cursor = typeof snapshot.next_cursor === 'string' && snapshot.next_cursor ? snapshot.next_cursor : null;
-      if (!cursor) break;
-    }
-  } catch {
-    return null;
-  }
-  if (!newest) return null;
-  return { work_id: newest.work_id, revision: newest.revision, state: newest.status, resumable: newest.resumable === true };
+// Desktop's theme as a phone is told it: the palette and whether it follows the system, or null when unknown.
+function projectAppearance(appearance) {
+  const paletteId = appearance?.paletteId;
+  if (typeof paletteId !== 'string' || paletteId.length > PALETTE_ID_MAX || !PALETTE_ID_RE.test(paletteId)) return null;
+  return { palette_id: paletteId, follow_system: appearance.followSystemTheme === true };
 }
 
 function readLimit(value, fallback) {
@@ -105,6 +80,12 @@ function createRemotePersonalAdapter({
   getBootEpoch,
   getEventCursor,
   getTeamsSummary = () => [],
+  // Whether phones may open project files, asked on each call.
+  isFilesEnabled = () => true,
+  // Full Auto and the tools that drive this PC (remote-pc-adapter.js), or null where there are none.
+  pc = null,
+  // Desktop's appearance preferences as the runtime holds them.
+  getAppearance = () => null,
   now = Date.now,
   // Test seam: the byte budget of one snapshot page.
   pageByteBudget = PAGE_BYTES_MAX,
@@ -114,14 +95,17 @@ function createRemotePersonalAdapter({
     throw new TypeError('the personal adapter needs the boot epoch and the event cursor');
   }
 
+  // What each listed model can do, from the last time the models were read.
+  let capabilities = null;
+
   function readCursor() {
     const cursor = getEventCursor();
     return Number.isSafeInteger(cursor) && cursor >= 0 ? cursor : 0;
   }
 
   // The injected reader's answer is already safe data; only its shape is fixed here.
-  async function readPending(sessionId) {
-    const pending = await guard(() => listPending(sessionId));
+  async function readPending(sessionId, full) {
+    const pending = await guard(() => listPending(sessionId, { full }));
     const lists = pending && typeof pending === 'object' ? pending : NO_PENDING;
     return {
       approvals: Array.isArray(lists.approvals) ? lists.approvals : [],
@@ -150,6 +134,17 @@ function createRemotePersonalAdapter({
     });
   }
 
+  // List rows for chats the caller has already checked, in the order given; every active turn is read once.
+  async function projectRows(summaries) {
+    const turns = summaries.length ? activeTurns() : null;
+    const rows = [];
+    for (const summary of summaries) {
+      const row = await rowFor(summary, turns);
+      if (row) rows.push(row);
+    }
+    return rows;
+  }
+
   function readProjects() {
     const service = backendService.projectApplicationService;
     if (!service || typeof service.listProjects !== 'function') throw remoteError('not_reachable', 'backend');
@@ -161,6 +156,8 @@ function createRemotePersonalAdapter({
   async function readModels() {
     const result = await guard(() => backendService.listModels());
     const entries = Array.isArray(result?.data) ? result.data : [];
+    // An empty list is an engine that is not up yet: it is asked again.
+    if (entries.length) capabilities = new Map(entries.map((entry) => [entry?.id, entry?.capabilities || null]));
     return entries.map(projectModel)
       .filter((model) => model && !model.id.startsWith(TEAM_MODEL_PREFIX))
       .slice(0, MODELS_MAX);
@@ -203,7 +200,8 @@ function createRemotePersonalAdapter({
       boot_epoch: String(getBootEpoch() || ''),
       cursor,
       // A phone shows its Team stop only when Desktop has joined a team.
-      capabilities: { ...transportCapabilities(actor), team: teamRows.length > 0 },
+      capabilities: { ...transportCapabilities(actor), team: teamRows.length > 0, files: isFilesEnabled() === true },
+      appearance: projectAppearance(getAppearance()),
       device: { device_id: actor.device_id, label: actor.label },
       projects,
       models,
@@ -216,39 +214,42 @@ function createRemotePersonalAdapter({
   }
 
   async function sessionsList(_actor, params = {}) {
-    const limit = readLimit(params.limit, DEFAULT_PAGE);
     const projectId = typeof params.project_id === 'string' ? params.project_id : '';
+    // The Jenny chat leads the unfiltered list; pinned chats come before the rest.
+    const place = (row) => (!projectId && row.session_role === 'primary' ? 0 : (row.pinned === true ? 1 : 2));
+    return pageOf(sessionAccess.listVisible().filter((row) => !projectId || row.project_id === projectId)
+      .sort((a, b) => place(a) - place(b)), params);
+  }
+
+  function chatsArchived(_actor, params = {}) {
+    return pageOf(sessionAccess.listArchived(), params);
+  }
+
+  async function pageOf(rows, params) {
+    const limit = readLimit(params.limit, DEFAULT_PAGE);
     const cursor = typeof params.cursor === 'string' ? params.cursor : '';
-    let rows = sessionAccess.listVisible();
-    if (projectId) {
-      rows = rows.filter((row) => row.project_id === projectId);
-    } else {
-      // The Jenny chat leads the unfiltered list.
-      rows = [...rows.filter((row) => row.session_role === 'primary'), ...rows.filter((row) => row.session_role !== 'primary')];
-    }
     const at = cursor ? rows.findIndex((row) => row.id === cursor) : -1;
     // A cursor chat that left the list (archived, locked down) is refused, never read as page one again.
     if (cursor && at < 0) throw remoteError('invalid_request', 'bad_cursor');
     const start = at >= 0 ? at + 1 : 0;
     const page = rows.slice(start, start + limit);
-    const sessions = [];
-    const turns = page.length ? activeTurns() : null;
-    for (const summary of page) {
-      const row = await rowFor(summary, turns);
-      if (row) sessions.push(row);
-    }
+    const sessions = await projectRows(page);
     const more = start + limit < rows.length && page.length > 0;
     return { sessions, next_cursor: more ? page[page.length - 1].id : null };
   }
 
-  async function sessionsCreate(_actor, params = {}) {
+  async function sessionsCreate(_actor, params = {}, { authority = NO_AUTHORITY } = {}) {
     const projectId = typeof params.project_id === 'string' ? params.project_id : '';
     const known = projectId === GENERAL_PROJECT_ID
       || (await guard(() => readProjects())).some((project) => project.project_id === projectId);
     if (!known) throw remoteError('not_found');
-    // Only a title and a project: no path, no preferences, no run mode. The chat
-    // gets the run mode Desktop would give it.
+    // Only a title and a project from the phone: no path, no preferences, no run mode. The chat gets the run mode
+    // Desktop would give it, except Auto, which it may only make while it may also switch a chat to it (JB-363).
     const request = { projectId };
+    if (String(backendService.configService?.getState?.()?.defaultRunMode || '').trim().toLowerCase() === 'auto') {
+      if (authority.isChecked()) authority.demand(RAISES_RUN_MODE);
+      else request.preferences = { run_mode: 'ask' };
+    }
     const title = cleanText(typeof params.title === 'string' ? params.title : '', TITLE_MAX).replace(/\s+/g, ' ');
     if (title) request.title = title;
     const created = await guard(() => backendService.createSession(request));
@@ -301,7 +302,7 @@ function createRemotePersonalAdapter({
   // The newest `limit` projected rows, or the `limit` rows before a row id, and never more than the byte
   // budget of rows: an older row that would pass it is left for the next page (`hasMore`), except that a
   // page always holds at least one row. Scanning from the end keeps a long chat's old tool diffs from being built.
-  function pageMessages(rawRows, limit, beforeId, { rootPath = null, sensitiveMemo = null } = {}) {
+  function pageMessages(rawRows, limit, beforeId, { rootPath = null, sensitiveMemo = null, insidePaths = null, plain = null } = {}) {
     let end = rawRows.length;
     if (beforeId !== undefined) {
       end = rawRows.findIndex((row) => row && row.id === beforeId);
@@ -312,7 +313,9 @@ function createRemotePersonalAdapter({
     let bytes = 0;
     let index = end - 1;
     for (; index >= 0 && picked.length < limit; index -= 1) {
-      const row = projectMessage(rawRows[index], { resultMetaByCallId, afterMessages: rawRows.slice(index + 1), rootPath, sensitiveMemo });
+      const row = projectMessage(rawRows[index], {
+        resultMetaByCallId, afterMessages: rawRows.slice(index + 1), rootPath, sensitiveMemo, insidePaths, plain,
+      });
       if (!row) continue;
       const size = Buffer.byteLength(JSON.stringify(row), 'utf8');
       if (picked.length > 0 && bytes + size > pageByteBudget) return { messages: picked.reverse(), hasMore: true };
@@ -324,7 +327,20 @@ function createRemotePersonalAdapter({
     return { messages: picked.reverse(), hasMore };
   }
 
-  async function sessionsSnapshot(_actor, params = {}) {
+  // JB-449: which of the chat's changed files are inside its own folder, by the two checks the files commands make
+  // (JB-392): the path as written, then where it leads once links are followed.
+  async function editsInside(rawRows, rootPath) {
+    const inside = new Set();
+    if (!rootPath) return inside;
+    await Promise.all([...new Set(rawRows.flatMap((row) => editPathsOf(row?.tool_call)))].map(async (given) => {
+      const place = placeOf(given, rootPath);
+      if (place && (await resolveContained(rootPath, place)).ok) inside.add(given);
+    }));
+    return inside;
+  }
+
+  async function sessionsSnapshot(_actor, params = {}, { authority = NO_AUTHORITY } = {}) {
+    const full = authority.isFull();
     sessionAccess.requireVisible(params.session_id);
     const limit = readLimit(params.limit, DEFAULT_MESSAGES);
     const before = typeof params.before_message_id === 'string' ? params.before_message_id : undefined;
@@ -332,11 +348,14 @@ function createRemotePersonalAdapter({
     const cursor = readCursor();
     const stored = await guard(() => backendService.getSessionMessages(params.session_id));
     const turn = await guard(() => backendService.getActiveTurnState(params.session_id));
-    const pending = await readPending(params.session_id);
+    const pending = await readPending(params.session_id, full);
     const rawRows = Array.isArray(stored?.data) ? stored.data : [];
     const rootPath = sessionRootPath(backendService, params.session_id);
     const sensitiveMemo = rootPath ? { realRootRoot: null, realRoot: null, byPath: new Map() } : null;
-    const page = pageMessages(rawRows, limit, before, { rootPath, sensitiveMemo });
+    const insidePaths = await editsInside(rawRows, rootPath);
+    const page = pageMessages(rawRows, limit, before, { rootPath, sensitiveMemo, insidePaths, plain: full ? isPlain : null });
+    // Only the levels of thinking hang on it: a chat opens without them when the list cannot be read.
+    if (full && !capabilities) await readModels().catch(() => {});
     // The chat may have been locked down while it was read.
     const summary = sessionAccess.requireVisible(params.session_id);
     const activeTurn = projectActiveTurn(turn);
@@ -352,10 +371,10 @@ function createRemotePersonalAdapter({
       has_more: page.hasMore,
       active_turn: activeTurn,
       pending,
-      preferences: { model: session.model, run_mode: session.run_mode, plan_mode: session.plan_mode },
-      work: readWork(backendService, params.session_id),
+      preferences: projectPreferences(session, summary, full),
+      ...readRuns(backendService, params.session_id, { full }),
       proposals: before === undefined ? readProposals(params.session_id) : [],
-      session_changes: before === undefined ? projectSessionChanges(rawRows, { rootPath, sensitiveMemo }) : [],
+      session_changes: before === undefined ? projectSessionChanges(rawRows, { rootPath, sensitiveMemo, insidePaths }) : [],
     };
   }
 
@@ -367,13 +386,36 @@ function createRemotePersonalAdapter({
     }
   }
 
-  async function sessionsPreferences(_actor, params = {}) {
-    sessionAccess.requireVisible(params.session_id);
+  function projectPreferences(session, summary, full) {
+    const fullAuto = pc?.fullAutoState(session.session_id) || null;
+    return {
+      model: session.model,
+      run_mode: session.run_mode,
+      plan_mode: session.plan_mode,
+      ...(fullAuto ? { full_auto: fullAuto } : {}),
+      ...(full && pc ? { pc_tools: pc.pcTools(summary), switches: pc.chatSwitches(summary) } : {}),
+      ...(full ? readEffort(summary) : {}),
+    };
+  }
+
+  // How hard Jenny thinks in this chat, and the levels its model takes (Default alone: none).
+  function readEffort(summary) {
+    let model = summary.preferred_model;
+    try { model = model || resolveDefaultChatModel(backendService); } catch { /* an unknown model takes no level */ }
+    const efforts = buildReasoningEffortOptions(model, capabilities?.get(model)).map((option) => option.value);
+    const effort = normalizeReasoningEffort(summary.reasoning_effort);
+    return { effort: efforts.includes(effort) ? effort : efforts[0], efforts };
+  }
+
+  async function sessionsPreferences(_actor, params = {}, { authority = NO_AUTHORITY } = {}) {
+    const full = authority.isFull();
+    const before = sessionAccess.requireVisible(params.session_id);
+    if (before.run_mode === 'auto' && params.switches && Object.values(params.switches).includes(true)) authority.demand(WIDENS_AUTO);
     const prefs = {};
     if (params.run_mode !== undefined) {
       if (typeof params.run_mode !== 'string') throw remoteError('invalid_request', 'bad_params');
-      // Throws desktop_only for auto and full_auto. Desktop stores Plan as run mode `plan`.
-      const intent = runModeIntent(params.run_mode);
+      // Desktop stores Plan as run mode `plan`.
+      const intent = runModeIntent(params.run_mode, { full });
       prefs.run_mode = intent.plan_mode === true ? 'plan' : intent.run_mode;
     }
     if (params.preferred_model !== undefined) {
@@ -381,11 +423,23 @@ function createRemotePersonalAdapter({
       await assertSelectableModel(params.preferred_model);
       prefs.preferred_model = params.preferred_model;
     }
+    if (params.reasoning_effort !== undefined) {
+      if (!capabilities) await readModels();
+      const { efforts } = readEffort({ ...sessionAccess.requireVisible(params.session_id), ...prefs });
+      if (!efforts.includes(params.reasoning_effort)) throw remoteError('invalid_request', 'effort_unavailable');
+      prefs.reasoning_effort = params.reasoning_effort;
+    }
+    // The whole map of switches is written back, so it is read here, after the last wait.
+    if ((params.tools || params.switches) && pc) {
+      prefs.tool_category_overrides = pc.switchesFor(sessionAccess.requireVisible(params.session_id), params.tools, params.switches);
+    }
     if (Object.keys(prefs).length === 0) throw remoteError('invalid_request', 'bad_params');
     const updated = await guard(() => backendService.setSessionPreferences(params.session_id, prefs));
     if (!updated) throw remoteError('not_found');
-    const session = projectSessionRow(sessionAccess.requireVisible(params.session_id), {});
-    return { preferences: { model: session.model, run_mode: session.run_mode, plan_mode: session.plan_mode } };
+    // The open window and other phones draw the chat's mode and switches from this.
+    backendService.emitSessionsChanged?.({ session_ids: [params.session_id] });
+    const summary = sessionAccess.requireVisible(params.session_id);
+    return { preferences: projectPreferences(projectSessionRow(summary, {}), summary, full) };
   }
 
   const handlers = Object.freeze({
@@ -394,8 +448,9 @@ function createRemotePersonalAdapter({
     'sessions.create': sessionsCreate,
     'sessions.snapshot': sessionsSnapshot,
     'sessions.preferences': sessionsPreferences,
+    'chats.archived': chatsArchived,
   });
-  return Object.freeze({ handlers });
+  return Object.freeze({ handlers, projectRows });
 }
 
-module.exports = { createRemotePersonalAdapter };
+module.exports = { createRemotePersonalAdapter, projectAppearance };

@@ -12,6 +12,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('jennyComputerPill', Object.freeze({
   resume: () => ipcRenderer.invoke('computer-pill:resume'),
   stop: () => ipcRenderer.invoke('computer-pill:stop'),
+  approve: () => ipcRenderer.invoke('computer-pill:approve'),
+  deny: () => ipcRenderer.invoke('computer-pill:deny'),
   size: (width, height) => ipcRenderer.invoke('computer-pill:size', { width: Number(width), height: Number(height) }),
   onState: (listener) => {
     if (typeof listener !== 'function') return () => {};

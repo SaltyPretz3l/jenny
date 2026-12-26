@@ -27,7 +27,7 @@ const { TransferEnd, createReconnectWaiters, progressPusher } = require('./trans
 const { folderRefusal, runDownload } = require('./transfer-download');
 const { createSingleUpload } = require('./transfer-single');
 const { planUpload, runUpload } = require('./transfer-upload');
-const { planImport, runImport } = require('./transfer-import');
+const { chosen, partFacts, planImport, runImport } = require('./transfer-import');
 const { planUpdate, runUpdate } = require('./transfer-update');
 
 // Row 225: an import's preview is kept in main this long, under a token the page sends back to start it.
@@ -91,7 +91,9 @@ function createProjectTransfers({
   // Runs `work` after the call has answered; its end is pushed once (done, failed or cancelled).
   function start(direction, entry, work, facts = {}) {
     const { projectId, controller } = entry;
-    const progress = progressPusher(send, clock, { direction, project_id: projectId, ...facts });
+    const pushed = progressPusher(send, clock, { direction, project_id: projectId, ...facts });
+    let committing = false; // a commit that never answered may have placed its files
+    const progress = (fields, force) => { committing = fields.state === 'committing'; pushed(fields, force); };
     entry.task = (async () => {
       try {
         const result = await work({ signal: controller.signal, progress });
@@ -99,8 +101,8 @@ function createProjectTransfers({
         say('INFO', 'team.transfer.done', { direction, project_id: projectId, files: result.files, bytes: result.bytes });
       } catch (error) {
         const reason = error instanceof TransferEnd ? error.reason : 'team_transfer_failed';
-        if (reason === 'aborted') progress({ state: 'cancelled' }, true);
-        else progress({ state: 'failed', reason }, true);
+        const arrived = committing || error?.landed === true || error?.placed?.files > 0;
+        progress(reason === 'aborted' ? { state: 'cancelled', arrived } : { state: 'failed', reason, arrived }, true);
         say(reason === 'aborted' ? 'INFO' : 'WARN', 'team.transfer.ended', { direction, project_id: projectId, reason });
         if (!(error instanceof TransferEnd)) say('ERROR', 'team.transfer.error', { direction, project_id: projectId });
       } finally {
@@ -156,9 +158,10 @@ function createProjectTransfers({
 
   // ---------------------------------------------------------------- row 225: import a folder
   // `importPlan` picks the folder and reads it both ways; the page shows the counts and sends the token back with the
-  // member's choice. No path reaches the page: the folder's own name, counts and the names left out only.
-  const choiceFacts = (choice) => ({ files: choice.count, bytes: choice.bytes, ok: choice.reason === null,
-    ...(choice.reason === null ? {} : { reason: choice.reason }) });
+  // member's choice and the top folders they unticked (`skip`). No path reaches the page: the folder's own name, its top
+  // folders' names and counts, and the names left out only.
+  const choiceFacts = (choice, first) => ({ files: choice.count, bytes: choice.bytes, ok: choice.reason === null,
+    ...(choice.reason === null ? {} : { reason: choice.reason }), ...partFacts(choice, first), ...(choice.truncated ? { truncated: true } : {}) });
 
   async function importPlan({ project_id: projectId }) {
     if (running.upload) return invalidRequest('team_transfer_busy');
@@ -174,7 +177,7 @@ function createProjectTransfers({
       const late = interrupted(entry); if (late) return late;
       held = { token: randomToken(), projectId, plan: planned, root: folder, expires: clock() + IMPORT_PLAN_MS };
       return { ok: true, started: false, token: held.token, folder: planned.folderName, git: planned.git,
-        on: choiceFacts(planned.on), off: choiceFacts(planned.off), left_out: planned.leftOut,
+        on: choiceFacts(planned.on), off: choiceFacts(planned.off, planned.on), left_out: planned.leftOut,
         links_skipped: planned.links, unreadable: planned.unreadable,
         ...(caps ? { caps: { files: caps.files, bytes: caps.bytes } } : {}) };
     } finally {
@@ -182,22 +185,21 @@ function createProjectTransfers({
     }
   }
 
-  async function importStart({ project_id: projectId, token, leave_out: leaveOut }) {
+  async function importStart({ project_id: projectId, token, leave_out: leaveOut, skip }) {
     if (running.upload) return invalidRequest('team_transfer_busy');
     const kept = held;
     if (!kept || !kept.plan || kept.token !== token || kept.projectId !== projectId || clock() > kept.expires) {
       return invalidRequest('team_import_expired');
     }
-    const choice = leaveOut ? kept.plan.on : kept.plan.off;
+    const choice = chosen(leaveOut ? kept.plan.on : kept.plan.off, skip, kept.plan.caps);
     if (choice.reason !== null) return invalidRequest(choice.reason);
-    if (choice.count > choice.files.length) return invalidRequest('team_import_file_limit'); // the list was cut short: never a partial import
     held = null;
     const entry = claim('upload', projectId);
     const { folderName, leftOut, links: linkCount, unreadable } = kept.plan;
     start('upload', entry, async ({ signal, progress }) => {
       // Wave 2: the folder is remembered on this PC, with the hashes of what was sent, for "Update from my folder".
       const hostMark = links ? await historyHead(projectId) : null;
-      const remember = (base, notes = {}) => Boolean(links?.set(teamId, projectId, { folderPath: kept.root, folder: folderName, leaveOut: leaveOut === true, hostMark, ...notes }, base));
+      const remember = (base, notes = {}) => Boolean(links?.set(teamId, projectId, { folderPath: kept.root, folder: folderName, leaveOut: leaveOut === true, skip, hostMark, ...notes }, base));
       let result;
       try {
         result = await runImport({ ...deps(signal, progress), projectId, folderName,
@@ -234,6 +236,10 @@ function createProjectTransfers({
     return links?.remove(teamId, projectId) === false ? invalidRequest('team_link_unavailable') : { ok: true, linked: false };
   }
 
+  // The host mark a finished update leaves: it stays put while files the team changed were left alone, so the card still counts them.
+  const markAfter = (link, mark, planned, refused = 0) => (typeof link.host_mark === 'string' && planned.teamChanged + planned.conflict + refused > 0
+    ? link.host_mark : mark ?? link.host_mark);
+
   // The preview of an update: the folder read again, the project's listing, and each file sorted. Nothing is sent.
   async function updatePlan({ project_id: projectId }) {
     if (running.upload) return invalidRequest('team_transfer_busy');
@@ -254,7 +260,7 @@ function createProjectTransfers({
       // Nothing to send: what is equal on both sides is the base now, and the folder was just confirmed to match (the time moves).
       if (sends === 0 && links.get(teamId, projectId)) {
         links.set(teamId, projectId, { folderPath: link.path, folder: link.folder, leaveOut: link.leave_out,
-          hostMark: hostMark ?? link.host_mark }, new Map([...links.readBase(teamId, projectId), ...planned.base]));
+          hostMark: markAfter(link, hostMark, planned) }, new Map([...links.readBase(teamId, projectId), ...planned.base]));
       }
       held = sends === 0 ? null : { token: randomToken(), projectId, update: planned, link, hostMark, expires: clock() + IMPORT_PLAN_MS };
       return { ok: true, started: false, ...(held ? { token: held.token } : {}), folder: link.folder, path: link.path,
@@ -262,7 +268,7 @@ function createProjectTransfers({
         conflict: planned.conflict, gone: planned.gone, same: planned.same, protected_files: planned.protectedFiles,
         bytes: [...planned.add, ...planned.replace].reduce((sum, file) => sum + file.size, 0),
         add_paths: planned.paths.add, replace_paths: planned.paths.replace, team_paths: planned.paths.team,
-        conflict_paths: planned.paths.conflict, gone_paths: planned.paths.gone, ...(planned.room ? { room: planned.room } : {}) };
+        conflict_paths: planned.paths.conflict, gone_paths: planned.paths.gone, ...(link.skip ? { skip: [...link.skip] } : {}), ...(planned.room ? { room: planned.room } : {}) };
     } finally {
       unclaim('upload', entry);
     }
@@ -292,7 +298,7 @@ function createProjectTransfers({
       // Finished: the time moves, with what this update sent and where Git stands. Unlinked while this ran: it stays unlinked.
       if (links.get(teamId, projectId)) {
         links.set(teamId, projectId, { folderPath: link.path, folder: link.folder, leaveOut: link.leave_out,
-          hostMark: kept.hostMark ?? link.host_mark,
+          hostMark: markAfter(link, kept.hostMark, update, result.refused),
           last: { added: result.added, replaced: result.replaced }, git: await readGitNote(link.path) }, update.base);
       }
       return result;

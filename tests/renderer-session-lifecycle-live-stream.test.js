@@ -158,3 +158,19 @@ test('reloadSessionMessages shares one read between overlapping calls and reads 
   await controller.reloadSessionMessages(sessionId);
   assert.equal(calls, 2);
 });
+
+test('an idle reload reads after one under way, and leaves a chat that moved on meanwhile alone', async () => {
+  let calls = 0;
+  let during = () => {};
+  const { state, controller, sessionId } = createReloadHarness({
+    getMessages: async () => { calls += 1; const n = calls; await null; during(); return { data: [{ id: `read${n}`, role: 'user', content: 'x' }] }; },
+  });
+  state.messagesBySession.set(sessionId, [{ id: 'u0', role: 'user', content: 'x' }]);
+  await Promise.all([controller.reloadSessionMessages(sessionId, { idle: true }), controller.reloadSessionMessages(sessionId, { idle: true })]);
+  assert.equal(calls, 2);
+  assert.deepEqual(state.messagesBySession.get(sessionId).map((row) => row.id)[0], 'read2');
+  const typed = [{ id: 'typed', role: 'user', content: 'new' }];
+  during = () => state.messagesBySession.set(sessionId, typed);
+  await controller.reloadSessionMessages(sessionId, { idle: true });
+  assert.equal(state.messagesBySession.get(sessionId), typed);
+});

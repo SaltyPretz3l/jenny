@@ -13,7 +13,8 @@
  * model tool does); this module never writes except the coalesced `rule_denied` history row.
  *
  * Every dependency is an injected getter; a missing or throwing one yields null (no rule), never a
- * throw, so the action falls back to its own card. Diagnostics carry reason tokens only.
+ * throw, so the action falls back to its own card. `asks` keeps that card in front of the owner: rules that
+ * cannot be read count as an `ask`. Diagnostics carry reason tokens only.
  */
 
 const { PRIMARY_ACTION_RULE_SHAPES } = require('./shell-config-primary-chat');
@@ -54,28 +55,43 @@ function createPrimaryActionRules({
     try { return isWakeTurn(sessionId, turnId) !== false; } catch { return true; }
   }
 
-  function match({ action, sessionId, turnId = null, target = {}, runMode = null } = {}) {
-    try {
-      if (!Object.hasOwn(PRIMARY_ACTION_RULE_SHAPES, action) || !isText(sessionId)) return null;
-      const service = read(controls);
-      if (service?.actionRulesEnabled?.() !== true) return null;
-      if (service.isPrimary?.(sessionId) !== true) return null;
-      const primaryId = sessionId;
-      // An unreadable run mode still meets every deny and ask rule (fail closed); only an allow needs the mode.
-      const rules = (service.listActionRules?.({ include_revoked: false }) || []).filter((rule) => rule?.action === action
-        && rule.revoked_at === null && (rule.run_modes === null || (runMode === null && rule.effect !== 'allow')
-          || (Array.isArray(rule.run_modes) && rule.run_modes.includes(runMode))));
-      if (!rules.length) return null;
-      const fact = facts(target, primaryId);
-      const wake = rules.some((rule) => rule.effect === 'allow') && wakeTurn(sessionId, turnId);
-      const best = rules.filter((rule) => covers(rule, fact) && !(wake && rule.effect === 'allow'))
-        .sort((left, right) => (EFFECT_RANK[right.effect] - EFFECT_RANK[left.effect])
-          || (TARGET_RANK[right.target.kind] - TARGET_RANK[left.target.kind])
-          || right.created_at.localeCompare(left.created_at))[0];
-      return best ? Object.freeze({ effect: best.effect, rule_id: best.rule_id }) : null;
-    } catch {
-      try { log('WARN', 'primary_action_rules.match_failed', { reason: 'exception' }); } catch { /* diagnostics only */ }
+  // The rule that decides, or null. Throws when the rules cannot be read.
+  function decide({ action, sessionId, turnId = null, target = {}, runMode = null } = {}) {
+    if (!Object.hasOwn(PRIMARY_ACTION_RULE_SHAPES, action) || !isText(sessionId)) return null;
+    const service = controls() || null;
+    if (service?.actionRulesEnabled?.() !== true) return null;
+    if (service.isPrimary?.(sessionId) !== true) return null;
+    const primaryId = sessionId;
+    // An unreadable run mode still meets every deny and ask rule (fail closed); only an allow needs the mode.
+    const rules = (service.listActionRules?.({ include_revoked: false }) || []).filter((rule) => rule?.action === action
+      && rule.revoked_at === null && (rule.run_modes === null || (runMode === null && rule.effect !== 'allow')
+        || (Array.isArray(rule.run_modes) && rule.run_modes.includes(runMode))));
+    if (!rules.length) return null;
+    const fact = facts(target, primaryId);
+    const wake = rules.some((rule) => rule.effect === 'allow') && wakeTurn(sessionId, turnId);
+    const best = rules.filter((rule) => covers(rule, fact) && !(wake && rule.effect === 'allow'))
+      .sort((left, right) => (EFFECT_RANK[right.effect] - EFFECT_RANK[left.effect])
+        || (TARGET_RANK[right.target.kind] - TARGET_RANK[left.target.kind])
+        || right.created_at.localeCompare(left.created_at))[0];
+    return best ? Object.freeze({ effect: best.effect, rule_id: best.rule_id }) : null;
+  }
+
+  function unreadable() {
+    try { log('WARN', 'primary_action_rules.match_failed', { reason: 'exception' }); } catch { /* diagnostics only */ }
+  }
+
+  function match(args = {}) {
+    try { return decide(args); } catch {
+      unreadable();
       return null;
+    }
+  }
+
+  // Must the owner answer this action's card themselves, whatever else would skip it (JB-447)? Rules that cannot be read ask.
+  function asks(args = {}) {
+    try { return decide(args)?.effect === 'ask'; } catch {
+      unreadable();
+      return true;
     }
   }
 
@@ -98,7 +114,7 @@ function createPrimaryActionRules({
     return found;
   }
 
-  return { denial, isLive, match };
+  return { asks, denial, isLive, match };
 }
 
 module.exports = { RULE_DENIED_MESSAGE, createPrimaryActionRules };

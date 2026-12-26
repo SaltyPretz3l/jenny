@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from typing import Any
 
 from sidecar.ai.config import read_environment_value
@@ -46,6 +47,7 @@ CHECKLIST_NUDGES_FLAG = "JENNY_ENABLE_CHECKLIST_NUDGES"
 # Owner pick 2026-12-15: 12 calls (fewer reminders over 8 or 5).
 STALE_CALLS_LIMIT = 12
 MAX_STALE_REMINDERS = 6
+READ_GRACE_SECONDS = 60
 CLOSEOUT_PREFIX = "Before you finish: your checklist still shows"
 _MAX_REPLY_CHARS = 16_000
 
@@ -208,10 +210,45 @@ def _stale_reminder(count: int, items: list[str]) -> str:
         f"[Harness note, not a message from the user] Your checklist has not been "
         f"updated in {count} tool calls and still shows {len(items)} open step(s):\n"
         f"{_listed(items)}\n"
-        "The user watches this list as live progress. Call todo_write now with the "
-        "whole list: mark the steps you have finished as completed and the one you are "
-        "working on as in_progress, then carry on with the work."
+        "If a step changed, update the whole list with todo_write. "
+        "If still on the same step, continue without rewriting an unchanged list."
     )
+
+
+def _checklist_still_progressing(loop: Any, outcomes: list[Any], index: int, mark: int) -> bool:
+    # Keep the 12-call floor. Give productive bursts up to a minute, at most one
+    # extra interval. A repeat of the same read is not evidence of progress.
+    if getattr(loop, "_checklist_last_change", None) != index:
+        loop._checklist_last_change = index
+        loop._checklist_changed_at = time.monotonic()
+    recent = outcomes[mark:]
+    elapsed = time.monotonic() - loop._checklist_changed_at
+    within_grace = STALE_CALLS_LIMIT <= len(recent) < 2 * STALE_CALLS_LIMIT
+    if elapsed >= READ_GRACE_SECONDS or not within_grace:
+        return False
+    reads = {"read_file", "grep_search", "glob_files", "git_diff", "git_log", "git_show",
+             "list_dir"}
+    distinct = {
+        str(item.output)[:512] for item in recent
+        if getattr(item, "success", False) and getattr(item, "tool_name", "") in reads
+    }
+    return len(distinct) >= STALE_CALLS_LIMIT // 2
+
+
+def _last_changed_index(outcomes: list[Any]) -> int | None:
+    index = _latest_index(outcomes)
+    while index is not None:
+        try:
+            result = json.loads(str(outcomes[index].output))
+        except (ValueError, AttributeError):
+            return index
+        if not isinstance(result, dict) or result.get("unchanged") is not True:
+            return index
+        previous = _latest_index(outcomes[:index])
+        if previous is None:
+            return index
+        index = previous
+    return None
 
 
 def stale_checklist_reminder(loop: Any) -> dict[str, object] | None:
@@ -234,16 +271,18 @@ def stale_checklist_reminder(loop: Any) -> dict[str, object] | None:
     if sent >= MAX_STALE_REMINDERS:
         return None
     outcomes = getattr(loop, "outcomes", None) or []
-    index = _latest_index(outcomes)
+    index = _last_changed_index(outcomes)
     if index is None:
         return None
     mark = max(int(getattr(loop, "_checklist_reminder_mark", 0) or 0), index + 1)
-    if len(outcomes) - mark < STALE_CALLS_LIMIT:
+    progressing = _checklist_still_progressing(loop, outcomes, index, mark)
+    if progressing or len(outcomes) - mark < STALE_CALLS_LIMIT:
         return None
     items = _pending_in(getattr(outcomes[index], "output", ""))
     if not items:
         return None
     calls_since_update = len(outcomes) - index - 1
+    loop._checklist_changed_at = time.monotonic()
     loop._checklist_reminder_mark = len(outcomes)
     loop._checklist_reminders_sent = sent + 1
     emit_heuristic_fire(
@@ -335,7 +374,7 @@ def final_checklist_closeout(loop: Any, result: Any, iteration: int) -> bool:
     loop._checklist_set_aside_reply = reply.strip()
     loop._checklist_set_aside_mark = len(loop.outcomes)
     emit_heuristic_fire(loop.runtime, "checklist_closeout", open_items=len(items))
-    emit_stream_reset_for_retry(loop.runtime, loop.streamed_event_types, reason="nudge_retry")
+    emit_stream_reset_for_retry(loop.runtime, loop.streamed_event_types, reason="checklist_update")
     loop.working_messages.append({"role": "assistant", "content": reply.strip()})
     loop.working_messages.append({"role": "user", "content": _closeout_text(items)})
     log_event(

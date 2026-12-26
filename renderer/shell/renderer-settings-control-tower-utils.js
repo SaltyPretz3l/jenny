@@ -99,6 +99,8 @@
       ['status', 'model'],
       ['runtimePreferences', 'model'],
       ['currentModel'],
+      // Chosen but not loaded yet: the first message loads it.
+      ['offline', 'preferredLocalModel'],
     ]);
   }
 
@@ -465,6 +467,7 @@
     READINESS_SECTION_ID,
     READY_ITEM_ID,
     buildSettingsControlTowerModel,
+    getModelName,
     renderSettingsControlTowerMarkup,
     syncSettingsControlTowerIndicators,
   };

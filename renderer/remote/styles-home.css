@@ -1,0 +1,14 @@
+/* Home and the calendar (row 277, Wave 5). Concatenated after styles.css by scripts/build-remote-pwa.js. Tokens and
+ * logical properties only. */
+
+/* A note is named by its first line, so a long one is cut off. */
+.rp-homenote .rp-set__t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---- The calendar: one week between its two arrows ---- */
+.rp-week { display: flex; align-items: center; gap: var(--space-5); padding: var(--space-3) var(--rp-gutter) 0; }
+.rp-week__label { flex: 1; min-inline-size: 0; margin: 0; font-size: var(--font-size-heading); font-weight: 600; text-align: center; }
+[dir="rtl"] .rp-week .rp-ico { transform: scaleX(-1); }
+.rp-event__time { flex: none; inline-size: 6.5em; color: var(--text-secondary); font-size: var(--font-size-footnote); font-variant-numeric: tabular-nums; }
+/* A date and its time side by side. */
+.rp-when { display: grid; grid-template-columns: 3fr 2fr; gap: var(--space-5); }
+.rp-when > * { min-inline-size: 0; }

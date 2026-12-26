@@ -18,7 +18,7 @@ function makeTempDir(t, prefix) {
   return dir;
 }
 
-test('scanExternalModelLocations finds LM Studio models, verifies complete split GGUFs, and skips helpers/partials/incomplete splits', (t) => {
+test('scanExternalModelLocations finds LM Studio models, verifies complete split GGUFs, and skips helpers/partials/incomplete splits', async (t) => {
   const root = makeTempDir(t, 'jenny-ext-scan-');
   const lmDir = path.join(root, 'lm-studio', 'models');
   const qwenDir = path.join(lmDir, 'qwen4');
@@ -45,7 +45,7 @@ test('scanExternalModelLocations finds LM Studio models, verifies complete split
   // Incomplete split model (missing shard 2) -> skipped
   fs.writeFileSync(path.join(brokenSplitDir, 'HalfModel-Q4-00001-of-00002.gguf'), Buffer.alloc(1500, 7));
 
-  const res = scanExternalModelLocations({
+  const res = await scanExternalModelLocations({
     locations: [{ source: 'lm-studio', label: 'LM Studio', dir: lmDir }],
   });
 
@@ -69,7 +69,7 @@ test('scanExternalModelLocations finds LM Studio models, verifies complete split
   assert.ok(res.skipped.some((s) => s.name === 'HalfModel-Q4-00001-of-00002.gguf' && s.reason === 'incomplete_split_model'));
 });
 
-test('scanExternalModelLocations allows contained Hugging Face snapshot symlinks, rejects escapes, and ggufImport plans scanned links in-place', (t) => {
+test('scanExternalModelLocations allows contained Hugging Face snapshot symlinks, rejects escapes, and ggufImport plans scanned links in-place', async (t) => {
   const root = makeTempDir(t, 'jenny-ext-hf-');
   const hubDir = path.join(root, 'hub');
   const modelRoot = path.join(hubDir, 'models--unsloth--Qwen4-GGUF');
@@ -95,7 +95,7 @@ test('scanExternalModelLocations allows contained Hugging Face snapshot symlinks
     return;
   }
 
-  const res = scanExternalModelLocations({
+  const res = await scanExternalModelLocations({
     locations: [{ source: 'huggingface', label: 'Hugging Face', dir: hubDir }],
   });
   assert.equal(res.ok, true);
@@ -132,4 +132,12 @@ test('createGgufImportService scannedPicks holds up to 50 scanned models without
 
   const planned = importSvc.plan(firstFile);
   assert.equal(planned.ok, true);
+});
+
+test('JB-324: the scan never uses a synchronous walk call', async (t) => {
+  const root = makeTempDir(t, 'jenny-ext-async-');
+  fs.writeFileSync(path.join(root, 'Qwen4-Q4_K_M.gguf'), Buffer.alloc(64, 1));
+  const refuse = () => assert.fail('a synchronous walk call holds the main process');
+  const res = await scanExternalModelLocations({ locations: [{ source: 'lm-studio', dir: root }], fsImpl: { ...fs, readdirSync: refuse, realpathSync: refuse } });
+  assert.equal(res.candidates.length, 1);
 });

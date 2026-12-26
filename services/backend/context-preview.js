@@ -14,8 +14,10 @@ const { withPrimarySettingsToolGate } = require('./primary-settings-tool-gate');
 const { withRunViewToolGate } = require('./run-view-tool-gate');
 const { withComputerToolGate } = require('./computer-use-tool-gate');
 const { withLspToolGate } = require('./lsp-tool-gate');
+const { withPictureToolGate } = require('./chat-picture-tool-gate');
 const { composeProfileOverviewContextBlock } = require('./profile-overview-block');
 const { buildMemoryPolicy } = require('./backend-memory');
+const { isHelperSession } = require('./session-type');
 const { getConfiguredCompactionTuning } = require('./managed-sidecar-config-readers');
 
 const unavailable = (reason) => ({ status: 'unavailable', reason });
@@ -39,7 +41,9 @@ function previewInputsKey(service, session) {
   // A saved compaction or a moved trim mark changes the next send without a new message (row 230 audit L4).
   return JSON.stringify([session.project_id, session.updated_at, session.messages?.length || 0,
     session.run_mode, session.preferred_model, session.context_preferences, savedRatios(service),
-    session.compaction_snapshot?.created_at || '', session.context_usage?.tool_trim_mark || '']);
+    session.compaction_snapshot?.created_at || '', session.context_usage?.tool_trim_mark || '',
+    // A finished turn stores a new count ratio without touching updated_at (gate 2026-12-23: the ring kept the old one).
+    session.context_usage?.updated_at || '']);
 }
 
 // Ephemeral, content-free projection. No chat admission, inference or session writes.
@@ -85,7 +89,7 @@ async function runPreview(service, sessionId, session) {
     // Row 206 C24: the policy chat.send builds (same builder, same inputs), so the sidecar counts the always-on memories.
     // The recap candidates (recent_chats) are left out: they are not always-on memories. No policy, no key (null is refused).
     const memoryPolicy = buildMemoryPolicy(service, { includeMemory: preferences.include_memory !== false,
-      memoryOptOut: preferences.memory_opt_out === true, projectId: executionContext.project_id });
+      memoryOptOut: preferences.memory_opt_out === true || isHelperSession(session), projectId: executionContext.project_id });
     const params = {
       accept_version: API_VERSION, session_id: sessionId, request_id: requestId,
       execution_context: executionContext, messages,
@@ -98,8 +102,8 @@ async function runPreview(service, sessionId, session) {
       preferred_model: session.preferred_model || null,
       ...contextCalibrationSendField(session), ...toolTrimSendFields(session, { withIdle: false }), ...primaryChatRoleFields(service, session), ...(memoryPolicy ? { memory_policy: memoryPolicy } : {}),
       // Mirrors the turn's session-directory, settings and run-view tool gates so the ring does not count schemas the turn hides.
-      tool_preferences: withLspToolGate(service, { sessionId, session }, withComputerToolGate(service, withRunViewToolGate(service, { sessionId, session }, withPrimarySettingsToolGate(service, { sessionId, session },
-        withDirectoryToolGate(service, { sessionId, session }, { disabled_tools: resolveSessionToolDenyList(session, service.currentStatus?.tools_status) }))))),
+      tool_preferences: withPictureToolGate(service, { sessionId, session }, withLspToolGate(service, { sessionId, session }, withComputerToolGate(service, withRunViewToolGate(service, { sessionId, session }, withPrimarySettingsToolGate(service, { sessionId, session },
+        withDirectoryToolGate(service, { sessionId, session }, { disabled_tools: resolveSessionToolDenyList(session, service.currentStatus?.tools_status) })))))),
     };
     // The send's own bound: the oldest canonical rows go first, so a long history cannot make the preview too large.
     const { params: bounded } = boundCanonicalSessionMessagesForFrame(params,

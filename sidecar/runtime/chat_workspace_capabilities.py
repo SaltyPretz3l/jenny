@@ -162,12 +162,13 @@ def sync_multiplexer_capabilities(multiplexer: Any, brain_container: Any) -> Non
 
 
 def dispatch_gated_session_notification(
-    method: str, handler: Any, params: Any, lookup: Any, logger: Any, transport: Any,
+    method: str, handler: Any, params: Any, transport: Any,
 ) -> None:
     """Gate mid-turn mail and steer notifications by negotiated capabilities (JB-206)."""
     hosted = bool(getattr(transport, "host_policy_enforced", False))
     mail_ok = not hosted and getattr(transport, "mid_turn_mail_enabled", None) is not False
     steer_ok = not hosted and getattr(transport, "mid_turn_steer_enabled", None) is not False
+    logger = transport._logger
     if (method == "session.mail_arrived" and not mail_ok) or (
         method in {"session.user_steer_arrived", "session.user_steer_withdrawn"} and not steer_ok
     ):
@@ -176,4 +177,4 @@ def dispatch_gated_session_notification(
             extra={"event": "sidecar.runtime.session_notification.unnegotiated", "method": method},
         )
         return
-    handler(params, lookup, logger)
+    handler(params, transport._session_turn, logger)

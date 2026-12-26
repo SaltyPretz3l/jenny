@@ -12,6 +12,7 @@ const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 
 const { createArtifactReviewAutoOpen } = require('../renderer/features/renderer-artifact-review-autoopen');
+const { buildArtifactsFromMessages } = require('../renderer/features/renderer-artifacts-projection');
 const { createArtifactManager } = require('../renderer/features/renderer-artifacts-utils');
 const { createArtifactPanelV2 } = require('../renderer/features/renderer-artifact-panel-v2-render');
 const { createTaskRail } = require('../renderer/features/renderer-task-rail');
@@ -295,4 +296,31 @@ describe('the rail through the real manager', () => {
     app.manager.toggleArtifactReview({ artifactsOnly: true });
     assert.equal(app.visible(), true, 'the strip toggle still opens older artifacts on demand');
   });
+});
+
+test('row 261: an attached picture or an incidental screenshot neither opens the panel nor spends the chat\'s one opening', () => {
+  const picture = { id: 'm1', timestamp: DURING_RUN, attachments: [{ id: 'att-1', kind: 'image', displayName: 'photo.png' }] };
+  const result = (id, toolName, extra) => ({ id, timestamp: DURING_RUN, kind: 'tool_result', tool_result: { call_id: id, tool_name: toolName, ...extra } });
+  const image = (id) => ({ generated_artifacts: [{ artifact_id: id, artifact_kind: 'image', title: 'Picture' }] });
+  const incidental = [
+    picture,
+    result('b1', 'browser', { output_text: 'ok', trusted_attachment_refs: [{ id: 'shot', kind: 'image' }] }),
+    result('c1', 'computer', { output_text: 'ok', trusted_attachment_refs: [{ id: 'screen', kind: 'image' }] }),
+    result('p1', 'preview_test', image('preview-shot')),
+  ];
+  let messages = incidental;
+  const h = makeHarness({ deps: { getArtifacts: () => buildArtifactsFromMessages(messages, { sessionId: 'session-1' }) } });
+  assert.equal(h.controller.maybeAutoOpen(), false);
+  assert.equal(h.prefs.enabled, false);
+  assert.deepEqual(h.stateStore.autoOpened, [], 'the chat keeps its opening');
+  messages = [...incidental, result('g1', 'image_generate', image('generated-picture'))];
+  assert.equal(h.controller.maybeAutoOpen(), true, 'a picture the user asked for still presents');
+
+  for (const kind of ['mermaid', 'document', 'html']) {
+    const other = makeHarness({ deps: { getArtifacts: () => buildArtifactsFromMessages(
+      [...incidental, result('d1', 'create_artifact', { generated_artifacts: [{ artifact_id: kind, artifact_kind: kind }] })],
+      { sessionId: 'session-1' },
+    ) } });
+    assert.equal(other.controller.maybeAutoOpen(), true, kind);
+  }
 });

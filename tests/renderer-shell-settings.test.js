@@ -449,15 +449,8 @@ test('a fresh chat projects an auto default onto its first send', async (t) => {
   window.document.getElementById('sendButton').click();
   await waitForUi(window, 30);
 
-  // The first Auto send in a project asks once before anything runs.
-  assert.equal(shell.__state.chatCalls.length, 0, 'no send before the Auto confirmation');
-  const confirmButton = window.document.querySelector(
-    '#composerAutoRunConfirmOverlay [data-ide-confirm-action="confirm"]'
-  );
-  assert.ok(confirmButton, 'the Auto run confirmation dialog is shown');
-  confirmButton.click();
-  await waitForUi(window, 30);
-
+  assert.equal(window.document.getElementById('composerAutoRunConfirmOverlay'), null, 'an Auto send never asks');
+  assert.equal(shell.__state.chatCalls.length, 1);
   assert.equal(shell.__state.chatCalls[0].approvalMode, 'auto_run');
 });
 

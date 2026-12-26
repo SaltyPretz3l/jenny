@@ -11,7 +11,7 @@
 //
 // boards.fetchLinkTitle is the one call that is not the service's: it reads no board and writes none, it asks
 // services/boards/board-link-title.js for one web page's title (through the URL guard) and answers
-// { ok: true, title } or { ok: false, reason }. It is loaded on its first call.
+// { ok: true, title } or { ok: false, reason }. It is loaded on its first call, and never under Force local (JB-454).
 //
 // Pictures and files (slice B7) are not the service's either, and are built on their first call with the flag on:
 // boards.addAsset / readAsset over services/boards/board-assets.js (<userData>/board-assets), boards.resolveFile /
@@ -33,6 +33,7 @@
 // (services/boards/board-set-aside.js, built with the extras; revealPath is Electron's shell.showItemInFolder unless handed in).
 
 const { registerIpcInvokeHandlers } = require('../ipc-contract');
+const { forcedLocalInference } = require('../backend/api-provider-sidecar-config');
 
 const ASSET_MAX_BYTES = 10 * 1024 * 1024; // the model's LIMITS.image_asset_bytes, checked before the model is loaded
 const BOARD_ID_RE = /^board_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -216,6 +217,7 @@ function registerBoardIpc(ipcMain, {
   handlers['boards.fetchLinkTitle'] = async (_event, raw) => {
     try {
       if (!isEnabled()) return { ok: false, reason: 'disabled' };
+      if (forcedLocalInference(backendService)) return { ok: false, reason: 'force_local' };
       return await fetchLinkTitle(raw);
     } catch {
       return { ok: false, reason: 'failed' };
@@ -238,8 +240,12 @@ function registerBoardIpc(ipcMain, {
     // The reply of a turn sent from a board is read here when it ends (services/boards/board-proposal-turn.js).
     backendService.boardProposals = {
       record: async (args) => (isEnabled() ? getExtras().proposals.record(args) : { ok: false, reason: 'disabled' }),
-    applyAuto: async (args) => (isEnabled() ? getExtras().proposals.applyAuto(args) : { ok: false, reason: 'disabled' }),
+      applyAuto: async (args) => (isEnabled() ? getExtras().proposals.applyAuto(args) : { ok: false, reason: 'disabled' }),
+      // Row 277: a phone with Full control lists and decides them too (services/remote/remote-boards-adapter.js).
+      list: async (args) => (isEnabled() ? getExtras().proposals.list(args) : { ok: false, reason: 'disabled' }),
+      decide: async (args) => (isEnabled() ? getExtras().proposals.decide(args) : { ok: false, reason: 'disabled' }),
     };
+    backendService.boardPictures = { read: async (asset) => (isEnabled() ? getExtras().assets.read(asset) : { ok: false, reason: 'disabled' }) };
   }
   const channels = registerIpcInvokeHandlers(ipcMain, handlers, authorization);
   // The project delete hook (services/projects/application-execution-composition.js) moves a deleted

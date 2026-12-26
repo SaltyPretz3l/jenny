@@ -154,6 +154,15 @@
         { id: 'action:workspace', group: 'Actions', label: jt('commandPalette.actions.openWorkspace', 'Open workspace'), description: jt('commandPalette.actions.openWorkspaceDescription', 'Jump to the Workspace editor'), hint: null, run: navigateTo('ide') },
         { id: 'action:toggle-sidebar', group: 'Actions', label: jt('commandPalette.actions.toggleSidebar', 'Toggle sidebar'), description: jt('commandPalette.actions.toggleSidebarDescription', 'Collapse or expand the sidebar rail'), hint: null, run: () => { try { toggleSidebarCollapsed(); } catch (_err) { /* noop */ } } },
       ];
+      // Row 257 (2E): shown greyed with its reason when no foreground helper of this chat can be moved, never hidden.
+      const promoter = globalRef.rendererSubagentPromoteShortcut;
+      const canBackground = (promoter?.eligibleFor?.({ controls: globalRef.rendererSubagentControls, sessionId: state.currentSessionId }) || []).length > 0;
+      items.push({
+        id: 'action:background-helper', group: 'Actions', label: jt('commandPalette.actions.backgroundHelper', 'Background running helper'),
+        description: jt('commandPalette.actions.backgroundHelperDescription', 'Keep a running helper going while Jenny continues'), hint: null,
+        disabled: !canBackground, unavailableReason: jt('commandPalette.actions.backgroundHelperUnavailable', 'No helper in this chat is running in the foreground.'),
+        run: () => { try { promoter?.runPalette?.({ documentRef: globalRef.document, state }); } catch (_err) { /* noop */ } },
+      });
       if(state.features?.featureFlags?.activity_monitor === true) items.push({id:'action:activity',group:'Actions',
         label:jt('activity.open','Open Activity'),description:jt('activity.title','Activity'),run:()=>{
           if(state.ui?.activeView === 'ide')globalRef.document?.querySelector('[data-wb-tab="activity"], [data-wb-strip="activity"]')?.click();
@@ -273,6 +282,21 @@
        eight most recent was unreachable by title — the headline "go anywhere"
        use case. state.sessions already holds the full list (the sidebar
        filters the same array), so the cap belongs on the RENDER, not here. */
+    // A preview is one line of plain words: the reply's markdown marks are not shown.
+    function plainPreview(text) {
+      return String(text || '')
+        .replace(/```[\w+-]*/g, ' ')
+        .replace(/`/g, '')
+        .replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, '$1')
+        .replace(/(\*\*|__|~~)(?=\S)([^\n]*?\S)\1/g, '$2')
+        .replace(/\*\*/g, '') // a pair cut off by the preview's own length limit
+        .replace(/(^|[\s([])\*(?=\S)([^*\n]*?\S)\*(?=$|[\s).,;:!?\]])/g, '$1$2')
+        .replace(/(^|\n)[ \t]*(?:#{1,6}|>|[-*+])[ \t]+/g, '$1')
+        .replace(/(^|\s)#{1,6}[ \t]+/g, '$1')
+        .replace(/\s+/g, ' ')
+        .trim();
+    }
+
     function getSessionItems() {
       const sessions = Array.isArray(state.sessions) ? state.sessions : [];
       const sorted = sessions
@@ -280,7 +304,7 @@
         .slice()
         .sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
       return sorted.map((session) => {
-        const preview = String(session.last_message_preview || '').slice(0, 140);
+        const preview = plainPreview(session.last_message_preview).slice(0, 140);
         return {
           id: 'session:' + String(session.id),
           group: 'Sessions',

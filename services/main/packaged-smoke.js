@@ -1,8 +1,8 @@
 // Pure packaged-smoke request parsing and a dependency-injected smoke controller.
 
+const { senderReason } = require('./ipc-sender-authorization');
 const fs = require('fs');
 const path = require('path');
-const { isBackendRuntimeReady } = require('../backend/backend-observed-status');
 
 const DEFAULT_PACKAGED_SMOKE_TIMEOUT_MS = 45_000;
 const PACKAGED_SMOKE_REQUEST_FILENAME = 'packaged-smoke-request.json';
@@ -196,6 +196,8 @@ function createPackagedSmokeController({
     if (!state.rendererReady) {
       return;
     }
+    // Loaded here: a second launch exits before it needs the engine modules behind this one.
+    const { isBackendRuntimeReady } = require('../backend/backend-observed-status');
     const backendStatus = state.backendStatus || getBackendStatus() || {};
     if (
       !BACKEND_UP_PHASES.has(String(backendStatus.phase || '').trim().toLowerCase())
@@ -216,7 +218,7 @@ function createPackagedSmokeController({
     if (!windowRef || windowRef.isDestroyed?.()) {
       return;
     }
-    if (event?.sender && event.sender !== windowRef.webContents) {
+    if (senderReason(event, windowRef)) {
       return;
     }
     state.rendererReady = true;

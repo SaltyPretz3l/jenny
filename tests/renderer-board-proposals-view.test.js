@@ -295,11 +295,11 @@ test('each type reads in plain words', async (t) => {
   assert.equal(said(14), 'New note: "first line"');
 });
 
-test('an edit shows the target, the text before struck through and the text after, line breaks kept', async (t) => {
+test('an edit shows the text before struck through and the text after, line breaks kept', async (t) => {
   const h = harness(t, { proposals: [proposal('p1', [edit(1, 'n3', 'Ship\non Friday', 'Ship\non Monday')])] });
   await h.settle();
   const row = h.row(1);
-  assert.equal(row.querySelector('.board-change__target').textContent, 'n3');
+  assert.ok(!row.textContent.includes('n3'), 'the model\'s own name for the note is not shown');
   assert.equal(row.querySelector('.board-change__before').textContent, 'Ship\non Friday');
   assert.equal(row.querySelector('.board-change__after').textContent, 'Ship\non Monday');
   assert.equal(row.querySelector('.board-change__before').tagName, 'DEL');
@@ -427,10 +427,10 @@ test('ghosts are redrawn with the list and removed when the proposal closes, ano
   h.source.emit({ boardId: BOARD, kind: 'proposals' });
   await h.settle();
   assert.equal(h.ghosts().length, 1);
-  h.lists.set(BOARD, [proposal('p1', [add(1, 'A')], { open: false, state: 'accepted' })]);
+  h.lists.set(BOARD, [proposal('p1', [{ ...add(1, 'A'), state: 'applied' }], { open: false, state: 'accepted' })]);
   h.source.emit({ boardId: BOARD, kind: 'proposals' });
   await h.settle();
-  assert.deepEqual([h.ghosts().length, h.ghosting()], [0, false], 'closed');
+  assert.deepEqual([h.ghosts().length, h.ghosting(), h.row(1).querySelector('.board-change__outcome').textContent], [0, false, 'Added'], 'closed: Changes keeps what was decided');
   h.lists.set(BOARD, [proposal('p2', [add(1, 'A')], { preview })]);
   h.source.emit({ boardId: BOARD, kind: 'proposals' });
   await h.settle();

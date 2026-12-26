@@ -519,3 +519,13 @@ test('doctor-team pins its protocol constants to the sources that own them and l
   // In this process main, doctor and doctor-team are loaded, and nothing loaded the package.
   assert.equal(Object.keys(require.cache).some((key) => /[\\/]node_modules[\\/]electron[\\/]/u.test(key)), false);
 });
+
+test('row 257: the session list and read views leave helper sessions out', () => {
+  const { collectSession, collectSessions } = require('../../cli/sessions');
+  const rows = [{ id: 'chat_1', project_id: 'p', title: 'Chat', message_count: 0 },
+    { id: 'helper_1', project_id: 'p', title: 'Child task', session_type: 'helper', message_count: 0 }];
+  const store = { listSessions: () => rows, getSession: id => rows.find(row => row.id === id) || null, getSessionMessages: () => [] };
+  assert.deepEqual(collectSessions(store, 'p', { all: true }).sessions.map(row => row.id), ['chat_1']);
+  assert.equal(collectSession(store, 'helper_1', 'p'), null);
+  assert.equal(collectSession(store, 'chat_1', 'p').session.id, 'chat_1');
+});

@@ -10,14 +10,18 @@
  * durable application submit, its idle facts and the session_message_wake kill switch.
  */
 
+const { turnAwaitsApproval } = require('./backend/parked-approval-service');
 const { proposalTitleFor } = require('./backend/session-report-admission');
 const { reserveReportBack } = require('./backend/session-report-records');
 const { createSessionMailStore } = require('./backend/session-mail-store');
 const { pushMidTurnMail } = require('./backend/session-mail-mid-turn');
-const { sessionAllowsChatSend } = require('./backend/session-type');
+const { isHelperSession, sessionAllowsChatSend } = require('./backend/session-type');
+const { helpersOf } = require('./backend/helper-session-list');
+const { arePeers, peersOf } = require('./session-runtime/helper-peers');
 const { ChatMessagingService } = require('./chat-messaging-service');
 const { createAutoResumeOps } = require('./chat-messaging-auto-resume');
 const { createWakeOps } = require('./chat-messaging-wake');
+const { sharedWakePolicy } = require('./wake-policy');
 const { scheduleSlicedStartupReconcile } = require('./time-sliced-steps');
 
 function createLazyMailStore(backendService) {
@@ -67,6 +71,25 @@ function createLazyWakeOps(backendService, mailStore, { getSessionSummary, getAc
   const submitTurn = async (request, options) => (typeof runtime()?.submitApplicationTurn === 'function'
     ? runtime().submitApplicationTurn(request, options) : RUNTIME_ABSENT);
   const wakeOps = createWakeOps({
+    wakePolicy: sharedWakePolicy(backendService, { now: () => Number(now()), log }),
+    // A report from a helper session wakes its parent through the shared policy (row 257 1E).
+    helperReportInfo: (envelope) => {
+      const source = getSessionSummary(envelope.source_session_id);
+      if (!isHelperSession(source)) return null;
+      const rootRunId = source.helper_meta?.root_run_id || '';
+      // The chat turn the helper's run started from (JB-300). An owner launch has no chat turn: its derived id has no depth.
+      let rootTurnId = '';
+      try { rootTurnId = runtime()?.lineageStore?.get(rootRunId)?.root_turn_id || ''; } catch { /* a retired record reads as no depth */ }
+      return { rootRunId, rootTurnId };
+    },
+    autoWakeEnabled: () => backendService.featureFlags?.subagent_auto_wake !== false
+      && backendService.configService?.getChatUiState?.()?.helpersWakeJenny !== false,
+    // A helper the owner stopped never wakes the parent. The stop reason does not survive into the report
+    // (the stream normalizes it to a generic cancel), so the control service and the runtime record decide.
+    wakeSuppressed: (entry) => backendService.subagentControl?.wasOwnerStopped?.(entry.source_session_id) === true,
+    onHeld: (event) => {
+      try { backendService.subagentControl?.noteWakeHeld?.(event); } catch { /* the notice is best effort */ }
+    },
     enabled: () => true,
     storeReadOnly: () => backendService.sessionStore?.hasNewerSchema?.() === true,
     paused: (sessionId) => backendService.primaryChatControls?.isPaused?.(sessionId) === true, // row 76: the Jenny chat's Pause
@@ -147,9 +170,24 @@ function createChatMessagingService({
     // (Index entries written before the field existed carry no flag: prepare still refuses them.)
     isContinuable: (summary) => sessionAllowsChatSend(summary) && store()?.hasNewerSchema?.() !== true
       && summary?.messaging_addressable !== false,
+    // Row 257 1D: a helper session takes mail only from its own parent chat while its turn has not ended.
+    // Never throws: every recipient check calls it directly.
+    ownHelper: (summary, sourceSessionId) => {
+      try {
+        return isHelperSession(summary) && !summary.archived_at
+          && typeof sourceSessionId === 'string' && sourceSessionId.length > 0
+          && summary.helper_meta?.parent_session_id === sourceSessionId
+          && store()?.hasNewerSchema?.() !== true
+          && backendService.sessionRuntime?.hasSessionWork?.(summary.id) === true;
+      } catch { return false; }
+    },
+    listOwnHelpers: (sourceSessionId) => helpersOf(store(), sourceSessionId),
+    helperPeer: (fromId, toId) => arePeers(backendService, fromId, toId), // row 257 Wave 6
+    listHelperPeers: (sessionId) => peersOf(backendService, sessionId),
     getActiveTurn,
     getSessionMessages: (sessionId) => store()?.peekSessionMessages?.(sessionId) || [],
     getProposalTitle: (sessionId, proposalId) => proposalTitleFor(store(), sessionId, proposalId),
+    awaitsApproval: (sessionId, turnId) => turnAwaitsApproval(backendService, sessionId, turnId),
     appendMessage: (sessionId, row, options) => store()?.appendMessage?.(sessionId, row, options) || null,
     flushSession: (sessionId) => store()?.flushSession?.(sessionId) === true,
     reconcileAdmissionSnapshots,

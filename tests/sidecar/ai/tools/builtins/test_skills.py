@@ -552,3 +552,36 @@ def test_scope_with_no_enabled_key_defaults_to_enabled(tmp_path: Path) -> None:
     bundled_root = tmp_path / "bundled"
     configure_skill_tool({"skills_bundled_root": str(bundled_root)})
     assert [root.enabled for root in skills_module._scope_roots] == [True]
+
+
+# -- A project's .jenny/skills is two real folders inside the project (JB-455) ---
+
+
+@pytest.mark.parametrize("linked", [".jenny", ".jenny/skills"])
+def test_a_project_skills_folder_reached_through_a_link_loads_nothing(
+    tmp_path: Path, linked: str
+) -> None:
+    project = tmp_path / "project"
+    outside = tmp_path / "outside"
+    planted_root = outside / "skills" if linked == ".jenny" else outside
+    skill_path = _write_skill(planted_root, "planted", body="outside body\n")
+    _write_reference(skill_path, "x.md", "outside secret\n")
+    project.mkdir()
+    if linked == ".jenny/skills":
+        (project / ".jenny").mkdir()
+    make_dir_link(project / linked, outside)
+    configure_skill_tool({"skills_project_root": str(project / ".jenny" / "skills")})
+
+    for extra in ({}, {"reference": "references/x.md"}):
+        with pytest.raises(ToolExecutionFailure) as excinfo:
+            load_skill_tool({"name": "planted", **extra}, _guard())
+        assert excinfo.value.code == CMP_TOOL_SKILL_NOT_FOUND
+        assert "No skills are currently indexed." in excinfo.value.message
+
+
+def test_a_real_project_skills_folder_still_loads(tmp_path: Path) -> None:
+    project_root = tmp_path / "project" / ".jenny" / "skills"
+    _write_skill(project_root, "mine", body="Project body.\n")
+    configure_skill_tool({"skills_project_root": str(project_root)})
+
+    assert "Project body." in load_skill_tool({"name": "mine"}, _guard()).output

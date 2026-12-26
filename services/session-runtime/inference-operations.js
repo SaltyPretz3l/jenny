@@ -33,7 +33,7 @@ function refusalReason(error) {
 class InferenceOperations {
   constructor({ lanes, route, requestId, sessionId, authorityRevision, getAuthorityRevision = null, assertCurrent,
     maxOperations = MAX_REQUEST_OPERATIONS, budget = null, initialLease = null,
-    fallbackRoutes = [], helperRoutes = [], assertRouteCurrent = () => {} } = {}) {
+    fallbackRoutes = [], helperRoutes = [], assertRouteCurrent = () => {}, background = null } = {}) {
     // Row 179: a cloud turn's delegate children may run on one local helper
     // route. It never widens a local turn, and it never shadows the primary.
     const helpersValid = Array.isArray(helperRoutes) && helperRoutes.length <= 1
@@ -52,11 +52,15 @@ class InferenceOperations {
       || !helpersValid
       || typeof assertRouteCurrent !== 'function'
       || (getAuthorityRevision !== null && typeof getAuthorityRevision !== 'function')
+      || (background !== null && typeof background !== 'function')
       || !Number.isSafeInteger(maxOperations) || maxOperations < 1 || maxOperations > MAX_REQUEST_OPERATIONS) {
       throw new TypeError('runtime_inference_binding_invalid');
     }
     Object.assign(this, { lanes, route, requestId, sessionId, authorityRevision, assertCurrent, maxOperations, budget });
     this._getAuthorityRevision = getAuthorityRevision;
+    // () -> { group, wake } while this turn is background work (lanes.js), else null; read per request
+    // because a helper can move to the background mid-turn.
+    this._background = background;
     this.operations = new Map();
     this.routes = new Map([route, ...fallbackRoutes, ...helperRoutes].map(item => [item.engine_type, item]));
     this.assertRouteCurrent = assertRouteCurrent;
@@ -77,7 +81,7 @@ class InferenceOperations {
     try {
       this.assertCurrent();
       const admission = this.lanes.tryAcquireInference({ ownerId: this.requestId, route: this.route,
-        sessionId: this.sessionId });
+        sessionId: this.sessionId, background: this._background?.() || null });
       if (admission.status !== 'granted') return admission;
       lease = admission.lease;
       this.assertCurrent();
@@ -143,7 +147,8 @@ class InferenceOperations {
         this.initialLease = null;
       }
       const admission = this.initialLease ? { status: 'granted', lease: this.initialLease }
-        : this.lanes.tryAcquireInference({ ownerId: this.requestId, route, sessionId: this.sessionId, queue: true });
+        : this.lanes.tryAcquireInference({ ownerId: this.requestId, route, sessionId: this.sessionId, queue: true,
+          background: this._background?.() || null });
       if (admission.status !== 'granted') {
         this.operations.delete(id);
         if (admission.status !== 'waiting') return reject(admission.reason);

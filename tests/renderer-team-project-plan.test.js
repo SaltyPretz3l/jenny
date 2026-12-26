@@ -49,6 +49,7 @@ test('plan row in the conversation: the read-only plan document and three decisi
   await flush();
   const row = planRow(m);
   assert.ok(row, 'the plan document is in Jenny\'s row');
+  assert.match(text(m.q('[data-conv-region="live"]')), /Waiting for a decision on the plan/, 'also for a member who opened the chat late');
   assert.equal(m.q('[data-conv-region="live"] .plan-document'), row, 'in her live row');
   assert.equal(text(row.closest('.team-msg').querySelector('.team-msg__text')), 'Here is the plan.', 'her words stay hers, not the plan title');
   assert.ok(row.closest('.team-msg__foot'), 'after her words');
@@ -342,7 +343,8 @@ test("a decided plan row carries the foot of its approval's own thread as well a
     const plan = createPlan({ doc, root: doc.getElementById('root'), snapshot: () => snapshot({ session: session(), messages, pending_approvals: state === 'pending' ? [waiting()] : [] }),
       messages: () => messages, role: () => 'writer', nameOf: () => 'Maya', timeText: () => '10:32', time: () => 10, me: () => DOT, running: () => false, redraw() {}, change: async () => ({ ok: true }),
       threadFoot: (id) => '<i data-foot="plan:' + id + '"></i>', ...over });
-    return plan.footHtml({ kind: 'turn', id: 'turn_1', messages });
+    const item = { kind: 'turn', id: 'turn_1', messages };
+    return (plan.aboveHtml ? plan.aboveHtml(item) : '') + plan.footHtml(item);
   };
   const approvalFoot = (id) => '<i data-foot="approval:' + id + '"></i>';
   const decided = build({ approvalFoot });
@@ -441,4 +443,29 @@ test('plan document options: actions false leaves the bar out, a string fills it
   assert.match(planDocs.fullDocumentMarkup(plan, { actions: false, tailHtml: tail }), /<div class="plan-document__add-step"[^>]*><\/div><p class="x">t<\/p><\/section>$/);
   assert.match(planDocs.fullDocumentMarkup({ ...plan, state: 'abandoned' }, { latest: true, tailHtml: tail }), /<\/span><\/div><p class="x">t<\/p><\/section>$/);
   assert.equal(planDocs.fullDocumentMarkup({ ...plan, state: 'accepted' }, { tailHtml: tail }).includes('class="x"'), false, 'a receipt has no tail');
+});
+
+test('decided plans stand above Jenny\'s words in order, say what was asked for, and the turn offers Reply in thread once', async (t) => {
+  const messages = [ask('u1', 'Plan the hero change', 'turn_1'), planMessage({ state: 'superseded', feedback: 'Cover the 404 page too' }),
+    { ...planMessage({ plan_id: 'plan_2', approval_id: 'appr_2', tool_call_id: 'call_2', title: 'Second plan', state: 'approved' }), id: 'plan_2' }, said('a1', 'Built.', 'turn_1')];
+  const m = mount(t, { open: { ok: true, snapshot: snapshot({ session: session({ plan_mode: false }), messages }) } });
+  await flush();
+  const receipts = [...m.root.querySelectorAll('.plan-document-receipt')];
+  assert.equal(receipts.length, 2);
+  const row = receipts[0].closest('.team-msg');
+  assert.equal(row.querySelector('.team-msg__foot .plan-document-receipt'), null);
+  const words = row.querySelector('.team-msg__text');
+  for (const receipt of receipts) assert.ok(receipt.compareDocumentPosition(words) & m.window.Node.DOCUMENT_POSITION_FOLLOWING, 'above the answer');
+  assert.match(text(receipts[0]), /^Update the hero/);
+  assert.match(text(receipts[0].nextElementSibling), /^Asked for: Cover the 404 page too$/);
+  assert.equal(row.querySelectorAll('.team-plan-thread [data-project-action="thread-reply"]').length, 1);
+  const reply = row.querySelector('.team-plan-thread [data-project-action="thread-reply"]');
+  assert.ok(words.compareDocumentPosition(reply) & m.window.Node.DOCUMENT_POSITION_FOLLOWING, 'under the answer');
+});
+
+test('a reader\'s locked box hands no chip the focus', async (t) => {
+  const m = mount(t, { role: 'reader' });
+  await flush();
+  const target = m.conv.focusTarget();
+  assert.ok(!target || !target.closest('[data-conv-region="box"]'), target && target.outerHTML);
 });

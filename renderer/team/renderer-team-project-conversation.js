@@ -31,26 +31,27 @@
     module.exports = factory(require('./renderer-team-project-box'), require('./renderer-team-project-column'), require('./renderer-team-message-row'), require('./renderer-team-store'),
       require('./renderer-team-project-timeline'), require('./renderer-team-project-conversation-parts'), require('./renderer-team-project-rows'), require('./renderer-team-project-queue'),
       require('./renderer-team-turn-pop'), require('./renderer-team-project-channel'), require('./renderer-team-conversation-controls'), require('./renderer-team-project-drafts'),
-      require('./renderer-team-project-approvals'), require('./renderer-team-project-side'), require('./renderer-team-project-landing'), require('./renderer-team-project-conversation-intake'));
+      require('./renderer-team-project-approvals'), require('./renderer-team-project-side'), require('./renderer-team-project-landing'), require('./renderer-team-project-conversation-intake'), require('./renderer-team-project-outbox'), require('./renderer-team-log-view'));
     return;
   }
   root.rendererTeamProjectConversation = factory(root.rendererTeamProjectBox, root.rendererTeamProjectColumn, root.rendererTeamMessageRow, root.rendererTeamStore, root.rendererTeamProjectTimeline,
-    root.rendererTeamProjectConversationParts, root.rendererTeamProjectRows, root.rendererTeamProjectQueue, root.rendererTeamTurnPop, root.rendererTeamProjectChannel, root.rendererTeamConversationControls, root.rendererTeamProjectDrafts, root.rendererTeamProjectApprovals, root.rendererTeamProjectSide, root.rendererTeamProjectLanding, root.rendererTeamProjectConversationIntake);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (box, column, msgRow, teamStores, tl, parts, channelRows, room, turnPop, channel, controls, draftStore, approvalParts, sides, landings, intakes) {
+    root.rendererTeamProjectConversationParts, root.rendererTeamProjectRows, root.rendererTeamProjectQueue, root.rendererTeamTurnPop, root.rendererTeamProjectChannel, root.rendererTeamConversationControls, root.rendererTeamProjectDrafts, root.rendererTeamProjectApprovals, root.rendererTeamProjectSide, root.rendererTeamProjectLanding, root.rendererTeamProjectConversationIntake, root.rendererTeamProjectOutbox, root.rendererTeamLogView);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (box, column, msgRow, teamStores, tl, parts, channelRows, room, turnPop, channel, controls, draftStore, approvalParts, sides, landings, intakes, outboxes, logView) {
   'use strict';
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const CAPS = Object.freeze({ messages: tl.LIMITS.held, drafts: 16 }); const ENDS = tl.ENDS;
-  const LIVE_EVERY_MS = 100; const TICK_MS = 1000; const PIN_SLACK = 24;
+  const LIVE_EVERY_MS = 100;
+  const TICK_MS = 1000;
   const NO_EXEC = { take: () => false, settle() {}, noteMode() {}, mode: () => '', lastLine: () => '', decorate() {}, dispose() {}, size: () => 0 };
   const RENAME_ID = parts.RENAME_ID;
-  const MESSAGE_MAX = 16_000; // a teammate's message (services/team/ipc-methods.js)
   const BOX_WRITES = ['above', 'next', 'staged', 'locked', 'left', 'bar', 'below'];
   const NO_BOX = Object.freeze({ above: '', next: '', staged: '', locked: '', composer: false, left: '', bar: '', below: '', lifecycle: 'idle' });
   // `@Jenny` as a word, anywhere in the text: Enter asks her (row 223 D1 A).
   const JENNY = /(^|[^\p{L}\p{N}_@])@jenny(?![\p{L}\p{N}_])/iu;
   // What was typed and not sent, per conversation, while the app runs.
   const drafts = new Map();
+  const waitingSends = new Map(); // messages still on their way, per conversation (renderer-team-project-outbox.js)
 
   const remember = parts.remember;
   const defaultFrames = { request: (fn) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(fn) : setTimeout(fn, 16)), cancel: (id) => (typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame(id) : clearTimeout(id)) };
@@ -64,9 +65,9 @@
   // Row 175 item 1: path chips, the Files button and @file (the app's global, or under Node the file); without it none of them is drawn.
   const NO_PATHS = { adopt: () => false, mark() {}, enabled: () => false, refresh() {}, headButton: () => '', dispose() {} };
   // Row 175 items 5, 6, 11, F13: the message menu, redo, branch, ask and placed receipts; without it none of them.
-  const NO_ACTS = { headHtml: () => '', askHtml: () => '', under: () => '', underKey: () => '', placed: () => false, roleOf: () => '', mentionable: () => [], versionsOpen: () => false, mark() {}, refresh() {}, dispose() {} };
+  const NO_ACTS = { headHtml: () => '', ticketHtml: () => '', ticketHint: () => '', askHtml: () => '', under: () => '', underKey: () => '', placed: () => false, roleOf: () => '', mentionable: () => [], versionsOpen: () => false, mark() {}, refresh() {}, dispose() {} };
   // Row 175 item 7: plan mode (the app's global, or under Node the file); without it the Plan chip and the plan row are not drawn.
-  const NO_PLAN = { visible: (x) => x, blank: (x) => x, join: (x) => x, box: () => ({}), on: () => false, version: () => 0, footHtml: () => '', popHtml: () => '', cardsHtml: () => '', click: () => false, key: () => false, blur() {}, decided: () => false };
+  const NO_PLAN = { visible: (x) => x, blank: (x) => x, join: (x) => x, box: () => ({}), on: () => false, version: () => 0, aboveHtml: () => '', footHtml: () => '', popHtml: () => '', cardsHtml: () => '', click: () => false, key: () => false, blur() {}, decided: () => false };
   const sendState = teamModule('rendererTeamProjectSendState', './renderer-team-project-send-state');
   // OD-2: whether the project's rules are paused (renderer-team-project-rules.js); without it a card offers no always button.
   const NO_WATCH = { paused: () => true, check() {} };
@@ -88,7 +89,6 @@
     let fastLane = null; let tick = null; let ticking = false;
     let opening = false;
     let retried = false;
-    let pinned = true;
 
     const c = () => ctx();
     const boardNow = () => (board && typeof board.id === 'function' ? String(board.id() || '') : refsUi.boardId()); // the Board column's, else this member's Board chip
@@ -116,9 +116,9 @@
       const isOpts = mentions && !Array.isArray(mentions) && typeof mentions === 'object';
       const list = isOpts ? [] : (mentions || []);
       const extra = isOpts ? mentions : opts;
-      return msgRow.bodyHtml(text, list, list.length ? mentionCtx : null, root.ownerDocument, extra);
+      return msgRow.bodyHtml(text, list, mentionCtx, root.ownerDocument, extra);
     };
-    const mentionCtx = { mentionName: (id) => c().nameOf(id), get me() { return me(); } };
+    const mentionCtx = { teamId, listed: () => false, conversationListed: () => false, mentionName: (id) => c().nameOf(id), get me() { return me(); } };
     // The stream's words change ten times a second: they stay out of the shared markdown cache.
     const liveMarkdown = (text, opts) => msgRow.bodyHtml(text, [], null, root.ownerDocument, opts ? { ...opts, cachePolicy: 'bypass' } : { cachePolicy: 'bypass' });
     const errorText = (error) => c().errorText(error);
@@ -135,7 +135,7 @@
     const history = parts.createHistory({ cap: CAPS.messages, read: (cursor) => call('conversationOpen', { before_message_id: cursor }), errorText });
     const plan = (teamModule('rendererTeamProjectPlan', './renderer-team-project-plan') || { createPlan: () => NO_PLAN }).createPlan({ doc: root.ownerDocument, root, idPrefix, snapshot: () => s.snapshot, messages: () => history.messages(), me, role,
       running: () => running() || s.settling, nameOf: (id) => c().nameOf(id), time: () => msgRow.timeText(clock()), timeText: msgRow.timeText, errorText,
-      decide: (payload) => call('conversationDecide', payload), send: (prompt) => ask(prompt, false), redraw: () => draw(), threadFoot: (id) => pop.footHtml(id, 'plan'), approvalFoot: (id) => pop.footHtml(id, 'approval', true), change: (patch) => run('prefs', 'conversationPreferences', patch),
+      decide: (payload) => call('conversationDecide', payload), send: (prompt) => outbox.ask(prompt, false), redraw: () => draw(), threadFoot: (id, repliesOnly) => pop.footHtml(id, 'plan', repliesOnly), approvalFoot: (id) => pop.footHtml(id, 'approval', true), change: (patch) => run('prefs', 'conversationPreferences', patch),
       blocked: () => connection() || (prefs.offline() ? 'model' : prefs.unanswerable() ? 'nogpu' : ''), popOpen: () => composerPopOpen(), announce: (text) => { regions.announce.textContent = text; } });
     const approvals = approvalParts.createApprovals({ snapshot: () => plan.visible(s.snapshot), send: (payload) => call('conversationDecide', payload), me, mayAnswer: () => mayWrite() && !s.disposed,
       youOr: (id) => (id === me() ? jt('team.conv.you', 'You') : c().nameOf(id)), nameOf: (id) => c().nameOf(id), errorText, timeText: () => msgRow.timeText(clock()), receiptHtml: box.receiptHtml,
@@ -161,13 +161,13 @@
     const execSoon = () => { if (execTimer === null && !s.disposed && !s.closed) execTimer = timers.set(() => { execTimer = null; if (!s.disposed) draw(); }, LIVE_EVERY_MS); };
     const ch = channel.createChannel({ s, history, approvals, rows, clock, me, nameOf: (id) => c().nameOf(id), role, mayWrite, canStop, gpuWait, running, streamId, asking, projectName, modelName, exec: execLive,
       liveText: () => liveCache.text, liveStreamKey: () => (fastLane ? fastLane.key() : ''), notes: () => prefs.notes(history.messages()), under: (item, noted) => acts.under(item, noted), underKey: () => acts.underKey(), placed: (id) => acts.placed(id), plan, idPrefix,
-      stepNotes: (item) => acts.stepNotes(item) });
+      stepNotes: (item) => acts.stepNotes(item), settledMessages: (item) => acts.settledMessages?.(item) || item.messages, mayWatch: () => pop.mayWatch(), outbox: { rows: () => outbox.rows(), items: () => outbox.items(), footOf: (i) => outbox.footOf(i), pendingHtml: (h) => outbox.pendingHtml(h), reconcile: (held) => outbox.reconcile(held), version: () => outbox.version() }, pinned: () => view.pinned() });
 
     // ------------------------------------------------------------ markup
 
     // Why this member cannot rename now (row 223 C11: every writer may).
     const renameBlock = () => (mayWrite() ? '' : jt('team.projects.renameReader', 'Only writers and admins can rename'));
-    const headHtml = () => parts.headHtml({ board, projectId, projectName: projectName(), titleHtml: () => titles.html(), standing: standingText(), find: find.head(), files: paths.headButton(catchUp.buttonHtml()), acts: acts.headHtml(), list: c().showList || '' });
+    const headHtml = () => parts.headHtml({ board, projectId, projectName: projectName(), titleHtml: () => titles.html(), standing: standingText(), find: find.head(), files: paths.headButton(catchUp.buttonHtml()), acts: acts.headHtml(), list: c().showList || '', ticket: acts.ticketHtml() });
 
     // Nobody serves: connected, the GPU list read, none online and unpaused (an unread list claims nothing). The Board's column gets the sentence alone.
     function gpuState() {
@@ -182,7 +182,7 @@
     function boxState() {
       return { connection: connection(), batch: approvals.batch(), role: role(), running: running() || s.settling, busy: s.busy.has('box'), note: s.note,
         boardHint: board && boardNow() ? String(board.hint || '') : '', gpu: gpuState(), board: Boolean(board), prefs: refsUi.join(plan.join(prefs.box())), files: paths.enabled(), idPrefix,
-        jenny: !board && JENNY.test(boxText()), kept: approvals.keptHtml(), staged: staged.count(), stagedWhy: staged.blockReason(), canStop: canStop(), refsHint: refsUi.hint(), ...plan.box(),
+        jenny: !board && JENNY.test(boxText()), kept: approvals.keptHtml(), staged: outbox.stagedCount(), stagedWhy: staged.blockReason(), canStop: canStop(), refsHint: refsUi.hint(), ...plan.box(),
         empty: !boxText().trim() };
     }
     // X3: a list or popover of the box is open (the @ or # list on the field, a chip's popover or the Board list): Shift+Tab and Escape are theirs.
@@ -199,8 +199,11 @@
       toolbar: part('toolbar'), left: part('left'), bar: part('bar'), below: part('below'), rule: part('rule'), field: q('[id="' + idPrefix + box.BOX_ID + '"]') };
     const scroller = q('.team-conv__scroll');
     const jump = q('.chat-jump-latest');
+    const view = logView.createLogView({ scroller, button: jump, label: jump.getAttribute('aria-label') || '', content: () => [regions.log, regions.live], frames: { request: frames.request, cancel: frames.cancel } });
+    const loading = logView.createLoading({ log: scroller, host: q('.team-conv__stage'), timers });
+    const say = logView.createSay(region('arrivals'), (id) => c().nameOf(id));
     // Row 221: a waiting approval is answered in the dock directly above the message box (renderer-team-project-approvals.js).
-    approvals.mount({ timeline: regions.live, composer: q('.team-composer-root'), focus: () => focusBox(), shown: () => { drawBox(); follow(); } });
+    approvals.mount({ timeline: regions.live, composer: q('.team-composer-root'), focus: () => focusBox(), shown: () => { drawBox(); view.follow(); } });
     const copier = parts.createCopy({ timers, view: root.ownerDocument.defaultView, say: (text) => { s.note = text; s.noteWait = true; drawBox(); } });
     const questions = parts.createQuestions({ log: root, asking, send: call, mayAnswer: mayWrite, errorText, answered: (ref) => { remember(s.answeredQ, ref, true); draw(); focusBox(); } });
     const titles = parts.createTitle({ head: regions.head, named, shown: title, reason: renameBlock, rename: (next) => call('conversationRename', { title: next }), errorText, redraw: () => { drawHead(); drawBox(); },
@@ -208,9 +211,9 @@
       renamed: (next) => { if (s.snapshot) s.snapshot = { ...s.snapshot, session: { ...s.snapshot.session, title: next } }; } });
     let firstOpen = null; // the open's promise: a landing waits for the chat's first snapshot (row 223 Phase 7, C13)
     const landing = landings.createPage({ root, scroller, host: regions.box, timers, ready: () => Promise.resolve(firstOpen).then(() => !s.error && !s.disposed), messages: () => history.messages(),
-      turns: () => ch.view().turns, more: () => history.more(), earlier, moved: () => onScroll(), changes: (opts) => pop.openChanges(opts) });
+      turns: () => ch.view().turns, more: () => history.more(), earlier, moved: () => view.scrolled(), changes: (opts) => pop.openChanges(opts) });
     const pop = sides.createSide({ s, ch, popper: () => popper, host: regions.pop, root, scroller, board, questions, asking, mayAnswer: mayWrite, draw, earlier, stop, focusBox, renders, tint: landing.tint,
-      memoryKey: draftKey, teamId, projectId, sessionId, listen: (fn) => (typeof store.subscribe === 'function' ? store.subscribe(fn) : () => {}), projectName, call: (method, payload) => store.call(method, payload), filesOk: () => paths.enabled(), field: () => boxEls.field, onFindRefresh: (now) => find.refresh(now), redraw: () => { ch.invalidate(); s.patchLog = true; draw(); s.patchLog = false; }, threads: {
+      memoryKey: draftKey, teamId, projectId, sessionId, listen: (fn) => (typeof store.subscribe === 'function' ? store.subscribe(fn) : () => {}), projectName, call: (method, payload) => store.call(method, payload), filesOk: () => paths.enabled(), rawOk: () => typeof store.team === 'function' && Boolean((store.team(teamId) || {}).fileRaw), field: () => boxEls.field, onFindRefresh: (now) => find.refresh(now), redraw: () => { ch.invalidate(); s.patchLog = true; draw(); s.patchLog = false; }, threads: {
         files: attachments, stage, call: (method, payload) => call(method, { project_id: projectId, ...payload }), me, mayWrite, online: () => !connection(), nameOf: (id) => c().nameOf(id), avatarOf: (id) => (c().avatarOf ? c().avatarOf(id) : null), roleOf: (id) => acts.roleOf(id), timeText: msgRow.timeText,
         markdown: (text, mentions) => markdown(text, mentions), people: () => acts.mentionable(), errorText, messages: () => history.messages(), createReactions: (opts) => room.createReactions({ teamId, sessionId, ...opts }) } });
     // Row 223: the @ list holds Jenny, then the project's members who can read this conversation, then its files.
@@ -235,6 +238,10 @@
       call: (method, payload) => call(method, { project_id: projectId, ...payload }), redraw: () => drawBox(), focusBox, say: (text) => { s.note = text; } });
     const typing = room.createTyping({ timers, clock, me, send: () => call('conversationTyping', { project_id: projectId }), changed: () => drawTyping() });
     const staged = room.createStaged({ ...stage, changed: () => drawBox() });
+    const outbox = outboxes.createOutbox({ memory: waitingSends, key: draftKey, projectId, board: Boolean(board), field: () => boxEls.field, stagedHost: () => boxEls.staged, s, staged, refsUi, nextUp, me, clock, mayWrite, connection, errorText, sendPayload,
+      messages: () => history.messages(), tell: (text) => { region('arrivals').textContent = text; }, names: () => names, setNames: (next) => { names = next || new Map(); }, dropKept: () => approvals.dropKept(), saveDraft: (now) => saveDraft(now), pin: () => view.pin(), draw: () => draw(), drawBox: () => drawBox(),
+      call: (method, payload) => store.call(method, { ...ids, ...payload }), run: (key, method, payload) => run(key, method, payload), held: () => held(), running: () => running(), queued: () => ((s.snapshot && s.snapshot.queue) || []).length,
+      writes: () => teamModule('rendererTeamChatWrites', './renderer-team-chat-writes'), freshId, clean: column.clean, promptMax: box.PROMPT_MAX, againWhy: () => parts.sendAgainWhy(root.ownerDocument, connection(), prefs.box().above) });
     const intake = board ? null : staged.intake({ field: boxEls.field, host: q('.team-conv'), overlay: q('.team-conv__stage'), skip: regions.pop, ready: () => mayWrite() && !s.closed && !s.error, online: () => !connection(),
       offline: () => { s.note = jt('team.attach.dropOffline', 'Files need the team online'); s.noteWait = false; drawBox(); } }); // C3: paste and drop
     jump.toggleAttribute('inert', true);
@@ -243,7 +250,7 @@
     void kept.restore((text) => { if (!boxEls.field.value) { boxEls.field.value = text; drawBox(); } });
 
     function focusTarget() {
-      return (!boxEls.composer.hidden && boxEls.field) || Array.from(regions.box.querySelectorAll('button:not([disabled])')).find((b) => !b.closest('.approval-dock')) || q('.team-back');
+      return (!boxEls.composer.hidden && boxEls.field) || Array.from(regions.box.querySelectorAll('button:not([disabled], [aria-disabled="true"])')).find((b) => !b.closest('.approval-dock') && boxEls.locked.hidden) || q('.team-back'); // a locked box takes no focus
     }
     function focusBox() { const el = focusTarget(); if (el && typeof el.focus === 'function') el.focus({ preventScroll: true }); }
     const focusedIn = (el) => { const active = root.ownerDocument.activeElement; const key = active && el.contains(active) ? keyOf(active) : ''; return key === '|' ? '' : key; };
@@ -297,27 +304,20 @@
       for (const name of Object.keys(shown)) if (boxEls[name].hidden === shown[name]) { boxEls[name].hidden = !shown[name]; wrote = true; }
       if (boxEls.shell.dataset.sendLifecycle !== made.lifecycle) boxEls.shell.dataset.sendLifecycle = made.lifecycle;
       parts.paintRule(boxEls, made);
-      const placeholder = box.placeholderOf(named(), plan.on());
+      const placeholder = (!plan.on() && acts.ticketHint()) || box.placeholderOf(named(), plan.on());
       if (boxEls.field.placeholder !== placeholder) { boxEls.field.placeholder = placeholder; boxEls.field.setAttribute('aria-label', placeholder); }
       drawTyping();
+      outbox.hideChips();
       if (!wrote) return;
       renders.box += 1;
       refocus(regions.box, had);
     }
     // #team's typing line above the box; its height is kept by CSS, so its words come and go without a jump.
     function drawTyping() { const text = typing.text((id) => c().nameOf(id)); if (boxEls.typing.textContent !== text) boxEls.typing.textContent = text; }
-    function showJump() {
-      const visible = String(!pinned);
-      if (jump.dataset.visible === visible) return;
-      jump.dataset.visible = visible;
-      jump.toggleAttribute('inert', pinned);
-    }
-    function follow() { if (pinned) scroller.scrollTop = scroller.scrollHeight; }
-    function onScroll() { pinned = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - PIN_SLACK; showJump(); }
     // While the running turn's line shows a time, its row (and an open popover) is drawn again each second.
     function armTick() {
       if (!ticking || s.disposed || s.closed || s.error) { if (tick !== null) { timers.clear(tick); tick = null; } return; }
-      if (tick === null) tick = timers.set(() => { tick = null; if (!s.disposed) { const v = ch.view(); writeLive(v); pop.paint(v); follow(); } }, TICK_MS);
+      if (tick === null) tick = timers.set(() => { tick = null; if (!s.disposed) { const v = ch.view(); writeLive(v); pop.paint(v); view.follow(); } }, TICK_MS);
     }
     function writeLive(v) {
       if (s.stream && s.stream.text !== liveCache.text) { liveCache.text = s.stream.text; if (s.stream.text) liveCache.at = clock(); }
@@ -345,11 +345,15 @@
       pop.paint(v);
       find.refresh();
       drawBox();
-      follow();
+      view.follow();
+      view.keep();
+      loading.set(!s.snapshot && !s.error && !s.closed);
     }
-    fastLane = parts.createLiveFastLane({ s, ch, live: liveCache, regions, pop, follow, clock, timers, frames, liveMarkdown, every: LIVE_EVERY_MS });
+    fastLane = parts.createLiveFastLane({ s, ch, live: liveCache, regions, pop, follow: () => view.follow(), clock, timers, frames, liveMarkdown, every: LIVE_EVERY_MS });
     const painter = parts.createPainter({ s, live: liveCache, timers, frames, clock, draw, every: LIVE_EVERY_MS, fastLane });
-    const { take, onEvent } = intakes.createIntake({ s, history, typing, nextUp, rulesWatch, approvals, pop, plan, titles, kept, staged, ch, painter, fastLane, clock, remember, filesChanged, questionsIn, running, authorOf, draw, stopClock, exec: execLive, execSoon });
+    const { take, onEvent, changed, stopFiles } = intakes.createIntake({ s, history, typing, nextUp, rulesWatch, approvals, pop, plan, titles, kept, staged, ch, painter, fastLane, clock, remember, filesChanged, questionsIn, running, authorOf, draw, stopClock, exec: execLive, execSoon, timers, projectId, outbox,
+      arrived: (fresh) => { const others = fresh.filter((m) => authorOf(m) !== me()); view.arrived(others.length); say(others.filter((m) => m.role !== 'assistant').map((m) => ({ who: c().nameOf(authorOf(m)), text: m.content }))); } });
+    const unlisten = outbox.listen(() => { if (s.disposed) return; outbox.apply(); draw(); });
 
     // ------------------------------------------------------------ data
 
@@ -374,7 +378,7 @@
         opening = false;
         // Closed before the open answered: the close already went, and this one covers an open that landed after it.
         if (s.disposed) { if (answer.ok) void store.call('conversationClose', ids); return; }
-        if (answer.ok) { s.error = ''; retried = false; take(answer.snapshot); pinned = true; } else s.error = errorText(answer.error);
+        if (answer.ok) { s.error = ''; retried = false; take(answer.snapshot); view.pin(); } else s.error = errorText(answer.error);
         draw();
       }, () => { opening = false; });
     }
@@ -401,56 +405,16 @@
       if (!(await reading)) return false;
       const below = scroller.scrollHeight - scroller.scrollTop;
       draw();
-      if (!pinned) scroller.scrollTop = Math.max(0, scroller.scrollHeight - below);
-      follow();
+      if (!view.pinned()) scroller.scrollTop = Math.max(0, scroller.scrollHeight - below);
+      view.follow();
+      view.note();
       return true;
     }
 
     // `now`: the box was emptied by a send, which is written without the pause.
     const saveDraft = (now = false) => kept.save(boxEls.field.value, now);
-    // The box emptied after a send, when nothing more was typed while it was out.
-    function sent(text) {
-      if (boxEls.field.value !== text) return;
-      boxEls.field.value = '';
-      names = new Map(); approvals.dropKept();
-      saveDraft(true);
-    }
     // What blocks an ask now (the team not online, the picked model offline), said in the box. A post waits only for the team (audit 4a).
     const held = () => Boolean(prefs.offline() || connection());
-    // Enter: a message to the team (row 223 C2). Mentions are the teammates picked from the @ list whose names are still in the text.
-    async function post() {
-      const text = boxEls.field.value;
-      if (!text.trim() || connection() || staged.count() || !mayWrite()) return;
-      const writes = teamModule('rendererTeamChatWrites', './renderer-team-chat-writes');
-      const wire = writes ? writes.toWire(text.trim(), names) : text.trim();
-      if (wire.length > MESSAGE_MAX) { s.note = jt('team.conv.tooLong', 'That message is too long to send.'); drawBox(); return; }
-      const mentions = writes ? writes.tokenIds(wire).filter((id) => id.startsWith('member_')).slice(0, 16) : [];
-      const answer = await run('box', 'conversationMessagePost', { project_id: projectId, text: wire, ...(mentions.length ? { mentions } : {}), client_message_id: freshId(), ...refsUi.payload() });
-      if (answer && answer.ok) { sent(text); refsUi.sent(); drawBox(); } // the host took the links: their chips go
-    }
-    // Ask Jenny: the box's text or `prompt` (a failed turn's, Build it's), with the staged files; while she runs it joins Next up (a full one is said, the text stays).
-    // Row 249 D3: Send again carries the failed prompt's own files (`files`, its saved attachment records) by id, never the box's.
-    async function ask(prompt, fromBox = true, again = []) {
-      const text = fromBox ? boxEls.field.value : String(prompt || '');
-      const trimmed = text.trim();
-      if (!trimmed || !mayWrite()) return;
-      if (held()) { if (!fromBox) { s.note = parts.sendAgainWhy(root.ownerDocument, connection(), prefs.box().above); s.noteWait = true; drawBox(); } return; }
-      if (trimmed.length > box.PROMPT_MAX) { s.note = jt('team.conv.tooLong', 'That message is too long to send.'); drawBox(); return; }
-      if ((running() || ((s.snapshot && s.snapshot.queue) || []).length) && nextUp.waitsTooLong(trimmed)) { s.note = nextUp.tooLongText(); drawBox(); return; }
-      const files = fromBox ? (board ? [] : staged.ids()) : again.map((f) => f.id);
-      if (fromBox && !board && staged.blockReason()) { s.note = staged.blockReason(); drawBox(); return; }
-      const answer = await run('box', 'conversationSend', { ...sendPayload(trimmed), ...(files.length ? { attachment_ids: files } : {}) });
-      if (!answer || !answer.ok) {
-        if (answer && !fromBox && again.length && /^attachment_/.test(String((answer.error || {}).reason || ''))) { filesGone(text, again); return; }
-        if (answer) { if (fromBox) staged.refused(answer.error); if (refsUi.refused(answer.error)) { s.note = ''; drawBox(); } }
-        return; // a board gone: the chip says why
-      }
-      if (fromBox && files.length) staged.clearSent(files);
-      if (answer.queued) nextUp.mine(answer.queue_id); else s.asked = true;
-      if (fromBox) { sent(text); refsUi.askedWithChips(); } // an ask takes no links: they wait for the next team message
-      pinned = true;
-      draw();
-    }
     // Row 259 F13: send an existing teammate message to Jenny without posting a duplicate.
     function askJennyBlock() { const st = sendState.decide({ ...boxState(), empty: false, staged: 0, stagedWhy: '' }).ask; return st.enabled ? '' : st.reason; }
     async function askJennyMessage(id) {
@@ -458,25 +422,16 @@
       const answer = await run('box', 'conversationMessageAskJenny', { project_id: projectId, message_id: id });
       if (!answer || !answer.ok) return;
       if (answer.queued) nextUp.mine(answer.queue_id); else s.asked = true;
-      pinned = true;
+      view.pin();
       draw();
     }
-    // Row 249 D3: the host no longer has a failed prompt's files for this device (expired after a day, or sent from another
-    // PC). Nothing is sent without them: the prompt goes into an empty box (never over a draft) and the note names them.
     const filesOf = (m) => (Array.isArray(m.attachments) ? m.attachments : []).filter((f) => f && typeof f.id === 'string' && f.id).slice(0, 8);
-    function filesGone(text, files) {
-      if (!boxEls.field.value.trim()) { boxEls.field.value = text; saveDraft(true); }
-      const names = files.map((f) => column.clean(f.display_name, 120)).filter(Boolean).join(', ') || jt('team.conv.againFilesSome', 'its files');
-      s.note = jt('team.conv.againFiles', 'Not sent: {files} can no longer be sent from here. Attach them again, then send.', { files: names });
-      s.noteWait = false;
-      drawBox();
-    }
     // Enter asks Jenny when the text names her, and always on the Board's column; Ctrl+Enter and Ask Jenny ask. The decision the buttons
     // are drawn from decides first: a held action sends nothing, and a held Ctrl+Enter says why (a held primary's reason is in the rule).
     function submit(askJenny) {
       const d = sendState.decide(boxState());
       const kind = askJenny ? 'ask' : d.primary;
-      if (d[kind].enabled) return kind === 'ask' ? ask() : post();
+      if (d[kind].enabled) return kind === 'ask' ? outbox.ask() : outbox.post();
       const why = sendState.keyNote(d, kind);
       if (why) { s.note = why; s.noteWait = false; drawBox(); }
       return null;
@@ -504,15 +459,17 @@
         case 'stop': stop(); return;
         case 'allow-all': case 'deny-all': void approvals.decideBatch(action === 'allow-all'); return;
         case 'rename': if (!s.closed && !s.error) titles.start(); return;
-        case 'turn-open': case 'steps-toggle': case 'turn-step': case 'thread-open': case 'thread-reply': case 'changes-open': pop.act(action, target); return;
+        case 'turn-open': case 'steps-toggle': case 'turn-step': case 'thread-open': case 'thread-reply': case 'changes-open': case 'live-open': pop.act(action, target); return;
         case 'reopen': if (target.closest('[data-conv-region="log"]')) void open(); return;
-        case 'send-again': { const t = ch.view().turns.find((one) => one.id === target.dataset.turnId); if (t && t.prompt) void ask(String(t.prompt.content || ''), false, filesOf(t.prompt)); return; }
+        case 'send-again': { const t = ch.view().turns.find((one) => one.id === target.dataset.turnId); if (t && t.prompt) void outbox.ask(String(t.prompt.content || ''), false, filesOf(t.prompt)); return; }
+        case 'outbox-retry': void outbox.retry(target.dataset.outboxKey); return;
+        case 'outbox-delete': outbox.remove(target.dataset.outboxKey); focusBox(); return;
         case 'queue-edit': case 'queue-edit-save': case 'queue-edit-cancel': case 'queue-cancel': nextUp.click(action, target.dataset.queueId); return;
         case 'code': channel.fence(boxEls.field); saveDraft(); return;
         case 'copy': { const text = copyText(target.dataset.messageId || ''); if (text) void copier.copy(target, text); return; }
         case 'earlier': void earlier(); return;
         case 'find': find.open(); return;
-        case 'latest': pinned = true; follow(); showJump(); focusBox(); return;
+        case 'latest': view.jump(); focusBox(); return;
         default:
       }
     }
@@ -546,11 +503,12 @@
     const listeners = [['click', onClick], ['input', onInput], ['change', onInput], ['keydown', onKeydown], ['focusout', (event) => { titles.handle(event); plan.blur(event); }], ['focusin', (event) => rows.note(event, scroller)],
       ['submit', (event) => { event.preventDefault(); }]];
     for (const [type, handler] of listeners) root.addEventListener(type, handler);
-    scroller.addEventListener('scroll', onScroll);
+    scroller.addEventListener('scroll', view.scrolled);
     // The GPU list changing (a GPU shared or gone) redraws the box's parts only; the text field is never replaced.
     const gpuStore = (stores() || {}).getTeamStore;
     const stopGpu = typeof gpuStore === 'function' ? gpuStore().subscribe(() => { if (!s.disposed) drawBox(); }) : null;
     draw();
+    outbox.apply(); // an answer that came while the chat was closed
     firstOpen = open();
 
     return {
@@ -558,7 +516,7 @@
       // The team's projects changing can change this member's role here; the roster changes names.
       update(change) {
         if (!change || change.team_id !== teamId || s.disposed) return;
-        if (change.type === 'list') drawHead(); else if (change.type === 'board') { drawHead(); drawBox(); } else if (change.type === 'projects' || change.type === 'roster') { ch.invalidate(); if (change.type === 'roster') pop.refreshThread(); draw(); paths.refresh(); acts.refresh(); attachments.hydrate(); }
+        if (change.type === 'changes') changed(change); else if (change.type === 'list') drawHead(); else if (change.type === 'board') { drawHead(); drawBox(); } else if (change.type === 'projects' || change.type === 'roster') { ch.invalidate(); if (change.type === 'roster') pop.refreshThread(); draw(); paths.refresh(); acts.refresh(); attachments.hydrate(); }
         // The team back online after a failed open: one more try (Try again stays for the next).
         if (change.type === 'roster' && s.error && !retried && c().team.state === 'online') { retried = true; void open(); }
       },
@@ -576,7 +534,8 @@
         titles.close();
         kept.dispose();
         for (const [type, handler] of listeners) root.removeEventListener(type, handler);
-        scroller.removeEventListener('scroll', onScroll);
+        scroller.removeEventListener('scroll', view.scrolled);
+        unlisten(); view.dispose(); loading.dispose(); stopFiles();
         if (stopGpu) stopGpu();
         prefs.dispose();
         approvals.dispose();

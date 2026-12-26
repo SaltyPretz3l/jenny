@@ -149,8 +149,9 @@
   padding-inline-start: var(--chat-sprite-rail-offset);
   padding-inline-end: 0;
   /* Re-resolve on the column so breakpoint overrides of --chat-sprite-rail-offset
-     keep the sprite and thread toggles centered in the rail gutter. */
-  --_dot-offset: calc(var(--chat-sprite-rail-offset) / 2);
+     keep the sprite and thread toggles centered in the rail gutter. With no rail
+     (two panes, a phone width) the dot sits in the pane's own gutter, never on the text. */
+  --_dot-offset: max(8px, var(--chat-sprite-rail-offset) / 2);
 }
 
 /* Generate the scrim only while data-widget-modifier is present on the chat effect gutter;

@@ -102,6 +102,7 @@ class ScriptedElectron:
         self.electron_result = electron_result
         self.settles: list[tuple[str, str]] = []
         self.on_execute: Any = None
+        self.hook = "allow"
 
     def write(self, frame: dict[str, Any]) -> None:
         self.frames.append(frame)
@@ -119,6 +120,14 @@ class ScriptedElectron:
             return {"approved": bool(self.approve)}
         if method == RUNTIME_OPERATION_METHOD:
             phase = params.get("phase")
+            if params.get("kind") == "tool_hook":
+                # As Electron does: an asked call that reaches dispatch got its card.
+                decision = "allow" if phase == "start" and self.hook == "ask" else self.hook
+                answer = {"decision": decision, "reason": "Check it.", "note": "", "ran": True}
+                return {
+                    "schema_version": 1, "status": "ok", "operation_id": params["operation_id"],
+                    "tool_hook": answer,
+                }
             status = {"settle": "settled"}.get(phase, "granted")
             if phase == "settle":
                 self.settles.append((params["status"], params["cleanup"]))
@@ -383,6 +392,21 @@ def test_read_only_proposed_command_runs_on_run_without_a_second_card(root: Path
     assert electron.tool_events(TOOL_REQUEST_APPROVAL_METHOD) == []
     assert command_outcome(outcome)["status"] == "succeeded"
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize("decision", ["allow", "ask", "deny"])
+def test_the_owners_hook_also_guards_a_command_run_from_a_suggestion(
+    root: Path, decision: str
+) -> None:
+    calls: list[Any] = []
+    kernel = build_kernel(mcp_exec=lambda *a, **k: calls.append(a) or native_result(0))
+    electron = ScriptedElectron(approve=True)
+    electron.hook = decision
+    outcome = run(auto_params(root, tool_hooks=["pre"]), kernel, electron)
+    asks = electron.tool_events(TOOL_REQUEST_APPROVAL_METHOD)
+    assert len(asks) == (1 if decision == "ask" else 0)
+    assert len(calls) == (0 if decision == "deny" else 1)
+    assert command_outcome(outcome)["status"] == ("denied" if decision == "deny" else "succeeded")
 
 
 def test_approval_denied_runs_nothing_and_is_denied_not_failed(root: Path) -> None:

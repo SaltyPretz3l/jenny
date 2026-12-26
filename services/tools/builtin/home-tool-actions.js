@@ -414,7 +414,7 @@ function reminderUpsert(service, input, meta) {
   const when = state?.scheduleType === 'once_at' ? state.onceAt : state?.dailyAt || remindAt;
   return success({
     content: `${outcome.op === 'create' ? 'Added' : 'Updated'} reminder "${state?.label || 'Reminder'}"`
-      + ` for ${when}. At that time Jenny raises it as a notification while she is running,`
+      + ` for ${when}. Its id is "${outcome.entityId}". At that time Jenny raises it as a notification while she is running,`
       + ' and it is listed on Home.'
       + `${outcome.journaled === false
         ? ' It could NOT be added to the undo journal, so it cannot be undone from Home.'

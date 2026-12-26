@@ -33,6 +33,20 @@ test('relative paths keep decorating exactly as before, flag or no flag', () => 
   assert.equal(code.hasAttribute('data-chat-path-kind'), false);
 });
 
+test('a named link to a project file opens like a path chip; a web or in-page link is left alone', () => {
+  const root = decorate('<p><a data-md-file="docs/guide.md:12">the guide</a> <a href="https://x.test/a.md">web</a>'
+    + ' <a data-md-file="src/a.js"><code>src/a.js</code></a></p>');
+  const [file, web, coded] = root.querySelectorAll('a');
+  assert.equal(file.getAttribute('data-chat-path-open'), 'docs/guide.md');
+  assert.equal(file.getAttribute('data-chat-path-line'), '12');
+  assert.equal(file.getAttribute('role'), 'link');
+  assert.equal(file.getAttribute('title'), 'docs/guide.md:12');
+  assert.equal(file.textContent, 'the guide');
+  assert.equal(web.hasAttribute('data-chat-path-open'), false);
+  assert.equal(coded.hasAttribute('data-chat-path-open'), false, 'the path inside is the chip');
+  assert.equal(root.querySelectorAll('[data-chat-path-open]').length, 2);
+});
+
 test('absolute inline paths stay plain until absolute links are published on', (t) => {
   const html = '<p><code>G:\\ws\\src\\a.js</code></p>';
   assert.equal(decorate(html).querySelector('[data-chat-path-open]'), null, 'no provider');

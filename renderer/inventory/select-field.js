@@ -128,6 +128,36 @@
       + '</label>';
   }
 
+  var CUT_MARK = 'data-cut-tooltip';
+
+  /* Row text the closed control cannot show in full becomes its tooltip; an authored one is left alone. */
+  function syncCutTooltip(select, overList) {
+    var ours = select.hasAttribute(CUT_MARK);
+    if (!ours && select.hasAttribute('data-tooltip')) return;
+    var shown = select.querySelector('selectedcontent') || select;
+    var chosen = select.selectedOptions && select.selectedOptions[0];
+    if (!overList && chosen && shown.scrollWidth > shown.clientWidth) {
+      select.setAttribute('data-tooltip', chosen.textContent);
+      select.setAttribute(CUT_MARK, '');
+    } else if (ours) {
+      select.removeAttribute('data-tooltip');
+      select.removeAttribute(CUT_MARK);
+    }
+  }
+
+  /* Delegated for every select. Install before the tooltip handlers on the same root:
+   * they read the attribute in the same capture pass. */
+  function initCutTooltipHandlers(rootEl) {
+    function onEvent(e) {
+      var select = e.target && e.target.closest ? e.target.closest('select') : null;
+      if (!select || select.multiple || select.size > 1) return;
+      syncCutTooltip(select, Boolean(e.target.closest('option, optgroup')));
+      if (e.type === 'change' && globalThis.inventoryTooltip) globalThis.inventoryTooltip.refresh(select);
+    }
+    ['mouseenter', 'focusin', 'change'].forEach(function (type) { rootEl.addEventListener(type, onEvent, true); });
+  }
+
+  selectField.initCutTooltipHandlers = initCutTooltipHandlers;
   selectField.optionsMarkup = optionsMarkup;
   selectField.escapeHtml = escapeHtml;
   selectField.sanitizeToken = sanitizeToken;

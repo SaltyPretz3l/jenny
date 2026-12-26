@@ -430,3 +430,17 @@ test('23. stateOf with unchanged manifests does not open them again; an edit mak
   assert.ok(opened.length > first, 'a changed file is read again');
   assert.equal(h.dep.stateOf(P).state, 'stale');
 });
+
+test('JB-499: each build is tracked, and one whose container was not confirmed gone is reported as unconfirmed', async (t) => {
+  const closed = [];
+  const h = setup(t, { gate: () => ({ ok: true, track: () => (confirmed) => closed.push(confirmed) }) });
+  nodeProject(h);
+  await prepareOk(h);
+  assert.deepEqual(closed, [true]);
+  const before = h.announced.length;
+  await h.dep.start(P, ACTOR);
+  h.builds.at(-1).job.reject(Object.assign(sandboxError('sandbox_cleanup_unconfirmed'), { cleanupUnconfirmed: true }));
+  await h.announceCount(before + 2);
+  assert.deepEqual(closed, [true, false]);
+  assert.equal(h.dep.stateOf(P).reason, 'team_dep_failed');
+});

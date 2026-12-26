@@ -373,7 +373,7 @@
         const nextBackdrop = probe.firstElementChild;
         const nextSection = nextBackdrop && nextBackdrop.firstElementChild;
         if (nextSection) mountRoot.replaceChildren(nextSection);
-        else mountRoot.innerHTML = '';
+        else mountRoot.replaceChildren();
         lastHtml = html;
         currentKey = nextKey;
         currentSig = spec.sig;

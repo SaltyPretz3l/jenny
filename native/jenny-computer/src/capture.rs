@@ -12,7 +12,7 @@ use base64::Engine;
 use serde_json::{json, Value};
 
 use crate::protocol::{ErrorCode, ProtoError, Request};
-use image::{FitError, Rect, Rgba};
+use image::{FitError, Mark, Rect, Rgba};
 
 pub const BUILT: bool = true;
 
@@ -59,14 +59,95 @@ fn capture_failed(message: &str) -> ProtoError {
     ProtoError::new(ErrorCode::CaptureFailed, message)
 }
 
+/// The window a computer-use picture was taken of must still be the granted program's (a closed window's
+/// handle can be given to another program's window) and must not run as administrator. Asked after the
+/// frame, which is then thrown away.
+#[cfg(all(windows, feature = "input"))]
+fn check_program(hwnd: u64, program: &str) -> Result<(), ProtoError> {
+    use crate::input::identify::identify;
+    judge_program(&identify(hwnd).identity(), program)
+}
+
+/// Whether a picture of a window that is `now` this program's may be handed out under a grant for `program`.
+#[cfg(all(windows, feature = "input"))]
+fn judge_program(now: &crate::input::check::Identity, program: &str) -> Result<(), ProtoError> {
+    use crate::input::check::normalize_path;
+    let same = now.program.as_deref().map(normalize_path) == Some(normalize_path(program));
+    if !same {
+        return Err(ProtoError::new(
+            ErrorCode::NoSuchWindow,
+            "the window belongs to another program now",
+        ));
+    }
+    if now.elevated {
+        return Err(ProtoError::refused(
+            "elevated",
+            "the window runs as administrator",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(not(all(windows, feature = "input")))]
+fn check_program(_hwnd: u64, _program: &str) -> Result<(), ProtoError> {
+    Err(ProtoError::not_built("capture with a program"))
+}
+
+fn parse_mark(req: &Request) -> Result<Option<Mark>, ProtoError> {
+    let Some(value) = req.args.get("mark") else {
+        return Ok(None);
+    };
+    if value.is_null() {
+        return Ok(None);
+    }
+    let Some(map) = value.as_object() else {
+        return Err(ProtoError::bad_request("mark must be a point"));
+    };
+    let x = map
+        .get("x")
+        .and_then(Value::as_u64)
+        .and_then(|v| u32::try_from(v).ok());
+    let y = map
+        .get("y")
+        .and_then(Value::as_u64)
+        .and_then(|v| u32::try_from(v).ok());
+    // Optional: the size of the picture the point was chosen on (JB-531).
+    let size = |key: &str| match map.get(key) {
+        None => Ok(None),
+        Some(value) => value
+            .as_u64()
+            .and_then(|v| u32::try_from(v).ok())
+            .map(Some)
+            .ok_or_else(|| ProtoError::bad_request("mark width and height must be integers")),
+    };
+    let frame = size("width")?.zip(size("height")?);
+    match (x, y) {
+        (Some(x), Some(y)) => Ok(Some(Mark { x, y, frame })),
+        _ => Err(ProtoError::bad_request(
+            "mark must have non-negative integer x and y",
+        )),
+    }
+}
+
 /// `capture`.
 pub fn capture(req: &Request) -> Result<Value, ProtoError> {
     let hwnd = req.hwnd_arg()?;
     let max_long_edge = req.u64_arg("max_long_edge", DEFAULT_LONG_EDGE, 64, 4096)?;
     let max_bytes = req.u64_arg("max_bytes", DEFAULT_MAX_BYTES, 65_536, DEFAULT_MAX_BYTES)?;
     let area = parse_area(req.opt_str_arg("area")?)?;
+    let program = req.opt_str_arg("program")?;
+    let mark = parse_mark(req)?;
     let grabbed = wgc::grab(hwnd, area == Area::Client)?;
-    finish(grabbed, area, max_long_edge as u32, max_bytes as usize)
+    if let Some(program) = program {
+        check_program(hwnd, program)?;
+    }
+    finish(
+        grabbed,
+        area,
+        max_long_edge as u32,
+        max_bytes as usize,
+        mark,
+    )
 }
 
 /// Crop, scale, encode under the cap and build the result.
@@ -75,6 +156,7 @@ fn finish(
     area: Area,
     max_long_edge: u32,
     max_bytes: usize,
+    mark: Option<Mark>,
 ) -> Result<Value, ProtoError> {
     let frame_width = grabbed.frame.width;
     let picture = match (area, grabbed.geometry) {
@@ -96,13 +178,33 @@ fn finish(
         ),
         FitError::Encode => ProtoError::new(ErrorCode::Internal, "png encoding failed"),
     })?;
+    // Signature always hashes the unmarked pixels so moving the crosshair never fakes a screen change.
+    let sig = image::signature(&fitted.picture.data);
+    let (png, marked) = if let Some(mark) = mark {
+        // On a picture of another size the point is on other pixels: draw nothing (JB-531).
+        let size = (fitted.picture.width, fitted.picture.height);
+        let same_picture = mark.frame.is_none_or(|frame| frame == size);
+        if same_picture && mark.x < size.0 && mark.y < size.1 {
+            let mut copy = fitted.picture.clone();
+            image::draw_crosshair(&mut copy, mark);
+            match image::encode_png(&copy) {
+                Ok(bytes) if bytes.len() <= max_bytes => (bytes, true),
+                _ => (fitted.png, false),
+            }
+        } else {
+            (fitted.png, false)
+        }
+    } else {
+        (fitted.png, false)
+    };
     let scale = f64::from(fitted.picture.width) / f64::from(source_width.max(1));
     Ok(json!({
-        "png_base64": base64::engine::general_purpose::STANDARD.encode(&fitted.png),
+        "png_base64": base64::engine::general_purpose::STANDARD.encode(&png),
         "width": fitted.picture.width,
         "height": fitted.picture.height,
         "scale": scale,
-        "signature": image::signature(&fitted.picture.data),
+        "signature": sig,
+        "marked": marked,
     }))
 }
 
@@ -127,10 +229,13 @@ mod tests {
         for args in [
             r#","hwnd":1,"area":"screen""#,
             r#","hwnd":1,"area":3"#,
+            r#","hwnd":1,"program":3"#,
             r#","hwnd":1,"max_long_edge":63"#,
             r#","hwnd":1,"max_long_edge":4097"#,
             r#","hwnd":1,"max_bytes":65535"#,
             r#","hwnd":1,"max_bytes":2097153"#,
+            r#","hwnd":1,"mark":"here""#,
+            r#","hwnd":1,"mark":{"x":-1,"y":2}"#,
             r#","hwnd":"1""#,
             "",
         ] {
@@ -150,6 +255,26 @@ mod tests {
         let err =
             call(r#","hwnd":1,"area":"client","max_long_edge":64,"max_bytes":65536"#).unwrap_err();
         assert_eq!(err.code, ErrorCode::NoSuchWindow);
+    }
+
+    #[cfg(all(windows, feature = "input"))]
+    #[test]
+    fn a_picture_is_handed_out_only_for_the_granted_program_that_is_not_elevated() {
+        use crate::input::check::Identity;
+        let who = |program: Option<&str>, elevated| Identity {
+            pids: vec![7],
+            program: program.map(str::to_owned),
+            elevated,
+        };
+        let granted = r"C:\Games\Game.exe";
+        assert!(judge_program(&who(Some(r"c:\games\game.exe"), false), granted).is_ok());
+        for program in [Some(r"c:\games\other.exe"), None] {
+            let err = judge_program(&who(program, false), granted).unwrap_err();
+            assert_eq!(err.code, ErrorCode::NoSuchWindow);
+        }
+        // JB-456: an administrator's window is refused though the program is the granted one.
+        let err = judge_program(&who(Some(r"c:\games\game.exe"), true), granted).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Refused);
     }
 
     fn gradient(width: u32, height: u32) -> Rgba {
@@ -186,7 +311,7 @@ mod tests {
             frame: frame.clone(),
             geometry: None,
         };
-        let result = finish(grabbed, Area::Bounds, 100, 2 * 1024 * 1024).unwrap();
+        let result = finish(grabbed, Area::Bounds, 100, 2 * 1024 * 1024, None).unwrap();
         assert_eq!(result["width"], 100);
         assert_eq!(result["height"], 50);
         assert_eq!(result["scale"].as_f64().unwrap(), 0.5);
@@ -199,15 +324,35 @@ mod tests {
         // Same pixels, same signature.
         let again = finish(
             Grabbed {
+                frame: frame.clone(),
+                geometry: None,
+            },
+            Area::Bounds,
+            100,
+            2 * 1024 * 1024,
+            None,
+        )
+        .unwrap();
+        assert_eq!(again["signature"], result["signature"]);
+        // A click mark alters the encoded PNG pixels without changing the unmarked screen signature.
+        let marked = finish(
+            Grabbed {
                 frame,
                 geometry: None,
             },
             Area::Bounds,
             100,
             2 * 1024 * 1024,
+            Some(Mark {
+                x: 50,
+                y: 25,
+                frame: None,
+            }),
         )
         .unwrap();
-        assert_eq!(again["signature"], result["signature"]);
+        assert_eq!(marked["signature"], result["signature"]);
+        let (_minfo, marked_pixels) = decode(&marked);
+        assert_ne!(marked_pixels, pixels);
     }
 
     #[test]
@@ -228,7 +373,7 @@ mod tests {
             frame: gradient(200, 100),
             geometry: Some((bounds, client)),
         };
-        let result = finish(grabbed, Area::Client, 4096, 2 * 1024 * 1024).unwrap();
+        let result = finish(grabbed, Area::Client, 4096, 2 * 1024 * 1024, None).unwrap();
         assert_eq!(result["width"], 196);
         assert_eq!(result["height"], 69);
         // Nothing was downscaled, so the picture has one pixel per screen pixel.
@@ -258,9 +403,62 @@ mod tests {
             geometry: Some((bounds, client)),
         };
         // The 196-wide crop is fitted to 98 wide: half a picture pixel per screen pixel.
-        let result = finish(grabbed, Area::Client, 98, 2 * 1024 * 1024).unwrap();
+        let result = finish(grabbed, Area::Client, 98, 2 * 1024 * 1024, None).unwrap();
         assert_eq!(result["width"], 98);
         assert_eq!(result["scale"].as_f64().unwrap(), 0.5);
+        assert_eq!(result["marked"], false);
+
+        // In-bounds mark sets marked=true; out-of-bounds mark leaves marked=false.
+        let in_bounds = finish(
+            Grabbed {
+                frame: gradient(120, 80),
+                geometry: None,
+            },
+            Area::Bounds,
+            120,
+            2 * 1024 * 1024,
+            Some(Mark {
+                x: 40,
+                y: 30,
+                frame: None,
+            }),
+        )
+        .unwrap();
+        assert_eq!(in_bounds["marked"], true);
+        let oob = finish(
+            Grabbed {
+                frame: gradient(120, 80),
+                geometry: None,
+            },
+            Area::Bounds,
+            120,
+            2 * 1024 * 1024,
+            Some(Mark {
+                x: 120,
+                y: 30,
+                frame: None,
+            }),
+        )
+        .unwrap();
+        assert_eq!(oob["marked"], false);
+    }
+
+    #[test]
+    fn a_mark_for_a_picture_of_another_size_is_not_drawn() {
+        let marked = |mark: &str| {
+            let line = format!(r#"{{"id":1,"op":"capture","hwnd":1,"mark":{mark}}}"#);
+            let mark = parse_mark(&parse_request(&line).unwrap()).unwrap();
+            let grabbed = Grabbed {
+                frame: gradient(120, 80),
+                geometry: None,
+            };
+            finish(grabbed, Area::Bounds, 120, 2 * 1024 * 1024, mark).unwrap()["marked"] == true
+        };
+        assert!(marked(r#"{"x":40,"y":30}"#));
+        assert!(marked(r#"{"x":40,"y":30,"width":120,"height":80}"#));
+        // JB-531: the window was resized, so the point is on other pixels now.
+        assert!(!marked(r#"{"x":40,"y":30,"width":200,"height":80}"#));
+        assert!(!marked(r#"{"x":40,"y":30,"width":120,"height":100}"#));
     }
 
     #[test]
@@ -285,6 +483,7 @@ mod tests {
             Area::Client,
             4096,
             2 * 1024 * 1024,
+            None,
         )
         .unwrap_err();
         assert_eq!(err.code, ErrorCode::CaptureFailed);
@@ -310,6 +509,7 @@ mod tests {
             Area::Bounds,
             400,
             100,
+            None,
         )
         .unwrap_err();
         assert_eq!(err.code, ErrorCode::TooLarge);

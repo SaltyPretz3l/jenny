@@ -197,12 +197,12 @@
     return event;
   }
 
-  // Row 237 receipt (a system row, never an answer): the jobs a consumed mid-turn notice named, as ids,
-  // states, exit codes and a bounded command label. Null for any other system row.
-  function backgroundJobNoticePayload(message) {
-    if (normalizeKind(message) !== 'system_notice' || normalizeId(message.system_notice_kind) !== 'background_job_notice') return null;
-    const jobs = (Array.isArray(message.background_job_notice && message.background_job_notice.jobs)
-      ? message.background_job_notice.jobs : []).slice(0, 8).map((job) => ({
+  // Row 237 job receipt and row 244 failed-hook line (system rows, never answers). Null for any other system row.
+  function receiptNoticePayload(message) {
+    const subkind = normalizeKind(message) === 'system_notice' ? normalizeId(message.system_notice_kind) : '';
+    if (subkind === 'project_hook_notice') return { subkind, [subkind]: { failures: [].concat(message[subkind]?.failures || []).slice(0, 8) } };
+    if (subkind !== 'background_job_notice') return null;
+    const jobs = [].concat(message.background_job_notice?.jobs || []).slice(0, 8).map((job) => ({
       job_id: normalizeId(job && job.job_id), state: normalizeId(job && job.state),
       exit_code: Number.isInteger(job && job.exit_code) ? job.exit_code : null,
       command: String(job && job.command || '').slice(0, 120) })).filter((job) => job.job_id);
@@ -367,6 +367,7 @@
           status: 'pending_approval',
           payload: {
             approval_state: approvalState || 'pending',
+            ...(normalizeId(toolCall.approval_id) ? { approval_id: normalizeId(toolCall.approval_id) } : {}),
             ...(String(toolCall.policy_scope || '').trim() ? { policy_scope: String(toolCall.policy_scope).trim() } : {}),
             ...(String(toolCall.policy_consequence || '').trim() ? { policy_consequence: String(toolCall.policy_consequence).trim() } : {}),
             ...(String(toolCall.reason || '').trim() ? { reason: String(toolCall.reason).trim() } : {}),
@@ -968,7 +969,7 @@
           intra_message_order: 0,
           primary_message_id: messageId,
           source_message_ids: [messageId],
-          payload: backgroundJobNoticePayload(message) || { subkind: 'unknown_role', role, kind },
+          payload: receiptNoticePayload(message) || { subkind: 'unknown_role', role, kind },
         });
       }
 

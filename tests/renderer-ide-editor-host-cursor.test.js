@@ -103,3 +103,25 @@ test('fallback offsets clamp oversized columns to their requested line and overs
   assert.equal(offsetForLineColumn('abc\ndef', 1, 99), 3, 'column clamps to the end of line 1');
   assert.equal(offsetForLineColumn('abc\ndef', 99, 99), 7, 'line and column clamp to EOF');
 });
+
+test('a revealed line is kept in view while panels settle around the editor, then left alone', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { createEditorView } = require('../renderer/features/renderer-ide-editor-host-view');
+  const calls = [];
+  let onLayout = null;
+  const editor = {
+    setPosition() {}, focus() {},
+    revealPositionInCenter: (p) => calls.push(['center', p.lineNumber]),
+    revealPositionInCenterIfOutsideViewport: (p) => calls.push(['again', p.lineNumber]),
+    onDidLayoutChange: (cb) => { onLayout = cb; return { dispose() { onLayout = null; } }; },
+  };
+  const view = createEditorView({
+    getDom: () => ({}), getDoc: () => ({ model: {} }), getActivePath: () => 'src/app.js', getPrimaryEditor: () => editor,
+    editorShowing: () => editor, editorReads: {}, isTextDocument: () => true, getCursorInfo: () => null,
+  });
+  assert.equal(view.revealPosition('src/app.js', 42, 1), true);
+  onLayout();
+  assert.deepEqual(calls, [['center', 42], ['again', 42]]);
+  t.mock.timers.tick(1000);
+  assert.equal(onLayout, null, 'a later resize does not move what the user scrolled to');
+});

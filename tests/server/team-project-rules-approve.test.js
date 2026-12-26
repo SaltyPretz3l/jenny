@@ -67,6 +67,17 @@ test('always: ask files one request after the apply; a second ask by the same me
   assert.equal((await s.answer('carl', s.open(s.sP, { tool: 'edit_file' }), { always: 'ask' })).always_result.request_seq, 2);
 });
 
+// JB-439: the last line of defence, whatever the decision handler asked before.
+test('record asks the role itself: a writer saves no rule and a reader files no request', BOUNDED, async (t) => {
+  const s = await approveSetup(t);
+  const extra = { projectId: s.P, sessionId: s.sP, toolName: 'write_file' };
+  assert.deepEqual(s.h.rules.decisions.record({ ...extra, always: 'rule', memberId: s.member('carl') }), { ok: false, reason: 'role_forbidden' });
+  assert.deepEqual(s.h.rules.decisions.record({ ...extra, always: 'ask', memberId: s.member('rae') }), { ok: false, reason: 'role_forbidden' });
+  const listed = await s.listed();
+  assert.deepEqual([listed.rules, listed.requests, s.kinds()], [[], [], []]);
+  assert.deepEqual(s.h.rules.decisions.record({ ...extra, always: 'rule', memberId: s.member('alice') }), { ok: true, rule_seq: 1 });
+});
+
 test('a stale answer, a not-applied answer and approved: false with always write nothing', BOUNDED, async (t) => {
   const s = await approveSetup(t);
   const approval = s.open();
@@ -175,6 +186,14 @@ test('a team demotion to read-only closes the open rule requests of that member'
   const listed = await s.listed();
   assert.equal(listed.open_request_count, 0);
   assert.deepEqual(listed.requests, []);
+});
+
+test('JB-550: demoting a project writer to reader closes the open rule requests of that member', BOUNDED, async (t) => {
+  const s = await approveSetup(t);
+  assert.equal((await s.answer('carl', s.open(), { always: 'ask' })).always_result.request_seq, 1);
+  await s.h.ok(s.send('alice', 'team.project.members.setRole', { project_id: s.P, member_id: s.member('carl'), role: 'reader' }));
+  const listed = await s.listed();
+  assert.deepEqual([listed.open_request_count, listed.requests], [0, []]);
 });
 
 // ---- The port the backend consults ------------------------------------------------------------

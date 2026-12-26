@@ -53,6 +53,7 @@ from sidecar.runtime.server_shutdown import (
     log_shutdown_stage,
     shutdown_server_runtime,
 )
+from sidecar.runtime.stack_slot_requests import refuse_unusable_slot
 from sidecar.runtime.subprocess_manager import SubprocessManager
 from sidecar.runtime.telemetry import capture_exception
 
@@ -219,6 +220,8 @@ def main() -> None:
                     continue
                 if _mcp_dispatch.process_mcp_cancel_notification(message):
                     continue
+                if multiplexer and refuse_unusable_slot(message, _BRAIN_CONTAINER, multiplexer):
+                    continue
                 if method == "shutdown":
                     shutdown_request_started_at = perf_counter()
                     _mcp_dispatch.cancel_all_mcp_inspections()
@@ -267,8 +270,8 @@ def main() -> None:
                     lifecycle.close()  # before the acknowledgement: nothing lands after it
                 if multiplexer is not None:
                     if method == INITIALIZE_METHOD:
-                        from sidecar.runtime.chat_workspace_capabilities import sync_multiplexer_capabilities
-                        sync_multiplexer_capabilities(multiplexer, _BRAIN_CONTAINER)
+                        from sidecar.runtime import chat_workspace_capabilities as _caps
+                        _caps.sync_multiplexer_capabilities(multiplexer, _BRAIN_CONTAINER)
                     _send_outcome(outcome, multiplexer=multiplexer)
                 else:
                     _write_outcome_direct(outcome)
@@ -280,8 +283,8 @@ def main() -> None:
                             logger=logger,
                             message_reader_cls=BackgroundMessageReader,
                         )
-                        from sidecar.runtime.chat_workspace_capabilities import sync_multiplexer_capabilities
-                        sync_multiplexer_capabilities(multiplexer, _BRAIN_CONTAINER)
+                        from sidecar.runtime import chat_workspace_capabilities as _caps
+                        _caps.sync_multiplexer_capabilities(multiplexer, _BRAIN_CONTAINER)
                 if shutdown_requested:
                     ack_started_at = shutdown_request_started_at or perf_counter()
                     log_shutdown_stage(

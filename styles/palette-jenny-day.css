@@ -155,7 +155,6 @@
     linear-gradient(180deg, rgba(248, 252, 253, 0.96), rgba(228, 238, 240, 0.96)),
     rgba(238, 244, 246, 0.96);
   --surface-composer-signal-background: rgba(214, 226, 230, 0.86);
-  --surface-composer-mode-background: rgba(214, 226, 230, 0.82);
 
   --surface-auth-overlay: rgba(208, 220, 224, 0.78);
 
@@ -229,7 +228,7 @@
   --widget-approve-color: #062029;
 
   /* Composer — send pops Jenny-cyan */
-  --widget-placeholder-color: #516b75;
+  --widget-placeholder-color: #475e67;
   --widget-placeholder-focus-color: #3a5860;
   --widget-composer-mode-active-bg: rgba(79, 169, 176, 0.18);
   --widget-send-bg: linear-gradient(180deg, #5fc6cd, #4fa9b0);
@@ -242,7 +241,7 @@
   --widget-select-hover-color: #0a2329;
   --widget-select-option-bg: #ecf2f4;
   --widget-select-option-color: #0a2329;
-  --widget-composer-meta-color: #516b75;
+  --widget-composer-meta-color: #475e67;
   --widget-token-pill-bg: rgba(214, 226, 230, 0.7);
   --widget-token-pill-color: #3a5860;
 
@@ -283,7 +282,6 @@
   --widget-attachment-color: #0a2329;
   --widget-attachment-meta-color: #425962;
   --widget-attachment-remove-color: #3a5860;
-  --widget-attachment-clear-color: #425962;
 
   /* Popover badge & stop */
   --widget-stop-bg: rgba(200, 69, 60, 0.14);

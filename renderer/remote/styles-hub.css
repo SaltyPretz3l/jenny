@@ -1,0 +1,137 @@
+/* The Chats stop, Needs you, the approval, question and plan screens, diffs, pairing and Settings (row 229).
+ * Concatenated after styles.css by scripts/build-remote-pwa.js. Tokens and logical properties only. */
+
+/* ---- The one project the list is showing, with the way back to all ---- */
+.rp-only { display: flex; align-items: center; justify-content: space-between; gap: var(--space-5); min-block-size: 44px; padding-inline: var(--rp-gutter) var(--space-3); color: var(--text-secondary); font-size: var(--font-size-footnote); }
+.rp-only > span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rp-only .rp-morebtn { flex: none; margin: 0; }
+
+/* ---- Managing chats: a long press, the pin and the line with Undo ---- */
+/* The long press is the page's own, so the phone must not select the title or raise its own menu. */
+.rp-chatrow { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.rp-chatrow__pin { flex: none; color: var(--text-muted); }
+/* A line with a button takes its tap, also over a sheet (styles-files.css holds the plain line). */
+.rp-toast.rp-toast--act { z-index: 13; display: flex; align-items: center; gap: var(--space-5); padding-block: var(--space-2); text-align: start; pointer-events: auto; }
+.rp-toast--act > span { min-inline-size: 0; overflow-wrap: anywhere; }
+.rp-toast--act .btn { flex: none; min-block-size: 44px; }
+.rp-sheet__body .rp-notice { margin-inline: 0; }
+
+/* ---- One soft tray: what is waiting on you ---- */
+.rp-tray { margin: 0 var(--rp-gutter) var(--space-5); border-radius: var(--radius-md); background: var(--bg-surface-2); }
+.rp-tray .rp-row { border-block-end: 0; padding-inline: var(--space-6); }
+.rp-tray .rp-row__fact { white-space: pre-wrap; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+.rp-tray li + li { border-block-start: 1px solid var(--border-subtle); }
+.rp-tray__acts { display: flex; gap: var(--space-3); padding: 0 var(--space-6) var(--space-5); }
+.rp-tray__acts .btn { flex: 1; min-block-size: 44px; }
+.rp-receipt { display: flex; align-items: center; gap: var(--space-3); min-block-size: 44px; margin: 0; padding: 0 var(--space-6) var(--space-5); color: var(--text-secondary); font-size: var(--font-size-footnote); font-weight: 500; }
+.rp-receipt[data-decision="allow"] .rp-ico { color: var(--text-success-soft); }
+.rp-tray .rp-tray__why { margin: 0; padding: 0 var(--space-6) var(--space-5); }
+/* The heading and the tray keep their margins inside, so the height they open to and close from is the whole of them. */
+.rp-needs { display: flow-root; }
+
+/* ---- Approval, question, plan & diff screens ---- */
+.rp-what { margin: 0 0 var(--space-3); font-size: var(--font-size-heading); font-weight: 600; color: var(--text-primary); }
+.rp-why { margin: 0 0 var(--space-5); color: var(--text-secondary); font-size: var(--rp-prose-size); line-height: 1.55; }
+.rp-diffhead { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin: 0 0 var(--space-3); }
+.rp-diffhead .btn { min-block-size: 44px; }
+.rp-diffmeta { font-size: var(--font-size-caption); color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The desktop's diff body; the phone adds the space under it and Wrap lines. */
+.file-diff-body { margin-block-end: var(--space-5); }
+.file-diff-body[data-wrap="true"] .diff-line,
+.file-diff-body[data-wrap="true"] .diff-gap { min-inline-size: 0; }
+.file-diff-body[data-wrap="true"] .diff-content { min-inline-size: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* The desktop's two-line file row as one button (views/diff-view.js): only its reset and its size are the phone's. */
+.rp-filerow { inline-size: 100%; min-block-size: 56px; margin: 0; padding: var(--space-2) calc(var(--rp-gutter) - var(--space-3)); border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.rp-filerow:active { background: var(--tl-row-hover); }
+.rp-filerow .file-diff-toggle { align-items: flex-start; }
+.rp-filerow .file-diff-language-dot { margin-block-start: var(--space-3); }
+.rp-code {
+  margin: 0 0 var(--space-5);
+  padding: var(--space-4) 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-base);
+  background: var(--bg-surface);
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-code);
+  line-height: 1.52;
+  overflow-x: auto;
+  white-space: pre;
+}
+.rp-code--plain { padding: var(--space-4) var(--space-5); }
+/* A file's own text (views/file-view.js): one block a line, wrapped on request, under its own Wrap lines button. */
+.rp-code .rp-line { display: block; padding-inline: var(--space-5); }
+.rp-code[data-wrap="true"] { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.rp-note { margin: 0 0 var(--space-4); color: var(--text-muted); font-size: var(--font-size-caption); line-height: 1.45; }
+.rp-note--block, .rp-empty, .rp-notice { margin-inline: var(--rp-gutter); }
+.rp-notice { color: var(--text-secondary); }
+.rp-notice:empty { display: none; }
+.rp-options { margin: 0 0 var(--space-5); }
+.rp-options .rp-option { transition: background-color var(--transition-fast), color var(--transition-fast); }
+.rp-options .rp-option[aria-pressed="true"]::after { animation: rp-tick-in var(--motion-duration-regular) var(--motion-ease-emphasis) both; }
+@keyframes rp-tick-in { from { opacity: 0; transform: scale(0.4); } to { opacity: 1; transform: none; } }
+.rp-foot {
+  flex: none;
+  display: flex;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--rp-gutter) max(var(--space-5), env(safe-area-inset-bottom));
+  border-block-start: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+}
+.rp-app[data-rp-kb="open"] .rp-foot { padding-block-end: var(--space-4); }
+.rp-foot .btn { flex: 1; min-block-size: 48px; }
+.rp-foot--stack { flex-wrap: wrap; }
+.rp-foot .rp-note:empty { display: none; }
+.rp-foot--stack .btn--ghost { flex-basis: 100%; }
+.rp-foot--sheet { padding-inline: 0; border: 0; background: none; }
+.rp-morebtn { display: block; margin: var(--space-5) auto; min-block-size: 44px; }
+
+/* ---- Pairing screen ---- */
+.rp-center { block-size: 100%; display: flex; flex-direction: column; justify-content: center; gap: var(--space-5); padding-inline: var(--space-8); max-inline-size: 480px; margin-inline: auto; inline-size: 100%; }
+.rp-center h1 { margin: 0; font-size: var(--font-size-title); }
+.rp-center p { margin: 0; color: var(--text-secondary); line-height: 1.5; }
+.rp-center .rp-note { color: var(--text-muted); }
+.rp-center .rp-error { color: var(--text-danger-soft); }
+.rp-error:empty { display: none; }
+/* The desktop's field inherits its face, so the code's mono face is set on the box around it. */
+.rp-codefield { font-family: var(--font-family-mono); }
+.rp-codefield .inv-text-field-control { min-block-size: 52px; font-size: var(--font-size-heading); letter-spacing: 0.12em; text-align: center; text-transform: uppercase; }
+.rp-center .btn { min-block-size: 48px; }
+
+/* ---- Settings rows ---- */
+/* The Alerts row is the desktop's switch laid out as a card row: the whole row is its label, so it keeps the pointer. */
+.rp-set.rp-alerts { cursor: pointer; }
+.rp-alerts .inv-toggle-track { flex: none; }
+.rp-alerts .inv-toggle-track[aria-busy="true"] { opacity: 0.6; }
+/* A row that is not there to use is grey and says why under its name. */
+.rp-set[data-off], .rp-set[data-off] .rp-set__ico { color: var(--text-muted); }
+/* A warning between a card and its hint: the hint keeps its own line. */
+.rp-note + .rp-hint { margin-block-start: 0; }
+
+/* ---- Schedules (views/schedules-view.js): the words and the switch of a row are two targets ---- */
+.rp-sched__open { flex: 1; min-inline-size: 0; min-block-size: 44px; display: flex; align-items: center; gap: var(--space-5); margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.rp-sched__open:active { background: color-mix(in srgb, var(--text-primary) 8%, transparent); }
+/* The drawn switch is small; the box around it takes the tap. */
+.rp-sched__switch { flex: none; justify-content: center; min-inline-size: 44px; min-block-size: 44px; }
+.rp-checkpad[hidden] { display: none; }
+.rp-checkpad { margin-block-end: var(--space-5); }
+.rp-sched__days { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.rp-sched__day { flex: 1 0 44px; min-block-size: 44px; margin: 0; padding: 0; border: 1px solid var(--border-default); border-radius: var(--radius-pill); background: none; color: var(--text-primary); font: inherit; font-size: var(--font-size-footnote); cursor: pointer; }
+.rp-sched__day[aria-pressed="true"] { border-color: var(--accent-primary); background: var(--accent-primary); color: var(--widget-button-primary-color); font-weight: 600; }
+
+/* ---- Memory (views/memory-view.js): a few lines in its row, the whole of it in its sheet ---- */
+.rp-clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.rp-memtext { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* ---- Usage (views/usage-view.js): a bar under each model, and the last weeks as squares ---- */
+.rp-model { display: grid; gap: var(--space-3); padding: var(--space-4) var(--space-6); }
+.rp-model__line { display: flex; align-items: center; gap: var(--space-5); }
+.rp-usebar { block-size: 4px; border-radius: var(--radius-pill); background: var(--accent-primary); }
+.rp-activity { max-inline-size: 360px; margin: 0 var(--rp-gutter) var(--space-6); }
+.rp-heat { display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, auto); grid-auto-columns: minmax(0, 1fr); gap: var(--space-1); }
+.rp-heat > span { aspect-ratio: 1; border-radius: var(--radius-xs); background: var(--accent-primary); }
+.rp-heat > [data-level="0"] { background: var(--border-subtle); }
+.rp-heat > [data-level="1"] { opacity: 0.3; }
+.rp-heat > [data-level="2"] { opacity: 0.55; }
+.rp-heat > [data-level="3"] { opacity: 0.75; }
+.rp-heatmonths { display: flex; justify-content: space-between; margin-block-start: var(--space-2); color: var(--text-muted); font-size: var(--font-size-caption); }

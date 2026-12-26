@@ -66,17 +66,21 @@
 
   /**
    * Resolves a path and adds its file card centred on `point` (the board's next free place when none); { ok, id } or
-   * { ok: false, reason, message }. A refusal is told unless `quiet`.
+   * { ok: false, reason, message }. A refusal is told unless `quiet`. `options.boardId` is the board it was dropped on
+   * (the one shown now when not given); after a switch nothing is added (JB-542).
    */
   async function addFileFromPath(ctx, rawPath, point, options) {
     const quiet = Boolean(options && options.quiet);
     const say = (reason) => { if (!quiet) tell(ctx, refusalText(reason)); return { ok: false, reason, message: refusalText(reason) }; };
+    const boardId = (options && options.boardId) || boardIdOf(ctx);
+    if (boardIdOf(ctx) !== boardId) return say('board_changed');
     if (!ctx.editor.canEdit()) return say('read_only');
     const text = String(rawPath || '').trim();
     if (!text) return say('no_path');
     let answer;
-    try { answer = await ctx.source.resolveFile({ boardId: boardIdOf(ctx), path: text.slice(0, PATH_CHARS) }); } catch (_error) { answer = null; }
+    try { answer = await ctx.source.resolveFile({ boardId, path: text.slice(0, PATH_CHARS) }); } catch (_error) { answer = null; }
     if (!answer || answer.ok !== true) return say(answer && answer.reason ? answer.reason : 'io');
+    if (boardIdOf(ctx) !== boardId) return say('board_changed');
     const card = { kind: 'file', data: { path: answer.path, title: '' }, w: FILE_CARD.w, h: FILE_CARD.h };
     if (point) Object.assign(card, { x: Math.round(point.x - FILE_CARD.w / 2), y: Math.round(point.y - FILE_CARD.h / 2) });
     const result = await ctx.editor.addCard(card);

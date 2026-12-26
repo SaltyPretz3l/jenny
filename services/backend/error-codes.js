@@ -22,6 +22,8 @@ const SIDECAR_TERMINAL_SUBCODES = Object.freeze({
   RECONNECT_FAILED: 'sidecar_reconnect_failed',
   RECONNECT_IN_PROGRESS: 'sidecar_reconnect_in_progress',
   TURN_TIMEOUT: 'turn',
+  // Nobody answered an approval before its wait ran out (sidecar/runtime/turn_state.py).
+  APPROVAL_TIMEOUT: 'approval',
   // Not a sidecar fault: Jenny itself closed (or was killed) mid-reply and the
   // runtime paused the turn's work for an explicit Resume (gate F9).
   APP_RESTART: 'app_restart',
@@ -54,8 +56,8 @@ const STREAM_ERROR_CODES = Object.freeze({
 });
 
 const AI_ERROR_CODES = Object.freeze({
-  ENGINE_CONNECTION: 'CMP-AI-0002',
-  RATE_LIMIT: 'CMP-AI-0003',
+  MODEL_NOT_LOADED: 'CMP-AI-0001', ENGINE_CONNECTION: 'CMP-AI-0002',
+  RATE_LIMIT: 'CMP-AI-0003', GENERATION: 'CMP-AI-0005', CONTEXT_FULL: 'CMP-CTX-0002',
 });
 
 const CLOUD_ERROR_CODES = Object.freeze({
@@ -83,6 +85,7 @@ const PROVIDER_CLASSIFICATIONS = Object.freeze({
   INVALID_API_KEY: 'invalid_api_key',
   REDIRECT_REFUSED: 'redirect_refused',
   CREDIT_BALANCE_LOW: 'credit_balance_low',
+  RATE_LIMIT: 'rate_limit',
 });
 
 const LOOP_PROTOCOL_ERROR_CODES = Object.freeze({
@@ -150,6 +153,7 @@ const TOOL_ERROR_CODES = Object.freeze({
   UNKNOWN: 'CMP-TOOL-0005',
   COMMAND_BLOCKED: 'CMP-TOOL-0007',
   EXECUTION_FAILED: 'CMP-TOOL-0008',
+  COMMAND_ABORTED: 'CMP-TOOL-0041', // the user's Stop, the sidecar's own code for it
   POLICY_DENIED: 'CMP-TOOL-0039',
   // Sibling call admitted into the turn budget but left outside the approval
   // resume window; emitted so the drop is explicit rather than silent.
@@ -270,6 +274,10 @@ const WORKSPACE_GIT_ERROR_CODES = Object.freeze({
   LINE_RANGE_INVALID: 'CMP-GIT-0011',
   COMMIT_MESSAGE_EMPTY: 'CMP-GIT-0020',
   GIT_COMMAND_FAILED: 'CMP-GIT-0040',
+  // Row 269: git needs a sign-in, the remote moved on, or there is no remote.
+  AUTH_REQUIRED: 'CMP-GIT-0401',
+  NOT_FAST_FORWARD: 'CMP-GIT-0402',
+  NO_REMOTE: 'CMP-GIT-0403',
   // Row 82 G2: applyPatch refused a patch that is not one in-root single-file text diff.
   PATCH_INVALID: 'CMP-GIT-0410',
 });

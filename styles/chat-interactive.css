@@ -27,7 +27,8 @@
   font-size: var(--font-size-code);
   line-height: 1.6;
   color: color-mix(in srgb, var(--text-primary) 88%, transparent);
-  white-space: pre;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   margin: 0;
   padding: 0;
   background: transparent;

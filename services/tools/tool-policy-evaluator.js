@@ -13,6 +13,7 @@ const {
   commandMatchesPrefix,
   normalizeCommandMatchKeys,
 } = require('./command-prefix');
+const { COMMAND_TOOLS, matchCommandCall } = require('./command-start');
 const { MANIFEST_TOOLS } = require('./tool-manifest-index');
 
 /**
@@ -23,13 +24,16 @@ const { MANIFEST_TOOLS } = require('./tool-manifest-index');
  *
  *   {
  *     decision: 'auto' | 'ask' | 'deny',
- *     stage: 'hard_safety_deny' | 'user_deny' | 'user_allow' | 'user_ask' | 'tool_default',
+ *     stage: 'hard_safety_deny' | 'user_deny' | 'user_ask_fresh' | 'user_allow' | 'user_ask' | 'tool_default',
  *     matched_rule_id: string | null,
  *     reason: string,
  *   }
  *
  * Rule-list precedence: deny beats auto beats ask, regardless of position in
- * the list. Hard safety denies are reserved for future expansion.
+ * the list. Hard safety denies are reserved for future expansion. An ask rule with
+ * `fresh_approval` (row 252: made in Settings for one project) also beats auto, and its stage
+ * `user_ask_fresh` tells every caller that only a person's answer to this call will do: not Auto,
+ * not Full auto, not a saved grant.
  */
 
 const VALID_DECISIONS = new Set(['auto', 'ask', 'deny']);
@@ -169,6 +173,8 @@ function normalizeRuleList(value) {
     }
     const toolId = normalizeOptionalMatchText(match.tool_id, MAX_POLICY_TOOL_NAME_CHARS);
     const pathPrefix = normalizeOptionalPathMatchText(match.path_prefix, MAX_POLICY_MATCH_TEXT_CHARS);
+    // A start rule restricts only: as an allow it would run anything typed after the command.
+    if (decision === 'auto' && match.command_start != null) continue;
     // A malformed command key drops the rule: ignoring the key would widen a
     // scoped run_command grant to the whole tool.
     const commandKeys = normalizeCommandMatchKeys(match, { toolId, action, pathPrefix });
@@ -178,6 +184,7 @@ function normalizeRuleList(value) {
         id,
         decision,
         reason: boundedPolicyMetadataText(entry.reason, MAX_POLICY_REASON_CHARS, 'Rule matched'),
+        ...(entry.fresh_approval === true && decision === 'ask' ? { fresh_approval: true } : {}),
         match: {
           tool_id: toolId,
           action,
@@ -267,7 +274,7 @@ function evaluatePolicy({ descriptor, args = {}, mode = '', snapshot }) {
       snapshot: normalizedSnapshot,
       mode,
       decision: ruleHit.decision,
-      stage: RULE_HIT_STAGE[ruleHit.decision],
+      stage: ruleHit.fresh_approval ? FRESH_ASK_STAGE : RULE_HIT_STAGE[ruleHit.decision],
       matched_rule_id: ruleHit.id,
       reason: ruleHit.reason,
     });
@@ -522,16 +529,32 @@ const RULE_HIT_STAGE = Object.freeze({
   ask: 'user_ask',
 });
 
+const FRESH_ASK_STAGE = 'user_ask_fresh';
+const UNCLEAR_COMMAND_REASON = 'part of this command could not be checked against the command rules of this project';
+
+function requiresFreshApproval(decision) {
+  return decision?.decision === 'ask' && decision.stage === FRESH_ASK_STAGE;
+}
+
 function firstRuleHit(rules, context) {
+  let firstFresh = null;
   let firstAuto = null;
   let firstAsk = null;
   for (const rule of rules) {
     if (!ruleMatches(rule, context)) continue;
+    const start = rule.match.command_start === undefined ? 'match'
+      : matchCommandCall(context.descriptor.name, context.args, rule.match.command_start);
+    if (start === 'no') continue;
+    if (start === 'unclear') {
+      firstFresh ||= { id: rule.id, decision: 'ask', fresh_approval: true, reason: UNCLEAR_COMMAND_REASON };
+      continue;
+    }
     if (rule.decision === 'deny') return rule;
-    if (rule.decision === 'auto' && firstAuto === null) firstAuto = rule;
+    if (rule.fresh_approval) firstFresh ||= rule;
+    else if (rule.decision === 'auto' && firstAuto === null) firstAuto = rule;
     else if (rule.decision === 'ask' && firstAsk === null) firstAsk = rule;
   }
-  return firstAuto || firstAsk;
+  return firstFresh || firstAuto || firstAsk;
 }
 
 function policyToolIdsForDescriptor(descriptorName) {
@@ -601,7 +624,9 @@ function ruleMatches(rule, { descriptor, args, mode }) {
     if (descriptor.name !== 'run_command') return false;
     if (m.command_prefix && !commandMatchesPrefix(args.command, m.command_prefix)) return false;
     if (m.command_exact && !commandMatchesExact(args.command, m.command_exact)) return false;
+    if (m.command_cwd && !runsInFolder(args.cwd, m.command_cwd)) return false;
   }
+  if (m.command_start !== undefined && !COMMAND_TOOLS.has(descriptor.name)) return false;
   return true;
 }
 
@@ -619,6 +644,15 @@ function pathPrefixMatches(pathValue, prefixValue) {
     isRootPolicyPrefix(normalizedPrefix) && normalizedPath.startsWith(normalizedPrefix) ||
     normalizedPath.startsWith(`${normalizedPrefix}/`)
   );
+}
+
+// Same as policy_rules.py `_runs_in_folder`: no `cwd` is the project folder.
+function runsInFolder(cwd, folder) {
+  if (cwd == null) return true;
+  if (typeof cwd !== 'string') return false;
+  const wanted = cwd.trim();
+  if (wanted === '' || wanted === '.') return true;
+  return pathPrefixMatches(wanted, folder) && pathPrefixMatches(folder, wanted);
 }
 
 function isRootPolicyPrefix(value) {
@@ -670,5 +704,6 @@ module.exports = {
   MAX_POLICY_TOOL_NAME_CHARS,
   MAX_POLICY_VERSION,
   normalizePolicySnapshot,
+  requiresFreshApproval,
   VALID_DECISIONS,
 };

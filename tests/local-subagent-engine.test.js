@@ -13,8 +13,8 @@ const assert = require('node:assert/strict');
 
 const { loadModel } = require('../services/backend/backend-model-load');
 const {
-  applyLocalSubagentEnginePatch, getLocalSubagentEngineSettingsState, getLocalSubagentEngineStatus,
-  localSubagentEngineApplies, normalizeLocalSubagentEngine, queueLocalSubagentEngineSync, repaintHelperState, syncLocalSubagentEngine,
+  applyLocalSubagentEnginePatch, followForceLocal, getLocalSubagentEngineSettingsState, getLocalSubagentEngineStatus,
+  localSubagentEngineApplies, normalizeLocalSubagentEngine, queueLocalSubagentEngineSync, repaintHelperModels, repaintHelperState, syncLocalSubagentEngine,
 } = require('../services/backend/local-subagent-engine');
 const { buildManagedSidecarConfig, buildManagedSidecarSecrets } = require('../services/backend/managed-sidecar-config');
 const { clearExactSecretsForTests, redactExactSecrets } = require('../services/backend/exact-secret-redaction');
@@ -486,6 +486,25 @@ test('each engine lists its models; one the engine cannot run is listed as canno
   }
 });
 
+test('a NInfer model that is not downloaded is greyed, and a finished download re-sends the list once', () => {
+  const service = makeService();
+  const present = new Set();
+  service.ninferRuntime.artifacts.hasPublishedFile = (id) => present.has(id);
+  let sent = 0;
+  service.broadcastFeatureState = () => { sent += 1; };
+  const entry = () => settingsOf(service).localSubagentEngineModels.ninfer[0];
+  assert.deepEqual([entry().eligible, entry().reason], [false, 'not_downloaded']);
+  repaintHelperModels(service);
+  repaintHelperModels(service);
+  assert.equal(sent, 1, 'download progress alone sends nothing');
+  present.add(ARTIFACT.id);
+  repaintHelperModels(service);
+  assert.equal(sent, 2);
+  assert.deepEqual([entry().eligible, entry().reason], [true, '']);
+  service.options.getNinferManager = () => null;
+  assert.equal(entry().reason, 'cannot_run', 'an engine that is not there comes first');
+});
+
 test('the model lists are capped at 64 and empty with the flag off', () => {
   const service = makeService();
   for (let index = 79; index >= 0; index -= 1) { // reverse order: the cap must not keep config order
@@ -524,6 +543,33 @@ test('a fault while reading the status gives a state, not an exception', () => {
   assert.deepEqual(none.localSubagentEngine, { engine: '', model: '' });
   assert.equal(none.localSubagentEngineStatus.reason, 'flag_off');
   assert.deepEqual(none.localSubagentEngineModels, { ninfer: [], 'llama-server': [] });
+});
+
+test('Force local stops the picked helper and tells Settings at once; turning it off starts it again', async () => {
+  const service = makeService({ ninferState: 'ready' });
+  const seen = [];
+  service.broadcastFeatureState = () => { const s = settingsOf(service).localSubagentEngineStatus; seen.push([s.applies, s.ready, s.reason]); };
+  service.setMode('local_only');
+  followForceLocal(service);
+  assert.deepEqual(seen, [[false, false, 'forced_local']], 'told before the server has stopped');
+  await service._localSubagentSyncTail;
+  assert.deepEqual(names(service.ninfer), ['stop']);
+  service.setMode('off');
+  followForceLocal(service);
+  assert.deepEqual(seen.at(-1), [true, false, 'starting']);
+  await service._localSubagentSyncTail;
+  await new Promise(setImmediate);
+  assert.deepEqual(names(service.ninfer), ['stop', 'ensureRunning']);
+  assert.deepEqual(seen.at(-1), [true, true, '']);
+});
+
+test('with no helper picked, Force local refreshes the config only', async () => {
+  const service = makeService({ helper: { engine: '', model: '' }, llamaState: 'ready' });
+  service.broadcastFeatureState = () => assert.fail('nothing to tell');
+  followForceLocal(service);
+  await service._localSubagentSyncTail;
+  assert.deepEqual([service.calls, names(service.llama)], [[['refresh', 'force_local_changed']], []]);
+  assert.doesNotThrow(() => followForceLocal(undefined));
 });
 
 test('a helper state change pushes Settings once per change, not once per manager transition', () => {

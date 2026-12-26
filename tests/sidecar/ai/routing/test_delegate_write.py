@@ -14,26 +14,41 @@ import pytest
 
 from sidecar.ai.error_codes import CMP_TOOL_POLICY_DENIED
 from sidecar.ai.execution_policy import BUILTIN_MCP_SERVER_NAME, ELECTRON_TOOL_BRIDGE_SERVER_NAME
+from sidecar.ai.mcp import builtin_server
 from sidecar.ai.mcp.builtin_request_scope import builtin_request_scope
+from sidecar.ai.mcp.client_support import extract_tool_output
 from sidecar.ai.mcp.exceptions import MCPError
-from sidecar.ai.routing import delegate_write
+from sidecar.ai.mcp.models import MCPToolResult
+from sidecar.ai.routing import delegate_write, tool_loop, tool_loop_calls_phases
 from sidecar.ai.routing.delegate_contracts import validate_delegate_arguments
-from sidecar.ai.routing.route_policy_runtime import require_helper_write_dispatch
+from sidecar.ai.routing.route_policy_runtime import (
+    note_shared_conflict,
+    require_helper_write_dispatch,
+)
 from sidecar.ai.routing.sub_agent_invocation import (
     SubAgentInvocationResult,
     _child_request_context,
     build_sub_agent_identity,
     helper_write_admission,
 )
+from sidecar.ai.routing.tool_execution_snapshots import (
+    freeze_effective_execution_inputs,
+    update_read_snapshot_cache,
+)
 from sidecar.ai.tools.contracts import ToolExecutionFailure
 from sidecar.ai.tools.workspace import WorkspaceGuard
-from sidecar.runtime.chat_models import ChatRequestContext, TerminalChatStateError
+from sidecar.runtime.chat_models import (
+    ChatRequestContext,
+    RuntimeHelperWrite,
+    TerminalChatStateError,
+)
 from sidecar.runtime.execution_context import execution_context_from_params
 from sidecar.runtime.helper_worktree_admission import (
     HelperWorktree,
     worktree_changes,
     worktree_head,
 )
+from sidecar.runtime.tool_execution_support import ToolCallRequest
 from sidecar.runtime.turn_state import TURN_STATE_CANCELLED
 
 
@@ -342,6 +357,77 @@ def test_a_writing_helper_never_writes_under_git_metadata(
         require_helper_write_dispatch(context, descriptor, "write_file", arguments, synthetic=False)
 
 
+_SHARED = SimpleNamespace(
+    sub_agent_write_mode=True,
+    runtime_helper=SimpleNamespace(write=RuntimeHelperWrite("shared", "", False)),
+)
+
+
+class _SharedHelper:
+    """One shared-folder helper: the dispatch rule, the snapshot cache and the real tools."""
+
+    def __init__(self, root: Path) -> None:
+        self.tools = builtin_server._default_tools()
+        self.guard = WorkspaceGuard(str(root))
+        self.kernel = SimpleNamespace(
+            _config=SimpleNamespace(tools_workspace_root=str(root)), _mcp_client=None,
+        )
+        self.cache: dict[str, dict[str, object]] = {}
+
+    def call(self, tool_id: str, **arguments: object) -> MCPToolResult:
+        frozen = freeze_effective_execution_inputs(
+            self.kernel, ToolCallRequest(tool_id=tool_id, arguments=arguments, call_id="c1"),
+            session_id=None, read_snapshot_cache=self.cache, request_context=_SHARED,
+        )
+        effective = frozen.effective_tool_arguments
+        require_helper_write_dispatch(
+            _SHARED, SimpleNamespace(server_name=BUILTIN_MCP_SERVER_NAME), tool_id, effective,
+            synthetic=False,
+        )
+        response = builtin_server._handle_tools_call(
+            "r1", self.tools, self.guard, {"name": tool_id, "arguments": effective},
+        )
+        result = MCPToolResult(tool_name=tool_id, **extract_tool_output(response["result"]))
+        note_shared_conflict(_SHARED, result.error_code, result.metadata)
+        update_read_snapshot_cache(
+            self.kernel, self.cache, tool_name=tool_id, success=result.success,
+            metadata=dict(result.metadata),
+        )
+        return result
+
+
+@pytest.mark.parametrize("second", [
+    ("edit_file", {"file_path": "a.txt", "old_string": "beta", "new_string": "second"}),
+    ("write_file", {"path": "a.txt", "content": "second"}),
+])
+def test_two_shared_helpers_read_the_same_file_and_the_second_write_is_a_conflict(
+    tmp_path: Path, second: tuple[str, dict[str, object]],
+) -> None:
+    (tmp_path / "a.txt").write_text("alpha\nbeta\n", encoding="utf-8")
+    one, two = _SharedHelper(tmp_path), _SharedHelper(tmp_path)
+    assert one.call("read_file", path="a.txt").success
+    assert two.call("read_file", path="a.txt").success
+
+    assert one.call("edit_file", file_path="a.txt", old_string="alpha", new_string="first").success
+    refused = two.call(second[0], **second[1])
+
+    assert not refused.success and refused.metadata["outcome"] == "conflict"
+    assert (tmp_path / "a.txt").read_text(encoding="utf-8") == "first\nbeta\n"
+    # Reading it again settles the conflict.
+    assert two.call("read_file", path="a.txt").success
+    assert two.call(second[0], **second[1]).success
+
+
+def test_a_shared_helper_must_read_a_file_itself_before_it_edits_it(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_text("alpha\n", encoding="utf-8")
+    helper = _SharedHelper(tmp_path)
+    edit = {"file_path": "a.txt", "old_string": "alpha", "new_string": "x"}
+    for extra in ({}, {"expected_read_snapshot": {"path": "other.txt"}}):
+        with pytest.raises(ToolExecutionFailure, match="read the whole file"):
+            helper.call("edit_file", **edit, **extra)
+    assert (tmp_path / "a.txt").read_text(encoding="utf-8") == "alpha\n"
+
+
 @pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
 def test_worktree_changes_counts_edits_new_files_and_commits(tmp_path: Path) -> None:
     def git(*args: str) -> None:
@@ -387,3 +473,69 @@ def test_a_helper_command_keeps_the_project_environment_of_its_own_call(tmp_path
     assert first["command_overlay"] == overlay
     # The next call's envelope starts clean: nothing is kept between calls.
     assert "command_overlay" not in admit(operation_id="op2", tool_name="read_file", arguments={"path": "a"})
+
+
+@pytest.mark.parametrize(("context", "tool_id", "granted", "asks"), [
+    (_SHARED, "edit_file", False, True),
+    (_SHARED, "write_file", False, True),
+    (_SHARED, "edit_file", True, False),
+    (_SHARED, "read_file", False, False),
+    (SimpleNamespace(sub_agent_write_mode=True, runtime_helper=SimpleNamespace(
+        write=RuntimeHelperWrite("worktree", "jenny/helper-1", False))), "edit_file", False, False),
+])
+def test_every_shared_folder_edit_goes_to_electron_even_on_auto(
+    context: SimpleNamespace, tool_id: str, granted: bool, asks: bool,
+) -> None:
+    descriptor = SimpleNamespace(name=tool_id, server_name=BUILTIN_MCP_SERVER_NAME)
+    loop = SimpleNamespace(
+        approvals_pre_granted=granted, request_context=context,
+        mode_policy=SimpleNamespace(mode="assist"),
+        tool_contract=SimpleNamespace(entry=lambda _name: SimpleNamespace(descriptor=descriptor)),
+    )
+    call = ToolCallRequest(tool_id=tool_id, arguments={"file_path": "a.txt"}, call_id="c1")
+    request = tool_loop_calls_phases._shared_folder_card(loop, call)
+
+    assert (request is not None) is asks
+    if request is not None:
+        assert (request.tool_call_id, request.policy_decision_id) == ("c1", None)
+
+
+def test_a_shared_folder_edit_outside_the_project_never_becomes_the_card(tmp_path: Path) -> None:
+    root = (tmp_path / "project").resolve()
+    root.mkdir()
+    descriptor = SimpleNamespace(name="write_file", server_name=BUILTIN_MCP_SERVER_NAME)
+    loop = SimpleNamespace(
+        approvals_pre_granted=False, mode_policy=SimpleNamespace(mode="assist"),
+        request_context=SimpleNamespace(**vars(_SHARED), execution_context=_context_for(root)),
+        tool_contract=SimpleNamespace(entry=lambda _name: SimpleNamespace(descriptor=descriptor)),
+    )
+
+    def card(path: Path) -> object:
+        call = ToolCallRequest(tool_id="write_file", arguments={"path": str(path), "content": "x"}, call_id="c1")
+        return tool_loop_calls_phases._shared_folder_card(loop, call)
+
+    assert card(root / "in.txt") is not None
+    with pytest.raises(ToolExecutionFailure):
+        card(tmp_path / "out.txt")
+
+
+@pytest.mark.parametrize(("context", "suspends"), [
+    (_SHARED, True),
+    (SimpleNamespace(sub_agent_write_mode=True, runtime_helper=None), False),
+    (SimpleNamespace(agent_depth=1, runtime_helper=SimpleNamespace(write=None)), False),
+])
+def test_only_a_writing_helper_session_may_wait_for_the_owner(
+    monkeypatch: pytest.MonkeyPatch, context: SimpleNamespace, suspends: bool,
+) -> None:
+    failed: list[object] = []
+    monkeypatch.setattr(
+        tool_loop.tool_loop_recovery, "record_failed_tool_calls",
+        lambda _loop, _result, calls, **_kwargs: failed.extend(calls),
+    )
+    call = SimpleNamespace(tool_id="write_file")
+    refused = tool_loop_calls_phases._refuse_helper_approval(
+        SimpleNamespace(request_context=context), SimpleNamespace(), call,
+    )
+
+    assert refused is not suspends
+    assert failed == ([] if suspends else [call])

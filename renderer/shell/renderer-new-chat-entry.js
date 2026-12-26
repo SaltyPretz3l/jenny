@@ -88,6 +88,7 @@
       appendClientLog = noop,
       handleCreateSession = noopAsync,
       activateWorkspaceSession = noopAsync,
+      renderAll = noop,
       renderWorkspaceChrome = noop,
       renderSessions = noop,
       focusComposer = noop,
@@ -158,7 +159,10 @@
     async function reuseChat(sessionId, navigationGuard) {
       followChatsProjectFilter(sessionId);
       await activateWorkspaceSession(sessionId, { silent: true, navigationGuard });
-      if (navigationGuard.isCurrent() && text(state.currentSessionId) === sessionId) focusComposer();
+      if (navigationGuard.isCurrent() && text(state.currentSessionId) === sessionId) {
+        renderAll(); // a silent open draws nothing: the page still shows the chat that was left
+        focusComposer();
+      }
       renderWorkspaceChrome();
       appendClientLog('INFO', 'sessions.new_chat_reused', { sessionId });
       return sessionId;

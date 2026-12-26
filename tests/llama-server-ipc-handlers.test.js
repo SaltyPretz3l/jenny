@@ -43,6 +43,7 @@ describe('registerLlamaServerIpcHandlers', () => {
     const ipc = createFakeIpcMain();
     const logs = [];
     registerLlamaServerIpcHandlers(ipc, {
+      authorization: { authorize: () => true },
       getManager: () => null,
       log: (...args) => logs.push(args),
     });
@@ -53,7 +54,7 @@ describe('registerLlamaServerIpcHandlers', () => {
     ]]);
   });
 
-  test('start passes only normalized launch keys to the manager', async () => {
+  test('start passes only normalized launch keys to the manager, never a model path from the renderer (JB-334)', async () => {
     // Absolute on every platform: a drive-rooted literal is relative on POSIX
     // and normalizeSpec drops it there.
     const modelPath = path.resolve('models', 'gemma.gguf');
@@ -66,7 +67,7 @@ describe('registerLlamaServerIpcHandlers', () => {
         return { state: 'ready', alias: 'gemma4-12b-qat' };
       },
     };
-    registerLlamaServerIpcHandlers(ipc, { getManager: () => manager });
+    registerLlamaServerIpcHandlers(ipc, { authorization: { authorize: () => true }, getManager: () => manager });
     const result = await ipc.invoke.get(invokeChannel('llamaServer.start'))({}, {
       modelTag: '  gemma4-12b-qat  ',
       modelPath: `  ${modelPath}  `,
@@ -77,7 +78,6 @@ describe('registerLlamaServerIpcHandlers', () => {
     });
     assert.deepEqual(starts, [{
       modelTag: 'gemma4-12b-qat',
-      modelPath,
       profileId: 'local-profile',
       mtp: { mode: 'mtp', draftNMax: 4 },
     }]);
@@ -101,7 +101,7 @@ describe('registerLlamaServerIpcHandlers', () => {
         return request.call(manager);
       },
     };
-    registerLlamaServerIpcHandlers(ipc, { getManager: () => manager, getBackendService: () => backendService });
+    registerLlamaServerIpcHandlers(ipc, { authorization: { authorize: () => true }, getManager: () => manager, getBackendService: () => backendService });
     const handler = (name) => ipc.invoke.get(invokeChannel(`llamaServer.${name}`));
 
     assert.deepEqual(await handler('start')({}, { modelTag: 'gemma', forceDuringStream: true }),
@@ -128,6 +128,7 @@ describe('registerLlamaServerIpcHandlers', () => {
       const logs = [];
       const manager = { getStatus: () => ({ state: 'ready' }) };
       registerLlamaServerIpcHandlers(ipc, {
+        authorization: { authorize: () => true },
         getManager: () => manager,
         getBackendService: () => ({ runManagedEngineAction: async () => { throw error; } }),
         log: (...entry) => logs.push(entry),
@@ -147,7 +148,7 @@ describe('registerLlamaServerIpcHandlers', () => {
         getStatus: () => ({ state: 'ready' }),
         stop: async () => { calls.push('stop'); return { state: 'stopped' }; },
       };
-      registerLlamaServerIpcHandlers(ipc, { getManager: () => manager, ...(getBackendService ? { getBackendService } : {}) });
+      registerLlamaServerIpcHandlers(ipc, { authorization: { authorize: () => true }, getManager: () => manager, ...(getBackendService ? { getBackendService } : {}) });
       assert.deepEqual(await ipc.invoke.get(invokeChannel('llamaServer.stop'))({}), { ok: true, state: 'stopped' });
       assert.deepEqual(calls, ['stop']);
     }
@@ -158,7 +159,7 @@ describe('registerLlamaServerIpcHandlers', () => {
     const ipc = createFakeIpcMain();
     const logs = [];
     let manager = { getStatus: () => ({ state: 'ready' }) };
-    registerLlamaServerIpcHandlers(ipc, { getManager: () => manager, log: (...entry) => logs.push(entry) });
+    registerLlamaServerIpcHandlers(ipc, { authorization: { authorize: () => true }, getManager: () => manager, log: (...entry) => logs.push(entry) });
     await ipc.invoke.get(invokeChannel('llamaServer.getStatus'))({}, {});
     assert.deepEqual(logs, []);
     manager = null;
@@ -174,7 +175,7 @@ describe('registerLlamaServerIpcHandlers', () => {
       restart: async () => ({ state: 'stopped', lastError: '' }),
     };
     const logs = [];
-    registerLlamaServerIpcHandlers(ipc, { getManager: () => manager, log: (...entry) => logs.push(entry) });
+    registerLlamaServerIpcHandlers(ipc, { authorization: { authorize: () => true }, getManager: () => manager, log: (...entry) => logs.push(entry) });
     const started = await ipc.invoke.get(invokeChannel('llamaServer.start'))({}, {});
     assert.deepEqual(started, {
       ok: false, reason: 'llama_server_binary_not_found', state: 'stopped', lastError: 'llama_server_binary_not_found',
@@ -190,7 +191,7 @@ describe('registerLlamaServerIpcHandlers', () => {
       getStatus: () => ({ state: 'crashed', lastError: 'launch failed' }),
       start: async () => { throw new Error('launch failed'); },
     };
-    registerLlamaServerIpcHandlers(ipc, { getManager: () => manager });
+    registerLlamaServerIpcHandlers(ipc, { authorization: { authorize: () => true }, getManager: () => manager });
     let result;
     await assert.doesNotReject(async () => {
       result = await ipc.invoke.get(invokeChannel('llamaServer.start'))({}, {});
@@ -219,7 +220,7 @@ describe('registerLlamaServerIpcHandlers', () => {
     fs.writeFileSync(path.join(auxDir, 'mmproj.gguf'), 'projector');
 
     const ipc = createFakeIpcMain();
-    registerLlamaServerIpcHandlers(ipc, { getManager: () => null, userDataPath, repoRoot });
+    registerLlamaServerIpcHandlers(ipc, { authorization: { authorize: () => true }, getManager: () => null, userDataPath, repoRoot });
     const result = await ipc.invoke.get(invokeChannel('llamaServer.listLocalGgufs'))();
     assert.equal(result.ok, true);
     assert.deepEqual(result.entries.map((entry) => entry.tag), ['aux-only', 'gemma4-12b-qat']);
@@ -246,7 +247,7 @@ describe('registerLlamaServerIpcHandlers', () => {
       fs.writeFileSync(path.join(base, 'models', tag, 'main.gguf'), 'main');
     }
     const ipc = createFakeIpcMain();
-    registerLlamaServerIpcHandlers(ipc, { getManager: () => null, userDataPath: storageRoot, repoRoot: path.join(root, 'repo') });
+    registerLlamaServerIpcHandlers(ipc, { authorization: { authorize: () => true }, getManager: () => null, userDataPath: storageRoot, repoRoot: path.join(root, 'repo') });
     const result = await ipc.invoke.get(invokeChannel('llamaServer.listLocalGgufs'))();
     assert.deepEqual(result.entries.map((entry) => entry.tag), ['in-storage']);
   });
@@ -268,6 +269,7 @@ describe('registerLlamaServerIpcHandlers', () => {
 
     const ipc = createFakeIpcMain();
     registerLlamaServerIpcHandlers(ipc, {
+      authorization: { authorize: () => true },
       getManager: () => null,
       userDataPath,
       repoRoot: path.join(root, 'repo'),
@@ -311,6 +313,7 @@ describe('registerLlamaServerIpcHandlers', () => {
 
     const ipc = createFakeIpcMain();
     registerLlamaServerIpcHandlers(ipc, {
+      authorization: { authorize: () => true },
       getManager: () => null,
       userDataPath: path.join(root, 'user-data'),
       repoRoot: path.join(root, 'repo'),
@@ -342,6 +345,7 @@ describe('registerLlamaServerIpcHandlers', () => {
 
     const ipc = createFakeIpcMain();
     registerLlamaServerIpcHandlers(ipc, {
+      authorization: { authorize: () => true },
       getManager: () => null,
       userDataPath: path.join(root, 'user-data'),
       repoRoot: path.join(root, 'repo'),
@@ -373,6 +377,7 @@ describe('registerLlamaServerIpcHandlers', () => {
 
     const ipc = createFakeIpcMain();
     registerLlamaServerIpcHandlers(ipc, {
+      authorization: { authorize: () => true },
       getManager: () => null,
       userDataPath,
       repoRoot: path.join(root, 'repo'),
@@ -398,6 +403,7 @@ describe('registerLlamaServerIpcHandlers', () => {
     const calls = [];
     const ipc = createFakeIpcMain();
     registerLlamaServerIpcHandlers(ipc, {
+      authorization: { authorize: () => true },
       getManager: () => null,
       getMainWindow: () => 'main-window',
       dialogImpl: {
@@ -432,6 +438,7 @@ describe('registerLlamaServerIpcHandlers', () => {
     let options = null;
     const ipc = createFakeIpcMain();
     registerLlamaServerIpcHandlers(ipc, {
+      authorization: { authorize: () => true },
       getManager: () => null,
       dialogImpl: {
         showOpenDialog: async (_window, dialogOptions) => {
@@ -452,6 +459,7 @@ describe('registerLlamaServerIpcHandlers', () => {
     const options = [];
     const ipc = createFakeIpcMain();
     registerLlamaServerIpcHandlers(ipc, {
+      authorization: { authorize: () => true },
       getManager: () => null,
       dialogImpl: {
         showOpenDialog: async (_window, dialogOptions) => {
@@ -478,6 +486,7 @@ describe('registerLlamaServerIpcHandlers', () => {
     const logs = [];
     const ipc = createFakeIpcMain();
     registerLlamaServerIpcHandlers(ipc, {
+      authorization: { authorize: () => true },
       getManager: () => null,
       dialogImpl: { showOpenDialog: async () => pickerResult },
       log: (...args) => logs.push(args),
@@ -544,6 +553,7 @@ describe('registerLlamaServerIpcHandlers', () => {
     fs.writeFileSync(modelPath, 'GGUF');
     const ipc = createFakeIpcMain();
     registerLlamaServerIpcHandlers(ipc, {
+      authorization: { authorize: () => true },
       getManager: () => ({ getStatus: () => ({ state: 'stopped' }) }),
       userDataPath: path.join(root, 'userData'),
       repoRoot: path.join(root, 'repo'),

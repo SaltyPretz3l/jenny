@@ -287,7 +287,7 @@
       const message = String((ownNotice ? state.ui.composerStatusNotice : '') || '').trim();
       composerStatusNotice.classList.toggle('hidden', !message);
       if (!message) {
-        composerStatusNotice.innerHTML = '';
+        composerStatusNotice.replaceChildren();
         composerStatusNotice.classList.toggle('composer-status-notice--action', false);
       } else {
         const statusRow = getStatusRowRenderer();
@@ -337,7 +337,7 @@
       node.classList.toggle('hidden', !message);
       applyActivityAttributes(node, null, { setAriaBusy: true });
       if (!message) {
-        node.innerHTML = '';
+        node.replaceChildren();
         node.classList.toggle('composer-status-notice--action', false);
         return;
       }

@@ -6,10 +6,12 @@ from typing import Any
 
 from sidecar.ai.routing import tool_loop
 from sidecar.ai.routing.loop_events import ToolCallCompletedEvent
+from sidecar.ai.routing.propose_live_suggestions import LIVE_SUGGESTIONS_ARG
 from sidecar.ai.routing.quota_runtime import freeze_runtime_quota
 from sidecar.ai.routing.tool_execution_snapshots import (
     freeze_effective_execution_inputs,
     update_read_snapshot_cache,
+    without_forged_snapshot,
 )
 from sidecar.runtime.approval_input_bundle import checkpoint_approval_input
 from sidecar.runtime.approval_plan import FrozenExecutionInputs, stable_hash
@@ -17,6 +19,13 @@ from sidecar.runtime.chat_continuation_batch import attention
 from sidecar.runtime.continuation_outcomes import (  # noqa: F401 - compatibility export
     decode_continuation_outcomes as decode_decision_outcomes,
 )
+
+
+def _asked_arguments(arguments: dict[str, Any]) -> dict[str, Any]:
+    # Electron's current live suggestions, not part of what the owner approved (JB-495).
+    return _at_stored_precision(
+        {key: value for key, value in arguments.items() if key != LIVE_SUGGESTIONS_ARG}
+    )
 
 
 def _at_stored_precision(value: dict[str, Any]) -> dict[str, Any]:
@@ -38,8 +47,8 @@ def frozen_input_changed(fresh: FrozenExecutionInputs, saved: FrozenExecutionInp
     digest is what decides staleness when the call runs (file_state.validate_current_snapshot).
     """
     return (
-        stable_hash(_at_stored_precision(fresh.effective_tool_arguments))
-        != stable_hash(_at_stored_precision(saved.effective_tool_arguments))
+        stable_hash(_asked_arguments(fresh.effective_tool_arguments))
+        != stable_hash(_asked_arguments(saved.effective_tool_arguments))
         or _at_stored_precision(fresh.execution_context_payload)
         != _at_stored_precision(saved.execution_context_payload)
     )
@@ -72,8 +81,10 @@ def build_restored_approval_result(
         )
     rebound_inputs = []
     for call, saved in zip(result.tool_calls, hydrated.restored_inputs(), strict=True):
+        # A forged snapshot in the saved inputs must not bind (JB-495).
         rebound = saved.bind_for_attempt(
-            call=call, session_id=run.session_id, logical_turn_id=runtime.logical_turn_id,
+            call=without_forged_snapshot(call, run.request_context),
+            session_id=run.session_id, logical_turn_id=runtime.logical_turn_id,
             execution_context=execution,
         )
         fresh = freeze_effective_execution_inputs(
@@ -81,6 +92,7 @@ def build_restored_approval_result(
             read_snapshot_cache=run.read_snapshot_cache, tool_contract=run.tool_contract,
             plan_mode=run.plan_mode, read_only=run.read_only,
             turn_id=runtime.logical_turn_id, execution_context=execution,
+            request_context=run.request_context, request_outcomes=tuple(run.outcomes),
         )
         if frozen_input_changed(checkpoint_approval_input(fresh), rebound):
             attention("decision_frozen_input_changed")

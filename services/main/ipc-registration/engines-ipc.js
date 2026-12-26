@@ -19,6 +19,7 @@ const { normalizePreferredEngineType } = require('../../shell-config-state');
 const { triggerProviderSidecarReinit } = require('../../provider-auth-runtime');
 const { getModelsDirectory, getStorageRoot } = require('../storage-roots');
 const { listOllamaTagsWithoutWaiting } = require('../../backend/ollama-lazy-start');
+const { localOnlyReader } = require('../../ollama-local-only-gate');
 
 // Engines domain IPC: the local engines (Ollama daemon and tray remediation,
 // managed llama-server, the exclusive-GPU coordinator), the ChatGPT cloud
@@ -195,7 +196,7 @@ function registerEngineIpcHandlers(ipcMain, {
     validateImpl: validateRuntimeExecutable,
     bundledReads: (architecture) => runtimeChooser()?.bundledReads?.(architecture) || 'unknown',
     hasReader: (architecture) => runtimeChooser()?.hasReader?.(architecture) !== false,
-    isLocalOnly: () => shellConfigService?.getState?.()?.offlineIntelligence?.mode === 'local_only',
+    isLocalOnly: localOnlyReader(() => shellConfigService),
     isEnabled: autoRuntimePickOn,
     onReady: () => runtimeChooser()?.prepare?.({ retryFailed: true }),
     log,
@@ -252,7 +253,7 @@ function registerEngineIpcHandlers(ipcMain, {
   });
   // Row 205 C3/C4: a Hugging Face repo's GGUF versions and their download; a running one stops on quit.
   const lifecycle = getMainLifecycle?.();
-  registerHfGguf(ipcMain, {
+  const hfDownloads = registerHfGguf(ipcMain, {
     userDataPath: getStorageRoot(app), getModelsRoot, repoRoot: processRef.cwd(), shellConfigService, // row 216/261: models only
     getHardwareProfile: () => require('../../backend/backend-runtime').getHardwareProfile(backendService, {}),
     getOllamaTags, dialogImpl: dialog, getMainWindow, sendBridgeEvent, authorization: workspaceAuthorization, log,
@@ -298,7 +299,8 @@ function registerEngineIpcHandlers(ipcMain, {
     app.once('will-quit', teardownChatgptPlanUsageIpc);
   }
   // Row 123 slice 6-5: the discovery scan, for the team model sender and receiver (late-bound in the caller).
-  return { listLocalGgufs: llamaServerHandlers.listLocalGgufs };
+  // Row 277: the downloads, for a phone with Full control.
+  return { listLocalGgufs: llamaServerHandlers.listLocalGgufs, hfDownloads };
 }
 
 function registerModelIpcHandlers(ipcMain, { backendService, setupService, workspaceAuthorization }) {
@@ -309,7 +311,7 @@ function registerModelIpcHandlers(ipcMain, { backendService, setupService, works
     // catalog directly instead of the unified chat picker catalog and its
     // provider entries.
     // Ollama is lazy at boot (D2): opening the library kicks it, but the list never waits on the start.
-    'models.listOllamaTags': () => listOllamaTagsWithoutWaiting(backendService),
+    'models.listOllamaTags': (_, options) => listOllamaTagsWithoutWaiting(backendService, { start: options?.start !== false }),
     // No ownStreamId: a user-driven activation excludes no stream, so ANY live
     // response refuses the switch (see loadModel).
     // A load a newer request replaced is not a failure: it answers a status the renderer ignores.

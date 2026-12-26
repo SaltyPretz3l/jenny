@@ -149,6 +149,8 @@ test('the pool asks the host authorizer about a real project conversation', BOUN
   m.node({ slots: 4 });
   const project = 'project_pool_p';
   assert.equal((await m.store.createProject({ actorMemberId: seats.member.member_id, projectId: project })).ok, true);
+  const nodeHost = { actorMemberId: seats.member.member_id, projectId: project, memberId: m.nodeHostId(), role: 'writer' };
+  assert.equal((await m.store.addProjectMember(nodeHost)).ok, true, 'the node host may read the conversation it serves');
   const sessionStore = m.fx.backends[0].backend.sessionStore;
   const inProject = sessionStore.createSession({ title: 'In P' }).id;
   assert.ok(sessionStore.updateSession(inProject, { project_id: project }));
@@ -159,6 +161,7 @@ test('the pool asks the host authorizer about a real project conversation', BOUN
   await assert.rejects(m.pool.turnRoute.acquire(chatTurn(seats.second, inProject)), isForbidden);
   assert.equal(m.scheduler.listLeases().length, requested, 'refused before any lease is requested');
   await assert.rejects(m.pool.turnRoute.acquire(chatTurn(seats.member, 'session_unknown')), isForbidden);
+  m.node({ host: seats.owner }); // an unknown conversation is General: only the owner's PC may serve it (JB-234)
   (await m.pool.turnRoute.acquire(chatTurn(seats.owner, 'session_unknown'))).release({ ok: true });
 });
 
@@ -189,8 +192,7 @@ for (const [label, change] of [
 test('an owner transfer ends the previous owner\'s turn leases; the new owner\'s and an engine lease stay', BOUNDED, async (t) => {
   const m = await startMountedHost(t);
   const seats = await m.seed();
-  m.node();
-  // An unknown conversation is General: the owner's alone, so the transfer takes it away.
+  m.node({ host: seats.owner }); // an unknown conversation is General: the owner's alone (JB-234); the transfer takes it
   await m.pool.turnRoute.acquire(chatTurn(seats.owner, 'session_general_1'));
   const queued = m.pool.turnRoute.acquire(chatTurn(seats.owner, 'session_general_2'));
   const incoming = m.pool.engineRoute.acquire(engineTurn(seats.member));

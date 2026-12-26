@@ -33,6 +33,12 @@ from sidecar.ai.routing.provider_stream_normalizer import native_tool_call_is_tr
 _MALFORMED = object()
 
 
+# The bare prefixes of a model that skipped its reasoning markers. ``bare_buf`` always starts
+# with one of them (after leading space), and both are this long.
+_BARE_THOUGHT_PREFIXES = ("thought ", "thought\n")
+_BARE_THOUGHT_CHARS = len("thought ")
+
+
 class _Flow(Enum):
     """What the line loop does after one chunk was handled."""
 
@@ -137,11 +143,13 @@ def _handle_chunk(state: _ToolStreamState, chunk: Any) -> Generator[Any, None, _
     chunk_done = bool(chunk.get("done", False))
     yield from _emit_native_thinking(state, message)
     content = str(message.get("content") or "")
+    flow = _Flow.PROCEED
     if content:
         flow = yield from _handle_content(state, content, chunk_done)
-        if flow is not _Flow.PROCEED:
-            return flow
+    # Also when the bare-thought buffer took the text: the calls beside it are complete (JB-469).
     yield from _collect_tool_calls(state, message)
+    if flow is not _Flow.PROCEED:
+        return flow
     if not chunk_done and state.budget_tripped() and _or_hub.thinking_budget_abort_enabled():
         state.thinking_budget_aborted = True
         return _Flow.BREAK
@@ -202,16 +210,14 @@ def _buffer_bare_thought(
 
     combined = state.bare_buf + content
     combined_stripped = combined.lstrip()
-    starts_as_thought = combined_stripped.lower().startswith(("thought ", "thought\n"))
+    starts_as_thought = combined_stripped.lower().startswith(_BARE_THOUGHT_PREFIXES)
     if not (starts_as_thought or state.bare_mode):
         return _Flow.PROCEED, content
     state.bare_mode = True
     state.bare_buf = combined
     para_break = combined_stripped.find("\n\n")
     if para_break != -1:
-        thinking_raw = combined_stripped[:para_break]
-        if thinking_raw.lower().startswith("thought "):
-            thinking_raw = thinking_raw[len("thought ") :].strip()
+        thinking_raw = combined_stripped[:para_break][_BARE_THOUGHT_CHARS:].strip()
         remaining = combined_stripped[para_break + 2 :].strip()
         if thinking_raw:
             yield from _emit_bare_thinking(state, thinking_raw)
@@ -321,9 +327,7 @@ def _finish_done_chunk(state: _ToolStreamState, chunk: Any) -> Generator[Any, No
     engine = state.engine
     # Flush any bare thought buffer that never saw a \n\n separator
     if state.bare_mode and state.bare_buf:
-        thinking_raw = state.bare_buf.lstrip()
-        if thinking_raw.lower().startswith("thought "):
-            thinking_raw = thinking_raw[len("thought ") :].strip()
+        thinking_raw = state.bare_buf.lstrip()[_BARE_THOUGHT_CHARS:].strip()
         if thinking_raw:
             yield from _emit_bare_thinking(state, thinking_raw)
         state.bare_mode = False

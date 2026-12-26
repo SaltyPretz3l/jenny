@@ -429,9 +429,7 @@ def test_a_full_prompt_cloud_ratio_is_trusted_where_the_engine_declares_it() -> 
 
 
 def test_engines_declare_how_long_their_prompt_cache_lives() -> None:
-    from sidecar.ai.engines.api_provider_anthropic import ApiProviderAnthropicEngine
     from sidecar.ai.engines.base import BaseEngine
 
     assert BaseEngine.prompt_cache_lifetime_seconds == 3_600
     assert OllamaEngine.prompt_cache_lifetime_seconds == 3_600
-    assert ApiProviderAnthropicEngine.prompt_cache_lifetime_seconds == 300

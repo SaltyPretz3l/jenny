@@ -355,7 +355,6 @@ const createPostWindowServices = () => {
   } = createPostWindowRuntimeServices({
     core: preWindowCore,
     app,
-    nativeImage,
     powerMonitor,
     shell,
     processRef: process,
@@ -589,7 +588,7 @@ function startMainProcess() {
           const mainSyncInitStartedAt = Date.now();
           emitMainEntryMark({ mainModuleEntryAt, appStartupStartedAt });
           const restoreLogs = []; // the log store does not exist yet: restore warnings are replayed below
-          await dataLifecycleStartup.promotePendingRestore(app, nativeImage, (...entry) => restoreLogs.push(entry));
+          await dataLifecycleStartup.promotePendingRestore(app, (...entry) => restoreLogs.push(entry));
           emitStartupAuditMark('main-sync-init-start', {
             source: 'main',
             ts_ms: mainSyncInitStartedAt,

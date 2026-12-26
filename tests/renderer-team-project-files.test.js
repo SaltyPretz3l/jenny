@@ -75,7 +75,7 @@ test('Browse files opens the tree in the preview column: folders first, counts a
   assert.equal(h.view.q('.team-shell').dataset.preview, 'side');
   assert.equal(column(h).getAttribute('aria-label'), 'Files in jenny-site');
   assert.equal(column(h).querySelector('.team-preview__meta').textContent, 'jenny-site · 7 entries');
-  assert.deepEqual(rows(h).map(rowText), [['site', '3 files'], ['README.md', '1 KB'], ['zeta.txt', '1 KB']]);
+  assert.deepEqual(rows(h).map(rowText), [['site', '3 files'], ['README.md', '120 B'], ['zeta.txt', '10 B']]);
   assert.equal(rows(h)[0].getAttribute('aria-expanded'), 'false');
   assert.equal(rows(h)[0].getAttribute('role'), 'treeitem');
   rows(h)[0].click();
@@ -167,7 +167,7 @@ test('a file opens with Back to files: numbered lines, folder · type · size, C
   await flush();
   assert.deepEqual(h.sent('projectFileRead').map((c) => c.payload), [{ team_id: OTHER, project_id: P1, path: 'site/js/app.js' }]);
   assert.equal(column(h).querySelector('.team-preview__name').textContent, 'app.js');
-  assert.match(column(h).querySelector('.team-preview__meta').textContent, /^site\/js · .+ · 1 KB$/);
+  assert.match(column(h).querySelector('.team-preview__meta').textContent, /^site\/js · .+ · 26 B$/);
   assert.deepEqual([...column(h).querySelectorAll('.artifact-file-preview-row')].map((r) => [r.querySelector('.artifact-file-preview-gutter').textContent, r.querySelector('code').textContent]),
     [['1', 'const a = 1;'], ['2', 'const b = 2;']]);
   assert.equal(active(h), act(h, 'back'));

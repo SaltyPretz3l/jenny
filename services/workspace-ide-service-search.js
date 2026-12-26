@@ -43,6 +43,8 @@ async function searchInFilesForService(service, payload = {}, existingOperation 
         wholeWord,
         include,
         exclude,
+        // A caller in this process may leave paths out before they are read.
+        skip: typeof payload.skip === 'function' ? payload.skip : null,
         maxResults: payload.maxResults,
         maxFileBytes: payload.maxFileBytes,
         maxTotalBytes: payload.maxTotalBytes,

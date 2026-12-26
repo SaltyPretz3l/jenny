@@ -62,7 +62,7 @@
     return review.sole_writer === true ? 'single_writer' : 'second_eyes';
   }
   const lockWhy = (kind, project, tool) => (kind === 'single_writer'
-    ? jt('team.review.singleWriter', 'Second Eyes is on, but you are the only writer in this project. Add another writer or switch Review policy to Standard in Project Settings.')
+    ? jt('team.review.oneWriter', 'Second Eyes is on, but you are the only writer in this project. Add another writer, or let any writer allow changes (Changing files, in the project’s settings).')
     : tool === 'run_command' ? jt('team.review.secondEyesCommand', 'Second Eyes is on in {project}: someone other than you must allow a command your turn asks for.', { project })
       : jt('team.review.secondEyes', 'Second Eyes is on in {project}: someone other than you must allow your turn’s changes.', { project }));
   // The ask line's label under a lock ('' keeps the usual one) and, for a lone writer, why it is greyed.

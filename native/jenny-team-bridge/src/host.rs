@@ -17,7 +17,7 @@ use tokio::time::Instant;
 use zeroize::Zeroizing;
 
 use crate::accept;
-use crate::admission::{self, Admission};
+use crate::admission::{self, Admission, Held};
 use crate::control::{b64, read_commands, Input, LineRead, LineReader, Out, Reason};
 use crate::messages::{parse_host_command, parse_host_start, AdmitKind, HostCommand, HostLimits};
 use crate::pipe::{StreamMode, StreamSignal};
@@ -72,9 +72,8 @@ pub(crate) struct State {
     pub streams: u32,
     pub refused_streams: u64,
     pub refused_connections: u64,
-    pub handshakes: u32,
-    /// The handshake slots relayed connections hold, at most their share of `handshakes`.
-    pub relayed_handshakes: u32,
+    /// The handshake slots held, in all and by relayed class.
+    pub held: Held,
     pub admission: Admission,
     /// With a relay configured: each live connection and its selected path, by connection id;
     /// removed with the connection.
@@ -260,8 +259,7 @@ where
             streams: 0,
             refused_streams: 0,
             refused_connections: 0,
-            handshakes: 0,
-            relayed_handshakes: 0,
+            held: Held::default(),
             paths: HashMap::new(),
             admission: Admission::new(
                 start.limits.max_handshakes_per_source,
@@ -391,7 +389,9 @@ fn answer_admit(shared: &Shared, conn: u64, kind: Option<AdmitKind>) {
     }
 }
 
-/// Ends every connection of `key`: waiting ones are refused, admitted ones drain.
+/// Ends every connection of `key`: waiting ones are refused, admitted ones drain for at most
+/// `drop_grace_ms` ([`admission::DROP_GRACE_MS`]), opening no new stream, so the response that
+/// caused the drop can still reach the member.
 /// Returns how many connections this drop ended.
 fn drop_key(shared: &Shared, key: &[u8; 32]) -> usize {
     let mut state = shared.lock();

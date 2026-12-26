@@ -382,10 +382,10 @@ test('app boot: the Project and Changes icons show their panel and keep the draw
 // not leave a pressed icon over an empty drawer.
 test('app boot: the Runs icon loads its panel on first use and shows it in the drawer', async (t) => {
   const { win, doc, bench, wait } = await bootApp(t);
-  // The harness loader refuses scripts outside its manifests; let it run the Runs panel's four, as the app's loader does.
+  // The harness loader refuses scripts outside its manifests; let it run the Runs panel's six, as the app's loader does.
   const refuse = win.scriptLoaderUtils.ensureScript.bind(win.scriptLoaderUtils);
   win.scriptLoaderUtils.ensureScript = async (request) => {
-    if (!/renderer-(background-tasks-(panel(-render)?|output)|linked-chat-page)\.js$/.test(request.src)) return refuse(request);
+    if (!/renderer-(background-tasks-(panel(-render)?|output)|linked-chat-page|run-timeline-view|subagent-session-detail)\.js$/.test(request.src)) return refuse(request);
     if (!request.isReady()) win.eval(require('node:fs').readFileSync(require('node:path').join(__dirname, '..', request.src), 'utf8'));
     return request.isReady();
   };
@@ -575,4 +575,21 @@ test('the chat view fills the centre out of flow while it is the centre\'s only 
   const css = loadCascade();
   assertDeclares(css, '.chat-workbench-centre', { position: 'relative' });
   assertDeclares(css, '.chat-workbench-centre > .chat-view:only-child', { position: 'absolute', inset: '0' });
+});
+
+test('an open Artifacts pane closes for a chat that has none and comes back with the next chat that has some', () => {
+  const { createArtifactsFollow } = require('../renderer/app/renderer-app-chat-workbench-composition');
+  const counts = { a: 2, empty: 0, none: 0, late: null, '': 0 };
+  let view = 'artifacts';
+  let split = false;
+  const follow = createArtifactsFollow({ count: (id) => counts[id], isShown: () => view === 'artifacts', isDetailOpen: () => view !== '', isSplit: () => split,
+    close: () => { view = ''; }, open: () => { view = 'artifacts'; } });
+  const go = (from, to) => { follow.chatChanged(from, to); return view; };
+  assert.deepEqual([go('a', 'empty'), go('empty', 'none'), go('none', 'a')], ['', '', 'artifacts']);
+  assert.equal(go('a', 'late'), 'artifacts', 'nothing moves before the chat is read');
+  counts.late = 0; follow.counted('late');
+  assert.equal(view, '');
+  view = 'changes'; assert.equal(go('late', 'a'), 'changes', 'the view opened meanwhile stays');
+  view = 'artifacts'; assert.equal(go('', 'empty'), 'artifacts', 'opened on purpose in an empty chat, it stays (also when a new chat gets its id)');
+  split = true; assert.equal(go('a', 'empty'), 'artifacts', 'two panes: a click between them moves nothing');
 });

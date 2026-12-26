@@ -24,7 +24,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterator
 
-from sidecar.ai.context.context_io import discover_skill_files, read_bounded_context_text
+from sidecar.ai.context.context_io import (
+    discover_skill_files,
+    is_real_project_skills_root,
+    read_bounded_context_text,
+)
 from sidecar.ai.error_codes import (
     CMP_TOOL_INVALID_PATH,
     CMP_TOOL_IO_FAILED,
@@ -152,8 +156,15 @@ def _candidate_scopes(requested_scope: str | None) -> tuple[_SkillScopeRoot, ...
     return tuple(scope_root for scope_root in scope_roots if scope_root.scope == requested_scope)
 
 
-def _skill_dir_names(scope_root: _SkillScopeRoot) -> list[str]:
+def _usable_root(scope_root: _SkillScopeRoot) -> bool:
     if not scope_root.enabled or not scope_root.root.exists():
+        return False
+    # JB-455: the project's folder comes with the repository, which may have made it a link.
+    return scope_root.scope != "project" or is_real_project_skills_root(scope_root.root)
+
+
+def _skill_dir_names(scope_root: _SkillScopeRoot) -> list[str]:
+    if not _usable_root(scope_root):
         return []
     discovery = discover_skill_files(
         scope_root.root,
@@ -190,7 +201,7 @@ def _available_skill_labels() -> list[str]:
 
 def _resolve_skill_path(scope_root: _SkillScopeRoot, name: str) -> Path | None:
     """Resolve ``<scope_root>/<nested name>/SKILL.md`` within the scope root."""
-    if not scope_root.enabled or not scope_root.root.exists():
+    if not _usable_root(scope_root):
         return None
     try:
         resolved_root = scope_root.root.resolve(strict=True)

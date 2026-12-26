@@ -22,6 +22,8 @@ const { PROJECT_STORE_SCHEMA_VERSION, createGeneralProject } = require('../../se
 const { exportHostedTeam } = require('../../server/team/team-export');
 const { restoreHostedTeam } = require('../../server/team/team-restore');
 const { PASSWORD, createMaintenanceFixture, snapshot } = require('./helpers/team-maintenance-fixture');
+const { tempProfile } = require('../helpers/team-client-host');
+const { OWNER, seedTeamFiles } = require('../helpers/team-host-seed');
 require('./helpers/no-disk-flush').stubForFile();
 require('./helpers/memo-scrypt').stubForFile();
 
@@ -125,6 +127,39 @@ test('a desktop backup restores headless with its project folders pointed at thi
   const doc = JSON.parse(fs.readFileSync(path.join(fresh.profile, 'projects.json'), 'utf8'));
   assert.equal(doc.projects[team.projectId].root_path, path.join(fresh.projects, team.projectId));
   assert.deepEqual(fresh.volumes().projects, fx.volumes().projects);
+});
+
+test('JB-528: the readable copy of a desktop export holds project sub-channels and long channel ids', async (t) => {
+  const userDataPath = tempProfile(t, 'jenny-export-sub-');
+  seedTeamFiles(userDataPath);
+  const root = path.join(userDataPath, 'team-host');
+  const chat = path.join(root, 'profile', 'team-chat');
+  const index = JSON.parse(fs.readFileSync(path.join(chat, 'index.json'), 'utf8'));
+  const long = `chan_psub_project_${'s'.repeat(100)}_aaaaaaaaaaaaaaaa`;
+  const channels = [['chan_psub_project_site_aaaaaaaaaaaaaaaa', 'project_site', 'design'], [long, `project_${'s'.repeat(100)}`, 'hidden'],
+    ['chan_psub_project_tax_aaaaaaaaaaaaaaaa', 'project_tax', 'private']];
+  for (const [id, projectId, name] of channels) {
+    index.channels.push({ channel_id: id, kind: 'project_sub' });
+    fs.mkdirSync(path.join(chat, id), { recursive: true });
+    fs.writeFileSync(path.join(chat, id, 'channel.json'), JSON.stringify({ channel_id: id, kind: 'project_sub', name, project_id: projectId, archived: null }));
+    fs.writeFileSync(path.join(chat, id, 'seg-1.json'), JSON.stringify({ messages: [{ seq: 1, text: `note in ${name}`, author: { kind: 'jenny' }, created_at: '2026-11-01T00:00:00.000Z' }] }));
+  }
+  const store = path.join(root, 'profile', 'team-members.json');
+  const doc = JSON.parse(fs.readFileSync(store, 'utf8'));
+  doc.projects.push({ project_id: `project_${'s'.repeat(100)}`, state: 'active', members: doc.projects[0].members });
+  fs.writeFileSync(store, JSON.stringify(doc));
+  fs.writeFileSync(path.join(chat, 'index.json'), JSON.stringify(index));
+  const picked = path.join(userDataPath, 'picked');
+  fs.mkdirSync(picked);
+  const made = await exportTeam({ root, picked, userDataPath, ownerId: OWNER, password: PASSWORD,
+    setting: { name: 'Crew', direct_port: null, internet: null }, secrets: { seed: Buffer.alloc(32, 1), relayToken: null } });
+  assert.equal(made.ok, true, JSON.stringify(made));
+  const messages = path.join(made.folder, 'messages');
+  const text = fs.readdirSync(messages).map((name) => fs.readFileSync(path.join(messages, name), 'utf8')).join('\n');
+  assert.match(text, /# #design \(jenny-site\)/u);
+  assert.match(text, /note in design/u);
+  assert.match(text, /note in hidden/u, 'a channel id over 85 characters is not dropped');
+  assert.doesNotMatch(text, /note in private/u, 'a project the owner is not in stays out');
 });
 
 test('a headless export passes the desktop restore and carries the same key', async (t) => {

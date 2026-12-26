@@ -226,6 +226,8 @@
     const languageId = resolveLanguageId(settings.languageId, settings.path);
     const hunks = Array.isArray(settings.hunks) ? settings.hunks : [];
     const both = settings.lineNumbers === 'both';
+    // How much of a changed line a screen reader is told. `wholeLines` is for a reader who approves by it.
+    const spoken = settings.wholeLines === true ? Infinity : 240;
     const gaps = settings.gaps && typeof settings.gaps === 'object' && typeof settings.gaps.actionButton === 'function' ? settings.gaps : null;
     const opened = gaps && Array.isArray(gaps.opened)
       ? gaps.opened.filter((range) => range && Number.isSafeInteger(range.start) && range.start > 0 && Array.isArray(range.lines)).sort((a, b) => a.start - b.start)
@@ -285,11 +287,11 @@
         if (classified.kind === 'add') {
           lineClass = 'diff-line-add'; gutter = String(newLine++); markerText = '+';
           lineAttrs = ` data-new-line="${gutter}"`;
-          aria = ` aria-label="${escape(jt('chat.fileDiff.addedLine', 'Added line {line}: {content}', { line: gutter, content: content.slice(0, 240) }))}"`;
+          aria = ` aria-label="${escape(jt('chat.fileDiff.addedLine', 'Added line {line}: {content}', { line: gutter, content: content.slice(0, spoken) }))}"`;
         } else if (classified.kind === 'del') {
           lineClass = 'diff-line-remove'; gutter = String(oldLine++); markerText = '−'; oldText = gutter;
           lineAttrs = ` data-old-line="${gutter}"`;
-          aria = ` aria-label="${escape(jt('chat.fileDiff.removedLine', 'Removed line {line}: {content}', { line: gutter, content: content.slice(0, 240) }))}"`;
+          aria = ` aria-label="${escape(jt('chat.fileDiff.removedLine', 'Removed line {line}: {content}', { line: gutter, content: content.slice(0, spoken) }))}"`;
         } else if (classified.kind === 'ctx') {
           lineAttrs = ` data-old-line="${oldLine}" data-new-line="${newLine}"`;
           oldText = String(oldLine);

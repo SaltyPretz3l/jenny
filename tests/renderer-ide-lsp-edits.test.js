@@ -4,7 +4,12 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
+const { JSDOM } = require('jsdom');
+
 const { createIdeLspEdits, applyTextEdits } = require('../renderer/features/renderer-ide-lsp-edits');
+const { createIdeConfirmDialog } = require('../renderer/features/renderer-ide-confirm-dialog');
+const { createHelpOverlay } = require('../renderer/inventory/help-overlay');
+const actionButton = require('../renderer/inventory/action-button');
 
 const pos = (line, character) => ({ line, character });
 const edit = (a, b, c, d, newText) => ({ range: { start: pos(a, b), end: pos(c, d) }, newText });
@@ -38,40 +43,45 @@ function fakeModel(initial) {
   return model;
 }
 
-function harness({ files = {}, open = {}, answer = true, failRead = [], failWrite = [] } = {}) {
+function harness({ files = {}, open = {}, answer = true, failRead = [], failWrite = [], dialog = null } = {}) {
   const disk = new Map(Object.entries(files));
   const models = new Map(Object.entries(open).map(([path, text]) => [path, fakeModel(text)]));
   const writes = [];
   const dialogs = [];
   const toasts = [];
   const timers = [];
+  const cleared = [];
+  const dismissed = [];
   const state = { answer, failRead: new Set(failRead), failWrite: new Set(failWrite) };
   const edits = createIdeLspEdits({
     getModel: (path) => models.get(path) || null,
     getMonaco: () => null,
     readFile: async (path) => {
+      state.onRead?.(path);
       if (state.failRead.has(path)) throw new Error('read failed');
       if (!disk.has(path)) throw new Error('missing');
       return disk.get(path);
     },
     writeFile: async (path, text) => {
+      state.onWrite?.(path);
       if (state.failWrite.has(path)) throw new Error('write failed');
       writes.push(path);
       disk.set(path, text);
       return { ok: true };
     },
-    getConfirmDialog: () => ({
+    getConfirmDialog: () => dialog || ({
       accept: async (words) => {
         dialogs.push(words);
         return typeof state.answer === 'function' ? state.answer() : state.answer;
       },
     }),
-    showToast: (message, options) => toasts.push({ message, ...options }),
+    showToast: (message, options) => `toast-${toasts.push({ message, ...options })}`,
+    dismissToast: (id) => dismissed.push(id),
     jt: (_key, fallback, vars) => (vars ? String(fallback).replace(/\{(\w+)\}/g, (m, n) => (n in vars ? String(vars[n]) : m)) : fallback),
     setTimeoutFn: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
-    clearTimeoutFn: () => {},
+    clearTimeoutFn: (id) => cleared.push(id),
   });
-  return { edits, disk, models, writes, dialogs, toasts, timers, state };
+  return { edits, disk, models, writes, dialogs, toasts, timers, cleared, dismissed, state };
 }
 
 const renameThree = () => ({
@@ -407,4 +417,91 @@ test('dispose stops later edits and any waiting Undo', async () => {
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(h.disk.get('src/b.py'), 'bar()\n');
   assert.deepEqual(await h.edits.apply(renameThree(), { kind: 'rename', title: 'Rename' }), { applied: false, failureReason: 'Cancelled.' });
+});
+
+// ---- a change of project (JB-462) ----
+
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+const RENAME = { kind: 'rename', title: 'Rename', oldName: 'foo', newName: 'bar' };
+const CANCELLED = { applied: false, failureReason: 'Cancelled.', code: 'cancelled' };
+const untouched = (h) => {
+  assert.equal(h.disk.get('src/b.py'), 'foo()\n');
+  assert.equal(h.disk.get('src/c.py'), 'foo\nfoo\nfoo\n');
+  assert.equal(h.models.get('src/a.py').text, 'def foo\ndef foo\n');
+  assert.equal(h.toasts.length, 0);
+};
+
+test('a change of project closes an open confirm as Cancel and writes nothing', async (t) => {
+  const dom = new JSDOM('<!doctype html><body></body>');
+  t.after(() => dom.window.close());
+  const dialog = createIdeConfirmDialog({ document: dom.window.document, actionButton, helpOverlayFactory: createHelpOverlay });
+  const h = harness({ ...threeFiles(), dialog });
+  const pending = h.edits.apply(renameThree(), RENAME);
+  await tick();
+  const yes = () => dom.window.document.querySelector('[data-ide-confirm-action="yes"]');
+  assert.ok(yes(), 'the confirm is open');
+  h.edits.resetForRoot();
+  assert.equal(yes(), null, 'the confirm is closed');
+  assert.deepEqual(await pending, CANCELLED);
+  untouched(h);
+  assert.equal(h.writes.length, 0);
+  // The dialog still works for the next project.
+  const next = h.edits.apply(renameThree(), RENAME);
+  await tick();
+  yes().click();
+  assert.deepEqual(await next, { applied: true });
+});
+
+test('an edit a server answered for the last project is refused before anything is asked (JB-462)', async () => {
+  const h = harness(threeFiles());
+  const since = h.edits.mark();
+  h.edits.resetForRoot();
+  assert.equal(h.edits.isStale(since), true);
+  assert.deepEqual(await h.edits.apply(renameThree(), { ...RENAME, since }), CANCELLED);
+  untouched(h);
+  assert.equal(h.writes.length, 0);
+  assert.equal(h.edits.isStale(h.edits.mark()), false);
+});
+
+test('a change of project while a file is being read stops the edit before any write', async () => {
+  const h = harness(threeFiles());
+  h.state.onRead = () => h.edits.resetForRoot();
+  assert.deepEqual(await h.edits.apply(renameThree(), RENAME), CANCELLED);
+  untouched(h);
+  assert.equal(h.writes.length, 0);
+});
+
+test('a change of project while a file is being saved saves no more, not even to put files back', async () => {
+  for (const failWrite of [[], ['src/c.py']]) {
+    const h = harness({ ...threeFiles(), failWrite });
+    const first = failWrite.length ? 'src/c.py' : 'src/b.py';
+    h.state.onWrite = (path) => { if (path === first) h.edits.resetForRoot(); };
+    assert.deepEqual(await h.edits.apply(renameThree(), RENAME), CANCELLED);
+    assert.deepEqual(h.writes, ['src/b.py'], 'only the write made before the change');
+    assert.equal(h.models.get('src/a.py').text, 'def foo\ndef foo\n');
+    assert.equal(h.toasts.length, 0);
+  }
+});
+
+test('a change of project drops the Undo offer, its timer and its notice', async () => {
+  const h = harness(threeFiles());
+  await h.edits.apply(renameThree(), RENAME);
+  h.edits.resetForRoot();
+  assert.deepEqual(h.cleared, [1]);
+  assert.deepEqual(h.dismissed, ['toast-1']);
+  h.toasts[0].onAction();
+  await tick();
+  assert.equal(h.disk.get('src/b.py'), 'bar()\n', 'the old project keeps the rename');
+  assert.equal(h.toasts.length, 1);
+});
+
+test('a change of project during an Undo stops it without writing or a success notice', async () => {
+  const h = harness(threeFiles());
+  await h.edits.apply(renameThree(), RENAME);
+  h.state.onRead = () => h.edits.resetForRoot();
+  h.toasts[0].onAction();
+  await tick();
+  await tick();
+  assert.deepEqual(h.writes, ['src/b.py', 'src/c.py'], 'no write after the change');
+  assert.equal(h.toasts.length, 1);
 });

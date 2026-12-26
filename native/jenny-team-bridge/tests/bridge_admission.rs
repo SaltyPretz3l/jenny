@@ -48,15 +48,19 @@ async fn one_source_flood_leaves_a_member_able_to_connect() {
     let (_proxy, mut flood) =
         stalled_flood(&host_public, at, other_loopback_source().await, 200).await;
 
-    // The stall holds before the member dials: the source is over its rate and none of its
-    // handshakes has finished (no admit line), so its 4 allowed ones hold their slots.
+    // The stall holds before the member dials and none of its handshakes has finished (no
+    // admit line). JB-237: the source holds only its share of the 6 slots in flight (one), and
+    // its other dials are ignored like a full host's, spending no rate.
     let summary = host
         .wait_for("the flood's summary", |line| {
             assert_ne!(line["t"], "admit", "a stalled handshake never finishes");
-            is_summary(line) && line["fields"]["rate"].as_u64().unwrap_or(0) > 0
+            is_summary(line) && line["fields"]["handshake_cap"].as_u64().unwrap_or(0) > 0
         })
         .await;
-    assert_eq!(summary["fields"]["handshake_cap"], 0, "4 of the 6 slots");
+    assert_eq!(
+        summary["fields"]["rate"], 0,
+        "one handshake in flight, no rate spent"
+    );
 
     let member_keys = keys();
     let started = Instant::now();
@@ -83,8 +87,8 @@ async fn one_source_flood_leaves_a_member_able_to_connect() {
     flood.shutdown().await;
 }
 
-/// The known limit: the per-source rate binds a member behind the flooder's own address too.
-/// It is told nothing that reads as a refusal.
+/// The known limit: the per-source share of handshakes in flight (JB-237) binds a member
+/// behind the flooder's own address too. It is told nothing that reads as a refusal.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_member_behind_the_flooders_address_is_held_to_the_same_rate() {
     let http = FakeHttp::start().await;
@@ -95,7 +99,7 @@ async fn a_member_behind_the_flooders_address_is_held_to_the_same_rate() {
     let at = ipv4_address(&addresses);
     let (_proxy, mut flood) = stalled_flood(&host_public, at, LOOPBACK_V4, 200).await;
     host.wait_for("the flood's summary", |line| {
-        is_summary(line) && line["fields"]["rate"].as_u64().unwrap_or(0) > 0
+        is_summary(line) && line["fields"]["handshake_cap"].as_u64().unwrap_or(0) > 0
     })
     .await;
 

@@ -229,7 +229,7 @@ test('a report reads "Report from {child}" with the outcome word, the plain answ
   assert.match(row.querySelector('.chat-review__chip').textContent, /Report from Benchmark the 128k setting/u);
   assert.equal(row.dataset.reportOutcome, 'completed');
   const outcome = row.querySelector('.chat-review__outcome');
-  assert.equal(outcome.textContent, '· turn finished');
+  assert.equal(outcome.textContent, 'turn finished');
   assert.equal(outcome.dataset.tone, 'ok');
   assert.equal(row.querySelector('.chat-review__body').textContent, 'Measured 64k and 128k.\nDecode held at 178 tok/s.');
   assert.equal(row.querySelector('.chat-review__clipped'), null);
@@ -241,12 +241,12 @@ test('a report reads "Report from {child}" with the outcome word, the plain answ
 
 test('a failed report carries the danger tone; cancelled and waiting have their own words; clipped adds the marker', async (t) => {
   const failed = await reportDialog(t, { outcome: 'failed', error_code: 'CMP-CHAT-0001' });
-  assert.equal(failed.rowFor(REPORT_ID).querySelector('.chat-review__outcome').textContent, '· turn failed');
+  assert.equal(failed.rowFor(REPORT_ID).querySelector('.chat-review__outcome').textContent, 'turn failed');
   assert.equal(failed.rowFor(REPORT_ID).querySelector('.chat-review__outcome').dataset.tone, 'error');
   const cancelled = await reportDialog(t, { outcome: 'cancelled' });
-  assert.equal(cancelled.rowFor(REPORT_ID).querySelector('.chat-review__outcome').textContent, '· turn cancelled');
+  assert.equal(cancelled.rowFor(REPORT_ID).querySelector('.chat-review__outcome').textContent, 'turn cancelled');
   const waiting = await reportDialog(t, { outcome: 'awaiting_decision' });
-  assert.equal(waiting.rowFor(REPORT_ID).querySelector('.chat-review__outcome').textContent, '· waiting for a decision');
+  assert.equal(waiting.rowFor(REPORT_ID).querySelector('.chat-review__outcome').textContent, 'waiting for a decision');
   const clipped = await reportDialog(t, { clipped: true });
   assert.equal(clipped.rowFor(REPORT_ID).querySelector('.chat-review__clipped').textContent, 'Clipped · open the chat for the full answer');
 });

@@ -91,3 +91,29 @@ test('real ConPTY spawn: onData carries shell output with VT escapes', {
     proc.kill();
   }
 });
+
+test('a start folder Windows refuses fails that terminal, not the app', { skip: windowsOnly('ConPTY smoke') }, async () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { WorkspacePtyService } = require('../services/workspace-pty-service');
+  const { TERMINAL_ERROR_CODES } = require('../services/backend/error-codes');
+  const base = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'jenny-pty-long-'));
+  let deep = base;
+  while (deep.length <= 262) deep = path.join(deep, 'd'.repeat(40));
+  fs.mkdirSync(deep, { recursive: true });
+  const service = new WorkspacePtyService({
+    configService: { getToolsWorkspaceRoot: () => base }, sendBridgeEvent: () => {}, startFolder: () => ({ ok: true, folder: deep }),
+  });
+  try {
+    // The shell is created after spawn() returns, so this used to surface as an uncaught exception that quit Jenny.
+    const refused = await service.spawn({ slot: 1, place: 'start_folder' });
+    assert.equal(refused.ok, false);
+    assert.equal(refused.code, TERMINAL_ERROR_CODES.SPAWN_FAILED);
+    assert.equal(service.hasSession(), false, 'the slot is free again');
+    const next = await service.spawn({ slot: 1 });
+    assert.equal(next.ok, true, 'the same slot starts a shell in a usable folder');
+  } finally {
+    await service.dispose();
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});

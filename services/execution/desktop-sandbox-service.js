@@ -48,7 +48,7 @@ class DesktopSandboxService extends EventEmitter {
     this.dockerInstalled = dockerInstalled;
     this.dockerFound = null;
     this.synced = new SyncedWorkspace({ directory: this.directory });
-    this.restorePoints = restorePoints || createSandboxRestorePoints({ logger });
+    this.restorePoints = restorePoints || createSandboxRestorePoints({ logger, omitSensitive: this.omitSensitive });
     this.state = this.enabled ? 'preparing' : 'disabled';
     this.reason = '';
     this.generation = 0;
@@ -376,6 +376,8 @@ class DesktopSandboxService extends EventEmitter {
     let restorePoint = null;
     let writeBack = null;
     let omittedFields = {};
+    let refusedByCaller = false; // the chat moved on (its mode changed): that call's end, no fault of the sandbox
+    const ofCaller = (error) => { refusedByCaller = true; throw error; };
     const live = () => {
       if (context.signal.aborted || this.closing || !this.enabled || generation !== this.generation
         || context.isLive?.() === false) throw sandboxError('sandbox_stale_authority');
@@ -412,7 +414,8 @@ class DesktopSandboxService extends EventEmitter {
       const ready = await worker.transport.request('status');
       Object.assign(binding, { job_id: randomUUID(), incarnation: ready.incarnation });
       preparation?.bindWorker(binding);
-      const authorization = await authorize(Object.freeze({ ...binding }), live, context.signal);
+      const authorization = await Promise.resolve(authorize(Object.freeze({ ...binding }), live, context.signal)).catch(ofCaller);
+      const stillAllowed = () => { try { authorization.validate?.(); } catch (error) { ofCaller(error); } };
       live();
       if (!authorization?.approved) throw sandboxError('sandbox_approval_denied');
       binding.authorization_digest = authorization.digest;
@@ -424,9 +427,9 @@ class DesktopSandboxService extends EventEmitter {
         live();
       }
       worker.transport.admissionCheck = async () => {
-        live(); authorization.validate?.();
+        live(); stillAllowed();
         await (synced ? this.synced.verify(snapshot) : verifyWorkspaceSnapshot(snapshot));
-        live(); authorization.validate?.();
+        live(); stillAllowed();
       };
       result = await worker.broker.execute(args, { signal: context.signal, sessionId: context.sessionId,
         streamId: context.streamId, jobId: binding.job_id, expectedIncarnation: binding.incarnation, env: context.env || null,
@@ -434,7 +437,7 @@ class DesktopSandboxService extends EventEmitter {
           await worker.transport.admissionCheck();
           await context.resourceClaim?.admit({ preparation, workerBinding: binding });
           await context.beforeProducer?.();
-          live(); authorization.validate?.();
+          live(); stillAllowed();
           // From here the mirror may change: its index is trusted again only after write-back.
           if (synced) await this.synced.markInFlight(snapshot);
           commandMayStart = true;
@@ -443,7 +446,7 @@ class DesktopSandboxService extends EventEmitter {
     } catch (error) {
       if (this.receipts.pending().length || error.reason === 'sandbox_cleanup_unconfirmed') this._publish('recovery-required', error.reason || 'sandbox_execution_uncertain');
       // A raw filesystem error while copying the workspace (a locked or vanished file) is per call too.
-      else if (!context.resourceClaim?.isWaiting?.(error) && !NON_LATCHING_REASONS.has(error.reason)
+      else if (!refusedByCaller && !context.resourceClaim?.isWaiting?.(error) && !NON_LATCHING_REASONS.has(error.reason)
         && (error.reason || workerPreparationStarted)) {
         this._publish('unavailable', error.reason || 'sandbox_execution_failed');
       }

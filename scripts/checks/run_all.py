@@ -27,8 +27,9 @@ from scripts.checks.bounded_process import run_bounded  # noqa: E402
 CHECK_TIMEOUT_SECONDS = 600
 # The checks are independent read-only scans, one subprocess each, so several run
 # at once (run serially the stage took 46-55 s of every gate and commit,
-# 2026-10-04). Results are still printed in list order and the first failing
-# check in that order decides the exit code, as when they ran one at a time.
+# 2026-10-04). Results are printed in list order. Every check runs and every failure
+# is reported, so one attempt shows all there is to fix (2026-12-22); the first
+# failing check in list order decides the exit code.
 MAX_PARALLEL_CHECKS = 6
 
 CHECKS = [
@@ -64,8 +65,10 @@ CHECKS = [
     "check_quarantine_list.py",
     "check_workspace_manifest.py",
     "check_doc_as_code.py",
+    "check_inventory_coverage.py",
     "check_no_stdout_print.py",
     "check_no_raw_html_primitives.py",
+    "check_raw_html_writes.py",
     "check_icon_button_labels.py",
     "check_i18n_ledger.py",
     "check_i18n_catalogs.py",
@@ -151,6 +154,7 @@ def _report_check(check: str, result: subprocess.CompletedProcess[str] | None, e
 def main() -> int:
     total_started = time.perf_counter()
     total_checks = len(CHECKS)
+    failed: list[tuple[str, int]] = []
     with ThreadPoolExecutor(max_workers=MAX_PARALLEL_CHECKS) as pool:
         futures = [pool.submit(_run_check, check) for check in CHECKS]
         try:
@@ -158,14 +162,19 @@ def main() -> int:
                 print(f"RUN [{index}/{total_checks}] {check}", flush=True)
                 exit_code = _report_check(check, *future.result())
                 if exit_code != 0:
-                    return exit_code
+                    failed.append((check, exit_code))
         finally:
-            # On a failure or an interrupt, queued checks never start; the few
-            # already running are bounded. A no-op when every check finished.
+            # On an interrupt, queued checks never start; the few already running
+            # are bounded. A no-op when every check finished.
             for pending in futures:
                 pending.cancel()
 
     total_elapsed = time.perf_counter() - total_started
+    if failed:
+        names = ", ".join(check for check, _code in failed)
+        count = f"{len(failed)} of {total_checks} policy checks"
+        print(f"FAIL: {count} ({total_elapsed:.2f}s): {names}")
+        return failed[0][1]
     print(f"PASS: all policy checks ({total_elapsed:.2f}s)")
     return 0
 

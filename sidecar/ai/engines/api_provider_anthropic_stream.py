@@ -62,6 +62,11 @@ _CACHE_WRITE_SPLIT = (
     ("ephemeral_5m_input_tokens", "cache_creation_5m_input_tokens"),
     ("ephemeral_1h_input_tokens", "cache_creation_1h_input_tokens"),
 )
+# A model priced by prompt length charges more for a request whose whole prompt (cached tokens
+# included) is over this. Such a request's counts ride again under the prefix, so spend can
+# tell it from a turn that only adds up to as much (services/backend/api-provider-spend.js).
+_LONG_PROMPT_TOKENS = 100_000
+_LONG_PROMPT_PREFIX = "long_prompt_"
 # Stop reasons that mean the reply was cut short by a token limit.
 _LENGTH_STOP_REASONS = frozenset({"max_tokens", "model_context_window_exceeded"})
 _MAX_INPUT_TRANSFORMATIONS = 256
@@ -329,6 +334,12 @@ class MessageFolder:
             return "length"
         return "tool_calls" if self._tool_calls else "stop"
 
+    def _long_prompt_counts(self, prompt: int) -> dict[str, int]:
+        if prompt <= _LONG_PROMPT_TOKENS:
+            return {}
+        counts = {**self._usage, "input_tokens": prompt}
+        return {f"{_LONG_PROMPT_PREFIX}{key}": count for key, count in counts.items()}
+
     def _result_usage(self) -> GenerationUsage | None:
         if not self._usage:
             return None
@@ -345,7 +356,7 @@ class MessageFolder:
             total_tokens=prompt + output,
             provider=PROVIDER_LABEL,
             model=self._model,
-            raw_usage=dict(usage),
+            raw_usage={**usage, **self._long_prompt_counts(prompt)},
             last_request_input_tokens=prompt,
         )
 

@@ -1,7 +1,8 @@
 'use strict';
 
 // Sending, steering, stopping, pausing and resuming a personal chat's turn from
-// a paired device (Remote Control, row 229).
+// a paired device (Remote Control, row 229), and with Full control sending an
+// earlier message again (row 277).
 //
 // A send runs with the chat's stored settings (owner ruling R15): the start
 // payload is built fresh from the stored session, never from anything the
@@ -11,9 +12,11 @@
 // chat, so a phone cannot reach a chat it cannot see by guessing an id.
 const crypto = require('node:crypto');
 const { remoteError, isRemoteError } = require('./remote-errors');
-const { PHONE_OFF_FAMILIES, assertNoDesktopOnlyFamily } = require('./remote-policy');
+const { PHONE_OFF_FAMILIES, usesDesktopOnlyFamily, mayDrivePc } = require('./remote-policy');
+const { NO_AUTHORITY, PC_TOOLS, RAISES_RUN_MODE } = require('./remote-authority');
+const { replayOfLatest, replayOfEdit } = require('./remote-replay');
 const { assertChatStartIpcPayload } = require('../main/ipc-registration/chat-ipc');
-const { isSessionBusy } = require('../backend/chat-stream-admission');
+const { isBusyOrUnknown } = require('./remote-session-access');
 const { offerUserSteer } = require('../backend/user-steer-mid-turn');
 const { normalizeRunMode } = require('../backend/session-preferences-patch');
 
@@ -44,14 +47,14 @@ function storedString(value) {
 // backend learns a turn's approval mode only from this field, so a chat the
 // owner left in Auto runs in Auto from the phone too (owner ruling R15); the
 // phone can never set it, only inherit it.
-function storedTurnFields(summary) {
+function storedTurnFields(summary, drivesPc) {
   const runMode = String(summary.run_mode || '').trim().toLowerCase();
   return {
     approvalMode: runMode === 'auto' ? 'auto_run' : 'prompt',
     preferredModel: storedString(summary.preferred_model),
     reasoningEffort: storedString(summary.reasoning_effort),
     planMode: normalizeRunMode(summary.run_mode, { planModeFallback: summary.plan_mode === true }) === 'plan',
-    toolPreferences: storedToolPreferences(summary),
+    toolPreferences: storedToolPreferences(summary, drivesPc),
   };
 }
 
@@ -70,14 +73,32 @@ function storedSwitches(value) {
   return out;
 }
 
-function storedToolPreferences(summary) {
+// `drivesPc`: a phone with Full control passed its check, so the chat's browser and computer switches count too.
+function storedToolPreferences(summary, drivesPc) {
   const families = storedSwitches(summary.tool_category_overrides);
-  for (const family of PHONE_OFF_FAMILIES) families[family] = false;
+  if (!drivesPc) for (const family of PHONE_OFF_FAMILIES) families[family] = false;
   return { families, connections: storedSwitches(summary.tool_connection_overrides) };
 }
 
 function runtimeReason(answer) {
   return typeof answer?.error?.reason === 'string' ? answer.error.reason : '';
+}
+
+async function liveStreamId(backendService, sessionId) {
+  let state;
+  try {
+    state = typeof backendService.getActiveTurnState === 'function'
+      ? await backendService.getActiveTurnState(sessionId) : null;
+  } catch {
+    state = null;
+  }
+  const fromState = idOrEmpty(state?.stream_id);
+  if (fromState) return fromState;
+  try {
+    return idOrEmpty(backendService.sessionStore?.getActiveTurn?.(sessionId)?.stream_id);
+  } catch {
+    return '';
+  }
 }
 
 function createRemoteTurnAdapter({
@@ -95,12 +116,10 @@ function createRemoteTurnAdapter({
   if (!sessionAccess) throw new TypeError('remote turns need session access');
   if (!assets || typeof assets.take !== 'function') throw new TypeError('remote turns need the asset store');
 
-  function busy(sessionId) {
-    try {
-      return isSessionBusy(backendService, { sessionId, store: backendService.sessionStore, now: now() });
-    } catch {
-      return true;
-    }
+  const busy = (sessionId) => isBusyOrUnknown(backendService, sessionId, now());
+
+  function noteTurn(turn) {
+    try { onTurnStarted?.(turn); } catch { /* the echo is best-effort */ }
   }
 
   // What `take` saved for a turn that did not start is removed again (R5.2).
@@ -109,25 +128,49 @@ function createRemoteTurnAdapter({
     try { assets.release(attachments); } catch { /* the startup orphan sweep removes it */ }
   }
 
-  async function send(actor, params) {
+  // The chat a turn is about to run in, and whether it may use the tools that drive this PC.
+  function open(params, authority) {
     const summary = sessionAccess.requireVisible(params.session_id);
+    const full = authority.isFull();
+    const drivesPc = full && usesDesktopOnlyFamily(summary);
+    if (drivesPc) authority.demand(PC_TOOLS, summary.id);
+    return { summary, full, drivesPc };
+  }
+
+  // A new message as the backend takes it: the chat's stored settings, the phone's words and its own uploads.
+  async function prepare(actor, params, authority, { onlyIdle = false } = {}) {
+    const { summary, full, drivesPc } = open(params, authority);
     const ids = Array.isArray(params.attachment_ids) ? params.attachment_ids : [];
     if (!params.text.trim() && ids.length === 0) throw remoteError('invalid_request', 'empty_prompt');
-    if (busy(summary.id)) throw remoteError('session_busy');
+    if (onlyIdle && busy(summary.id)) throw remoteError('session_busy');
     const prepared = await assets.take(actor, ids, summary.id);
     const attachments = Array.isArray(prepared?.attachments) ? prepared.attachments : [];
     const appended = typeof prepared?.appendedText === 'string' ? prepared.appendedText : '';
     const payload = {
       sessionId: summary.id,
       prompt: `${params.text}${appended}`,
-      ...storedTurnFields(summary),
+      ...storedTurnFields(summary, drivesPc),
       ...(attachments.length ? { attachments } : {}),
     };
+    try {
+      return { summary, full, drivesPc, attachments, payload: assertChatStartIpcPayload(payload) };
+    } catch {
+      releaseSaved(attachments);
+      throw remoteError('not_reachable', 'backend');
+    }
+  }
+
+  async function send(actor, params, { authority = NO_AUTHORITY } = {}) {
+    const { summary, full, drivesPc, attachments, payload } = await prepare(actor, params, authority, { onlyIdle: true });
+    return start(actor, { summary, drivesPc }, () => backendService.startChatStream(payload, { remoteControl: !full }), () => releaseSaved(attachments));
+  }
+
+  async function start(actor, { summary, drivesPc }, begin, undo = () => {}) {
     let result;
     try {
-      result = await backendService.startChatStream(assertChatStartIpcPayload(payload), { remoteControl: true });
+      result = await begin();
     } catch (err) {
-      releaseSaved(attachments);
+      undo();
       if (isRemoteError(err)) throw err;
       if (err && (err.code === 'session_busy' || err.category === 'session_busy')) throw remoteError('session_busy');
       throw remoteError('not_reachable', 'backend');
@@ -137,7 +180,7 @@ function createRemoteTurnAdapter({
       turn_id: idOrEmpty(result?.identity?.turnId || result?.turnId),
       session_id: idOrEmpty(result?.sessionId) || summary.id,
     };
-    const desktopOnlyFamiliesSuppressed = PHONE_OFF_FAMILIES.filter(
+    const desktopOnlyFamiliesSuppressed = drivesPc ? [] : PHONE_OFF_FAMILIES.filter(
       (family) => summary.tool_category_overrides?.[family] === true
     );
     backendService._emitServiceLog?.('INFO', 'remote.chat.started', {
@@ -147,15 +190,46 @@ function createRemoteTurnAdapter({
       deviceId: idOrEmpty(actor?.device_id),
       desktopOnlyFamiliesSuppressed,
     });
-    if (typeof onTurnStarted === 'function') {
-      try { onTurnStarted({ sessionId: started.session_id, streamId: started.stream_id }); } catch { /* the echo is best-effort */ }
-    }
+    noteTurn({ sessionId: started.session_id, streamId: started.stream_id });
     return started;
   }
 
-  async function steer(actor, params) {
+  // Sends an earlier message again. What came after it is replaced, as on Desktop, except where the replay is a message
+  // of its own. Only a phone with Full control gets here.
+  async function replay(actor, params, authority, find, refused) {
+    const { summary, drivesPc } = open(params, authority);
+    if (busy(summary.id)) throw remoteError('session_busy');
+    let rows = [];
+    try { rows = backendService.sessionStore.peekSessionMessages(summary.id); } catch { /* refused below */ }
+    const found = find(Array.isArray(rows) ? rows : []);
+    if (!found) throw remoteError('invalid_request', refused);
+    const fields = storedTurnFields(summary, drivesPc);
+    if (found.runMode === 'auto' && fields.approvalMode !== 'auto_run') authority.demand(RAISES_RUN_MODE);
+    const payload = {
+      sessionId: summary.id,
+      prompt: found.prompt,
+      ...fields,
+      ...(found.runMode ? { approvalMode: found.runMode === 'auto' ? 'auto_run' : 'prompt', planMode: false } : {}),
+      ...(found.images.length ? { attachments: found.images } : {}),
+      ...(found.messageId ? { editedMessageId: found.messageId, failureRetry: found.failed } : {}),
+    };
+    let checked;
+    try { checked = assertChatStartIpcPayload(payload, { requireEditedMessageId: Boolean(found.messageId) }); } catch { throw remoteError('not_reachable', 'backend'); }
+    return start(actor, { summary, drivesPc }, () => (found.messageId
+      ? backendService.editAndRegenerate(checked) : backendService.startChatStream(checked)));
+  }
+
+  function edit(actor, params, { authority = NO_AUTHORITY } = {}) {
+    return replay(actor, params, authority, (rows) => replayOfEdit(rows, params.message_id, params.text), 'cannot_edit');
+  }
+
+  function regenerate(actor, params, { authority = NO_AUTHORITY } = {}) {
+    return replay(actor, params, authority, replayOfLatest, 'cannot_regenerate');
+  }
+
+  async function steer(actor, params, { authority = NO_AUTHORITY } = {}) {
     const summary = sessionAccess.requireVisible(params.session_id);
-    assertNoDesktopOnlyFamily(summary);
+    if (usesDesktopOnlyFamily(summary)) authority.demand(PC_TOOLS, summary.id);
     const ids = Array.isArray(params.attachment_ids) ? params.attachment_ids : [];
     if (!params.text.trim() && ids.length === 0) throw remoteError('invalid_request', 'empty_prompt');
     const prepared = ids.length ? await assets.take(actor, ids, summary.id, { imagesOnly: true }) : null;
@@ -174,26 +248,9 @@ function createRemoteTurnAdapter({
     throw remoteError(reason, detail);
   }
 
-  async function liveStreamId(sessionId) {
-    let state;
-    try {
-      state = typeof backendService.getActiveTurnState === 'function'
-        ? await backendService.getActiveTurnState(sessionId) : null;
-    } catch {
-      state = null;
-    }
-    const fromState = idOrEmpty(state?.stream_id);
-    if (fromState) return fromState;
-    try {
-      return idOrEmpty(backendService.sessionStore?.getActiveTurn?.(sessionId)?.stream_id);
-    } catch {
-      return '';
-    }
-  }
-
   async function stop(actor, params) {
     const summary = sessionAccess.requireVisible(params.session_id);
-    const streamId = await liveStreamId(summary.id);
+    const streamId = await liveStreamId(backendService, summary.id);
     if (!streamId || (params.stream_id !== undefined && params.stream_id !== streamId)) {
       throw remoteError('stale_approval', 'no_live_turn');
     }
@@ -232,6 +289,14 @@ function createRemoteTurnAdapter({
     throw remoteError('not_reachable', 'backend');
   }
 
+  // Whether the run was saved with the browser or the computer on, whatever the chat's switches say by now. An accepted
+  // command has no tools of its own.
+  function savedForPc(workId) {
+    let input = null;
+    try { input = backendService.sessionRuntime.store.get(workId).input; } catch { /* unknown counts as yes */ }
+    return input?.kind !== 'command_proposal' && mayDrivePc(input?.request);
+  }
+
   function runtimeRefusal(answer, verb) {
     const reason = runtimeReason(answer);
     if (reason === 'revision_conflict') return remoteError('stale_approval', 'revision');
@@ -241,12 +306,12 @@ function createRemoteTurnAdapter({
   }
 
   function control(verb) {
-    return async (actor, params) => {
+    return async (actor, params, { authority = NO_AUTHORITY } = {}) => {
       const summary = sessionAccess.requireVisible(params.session_id);
-      if (verb === 'resume') assertNoDesktopOnlyFamily(summary);
       const service = runtime();
       if (typeof service[verb] !== 'function') throw remoteError('not_reachable', 'backend');
       assertWorkOfChat(service, summary.id, params.work_id);
+      if (verb === 'resume' && (usesDesktopOnlyFamily(summary) || savedForPc(params.work_id))) authority.demand(PC_TOOLS, summary.id);
       let answer;
       try {
         answer = await service[verb]({ work_id: params.work_id, expected_revision: params.expected_revision });
@@ -262,13 +327,17 @@ function createRemoteTurnAdapter({
 
   const handlers = Object.freeze({
     'chat.send': send,
+    'chat.edit': edit,
+    'chat.regenerate': regenerate,
     'chat.steer': steer,
     'chat.stop': stop,
     'chat.pause': control('pause'),
     'chat.resume': control('resume'),
   });
 
-  return Object.freeze({ handlers });
+  return Object.freeze({
+    handlers, prepare, releaseSaved, noteTurn,
+  });
 }
 
-module.exports = { createRemoteTurnAdapter };
+module.exports = { createRemoteTurnAdapter, liveStreamId };

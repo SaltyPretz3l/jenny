@@ -9,7 +9,7 @@ const { ownsHelper } = require('./local-subagent-engine');
 const { MANAGED_ENGINE_TYPE } = require('./managed-engine-load');
 const { AI_ERROR_CODES } = require('./error-codes');
 const { buildLoadFailure, classifyLoadFailure } = require('./load-failure-classifier');
-const { liveRunOf, refusalMessageForStatus } = require('./vram-load-preflight');
+const { refusalFacts, refusalMessageForStatus } = require('./vram-load-preflight');
 const { CLOUD_ENGINE_TYPES } = require('../model-size-class');
 const { throwIfAborted } = require('./model-lifecycle-coordinator');
 
@@ -191,7 +191,6 @@ function recordManagedServerBootFailure(service, failed, { onProgress, setModelL
   const model = String(failed.status?.alias || service._modelLifecycle?.requested_model || service.defaultModel || '').trim();
   if (service._modelLifecycle?.state !== 'unavailable') {
     const refused = refusalMessageForStatus(service, failed.status);
-    const live = refused ? liveRunOf(service, service.vramLoadPreflight?.getLastRefusal?.()) : null;
     setModelLifecycle(service, {
       state: 'unavailable',
       requested_model: model,
@@ -203,7 +202,7 @@ function recordManagedServerBootFailure(service, failed, { onProgress, setModelL
         message: refused || lastError,
         engine: MANAGED_ENGINE_TYPE,
         model,
-        ...(live ? { live_run: live } : {}),
+        ...(refused ? refusalFacts(service, service.vramLoadPreflight?.getLastRefusal?.()) : {}),
       }),
     });
   }

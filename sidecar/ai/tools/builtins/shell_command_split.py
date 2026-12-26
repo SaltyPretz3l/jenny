@@ -71,10 +71,18 @@ def _is_file_descriptor_redirect_ampersand(
     chars: str,
     index: int,
     current: list[str],
+    escape_char: str,
 ) -> bool:
+    """``&`` is part of a redirect only right after a ``>`` or ``<`` the shell reads as one.
+
+    A digit after it says nothing: ``echo ok &2>nul del x`` runs ``del`` (JB-422).
+    """
     if index + 1 >= len(chars) or not chars[index + 1].isdigit():
         return False
-    return (bool(current) and current[-1] in {">", "<"}) or chars[index + 1] in {"1", "2"}
+    return (
+        bool(current) and current[-1] in {">", "<"}
+        and not _is_escaped(current[:-1], escape_char)
+    )
 
 
 def split_compound_command(command: str) -> list[str]:
@@ -120,7 +128,10 @@ def split_compound_command(command: str) -> list[str]:
         elif not in_single and not in_double:
             if ch in _SEPARATOR_CHARS and (
                 _is_escaped(current, escape_char)
-                or (ch == "&" and _is_file_descriptor_redirect_ampersand(chars, i, current))
+                or (
+                    ch == "&"
+                    and _is_file_descriptor_redirect_ampersand(chars, i, current, escape_char)
+                )
             ):
                 current.append(ch)
                 i += 1

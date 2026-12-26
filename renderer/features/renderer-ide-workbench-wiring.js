@@ -154,7 +154,8 @@
       views,
       // Zen Mode (row 82) hides every view by pruning it from the visible layout only:
       // the persisted tree is untouched and the editor stacks fill the workbench.
-      isViewAvailable: (id) => !zen && extraAvailable(id) !== false,
+      // Project follows the docked chat: it goes when the chat does.
+      isViewAvailable: (id) => !zen && extraAvailable(id) !== false && (id !== 'project' || (Boolean(views.project) && extraAvailable('chat') !== false)),
       getEditorElement: () => getDom().ideMain || null,
       getGroupElement: (id) => (typeof d.getGroupElement === 'function' ? d.getGroupElement(id) : null),
       focusEditor,
@@ -257,6 +258,17 @@
       else workbench.collapseStackOf('chat');
     }
 
+    // Ctrl+Alt+B: fold or reopen the stack holding the chat, on the tab it shows. The keymap passes the dock's own
+    // toggle, which also moves focus to the composer.
+    function toggleSecondarySide(toggleChat = () => setChatOpen(!isVisible('chat'))) {
+      if (!workbench) return false;
+      if (zen) return setZen(false) === false; // as Ctrl+B: the layout comes back as it was
+      const tab = workbench.getActiveView('chat') || 'chat';
+      if (tab === 'chat') toggleChat();
+      else workbench.toggleViewStack(tab);
+      return true;
+    }
+
     const layoutModel = resolveModule('jennyWorkbenchLayoutModel', '../../shared/workbench-layout-model');
     const layoutOps = resolveModule('jennyWorkbenchLayoutOps', '../shared/workbench-layout-ops');
 
@@ -291,11 +303,11 @@
     const removeView = (viewId) => changeLayout((ops, layout) => ops.removeView?.(layout, viewId));
 
     // Row 190 Wave 4, row 195: the side panel's Artifacts, Project and Runs beside the dock (renderer-chat-right-stack.js).
-    // Each tab joins the chat's stack when its panel opens here and leaves on its Close.
+    // Project is always there; the others join the chat's stack when their panel opens here and leave on their Close.
     const rightStackUtils = globalThis.rendererChatRightStack || null;
     const roomStack = workbench && layoutModel && layoutOps && rightStackUtils?.createRoomStack ? rightStackUtils.createRoomStack({
       workbench, getLayout, commit: commitLayout, model: layoutModel, ops: layoutOps, jt,
-      modeViews: { artifact: 'artifacts', tasks: 'project', notes: 'project', background_tasks: 'runs', subagents: 'helpers' }, near: ['helpers', 'runs', 'project', 'artifacts', 'changes', 'chat'],
+      modeViews: { artifact: 'artifacts', tasks: 'project', notes: 'project', background_tasks: 'runs', subagents: 'helpers' }, near: ['helpers', 'runs', 'project', 'artifacts', 'changes', 'chat'], fixedViews: ['project'],
     }) : null;
     if (roomStack) Object.assign(views, roomStack.views());
     const leaveRoom = roomStack ? rightStackUtils.registerRoom('ide', () => roomStack) : () => {};
@@ -308,6 +320,7 @@
     function dispose() {
       if (zen) setZen(false); // never leave the status bar hidden behind a dead wiring
       leaveRoom();
+      roomStack?.dispose?.();
       workbench?.dispose();
       if (active === api) active = null;
     }
@@ -320,6 +333,7 @@
       isVisible,
       bottomPanel,
       togglePrimarySide,
+      toggleSecondarySide,
       resetLayout,
       listViews,
       getLayout,

@@ -8,7 +8,8 @@
  *
  * Refused: a drive, volume or share root; a protected folder (the OS, program and app-data folders, Jenny's
  * own data and install folders, passed in by the caller), anything inside one, and anything that contains one
- * (so the home folder and `C:\Users` are refused because they hold app data); and any path through a
+ * (so the home folder and `C:\Users` are refused because they hold app data); `~/.config` on every platform; a
+ * `.git` or `.jenny` folder or anything inside one (JB-477); and any path through a
  * credential or tool-config folder (AGENTS.md: never read another tool's credentials). Pure: the platform,
  * environment and home folder are arguments, so both path flavours are testable on one machine.
  */
@@ -18,6 +19,8 @@ const nodePath = require('path');
 
 // Folders that hold credentials or another tool's login, refused anywhere in the path (compared lower-case).
 const CREDENTIAL_SEGMENTS = Object.freeze(['.ssh', '.gnupg', '.aws', '.azure', '.kube', '.docker', '.codex', '.claude']);
+// Git's and Jenny's own folders (hooks, remote addresses, chat files). A project that merely holds one is fine.
+const OWN_SEGMENTS = Object.freeze(['.git', '.jenny']);
 // Two-segment credential folders (`.config/gh` holds the GitHub CLI token).
 const CREDENTIAL_PAIRS = Object.freeze([['.config', 'gh']]);
 const WINDOWS_ENV_FOLDERS = Object.freeze(['SystemRoot', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramW6432', 'ProgramData', 'APPDATA', 'LOCALAPPDATA']);
@@ -53,17 +56,22 @@ function protectedFolders({ platform, env, homedir, extra }) {
     ? WINDOWS_ENV_FOLDERS.map((key) => source[key]).filter((value) => typeof value === 'string' && value.trim())
     : [...POSIX_SYSTEM_FOLDERS];
   if (platform === 'darwin' && typeof homedir === 'string' && homedir) list.push(nodePath.posix.join(homedir, 'Library'));
+  // Tools keep their logins in `~/.config` on every platform, not only Linux (JB-477).
+  if (typeof homedir === 'string' && homedir) list.push(pathFor(platform).join(homedir, '.config'));
   if (platform !== 'win32' && platform !== 'darwin' && typeof homedir === 'string' && homedir) {
-    list.push(nodePath.posix.join(homedir, '.config'), nodePath.posix.join(homedir, '.local', 'share'));
+    list.push(nodePath.posix.join(homedir, '.local', 'share'));
   }
   for (const value of Array.isArray(extra) ? extra : []) if (typeof value === 'string' && value.trim()) list.push(value);
   return list.filter((value) => pathFor(platform).isAbsolute(value));
 }
 
 // Windows drops trailing dots and spaces from a segment at the I/O layer, so `.ssh.` is `.ssh` on disk.
-function hasCredentialSegment(canonical, platform) {
-  const segments = String(canonical).split(/[\\/]+/).filter(Boolean)
+function segmentsOf(canonical, platform) {
+  return String(canonical).split(/[\\/]+/).filter(Boolean)
     .map((segment) => (platform === 'win32' ? segment.replace(/[.\s]+$/, '') : segment).toLowerCase());
+}
+
+function hasCredentialSegment(segments) {
   if (segments.some((segment) => CREDENTIAL_SEGMENTS.includes(segment))) return true;
   return CREDENTIAL_PAIRS.some(([first, second]) => segments.some((segment, index) => segment === first && segments[index + 1] === second));
 }
@@ -91,7 +99,9 @@ function agentFolderRefusal(canonical, {
       if (flavour.dirname(target) === homes) return 'home_folder';
     }
   }
-  if (hasCredentialSegment(canonical, platform)) return 'credential_folder';
+  const segments = segmentsOf(canonical, platform);
+  if (hasCredentialSegment(segments)) return 'credential_folder';
+  if (segments.some((segment) => OWN_SEGMENTS.includes(segment))) return 'protected_folder';
   for (const folder of protectedFolders({ platform, env, homedir, extra: protectedPaths })) {
     const guarded = comparable(resolveGuard(folder, platform, realpath), platform);
     if (within(guarded, target, platform) || within(target, guarded, platform)) return 'protected_folder';

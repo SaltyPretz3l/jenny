@@ -2,6 +2,7 @@
 
 const path = require('node:path');
 const { t } = require('./i18n-main');
+const { isFileSafeToDecode } = require('./image-pixel-guard');
 const { createArtifactOpenWith } = require('./artifact-open-with');
 
 const { RASTER_IMAGE_MIMES: RASTER_EXTENSIONS } = require('./artifact-workspace-service');
@@ -50,6 +51,7 @@ function createArtifactFileActions({
     if (artifact.status !== 'available') return { ok: false, reason: 'artifact_unavailable' };
     if (artifact.artifact_kind !== 'image') return { ok: false, reason: 'not_an_image' };
 
+    if (!(await isFileSafeToDecode(artifact.absolute_path, fs))) return { ok: false, reason: 'image_unreadable' };
     const image = nativeImage.createFromPath(artifact.absolute_path);
     if (image.isEmpty()) return { ok: false, reason: 'image_unreadable' };
     await clipboard.writeImage(image);

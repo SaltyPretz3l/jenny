@@ -82,7 +82,6 @@ const REMAINING_LOOKUP_COUNTS = Object.freeze({
   composerWrap: 3,
   sendButton: 1,
   stopStreamButton: 1,
-  subagentInspector: 1,
 });
 
 // The lookups the pattern above cannot see: the id is reached through a

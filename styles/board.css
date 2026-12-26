@@ -95,6 +95,11 @@
   --btn-min-height: 28px;
 }
 
+/* Toasts stack above the zoom control, not over it. */
+:root[data-active-view="board"] .toast-viewport {
+  bottom: max(var(--toast-inset-bottom, 0px), calc(var(--space-6) * 2 + 40px));
+}
+
 /* ---------------------------------------------------------------- chat and changes hosts */
 
 .board-chat-host,
@@ -236,7 +241,7 @@
   padding-inline: var(--space-2);
 }
 
-.board-swatch-button {
+.board-tool.board-swatch-button {
   --btn-min-height: 24px;
   width: 24px;
   padding: 0;
@@ -398,10 +403,15 @@
 }
 
 /* "Edit source" shows when the card is hovered, focused or selected, and stays reachable by keyboard. */
-.board-diagram__edit {
+.board-diagram__tools {
   position: absolute;
   inset-block-start: 0;
   inset-inline-end: 0;
+  display: flex;
+  gap: var(--space-2);
+}
+
+.board-diagram__edit {
   opacity: 0;
   transition: opacity var(--motion-duration-fast) var(--motion-ease-standard);
 }
@@ -453,9 +463,6 @@
 
 /* "Break apart" sits at the card's lower corner and shows like "Edit source": on hover, focus or selection. */
 .board-diagram__break {
-  position: absolute;
-  inset-block-end: 0;
-  inset-inline-end: 0;
   opacity: 0;
   transition: opacity var(--motion-duration-fast) var(--motion-ease-standard);
 }

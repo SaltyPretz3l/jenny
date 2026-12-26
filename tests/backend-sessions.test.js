@@ -17,6 +17,7 @@ const {
 
 const {
   createSession,
+  createLinkedChildSession,
   deleteSession,
   getSessionMessages,
   MAX_INITIAL_PROMPT_CHARS,
@@ -185,7 +186,7 @@ test('managed createSession keeps no-prompt shape and persists one bounded draft
   assert.deepEqual(Object.keys(plain).sort(), [
     'archived_at', 'branch_origin', 'children_expanded', 'compaction_context', 'context_preferences', 'context_usage',
     'conversation_mode', 'coordination_revision', 'created_at', 'diagnostic_mode', 'diagnostic_model', 'diagnostic_provider',
-    'diagnostic_run_id', 'failed_delivery_count', 'id', 'interactive_round_count', 'interactive_sequence_state',
+    'diagnostic_run_id', 'failed_delivery_count', 'general_scratch_enabled', 'id', 'interactive_round_count', 'interactive_sequence_state',
     'last_message_preview', 'last_model_used', 'linked_session_ids', 'linked_task_id', 'lockdown', 'message_count',
     'messaging_addressable', 'pending_plan_proposal', 'pending_question_batch', 'pinned', 'plan_mode', 'plugin_session',
     'pre_plan_run_mode', 'preferred_model', 'project_id', 'reasoning_effort', 'reporting_enabled', 'run_mode', 'session_incarnation', 'session_role', 'session_start_date',
@@ -193,7 +194,7 @@ test('managed createSession keeps no-prompt shape and persists one bounded draft
   ]);
   const plainRecord = store.getSession(plain.id);
   assert.deepEqual(Object.keys(plainRecord).filter(key => key !== 'runtime_continuations').sort(), [
-    'active_turn', 'archived_at', 'branch_origin', 'chat_proposals', 'compaction_snapshot', 'context_preferences', 'context_usage', 'conversation_mode', 'coordination_receipts', 'coordination_revision', 'created_at', 'diagnostic_mode', 'diagnostic_model', 'diagnostic_provider', 'diagnostic_run_id', 'failure_retry_reasoning_snapshots', 'id', 'interactive_round_count', 'interactive_sequence_state', 'last_message_preview', 'last_model_used', 'linked_session_ids', 'linked_task_id', 'lockdown', 'message_count', 'message_seq_counter', 'messages', 'pending_plan_proposal', 'pending_question_batch', 'pinned', 'plan_mode', 'plugin_session', 'pre_plan_run_mode', 'preferred_model', 'project_id', 'reasoning_effort', 'run_mode', 'session_incarnation', 'session_mail', 'session_role', 'session_start_date', 'session_type', 'spawned_from', 'suggested_changes', 'title', 'tool_category_overrides', 'tool_connection_overrides', 'turn_event_log_version', 'turn_event_seq_counter', 'turn_events', 'turn_generation', 'updated_at', 'workspace_view',
+    'active_turn', 'archived_at', 'branch_origin', 'chat_proposals', 'compaction_snapshot', 'context_preferences', 'context_usage', 'conversation_mode', 'coordination_receipts', 'coordination_revision', 'created_at', 'diagnostic_mode', 'diagnostic_model', 'diagnostic_provider', 'diagnostic_run_id', 'failure_retry_reasoning_snapshots', 'general_scratch_enabled', 'id', 'interactive_round_count', 'interactive_sequence_state', 'last_message_preview', 'last_model_used', 'linked_session_ids', 'linked_task_id', 'lockdown', 'message_count', 'message_seq_counter', 'messages', 'pending_plan_proposal', 'pending_question_batch', 'pinned', 'plan_mode', 'plugin_session', 'pre_plan_run_mode', 'preferred_model', 'project_id', 'reasoning_effort', 'run_mode', 'session_incarnation', 'session_mail', 'session_role', 'session_start_date', 'session_type', 'spawned_from', 'suggested_changes', 'title', 'tool_category_overrides', 'tool_connection_overrides', 'turn_event_log_version', 'turn_event_seq_counter', 'turn_events', 'turn_generation', 'updated_at', 'workspace_view',
   ]);
   assert.deepEqual(plainRecord.messages, []);
   assert.deepEqual(plainRecord.runtime_continuations, { schema_version: 1, entries: [] });
@@ -296,6 +297,7 @@ test('managed preference write pushes run mode to an active session stream', asy
 
   assert.deepEqual(notifications, [{
     sessionId: 'session-live-mode',
+    requestId: 'stream-live-mode',
     approvalMode: 'auto_run',
     readOnly: false,
   }]);
@@ -401,6 +403,7 @@ test('pauseSessionAutoRun pushes prompt mode without persisting', () => {
   });
   assert.deepEqual(harness.notifications, [{
     sessionId: 'session-auto',
+    requestId: 'stream-auto',
     approvalMode: 'prompt',
     readOnly: false,
     reason: 'unattended_idle',
@@ -879,4 +882,77 @@ test('empty-session sweep isolates one deletion failure and continues later cand
   assert.deepEqual(attempted, ['broken_1', 'valid_2']);
   assert.equal(logs[0].event, 'session.sweep_delete_failed');
   assert.equal(JSON.stringify(logs).includes('private failure'), false);
+});
+
+// Row 257: helpers are spawned work. The ordinary list never returns one; listHelperSessions is the one reader.
+function helperRow(id, parent, updatedAt) {
+  return {
+    id, title: `Helper ${id}`, session_type: 'helper', updated_at: updatedAt,
+    helper_meta: { schema_version: 1, helper_id: `h_${id}`, parent_session_id: parent, root_run_id: 'run_1', depth: 1 },
+  };
+}
+
+test('row 257: sessions.list omits helpers and keeps the ordinary chat', async () => {
+  const rows = [
+    { id: 'chat_1', title: 'Chat', session_type: 'chat', updated_at: '2026-12-20T10:00:00.000Z' },
+    helperRow('help_1', 'chat_1', '2026-12-20T11:00:00.000Z'),
+  ];
+  const service = Object.create(BackendService.prototype);
+  service.sessionStore = { listSessions: () => rows };
+  const listed = await service.listSessions();
+  assert.deepEqual(listed.data.map((row) => row.id), ['chat_1']);
+  assert.equal(listed.total, 1);
+  assert.equal(service.getSessionSummariesForScheduler().length, 2, 'the internal scheduler path stays unfiltered');
+});
+
+test('row 257: listHelperSessions returns only the given parent\'s helpers, newest first', async () => {
+  const rows = [
+    helperRow('help_new', 'chat_1', '2026-12-20T12:00:00.000Z'),
+    { id: 'chat_1', title: 'Chat', session_type: 'chat', updated_at: '2026-12-20T10:00:00.000Z' },
+    helperRow('help_other', 'chat_2', '2026-12-20T11:30:00.000Z'),
+    helperRow('help_old', 'chat_1', '2026-12-20T09:00:00.000Z'),
+    { id: 'chat_3', title: 'Looks like one', session_type: 'chat', helper_meta: { parent_session_id: 'chat_1' } },
+  ];
+  const service = Object.create(BackendService.prototype);
+  service.sessionStore = { listSessions: () => rows };
+  assert.deepEqual((await service.listHelperSessions('chat_1')).map((row) => row.id), ['help_new', 'help_old']);
+  assert.deepEqual(await service.listHelperSessions('chat_missing'), []);
+  assert.deepEqual(await service.listHelperSessions(''), []);
+  assert.deepEqual(await service.listHelperSessions(undefined), []);
+});
+
+test('row 257: the public createSession cannot create a helper, whatever type is asked for', async () => {
+  const seen = [];
+  const service = {
+    projectAuthority: generalProjectAuthority(),
+    sessionStore: { createSession(options) { seen.push(options); return { id: 'sess_made', session_type: options.sessionType }; } },
+  };
+  const made = await createSession(service, { title: 'Sneaky', preferences: {}, sessionType: 'helper' });
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].sessionType, 'chat');
+  assert.equal(made.data.session_type, 'chat');
+});
+
+test('row 257: a linked child is refused from a helper source and still made from an ordinary chat', () => {
+  const created = [];
+  const parents = { sess_helper: { id: 'sess_helper', session_type: 'helper' }, sess_chat: { id: 'sess_chat', session_type: 'chat' } };
+  const service = {
+    projectAuthority: { captureProject: (id) => ({ project_id: id }) },
+    sessionStore: {
+      getSessionSummary: (id) => parents[id] || null,
+      getSession: () => null,
+      createSessionWithId: (id) => { created.push(id); return null; },
+      flushSession: () => false,
+    },
+  };
+  const spec = (parent) => ({
+    childSessionId: 'sess_1234_0123456789ab', childIncarnation: `inc_${'c'.repeat(32)}`, title: 'Child', projectId: 'project_general',
+    spawnedFrom: { schema_version: 1, parent_session_id: parent, parent_session_incarnation: `inc_${'a'.repeat(32)}`,
+      proposal_id: `proposal_${'b'.repeat(64)}`, created_at: '2026-10-15T10:00:00.000Z',
+      child_creation_hash: 'd'.repeat(64), reporting_consent_id: '11111111-1111-4111-8111-111111111111' },
+  });
+  assert.deepEqual(createLinkedChildSession(service, spec('sess_helper')), { ok: false, code: 'invalid_request' });
+  assert.deepEqual(created, [], 'nothing is created from a helper source');
+  assert.notDeepEqual(createLinkedChildSession(service, spec('sess_chat')), { ok: false, code: 'invalid_request' });
+  assert.equal(created.length, 1, 'the ordinary parent passes the guard');
 });

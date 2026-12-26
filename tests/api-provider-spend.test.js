@@ -54,6 +54,23 @@ test('cache counters above the reported prompt never make the uncached share neg
   assert.equal(cost, 0.0015);
 });
 
+test('a request over 100,000 tokens is charged at the long-prompt price, the rest of the turn is not', () => {
+  const haiku = { input: 0.1, output: 0.5, cache_read: 0.01, cache_write: 0.125, long_prompt_multiplier: 5 };
+  const long = {
+    long_prompt_input_tokens: 170640, long_prompt_output_tokens: 8, long_prompt_cache_read_input_tokens: 30377,
+    long_prompt_cache_creation_input_tokens: 140263, long_prompt_cache_creation_1h_input_tokens: 140263,
+  };
+  const turn = {
+    input_tokens: 170640, output_tokens: 8, cache_read_input_tokens: 30377,
+    cache_creation_input_tokens: 140263, cache_creation_1h_input_tokens: 140263,
+  };
+  assert.equal(estimateTurnCostUsd({ ...turn, ...long }, haiku), 0.141802);
+  assert.equal(estimateTurnCostUsd(turn, haiku), 0.02836, 'several short requests that add up to as much');
+  assert.equal(estimateTurnCostUsd({ ...turn, input_tokens: 270640, ...long }, haiku), 0.151802, 'a short request beside it');
+  const { long_prompt_multiplier: _none, ...flat } = haiku;
+  assert.equal(estimateTurnCostUsd({ ...turn, ...long }, flat), 0.02836, 'a model with one price');
+});
+
 test('null prices or a missing price the counts need give null; unused prices may be absent', () => {
   assert.equal(estimateTurnCostUsd({ input_tokens: 10, output_tokens: 10 }, null), null);
   assert.equal(estimateTurnCostUsd({ input_tokens: 10, output_tokens: 10 }, undefined), null);
@@ -125,6 +142,8 @@ test('the resolver returns catalog prices for a namespaced catalog model', () =>
   for (const field of ['input', 'output', 'cache_read', 'cache_write']) {
     assert.ok(Number.isFinite(prices[field]) && prices[field] >= 0, field);
   }
+  assert.equal(prices.long_prompt_multiplier, undefined);
+  assert.equal(resolve('api-provider/anth/claude-haiku-5-5').long_prompt_multiplier, 5, 'priced by prompt length');
 });
 
 test('the resolver gives null for plain ids, unknown instances, custom endpoints and unlisted models', () => {

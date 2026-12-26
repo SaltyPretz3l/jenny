@@ -11,15 +11,15 @@
       require('./renderer-team-chat-store'), require('./renderer-team-timeline'), require('./renderer-team-notice'), require('./renderer-team-message-row'),
       require('./renderer-team-chat-writes'), require('./renderer-team-composer'), require('./renderer-team-thread'), require('./renderer-team-search'), require('./renderer-team-link'),
       require('./renderer-team-channels'), require('./renderer-team-dm-picker'), require('./renderer-team-gpus'),
-      require('./renderer-team-notify'), require('./renderer-team-export'), require('./renderer-team-tab-focus'), require('./renderer-team-project-tab'), require('./renderer-team-preview'), require('./renderer-team-start'), require('./renderer-team-overview'), require('./renderer-team-channel-form'), require('./renderer-team-channel-menu'), require('./renderer-team-tab-notify-menu'), require('./renderer-team-tab-frame'), require('./renderer-team-list-prefs'));
+      require('./renderer-team-notify'), require('./renderer-team-export'), require('./renderer-team-tab-focus'), require('./renderer-team-project-tab'), require('./renderer-team-preview'), require('./renderer-team-start'), require('./renderer-team-overview'), require('./renderer-team-channel-form'), require('./renderer-team-channel-menu'), require('./renderer-team-tab-notify-menu'), require('./renderer-team-tab-frame'), require('./renderer-team-list-prefs'), require('./renderer-team-tickets-mine'));
     return;
   }
   root.rendererTeamTab = factory(root.rendererSettingsTeamStrings, root.rendererTeamTabView, root.rendererTeamStore,
     root.rendererTeamChatStore, root.rendererTeamTimeline, root.rendererTeamNotice, root.rendererTeamMessageRow,
     root.rendererTeamChatWrites, root.rendererTeamComposer, root.rendererTeamThread, root.rendererTeamSearch, root.rendererTeamLink,
     root.rendererTeamChannels, root.rendererTeamDmPicker, root.rendererTeamGpus, root.rendererTeamNotify, root.rendererTeamExport, root.rendererTeamTabFocus,
-    root.rendererTeamProjectTab, root.rendererTeamPreview, root.rendererTeamStart, root.rendererTeamOverview, root.rendererTeamChannelForm, root.rendererTeamChannelMenu, root.rendererTeamTabNotifyMenu, root.rendererTeamTabFrame, root.rendererTeamListPrefs);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (words, tabView, teamStore, chatStore, timelines, notices, rows, chatWrites, composers, threads, searches, link, channels, pickers, gpus, intents, exporting, focuser, projectTab, previews, startPage, overviewPage, channelForm, channelMenu, notifyMenus, tabFrames, listPrefs) {
+    root.rendererTeamProjectTab, root.rendererTeamPreview, root.rendererTeamStart, root.rendererTeamOverview, root.rendererTeamChannelForm, root.rendererTeamChannelMenu, root.rendererTeamTabNotifyMenu, root.rendererTeamTabFrame, root.rendererTeamListPrefs, root.rendererTeamTicketsMine);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (words, tabView, teamStore, chatStore, timelines, notices, rows, chatWrites, composers, threads, searches, link, channels, pickers, gpus, intents, exporting, focuser, projectTab, previews, startPage, overviewPage, channelForm, channelMenu, notifyMenus, tabFrames, listPrefs, ticketsMine) {
   'use strict';
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
@@ -112,7 +112,7 @@
     const { host } = data();
     const teams = offeredTeams();
     const team = selectedTeam();
-    const owned = store().ownedHostedTeam();
+    const canAdmit = store().ownsOnline(team);
     let state = team ? team.state : 'stopped';
     if (!team && host && host.state === 'running' && host.team_id) state = 'lost_owner';
     const roster = rosterOf(team);
@@ -121,11 +121,11 @@
     const waiting = team ? notices.askedOrder(store().waitingOf(team.team_id)) : [];
     const set = team ? aside(team.team_id) : new Set();
     const own = team ? data().lists[team.team_id] || {} : {};
-    const listing = glue.listing(team, channels.listing({ team, chatState: team ? chat().team(team.team_id) : null, contextOf: (id) => timelineContext(team.team_id, id) }));
+    const listing = ticketsMine.listing(team, glue.listing(team, channels.listing({ team, chatState: team ? chat().team(team.team_id) : null, contextOf: (id) => timelineContext(team.team_id, id) })));
     const kept = listPrefs.read(team ? team.team_id : ''); // this member's own view of the list on this PC
     return {
       host, team, state, listFolds: kept.folds, listHidden: kept.hidden, teamCount: teams.length, projects: glue.columnView(team, listing.channelId),
-      canAdmit: Boolean(team && owned && owned.team_id === team.team_id), waiting, waitingCount: team && owned && owned.team_id === team.team_id ? waiting.length : 0,
+      canAdmit, waiting, waitingCount: canAdmit ? waiting.length : 0,
       hostedHere: store().isHostedHere(team), aside: waiting.filter((m) => set.has(m.member_id)), queue: waiting.filter((m) => !set.has(m.member_id)),
       people: roster, presence, channelName: (id) => (team && glue.projectNameOf(team.team_id, id)) || channels.channelName(id), ...listing,
       memberCount: presence ? presence.length : (roster ? roster.length : 0), gpus: gpus.viewOf(team, data().pools, presence || roster, data().sharing),
@@ -349,6 +349,7 @@
     focus.newView.track(channels.shownOf(teamId), channelId, from); // the control that opened a New view gets the focus back on close
     overviewPage.decide(teamId); // a pick: the solo owner's default no longer applies to this team
     glue.leavePage(teamId);
+    ticketsMine.hide(teamId);
     channels.select(teamId, channelId, others);
     live.screen = 'channel';
     render();
@@ -500,6 +501,7 @@
       case 'notify': if (live.notifyOpen) closeMenus(true); else notifyMenu.open(); return;
       case 'back': live.screen = 'list'; render(); return;
       case 'overview': if (team) showChannel(team.team_id, channels.OVERVIEW); return;
+      case 'tickets-mine': if (team) { ticketsMine.show(team.team_id); glue.leavePage(team.team_id); live.screen = 'channel'; render(); frame?.project?.focusTarget()?.focus(); } return;
       case 'dm-new': if (team) { showChannel(team.team_id, channels.NEW, null, target); if (frame && frame.picker) frame.picker.focus(); } return;
       case 'dm-close': if (team) closeNew(team.team_id); return;
       case 'search': if (frame && frame.channelFind) { if (frame.channelFind.isOpen()) frame.channelFind.close(); else frame.channelFind.open(); } else focusSearch(container.ownerDocument.activeElement); return;
@@ -522,6 +524,7 @@
   function onTeams() {
     if (holdChat) holdChat(); chat().sync(data().teams);
     glue.sync();
+    ticketsMine.sync(data().teams);
     render();
   }
 
@@ -553,7 +556,7 @@
       releases.push(() => next.removeEventListener(type, handler));
     }
     holdChat = () => { if (!quiet || data().teams.length) { holdChat = null; releases.push(chat().use()); } }; holdChat();
-    releases.push(store().use({ rosters: 'all' }), store().subscribe(onTeams), chat().subscribe(onChat), rows.onRefNames(() => render()), ...glue.hold(), () => store().setShownTeam(''), () => { holdChat = null; },
+    releases.push(store().use({ rosters: 'all' }), store().subscribe(onTeams), chat().subscribe(onChat), rows.onRefNames(() => render()), ...glue.hold(), ...ticketsMine.hold(() => renderLists()), () => store().setShownTeam(''), () => { holdChat = null; },
       () => exporting.tabLine().dispose(), () => offers.reset(), () => startPage.reset(), () => declineModal.dispose(), channelUi.dispose);
     const models = modelStore();
     if (models) releases.push(models.use(), models.subscribe((change) => { if (change && (change.type === 'state' || change.type === 'gone')) render(); }));

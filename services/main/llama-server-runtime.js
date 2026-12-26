@@ -313,13 +313,17 @@ function resolveLaunchRuntime({
 // The executable a launch of this model would run, resolved once per launch so
 // the spawn, the acceleration probe and the relaunch check never disagree.
 // The automatic build applies only without an env override or a saved build.
-function resolveModelRuntime({ settings = {}, entry = null, modelPath = '', chooser = null, resolveBundledPath = () => '' } = {}) {
+// projectorPath is the projector the launch carries (row 262): the same resolved
+// pair for the launch, the relaunch check and the options.
+function resolveModelRuntime({
+  settings = {}, entry = null, modelPath = '', projectorPath = '', chooser = null, resolveBundledPath = () => '',
+} = {}) {
   const savedPath = typeof entry?.runtimePath === 'string' ? entry.runtimePath : '';
   const override = typeof settings.binaryOverride === 'string' ? settings.binaryOverride.trim() : '';
   let auto = null;
   if (!override && !savedPath && chooser) {
     try {
-      auto = chooser.chooseFor({ modelPath }) || null;
+      auto = chooser.chooseFor({ modelPath, projectorPath }) || null;
     } catch (_error) { /* no automatic build */ }
   }
   const runtime = resolveLaunchRuntime({

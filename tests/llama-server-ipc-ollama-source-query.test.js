@@ -26,6 +26,7 @@ test('overlapping listLocalGgufs scans share one Ollama blob query', async () =>
   const lookups = [];
   const ipc = createFakeIpcMain();
   registerLlamaServerIpcHandlers(ipc, {
+    authorization: { authorize: () => true },
     getManager: () => null,
     userDataPath: '',
     repoRoot: path.join(os.tmpdir(), 'jenny-llama-no-repo'),
@@ -51,6 +52,7 @@ test('a refused Ollama blob lookup is retried on the next scan instead of cached
   const lookups = [];
   const ipc = createFakeIpcMain();
   registerLlamaServerIpcHandlers(ipc, {
+    authorization: { authorize: () => true },
     getManager: () => null,
     userDataPath: '',
     repoRoot: path.join(os.tmpdir(), 'jenny-llama-no-repo'),

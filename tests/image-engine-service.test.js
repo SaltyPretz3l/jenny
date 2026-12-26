@@ -486,3 +486,23 @@ test('probe environment and log fields omit credentials, managed paths, and sign
   assert.equal(fields.includes('https:'), false);
   assert.equal(fields.includes('private-test-value'), false);
 });
+
+test('Local only refuses an install without a request and stops one in flight', async (t) => {
+  let local = true;
+  const c = build(t, { serviceOptions: { isLocalOnly: () => local } });
+  assert.deepEqual(await c.service.install(ACCEPT), { ok: false, reason: 'local_only' });
+  assert.equal(c.calls.length, 0);
+  assert.equal(c.service.getState().status, 'not_installed');
+  assert.equal(c.service.getState().last_error, null);
+  local = false;
+  assert.deepEqual(await c.service.install(ACCEPT), { ok: true });
+  local = true;
+  assert.deepEqual(await c.service.install(ACCEPT), { ok: true }, 'an installed engine keeps its answer');
+
+  let mid;
+  mid = build(t, { serviceOptions: { isLocalOnly: () => Boolean(mid) && mid.calls.length >= 2 } });
+  assert.deepEqual(await mid.service.install(ACCEPT), { ok: false, reason: 'local_only' });
+  assert.equal(mid.service.getState().last_error, 'local_only');
+  assert.equal(mid.calls.length, 2);
+  assertUnpublished(mid);
+});

@@ -15,14 +15,15 @@ const { AttachmentAssetStore } = require('../services/attachment-asset-store');
 const { createJennyShellBridge } = require('../services/ipc-contract');
 const { registerAuxiliaryIpcHandlers } = require('../services/auxiliary-ipc-handlers');
 const { createChatImageFileActions } = require('../services/chat-image-file-actions');
+const { pngBytes } = require('./helpers/png-bytes');
 
-const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
-const JPEG_BYTES = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 5, 6, 7, 8]);
+const PNG_BYTES = pngBytes([1, 2, 3, 4]);
+const JPEG_BYTES = require('./helpers/jpeg-still').jpegStill();
 
 function makeEnv(t) {
   const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-chat-image-actions-'));
   t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
-  const store = new AttachmentAssetStore({ rootDir: path.join(rootDir, 'assets'), nativeImage: null });
+  const store = new AttachmentAssetStore({ rootDir: path.join(rootDir, 'assets') });
   const userImage = store.saveImageBufferSync(PNG_BYTES, { displayName: 'holiday.png' });
   const toolImage = store.saveImageBufferSync(JPEG_BYTES, { displayName: 'python-chart' });
   const outsidePath = path.join(rootDir, 'outside.png');
@@ -272,6 +273,7 @@ test('the preload chatImages bridge reaches the registered main handlers with ID
   const calls = [];
   const image = { isEmpty: () => false };
   registerAuxiliaryIpcHandlers({
+    ipcAuthorization: { authorize: () => true },
     ipcMainLike: { handle: (channel, handler) => handlers.set(channel, handler) },
     backendService: { chatgptAuthService: {}, ...env.service },
     artifactService: {},

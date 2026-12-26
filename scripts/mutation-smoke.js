@@ -303,7 +303,7 @@ function collectChangedLines(diffText, changedLinesBySource) {
   }
 }
 
-function collectChangedSources(root, { runGit = git, mergeBaseRefs = DEFAULT_MERGE_BASE_REFS, sourceFilter = isProductionSource } = {}) {
+function collectChangedSources(root, { runGit = git, mergeBaseRefs = DEFAULT_MERGE_BASE_REFS, sourceFilter = isProductionSource, diffFilter = 'ACMR' } = {}) {
   if (runGit(['rev-parse', '--is-inside-work-tree'], root) === null) {
     return { sources: [], changedLinesBySource: new Map(), reason: 'git unavailable (not a work tree)' };
   }
@@ -313,7 +313,7 @@ function collectChangedSources(root, { runGit = git, mergeBaseRefs = DEFAULT_MER
     const mergeBase = runGit(['merge-base', mergeBaseRef, 'HEAD'], root);
     if (mergeBase === null || !mergeBase.trim()) continue;
     const range = `${mergeBase.trim()}...HEAD`;
-    const diff = runGit(['diff', '--name-only', '--diff-filter=ACMR', range], root);
+    const diff = runGit(['diff', '--name-only', `--diff-filter=${diffFilter}`, range], root);
     if (diff === null) continue;
     diff.split('\n').forEach((line) => line.trim() && set.add(line.trim()));
     const lineDiff = runGit(['diff', '--unified=0', '--diff-filter=ACMR', range], root);

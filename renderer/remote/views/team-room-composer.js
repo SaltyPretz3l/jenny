@@ -5,7 +5,9 @@
 // (even when it was typed back to the same words), and a composing keystroke never sends.
 const { el, field, button } = require('../remote-dom');
 const { icon } = require('../remote-icons');
+const { animate, enter } = require('../remote-motion');
 const { refusalText } = require('./inbox-view');
+const { teamWords } = require('./team-words');
 const {
   peekDraft, beginSend, endSend, sendingEntry,
 } = require('./team-room-drafts');
@@ -26,6 +28,16 @@ function teamProblem(error, jt) {
   if (reason === 'team_unavailable') return jt('remote.pwa.team.unreachable', 'Your PC cannot reach the team right now.');
   if (reason === 'force_local') return jt('remote.pwa.team.forceLocal', 'Team is paused while Force local is on.');
   return refusalText(reason, jt);
+}
+
+// What a room's files, reactions and guided answers are refused with: the team's own word for the detail, else as above.
+// A closed passkey check means nothing happened, so there is nothing to say: ''.
+function roomProblem(error, jt) {
+  const { reason, detail } = error || {};
+  if (reason === 'check_needed') return '';
+  if (detail === 'full_off' || detail === 'full_command') return jt('remote.pwa.pc.needsFull', 'Needs Full control, which you turn on at your PC.');
+  const words = teamWords(jt);
+  return detail && Object.hasOwn(words, detail) ? words[detail]() : teamProblem(error, jt);
 }
 
 function readerText(kind, jt) {
@@ -83,6 +95,37 @@ function buildComposer(doc, jt, placeholder, { onInput, onSubmit, note } = {}) {
   };
 }
 
+// Where the message field sits, and the line that takes its place when this device may not write. The two cross-fade,
+// one over the other; `show(node)` with the node already there changes nothing.
+function createComposerHost(doc) {
+  const node = el(doc, 'div', { className: 'rp-team__composerhost', data: { role: 'composer-host' } });
+  let shown = null;
+  let leaving = null;
+  return Object.freeze({
+    node,
+    show(next) {
+      if (next === shown) return;
+      // The field is one node for the whole visit: it may be asked back while it is still fading out.
+      if (leaving) leaving.finish();
+      const before = shown;
+      shown = next;
+      for (const name of ['inert', 'aria-hidden', 'data-leaving']) next.removeAttribute(name);
+      node.appendChild(next);
+      if (!before) return;
+      before.setAttribute('inert', '');
+      before.setAttribute('aria-hidden', 'true');
+      before.setAttribute('data-leaving', 'true');
+      leaving = animate(before, [{ opacity: 1 }, { opacity: 0 }], { duration: 'regular', ease: 'standard' }, () => before.remove());
+      enter(next, 'fade', { duration: 'regular', ease: 'standard' });
+    },
+  });
+}
+
+// The send button while a message is on its way: the same button, marked busy.
+function markBusy(node, busy) {
+  if (busy) node.setAttribute('aria-busy', 'true'); else node.removeAttribute('aria-busy');
+}
+
 // One send from a field. `current()` says whether the field is still the one that sent. Success clears it only when its
 // text is still exactly what went and nothing was typed since; the stored draft of that room goes either way.
 function startSubmission(composer, key, text, current) {
@@ -116,5 +159,5 @@ function restoreDraft(composer, key, after) {
 }
 
 module.exports = {
-  teamProblem, readerText, buildComposer, startSubmission, restoreDraft,
+  teamProblem, roomProblem, readerText, buildComposer, createComposerHost, markBusy, startSubmission, restoreDraft,
 };

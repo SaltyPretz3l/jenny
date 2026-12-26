@@ -106,8 +106,10 @@
       // The line shows the short label (its accessible name); the full label is the tooltip.
       const fullMetaLabel = String(metaLabel || '').trim();
       const visibleMetaLabel = String(shortMetaLabel || '').trim() || fullMetaLabel;
+      // The user's own Stop is no fault: its line is not in the error colour.
+      const stopped = /^user_(cancel|explicit)$/i.test(String(message?.terminal_subcode || '')) ? ' chat-hover-meta--stopped' : '';
       const meta = actionModel.showMeta || visibleMetaLabel
-        ? `<div class="chat-hover-meta" tabindex="0" title="${escapeHtml(fullMetaLabel || visibleMetaLabel)}">${escapeHtml(visibleMetaLabel)}</div>`
+        ? `<div class="chat-hover-meta${stopped}" tabindex="0" title="${escapeHtml(fullMetaLabel || visibleMetaLabel)}">${escapeHtml(visibleMetaLabel)}</div>`
         : '<div class="chat-hover-meta chat-hover-meta-empty" aria-hidden="true"></div>';
       // Post to Team (row 175 D5): on a Jenny answer only; the bindings say whether it is usable now, or null while Team is off.
       const toTeam = message.role === 'assistant' && actionModel.actions.copy?.visible ? globalThis.rendererChatMessageActionBindings?.postToTeamState?.(message) : null;

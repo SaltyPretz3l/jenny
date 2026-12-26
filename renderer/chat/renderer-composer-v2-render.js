@@ -320,7 +320,7 @@
     const utils = loadFailureUtils();
     const failure = utils?.readModelLoadFailure?.(backend);
     if (!failure) return '';
-    return jt('composer.modelFailure.line', "{model} didn't load · {cause}", { model: failure.model, cause: utils.causePhrase(failure) });
+    return (globalThis.rendererModelLibraryFormatUtils || require('../shell/renderer-model-library-format-utils')).badArgumentSentence(failure.message, failure.model) || jt('composer.modelFailure.line', "{model} didn't load · {cause}", { model: failure.model, cause: utils.causePhrase(failure) });
   }
   // Two plain actions beside the line: the cause's first fix, and the library.
   function buildModelFailureActions(backend) {
@@ -764,7 +764,7 @@
         jt('runMode.fullAuto.pointOtherChats', 'Reports and messages from other chats can start this work, so text another chat wrote could make Jenny do any of it.'),
         jt('runMode.fullAuto.pointReach', 'Python and shell commands can reach files and the network outside this project.'),
       ],
-      footnote: jt('runMode.fullAuto.stillRefused', 'Still refused: your own deny rules, and blocked commands when the command sandbox is off. Scheduled checks keep asking.'),
+      footnote: jt('runMode.fullAuto.stillRefused', 'Still refused: your own deny rules, and blocked commands when the command sandbox is off. Scheduled checks keep asking. Your "Always ask before" rules still ask, but code Jenny writes can start a program in a way they do not see.'),
       noLabel: jt('runMode.fullAuto.no', 'No, leave it off'), noDetail: jt('runMode.fullAuto.noDetail', 'Nothing changes.'),
       yesLabel: jt('runMode.fullAuto.yes', 'Yes, I accept the risk'), yesDetail: jt('runMode.fullAuto.yesDetail', 'Full auto stays on until you restart Jenny.'),
     })).catch(() => false);

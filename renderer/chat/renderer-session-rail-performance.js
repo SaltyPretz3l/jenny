@@ -324,6 +324,7 @@
     let lastValue = '';
     let tray = null;
     let unsubscribe = null;
+    const lastCached = new Map(); // chat + engine -> the last cached share it reported (a settled turn stops saying it)
     let view = buildPerformanceView({ jt, nowMs: now() });
     let toldAttention = view.attention; // o.onAttention hears each change once (the Session icon's warning dot)
 
@@ -455,7 +456,7 @@
       if (sid === sessionId) {
         if (isObject(response) && response.ok === true) {
           snapshot = {
-            settings: response.settings, inference: response.inference,
+            settings: response.settings, inference: keepCached(sid, response.inference),
             aggregate: response.aggregate, session_rollup: response.session_rollup,
             gpu: response.gpu, model_memory_split: response.model_memory_split,
           };
@@ -468,6 +469,18 @@
         scheduleSafetyRefetch();
       }
       if (queued) { queued = false; void fetchSnapshot(); }
+    }
+
+    function keepCached(sid, inference) {
+      const metric = isObject(inference) ? inference.cache_fraction : null;
+      if (!isObject(metric)) return inference;
+      const key = `${sid}|${engineName(inference, jt)}`;
+      if (metric.state === 'available' && finite(metric.value)) {
+        lastCached.delete(key); lastCached.set(key, metric); // newest last, for the bound below
+        if (lastCached.size > 32) lastCached.delete(lastCached.keys().next().value);
+        return inference;
+      }
+      return metric.state === 'unavailable' && lastCached.has(key) ? { ...inference, cache_fraction: lastCached.get(key) } : inference;
     }
 
     // A refresh that failed turns every live reading into a stale one (value kept, never live).

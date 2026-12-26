@@ -44,6 +44,7 @@ function setup({ withManager = true, flagOn = true, seedConfig = null } = {}) {
   const logs = [];
   const handlers = new Map();
   registerAuxiliaryIpcHandlers({
+    ipcAuthorization: { authorize: () => true },
     ipcMainLike: { handle(channel, handler) { handlers.set(channel, handler); } },
     backendService: withManager ? { options: { getLlamaServerManager: () => ({ runtimePicks, runtimeFolderPicks }) } } : {},
     shellConfigService: service,

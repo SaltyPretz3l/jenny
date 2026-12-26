@@ -78,6 +78,13 @@ _PYTEST_CMD = [
     "--cov=sidecar", "--cov-report=term-missing", "--cov-report=json:coverage.json",
 ]
 
+# Python tests outside tests/sidecar: the shared thread helpers, the dev scripts and the eval
+# harness (JB-315). None needs a live model; the fixtures hold seed projects, not tests.
+_TOOLING_PYTEST_CMD = [
+    sys.executable, "-m", "pytest", "tests/test_concurrency_helpers.py", "tests/scripts",
+    "tests/eval", "--ignore=tests/eval/fixtures", "-n", "6", "-q",
+]
+
 # The sidecar coverage ratchet reads the coverage.json the pytest stage writes,
 # so it runs in a later wave. --scope=sidecar because no local stage produces
 # the c8 JS summary (the Node lane is not instrumented; wrapping it in c8 would
@@ -98,17 +105,52 @@ _COVERAGE_RATCHET_CMD = [
 # 10-minute cap.
 _NODE_TEST_CMD = [NPM_COMMAND, "run", "test:safe", "--", "--timeout-ms=1200000", "--include-load"]
 
+# Every Rust crate is gated (AGENTS.md: cargo test, clippy and fmt; JB-284). The workspace runs
+# with --all-features so feature-gated code (jenny-ndjson's async and zeroize readers) is built
+# and tested; jenny-file-access is outside the workspace with its own lockfile, and its clippy
+# run covers the test-seams build too.
+_WORKSPACE = ["--manifest-path", "native/Cargo.toml"]
+_FILE_ACCESS = ["--manifest-path", "native/jenny-file-access/Cargo.toml"]
+_CLIPPY_TAIL = ["--locked", "--all-targets", "--", "-D", "warnings"]
+
+
+def _native_stages(windows: bool) -> list[Stage]:
+    """The Rust gate. Off Windows it is the ci-public.yml native-unix job (JB-314): jenny-launch
+    is the Windows command bootstrap, and jenny-file-access builds only its stub there."""
+    members = ["--workspace", *([] if windows else ["--exclude", "jenny-launch"]), "--all-features"]
+    return [
+        Stage("native_fmt", ["cargo", "fmt", *_WORKSPACE, "--all", "--check"], wave=1),
+        Stage("native_clippy", ["cargo", "clippy", *_WORKSPACE, *members, *_CLIPPY_TAIL], wave=1),
+        Stage("native_tests", ["cargo", "test", *_WORKSPACE, *members, "--locked"], wave=2),
+        Stage("file_access_fmt", ["cargo", "fmt", *_FILE_ACCESS, "--check"], wave=1),
+        *([Stage("file_access_clippy", ["cargo", "clippy", *_FILE_ACCESS, "--all-features",
+                                        *_CLIPPY_TAIL], wave=1)] if windows else []),
+        Stage("file_access_tests", ["cargo", "test", *_FILE_ACCESS, "--locked"], wave=2),
+    ]
+
+
+# On Windows the confined file-access and team bridge end-to-end tests need freshly built native
+# outputs; without them they skip, or run against a stale DLL from an earlier pack (JB-288). The
+# gate builds them first (wave 0, before pytest and the Node lane) and makes a skip a failure.
+_IS_WINDOWS = sys.platform.startswith("win")
+_E2E_BUILD_STAGES = [
+    Stage("build_file_access", [sys.executable, "scripts/packaging/build_file_access.py"],
+          wave=0),
+    Stage("build_file_access_seams", [
+        "cargo", "build", *_FILE_ACCESS, "--release", "--locked", "--features", "test-seams",
+        "--target-dir", "native/jenny-file-access/target/seams"], wave=0),
+    Stage("build_team_bridge", [sys.executable, "scripts/packaging/build_team_bridge.py"],
+          wave=0),
+] if _IS_WINDOWS else []
+_E2E_REQUIRE_ENV = ({"JENNY_REQUIRE_FILE_ACCESS": "1", "JENNY_REQUIRE_TEAM_BRIDGE": "1"}
+                    if _IS_WINDOWS else {})
+
 STAGES: list[Stage] = [
     Stage("policy", [sys.executable, "scripts/checks/run_all.py"], wave=0),
     Stage("backend_contract_tests",
           [sys.executable, "scripts/checks/run_backend_contract_tests.py"], wave=1),
-    Stage("native_fmt", ["cargo", "fmt", "--manifest-path", "native/Cargo.toml",
-                         "-p", "jenny-computer", "-p", "jenny-team-bridge", "--check"], wave=1),
-    Stage("native_clippy", ["cargo", "clippy", "--manifest-path", "native/Cargo.toml",
-                            "-p", "jenny-computer", "-p", "jenny-team-bridge",
-                            "--locked", "--all-targets", "--", "-D", "warnings"], wave=1),
-    Stage("native_tests", ["cargo", "test", "--manifest-path", "native/Cargo.toml",
-                           "-p", "jenny-computer", "-p", "jenny-team-bridge", "--locked"], wave=2),
+    *_E2E_BUILD_STAGES,
+    *_native_stages(_IS_WINDOWS),
     Stage("mypy", [sys.executable, "-m", "mypy", "sidecar"], wave=1),
     Stage("lint", [NPM_COMMAND, "run", "lint"], wave=1),
     Stage("lint_py", [sys.executable, "-m", "ruff", "check", "sidecar", "tests/sidecar"], wave=1),
@@ -130,12 +172,14 @@ STAGES: list[Stage] = [
     ),
     # pytest shares wave 1 with the quick static stages (they finish in ~25 s
     # and left the wave mostly idle); it still never overlaps the Node lane.
-    Stage("pytest_sidecar", _PYTEST_CMD, wave=1),
+    Stage("pytest_sidecar", _PYTEST_CMD, wave=1, env=_E2E_REQUIRE_ENV or None),
+    Stage("pytest_tooling", _TOOLING_PYTEST_CMD, wave=2),
     Stage("coverage_ratchet_sidecar", _COVERAGE_RATCHET_CMD, wave=3),
     # JENNY_REQUIRE_PYTHON_TESTS: without a .venv the safe runner leaves the
     # sidecar-backed suites out of a directory run; at this gate that is a failure.
     Stage("node_test_safe", _NODE_TEST_CMD, wave=3,
-          env={"JENNY_TEST_WORKERS": _NODE_WORKERS, "JENNY_REQUIRE_PYTHON_TESTS": "1"}),
+          env={"JENNY_TEST_WORKERS": _NODE_WORKERS, "JENNY_REQUIRE_PYTHON_TESTS": "1",
+               **_E2E_REQUIRE_ENV}),
 ]
 
 _PRINT_LOCK = threading.Lock()

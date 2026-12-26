@@ -47,6 +47,8 @@
   var DEFAULT_ROW_SIZE = 300;
   var DEFAULT_COL_SIZE = 220;
 
+  // A side panel view's sizes (Artifacts, Project, Runs), the same in every room that shows one.
+  var SIDE_VIEW = Object.freeze({ home: 'right', minWidth: 280, minHeight: 160, placement: 'edge' });
   var VIEW_CATALOG = Object.freeze({
     explorer: Object.freeze({ home: 'left', minWidth: 200, minHeight: 120, placement: 'edge' }),
     search: Object.freeze({ home: 'left', minWidth: 200, minHeight: 120, placement: 'edge' }),
@@ -60,6 +62,7 @@
     activity: Object.freeze({ home: 'bottom', minWidth: 240, minHeight: 120, placement: 'edge' }),
     chat: Object.freeze({ home: 'right', minWidth: 320, minHeight: 200, placement: 'edge+group' }),
     changes: Object.freeze({ home: 'right', minWidth: 280, minHeight: 160, placement: 'edge+group' }),
+    project: SIDE_VIEW, // always there (owner, 2026-12-22)
   });
 
   // Optional views (row 82 O1: Outline): known to the model, so a persisted tree keeps one
@@ -73,9 +76,8 @@
   var OPTIONAL_VIEW_IDS = Object.freeze(Object.keys(OPTIONAL_VIEWS));
 
   // Row 190 Wave 4, row 195: the side panel's views in the Workspace and the Board (Artifacts, Project,
-  // Runs). Optional, like Outline: one joins the right stack when its panel opens in that room, leaves
-  // on its Close, and is never re-homed. The Chat room has Artifacts and Project as fixed views.
-  var SIDE_VIEW = Object.freeze({ home: 'right', minWidth: 280, minHeight: 160, placement: 'edge' });
+  // Runs). Project is always in the right stack. The others are optional, like Outline: one joins it when its
+  // panel opens in that room, leaves on its Close, and is never re-homed. The Chat room also fixes Artifacts.
   var SIDE_PANEL_VIEW_IDS = Object.freeze(['artifacts', 'project', 'runs']);
 
   var LEFT_VIEWS = ['explorer', 'search', 'source-control'];
@@ -84,7 +86,7 @@
   // They persist where the user put them but are never re-homed when absent.
   var MAX_TERMINALS = 4;
   var TERMINAL_INSTANCE_RE = /^terminal-([2-4])$/;
-  var RIGHT_VIEWS = ['chat', 'changes'];
+  var RIGHT_VIEWS = ['chat', 'changes', 'project'];
   // The stacks a lost view is re-homed into, in order; a left view can land beside Outline.
   var optionalHomedIn = function (home) { return OPTIONAL_VIEW_IDS.filter(function (id) { return OPTIONAL_VIEWS[id].home === home; }); };
   var FAMILY_OF_HOME = { left: LEFT_VIEWS.concat(optionalHomedIn('left')), bottom: BOTTOM_VIEWS.concat(optionalHomedIn('bottom')), right: RIGHT_VIEWS };
@@ -113,6 +115,7 @@
     boards: Object.freeze({ home: 'left', minWidth: 200, minHeight: 120, placement: 'edge' }),
     chat: VIEW_CATALOG.chat,
     changes: VIEW_CATALOG.changes,
+    project: SIDE_VIEW, // always there (row 195, decision 5 A); Artifacts and Runs stay optional
   });
 
   function boardEntry(id) {

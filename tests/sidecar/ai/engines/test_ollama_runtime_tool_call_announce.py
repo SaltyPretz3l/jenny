@@ -266,3 +266,62 @@ def test_announcement_carries_the_call_as_dispatch_will_run_it(
     assert announced.tool_name == dispatched.tool_id == "write_file"
     assert announced.arguments == dispatched.arguments == {"path": "a.txt", "content": "five"}
     assert announced.tool_call_id == result.tool_calls[0].call_id
+
+
+# -- JB-469: a bare "thought" prefix beside native tool calls -----------------------------------
+
+
+class _PassThroughParser:
+    used_markers = False
+
+    def feed(self, text: str) -> tuple[str, str]:
+        return "", text
+
+    def flush(self) -> tuple[str, str]:
+        return "", ""
+
+
+def _call(call_id: str) -> dict[str, Any]:
+    return {"id": call_id, "function": {"name": "write_file", "arguments": {"path": call_id}}}
+
+
+def _run_bare(monkeypatch: pytest.MonkeyPatch, chunks: list[dict[str, Any]]) -> tuple[list[Any], Any]:
+    _patch_stream(monkeypatch, chunks)
+    return _drain(
+        stream_with_tools(
+            FakeEngine(reasoning_parser=_PassThroughParser()),
+            prompt="hi",
+            tools=[{"function": {"name": "write_file"}}],
+        )
+    )
+
+
+def test_tool_calls_beside_buffered_thought_are_kept_in_order_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events, result = _run_bare(
+        monkeypatch,
+        [
+            {"message": {"content": "thought I will write", "tool_calls": [_call("call-1")]}},
+            {"message": {"content": " two files\n\nOn it", "tool_calls": [_call("call-2")]}},
+            {"message": {"tool_calls": [_call("call-3")]}, "done": True},
+        ],
+    )
+
+    assert [call.call_id for call in result.tool_calls] == ["call-1", "call-2", "call-3"]
+    announced = [e for e in events if getattr(e, "kind", "") == ENGINE_EVENT_TOOL_CALL_COMPLETED]
+    assert len(announced) == 3
+    assert result.thinking_text == "I will write two files"
+    assert result.content == "On it"
+
+
+@pytest.mark.parametrize("prefix", ["thought ", "thought\n"])
+@pytest.mark.parametrize("rest", ["plan it\n\nDone", "plan it"])
+def test_both_bare_thought_prefixes_are_stripped(
+    monkeypatch: pytest.MonkeyPatch, prefix: str, rest: str
+) -> None:
+    _, result = _run_bare(
+        monkeypatch, [{"message": {"content": prefix + rest}}, {"message": {}, "done": True}]
+    )
+
+    assert result.thinking_text == "plan it"

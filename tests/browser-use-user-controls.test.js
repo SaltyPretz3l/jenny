@@ -137,6 +137,7 @@ function downloadItem(url, savePath) {
   const item = new EventEmitter();
   item.getURL = () => url;
   item.getSavePath = () => savePath;
+  item.cancel = () => { item.cancelled = true; };
   return item;
 }
 
@@ -164,6 +165,39 @@ test('a download nobody started by hand is cancelled and the panel says so', asy
   assert.deepEqual(harness.service.getState('chat-a').note, { kind: 'download_off', host: '' });
   const next = await harness.service.execute({ action: 'read' }, ctx({ turnId: 'turn-2', callId: 'call-2' }));
   assert.equal(next.blockedNavigation, undefined, 'it was not during a model step');
+});
+
+test('Force local cancels a download still running, also one whose page is already closed (JB-504)', async () => {
+  const harness = byHand();
+  const start = async () => {
+    const wc = await openPage(harness, { callId: `c${harness.electron.views.length}` });
+    harness.service.takeOver('chat-a');
+    const item = downloadItem('https://files.example/a.zip', '');
+    wc.session.emit('will-download', { preventDefault() {} }, item);
+    return item;
+  };
+  const first = await start();
+  await harness.service.close('chat-a');
+  assert.equal(first.cancelled, undefined, 'closing a page lets its download finish');
+  const second = await start();
+  await harness.service.closeAll();
+  assert.deepEqual([first.cancelled, second.cancelled], [true, true]);
+});
+
+test('a person cannot browse while the chat may not use the network (JB-504)', async () => {
+  let offline = false;
+  const harness = byHand({ isOffline: () => offline });
+  const wc = await openPage(harness);
+  const loads = () => wc.log.filter(({ name }) => ['loadURL', 'reload', 'goBack'].includes(name)).length;
+  const before = loads();
+  offline = true;
+  const unavailable = { ok: false, reason: 'browser_unavailable' };
+  for (const request of [{ url: 'example.com' }, { op: 'reload' }, { op: 'back' }]) assert.deepEqual(harness.service.navigate('chat-a', request), unavailable);
+  assert.deepEqual(harness.service.navigate('chat-b', { url: 'example.com' }), unavailable, 'nor open a page');
+  key(wc, { key: 'F5', code: 'F5' });
+  assert.equal(loads(), before);
+  offline = false;
+  assert.deepEqual(harness.service.navigate('chat-a', { url: 'example.com' }), { ok: true });
 });
 
 test('page shortcuts drive the page or hand the keyboard to the panel', async () => {

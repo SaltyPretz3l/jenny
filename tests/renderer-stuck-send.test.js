@@ -29,7 +29,13 @@ const wait = (reason, sinceMs, blocking = 'session-2') => ({ reason, since: ago(
 test('a wait shows only for pending work, past its reason\'s grace', () => {
   const at = (reason, elapsed) => visibleWait({ reason, since: new Date(NOW - elapsed).toISOString(), blocking_session_id: 's2' }, 'pending', NOW);
   assert.equal(at('model_busy', GRACE_MS.model_busy - 1), null, 'a quick hand-off never flashes a row');
-  assert.deepEqual({ ...at('model_busy', GRACE_MS.model_busy) }, { reason: 'model_busy', blockingSessionId: 's2' });
+  assert.deepEqual({ ...at('model_busy', GRACE_MS.model_busy) }, { reason: 'model_busy', blockingSessionId: 's2', blockingHelperTitle: null });
+  // Row 257 1D: a hidden helper blocker carries its display title ('' when untitled).
+  const helper = (title) => visibleWait({ reason: 'model_busy', since: new Date(NOW - 9000).toISOString(),
+    blocking_session_id: 'sess_child_1', blocking_helper_title: title }, 'pending', NOW).blockingHelperTitle;
+  assert.equal(helper('Read the modules'), 'Read the modules');
+  assert.equal(helper(''), '');
+  assert.equal(helper(7), null);
   assert.equal(at('cleanup_unconfirmed', 4999), null, 'unconfirmed cleanup waits out the runtime\'s own grace');
   assert.equal(at('cleanup_unconfirmed', 5000).reason, 'cleanup_unconfirmed');
   assert.equal(at('session_busy', 60000), null, 'the chat\'s own reply running is the existing queue');
@@ -134,7 +140,7 @@ test('a direct Send held by unconfirmed cleanup joins the strip past its grace a
   await controller.refreshPending();
   [row] = controller.listPending('session-1');
   assert.equal(row.queued, true);
-  assert.deepEqual({ ...row.wait }, { reason: 'cleanup_unconfirmed', blockingSessionId: 'session-1' });
+  assert.deepEqual({ ...row.wait }, { reason: 'cleanup_unconfirmed', blockingSessionId: 'session-1', blockingHelperTitle: null });
   assert.ok(h.calls.renderSessions > painted, 'crossing the grace repaints the strip and the inbox');
   assert.deepEqual(controller.listStuckSends().map((entry) => [entry.sessionId, entry.workId]), [['session-1', 'work_1']]);
 });
@@ -147,7 +153,7 @@ test('a wait behind another chat names that chat and is not the inbox\'s busines
   await controller.refreshPending();
   const [row] = controller.listPending('session-1');
   assert.equal(row.queued, true);
-  assert.deepEqual({ ...row.wait }, { reason: 'model_busy', blockingSessionId: 'session-2' });
+  assert.deepEqual({ ...row.wait }, { reason: 'model_busy', blockingSessionId: 'session-2', blockingHelperTitle: null });
   assert.deepEqual(controller.listStuckSends(), []);
   controller.openChat('session-2');
   assert.deepEqual(h.calls.activations, ['session-2']);
@@ -227,6 +233,12 @@ test('a send behind another chat keeps its place label, names that chat calmly a
   assert.equal(host.querySelector('.runtime-queue__row--stuck'), null);
   host.querySelector('.runtime-queue__action--open').click();
   assert.deepEqual(acted, [['open', 's2']]);
+  dom.window.close();
+});
+
+test('row 257 1D: a send behind a hidden helper offers no chat to open', () => {
+  const { dom, host } = strip([stripRow({ wait: { reason: 'model_busy', blockingSessionId: 'sess_child_1', blockingHelperTitle: 'Read' } })]);
+  assert.equal(host.querySelector('.runtime-queue__action--open'), null);
   dom.window.close();
 });
 

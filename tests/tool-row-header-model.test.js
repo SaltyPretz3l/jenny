@@ -72,7 +72,7 @@ test('row 249 first workflow: Local Chat, Team steps and Team Details show the s
   for (const [name, facts] of [['Local Chat', localFacts], ['Team Details', detailsFacts], ['Team steps', teamFacts]]) {
     assert.deepEqual(facts.slice(0, 3), expected, name);
     assert.equal(facts.length, 4, name + ': four steps, the read once');
-    assert.equal(facts[3].name, 'Bash', name);
+    assert.equal(facts[3].name, 'Run command', name);
     assert.match(facts[3].failure, /exit 1/, name + ': the failure is said, no invented success');
   }
   assert.deepEqual(teamFacts, detailsFacts, 'Team steps and Details agree to the letter');
@@ -91,7 +91,7 @@ test('row 249: Team step lines are built from data through the shared header bui
   try {
     const model = steps.read({ messages: steps.stepMessages(local), turnId: TURN });
     assert.equal(model.count, 4);
-    assert.deepEqual(drawn, ['Read', 'Edit', 'Write', 'Bash'], 'each line\'s header is drawn from the model\'s own fields, in order');
+    assert.deepEqual(drawn, ['Read', 'Edit', 'Write', 'Run command'], 'each line\'s header is drawn from the model\'s own fields, in order');
     tcu.buildToolHeaderInner = () => { throw new Error('Local header changed'); };
     const broken = steps.read({ messages: steps.stepMessages(local), turnId: TURN });
     assert.deepEqual([broken.count, broken.rows.length, broken.sentence], [0, 0, ''], 'no line is better than a thrown draw');
@@ -189,7 +189,7 @@ test('the model: plan-card suppression, the path apart from the words, the live 
   const live = hm.resolveToolCallHeaderModel(read, [], {}, { getNow: () => 6000 });
   assert.deepEqual([live.isRunning, live.liveElapsed.startedAtMs, live.callId, 'member' in live], [true, 1000, 'r1', false], 'the model builds no run member: runMemberOf does');
   assert.deepEqual(hm.runMemberOf({ toolName: live.rawToolName, payload: live.payload, status: 'running', isError: false, metadata: live.metadata, durationMs: undefined, startedAtMs: 1000 }, tcu),
-    { tool: 'read_file', toolLabel: 'Read', status: 'running', isError: false, lines: null, durationMs: 0, label: 'Read src/a.rs lines 1-9', startedAtMs: 1000 });
+    { tool: 'read_file', toolLabel: 'Read', status: 'running', isError: false, lines: null, durationMs: 0, ran: false, label: 'Read src/a.rs lines 1-9', startedAtMs: 1000 });
   assert.deepEqual([hm.parseInput({ input_json: ' {"a":1}' }), hm.parseInput({ input_json: '[1]' }), hm.parseInput({ input: { b: 2 } }), hm.parseInput({ input: [1] }), hm.plain([]), hm.plain(null), hm.plain({ c: 3 })],
     [{ a: 1 }, null, { b: 2 }, null, null, null, { c: 3 }]);
   const helpers = hm.headerInnerHelpers(live, escapeHtml);
@@ -234,4 +234,20 @@ test('row 249 review: a validation slip is one error result row; a prebuilt inde
   const model = steps.read({ messages: pop.toLocalMessages([use('s1', 'write_file', { path: 'a.md', content: 'x' }), result('s1', 'write_file', { is_error: true, error_code: 'CMP-LOOP-0016', output_text: 'bad input' }),
     use('s2', 'write_file', { path: 'a.md', content: 'x' }), result('s2', 'write_file')]), turnId: TURN });
   assert.deepEqual(model.rows.map((row) => row.status), ['abandoned', 'completed']);
+});
+
+test('list_dir reads "Listed <folder>" / "Listing <folder>" like its neighbours, never "List Dir"', () => {
+  const rowOf = (state, args) => ({ row_id: 'r', kind: 'tool_call', tool_call_id: 'l1', payload: { tool_name: 'list_dir', tool_call_id: 'l1', state, input: args } });
+  const header = (state, args = { path: 'notes' }) => hm.resolveToolCallHeaderModel(rowOf(state, args), [], {});
+  for (const [state, name] of [['completed', 'Listed'], ['running', 'Listing']]) {
+    const model = header(state);
+    assert.equal(model.displayToolName, name);
+    const parts = hm.summaryPartsOf(model);
+    assert.deepEqual([parts.path, parts.words], ['notes', ''], state);
+    const root = header(state, {});
+    assert.equal(hm.summaryPartsOf(root).words, 'the project folder', 'the workspace root has no path to show');
+  }
+  assert.equal(tcu.getToolDisplayName('list_dir'), 'List folder');
+  const member = hm.runMemberOf({ toolName: 'list_dir', payload: rowOf('running', { path: 'notes' }).payload, status: 'running' }, tcu);
+  assert.equal(member.label, 'Listing notes');
 });

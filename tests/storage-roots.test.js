@@ -187,7 +187,7 @@ test('resolveModelsDirectory uses modelsDownloadDir directly without a duplicate
   assert.equal(path.basename(direct.dir), 'Jenny Models');
 });
 
-test('scanExternalModelLocations bounds, deduplicates, skips helpers/partials, and enforces containment', (t) => {
+test('scanExternalModelLocations bounds, deduplicates, skips helpers/partials, and enforces containment', async (t) => {
   const os = require('os');
   const { scanExternalModelLocations } = require('../services/main/external-model-scan');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-ext-scan-'));
@@ -212,7 +212,7 @@ test('scanExternalModelLocations bounds, deduplicates, skips helpers/partials, a
     fs.symlinkSync(outsideFile, path.join(lms, 'vendor', 'qwen', 'escape.gguf'));
   } catch (_error) { /* non-admin Windows without symlink privilege: skip symlink case */ }
 
-  const res = scanExternalModelLocations({
+  const res = await scanExternalModelLocations({
     locations: [{ source: 'lm-studio', label: 'LM Studio', dir: lms }],
   });
   assert.equal(res.ok, true);

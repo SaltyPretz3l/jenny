@@ -175,3 +175,39 @@ test('an https webhook to a public address is unchanged: only plain http needs p
   const ctx = setup({ answers: [['93.184.216.34']], url: 'https://pc.tail1234.ts.net/hook', token: 'tk_Secret-Token.123' });
   assert.equal((await ctx.push.notify(EVENT)).webhook, true);
 });
+
+// What the encrypted push may add (the chat that finished, the number waiting) never reaches the owner's own service.
+test('an input that carries session_id and waiting still posts exactly four keys, for every event', async () => {
+  for (const event of ['approval_waiting', 'run_finished', 'team_mention', 'test']) {
+    const ctx = setup({ answers: [['93.184.216.34']] });
+    const input = { event, count: 2, surface: 'personal', session_id: 'chat_1', waiting: 3, title: 'SECRET' };
+    assert.deepEqual(await ctx.push.notify(input), { push: 0, webhook: true }, event);
+    assert.deepEqual(JSON.parse(ctx.posts[0].body), { event, count: 2, surface: 'personal', timestamp: AT }, event);
+    assert.deepEqual(Object.keys(JSON.parse(ctx.posts[0].body)), ['event', 'count', 'surface', 'timestamp'], event);
+  }
+});
+
+test('the push body takes a chat id and a number waiting only when they are well formed', async () => {
+  const sub = { device_id: 'rdev_' + 'a'.repeat(24), endpoint: 'https://fcm.googleapis.com/fcm/send/abc' };
+  const ecdh = require('node:crypto').createECDH('prime256v1');
+  ecdh.generateKeys();
+  Object.assign(sub, { p256dh: ecdh.getPublicKey().toString('base64url'), auth: Buffer.alloc(16, 7).toString('base64url') });
+  const sizes = [];
+  const store = memoryStore();
+  const push = createRemotePush({
+    getSecureStore: () => store,
+    deviceStore: { listPushSubscriptions: () => [sub], setPushSubscription: () => {} },
+    getConfig: () => ({ pushEnabled: true, webhookEnabled: false, webhookUrl: '' }),
+    fetchImpl: async (url, init) => { sizes.push(init.body.length); return { status: 201 }; },
+    now: () => AT,
+  });
+  const base = { event: 'run_finished', count: 1, surface: 'personal' };
+  // The body is encrypted, so its length tells which fields went in: the bare body, then one with neither field.
+  for (const extra of [{}, { session_id: 'bad id', waiting: 0 }, { session_id: 7, waiting: '3' }, { session_id: 'x'.repeat(129), waiting: -1 },
+    { waiting: 1.5 }, { session_id: 'chat_1' }, { waiting: 500 }]) {
+    assert.deepEqual(await push.notify({ ...base, ...extra }), { push: 1, webhook: false });
+  }
+  assert.deepEqual(sizes.slice(0, 5), Array(5).fill(sizes[0]));
+  assert.equal(sizes[5] - sizes[0], ',"session_id":"chat_1"'.length);
+  assert.equal(sizes[6] - sizes[0], ',"waiting":99'.length, 'clamped like count');
+});

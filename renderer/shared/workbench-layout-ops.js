@@ -436,11 +436,11 @@
    * emptied stack is dropped. */
   // Closable: an instance view (terminal-2..4), or a Chat room optional view
   // (row 190: file preview, Browser, Terminal, ...), or a side panel view in the Workspace or the Board
-  // (Wave 4: Artifacts, Tasks, Notes), each of which joined on first use and can leave.
+  // (Artifacts, Runs), each of which joined on first use and can leave. Project is always there.
   function isClosable(layout, viewId) {
     if (model.isInstanceView(viewId)) return true;
     if (layout.profile === 'chat') return model.CHAT_OPTIONAL_VIEW_IDS.indexOf(viewId) >= 0;
-    return model.SIDE_PANEL_VIEW_IDS.indexOf(viewId) >= 0;
+    return viewId !== 'project' && model.SIDE_PANEL_VIEW_IDS.indexOf(viewId) >= 0;
   }
 
   function removeView(layout, viewId) {

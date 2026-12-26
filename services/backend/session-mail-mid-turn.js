@@ -16,6 +16,7 @@ const {
 } = require('./session-mail-admission');
 const { MAIL_LIMITS } = require('./session-mail-records');
 const { supportsMidTurnMail } = require('../session-runtime/inference-protocol');
+const { turnProtocolClient, turnView } = require('./turn-stack-slot');
 
 // The sidecar's PendingMailQueue accepts at most this many rows and this many bytes of compact wire
 // JSON per turn and drops the rest without telling Electron. The same bound is kept per stream here, so
@@ -134,8 +135,8 @@ const wireRow = (row) => ({ role: 'context', kind: 'session_message', content: r
 // live managed turn of `sessionId`; reserves the named queued records and sends their rows.
 function pushMidTurnMail(service, { sessionId, messageIds, now } = {}) {
   const id = String(sessionId || '').trim();
-  if (!supportsMidTurnMail(service?.sidecarClient)) return refuse('unsupported');
   const ctx = id ? liveManagedStream(service, id) : null;
+  if (!supportsMidTurnMail(turnProtocolClient(service, turnView(service, ctx?.streamId)))) return refuse('unsupported');
   if (!ctx) return refuse('no_active_managed_turn');
   const ids = normalizeMessageIds(messageIds);
   if (!ids.length) return refuse('nothing_queued');

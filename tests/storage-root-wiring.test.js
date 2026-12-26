@@ -88,9 +88,17 @@ test('the model scan lists the storage root\'s models folder when one is set', a
   assert.deepEqual(listed.map((entry) => entry.tag), ['in-storage']);
 });
 
-// The system temp folder sits under AppData, which the policy refuses anyway: this one is built beside the checkout.
+// The system temp folder sits under AppData, which the policy refuses anyway: this one is built in the checkout, or,
+// for a worktree under `.claude` (a credential folder to the policy), in the folder that holds `.claude`.
+function bindableParent() {
+  const checkout = path.join(__dirname, '..');
+  const segments = checkout.split(path.sep);
+  const at = segments.findIndex((segment) => segment.toLowerCase() === '.claude');
+  return at === -1 ? checkout : segments.slice(0, at).join(path.sep);
+}
+
 test('the Jenny chat may not bind a project folder inside or above a separate storage root', async () => {
-  const { userData, storage, app } = folders({ separate: true, parent: path.join(__dirname, '..') });
+  const { userData, storage, app } = folders({ separate: true, parent: bindableParent() });
   const created = backendFor({ app, userData });
   const { primaryChatPlacement } = created.backendService;
   created.backendService.primaryChatControls = { primarySessionId: () => 'sess_a' };

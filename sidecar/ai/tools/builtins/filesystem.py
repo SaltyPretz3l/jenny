@@ -193,8 +193,7 @@ def read_file_tool(arguments: dict[str, object], workspace: WorkspaceGuard) -> T
         return read_media_file(
             resolved,
             relative_path=relative_path,
-            pages_argument=arguments.get("pages"),
-            cursor_argument=arguments.get("cursor"),
+            arguments=arguments,
             authorized_root=workspace.require_root(),
         )
     rich_file_kind = RICH_FILE_SUFFIXES.get(resolved.suffix.lower())
@@ -385,7 +384,7 @@ def write_file_tool(arguments: dict[str, object], workspace: WorkspaceGuard) -> 
     resolved = workspace.resolve_write_path(path)
     relative_path = workspace_relative_path(resolved, workspace.root)
     try:
-        refuse_reserved_internal_path(relative_path, action="write")
+        refuse_reserved_internal_path(relative_path, action="write", root=root)
         workspace.ensure_scratch_dir_safe(relative_path)
         with checkpoint_lock_for(
             resolved,

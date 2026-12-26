@@ -25,6 +25,7 @@ const { migrateStorePayload } = require('../services/backend/session-store-migra
 const { ElectronSessionStore } = require('../services/backend/electron-session-store');
 const { encodeRecord } = require('../services/backend/session-journal');
 const { forkSession } = require('../services/backend/session-branching');
+const { turnStarter } = require('../server/team/turn-starter');
 const { importSession, exportSession } = require('../services/backend/session-export-import');
 const { stripUnknownImportedMessageKeys } = require('../services/backend/session-import-message-bounds');
 const { prepareLocalEngineChatRequest } = require('../services/backend/local-engine-requests');
@@ -160,6 +161,14 @@ test('the snapshot projects a valid author on user rows only', () => {
   assert.equal(Object.hasOwn(projectMessage({ id: 'a', role: 'assistant', content: 'x', author: author() }), 'author'), false);
   assert.equal(Object.hasOwn(projectMessage({ id: 'u', role: 'user', content: 'x', author: { kind: 'member', member_id: 'nope' } }), 'author'), false);
   assert.equal(Object.hasOwn(projectMessage({ id: 'u', role: 'user', content: 'x' }), 'author'), false);
+});
+
+test('the snapshot projects why an answer failed as one bounded code, never the error\'s words', () => {
+  const failed = (over) => projectMessage({ id: 'a', role: 'assistant', content: '', status: 'runtime_error', ...over });
+  assert.equal(failed({ error_code: 'model_lacks_vision', stream_error: 'secret path' }).error_code, 'model_lacks_vision');
+  assert.equal(failed({ error_code: 'CMP-CHAT-0001', stream_error: 'The active model does not support image attachments.' }).error_code, 'model_lacks_vision');
+  assert.equal(Object.hasOwn(failed({ error_code: 'C:\\Users\\x y' }), 'error_code'), false);
+  assert.equal(Object.hasOwn(failed({ stream_error: 'secret path' }), 'stream_error'), false);
 });
 
 test('import and trusted archive restore never bring an author', () => {
@@ -374,6 +383,19 @@ test('a team host refuses chat.send and sessionRuntime.start when the actor yiel
 
 // ---- Hops to the persisted user message --------------------------------------
 
+test('a redo carries its member to the runtime as a trusted option; an author in the payload is ignored', async () => {
+  const { chatMethods } = require('../services/backend/backend-service-chat-methods');
+  const requests = [];
+  const summary = { id: 's', messages: [{ id: 'm1', role: 'user', content: 'p' }] };
+  const service = { ...chatMethods, activeStreams: new Map(),
+    sessionStore: { getSession: () => summary, getSessionSummary: () => summary, getSessionMessages: () => summary.messages },
+    sessionRuntime: { startImmediate: async (request) => { requests.push(request); return { streamId: 'stream_1' }; } } };
+  const payload = { sessionId: 's', editedMessageId: 'm1', prompt: 'p', visiblePrompt: 'p', preferredModel: 'gemma', attachments: [] };
+  await service.editAndRegenerate(payload, { author: author() });
+  await service.editAndRegenerate({ ...payload, author: author() });
+  assert.deepEqual(requests.map((request) => request.author), [author(), undefined]);
+});
+
 test('the local engine request keeps a valid author and drops anything else', async () => {
   const service = { sessionStore: { getSession: () => ({ id: 's' }), getSessionSummary: () => ({ id: 's' }) } };
   const base = { sessionId: 's', prompt: 'p', visiblePrompt: 'p', preferredModel: 'gemma', attachments: [] };
@@ -434,3 +456,21 @@ test('a desktop managed turn writes no author', async () => {
   assert.equal(service.sessionMessages.some((row) => Object.hasOwn(row, 'author')), false);
 });
 
+
+test('JB-498: a regenerate turn is started by its caller, not by the author of the prompt it reuses', async (t) => {
+  const { adapter, service, sessionId } = createAdapterHarness(t);
+  service.sessionStore.appendMessage(sessionId, { id: 'u_anchor', role: 'user', content: 'hello', author: author(M) });
+  service.sessionStore.appendMessage(sessionId, { id: 'a_old', role: 'assistant', content: 'old' });
+  const claim = async (workId, extra) => {
+    const prepared = await adapter.prepareImmediate(adapterRequest(sessionId, extra), {}, { workId, turnId: `turn-${workId}` });
+    adapter.register(prepared.workId, prepared);
+    return adapter.claimCanonical({ work_id: prepared.workId, turn_id: prepared.turnId, session_id: sessionId,
+      project_id: prepared.authority.project_id, input: prepared.input }, prepared.route);
+  };
+  const first = await claim('redo', { editedMessageId: 'u_anchor', author: author(N) });
+  assert.equal(turnStarter(service, sessionId), N, 'the caller, not the author of the prompt (JB-498)');
+  first.rollbackBeforeStart();
+  // A turn with no recorded caller (saved before, or made with none) falls back to the message author.
+  await claim('plain', { editedMessageId: 'u_anchor' });
+  assert.equal(turnStarter(service, sessionId), M);
+});

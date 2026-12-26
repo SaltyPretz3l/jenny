@@ -156,7 +156,7 @@ test('a drop anywhere over the channel shows the overlay and adds to its compose
   drag(h, timeline, 'drop', [fake('a.pdf'), fake('b.txt', 10, 'text/plain')]);
   await flush();
   assert.equal(h.view.q('.team-drop'), null);
-  assert.deepEqual(chips(h), [['a.pdf', 'PDF · 2 KB'], ['b.txt', 'Text · 1 KB']]);
+  assert.deepEqual(chips(h), [['a.pdf', 'PDF · 2 KB'], ['b.txt', 'Text · 10 B']]);
 });
 
 test('a paste of files while offline adds nothing and says so in the composer hint, until the next typing or the team is back', async (t) => {
@@ -504,7 +504,7 @@ test('an SVG, a web page, a .png the host kept as a file and a spoofed image typ
   assert.equal(row(h, 1).querySelector('.team-img, img'), null);
   assert.equal(h.sent('chatAttachmentImage').length, 0);
   assert.deepEqual([...row(h, 1).querySelectorAll('.team-file__text .team-file__meta')].map((el) => el.textContent),
-    ['SVG image · 1 KB', 'Web page · 1 KB', 'Picture · 1 KB', 'SVG image · 1 KB']);
+    ['SVG image · 10 B', 'Web page · 10 B', 'Picture · 10 B', 'SVG image · 10 B']);
 });
 
 test('a deleted message shows only its tombstone', async (t) => {

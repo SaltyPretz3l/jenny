@@ -57,6 +57,46 @@ test('the Off/On selects and the personality search ghost are gone; the 24-hour 
   assert.equal(descriptors.getSettingDescriptor('homeContextualTipsToggle'), null, 'the contextual-tips control is retired (checkpoint 1, D2)');
 });
 
+test('row 257 1E: Wake Jenny when helpers finish is a Chat toggle on chatUi, on by default, with its copy', () => {
+  const descriptor = descriptors.getSettingDescriptor('helpersWakeJennyToggle');
+  assert.equal(descriptor.sectionId, 'chat');
+  assert.equal(descriptor.adapterId, 'chatUi');
+  assert.equal(descriptor.key, 'helpersWakeJenny');
+  assert.equal(descriptor.control, 'toggle');
+  assert.equal(descriptor.default, true);
+  assert.equal(descriptor.enabledWhen, '', 'no descriptor flag condition: the Chat mount greys the row with its reason while the helper flags are off (row 257 2H)');
+  assert.equal(descriptor.copy.label, 'Wake Jenny when helpers finish');
+  assert.equal(descriptor.copy.description, 'When a background helper finishes, Jenny reads its result and replies. Turn off to have results wait for your next message.');
+  assert.equal(descriptors.normalizeSettingValue(descriptor, false), false);
+  assert.equal(descriptors.normalizeSettingValue(descriptor, true), true);
+  assert.ok(descriptors.listDescriptorCopyEntries().some((entry) => entry.id === 'helpersWakeJennyToggle'), 'search reaches the row');
+});
+
+test('row 257 3D: Let Jenny resume helpers is a Chat toggle on chatUi, on by default, with its copy and search keywords', () => {
+  const descriptor = descriptors.getSettingDescriptor('helpersModelResumeToggle');
+  assert.equal(descriptor.sectionId, 'chat');
+  assert.equal(descriptor.adapterId, 'chatUi');
+  assert.equal(descriptor.key, 'helpersModelResume');
+  assert.equal(descriptor.control, 'toggle');
+  assert.equal(descriptor.default, true);
+  assert.equal(descriptor.copy.label, 'Let Jenny resume helpers');
+  assert.equal(descriptor.copy.description, 'Jenny can continue one of its finished helpers where it left off instead of starting over. Turn off to have Jenny always start new helpers.');
+  assert.deepEqual(descriptor.copy.keywords, ['helpers', 'resume', 'continue', 'subagents']);
+  assert.equal(descriptors.normalizeSettingValue(descriptor, false), false);
+  assert.equal(descriptors.normalizeSettingValue(descriptor, true), true);
+  assert.ok(descriptors.listDescriptorCopyEntries().some((entry) => entry.id === 'helpersModelResumeToggle'), 'search reaches the row');
+});
+
+test('row 257 Wave 6: the helper message switch sits on chatUi, on by default, and search reaches it', () => {
+  for (const [id, key, label] of [['helpersMessageToggle', 'helpersMessage', 'Let helpers message each other']]) {
+    const descriptor = descriptors.getSettingDescriptor(id);
+    assert.deepEqual([descriptor.sectionId, descriptor.adapterId, descriptor.key, descriptor.control, descriptor.default, descriptor.copy.label],
+      ['chat', 'chatUi', key, 'toggle', true, label]);
+    assert.equal(descriptors.normalizeSettingValue(descriptor, false), false, id);
+    assert.ok(descriptors.listDescriptorCopyEntries().some((entry) => entry.id === id), `search reaches ${id}`);
+  }
+});
+
 test('hydration normalizes without clamping and preserves zero, Off and Auto', () => {
   const cap = descriptors.getSettingDescriptor('autoApproveStreakCapInput');
   assert.equal(descriptors.normalizeSettingValue(cap, 10001), 1000, 'out of range falls back to the default, never clamps');
@@ -106,7 +146,9 @@ test('Modified and the default meta follow the owner semantics', () => {
   assert.equal(descriptors.isSettingModified(auto, 0.7), true, 'an override present means modified');
   assert.equal(descriptors.describeSettingDefaultValue(auto), 'Auto');
   assert.equal(descriptors.getSettingDescriptor('advancedTuningField-maxBudgetUsd'), null);
-  assert.equal(descriptors.describeSettingDefaultValue(descriptors.getSettingDescriptor('advancedTuningField-maxToolsPerTurn')), '0');
+  assert.equal(descriptors.describeSettingDefaultValue(descriptors.getSettingDescriptor('advancedTuningField-maxToolsPerTurn')), 'No limit');
+  assert.equal(descriptors.describeSettingDefaultValue(descriptors.getSettingDescriptor('advancedTuningField-maxLoopWallSeconds')), 'No limit');
+  assert.equal(descriptors.describeSettingDefaultValue(descriptors.getSettingDescriptor('advancedTuningField-maxSubAgentConcurrency')), '1', 'a number stays a number');
   assert.equal(descriptors.describeSettingDefaultValue(descriptors.getSettingDescriptor('safetyModeSelect')), 'Normal', 'enum defaults show the option label');
   assert.equal(descriptors.describeSettingDefaultValue(descriptors.getSettingDescriptor('notificationsSoundToggle')), '', 'booleans carry no meta');
   const limit = descriptors.getSettingDescriptor('runtime_limit_local_runnable_turns');
@@ -134,7 +176,7 @@ test('Advanced search stubs mirror the engine-tuning schema while taking display
     assert.ok(stub.copy.label);
   }
   const stubs = descriptors.listSettingDescriptors({ sectionId: 'advanced', searchOnly: true });
-  assert.equal(stubs.length, schema.ENGINE_TUNING_FIELDS.length - retired.length + 11, 'engine stubs plus limit stubs');
+  assert.equal(stubs.length, schema.ENGINE_TUNING_FIELDS.length - retired.length + 9, 'engine stubs plus limit stubs');
   assert.equal(descriptors.listSettingDescriptors({ sectionId: 'runtimeLimits' }).length, 0);
   const limit = descriptors.getSettingDescriptor('runtime_limit_resources_tests');
   assert.equal(descriptors.isSettingModified(limit, 4), false, 'adapter-sourced default unknown: never Modified');
@@ -331,8 +373,6 @@ const SKIPPED_LIVE_DEFAULT = Object.freeze({
   'runtime_limit_cloud_inference_requests': 'default comes from the runtime through liveDefault',
   'runtime_limit_local_descendants': 'default comes from the runtime through liveDefault',
   'runtime_limit_cloud_descendants': 'default comes from the runtime through liveDefault',
-  'runtime_limit_local_descendant_depth': 'default comes from the runtime through liveDefault',
-  'runtime_limit_cloud_descendant_depth': 'default comes from the runtime through liveDefault',
   'runtime_limit_resources_tool_operations': 'default comes from the runtime through liveDefault',
   'runtime_limit_resources_native_processes': 'default comes from the runtime through liveDefault',
   'runtime_limit_resources_tests': 'default comes from the runtime through liveDefault',
@@ -353,7 +393,7 @@ function freshAdapterReaders(fresh) {
     .map((field) => [field.key, Object.prototype.hasOwnProperty.call(tools, field.key) ? tools[field.key] === true : field.default]));
   const context = normalizeContextPreferences({});
   const stored = appearanceModel.loadAppearancePreferences({ getItem: () => null }); // an empty store
-  const chatUiKeys = ['use24HourTime', 'drawingInstructions', 'defaultRunMode', 'uiLanguage', 'safetyMode', 'unattendedGuardMinutes', 'autoApproveStreakCap', 'digestQuietStart', 'digestQuietEnd'];
+  const chatUiKeys = ['use24HourTime', 'helpersWakeJenny', 'helpersModelResume', 'helpersWrite', 'helpersMessage', 'specialistMemoryReview', 'drawingInstructions', 'defaultRunMode', 'uiLanguage', 'safetyMode', 'unattendedGuardMinutes', 'autoApproveStreakCap', 'digestQuietStart', 'digestQuietEnd'];
   return {
     chatUi: () => ({ ...fresh.chatUi, ...Object.fromEntries(chatUiKeys.map((key) => [key, fresh[key]])) }),
     features: () => ({ ...features, toolConfig }),

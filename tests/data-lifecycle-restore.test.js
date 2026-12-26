@@ -8,6 +8,7 @@ const path = require('path');
 const { ElectronSessionStore } = require('../services/backend/electron-session-store');
 const { CONFIG_VERSION } = require('../services/shell-config-state');
 const { createArchive } = require('../services/data-lifecycle/archive-service');
+const { WORKSPACE_PORTABLE_NAMES, collectWorkspaceInventory } = require('../services/data-lifecycle/data-inventory');
 const {
   finalizeRestoredBoot,
   findRestoreCandidates,
@@ -98,6 +99,13 @@ async function createNotesArchive(root) {
       { logicalPath: `board-assets/${PICTURE}.png.1760000000000.0123456789ab.tmp`, category: 'boards', data: noteBytes },
       { logicalPath: 'board-assets/picture.svg', category: 'boards', data: noteBytes },
       { logicalPath: `board-assets/deeper/${PICTURE}.png`, category: 'boards', data: noteBytes },
+      // JB-390: only the exact names are checked and rebuilt, so any other name is skipped.
+      { logicalPath: 'preferences/Portable-Preferences.json', category: 'preferences', data: noteBytes },
+      { logicalPath: 'preferences/other.json', category: 'preferences', data: noteBytes },
+      { logicalPath: 'agents/reviewer.md', category: 'personality', data: noteBytes },
+      { logicalPath: 'agents/run.exe', category: 'personality', data: noteBytes },
+      { logicalPath: 'agents/deeper/x.md', category: 'personality', data: noteBytes },
+      { logicalPath: 'calendar/home-calendar.json', category: 'memory', data: noteBytes },
     ],
   });
   return { destinationRoot, archivePath: result.archivePath };
@@ -121,6 +129,9 @@ describe('restore service', () => {
       assert.equal(fs.existsSync(path.join(userDataPath, 'notes')), false);
       assert.deepEqual(fs.readdirSync(path.join(userDataPath, 'boards')).sort(), [`${BOARD}.json`, 'index.json']);
       assert.deepEqual(fs.readdirSync(path.join(userDataPath, 'board-assets')).sort(), [`${PICTURE}.png`, 'unreferenced.json']);
+      assert.deepEqual(fs.readdirSync(path.join(userDataPath, 'agents')), ['reviewer.md']);
+      assert.equal(fs.existsSync(path.join(userDataPath, 'home-calendar.json')), true);
+      for (const name of ['Portable-Preferences.json', 'other.json']) assert.equal(fs.existsSync(path.join(userDataPath, 'data-lifecycle', name)), false);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
@@ -526,7 +537,7 @@ describe('restore service', () => {
     try {
       const userDataPath = path.join(root, 'profile');
       const workspaceRoot = path.join(root, 'workspace');
-      const target = path.join(workspaceRoot, '.jenny', 'shared.txt');
+      const target = path.join(workspaceRoot, '.jenny', 'artifacts', 'shared.txt');
       fs.mkdirSync(userDataPath, { recursive: true });
       fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.writeFileSync(target, 'before!');
@@ -535,7 +546,7 @@ describe('restore service', () => {
       const result = await createArchive({
         destinationRoot: path.join(root, 'archives'),
         encrypted: false,
-        entries: [{ logicalPath: 'workspace/shared.txt', category: 'workspace', data: 'archive' }],
+        entries: [{ logicalPath: 'workspace/artifacts/shared.txt', category: 'workspace', data: 'archive' }],
       });
       const review = await inspectWorkspaceRestore({ archivePath: result.archivePath, workspaceRoot });
       fs.writeFileSync(target, 'after!!');
@@ -559,14 +570,14 @@ describe('restore service', () => {
     try {
       const userDataPath = path.join(root, 'profile');
       const workspaceRoot = path.join(root, 'workspace');
-      const target = path.join(workspaceRoot, '.jenny', 'shared.txt');
+      const target = path.join(workspaceRoot, '.jenny', 'artifacts', 'shared.txt');
       fs.mkdirSync(userDataPath, { recursive: true });
       fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.writeFileSync(target, 'approved');
       const result = await createArchive({
         destinationRoot: path.join(root, 'archives'),
         encrypted: false,
-        entries: [{ logicalPath: 'workspace/shared.txt', category: 'workspace', data: 'archive' }],
+        entries: [{ logicalPath: 'workspace/artifacts/shared.txt', category: 'workspace', data: 'archive' }],
       });
       const review = await inspectWorkspaceRestore({ archivePath: result.archivePath, workspaceRoot });
       fs.mkdtempSync = function mutateAfterInspection(prefix) {
@@ -593,14 +604,14 @@ describe('restore service', () => {
     try {
       const userDataPath = path.join(root, 'profile');
       const workspaceRoot = path.join(root, 'workspace');
-      const target = path.join(workspaceRoot, '.jenny', 'shared.txt');
+      const target = path.join(workspaceRoot, '.jenny', 'artifacts', 'shared.txt');
       fs.mkdirSync(userDataPath, { recursive: true });
       fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.writeFileSync(target, 'original');
       const result = await createArchive({
         destinationRoot: path.join(root, 'archives'),
         encrypted: false,
-        entries: [{ logicalPath: 'workspace/shared.txt', category: 'workspace', data: 'archive' }],
+        entries: [{ logicalPath: 'workspace/artifacts/shared.txt', category: 'workspace', data: 'archive' }],
       });
       const review = await inspectWorkspaceRestore({ archivePath: result.archivePath, workspaceRoot });
       fs.promises.copyFile = async function failBackup(sourcePath, destinationPath) {
@@ -627,9 +638,9 @@ describe('restore service', () => {
     const root = makeTempRoot();
     try {
       const workspaceRoot = path.join(root, 'workspace');
-      const target = path.join(workspaceRoot, '.jenny', 'shared.txt');
+      const target = path.join(workspaceRoot, '.jenny', 'artifacts', 'shared.txt');
       const stagePath = path.join(workspaceRoot, '.jenny', '.restore-staging', 'stage-crash1');
-      const backupPath = path.join(stagePath, 'rollback', 'workspace', 'shared.txt');
+      const backupPath = path.join(stagePath, 'rollback', 'workspace', 'artifacts', 'shared.txt');
       fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.mkdirSync(path.dirname(backupPath), { recursive: true });
       fs.writeFileSync(target, 'restored');
@@ -642,12 +653,12 @@ describe('restore service', () => {
         stage_path: stagePath,
         workspace: { real_path: identity.realPath, dev: identity.dev, ino: identity.ino },
         entries: [{
-          logical_path: 'workspace/shared.txt',
+          logical_path: 'workspace/artifacts/shared.txt',
           sha256: hash('restored'),
           size: Buffer.byteLength('restored'),
           approved_signature: `${Buffer.byteLength('original')}:${hash('original')}`,
         }],
-        completed_paths: ['workspace/shared.txt'],
+        completed_paths: ['workspace/artifacts/shared.txt'],
       }));
 
       const recovered = await recoverWorkspaceRestoreStages({ workspaceRoot });
@@ -664,7 +675,7 @@ describe('restore service', () => {
     const root = makeTempRoot();
     try {
       const workspaceRoot = path.join(root, 'workspace');
-      const target = path.join(workspaceRoot, '.jenny', 'shared.txt');
+      const target = path.join(workspaceRoot, '.jenny', 'artifacts', 'shared.txt');
       const stagePath = path.join(workspaceRoot, '.jenny', '.restore-staging', 'stage-crash2');
       fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.mkdirSync(stagePath, { recursive: true });
@@ -677,14 +688,14 @@ describe('restore service', () => {
         stage_path: stagePath,
         workspace: { real_path: identity.realPath, dev: identity.dev, ino: identity.ino },
         entries: [{
-          logical_path: 'workspace/shared.txt',
+          logical_path: 'workspace/artifacts/shared.txt',
           sha256: hash('restored'),
           size: Buffer.byteLength('restored'),
           approved_signature: `${Buffer.byteLength('original')}:${hash('original')}`,
         }],
-        completed_paths: ['workspace/shared.txt'],
+        completed_paths: ['workspace/artifacts/shared.txt'],
       }));
-      assert.equal(fs.existsSync(path.join(stagePath, 'rollback', 'workspace', 'shared.txt')), false);
+      assert.equal(fs.existsSync(path.join(stagePath, 'rollback', 'workspace', 'artifacts', 'shared.txt')), false);
 
       const recovered = await recoverWorkspaceRestoreStages({ workspaceRoot });
 
@@ -700,7 +711,7 @@ describe('restore service', () => {
     const root = makeTempRoot();
     try {
       const workspaceRoot = path.join(root, 'workspace');
-      const target = path.join(workspaceRoot, '.jenny', 'shared.txt');
+      const target = path.join(workspaceRoot, '.jenny', 'artifacts', 'shared.txt');
       const stagePath = path.join(workspaceRoot, '.jenny', '.restore-staging', 'stage-crash3');
       fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.mkdirSync(stagePath, { recursive: true });
@@ -713,14 +724,14 @@ describe('restore service', () => {
         stage_path: stagePath,
         workspace: { real_path: identity.realPath, dev: identity.dev, ino: identity.ino },
         entries: [{
-          logical_path: 'workspace/shared.txt',
+          logical_path: 'workspace/artifacts/shared.txt',
           sha256: hash('restored'),
           size: Buffer.byteLength('restored'),
           approved_signature: `${Buffer.byteLength('original')}:${hash('original')}`,
         }],
-        completed_paths: ['workspace/shared.txt'],
+        completed_paths: ['workspace/artifacts/shared.txt'],
       }));
-      assert.equal(fs.existsSync(path.join(stagePath, 'rollback', 'workspace', 'shared.txt')), false);
+      assert.equal(fs.existsSync(path.join(stagePath, 'rollback', 'workspace', 'artifacts', 'shared.txt')), false);
 
       await assert.rejects(
         recoverWorkspaceRestoreStages({ workspaceRoot }),
@@ -741,13 +752,13 @@ describe('restore service', () => {
     const openedPaths = new Map();
     try {
       const workspaceRoot = path.join(root, 'workspace');
-      const target = path.join(workspaceRoot, '.jenny', 'shared.txt');
+      const target = path.join(workspaceRoot, '.jenny', 'artifacts', 'shared.txt');
       fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.writeFileSync(target, 'original');
       const result = await createArchive({
         destinationRoot: path.join(root, 'archives'),
         encrypted: false,
-        entries: [{ logicalPath: 'workspace/shared.txt', category: 'workspace', data: 'archive' }],
+        entries: [{ logicalPath: 'workspace/artifacts/shared.txt', category: 'workspace', data: 'archive' }],
       });
       const review = await inspectWorkspaceRestore({ archivePath: result.archivePath, workspaceRoot });
       fs.openSync = function trackOpen(filePath) {
@@ -761,7 +772,7 @@ describe('restore service', () => {
       };
       fs.fsyncSync = function failBackupBarrier(descriptor) {
         const openedPath = openedPaths.get(descriptor) || '';
-        if (openedPath.endsWith(`${path.sep}rollback${path.sep}workspace${path.sep}shared.txt`)) {
+        if (openedPath.endsWith(`${path.sep}rollback${path.sep}workspace${path.sep}artifacts${path.sep}shared.txt`)) {
           throw Object.assign(new Error('backup flush failed'), { code: 'EIO' });
         }
         return originalFsync.apply(this, arguments);
@@ -789,13 +800,13 @@ describe('restore service', () => {
     const openedPaths = new Map();
     try {
       const workspaceRoot = path.join(root, 'workspace');
-      const target = path.join(workspaceRoot, '.jenny', 'shared.txt');
+      const target = path.join(workspaceRoot, '.jenny', 'artifacts', 'shared.txt');
       fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.writeFileSync(target, 'original');
       const result = await createArchive({
         destinationRoot: path.join(root, 'archives'),
         encrypted: false,
-        entries: [{ logicalPath: 'workspace/shared.txt', category: 'workspace', data: 'archive' }],
+        entries: [{ logicalPath: 'workspace/artifacts/shared.txt', category: 'workspace', data: 'archive' }],
       });
       const review = await inspectWorkspaceRestore({ archivePath: result.archivePath, workspaceRoot });
       fs.openSync = function trackOpen(filePath) {
@@ -840,6 +851,74 @@ describe('restore service', () => {
         recoverWorkspaceRestoreStages({ workspaceRoot }),
         { reason: 'workspace_restore_recovery_incomplete' }
       );
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('restores under workspace/ only what the inventory writes there (JB-451)', async () => {
+    const root = makeTempRoot();
+    try {
+      const userDataPath = path.join(root, 'profile');
+      const workspaceRoot = path.join(root, 'workspace');
+      fs.mkdirSync(userDataPath);
+      fs.mkdirSync(workspaceRoot);
+      const planted = [
+        'agents/planted.md', 'scheduled_tasks.json', '.restore-staging/stage-planted/workspace-restore-journal.json', 'shared.txt',
+      ];
+      const result = await createArchive({
+        destinationRoot: path.join(root, 'archives'),
+        encrypted: false,
+        entries: [...planted, 'artifacts/kept.txt'].map((name) => ({ logicalPath: `workspace/${name}`, category: 'workspace', data: 'x' })),
+      });
+      const review = await inspectWorkspaceRestore({ archivePath: result.archivePath, workspaceRoot });
+      assert.equal(review.itemCount, 1);
+      await restoreWorkspace({ archivePath: result.archivePath, userDataPath, workspaceRoot, expectedDigest: review.digest });
+      assert.equal(fs.readFileSync(path.join(workspaceRoot, '.jenny', 'artifacts', 'kept.txt'), 'utf8'), 'x');
+      for (const name of planted) assert.equal(fs.existsSync(path.join(workspaceRoot, '.jenny', ...name.split('/'))), false, name);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses an archive that names another file under calendar/ (JB-471)', async () => {
+    const root = makeTempRoot();
+    try {
+      const userDataPath = path.join(root, 'profile');
+      fs.mkdirSync(userDataPath);
+      for (const [index, name] of ['mcp-servers.json', 'project-tool-rules.json', 'deeper/home-calendar.json'].entries()) {
+        const { archivePath } = await createArchive({
+          destinationRoot: path.join(root, `archives-${index}`), encrypted: false,
+          entries: [{ logicalPath: `calendar/${name}`, category: 'memory', data: '{}' }],
+        });
+        await assert.rejects(stageRestore({ archivePath, userDataPath }), { reason: 'restore_entry_disallowed' }, name);
+      }
+      assert.deepEqual(fs.readdirSync(userDataPath), []);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('restores every workspace file an archive made by the app carries', async () => {
+    const root = makeTempRoot();
+    try {
+      const userDataPath = path.join(root, 'profile');
+      const source = path.join(root, 'source');
+      const target = path.join(root, 'target');
+      fs.mkdirSync(userDataPath);
+      fs.mkdirSync(target);
+      const files = WORKSPACE_PORTABLE_NAMES.map((name) => (name.includes('.') ? name : `${name}/deeper/kept.txt`));
+      for (const name of files) {
+        fs.mkdirSync(path.dirname(path.join(source, '.jenny', name)), { recursive: true });
+        fs.writeFileSync(path.join(source, '.jenny', name), `data of ${name}`);
+      }
+      const { entries } = collectWorkspaceInventory({ workspaceRoot: source });
+      assert.equal(entries.length, files.length);
+      const result = await createArchive({ destinationRoot: path.join(root, 'archives'), encrypted: false, entries });
+      const review = await inspectWorkspaceRestore({ archivePath: result.archivePath, workspaceRoot: target });
+      assert.equal(review.itemCount, files.length);
+      await restoreWorkspace({ archivePath: result.archivePath, userDataPath, workspaceRoot: target, expectedDigest: review.digest });
+      for (const name of files) assert.equal(fs.readFileSync(path.join(target, '.jenny', name), 'utf8'), `data of ${name}`, name);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }

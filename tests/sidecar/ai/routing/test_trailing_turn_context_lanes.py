@@ -126,16 +126,19 @@ def test_leading_prompt_is_stable_across_turns(flag: bool) -> None:
         return
     assert leading_first == leading_second
     assert all("src/app.py" not in row for row in [leading_second[0], *leading_second[1]])
-    row_index = next(
+    row_index = [
         i for i, row in enumerate(rows) if row.startswith(tc.TURN_CONTEXT_HEADER)
-    )
+    ][-1]
     # Right before the user's question; loop nudges may append after it.
     assert rows[row_index + 1] == "What is the weather in Paris today?"
     context_row = second["messages"][row_index]
     assert "src/app.py" in str(context_row["content"])
     assert tc.TURN_CONTEXT_BASE_KEY not in context_row
-    # The previous turn's row is not replayed; history is untouched otherwise.
-    assert sum(str(row).startswith(tc.TURN_CONTEXT_HEADER) for row in rows) == 1
+    # The previous turn comes back as it was sent, its own row included, so the
+    # second request only adds to the first (retained_rows.py).
+    sent = [str(message["content"]) for message in first["messages"]]
+    assert rows[: len(sent)] == sent
+    assert sum(row.startswith(tc.TURN_CONTEXT_HEADER) for row in rows) == 2
 
 
 def _skill_builder(tmp_path: Any) -> ContextBuilder:
@@ -179,9 +182,10 @@ def test_invoked_skill_rides_the_turn_row_so_the_leading_prompt_survives_it(
     row_index = next(i for i, row in enumerate(rows) if row.startswith(tc.TURN_CONTEXT_HEADER))
     assert "## Invoked Skill: Harness Insight" in rows[row_index]
     assert rows[row_index + 1] == "/insight please"
-    assert all(
-        "## Invoked Skill" not in str(message["content"]) for message in next_call["messages"]
-    )
+    # The next turn applies no skill: the text stays with the message that asked for it.
+    next_rows = [str(message["content"]) for message in next_call["messages"]]
+    assert [i for i, row in enumerate(next_rows) if "## Invoked Skill" in row] == [row_index]
+    assert next_rows[row_index : row_index + 2] == rows[row_index : row_index + 2]
 
 
 def test_a_skill_named_mid_message_is_applied_in_both_lanes(flag: bool, tmp_path: Any) -> None:

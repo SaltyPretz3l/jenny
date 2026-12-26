@@ -128,6 +128,7 @@
       'tool_result',
       'user_steer',
       'background_job_notice',
+      'project_hook_notice',
       'question_batch',
       'message_updated',
       'complete',
@@ -369,12 +370,17 @@
         }
         if (payload.type === 'user_steer') return await handlers.handleUserSteer(payload);
         if (payload.type === 'user_steer_released') return await handlers.handleUserSteerReleased(payload);
-        if (payload.type === 'background_job_notice') return await handlers.handleBackgroundJobNotice(payload);
+        if (payload.type === 'background_job_notice' || payload.type === 'project_hook_notice') return await handlers.handleBackgroundJobNotice(payload);
         if (payload.type === 'stream_reset') return await handlers.handleStreamReset(payload);
         if (payload.type === 'context_compacted') return await handlers.handleContextCompacted(payload);
         // model_waiting (row 136): a running reply's model request waits behind another chat.
         if (payload.type === 'context_compacting' || payload.type === 'tool_input_delta' || payload.type === 'model_waiting') {
           return { buffered: false, terminal: false };
+        }
+        if (payload.type === 'runtime_paused') {
+          return typeof handlers.handleRuntimePaused === 'function'
+            ? await handlers.handleRuntimePaused(payload)
+            : { buffered: false, terminal: false };
         }
         if (payload.type === 'runtime_waiting') {
           // A reply paused itself behind another chat (or stopped waiting):

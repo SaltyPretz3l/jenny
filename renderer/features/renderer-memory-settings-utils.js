@@ -251,7 +251,7 @@
       const summaryRedundant = !loading && Boolean(status?.available) && !degraded;
       if (dom.memorySummary) dom.memorySummary.hidden = summaryRedundant;
       if (summaryRedundant) {
-        if (dom.memorySummary) dom.memorySummary.innerHTML = '';
+        if (dom.memorySummary) dom.memorySummary.replaceChildren();
       } else if (typeof settingsSupport.renderStatusRowContainer === 'function') {
         settingsSupport.renderStatusRowContainer(dom.memorySummary, settingsSupport.buildSettingsSummaryModel({
           tone, label: jt('memory.settings.summaryLabel', 'Memory'), message, badgeText: status?.available

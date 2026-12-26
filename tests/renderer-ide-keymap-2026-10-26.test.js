@@ -483,6 +483,23 @@ test('Zen Mode prunes every view from the visible layout, marks #ideShell and le
   assert.equal(wiring.isZen(), false, 'Ctrl+B in Zen Mode brings the layout back');
 });
 
+test('Ctrl+Alt+B folds the stack holding the chat on the tab it shows, and leaves the chat tab to the dock', () => {
+  const calls = [];
+  let tab = 'changes';
+  const wiring = createIdeWorkbenchWiring({
+    getDom: () => ({}), requestRender() {}, focusEditor: () => true,
+    workbenchUtils: { createIdeWorkbench: () => ({
+      revealView: (id) => calls.push(['reveal', id]), collapseStackOf: (id) => calls.push(['collapse', id]), toggleViewStack: (id) => calls.push(['toggle', id]),
+      hostFor: () => null, isViewVisible: () => true, getActiveView: () => tab, dispose() {},
+    }) },
+  });
+  assert.equal(wiring.toggleSecondarySide(() => calls.push(['dock'])), true);
+  tab = 'chat';
+  wiring.toggleSecondarySide(() => calls.push(['dock']));
+  wiring.toggleSecondarySide();
+  assert.deepEqual(calls, [['toggle', 'changes'], ['dock'], ['collapse', 'chat']]);
+});
+
 test('Ctrl+Alt+B falls through while the chat dock flag is disabled and binds after hydration (O3)', () => {
   let enabled = false;
   let toggles = 0;

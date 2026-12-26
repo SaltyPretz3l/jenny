@@ -1,8 +1,5 @@
-/* Chats grouped by project (row 74, owner pick 2026-10-21, variant A). A project header is a row:
- * same height and radius as a chat row, a folder that turns into a chevron on hover or focus, the
- * name, and a trail that mirrors the chat row trail (chats-panel-row-trail.css): the roll-up dot of a
- * collapsed project in the fixed dot column, the chat count in the time slot, and on hover or focus
- * the "+" and "..." buttons where a row shows its chevron and menu. Chats indent under the name through
+/* Chats grouped by project (row 74, owner pick 2026-10-21, variant A). A project header is a chat
+ * row's height, with a trail that mirrors chats-panel-row-trail.css. Chats indent under the name through
  * --cw-base, which also moves the linked-chat guide line (chats-panel-tree.css). Imported after
  * chats-panel-row-trail.css and before chats-panel-selection.css. Logical properties only. */
 
@@ -208,10 +205,15 @@
   margin-inline-start: 0;
 }
 
+.chats-group-by-icon { display: none; }
+
 /* Narrow panel: rows hide their time; the count goes too and the dot moves to the end margin. */
 @container viewpanel (max-width: 279px) {
   .project-header__count { display: none; }
   .project-header__toggle { padding-inline-end: calc(var(--space-2) + 64px + var(--space-2)); }
+  /* The project filter keeps its name: grouping becomes an icon. */
+  .chats-group-by-icon { display: block; }
+  .chats-group-by .chats-project-filter-name { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

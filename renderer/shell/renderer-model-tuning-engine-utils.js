@@ -213,6 +213,12 @@
   function runtimeNoteText(draft) {
     var auto = draft && !draft.runtimePath ? draft.runtimeAuto : null;
     if (!auto) return '';
+    // Row 262: chosen because the bundled build is known to reject this model's vision projector.
+    if (auto.reason === 'projector') {
+      return auto.projectorType
+        ? jt('models.library.tuning.automaticProjectorNote', 'The bundled build can\'t read this model\'s vision projector ({projector}). Build {build} reads it.', { projector: auto.projectorType, build: auto.build })
+        : jt('models.library.tuning.automaticProjectorNoteGeneric', 'The bundled build can\'t read this model\'s vision projector. Build {build} reads it.', { build: auto.build });
+    }
     return auto.architecture
       ? jt('models.library.tuning.automaticNote', 'The bundled build can\'t read {architecture} models.', { architecture: auto.architecture })
       : jt('models.library.tuning.automaticNoteGeneric', 'The bundled build can\'t read this model.');
@@ -240,7 +246,11 @@
       var current = answer && answer.ok === true && answer.current ? answer.current : null;
       var build = Number(current && current.build);
       draft.runtimeAuto = current && current.source === 'auto' && Number.isSafeInteger(build) && build > 0
-        ? { build: build, label: String(current.label || ''), architecture: typeof answer.architecture === 'string' ? answer.architecture : '' }
+        ? {
+          build: build, label: String(current.label || ''), architecture: typeof answer.architecture === 'string' ? answer.architecture : '',
+          reason: current.reason === 'projector' ? 'projector' : 'architecture',
+          projectorType: typeof answer.projectorType === 'string' && /^[a-z0-9][a-z0-9_.-]{0,39}$/i.test(answer.projectorType) ? answer.projectorType : '',
+        }
         : null;
       done();
     }, function () { /* today's value stays */ });
@@ -373,8 +383,8 @@
       }
       return statusText + jt('models.library.tuning.mtpOffSuffix', ' \u00b7 MTP off');
     }
-    if (draft && draft.engine === 'llama-server') return jt('models.library.tuning.startsOnUse', 'Starts when you press Use');
-    return view && !view.effectiveModelPath ? jt('models.library.tuning.chooseGgufThenApply', 'Choose… the .gguf for this model, then Apply, then Use') : '';
+    if (draft && draft.engine === 'llama-server') return jt('models.library.tuning.startsOnUse', 'Starts when you press Load');
+    return view && !view.effectiveModelPath ? jt('models.library.tuning.chooseGgufThenApply', 'Choose… the .gguf for this model, then Apply, then Load') : '';
   }
 
   // The memory plan caps llama-server's context where every layer stays on

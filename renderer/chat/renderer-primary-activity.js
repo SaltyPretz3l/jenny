@@ -553,9 +553,9 @@
       s.handle = handle;
       s.mountRoot = handle.mountRoot;
       handle.mountRoot.addEventListener('click', (event) => onClick(s, event));
-      // The rule form's later lists follow its earlier choices, so a change there repaints.
+      // The rule form's later lists and its "Adds:" line follow its earlier choices, so a change there repaints.
       handle.mountRoot.addEventListener('change', (event) => {
-        if (event.target && typeof event.target.closest === 'function' && event.target.closest('[data-primary-rule-effect], [data-primary-rule-action]')) paint(s);
+        if (event.target && typeof event.target.closest === 'function' && event.target.closest('[data-primary-rule-effect], [data-primary-rule-action], [data-primary-rule-target]')) paint(s);
       });
       if (typeof ui.segmentedControl.initSegmentedHandlers === 'function') ui.segmentedControl.initSegmentedHandlers(handle.mountRoot);
       handle.mountRoot.addEventListener('inv-segmented-change', (event) => {

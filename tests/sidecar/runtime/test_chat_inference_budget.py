@@ -70,18 +70,10 @@ def test_legacy_router_does_not_require_budget(tmp_path):
 
 
 @pytest.mark.parametrize("value", [None, 1, "true", {}, []])
-def test_malformed_child_flags_fail_before_router(tmp_path, value):
+def test_malformed_child_read_only_fails_before_router(tmp_path, value):
     container, params = _fixture(tmp_path)
-    params["runtime_children_enabled"] = value
-    with pytest.raises(ChatRequestError, match="child flags must be booleans"):
-        _send(container, params)
-    assert container.stack.router.last_kwargs == {}
-
-
-def test_child_capability_requires_admitted_continuation(tmp_path):
-    container, params = _fixture(tmp_path)
-    params["runtime_children_enabled"] = True
-    with pytest.raises(ChatRequestError, match="require admitted continuation"):
+    params["runtime_child_read_only"] = value
+    with pytest.raises(ChatRequestError, match="runtime_child_read_only must be a boolean"):
         _send(container, params)
     assert container.stack.router.last_kwargs == {}
 
@@ -93,4 +85,3 @@ def test_child_read_only_reaches_real_router_without_changing_plan_mode(tmp_path
     context = container.stack.router.last_kwargs["runtime"].request_context
     assert context.read_only is True
     assert context.plan_mode is False
-    assert context.runtime_children_enabled is False

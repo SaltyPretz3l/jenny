@@ -17,6 +17,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   const IMAGE_NAME = /\.(?:png|jpe?g|gif|webp|bmp)$/i;
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
+  const jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, params); };
   function createAttachmentQueueController(deps) {
     const state = deps?.state || {};
     const windowRef = deps?.windowRef || window;
@@ -139,15 +140,73 @@
       }
     }
 
+    const attachmentCap = () => Number(queueHelpers()?.ATTACHMENT_CAP) || 20;
+    const pictureFit = () => windowRef.rendererComposerVisionGate || globalThis.rendererComposerVisionGate || null;
+
+    function releasePaths(entries) {
+      const paths = filterReleasableAssetPaths(entries.map((entry) => String(entry?.assetPath || '').trim()).filter(Boolean));
+      if (paths.length && windowRef.jennyShell?.attachments?.releaseAssets) windowRef.jennyShell.attachments.releaseAssets(paths).catch(() => {});
+    }
+
+    // Row 275: "Remove 3" under a tray whose last pictures do not fit.
+    function removeUnfittingPictures(sessionId) {
+      const queued = readQueue(sessionId);
+      const fit = pictureFit()?.measure({ state, sessionId, queued });
+      if (!fit?.over) return;
+      const removed = queued.filter((entry) => entry?.kind === 'image').slice(fit.fits);
+      writeQueue(sessionId, queued.filter((entry) => !removed.includes(entry)));
+      releasePaths(removed);
+      renderAttachmentSurfaces(sessionId);
+    }
+
+    // Row 275: swaps each larger picture for a smaller copy, just small enough for all to fit. The chat is fixed at the
+    // start: a switch meanwhile neither moves the copies nor loses them, and one whose picture was removed is released.
+    let makingSmaller = false;
+    async function makePicturesSmaller(sessionId) {
+      const target = String((sessionId === undefined ? state.currentSessionId : sessionId) || '').trim() || undefined;
+      const fit = pictureFit()?.measure({ state, sessionId: target, queued: readQueue(target) });
+      if (makingSmaller || !fit?.smallerEdge) return;
+      makingSmaller = true;
+      let failed = 0;
+      try {
+        for (const entry of readQueue(target).filter((item) => item?.kind === 'image' && Math.max(item.width || 0, item.height || 0) > fit.smallerEdge)) {
+          try {
+            const saved = await windowRef.jennyShell.attachments.makePictureSmaller({
+              id: entry.id, assetPath: entry.assetPath, maxEdge: fit.smallerEdge, displayName: entry.displayName, sourceKind: entry.sourceKind,
+            }, { session_id: target || '' });
+            const still = !disposed && readQueue(target).some((item) => item?.id === entry.id);
+            if (still) writeQueue(target, readQueue(target).map((item) => (item?.id === entry.id ? saved : item)));
+            releasePaths([still ? entry : saved]);
+          } catch (error) {
+            failed += 1;
+            appendClientLog('WARN', 'composer.attachment.make_smaller_failed', { message: String(error?.message || error) });
+          }
+        }
+      } finally {
+        makingSmaller = false;
+      }
+      if (disposed) return;
+      if (failed) {
+        showToastMessage(jtn('attachments.queue.makeSmallerFailed', failed, { count: failed }, '{count} picture could not be made smaller.', '{count} pictures could not be made smaller.'),
+          { tone: 'warning', source: TOAST_SOURCE.attachments, dedupeKey: `${TOAST_SOURCE.attachments}:smaller` });
+      }
+      renderAttachmentSurfaces(target);
+    }
+
+    // Every program pastes a picture as "image.png": it is named "Picture N" instead, N past the chat's others, so
+    // "the second picture" means the same to the person and to Jenny.
+    function pastedPictureName(mimeType, sessionId) {
+      const messages = state.messagesBySession?.get?.(String(sessionId || state.currentSessionId || '')) || [];
+      const names = [...readQueue(sessionId), ...pendingList().map((entry) => ({ displayName: entry.name })),
+        ...messages.flatMap((message) => (Array.isArray(message?.attachments) ? message.attachments : []))].map((entry) => entry?.displayName);
+      const extension = { 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'image/bmp': 'bmp' }[mimeType] || 'png';
+      return pictureFit()?.pastedName(names, extension) || `image.${extension}`;
+    }
+
     function resetAttachmentQueue(sessionId) {
       const queuedAttachments = readQueue(sessionId);
       writeQueue(sessionId, []);
-      const releasableAssetPaths = filterReleasableAssetPaths(queuedAttachments
-        .map((entry) => String(entry?.assetPath || '').trim())
-        .filter(Boolean));
-      if (releasableAssetPaths.length && windowRef.jennyShell?.attachments?.releaseAssets) {
-        windowRef.jennyShell.attachments.releaseAssets(releasableAssetPaths).catch(() => {});
-      }
+      releasePaths(queuedAttachments);
       if (isLiveQueue(sessionId)) clearAttachmentNotice();
       renderAttachmentSurfaces(sessionId);
     }
@@ -167,12 +226,7 @@
           return !matches;
         }
       ));
-      const releasableAssetPaths = filterReleasableAssetPaths(removed
-        .map((entry) => String(entry?.assetPath || '').trim())
-        .filter(Boolean));
-      if (releasableAssetPaths.length && windowRef.jennyShell?.attachments?.releaseAssets) {
-        windowRef.jennyShell.attachments.releaseAssets(releasableAssetPaths).catch(() => {});
-      }
+      releasePaths(removed);
       renderAttachmentSurfaces(sessionId);
     }
 
@@ -194,7 +248,7 @@
           discarded.push(entry);
           continue;
         }
-        if (nextQueued.length >= (Number(queueHelpers()?.ATTACHMENT_CAP) || 8)) {
+        if (nextQueued.length >= attachmentCap()) {
           droppedForCapacity += 1;
           discarded.push(entry);
           continue;
@@ -357,7 +411,7 @@
     }
 
     // A picture made by the app (the sketch "Mark up" question) takes the pasted image's path, with its checks:
-    // the queue's image and total caps here, the type and size checks of saveImageAsset. The vision gate is
+    // the queue's cap here, the type and size checks of saveImageAsset. The vision gate is
     // read through resolveActiveVision so the caller can leave the picture out for a model that takes none.
     function resolveActiveVision() {
       const gate = windowRef.rendererComposerVisionGate || globalThis.rendererComposerVisionGate || null;
@@ -368,8 +422,7 @@
 
     async function attachPicture({ bytes, mimeType, displayName } = {}) {
       const queued = readQueue();
-      const maxImages = (windowRef.rendererComposerVisionGate || globalThis.rendererComposerVisionGate)?.MAX_IMAGE_ATTACHMENTS ?? 4;
-      if (queued.length >= 8 || queued.filter((entry) => entry?.kind === 'image').length >= maxImages) return { ok: false, reason: 'too_many' };
+      if (queued.length >= attachmentCap()) return { ok: false, reason: 'too_many' };
       try {
         await queueInlineImageAttachment({ bytes, mimeType: mimeType || 'image/png', displayName, sourceKind: 'capture' });
         return { ok: true };
@@ -378,8 +431,8 @@
       }
     }
 
-    // Lazy feature modules reach the composer through this one object (windowRef.rendererComposerPictures).
-    const pictures = Object.freeze({ resolveVision: resolveActiveVision, attachPicture });
+    // Lazy feature modules and the tray's own listeners reach the composer through this one object (windowRef.rendererComposerPictures).
+    const pictures = Object.freeze({ resolveVision: resolveActiveVision, attachPicture, pastedPictureName, makePicturesSmaller, removeUnfittingPictures });
     try { windowRef.rendererComposerPictures = pictures; } catch (_error) { /* a frozen test window */ }
 
     // dragenter and dragover both call this many times a second; only a change of drop state renders.

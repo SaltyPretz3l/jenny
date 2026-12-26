@@ -94,8 +94,8 @@
   display: none;
 }
 
-/* The one box on the card: exactly what will run or change, whole (C13). Three to eight lines where the
-   thread's height is known, six elsewhere; more scrolls inside the box (C14). */
+/* The one box on the card: exactly what will run or change, whole (C13). Three to eight lines where that
+   room is known, six elsewhere; more scrolls inside the box (C14). */
 .tool-approval-payload {
   display: block;
   min-width: 0;
@@ -115,11 +115,12 @@
   line-height: 1.5;
 }
 
-/* The thread's height is written on #chatView for the first pane only. */
+/* The room is written on #chatView for the first pane only: thread top to message box, so it does not
+   change when this card opens. The thread's own height does, and a box sized from it shrank as it opened. */
 #chatView > .chat-pane[data-pane-id="0"] > .approval-dock .tool-approval-code,
 #chatView > .chat-pane[data-pane-id="0"] > .approval-dock .tool-approval-payload > .tool-approval-diff,
 #chatView > .chat-pane[data-pane-id="0"] > .approval-dock .tool-approval-edits {
-  max-height: clamp(calc(1.5em * 3), calc(var(--chat-thread-viewport-h, 100vh) * 0.5 - 300px), calc(1.5em * 8));
+  max-height: clamp(calc(1.5em * 3), calc(var(--chat-dock-room-h, 100vh) * 0.5 - 300px), calc(1.5em * 8));
 }
 
 .tool-approval-payload .tool-approval-code {

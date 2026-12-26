@@ -41,7 +41,7 @@ const OTHER_TAG = 'gemma4:12b';
 const RESTARTED_BUILD = 'Restarted llama-server. It now runs build 10683.';
 const RESTARTED_ENGINE = 'Restarted llama-server. The new engine settings are live.';
 const ENGINE_SAVED = 'Setting saved. The new engine settings will take effect on the next llama-server restart.';
-const APPLIED_PRESS_USE = 'Applied. Press Use on this model to run it with these settings.';
+const APPLIED_PRESS_USE = 'Applied. Press Load on this model to run it with these settings.';
 
 function tuningState() {
   return {
@@ -214,7 +214,7 @@ test('a build Apply while serving restarts llama-server exactly once, confirming
     title: 'Restart llama-server?',
     message: 'A chat is still streaming. Restarting llama-server will end that response. The new engine settings only take effect after a restart.',
     confirmLabel: 'Restart anyway',
-    cancelLabel: 'Not now',
+    cancelLabel: 'Cancel',
     variant: 'danger',
   }]);
   assert.equal(one.calls.restart.length, 1);

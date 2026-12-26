@@ -79,7 +79,7 @@ test('a preview without breakdown_detail still draws: the percent line, one fill
 test('the open section: segmented bar, auto-compact line, the table, the rule with tools not loaded yet, and the footer', () => {
   const { host } = dom(table.sessionBodyHtml(sessionRow(PREVIEW, UI, { running: true })));
   const text = host.textContent.replace(/\s+/g, ' ');
-  for (const words of ['56% used', 'about 18k / 32k', 'Auto-compact at', '85%', 'Compact now', 'A new turn compacts when the window is this full. A turn already running gets about 10% more first.',
+  for (const words of ['56% used', 'about 18k / 32k', 'Auto-compact at', '85%', 'Compact now', 'Next turn compacts at 27.2k (85%)',
     'System tools', 'Auto-compact buffer', 'Free space', 'Tools not loaded yet', 'Loaded only when Jenny needs one. Not counted above.',
     'Last updated just now.', 'Refreshes when this turn ends.']) {
     assert.ok(text.includes(words), `shows "${words}"`);
@@ -182,13 +182,13 @@ test('spend: "This chat so far: about $…" and the credit note under the table;
   }
 });
 
-test('footer: during a reply with a live reading it says "This reply so far"; otherwise the "Last updated" line', () => {
+test('footer: during a reply with a live reading it says the count is live; otherwise the "Last updated" line', () => {
   const live = textOf(dom(table.sessionBodyHtml(sessionRow(PREVIEW, { ...UI, liveTokens: 21500 }, { running: true }))).host);
-  assert.match(live, /This reply so far: 21\.5k\. The breakdown updates when it ends\./);
+  assert.match(live, /Counted live\. The breakdown updates when this turn ends\./);
   assert.equal(live.includes('Last updated'), false, 'one message per state');
   assert.equal(live.includes('Refreshes when this turn ends.'), false);
   const idle = textOf(dom(table.sessionBodyHtml(sessionRow(PREVIEW, { ...UI, liveTokens: 21500 }))).host);
-  assert.ok(idle.includes('Last updated just now.') && !idle.includes('This reply so far'), 'a stale live figure is not shown once the reply ended');
+  assert.ok(idle.includes('Last updated just now.') && !idle.includes('Counted live'), 'a stale live figure is not shown once the reply ended');
   const early = textOf(dom(table.sessionBodyHtml(sessionRow(PREVIEW, UI, { running: true }))).host);
   assert.ok(early.includes('Last updated just now. Refreshes when this turn ends.'), 'before the first live reading: today’s line');
 });
@@ -207,19 +207,17 @@ test('past the compact point: one warning-colour caption; under it, never', () =
   assert.equal(dom(table.sessionBodyHtml(sessionRow({ ...PREVIEW, used_tokens: 31000, compact_at_tokens: null }))).host.querySelector('.session-context-over'), null, 'no point, no caption');
 });
 
-test('the note says when a new turn compacts; the cap caption follows the reason, never "keeps room" for a setting or a cost cap', () => {
-  const html = (reason, extra = {}) => dom(table.sessionBodyHtml(sessionRow({ ...PREVIEW, compact_at_reason: reason, ...extra }))).host;
-  const words = textOf(html('setting'));
-  assert.ok(words.includes('A new turn compacts when the window is this full. A turn already running gets about 10% more first.'));
-  assert.equal(words.includes('Jenny summarizes older turns'), false, 'the old note is gone');
-  assert.equal(html('cost_cap').querySelector('.session-context-earlier') !== null, true);
-  assert.match(textOf(html('cost_cap')), /Compacts at 27\.2k: the API cost limit for this model\. Change it in Settings › Models\./);
-  assert.match(textOf(html('reply_reserve')), /Compacts at 27\.2k \(85%\): the rest of this model's window is kept for its reply\./);
-  for (const quiet of [html('setting'), html(undefined), html('nonsense'), html('reply_reserve', { compact_at_tokens: null })]) {
-    assert.equal(quiet.querySelector('.session-context-earlier'), null, 'the setting (or no reason) applies: nothing more to say');
+test('one line says where the next turn really compacts; why it is not the chosen percent is its tooltip', () => {
+  const point = (reason, extra = {}) => dom(table.sessionBodyHtml(sessionRow({ ...PREVIEW, compact_at_reason: reason, ...extra }))).host.querySelector('.session-context-point');
+  for (const reason of ['setting', 'cost_cap', 'reply_reserve', undefined]) {
+    assert.equal(textOf(point(reason, { compact_at_tokens: 25300 })), 'Next turn compacts at 25.3k (79%)', 'the mark, never the setting (85%)');
+    assert.match(point(reason).title, /A turn already running can go on to about 10% more\./);
+    assert.equal(point(reason).tabIndex, 0, 'a keyboard reaches the tooltip');
   }
-  assert.equal(/keeps room for its reply/.test(textOf(html('setting')) + textOf(html('cost_cap')) + textOf(html(undefined))), false);
-  assert.equal(/Compacts at/.test(textOf(html('cost_cap'))) && /\(\d+%\)/.test(textOf(html('cost_cap'))), false, 'one cause at a time');
+  assert.match(point('cost_cap').title, /^The API cost limit for this model sets this point\. Change it in Settings › Models\./);
+  assert.match(point('reply_reserve').title, /^The rest of this model's window is kept for its reply, so your setting does not apply\./);
+  assert.match(point('setting').title, /^Jenny makes room before a turn starts/);
+  assert.equal(point('setting', { compact_at_tokens: null }), null, 'no point, no line');
 });
 
 function uiFixture({ update, titles } = {}) {

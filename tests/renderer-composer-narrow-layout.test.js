@@ -153,11 +153,14 @@ test('N2: sub-menus have a real surface; over the list it is opaque (Day and Dar
         const menu = document.createElement('div');
         menu.className = 'composer-popover project-menu';
         document.body.appendChild(menu);
-        const plain = getComputedStyle(menu).backgroundImage;
+        const plainStyle = getComputedStyle(menu);
+        const plain = { image: plainStyle.backgroundImage, colorAlpha: alpha(plainStyle.backgroundColor) };
         menu.dataset.settingsCover = '1';
         return { menuImage: plain, menuCover: alpha(getComputedStyle(menu).backgroundColor), tools: alpha(getComputedStyle(tools).backgroundColor) };
       });
-      assert.notEqual(surfaces.menuImage, 'none', `${palette}: .composer-popover draws the popover surface (it drew none)`);
+      // f66929c2d (row 260): a palette's popover token may be a gradient or a solid colour (Darkroom is solid now);
+      // the bug this guards is a menu that draws neither.
+      assert.ok(surfaces.menuImage.image !== 'none' || surfaces.menuImage.colorAlpha > 0, `${palette}: .composer-popover draws the popover surface (it drew none)`);
       assert.equal(surfaces.menuCover, 1, `${palette}: a body-level menu covering the list is opaque`);
       assert.equal(surfaces.tools, 1, `${palette}: an in-list sub-menu is opaque`);
       await page.close();

@@ -16,7 +16,7 @@
   }
   root.rendererWorkspaceGitClient = factory();
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
-  // The 25 bridge methods, each an ipcRenderer.invoke pass-through. Listed
+  // The 31 bridge methods, each an ipcRenderer.invoke pass-through. Listed
   // once so the typed surface and the degrade shapes stay in lock-step.
   const GIT_METHODS = [
     'getStatus', 'getDiff', 'getCommitDiff', 'getFileAtHead', 'getLog', 'getBranches',
@@ -27,6 +27,8 @@
     'deleteBranch', 'applyPatch',
     // Row 82 cleanup G2/G3.
     'blameFile', 'discardFiles',
+    // Row 269: remote state, the network steps, and stopping a running step.
+    'getRemoteState', 'fetch', 'pull', 'push', 'publish', 'cancelOperation',
   ];
 
   function bridgeUnavailable(op) {
@@ -96,6 +98,12 @@
     for (const method of GIT_METHODS) {
       client[method] = (payload, options) => call(method, payload || {}, options && options.signal);
     }
+    // Live progress of a step started with an `operationId`; returns the unsubscribe.
+    client.onOperationProgress = (handler) => {
+      const subscribe = getApi()?.onOperationProgress;
+      const unsubscribe = typeof subscribe === 'function' ? subscribe(handler) : null;
+      return typeof unsubscribe === 'function' ? unsubscribe : () => {};
+    };
     return client;
   }
 

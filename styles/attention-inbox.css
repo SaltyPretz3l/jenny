@@ -1,22 +1,10 @@
-/* The pinned "Needs you" section at the top of the Chats panel, and its
-   titlebar mark.
-
-   Written in the panel's own language, and deliberately NOT a card surface:
-   no bordered rows, no count pill, no chips, no filled badge, and no fact
-   painted louder than its neighbour (the transcript's approval card keeps them
-   uniform on purpose -- see the comment above .tool-approval-facts in
-   styles/chat-approval-card.css). The heading is the panel's own .group-label kicker
-   (styles/chats-panel.css), reused class and all, with only the button chrome
-   reset here; a row is a plain hoverable list item like .session-row, not a
-   container; and the decisions are text buttons, not controls with a surface.
-
-   The panel's only scroll container is .conversation-groups
-   (.sidebar-history-content is overflow: hidden), and this section and the A4
-   digest under it are its two pinned neighbours. Each grows to its rows and
-   then yields BY ITS LIST: the host is flex: 0 1 auto with min-block-size: 0,
-   the kicker is rigid, and the bounded list is the shrinkable child, so a short
-   window shortens the list and never clips the heading, while
-   .conversation-groups keeps its own three-row floor. Logical properties only. */
+/* The pinned "Needs you" section at the top of the Chats panel, and its titlebar mark.
+   Deliberately NOT a card surface: no bordered rows, pills, chips or filled badges, and no fact louder than its
+   neighbour. The heading is the panel's .group-label (chats-panel.css) with only the button chrome reset; a row is
+   a plain list item like .session-row; the decisions are text buttons.
+   .conversation-groups is the panel's only scroller. This section and the digest under it yield BY THEIR LISTS:
+   the host is flex: 0 1 auto with min-block-size: 0, the kicker is rigid and the bounded list shrinks, so a short
+   window never clips the heading. Logical properties only. */
 .attention-inbox {
   display: flex;
   flex: 0 1 auto;

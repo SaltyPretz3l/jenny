@@ -43,6 +43,28 @@ function gatedTask(events, name, gate, signals = {}) {
   };
 }
 
+test('a load whose check refuses it leaves the load in flight running; the newest of two checked ones wins', async () => {
+  const coordinator = createModelLifecycleCoordinator({ service: fakeService() });
+  const events = [];
+  const signals = {};
+  const gate = deferred();
+  const first = coordinator.loadModel({ key: 'a' }, gatedTask(events, 'a', gate, signals));
+  await tick();
+  await assert.rejects(coordinator.loadModel({ key: 'b', check: async () => { throw new Error('no build'); } }, async () => 'b'), /no build/);
+  assert.equal(signals.a.aborted, false);
+  const slow = deferred();
+  const older = coordinator.loadModel({ key: 'c', check: () => slow.promise }, async () => 'c');
+  const settled = assert.rejects(older, isSuperseded);
+  const newer = coordinator.loadModel({ key: 'd', check: async () => {} }, async () => 'd');
+  await tick();
+  assert.equal(signals.a.aborted, true, 'a load that can start replaces it');
+  slow.resolve();
+  await settled;
+  gate.resolve();
+  await assert.rejects(first, isSuperseded);
+  assert.equal(await newer, 'd');
+});
+
 test('a newer load aborts the load in flight, the replaced caller is superseded, and the new one starts after it unwound', async () => {
   const coordinator = createModelLifecycleCoordinator({ service: fakeService() });
   const events = [];

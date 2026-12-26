@@ -481,9 +481,9 @@ test('a terminal report is a "Report from {child}" card with the outcome word, t
   assert.equal(chip.querySelector('.session-message-from-label').textContent, 'Report from');
   assert.equal(chip.querySelector('.session-message-from-title').textContent, 'Benchmark the 128k setting');
   const outcome = doc.querySelector('.session-message-outcome');
-  assert.equal(outcome.textContent, '· turn finished');
+  assert.equal(outcome.textContent, 'turn finished');
   assert.equal(outcome.dataset.tone, 'ok');
-  assert.equal(doc.querySelector('.session-message-body').textContent, 'Measured 64k, 128k and 150k with the 8-bit cache. Decode held at 178 tok/s.');
+  assert.equal(doc.querySelector('.session-message-body').textContent.trim(), 'Measured 64k, 128k and 150k with the 8-bit cache. Decode held at 178 tok/s.');
   assert.equal(doc.querySelector('.session-message-clipped'), null, 'not clipped, no marker');
   const open = doc.querySelector('.session-message-status button[data-session-message-open]');
   assert.ok(open, 'Open chat sits in the status line');
@@ -501,7 +501,7 @@ test('each outcome has its own word; failed carries the danger tone', () => {
   };
   for (const [outcome, [word, tone]] of Object.entries(words)) {
     const { doc, card: el } = card(reportRow({ outcome, error_code: outcome === 'failed' ? 'CMP-CHAT-0001' : null }));
-    assert.equal(doc.querySelector('.session-message-outcome').textContent, `· ${word}`, outcome);
+    assert.equal(doc.querySelector('.session-message-outcome').textContent, word, outcome);
     assert.equal(doc.querySelector('.session-message-outcome').dataset.tone, tone, outcome);
     assert.equal(el.dataset.reportOutcome, outcome);
   }
@@ -520,11 +520,14 @@ test('a report whose child is gone has no Open chat link, still reads as a repor
   assert.equal(gone.doc.querySelector('.session-message-from-label').textContent, 'Report from');
   assert.equal(gone.doc.querySelector('.session-message-from-title').textContent, 'Deleted chat');
   assert.equal(gone.card.getAttribute('aria-label'), 'Report from Deleted chat');
+  // A helper started by the owner reports too, and is never in the chat list: it was not deleted.
+  const helperRow = includedRow({ content: 'Done.', session_message: { ...reportEnvelope({}), source_session_id: `sess_child_${'a'.repeat(64)}`, body: 'Done.' } });
+  assert.equal(card(helperRow, { getSessions: () => [] }).card.getAttribute('aria-label'), 'Report from a helper');
   const env = reportEnvelope({ outcome: 'failed' });
   const discarded = card(receiptRow({ content: env.body, session_message: env }));
   assert.equal(discarded.card.dataset.sessionMessageState, 'discarded');
   assert.equal(discarded.doc.querySelector('.session-message-state').textContent, 'Discarded · never shown to the model');
-  assert.equal(discarded.doc.querySelector('.session-message-outcome').textContent, '· turn failed');
+  assert.equal(discarded.doc.querySelector('.session-message-outcome').textContent, 'turn failed');
 });
 
 test('a report body and child title stay untrusted text, and Open chat opens the child once', () => {
@@ -534,8 +537,10 @@ test('a report body and child title stay untrusted text, and Open chat opens the
   });
   const dom = new JSDOM(`<body><div id="timeline">${html}</div></body>`);
   const timeline = dom.window.document.getElementById('timeline');
-  assert.equal(timeline.querySelector('img'), null);
-  assert.equal(timeline.querySelector('.session-message-body').textContent, evil);
+  // The report body is sanitized markdown (as an answer is): no handler survives; the chip title stays text.
+  assert.equal(timeline.querySelector('[onerror]'), null);
+  assert.equal(timeline.querySelector('.session-message-from-title').textContent, evil);
+  assert.equal(timeline.querySelector('.session-message-header img'), null);
   const opened = [];
   rows.bindSessionMessageCards(timeline, { openSession: (id) => opened.push(id) });
   timeline.querySelector('.session-message-status button').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, cancelable: true }));
@@ -547,4 +552,15 @@ test('a non-report message keeps the From chip and gets no report parts', () => 
   assert.equal(el.classList.contains('session-message-card--report'), false);
   assert.equal(doc.querySelector('.session-message-outcome'), null);
   assert.equal(doc.querySelector('.session-message-status button'), null);
+});
+
+test('a report body renders as markdown like an answer; other addressed messages stay plain', () => {
+  const body = '**Done.** Ran `npm test`.';
+  const { doc } = card(reportRow({}, { content: body, session_message: reportEnvelope({}, { body }) }));
+  const rendered = doc.querySelector('.session-message-card--report .session-message-body');
+  assert.equal(rendered.querySelector('strong')?.textContent, 'Done.');
+  assert.equal(rendered.querySelector('code')?.textContent, 'npm test');
+  assert.equal(rendered.classList.contains('chat-bubble-markdown'), true);
+  const plain = card(includedRow({ content: body })).doc.querySelector('.session-message-body');
+  assert.equal(plain.textContent, body);
 });

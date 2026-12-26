@@ -116,8 +116,9 @@
   }
 
   // Shape checks that need no event: one card per tool call, one divider per
-  // turn, and in a settled turn the final answer after its own reasoning and
-  // after every tool call.
+  // message (a turn whose tools ran past the gap threshold has several), and
+  // in a settled turn the final answer after its own reasoning and after every
+  // tool call.
   function findShapeProblem(group) {
     const toolCards = new Set();
     for (const row of group.allRows) {
@@ -125,11 +126,16 @@
       if (toolCards.has(row.toolCallId)) return { problem: 'duplicate_tool_card', row: describeRow(row) };
       toolCards.add(row.toolCallId);
     }
-    let dividers = 0;
+    const dividedMessages = new Set();
     for (const container of group.containers) {
-      if (container && typeof container.querySelectorAll === 'function') dividers += container.querySelectorAll(DIVIDER_SELECTOR).length;
+      if (!container || typeof container.querySelectorAll !== 'function') continue;
+      const dividers = container.querySelectorAll(DIVIDER_SELECTOR);
+      for (const divider of dividers) {
+        const messageId = text(divider.getAttribute('data-before-message-id'));
+        if (dividedMessages.has(messageId)) return { problem: 'extra_divider', dividers: dividers.length };
+        dividedMessages.add(messageId);
+      }
     }
-    if (dividers > 1) return { problem: 'extra_divider', dividers };
     const settled = group.allRows.filter((row) => !row.live);
     for (let index = 0; index < settled.length; index += 1) {
       const answer = settled[index];

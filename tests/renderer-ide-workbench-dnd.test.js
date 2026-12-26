@@ -504,7 +504,7 @@ test('Move menu: unavailable stacks are not offered and a lone stack has no next
     rig.state.menus.at(-1).items.map((i) => i.label || 'sep').slice(0, 3),
     ['Move next to Terminal', 'Move next to Chat', 'sep'],
   );
-  const lone = setup({ unavailable: ['terminal', 'problems', 'run', 'test-runner', 'test-output', 'activity', 'chat', 'changes'] });
+  const lone = setup({ unavailable: ['terminal', 'problems', 'run', 'test-runner', 'test-output', 'activity', 'chat', 'changes', 'project'] });
   lone.wb.openMoveMenu('explorer');
   assert.equal(lone.state.menus.at(-1).items[0].label, 'Move to left side', 'no separator without next-to items');
 });

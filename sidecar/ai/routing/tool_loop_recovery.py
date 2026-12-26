@@ -157,11 +157,10 @@ def reject_malformed_argument_calls(
 ) -> None:
     """Record calls whose provider ``arguments`` never parsed as a JSON object.
 
-    Same per-call rejection seam the provider-input-limit family uses, and the
-    same ``CMP-LOOP-0002`` the streaming path's replay fixture pins -- so the
+    Same per-call rejection seam the provider-input-limit family uses -- so the
     model sees "that one call was invalid, retry it" instead of the call being
     silently dispatched with empty arguments (the old non-streaming behaviour)
-    or the whole turn dying (which streaming does at the engine seam).
+    or the whole turn dying (the old streaming one).
     """
     import sidecar.ai.routing.tool_loop as _tl_hub
     from sidecar.ai.error_codes import CMP_LOOP_INVALID_TOOL_CALL
@@ -220,14 +219,15 @@ def canonicalize_tool_call_batch(
         used_call_ids=_seed_conversation_call_ids(loop),
     )
     # Arguments the provider sent as a string that never parsed as a JSON
-    # object are rejected PER CALL, the same verdict the streaming path
-    # reaches -- but without killing the turn. The non-streaming parser used to
+    # object are rejected PER CALL, streamed or not, without killing the turn
+    # until the per-turn retry budget is spent. The non-streaming parser used to
     # swallow the parse failure into ``{}`` and dispatch the call anyway, so a
     # truncated payload became a silent no-arg invocation.
     malformed_calls = tuple(
         call for call in canonical_calls if getattr(call, "malformed_arguments", False)
     )
     if malformed_calls:
+        _repair_policy.charge_malformed_argument_round(loop)
         canonical_calls = tuple(
             call
             for call in canonical_calls
@@ -242,8 +242,15 @@ def canonicalize_tool_call_batch(
     canonical_calls, provider_limit_rejections = (
         _tl_hub.validate_provider_tool_call_limits(canonical_calls)
     )
+    context = getattr(getattr(loop, "request_context", None), "execution_context", None)
+    config = getattr(getattr(loop, "kernel", None), "_config", None)
+    root = (
+        getattr(context, "root_path", None)
+        if context is not None
+        else getattr(config, "tools_workspace_root", None)
+    )
     canonical_calls, argument_aliases, argument_conflicts = (
-        _tl_hub.canonicalize_tool_call_arguments(canonical_calls)
+        _tl_hub.canonicalize_tool_call_arguments(canonical_calls, workspace_root=root or None)
     )
     canonical_calls, query_repairs = _tl_hub.repair_web_search_query_arguments(
         canonical_calls,

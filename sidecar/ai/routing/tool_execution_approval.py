@@ -161,7 +161,13 @@ def _approval_for_call(  # noqa: PLR0913 - the gate's fixed per-turn inputs, pas
         approval_mode=approval_mode,
         execution_context=execution_context,
     )
-    return _approval_for_gate(gate, require_approval=require_approval)
+    request = _approval_for_gate(gate, require_approval=require_approval)
+    if request is not None:
+        # A card for a write that can only fail would ask the user for nothing.
+        from sidecar.ai.routing.outside_write_refusal import refuse_write_outside_root
+
+        refuse_write_outside_root(descriptor, call.arguments, execution_context)
+    return request
 
 
 def _admitted_descriptor(
@@ -362,6 +368,19 @@ def _mandatory_card_request(gate: _CallGate) -> ApprovalRequest | None:
     route_policy = _te_hub._route_policy_runtime
     call = gate.call
     descriptor = gate.descriptor
+    # Row 252: "Ask before" in Settings, in Auto too. No policy decision goes with the card: it must
+    # not offer an "Always allow" this rule outranks.
+    if (
+        gate.policy_decision is not None
+        and gate.policy_decision.requires_fresh_approval
+        and not gate.approvals_pre_granted
+    ):
+        return route_policy.build_approval_request(
+            gate.approval_request_type, call, descriptor,
+            mode=gate.mode,
+            reason=f"Tool policy requires approval: {gate.policy_decision.reason}",
+            policy_decision=None,
+        )
     # Python is resource-contained but deliberately not a filesystem or
     # network sandbox. Outside Auto's project-folder scope every initial
     # Python execution remains approval-gated, even for an AUTO policy rule.

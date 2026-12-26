@@ -48,7 +48,7 @@ _SPECIAL_TOKENS_RE = re.compile(
     r"|<\|system\|>|<\|user\|>|<\|assistant\|>"
     # Gemma / Llama 3 / Phi / Qwen control tokens
     r"|<\|tool_response\|?>|<\|tool_call\|?>"
-    r"|<\|eot_id\|>|<\|start_header_id\|>|<\|end_header_id\|>"
+    r"|<\|eot(?:_id)?\|>|<\|start_header_id\|>|<\|end_header_id\|>"
     r"|<\|end\|>|<\|pad\|>"
     r"|<eos>|<bos>|<pad>"
     r"|<end_of_turn>|<start_of_turn>"

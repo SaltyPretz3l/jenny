@@ -18,6 +18,8 @@
 const { randomBytes } = require('crypto');
 const { CHANGE_ID } = require('./primary-settings-contract');
 const { normalizeRunMode } = require('./backend/session-preferences-patch');
+const { isHelperSession } = require('./backend/session-type');
+const { isTeamModelId } = require('./backend/team-engine-models');
 const { CANONICAL_REASONING_EFFORTS, AUTOMATIC_REASONING_EFFORT, normalizeReasoningEffort } = require('../shared/reasoning-effort-profiles');
 
 // A project move changes which folder the chat may work in, so it rides the always-carded tool with the preferences.
@@ -67,6 +69,8 @@ function createPrimaryChatManageService({
   controls = () => null, featureFlags = () => ({}), primarySessionId = () => null,
   // (sessionId) => boolean: an active turn or live lifecycle; (effort, model) => the effort that model can run.
   isSessionBusy = null, resolveEffort = null,
+  // () => (summary) => boolean: which chats the Jenny chat may see (visibleChatPredicate). Without it, none but itself.
+  visibleChat = () => null,
   // Row 94 P2: the placement port, which owns the Undo of a `project_create` row (it rides this undo route).
   placement = () => null,
   createId = () => `sc_${randomBytes(16).toString('hex')}`, log = () => {},
@@ -80,6 +84,13 @@ function createPrimaryChatManageService({
   const isPrimary = (sessionId) => typeof sessionId === 'string' && sessionId !== '' && read(primarySessionId) === sessionId;
   const note = (level, event, details) => { try { log(level, event, details); } catch (_error) { /* never changes an answer */ } };
   const summaryOf = (sessionId) => attempt(() => read(sessionStore)?.getSessionSummary?.(sessionId) ?? null, null);
+
+  // The chat Jenny may change, or null. A helper (row 257) and a chat the Jenny chat may not see (JB-445) read as unknown.
+  function reachable(sessionId) {
+    const summary = summaryOf(sessionId);
+    if (!summary || isHelperSession(summary)) return null;
+    return isPrimary(sessionId) || attempt(() => read(visibleChat)(summary) === true, false) ? summary : null;
+  }
 
   function serialize(task) {
     const run = tail.then(task, task);
@@ -176,11 +187,15 @@ function createPrimaryChatManageService({
       if (!enabled()) return refusal('disabled');
       if (!isPrimary(callerId)) return refusal('not_allowed');
       if (!allowed.includes(action) || typeof targetId !== 'string' || !targetId) return refusal('invalid_input');
-      const summary = summaryOf(targetId);
+      const summary = reachable(targetId);
       if (!summary) return refusal('not_found');
       const checked = checkValue(action, value, summary);
       if (checked.reason) return refusal(checked.reason);
       const field = FIELD[action];
+      // As for Jenny's model in Settings (primary-chat-controls.js setModels): never a teammate's.
+      if (action === 'set_model' && targetId === callerId && read(featureFlags)?.team === true && isTeamModelId(checked.value)) {
+        return refusal('team_model_not_local');
+      }
       if (action === 'set_run_mode') {
         if (targetId === callerId) return refusal('self_refused');
         if (busyChat(targetId, summary)) return refusal('busy');
@@ -232,8 +247,9 @@ function createPrimaryChatManageService({
         return { ok: true, change_id: changeId };
       }
       const { session_id: sessionId, field, before, after } = found.entry;
+      // Only the owner presses Undo, so a chat they locked since then can still be put back (unlike `reachable`).
       const summary = summaryOf(sessionId);
-      if (!summary) return refusal('unknown'); // the chat is gone
+      if (!summary || isHelperSession(summary)) return refusal('unknown'); // the chat is gone (or is a helper)
       if (currentOf(field, summary) !== after) return refusal('changed_since');
       if ((field === 'run_mode' || field === 'project_id') && busyChat(sessionId, summary)) return refusal('busy');
       if (field === 'project_id' && !before) return refusal('unavailable');

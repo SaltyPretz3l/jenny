@@ -106,3 +106,49 @@ test('deriveSessionTitleFromMessage strips leading @Jenny mentions before greeti
   assert.equal(deriveSessionTitleFromMessage('@Jennyfer said hi'), '@Jennyfer said hi');
   assert.equal(deriveSessionTitleFromMessage('Ask @Jenny to review the diff'), 'Ask @Jenny to review the diff');
 });
+
+test('clearHtml empties an element and tolerates a missing one', () => {
+  const { clearHtml } = require('../shared/string-utils');
+  let cleared = 0;
+  clearHtml({ replaceChildren() { cleared += 1; } });
+  assert.equal(cleared, 1);
+  const legacy = { textContent: 'x' };
+  clearHtml(legacy);
+  assert.equal(legacy.textContent, '');
+  assert.doesNotThrow(() => clearHtml(null));
+});
+
+test('setStaticHtml writes a string and refuses anything else', () => {
+  const { setStaticHtml } = require('../shared/string-utils');
+  const element = { innerHTML: '' };
+  setStaticHtml(element, '<p>Fixed</p>');
+  assert.equal(element.innerHTML, '<p>Fixed</p>');
+  assert.throws(() => setStaticHtml(element, { toString: () => '<img>' }), TypeError);
+});
+
+test('setSanitizedHtml writes the purifier output and fails closed without one', () => {
+  const { setSanitizedHtml } = require('../shared/string-utils');
+  const seen = [];
+  const purifier = {
+    sanitize(source, config) {
+      seen.push(config);
+      return source.replace(/<script>.*<\/script>/, '');
+    },
+  };
+  const element = { innerHTML: '', textContent: '' };
+  setSanitizedHtml(element, '<b>ok</b><script>x</script>', { purifier, config: { ALLOWED_TAGS: ['b'] } });
+  assert.equal(element.innerHTML, '<b>ok</b>');
+  assert.deepEqual(seen[0].ALLOWED_TAGS, ['b']);
+  assert.equal(seen[0].RETURN_DOM, false);
+
+  const bare = { innerHTML: '', textContent: '' };
+  const savedPurify = globalThis.DOMPurify;
+  delete globalThis.DOMPurify;
+  try {
+    setSanitizedHtml(bare, '<img src=x onerror=alert(1)>');
+  } finally {
+    if (savedPurify !== undefined) globalThis.DOMPurify = savedPurify;
+  }
+  assert.equal(bare.innerHTML, '');
+  assert.equal(bare.textContent, '<img src=x onerror=alert(1)>');
+});

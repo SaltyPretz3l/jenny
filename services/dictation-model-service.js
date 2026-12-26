@@ -14,6 +14,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { EventEmitter } = require('node:events');
 const { removeFile, removeTree } = require('./fs-remove-no-follow');
+const { readLocalOnly, stopInstallOnLocalOnly } = require('./ollama-local-only-gate');
 const {
   PUBLISH_RENAME_DELAYS_MS,
   SHARING_LOCK_ERROR_CODES,
@@ -55,12 +56,12 @@ function validateManifest(manifest) {
 class DictationModelService extends EventEmitter {
   constructor({ userDataPath, manifest = DICTATION_MODEL_MANIFEST, fetchImpl = globalThis.fetch,
     statfsImpl = fs.promises.statfs, now = Date.now, logger = null,
-    responseStartTimeoutMs = 30_000, inactivityMs = 60_000 }) {
+    responseStartTimeoutMs = 30_000, inactivityMs = 60_000, isLocalOnly = () => false }) {
     super();
     this.manifest = validateManifest(manifest);
     this.files = this.manifest.files.map((entry) => ({ ...entry, relative: dictationFileRelativePath(entry) }));
     this.totalBytes = this.files.reduce((sum, entry) => sum + entry.bytes, 0); // test manifests carry no total
-    Object.assign(this, { fetchImpl, statfsImpl, now, logger, responseStartTimeoutMs, inactivityMs });
+    Object.assign(this, { fetchImpl, statfsImpl, now, logger, responseStartTimeoutMs, inactivityMs, isLocalOnly });
     this.root = path.join(path.resolve(userDataPath), 'engines', 'speech');
     this.finalDir = path.join(this.root, this.manifest.id);
     this.stagingDir = path.join(this.root, `.staging-${this.manifest.id}`);
@@ -136,6 +137,10 @@ class DictationModelService extends EventEmitter {
     // A cancelled run is still unwinding: let it finish before a new one claims the files.
     if (this.operation?.cancelled) await this.operation.done;
     if (this.operation || this.state === 'ready') return this.getState();
+    if (readLocalOnly(this.isLocalOnly)) {
+      this._set({ state: 'failed', error: { reason: 'local_only' } });
+      return this.getState();
+    }
     const op = { cancelled: false, abortController: new AbortController(), phase: 'start' };
     this.operation = op;
     this.lastProgressEmit = -Infinity;
@@ -155,13 +160,13 @@ class DictationModelService extends EventEmitter {
       this._log('INFO', 'dictation_model.install_finished', {});
       this._set({ state: 'ready', downloadedBytes: this.totalBytes, error: null });
     } catch (error) {
-      if (op.cancelled) {
+      if (op.cancelled && !op.localOnly) {
         this._log('INFO', 'dictation_model.download_cancelled', { phase: op.phase });
         // A file finishing mid-cancel may have set downloading or verifying again.
         if (!this.disposed && this.state !== 'not_installed') this._set({ state: 'not_installed', error: null });
         return;
       }
-      const reason = reasonOf(error);
+      const reason = op.localOnly ? 'local_only' : reasonOf(error);
       this._log('WARN', 'dictation_model.download_failed', { phase: op.phase, reason });
       // The renderer words the reason (Settings and the composer popover).
       this._set({ state: 'failed', error: { reason } });
@@ -209,13 +214,14 @@ class DictationModelService extends EventEmitter {
     await fs.promises.mkdir(path.dirname(final), { recursive: true });
     this.fileBase = this.downloadedBytes - partialBytes;
     if (partialBytes < entry.bytes) {
+      this._stopIfLocalOnly(op);
       const url = dictationFileUrl(entry);
       const host = new URL(url).hostname;
       if (!isHuggingFaceDownloadHost(host)) throw failure('download_host_rejected');
       op.phase = 'resolve';
       const resolved = await this._withResponseTimeout(op, (controller) => resolveHuggingFaceAssetUrl(url,
         { fetchImpl: this.fetchImpl, abortController: controller }));
-      this._checkCancelled(op);
+      this._stopIfLocalOnly(op);
       if (!resolved.ok) throw failure(resolved.reason);
       op.phase = 'stream';
       await this._stream(resolved.url, partial, partialBytes, entry, op);
@@ -276,7 +282,7 @@ class DictationModelService extends EventEmitter {
     try {
       resetInactivity();
       for await (const chunk of response.body) {
-        this._checkCancelled(op);
+        this._stopIfLocalOnly(op);
         const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
         if (written + buffer.length > entry.bytes) { controller.abort(); throw failure('byte_overflow'); }
         resetInactivity();
@@ -377,6 +383,11 @@ class DictationModelService extends EventEmitter {
 
   _checkCancelled(op) { if (op.cancelled) throw failure('cancelled'); }
 
+  _stopIfLocalOnly(op) {
+    stopInstallOnLocalOnly(this.isLocalOnly, op);
+    this._checkCancelled(op);
+  }
+
   async _hashFile(file, op) {
     const hash = crypto.createHash('sha256');
     const stream = fs.createReadStream(file, { highWaterMark: 1 << 20 }); // 1 MiB reads halve the 652 MB verify
@@ -437,8 +448,8 @@ class DictationModelService extends EventEmitter {
 
 // Push-to-talk speech model (row 84): builds the service, hangs it on the backend
 // service for the IPC registration and bridges its state changes to the renderer.
-function wireDictation({ backendService, userDataPath, sendBridgeEvent, log }) {
-  const service = new DictationModelService({ userDataPath, logger: log });
+function wireDictation({ backendService, userDataPath, sendBridgeEvent, log, isLocalOnly }) {
+  const service = new DictationModelService({ userDataPath, logger: log, isLocalOnly });
   backendService.dictation = service;
   service.on('changed', (state) => sendBridgeEvent('dictation.onChanged', state));
   void service.start();

@@ -46,7 +46,7 @@ test('delegate terminal results render the subagent inspector summary', () => {
           tasks: [{
             task_id: 'delegate:request:call_delegate:task:1',
             ordinal: 1,
-            label: 'Task 1',
+            label: 'Survey the repository',
             status: 'completed',
             summary: 'Repository inspected.',
             evidence: [],
@@ -66,7 +66,7 @@ test('delegate terminal results render the subagent inspector summary', () => {
 
   assert.match(html, /subagent-summary-trigger/);
   assert.match(html, /data-subagent-open="call_delegate"/);
-  assert.match(html, /Delegated research/);
+  assert.match(html, /Survey the repository/);
   assert.doesNotMatch(html, /tool-call-disclosure/);
 });
 

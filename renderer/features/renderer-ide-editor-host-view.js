@@ -12,8 +12,21 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   // deps: getDom; getDoc; getActivePath() / getPrimaryEditor() -> the primary's raw active path
   // and editor; editorShowing(path); editorReads; isTextDocument(path); getCursorInfo().
+  const REVEAL_SETTLE_MS = 1000;
+
   function createEditorView(deps) {
     const { getDom, getDoc, getActivePath, getPrimaryEditor, editorShowing, editorReads, isTextDocument, getCursorInfo } = deps;
+
+    // Panels that open or settle around a file being opened (the terminal, the first visit to Workspace) resize the
+    // editor just after the reveal and can push the line out of view: for that moment each resize brings it back.
+    let settling = null;
+    function revealThroughLayout(editor, position) {
+      editor.revealPositionInCenter?.(position);
+      settling?.dispose?.();
+      settling = editor.onDidLayoutChange?.(() => editor.revealPositionInCenterIfOutsideViewport?.(position)) || null;
+      const mine = settling;
+      if (mine) setTimeout(() => { mine.dispose?.(); if (settling === mine) settling = null; }, REVEAL_SETTLE_MS);
+    }
 
     // Moves the cursor to a 1-based line/column in the active document (used
     // by find-in-files result clicks). The document must already be active.
@@ -28,7 +41,7 @@
       const groupEditor = activePath !== normalizedPath ? editorShowing(normalizedPath) : null;
       if (groupEditor) {
         groupEditor.setPosition({ lineNumber: line, column: col });
-        groupEditor.revealPositionInCenter?.({ lineNumber: line, column: col });
+        revealThroughLayout(groupEditor, { lineNumber: line, column: col });
         groupEditor.focus?.();
         return true;
       }
@@ -37,7 +50,7 @@
       }
       if (monacoEditor && doc.model) {
         monacoEditor.setPosition({ lineNumber: line, column: col });
-        monacoEditor.revealPositionInCenter?.({ lineNumber: line, column: col });
+        revealThroughLayout(monacoEditor, { lineNumber: line, column: col });
         monacoEditor.focus();
         return true;
       }

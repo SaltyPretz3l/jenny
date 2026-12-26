@@ -9,7 +9,8 @@
  *
  * Loaded lazily by renderer-mermaid-runtime-loader.js the first time a `board` block is found with `project_boards` on; nothing of it
  * is in index.html. A block is replaced only when the reply answers a turn sent from a board: the nearest earlier user message
- * of the chat carries the board mark, [data-message-mark="board"] (renderer-transcript-attachments.js). A block still streaming is left alone.
+ * of the chat carries the board mark, [data-message-mark="board"] (renderer-transcript-attachments.js; in a Team project
+ * conversation the row itself carries it, renderer-team-project-rows.js). A block still streaming is left alone.
  * The block's lines are only counted here; nothing is read from them. Row 150, slice C3. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
@@ -35,6 +36,12 @@
 
   /** True when the nearest earlier user message of this chat was sent from a board. */
   function answersBoardTurn(wrapper) {
+    const team = typeof wrapper.closest === 'function' ? wrapper.closest('.team-msg[data-turn-id]') : null;
+    if (team) { // a Team project conversation: the saved rows and the running one are two regions of one column
+      const scope = team.closest('[data-conv-region]')?.parentElement || wrapper.ownerDocument;
+      const ask = Array.from(scope.querySelectorAll('.team-msg[data-asked-jenny="true"]')).filter((el) => el.compareDocumentPosition(team) & 4).pop();
+      return Boolean(ask) && ask.getAttribute('data-message-mark') === 'board';
+    }
     const entry = typeof wrapper.closest === 'function' ? wrapper.closest('.chat-entry') : null;
     if (!entry) return false;
     const entries = Array.from(wrapper.ownerDocument.querySelectorAll('.chat-entry[data-message-role]'));

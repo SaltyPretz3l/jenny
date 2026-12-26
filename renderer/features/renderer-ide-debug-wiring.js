@@ -69,6 +69,7 @@
       return d.showPanel?.('debug');
     }
     let lastPaused = null;
+    let rootEpoch = 0; // a file saved for a launch is not started in the project opened meanwhile (JB-510)
     const disposers = [];
 
     const session = sessionLib?.createIdeDebugSession?.({ getApi, jt }) || null;
@@ -135,10 +136,12 @@
         toast(jt('ide.debug.unsupportedFile', 'Files of this language cannot be debugged yet.'));
         return { ok: false, code: 'unsupported_language' };
       }
+      const epoch = rootEpoch;
       if (d.editorHost?.isDirty?.(path) === true && (await Promise.resolve(d.saveForLaunch?.(path)).catch(() => false)) !== true) {
         toast(jt('ide.debug.saveFailed', 'Save the file before debugging it.'));
         return { ok: false, code: 'not_saved' };
       }
+      if (epoch !== rootEpoch) return { ok: false, code: 'stale' };
       return start({ path, languageId });
     }
 
@@ -231,6 +234,7 @@
     function handleRootCommitted() {
       if (disposed) return;
       lastPaused = null;
+      rootEpoch += 1;
       session?.resetForRoot();
       editor?.syncOpenFiles?.();
     }

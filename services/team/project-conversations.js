@@ -378,9 +378,10 @@ function createProjectConversations({
     if (rereads(type, checked)) void reread(sessionId);
   }
 
-  // After a reconnect: viewing at once.
+  // After a reconnect: viewing at once, and the page read again. A turn may have ended while the link was down, and an
+  // event heard before the team was back online read nothing.
   function reconnected() {
-    for (const sessionId of open.keys()) void view(sessionId);
+    for (const sessionId of open.keys()) { void view(sessionId); void reread(sessionId); }
   }
 
   // After a resync: each open conversation's snapshot is read again and pushed whole.

@@ -47,6 +47,7 @@ const PASSTHROUGH_SUBMISSION_REASONS = new Set([
   'linked_first_turn_pending',
   // chat-turn-admission.js: an image render holds the GPU lease.
   'gpu_busy_plugin',
+  'gpu_render_unproven',
 ]);
 
 function submissionRefusalReason(error) {
@@ -95,13 +96,23 @@ function caughtSnapshotFailure(error) {
     ? 'runtime_projection_unavailable' : undefined);
 }
 
-function withAdmissionWait(runtime, summary) {
+// Row 257 1D: a hidden helper blocker has no chat to name or open, so the wait carries its
+// display title instead (the renderer cannot look a helper up).
+function withHelperBlocker(admissionWait, describeBlocker) {
+  const blocker = admissionWait?.blocking_session_id;
+  if (!blocker || typeof describeBlocker !== 'function') return admissionWait;
+  const holder = (() => { try { return describeBlocker(blocker); } catch (_error) { return null; } })();
+  return holder?.holderKind === 'helper'
+    ? { ...admissionWait, blocking_helper_title: String(holder.holderTitle || '') } : admissionWait;
+}
+
+function withAdmissionWait(runtime, summary, describeBlocker) {
   let admissionWait = null;
   if (summary.status === 'pending' && typeof runtime.scheduler?.admissionWait === 'function') {
     try { admissionWait = runtime.scheduler.admissionWait(summary.work_id) ?? null; }
     catch (_error) { admissionWait = null; }
   }
-  return { ...summary, admission_wait: admissionWait };
+  return { ...summary, admission_wait: withHelperBlocker(admissionWait, describeBlocker) };
 }
 
 // One record read per paused row, still no prompt: only a paused row needs its
@@ -134,17 +145,18 @@ function withStartFacts(summary, work) {
     recovery_kind: work?.recovery?.kind || null };
 }
 
-function decorateSummary(runtime, summary, record = null) {
+function decorateSummary(runtime, summary, record = null, describeBlocker = null) {
   const work = readRecord(runtime, summary, record);
-  return withStartFacts(withResumable(runtime, withAdmissionWait(runtime, summary), work), work);
+  return withStartFacts(withResumable(runtime, withAdmissionWait(runtime, summary, describeBlocker), work), work);
 }
 
 class RuntimeApplicationService {
-  constructor({ getRuntime } = {}) {
+  constructor({ getRuntime, describeBlocker = null } = {}) {
     if (typeof getRuntime !== 'function') {
       throw new TypeError('runtime_application_service_dependencies_invalid');
     }
     this.getRuntime = getRuntime;
+    this.describeBlocker = typeof describeBlocker === 'function' ? describeBlocker : null;
   }
 
   async submit(payload, { beforeCommit, author } = {}) {
@@ -252,12 +264,12 @@ class RuntimeApplicationService {
       if (request.view === 'runs' && !runs) return unavailable('runtime_runs_view_unavailable');
       const listed = runs ? null : runtime.store.listSummaries(request);
       const page = listed ? { ...listed,
-        items: listed.items.map(summary => decorateSummary(runtime, summary)) } : null;
+        items: listed.items.map(summary => decorateSummary(runtime, summary, null, this.describeBlocker)) } : null;
       return projectRuntimeSnapshot({
         runtime,
         page,
         runs: runs ? { ...runs, items: projectRunItems(runtime,
-          runs.items.map(summary => decorateSummary(runtime, summary))) } : null,
+          runs.items.map(summary => decorateSummary(runtime, summary, null, this.describeBlocker))) } : null,
         storeStatus: runtime.store.getStatus(),
         laneSnapshot: runtime.lanes.snapshot(),
         resourceSnapshot: runtime.resourceBroker.snapshot(),
@@ -275,7 +287,7 @@ class RuntimeApplicationService {
     try {
       const work = runtime.store.get(request.workId);
       if (!work) return failure(RUNTIME_ERROR_CODES.NOT_FOUND, 'runtime_work_not_found');
-      const projected = projectWorkRecord(decorateSummary(runtime, work, work));
+      const projected = projectWorkRecord(decorateSummary(runtime, work, work, this.describeBlocker));
       return { ...projected, coordination: projectWorkCoordination(runtime, work, request) };
     } catch (error) {
       return unavailable(error instanceof RuntimeProjectionError

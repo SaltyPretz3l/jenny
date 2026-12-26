@@ -24,7 +24,7 @@ const { BOUNDED, reasonOf, setup } = require('./helpers/team-approvals-fixture')
 require('./helpers/no-disk-flush').stubForFile();
 
 const [READ, POST, EDIT, DELETE] = ['read', 'post', 'edit', 'delete'].map((name) => `team.project.thread.${name}`);
-const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), crypto.randomBytes(48)]);
+const PNG = require('../helpers/png-bytes').pngBytes(crypto.randomBytes(48));
 const PUBLIC_KEYS = ['display_name', 'id', 'kind', 'mime_type', 'size_bytes'];
 const FILE_ID = /^tfile_[0-9a-f]{32}$/u;
 const MISSING = `tfile_${'0'.repeat(32)}`;
@@ -32,7 +32,7 @@ const MISSING = `tfile_${'0'.repeat(32)}`;
 // The team host fixture with an asset store on its backend (restored after the test).
 async function hosted(t) {
   const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-thread-files-'));
-  const assets = new AttachmentAssetStore({ rootDir, nativeImage: null });
+  const assets = new AttachmentAssetStore({ rootDir });
   Object.defineProperty(BackendHarness.prototype, 'attachmentAssetStore', {
     configurable: true,
     get: () => assets,

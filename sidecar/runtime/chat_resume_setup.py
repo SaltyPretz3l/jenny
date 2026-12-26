@@ -194,13 +194,20 @@ def _settle_carried_and_dropped_calls(  # noqa: PLR0913 - the round's shared acc
         settle_app_refused_call,
         settle_dropped_tool_calls,
     )
+    from sidecar.ai.routing.tool_hooks import pre_hook
 
+    hook = pre_hook(runtime)  # row 244: the calls behind the card meet the owner's guards here
     resume_tool_calls, dropped_tool_calls = _resume_hub._approval_resume_call_window(
-        plan, kernel=kernel, tool_contract=tool_contract, recheck_trailing=True)
+        plan, kernel=kernel, tool_contract=tool_contract, recheck_trailing=True, hook=hook)
     # D10: the same-tool edits straight after the window are asked for next, not dropped.
-    from sidecar.runtime.approval_round_carry import split_round_carry
-    round_carry, dropped_tool_calls = split_round_carry(
+    from sidecar.runtime.approval_round_carry import NO_CARRY, split_round_carry
+    round_carry, still_dropped = split_round_carry(
         plan, resume_tool_calls, dropped_tool_calls, kernel=kernel, tool_contract=tool_contract)
+    answer = hook(round_carry.calls[0]) if round_carry.calls else None
+    if answer is None or answer.decision == "allow":
+        dropped_tool_calls = still_dropped
+    else:  # the model issues it again, and its own card or refusal follows
+        round_carry = NO_CARRY
     if runtime.quota_registry is not None:
         runtime.quota_registry.validate_pending_admissions(
             plan.tool_calls, tool_contract=tool_contract)

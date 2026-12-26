@@ -71,6 +71,12 @@ test('hover meta shows the short label as its name and keeps the full label as t
   assert.equal(onlyMeta.getAttribute('title'), short);
 });
 
+test('the line of a reply the user stopped is marked, so it is not drawn as a fault', () => {
+  const marked = (message) => /chat-hover-meta--stopped/.test(createRenderer({ showMeta: true }).renderMessageHoverRow(message, {}, 'Stopped'));
+  assert.equal(marked({ id: 'a', status: 'error', terminal_subcode: 'user_cancel' }), true);
+  assert.equal(marked({ id: 'b', status: 'error', terminal_subcode: 'timeout' }), false);
+});
+
 test('hover-action buttons carry descriptive aria-labels (E2)', () => {
   const renderer = createRenderer();
   const html = renderer.renderMessageHoverRow({ id: 'assistant_1' }, {}, '');

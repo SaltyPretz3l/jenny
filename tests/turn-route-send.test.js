@@ -26,6 +26,10 @@ const { stableJson } = require('../services/session-runtime/contracts');
 const { hydrateRuntimeContinuation } = require('../services/backend/runtime-continuation-resume');
 const { createCancellationError } = require('../services/backend/chat-stream-terminal-utils');
 const { ensureSessionAttachmentAuthority } = require('../services/projects/session-attachment-authority');
+const { buildSessionSnapshot } = require('../server/session-snapshots');
+const { TerminalCoordinator } = require('../services/backend/chat-stream-terminal-coordinator');
+const { TurnEventJournal } = require('../services/backend/turn-event-journal');
+const { TerminalRepairStore } = require('../services/backend/terminal-repair-store');
 
 const AUTHOR = Object.freeze({ kind: 'member', member_id: 'member_alice' });
 
@@ -399,4 +403,48 @@ test('4b member wiring: the engine port turn route holds one tag during the send
     assert.equal(port.resources().turns, 0, `${ending}: released`);
     assertTokenNowhere(f, sent[0].route_token);
   }
+});
+
+test('a finished pooled turn keeps who served it: stored once, bounded, and in the snapshot', async (t) => {
+  const served = (servedBy) => createRoute({ acquire: async (request, self) => ({ token: tokenOf('served-kept'), servedBy,
+    release: (outcome) => self.releases.push(outcome) }) });
+  const answers = (f) => buildSessionSnapshot({ backend: f.service, sessionId: f.request.sessionId })
+    .messages.filter((message) => message.role === 'assistant');
+  // The host settles a turn's end through the terminal coordinator; both ways of saving are held to it.
+  const coordinated = fixture(t, { turnRoute: served('member_bob') });
+  coordinated.service.terminalCoordinator = new TerminalCoordinator({ actorRegistry: coordinated.actor,
+    journal: new TurnEventJournal(path.join(coordinated.root, 'journal.json')),
+    repairStore: new TerminalRepairStore(path.join(coordinated.root, 'repairs.json')),
+    emitTerminal: () => true, emitDurabilityUpdate: () => true, logger: () => {} });
+  await runTurn(coordinated);
+  assert.deepEqual(answers(coordinated).map((message) => message.served_by), ['member_bob']);
+  const done = fixture(t, { turnRoute: served('member_bob') });
+  await runTurn(done);
+  assert.deepEqual(answers(done).map((message) => message.served_by), ['member_bob']);
+  const reopened = new ElectronSessionStore(path.join(done.root, 'sessions.json'), { writeDebounceMs: 0 });
+  done.service.sessionStore.flushSession?.(done.request.sessionId);
+  t.after(() => reopened.dispose());
+  assert.equal(reopened.getSession(done.request.sessionId).messages.find((m) => m.role === 'assistant').served_by, 'member_bob');
+  const failed = fixture(t, { turnRoute: served('member_bob') });
+  await runTurn(failed, { chatSend: async (_params, options) => {
+    options.onNotification?.({ method: 'chat.token', params: { delta: 'Half an' } });
+    throw Object.assign(new Error('engine failed'), { code: 'engine_failed' });
+  } });
+  assert.ok(errorEvent(failed.service));
+  assert.deepEqual(answers(failed).map((message) => [message.content, message.served_by]), [['Half an', 'member_bob']]);
+  const stopped = fixture(t, { turnRoute: served('member_bob') });
+  await runTurn(stopped, { chatSend: async (_params, options) => {
+    options.onNotification?.({ method: 'chat.token', params: { delta: 'Half an' } });
+    [...stopped.service.activeStreams.values()][0].abort(createCancellationError('user'));
+    throw createCancellationError('user');
+  } });
+  assert.deepEqual(answers(stopped).map((message) => [message.content, message.served_by]), [['Half an', 'member_bob']]);
+  for (const bad of ['bob', { member_id: 'member_bob' }, null]) {
+    const f = fixture(t, { turnRoute: served(bad) });
+    await runTurn(f);
+    assert.deepEqual(answers(f).map((message) => Object.hasOwn(message, 'served_by')), [false], String(bad));
+  }
+  const plain = fixture(t);
+  await runTurn(plain);
+  assert.deepEqual(answers(plain).map((message) => Object.hasOwn(message, 'served_by')), [false]);
 });

@@ -260,20 +260,53 @@ test('F3: team board enables local exports for the open board without re-opening
   assert.equal(m.doc.getElementById(otherItems[3].getAttribute('aria-describedby')).textContent, 'Open this board to export it.');
 });
 
-test('collapsed strip + creates a board without trapping inline rename inside a hidden sidebar', async (t) => {
+test('the + on a collapsed or folded Boards strip opens the list and starts the rename', async (t) => {
   const h = harness(t);
   await h.source.create({ projectId: PROJECT, name: 'One' });
   const page = await h.start();
-  // Collapse the Boards column so the list host sits inside [hidden] and the strip + button is shown.
+  const stripPlus = () => h.q('.wb-strip [data-wb-action="view:new-board"]');
+  const createFromStrip = async (count) => {
+    assert.ok(stripPlus(), 'the strip shows +');
+    stripPlus().click();
+    await flush();
+    assert.equal(h.qa('[data-board-id]').length, count);
+    assert.equal(stripPlus(), null, 'the list opened');
+    const field = h.q('[data-board-id] .inv-inline-title-editor');
+    assert.ok(field, 'the new board is ready to be named');
+    field.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await flush();
+  };
   page.toggleBoardsList();
   await flush();
-  const stripPlus = h.q('.wb-strip [data-wb-action="view:new-board"]');
-  assert.ok(stripPlus, 'collapsed strip shows + button');
-  stripPlus.click();
+  await createFromStrip(2);
+
+  // A narrow window: the solver folds the stack although nobody collapsed it.
+  const root = h.q('[data-board-workbench]');
+  root.getBoundingClientRect = () => ({ width: 700, height: 600, top: 0, left: 0, right: 700, bottom: 600 });
+  page.toggleChat();
+  page.toggleChat();
   await flush();
-  // Creating a second board from the collapsed strip still updates the list (editing was not stuck).
-  h.q('.wb-strip [data-wb-action="view:new-board"]').click();
-  await flush();
-  assert.equal(h.qa('[data-board-id]').length, 3, 'both strip-created boards render into the list');
-  assert.equal(h.q('.inv-inline-title-editor'), null, 'no orphaned inline rename input inside hidden sidebar');
+  await createFromStrip(3);
+});
+
+test('a board row shows its tooltip only while its title is cut', async (t) => {
+  const h = harness(t);
+  await h.source.create({ projectId: PROJECT, name: 'One' });
+  await h.start();
+  const row = h.q('[data-board-id]');
+  const open = row.querySelector('[data-board-action="open"]');
+  const text = row.querySelector('.session-row__title-text');
+  let width = 100;
+  Object.defineProperty(text, 'clientWidth', { get: () => 100 });
+  Object.defineProperty(text, 'scrollWidth', { get: () => width });
+  const tip = () => open.getAttribute('title') || open.getAttribute('data-tooltip');
+  const hover = () => row.dispatchEvent(new h.window.Event('pointerover', { bubbles: true }));
+  hover();
+  assert.equal(tip(), null, 'a whole title is not said twice');
+  width = 180;
+  hover();
+  assert.equal(tip(), 'One');
+  width = 100;
+  open.focus();
+  assert.equal(tip(), null, 'keyboard focus answers the same way');
 });

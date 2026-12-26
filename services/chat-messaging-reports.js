@@ -14,7 +14,8 @@ const { messageMatchesStream, hasTerminalMessageEvidence } = require('./backend/
 const { normalizeTerminalKind } = require('./backend/chat-lifecycle-contracts');
 const E = require('./backend/session-message-envelope');
 const {
-  buildReportBody, convertReservation, findReservation, releaseReservation, reportMessageId, reportOutcome,
+  buildReportBody, convertReservation, findReservation, limitStopOf, noteLimit, releaseReservation, reportMessageId,
+  reportOutcome,
 } = require('./backend/session-report-records');
 const contract = require('./chat-messaging-contract');
 
@@ -54,7 +55,8 @@ function describeAnchorMarker(row) {
 }
 
 function createReportOps({
-  mail, getSessionSummary, getSessionMessages, getActiveTurn, getProposalTitle = () => '', now, notify, deliver, storeFailure, log,
+  mail, getSessionSummary, getSessionMessages, getActiveTurn, getProposalTitle = () => '',
+  awaitsApproval = () => false, now, notify, deliver, storeFailure, log,
 }) {
   const stamp = () => now();
 
@@ -66,8 +68,15 @@ function createReportOps({
     return ok ? { ...raw, clipped: raw.clipped === true, errorCode: raw.errorCode ?? null } : null;
   }
 
+  // Row 257 1F: a helper's turn that ended at a limit; its report says so first (the one place it is added).
+  function helperLimitStop(sessionId, turnId) {
+    return getSessionSummary(sessionId)?.session_type === 'helper' ? limitStopOf(getSessionMessages(sessionId), turnId) : '';
+  }
+
   // Settles one reservation into one pending report and starts its delivery. Idempotent by message id.
-  function convert({ sessionId, turnId, outcome, body, clipped, errorCode }) {
+  function convert(request) {
+    const { sessionId, turnId, outcome, errorCode } = request;
+    let { body, clipped } = request;
     const read = mail.read(sessionId);
     if (!read.ok) return fail(read.reason === 'not_found' ? 'not_found' : 'unavailable');
     if (read.frozen) return fail('unavailable');
@@ -77,6 +86,8 @@ function createReportOps({
     if (!reservation && !existing) return succeed({ converted: false, reason: 'no_reservation' });
     let operation = existing;
     if (!existing) {
+      const stop = outcome === 'completed' ? helperLimitStop(sessionId, turnId) : '';
+      if (stop) ({ body, clipped } = noteLimit(stop, body, clipped));
       const parent = mail.read(reservation.parent_session_id);
       const envelope = E.buildReportEnvelope({
         child: { session_id: sessionId, session_incarnation: read.session_incarnation, project_id: read.project_id },
@@ -158,6 +169,8 @@ function createReportOps({
     const turnId = reservation.turn_id;
     const reportId = reportMessageId(sessionId, read.session_incarnation, turnId);
     if (read.mail.outbox.some((record) => record.envelope.message_id === reportId)) return release(sessionId, turnId);
+    // Row 186: a turn that waits for the owner outlives the app. Its own end reports it.
+    if (awaitsApproval(sessionId, turnId)) return undefined;
     const messages = getSessionMessages(sessionId) || [];
     const anchor = messages.find((row) => row?.role === 'user' && row.turn_id === turnId);
     const row = terminalRowFor(messages, reportId, anchor, reservation);

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from contextlib import contextmanager
 from dataclasses import replace
@@ -196,6 +197,29 @@ def test_atomic_write_cleans_temp_file_when_fsync_fails(
     parent = tmp_path / ".jenny" / "artifacts" / "session"
     assert not list(parent.glob(".result.txt.*.tmp"))
     assert not (parent / "result.txt").exists()
+
+
+def test_non_durable_write_skips_fsync_but_still_replaces_atomically(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store = GuardedWorkspaceStore(tmp_path)
+    ref = store.resolve(WorkspaceStoreKind.ARTIFACTS, "session/live.json")
+    file_syncs: list[int] = []
+    dir_syncs: list[Path] = []
+    monkeypatch.setattr(store_module.os, "fsync", file_syncs.append)
+    monkeypatch.setattr(store_module._ops, "fsync_directory", dir_syncs.append)
+
+    store.write_json_atomic(ref, {"n": 1}, durable=False)
+    store.write_json_atomic(ref, {"n": 2}, durable=False)
+
+    assert (file_syncs, dir_syncs) == ([], [])
+    parent = tmp_path / ".jenny" / "artifacts" / "session"
+    assert json.loads(store.read_bytes(ref, max_bytes=1024) or b"") == {"n": 2}
+    assert not list(parent.glob(".live.json.*.tmp"))
+
+    store.write_json_atomic(ref, {"n": 3})  # the default stays durable
+    assert len(file_syncs) == 1 and len(dir_syncs) == 1
 
 
 def test_atomic_write_resolves_destination_once_per_prepare(

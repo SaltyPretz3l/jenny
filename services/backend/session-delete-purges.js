@@ -86,6 +86,7 @@ async function purgeJobOutputs(service, sessionId, tally) {
       failed += 1;
     }
   }
+  service.backgroundJobTracker.forgetSession?.(sessionId);
   if (failed) throw new Error('some job output could not be removed');
 }
 

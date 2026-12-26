@@ -5,6 +5,7 @@ const { json, sendHostFailure } = require('./http-server');
 const { downloadDisposition } = require('./download-headers');
 const { projectMessage } = require('./session-snapshots');
 const { createRouteDenier } = require('./team/route-guard');
+const { SINGLE_OWNER_MEMBER_ID } = require('./team/authorize');
 const { readBodyBytes } = require('../services/host/http-primitives');
 
 const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
@@ -85,7 +86,10 @@ function createAssetRoutes({ commands, guardRequired = false } = {}) {
         sendHostFailure(ctx.response, hostFailure('invalid', 'display_name_invalid'), ctx.requestId);
         return true;
       }
-      const result = await commands.upload({ deviceId: ctx.deviceId, bytes, displayName, mimeType: type });
+      // A team member's staged files count against their own share; the single owner has none (JB-232).
+      const memberId = typeof ctx.actor?.member_id === 'string' && ctx.actor.member_id !== SINGLE_OWNER_MEMBER_ID
+        ? ctx.actor.member_id : undefined;
+      const result = await commands.upload({ deviceId: ctx.deviceId, memberId, bytes, displayName, mimeType: type });
       if (!authorized(ctx)) { sendHostFailure(ctx.response, hostFailure('forbidden', 'client_required'), ctx.requestId); return true; }
       if (denied(ctx, 'asset.upload', { kind: 'session', id: '' })) return true;
       if (!result.ok) sendHostFailure(ctx.response, result, ctx.requestId);

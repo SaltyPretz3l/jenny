@@ -196,8 +196,8 @@ describe('PortablePreferencesStore', () => {
       },
     });
     assert.deepEqual(projected.session_runtime, {
-      local: { runnable_turns: 2, inference_requests: 3, descendants: 4, descendant_depth: 1 },
-      cloud: { runnable_turns: 5, inference_requests: 6, descendants: 7, descendant_depth: 2 },
+      local: { runnable_turns: 2, inference_requests: 3, descendants: 4 },
+      cloud: { runnable_turns: 5, inference_requests: 6, descendants: 7 },
       resources: { tool_operations: 8, native_processes: 9, tests: 3 },
     });
     assert.deepEqual(projectPortableShellConfig(projected).session_runtime,
@@ -227,6 +227,25 @@ describe('PortablePreferencesStore', () => {
     }, shellPath).toString('utf8'));
     assert.equal(restored.version, CONFIG_VERSION);
     assert.equal(restored.preferredEngineType, 'vllm');
+  }));
+
+  it('JB-363: a restored file never makes new chats start in Auto', () => withTempDir((root) => {
+    const shellPath = path.join(root, 'shell.json');
+    const restore = (defaultRunMode) => {
+      fs.writeFileSync(shellPath, JSON.stringify({ version: CONFIG_VERSION, defaultRunMode }));
+      return JSON.parse(projectRestoredPreference({ logical_path: 'preferences/shell-config.json' }, shellPath).toString('utf8')).defaultRunMode;
+    };
+    assert.deepEqual(['auto', 'plan', 'ask'].map(restore), ['ask', 'plan', 'ask']);
+  }));
+
+  it('JB-389: a restored "sandbox off" is offered to the owner again; on stays on', () => withTempDir((root) => {
+    const shellPath = path.join(root, 'shell.json');
+    const restore = (commandSandbox) => {
+      fs.writeFileSync(shellPath, JSON.stringify({ version: CONFIG_VERSION, commandSandbox }));
+      return JSON.parse(projectRestoredPreference({ logical_path: 'preferences/shell-config.json' }, shellPath).toString('utf8')).commandSandbox;
+    };
+    assert.deepEqual(restore({ enabled: false, mode: 'copy', intro: 'done' }), { enabled: false, mode: 'copy', intro: 'offer' });
+    assert.deepEqual(restore({ enabled: true, mode: 'copy', intro: 'done' }), { enabled: true, mode: 'copy', intro: 'done' });
   }));
 
   it('restore projection refuses future portable and shell preference versions', () => withTempDir((root) => {

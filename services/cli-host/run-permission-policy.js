@@ -15,10 +15,11 @@ const manifest = require('../tools/tool-manifest.json');
 const { CLI_ERROR_CODES } = require('../backend/error-codes');
 const { normalizePolicySnapshot } = require('../tools/tool-policy-evaluator');
 
-// Tools that change or run things outside the model's sandboxed reads. A glob
-// never covers them; `dangerously-skip` does not exist in the CLI.
+// Tools that change or run things outside the model's sandboxed reads. An
+// allowing glob never covers them (a refusing one does); `dangerously-skip`
+// does not exist in the CLI. `monitor` starts a shell command (JB-428).
 const DESKTOP_ONLY_TOOLS = Object.freeze([
-  'delete_file', 'move_file', 'run_command', 'run_temp_script', 'python_execute', 'worktree_delete',
+  'delete_file', 'move_file', 'run_command', 'run_temp_script', 'python_execute', 'worktree_delete', 'monitor',
 ]);
 // The Electron-side decision surface: `ask_user` is how a run asks, not an
 // action in the workspace, so the ceiling never puts an approval in front of
@@ -71,10 +72,11 @@ function matchFor(selector) {
 }
 
 // Exact ids pass through as written (an MCP tool is not in the manifest); a
-// glob expands over the known selectors minus the desktop-only set. The
-// desktop-only tools are plain-name only: neither a glob nor an action pair
-// reaches them.
-function expandSelectors(selectors, knownSelectors) {
+// glob expands over the known selectors minus the `withheld` tools. An allow
+// withholds the desktop-only set, so those are pre-allowed by plain name only:
+// neither a glob nor an action pair reaches them. A refusal withholds nothing
+// (JB-429).
+function expandSelectors(selectors, knownSelectors, withheld = []) {
   const expanded = new Set();
   for (const selector of selectors) {
     if (!selector.includes('*')) {
@@ -83,14 +85,15 @@ function expandSelectors(selectors, knownSelectors) {
     }
     const pattern = globToRegExp(selector);
     for (const name of knownSelectors) {
-      if (pattern.test(name) && !DESKTOP_ONLY_TOOLS.includes(toolOf(name))) expanded.add(name);
+      if (pattern.test(name) && !withheld.includes(toolOf(name))) expanded.add(name);
     }
   }
   return expanded;
 }
 
 function ruleCopy(rule, decision) {
-  return { id: rule.id, decision, reason: rule.reason, match: { ...rule.match } };
+  return { id: rule.id, decision, reason: rule.reason, match: { ...rule.match },
+    ...(rule.fresh_approval ? { fresh_approval: true } : {}) };
 }
 
 function createRunPermissionPolicy({
@@ -98,9 +101,12 @@ function createRunPermissionPolicy({
 } = {}) {
   const mode = String(permissionMode || 'ask').trim().toLowerCase();
   if (!PERMISSION_MODES.includes(mode)) throw invalid('invalid_permission_mode', `permission mode "${mode.slice(0, 20)}" is not ask, auto or plan.`);
-  const disallowed = expandSelectors(normalizeSelectors(disallowedTools, 'disallowed tools'), knownTools);
-  const disallowedTool = (name) => disallowed.has(name) || disallowed.has(toolOf(name));
-  const allowed = new Set([...expandSelectors(normalizeSelectors(allowedTools, 'allowed tools'), knownTools)]
+  const refused = normalizeSelectors(disallowedTools, 'disallowed tools');
+  const disallowed = expandSelectors(refused, knownTools);
+  // A refusing glob also covers a tool the manifest does not know (MCP), so it wins over that tool's exact allow.
+  const refusingGlobs = refused.filter((selector) => selector.includes('*')).map(globToRegExp);
+  const disallowedTool = (name) => [name, toolOf(name)].some((id) => disallowed.has(id) || refusingGlobs.some((glob) => glob.test(id)));
+  const allowed = new Set([...expandSelectors(normalizeSelectors(allowedTools, 'allowed tools'), knownTools, DESKTOP_ONLY_TOOLS)]
     .filter((name) => !disallowedTool(name)));
   // A desktop-only tool is pre-allowed by its exact plain name only.
   const allowedTool = (name) => allowed.has(name) || allowed.has(toolOf(name));

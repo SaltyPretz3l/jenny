@@ -125,6 +125,10 @@
         reason: jt('setup.firstRun.server.reasonNotReached', 'Jenny could not reach the server.') };
       if (PUBLIC_CODES[failCode]) {
         out.text = jt('setup.firstRun.server.publicAddress', 'Use an address on this computer or your home network.');
+      } else if (failCode === 'ollama_address') {
+        out.text = jt('setup.firstRun.server.ollamaAddress', 'Jenny can use Ollama only at http://127.0.0.1:11434. For another address, choose OpenAI-compatible.');
+      } else if (failCode === 'this_computer_only') {
+        out.text = jt('setup.firstRun.server.thisComputerOnly', 'This server type works only on this computer. For a server on your home network, choose OpenAI-compatible.');
       } else if (failCode === 'model_loading') {
         out.badge = badgeOf('warning', jt('setup.firstRun.server.notReached', 'Not reached'));
         out.tone = 'note';

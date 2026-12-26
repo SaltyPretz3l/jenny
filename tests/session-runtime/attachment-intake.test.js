@@ -9,7 +9,7 @@ const { AttachmentAssetStore } = require('../../services/attachment-asset-store'
 const { prepareAttachmentEntries } = require('../../services/attachment-service');
 const { validateImageAttachmentsForManagedSend } = require('../../services/backend/managed-sidecar-attachments');
 const { PROJECT_ERROR_CODES } = require('../../services/backend/error-codes');
-const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+const { pngBytes } = require('../helpers/png-bytes');
 
 function registerWithAttachmentDeps({ workspaceRoot, preparedCalls, backendService }) {
   const handlers = createAttachmentIpcHandlers({ backendService,
@@ -56,7 +56,7 @@ function importFixture(t, dialog = {}) {
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const records = new Map(['session-a', 'session-b'].map(id => [id,
     { id, project_id: `project_${id}`, created_at: '2026-09-09T12:00:00.000Z', messages: [] }]));
-  const assetStore = new AttachmentAssetStore({ rootDir: root, nativeImage: null });
+  const assetStore = new AttachmentAssetStore({ rootDir: root });
   const backend = { hostMode: 'desktop', attachmentAssetStore: assetStore,
     sessionStore: { peekSession: id => records.get(id), getSession: id => records.get(id),
       getSessionSummary: id => records.get(id) },
@@ -71,7 +71,7 @@ function importFixture(t, dialog = {}) {
 test('image import receipt allows only its originating session even with an unavailable project folder', t => {
   const h = importFixture(t);
   const image = h.handlers['attachments.saveImageAsset']({}, {
-    bytes: Buffer.concat([PNG_SIGNATURE, Buffer.from('image data')]), mimeType: 'image/png', displayName: 'capture.png',
+    bytes: pngBytes('image data'), mimeType: 'image/png', displayName: 'capture.png',
   }, { session_id: 'session-a' });
   assert.doesNotThrow(() => validateImageAttachmentsForManagedSend(h.backend, [image], {
     requestedSessionId: 'session-a', resolvedSessionId: 'session-a',

@@ -9,6 +9,9 @@
   }
   root.rendererIdeEditorHostOptions = factory();
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  const stateNormalizers = (typeof globalThis !== 'undefined' && globalThis.rendererIdeStateNormalizers)
+    || require('./renderer-ide-state-normalizers');
+
   const IDE_EDITOR_OPTIONS = {
     automaticLayout: true,
     minimap: { enabled: true },
@@ -48,14 +51,24 @@
     // The editor-level preferences last applied (font size, line numbers, whitespace):
     // a group editor created later starts from them, not from the shared code size.
     let editorLevelOptions = {};
+    // 'prose' is decided by the file each editor shows; an editor with no model (or a group diff) reads as off.
+    const wrapFor = (editor) => stateNormalizers.effectiveWordWrap(wordWrapMode, editor?.getModel?.()?.getLanguageId?.());
+    const syncWrap = (editor) => { if (wordWrapMode === 'prose') editor.updateOptions?.({ wordWrap: wrapFor(editor) }); };
+    let watchedEditor = null; // the primary editor whose file changes are followed
+    function watchPrimary(editor) {
+      if (!editor || editor === watchedEditor) return;
+      watchedEditor = editor;
+      editor.onDidChangeModel?.(() => syncWrap(editor));
+      editor.onDidChangeModelLanguage?.(() => syncWrap(editor));
+    }
     // The full editor options: the applied preferences (so a large-file restore keeps them) plus the session wrap + minimap.
-    const baseEditorOptions = () => ({ ...IDE_EDITOR_OPTIONS, ...editorLevelOptions, wordWrap: wordWrapMode, minimap: { enabled: minimapEnabled } });
+    const baseEditorOptions = () => ({ ...IDE_EDITOR_OPTIONS, ...editorLevelOptions, wordWrap: wrapFor(deps.getEditor()), minimap: { enabled: minimapEnabled } });
     const getWrapMode = () => wordWrapMode;
     const getLevelOptions = () => editorLevelOptions;
-    const getDiffOptions = () => ({ ...monacoUtils.IDE_DIFF_EDITOR_OPTIONS, ...editorLevelOptions, wordWrap: wordWrapMode });
+    const getDiffOptions = () => ({ ...monacoUtils.IDE_DIFF_EDITOR_OPTIONS, ...editorLevelOptions, wordWrap: wrapFor(null) });
 
     function setWordWrap(mode) {
-      setEditorOptions({ wordWrap: mode === 'on' ? 'on' : 'off' });
+      setEditorOptions({ wordWrap: stateNormalizers.normalizeWordWrap(mode) });
     }
     // Applies editor-LEVEL options live (fontSize, lineNumbers, renderWhitespace,
     // minimap, wordWrap). Per-MODEL
@@ -67,9 +80,11 @@
       const next = opts && typeof opts === 'object' ? opts : {};
       const applied = { ...next };
       if (typeof next.wordWrap === 'string') {
-        wordWrapMode = next.wordWrap === 'on' ? 'on' : 'off';
+        wordWrapMode = stateNormalizers.normalizeWordWrap(next.wordWrap);
+        watchPrimary(deps.getEditor());
+        applied.wordWrap = wrapFor(deps.getEditor()); // Monaco only knows on and off
         // The diff editor is a separate instance: the wrap toggle reaches it too.
-        deps.getDiffPane().applyWrap(wordWrapMode);
+        deps.getDiffPane().applyWrap();
       }
       if (next.minimap && typeof next.minimap === 'object' && typeof next.minimap.enabled === 'boolean') {
         minimapEnabled = next.minimap.enabled;
@@ -80,13 +95,13 @@
       // Group editors follow the preference only (the large-file override is per active primary doc).
       const groupApplied = applied.minimap ? { ...applied, minimap: { ...applied.minimap, enabled: minimapEnabled } } : applied;
       deps.getGroupEditors().updateOptions(groupApplied);
-      deps.getGroupDiffs().updateOptions(groupApplied);
+      deps.getGroupDiffs().updateOptions('wordWrap' in applied ? { ...groupApplied, wordWrap: wrapFor(null) } : groupApplied);
       // The diff editor is a separate instance; without this the editor font
       // size never reached diffs.
       if (typeof next.fontSize === 'number') deps.getDiffPane().updateFontSize(next.fontSize);
     }
 
-    return { baseEditorOptions, getWrapMode, getLevelOptions, getDiffOptions, setWordWrap, setEditorOptions };
+    return { baseEditorOptions, getWrapMode, wrapFor, syncWrap, getLevelOptions, getDiffOptions, setWordWrap, setEditorOptions };
   }
 
   return { IDE_EDITOR_OPTIONS, createEditorOptions };

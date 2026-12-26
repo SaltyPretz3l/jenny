@@ -1,14 +1,14 @@
 /* Team tab: a shared conversation's right-hand column (row 221 C5; row 223 Phase 2, spec C2 and C4).
- * Sits beside the chat (`data-work` grid) with a segmented tab strip (Work, Changes, Files, Thread), or overlays the
+ * Sits beside the chat (`data-work` grid) with a segmented tab strip (Work, Live, Changes, Files, Thread; renderer-team-project-side-strip.js), or overlays the
  * narrow Board column with Work and Thread ("Back to chat"). Remembers the last non-Work tab per conversation while the
  * app runs, manages thread counts/read marks (`renderer-team-thread-marks.js`), and bridges Find & Files updates. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('./renderer-team-message-row'), require('./renderer-team-project-landing'));
+    module.exports = factory(require('./renderer-team-message-row'), require('./renderer-team-project-landing'), require('./renderer-team-project-side-strip'));
     return;
   }
-  root.rendererTeamProjectSide = factory(root.rendererTeamMessageRow, root.rendererTeamProjectLanding);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (msgRow, landing) {
+  root.rendererTeamProjectSide = factory(root.rendererTeamMessageRow, root.rendererTeamProjectLanding, root.rendererTeamProjectSideStrip);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (msgRow, landing, strips) {
   'use strict';
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
@@ -24,15 +24,14 @@
     const m = lazy('inventorySegmentedControl', '../inventory/segmented-control');
     return typeof m === 'function' ? m : (m && typeof m.segmentedControl === 'function' ? m.segmentedControl : null);
   }
-  function segmentedHtml(opts) { const fn = segmentedApi(); return fn ? fn(opts) : ''; }
 
   const REPLY_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4h10v6H7l-3 2.5V10H3z"/></svg>';
   const BACK_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5L5.5 8l4.5 4.5"/></svg>';
-  const TABS = Object.freeze(['work', 'changes', 'files', 'thread']);
+  const TABS = strips.TABS;
   const KINDS = new Set(['message', 'turn', 'plan', 'approval']);
   const MEMORY_MAX = 64;
   const remembered = new Map(); // conversation key -> { tab: 'files' | 'thread', root: { id, kind } | null }
-  let strips = 0;
+  let made = 0;
 
   function remember(key, value) {
     remembered.delete(key);
@@ -80,17 +79,17 @@
     const Thread = lazy('rendererTeamProjectThread', './renderer-team-project-thread');
     const Marks = lazy('rendererTeamThreadMarks', './renderer-team-thread-marks');
     const counts = Thread ? Thread.createThreadCounts() : { set() {}, apply: () => false, of: () => null, list: () => [] };
-    const stripId = 'team-col-' + (strips += 1);
+    const stripId = 'team-col-' + (made += 1);
     const t = o.threads || {};
     let tab = ''; // '' (closed) | 'work' | 'files' | 'thread'
     let opener = null;
     let workFrom = null; // row 249 D2: { stepId } of the step line that opened the work panel's turn, else null ("Details")
     let extra = null;
     let seenThreads = null;
-    let stripSig = '';
     let panelSig = '';
     let filePane = null;
     let changes = null;
+    let live = null; // row 271: the Live tab's pane
     let filesStale = false; // a change push came while the Files tab was hidden: it reads again when shown
     let panel = null;
     let restored = Boolean(board);
@@ -103,10 +102,12 @@
     host.innerHTML = (board ? '' : '<div class="team-col__strip" data-col-part="strip"></div>')
       + '<div class="team-col__pane" data-col-pane="work"></div>'
       + (board ? '<div class="team-col__pane" data-col-pane="thread" hidden>' + backBar() + '</div>'
-        : '<div class="team-col__pane team-col-changes" data-col-pane="changes" hidden></div><div class="team-col__pane team-col-files" data-col-pane="files" hidden></div><div class="team-col__pane" data-col-pane="thread" hidden></div>');
+        : '<div class="team-col__pane team-live" data-col-pane="live" hidden></div><div class="team-col__pane team-col-changes" data-col-pane="changes" hidden></div><div class="team-col__pane team-col-files" data-col-pane="files" hidden></div><div class="team-col__pane" data-col-pane="thread" hidden></div>');
     host.hidden = true;
     const pane = (name) => host.querySelector('[data-col-pane="' + name + '"]');
     const strip = host.querySelector('[data-col-part="strip"]');
+    const tabStrip = strip ? strips.createStrip({ strip, doc, id: stripId, segmented: segmentedApi, actionButton, closeIcon: msgRow.CLOSE_ICON, write: (html) => { strip.innerHTML = html; } }) : null;
+    const rawOk = () => Boolean(!board && o.filesOk() && o.rawOk && o.rawOk());
     const detailsFor = (id) => Array.from(root.querySelectorAll('.team-steps__more')).find((el) => el.dataset.turnId === id) || null;
     const stepLineFor = (id, stepId) => Array.from(root.querySelectorAll('.team-steps__body:not([hidden]) [data-project-action="turn-step"]'))
       .find((el) => el.dataset.turnId === id && el.dataset.stepId === stepId) || null;
@@ -134,7 +135,7 @@
         let asked = false; let left = false; // an edit in the Files tab is asked about before another tab takes its place
         filePane.leave({ then: () => { left = true; if (asked) { leavingFiles = true; try { show(next, from); } finally { leavingFiles = false; } } } });
         asked = true;
-        if (!left) { const seg = segmentedApi(); if (seg && typeof seg.sync === 'function') seg.sync(tabsEl(), tab); return; }
+        if (!left) { const seg = segmentedApi(); if (seg && typeof seg.sync === 'function') seg.sync(tabStrip.tabs(), tab); return; }
       }
       announceOpen();
       // Row 249 D2: Work never returns the focus to a control another tab (Files, Changes, a thread) was opened from.
@@ -252,6 +253,27 @@
       return true;
     }
 
+    // ---- Live (row 271)
+
+    // The Live pane (made once, on the first open): the project's newest page, picture or 3D model, drawn as it changes.
+    function ensureLive() {
+      if (live || !rawOk()) return live;
+      const Live = lazy('rendererTeamProjectLive', './renderer-team-project-live');
+      if (!Live) return null;
+      live = Live.createLivePane({ el: pane('live'), doc, frame: host.parentElement, teamId: o.teamId, projectId: o.projectId, projectName: o.projectName, call: o.call,
+        listen: o.listen, approvals: () => (s.snapshot && s.snapshot.pending_approvals) || [], online: t.online, nameOf: t.nameOf, timeText: t.timeText, errorText: t.errorText,
+        openFile: (path) => openFiles(path, null), mayPoint: () => t.mayWrite(), onPoint: (text) => { uncover(); bring(text, true); } });
+      return live;
+    }
+    // `path`: show that file and stay on it; none follows the newest change.
+    function openLive(path, from) {
+      const l = ensureLive();
+      if (!l) return false;
+      show('live', from);
+      l.show(path ? { path } : undefined);
+      return true;
+    }
+
     // ---- Thread
 
     // The held messages and turns by id, built once per task: the thread list asks for every thread's root at once.
@@ -282,23 +304,28 @@
       const link = Array.from(root.querySelectorAll('[data-root-id]')).find((el) => el.dataset.rootId === rootId && !host.contains(el));
       return link ? link.closest('.team-msg, .approval-gap-row, .approval-dock') || link : null;
     }
+    // A sheet over the chat (narrow) goes.
+    function uncover() {
+      const stage = root.querySelector('.team-conv__stage');
+      const view = doc.defaultView;
+      if (stage && view && typeof view.getComputedStyle === 'function' && view.getComputedStyle(stage).visibility === 'hidden') { tab = ''; s.popTurn = ''; draw(); }
+    }
     function showInChat(rootId, kind) {
       const el = rowOf(rootId, kind);
       if (!el) return;
-      const stage = root.querySelector('.team-conv__stage');
-      const view = doc.defaultView;
-      // A sheet over the chat (narrow) goes first, so the row can be seen.
-      if (stage && view && typeof view.getComputedStyle === 'function' && view.getComputedStyle(stage).visibility === 'hidden') { tab = ''; s.popTurn = ''; draw(); }
+      uncover(); // so the row can be seen
       // Row 223 Phase 7 (C13, F8): as a link lands on a message: the middle of the log, the focus, the 2.4 s tint.
       if (el.tabIndex < 0 && !el.matches('.team-msg')) el.tabIndex = -1;
       tint.show(scroller, el);
     }
     // Bring into chat (D3 A): the excerpt at the box's caret, on a line of its own; the box's input event saves the draft.
-    function bring(text) {
+    // `inline`: in the sentence being typed (row 271: a spot pointed at).
+    function bring(text, inline = false) {
       const field = o.field();
       if (!field || !text) return;
       const at = field.selectionStart ?? field.value.length;
-      const lead = at > 0 && field.value[at - 1] !== '\n' ? '\n\n' : '';
+      const before = at > 0 ? field.value[at - 1] : '\n';
+      const lead = inline ? (/\s/.test(before) ? '' : ' ') : before === '\n' ? '' : '\n\n';
       field.setRangeText(lead + text, at, field.selectionEnd ?? at, 'end');
       field.focus({ preventScroll: true });
       const Event = (doc.defaultView || globalThis).Event;
@@ -327,7 +354,7 @@
     function ensurePanel() {
       if (panel || !Thread) return panel;
       panel = Thread.createThreadPanel({ host: pane('thread'), doc, call: t.call, counts, me: t.me, mayWrite: t.mayWrite, online: t.online, nameOf: t.nameOf, avatarOf: t.avatarOf, roleOf: t.roleOf,
-        timeText: t.timeText, markdown: t.markdown, errorText: t.errorText, rootInfo, onShow: board ? null : showInChat, onBring: bring, people: t.people || undefined,
+        timeText: t.timeText, markdown: t.markdown, errorText: t.errorText, rootInfo, onShow: board ? null : showInChat, onBring: (text) => bring(text), people: t.people || undefined,
         marks: marks ? { seen: (id) => marks.seen(id, counts.of(id)), fresh: (id, summary) => marks.fresh(id, summary) } : undefined,
         onOpen: (id, kind) => keep({ tab: 'thread', root: { id, kind } }), onAfterDraw: () => { if (typeof o.onFindRefresh === 'function') o.onFindRefresh(true); },
         createReactions: t.createReactions || null, files: t.files || undefined, stage: t.stage || undefined });
@@ -349,68 +376,8 @@
       keep({ tab: 'thread', root: toRoot(panel.current()) });
     }
 
-    // ---- the strip's scroll (Team UI audit S2): its bar is hidden, so the active option is brought into view after every draw and
-    // resize (by the strip's own scroll offset, so nothing outside it moves), and an edge with more behind it is marked
-    // (`data-more-left` / `data-more-right`, physical sides; the stylesheet fades them).
-    const tabsEl = () => (strip ? strip.querySelector('.team-col__tabs') : null);
-    function stripCues() {
-      const tabs = tabsEl();
-      if (!tabs) return;
-      const max = tabs.scrollWidth - tabs.clientWidth;
-      const view = doc.defaultView;
-      const rtl = (view && view.getComputedStyle(tabs).direction === 'rtl') || Boolean(tabs.closest('[dir="rtl"]'));
-      const fromLeft = rtl ? tabs.scrollLeft + max : tabs.scrollLeft; // the offset runs 0 to negative in a right-to-left strip
-      tabs.toggleAttribute('data-more-left', max > 1 && fromLeft > 1);
-      tabs.toggleAttribute('data-more-right', max > 1 && fromLeft < max - 1);
-    }
-    function revealTab() {
-      const tabs = tabsEl();
-      const on = tabs && tabs.querySelector('.inv-segmented-option[aria-checked="true"]');
-      if (on) {
-        const box = tabs.getBoundingClientRect();
-        const at = on.getBoundingClientRect();
-        if (at.right > box.right) tabs.scrollLeft += at.right - box.right;
-        else if (at.left < box.left) tabs.scrollLeft -= box.left - at.left;
-      }
-      stripCues();
-    }
-    const Observer = doc.defaultView && doc.defaultView.ResizeObserver;
-    const sizer = strip && Observer ? new Observer(revealTab) : null;
-    if (sizer) sizer.observe(strip);
-    if (strip) strip.addEventListener('scroll', stripCues, { capture: true, passive: true }); // a scroll does not bubble
-
     // ---- drawing
 
-    function paintStrip(v) {
-      if (!strip) return;
-      const turns = v.turns.length > 0;
-      const files = Boolean(o.filesOk());
-      const sig = [tab, turns, files].join('|');
-      if (sig === stripSig) return;
-      stripSig = sig;
-      const opts = [
-        { value: 'work', label: jt('team.column.work', 'Work'), disabled: !turns, tooltip: turns ? undefined : jt('team.column.workNone', 'Jenny’s work shows here once she has answered') },
-        { value: 'changes', label: jt('team.column.changes', 'Changes'), disabled: !files, tooltip: files ? jt('team.column.changesTip', 'Files changed in this chat, and a way to put them back') : jt('team.column.filesNone', 'This team’s host has no project files') },
-        { value: 'files', label: jt('team.column.files', 'Files'), disabled: !files, tooltip: files ? undefined : jt('team.column.filesNone', 'This team’s host has no project files') },
-        { value: 'thread', label: jt('team.column.thread', 'Thread') }];
-      const group = tabsEl();
-      if (!group) {
-        const close = jt('team.turn.close', 'Close (Esc)');
-        strip.innerHTML = segmentedHtml({ id: stripId, className: 'inv-segmented--compact team-col__tabs', value: tab, ariaLabel: jt('team.column.label', 'Side panel'), options: opts })
-          + actionButton({ plain: true, className: 'team-icon-btn', ariaLabel: close, title: close, dataset: { 'col-action': 'close' }, trustedHtml: msgRow.CLOSE_ICON });
-      } else {
-        for (const opt of opts) {
-          const btn = group.querySelector('.inv-segmented-option[data-value="' + opt.value + '"]');
-          if (!btn) continue;
-          btn.disabled = Boolean(opt.disabled);
-          if (opt.disabled) btn.setAttribute('aria-disabled', 'true'); else btn.removeAttribute('aria-disabled');
-          if (opt.tooltip) btn.title = opt.tooltip; else btn.removeAttribute('title');
-        }
-        const seg = segmentedApi();
-        if (seg && typeof seg.sync === 'function') seg.sync(group, tab);
-      }
-      revealTab();
-    }
     function paintWork(model) {
       if (model && tab === 'work') {
         renders.pop = (renders.pop || 0) + 1;
@@ -428,29 +395,35 @@
       if (restored || !s.snapshot) return;
       if (tab) { restored = true; return; } // the person opened something first
       const was = remembered.get(o.memoryKey);
-      if (was && (was.tab === 'files' || was.tab === 'changes') && !o.filesOk()) return; // the host's file support is not known yet: the next paint tries
+      if (was && ((was.tab === 'files' || was.tab === 'changes') && !o.filesOk() || (was.tab === 'live' && !rawOk()))) return; // the host's file support is not known yet: the next paint tries
       restored = true;
       const panes = was && was.tab === 'files' ? filePanes() : null;
       const diffs = was && was.tab === 'changes' ? ensureChanges() : null;
+      const viewer = was && was.tab === 'live' ? ensureLive() : null;
       const threads = was && was.tab === 'thread' ? ensurePanel() : null;
-      if (!panes && !diffs && !threads) return;
+      if (!panes && !diffs && !viewer && !threads) return;
       announceOpen();
       tab = was.tab;
       if (panes) mountFiles(panes, '');
       else if (diffs) diffs.show();
+      else if (viewer) viewer.show();
       else if (was.root) panel.open(was.root.id, was.root.kind); else panel.list();
     }
     // The cards are synced when what they are drawn from changed (the popover keeps a card's node while its markup stays).
     function paint(v) {
       syncCounts();
+      const wasRestored = restored;
       restore();
       const model = s.popTurn ? ch.popModel(v) : null;
       if (!model) s.popTurn = '';
       if (tab === 'work' && !model) tab = '';
       paintWork(model);
       const openNow = Boolean(tab);
-      for (const name of ['work', 'changes', 'files', 'thread']) { const el = pane(name); if (el) el.hidden = name !== tab; }
+      for (const name of TABS) { const el = pane(name); if (el) el.hidden = name !== tab; }
+      // Row 271: the column slides in when the person opens it, not when a chat opens with it or Team is shown again.
+      const arrives = openNow && host.hidden && !(restored && !wasRestored);
       host.hidden = !openNow;
+      if (arrives) (globalThis.rendererTeamMotion || require('./renderer-team-motion')).mark(host);
       const threadNow = tab === 'thread';
       if (threadNow !== wasThread && typeof o.onFindRefresh === 'function') o.onFindRefresh(true);
       wasThread = threadNow;
@@ -458,7 +431,8 @@
       // the panel covers it, and what is behind it cannot be reached.
       host.parentElement.toggleAttribute('data-work', openNow);
       if (board) scroller.inert = openNow;
-      paintStrip(v);
+      if (tabStrip) tabStrip.paint({ tab, turns: v.turns.length > 0, files: Boolean(o.filesOk()), raw: rawOk() });
+      if (live) live.paint(tab === 'live'); // hidden, it stops drawing and reading
       // The open thread is drawn again only when what it shows from here changed: who may write, online, its root's words.
       const cur = panel && tab === 'thread' ? panel.current() : null;
       if (cur) readTo(cur.rootId);
@@ -476,6 +450,7 @@
       if (action === 'thread-open' || action === 'thread-reply') { openThread(target.dataset.rootId, target.dataset.rootKind, target); return; }
       // Row 223 Phase 6: an approval card's Open in Changes shows the project's changes at that file's newest one.
       if (action === 'changes-open') { openChanges({ scope: 'project', path: target.dataset.changesPath || '' }, target); return; }
+      if (action === 'live-open') { openLive('', target); return; } // row 271: Watch live on Jenny's working line
       const id = target.dataset.turnId;
       // A fold changes one turn: the log is patched in place (`s.patchLog`), so its other rows keep their nodes.
       if (action === 'steps-toggle') { ch.fold(id, target.getAttribute('aria-expanded') !== 'true'); s.patchLog = true; draw(); s.patchLog = false; return; }
@@ -503,6 +478,7 @@
     }
     function pick(value, from) {
       if (value === 'work') openWork();
+      else if (value === 'live') openLive('', from);
       else if (value === 'changes') openChanges(undefined, from);
       else if (value === 'files') openFiles('', from);
       else if (value === 'thread') threadTab(from);
@@ -551,18 +527,13 @@
       if (!doc.__invSegmentedHandlersInstalled && seg && typeof seg.initSegmentedHandlers === 'function') uninstallStrip = seg.initSegmentedHandlers(strip);
       strip.addEventListener('inv-segmented-change', onStripChange);
     }
-    // Row 223 Phase 6: a write, an upload or a revert in this project; an open Files tab reads again (a hidden one when shown).
-    // A burst of pushes (a turn writing many files) reads the open Files tab once, a quarter second after the last.
-    let filesTimer = null;
-    const offChanges = !board && typeof o.listen === 'function' ? o.listen((e) => {
-      if (!e || e.type !== 'changes' || e.team_id !== o.teamId || e.project_id !== o.projectId || !filePane) return;
-      if (tab !== 'files') { filesStale = true; return; }
-      clearTimeout(filesTimer);
-      filesTimer = setTimeout(() => { filesTimer = null; if (filePane && tab === 'files') filePane.refresh(); else filesStale = true; }, 250);
-    }) : null;
+    // Row 223 Phase 6: a write, an upload or a revert in this project (the conversation says it once a burst). An open Files
+    // tab reads again by itself; a hidden one when it is shown.
+    const onFiles = () => { if (filePane && tab !== 'files') filesStale = true; };
+    root.addEventListener('team:files-changed', onFiles);
 
     return {
-      open, close, paint, action, act, key, threadLink, changed, pane, openThread, openChanges,
+      open, close, paint, action, act, key, threadLink, changed, pane, openThread, openChanges, openLive, mayWatch: rawOk,
       refreshThread: () => { panelSig = ''; if (panel && tab === 'thread') panel.refresh(); },
       // For rows, plans and approvals: a root's count, whether this member may start a thread, a foot's markup.
       sync: syncCounts,
@@ -575,17 +546,17 @@
         root.removeEventListener('team:file-preview', onPreview);
         doc.removeEventListener('team:file-preview', onShellPreview);
         if (board) host.removeEventListener('click', onBack);
-        if (strip) { strip.removeEventListener('click', onStripClick); strip.removeEventListener('inv-segmented-change', onStripChange); strip.removeEventListener('scroll', stripCues, true); }
+        if (strip) { strip.removeEventListener('click', onStripClick); strip.removeEventListener('inv-segmented-change', onStripChange); tabStrip.dispose(); }
         if (typeof uninstallStrip === 'function') { uninstallStrip(); uninstallStrip = null; }
-        if (sizer) sizer.disconnect();
-        if (typeof offChanges === 'function') offChanges();
-        clearTimeout(filesTimer);
+        root.removeEventListener('team:files-changed', onFiles);
         if (!o.tint) tint.clear();
         if (filePane) filePane.dispose();
         if (changes) changes.dispose();
+        if (live) live.dispose();
         if (panel) panel.dispose();
         filePane = null;
         changes = null;
+        live = null;
         panel = null;
       },
     };

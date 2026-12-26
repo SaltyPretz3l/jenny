@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+const { pngBytes } = require('../helpers/png-bytes');
 
 const { AttachmentAssetStore } = require('../../services/attachment-asset-store');
 const {
@@ -19,7 +19,7 @@ const {
 function fixture(t, { maxReceipts = 4096 } = {}) {
   const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-attachment-authority-'));
   t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
-  const attachmentAssetStore = new AttachmentAssetStore({ rootDir, nativeImage: null });
+  const attachmentAssetStore = new AttachmentAssetStore({ rootDir });
   const sessions = new Map();
   const sessionStore = {
     peekSession(sessionId) {
@@ -32,7 +32,7 @@ function fixture(t, { maxReceipts = 4096 } = {}) {
     maxReceipts,
   });
   const image = (name) => attachmentAssetStore.saveImageBufferSync(
-    Buffer.concat([PNG_SIGNATURE, Buffer.from(`image-${name}`)]),
+    pngBytes(`image-${name}`),
     { displayName: `${name}.png`, mimeType: 'image/png', sourceKind: 'file' }
   );
   const session = (id, overrides = {}) => {
@@ -176,7 +176,7 @@ test('an import scope cannot be replayed against another authority owner', (t) =
 test('receipt settlement uses session summaries without hydrating transcript records', (t) => {
   const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-attachment-summary-'));
   t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
-  const attachmentAssetStore = new AttachmentAssetStore({ rootDir, nativeImage: null });
+  const attachmentAssetStore = new AttachmentAssetStore({ rootDir });
   const summary = {
     id: 'session-a',
     project_id: 'project-a',
@@ -195,7 +195,7 @@ test('receipt settlement uses session summaries without hydrating transcript rec
       },
     },
   });
-  const imported = attachmentAssetStore.saveImageBufferSync(Buffer.concat([PNG_SIGNATURE, Buffer.from('image')]), {
+  const imported = attachmentAssetStore.saveImageBufferSync(pngBytes('image'), {
     displayName: 'image.png',
     mimeType: 'image/png',
   });
@@ -208,7 +208,7 @@ test('receipt settlement uses session summaries without hydrating transcript rec
 test('fresh receipts verify exact bytes and current project authority without reading history', (t) => {
   const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-attachment-fresh-receipt-'));
   t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
-  const attachmentAssetStore = new AttachmentAssetStore({ rootDir, nativeImage: null });
+  const attachmentAssetStore = new AttachmentAssetStore({ rootDir });
   const summary = {
     id: 'session-a', project_id: 'project-a', created_at: '2026-09-09T00:00:00.000Z',
   };
@@ -230,7 +230,7 @@ test('fresh receipts verify exact bytes and current project authority without re
       }),
     },
   });
-  const imported = attachmentAssetStore.saveImageBufferSync(Buffer.concat([PNG_SIGNATURE, Buffer.from('original-image')]), {
+  const imported = attachmentAssetStore.saveImageBufferSync(pngBytes('original-image'), {
     displayName: 'image.png', mimeType: 'image/png',
   });
   authority.registerImportedImages(authority.captureImportScope('session-a'), [imported]);
@@ -246,7 +246,7 @@ test('fresh receipts verify exact bytes and current project authority without re
   }), /not authorized/);
   assert.equal(transcriptReads, 0);
 
-  const rootBound = attachmentAssetStore.saveImageBufferSync(Buffer.concat([PNG_SIGNATURE, Buffer.from('root-bound')]), {
+  const rootBound = attachmentAssetStore.saveImageBufferSync(pngBytes('root-bound'), {
     displayName: 'root-bound.png', mimeType: 'image/png',
   });
   authority.registerImportedImages(authority.captureImportScope('session-a'), [rootBound]);
@@ -260,8 +260,8 @@ test('fresh receipts verify exact bytes and current project authority without re
 test('receipt-free historical image reuse falls back to canonical session history', (t) => {
   const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-attachment-history-fallback-'));
   t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
-  const attachmentAssetStore = new AttachmentAssetStore({ rootDir, nativeImage: null });
-  const historical = attachmentAssetStore.saveImageBufferSync(Buffer.concat([PNG_SIGNATURE, Buffer.from('historical')]), {
+  const attachmentAssetStore = new AttachmentAssetStore({ rootDir });
+  const historical = attachmentAssetStore.saveImageBufferSync(pngBytes('historical'), {
     displayName: 'historical.png', mimeType: 'image/png',
   });
   const summary = {

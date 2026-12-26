@@ -239,6 +239,7 @@ test('Locate folder rebinds through projects.chooseRoot with the root revision; 
   assert.equal(ok.ok, true);
   assert.deepEqual(calls.chooseRoot, [{ project_id: 'project_grants', expected_root_revision: 5 }]);
   assert.ok(calls.list > listsBefore, 'the list is re-read after a rebind');
+  assert.deepEqual(calls.toasts.map((toast) => toast.message), ['Grants archive now uses Grants.']);
 
   reply = { ok: false, reason: 'canceled' };
   await switcher.locateProjectFolder('project_grants');
@@ -532,7 +533,7 @@ test('Undo is offered only for chats whose original project can take them back (
   const { switcher, calls } = makeSwitcher(t, { state });
   await switcher.refreshProjects();
   await switcher.moveSessionsToProject(['s_lost'], 'project_general');
-  assert.equal(calls.toasts.at(-1).message, 'Moved this chat to General.');
+  assert.equal(calls.toasts.at(-1).message, 'Moved this chat to General. File tools are off there.');
   assert.deepEqual(calls.toasts.at(-1).options.actions, [], 'no Undo that main would refuse');
   await switcher.moveSessionsToProject(['s_ok'], 'project_general');
   calls.assign.length = 0;
@@ -545,7 +546,7 @@ test('moving one chat says "Moved this chat to {name}."; General is named in the
   const { switcher, calls } = makeSwitcher(t, { state });
   await switcher.refreshProjects();
   await switcher.moveSessionsToProject(['s1'], 'project_general');
-  assert.equal(calls.toasts.at(-1).message, 'Moved this chat to General.');
+  assert.equal(calls.toasts.at(-1).message, 'Moved this chat to General. File tools are off there.');
 });
 
 test('the move menu: heading, plain project names, "here now" on the chat\'s project (inert), General last, and the footnote', async (t) => {

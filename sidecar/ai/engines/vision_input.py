@@ -10,7 +10,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any
 
-MAX_VISION_ATTACHMENTS = 4
+MAX_VISION_ATTACHMENTS = 20
 MAX_VISION_IMAGE_BYTES = 10_000_000
 MAX_VISION_AGGREGATE_BYTES = 20_000_000
 MAX_VISION_PIXELS = 40_000_000
@@ -29,6 +29,13 @@ _FORMAT_TO_MIME = {
     "PNG": "image/png",
     "WEBP": "image/webp",
 }
+
+
+# Local decoders read only some of the others (llama.cpp takes no WebP), so those are sent as one
+# still PNG or JPEG of their first frame (JB-361).
+_SENT_AS_STILL = frozenset({"BMP", "GIF", "WEBP"})
+# Tried in turn until the still fits the per-image limit (JB-396).
+_STILL_JPEG_QUALITIES = (85, 60, 35)
 
 
 class VisionInputError(ValueError):
@@ -104,6 +111,36 @@ def _load_pil():
     return Image, UnidentifiedImageError
 
 
+def _counted_frames(image: Any, decoder_format: str) -> int:
+    # An MPO's extra pictures and the later frames of a GIF or WebP are never decoded
+    # downstream: only the first counts toward the frame and pixel budgets.
+    if decoder_format == "MPO" or decoder_format in _SENT_AS_STILL:
+        return 1
+    return int(getattr(image, "n_frames", 1) or 1)
+
+
+def _sent_form(Image: Any, data: bytes, mime: str, decoder_format: str) -> tuple[bytes, str]:
+    if decoder_format not in _SENT_AS_STILL:
+        return data, mime
+    out = io.BytesIO()
+    with Image.open(io.BytesIO(data)) as image:
+        transparent = "transparency" in image.info or image.mode in {"LA", "PA", "RGBA"}
+        still = image.convert("RGBA" if transparent else "RGB")
+    still.save(out, "PNG", compress_level=1)
+    if out.tell() <= MAX_VISION_IMAGE_BYTES:
+        return out.getvalue(), "image/png"
+    still = still.convert("RGB")
+    for quality in _STILL_JPEG_QUALITIES:
+        out = io.BytesIO()
+        still.save(out, "JPEG", quality=quality)
+        if out.tell() <= MAX_VISION_IMAGE_BYTES:
+            return out.getvalue(), "image/jpeg"
+    raise VisionInputError(
+        "image_bytes",
+        f"Image attachment exceeds the {MAX_VISION_IMAGE_BYTES}-byte limit once converted.",
+    )
+
+
 def vision_image_from_bytes(data: bytes, *, declared_mime_type: str = "") -> VisionImage:
     """Validate signature, declared MIME, dimensions, frames, and bytes."""
 
@@ -131,11 +168,7 @@ def vision_image_from_bytes(data: bytes, *, declared_mime_type: str = "") -> Vis
                 decoder_format = str(image.format or "").upper()
                 format_mime = _FORMAT_TO_MIME.get(decoder_format)
                 width, height = image.size
-                # An MPO's extra pictures are never decoded downstream, so only
-                # the primary picture counts toward the frame and pixel budgets.
-                frame_count = (
-                    1 if decoder_format == "MPO" else int(getattr(image, "n_frames", 1) or 1)
-                )
+                frame_count = _counted_frames(image, decoder_format)
                 if format_mime != signature_mime:
                     raise VisionInputError(
                         "format_mismatch",
@@ -154,6 +187,7 @@ def vision_image_from_bytes(data: bytes, *, declared_mime_type: str = "") -> Vis
                         f"Image attachment exceeds the {MAX_VISION_PIXELS}-pixel limit.",
                     )
                 image.verify()
+        data, signature_mime = _sent_form(Image, data, signature_mime, decoder_format)
     except VisionInputError:
         raise
     except (Image.DecompressionBombError, Image.DecompressionBombWarning) as error:

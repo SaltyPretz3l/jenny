@@ -254,7 +254,7 @@ class StreamResetEvent(LoopEvent):
     canonical-capture path can tell a benign ``"tool_continuation"`` reset (the
     model streamed visible preamble before a real tool call and the loop is
     continuing — already-persisted commentary/reasoning may be PRESERVED) from a
-    garbage reset (``"provider_retry"`` / ``"nudge_retry"`` /
+    garbage reset (``"provider_retry"`` / ``"nudge_retry"`` / ``"checklist_update"`` /
     ``"reflexive_retry"`` / ``"post_tool_restart"`` /
     ``"deterministic_replacement"`` — the discarded
     text is bad and must not survive). An empty/unknown reason is treated as

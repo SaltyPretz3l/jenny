@@ -69,7 +69,7 @@ test('handler returns computed stats from the rollup snapshot', async () => {
       };
     },
   };
-  registerUsageStatsIpc(ipc, { usageHistory, now: () => NOW });
+  registerUsageStatsIpc(ipc, { authorization: { authorize: () => true }, usageHistory, now: () => NOW });
 
   const result = await ipc.handlers.get(CHANNEL)({});
   assert.equal(reads, 1);
@@ -87,6 +87,7 @@ test('handler returns computed stats from the rollup snapshot', async () => {
 test('handler uses an injected local-provider predicate', async () => {
   const ipc = createFakeIpcMain();
   registerUsageStatsIpc(ipc, {
+    authorization: { authorize: () => true },
     usageHistory: {
       getRollupSnapshot: () => ({
         days: {
@@ -107,7 +108,7 @@ test('handler uses an injected local-provider predicate', async () => {
 test('missing usageHistory or getRollupSnapshot answers empty stats, not an error', async () => {
   for (const usageHistory of [undefined, null, {}]) {
     const ipc = createFakeIpcMain();
-    registerUsageStatsIpc(ipc, { usageHistory, now: () => NOW });
+    registerUsageStatsIpc(ipc, { authorization: { authorize: () => true }, usageHistory, now: () => NOW });
     const result = await ipc.handlers.get(CHANNEL)({});
     assert.equal(result.available, true);
     assert.equal(result.error, undefined);
@@ -124,6 +125,7 @@ test('a throwing getRollupSnapshot returns the error envelope and logs a bounded
   const logged = [];
   const failure = Object.assign(new Error('C:\\Users\\someone\\secret path exploded'), { code: 'EBUSY' });
   registerUsageStatsIpc(ipc, {
+    authorization: { authorize: () => true },
     usageHistory: { getRollupSnapshot() { throw failure; } },
     logger: (level, event, data) => logged.push({ level, event, data }),
     now: () => NOW,
@@ -153,7 +155,7 @@ test('an untrusted sender is refused through the supplied authorization', async 
 
 test('teardown removes the handler and is idempotent', () => {
   const ipc = createFakeIpcMain();
-  const teardown = registerUsageStatsIpc(ipc, { usageHistory: null });
+  const teardown = registerUsageStatsIpc(ipc, { authorization: { authorize: () => true }, usageHistory: null });
   assert.equal(ipc.handlers.has(CHANNEL), true);
   teardown();
   assert.equal(ipc.handlers.has(CHANNEL), false);

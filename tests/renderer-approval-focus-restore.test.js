@@ -136,3 +136,25 @@ test('a card opening in the dock leaves focus in the message box, in either pane
     assert.ok([...dock.element.querySelectorAll('.approval-gap-row:not([hidden]) button')].every((button) => button.tabIndex === 0));
   }
 });
+
+// JB-543: the card's focus went to pane 0's box, so an answer given in pane 1 moved the caret to another chat.
+test('with no card left the focus goes to the box of the pane the card was in', (t) => {
+  const pane = (id, timeline, box) => `<div class="chat-pane" data-pane-id="${id}"><div class="chat-thread-stage">`
+    + `<div ${timeline} data-chat-node="chatTimeline">${row(`c${id}`)}</div></div>${box}</div>`;
+  const dom = new JSDOM(`<!DOCTYPE html><html><body>${pane(0, 'id="chatTimeline"', '<textarea id="chatInput"></textarea>')}`
+    + `${pane(1, '', '<textarea data-chat-node="chatInput"></textarea>')}</body></html>`, { pretendToBeVisual: true });
+  const doc = dom.window.document;
+  t.after(() => dom.window.close());
+  const fallback = (chatTimeline) => createApprovalFocusRestore({ chatTimeline, doc })
+    .resolveApprovalFocusFallback(chatTimeline.querySelector('.approval-gap-row'));
+  const [zero, one] = doc.querySelectorAll('[data-chat-node="chatTimeline"]');
+  const sideBox = doc.querySelector('[data-pane-id="1"] textarea');
+  assert.equal(fallback(one), sideBox);
+  assert.equal(fallback(zero), doc.getElementById('chatInput'));
+  // Docked in the Workspace, pane 0's timeline has left its pane; its box is still #chatInput.
+  doc.body.append(zero);
+  assert.equal(fallback(zero), doc.getElementById('chatInput'));
+  // A pane without a box never borrows the other chat's.
+  sideBox.remove();
+  assert.equal(fallback(one), null);
+});

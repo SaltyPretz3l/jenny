@@ -24,6 +24,8 @@ test.afterEach(async () => {
 });
 
 const PID_FILES = ['llama-server.pid', 'ninfer-serve.pid', 'strata-serve.pid', 'embedding-server.pid'];
+// The emergency exit also sweeps the record of a vLLM server Jenny started (JB-538).
+const EMERGENCY_FILES = [...PID_FILES, 'vllm-process.json'];
 
 function quietController(overrides = {}) {
   const logs = [];
@@ -53,7 +55,7 @@ test('the emergency exit sweeps every managed pid file, with or without a live h
     },
   });
   controller.runEmergencyRuntimeShutdownSync();
-  assert.deepEqual([...swept].sort(), [...PID_FILES].sort());
+  assert.deepEqual([...swept].sort(), [...EMERGENCY_FILES].sort());
 });
 
 test('one throwing pid-file entry never stops the others, and the exit reads unconfirmed', () => {
@@ -66,9 +68,9 @@ test('one throwing pid-file entry never stops the others, and the exit reads unc
     },
   });
   controller.runEmergencyRuntimeShutdownSync();
-  assert.deepEqual(swept, PID_FILES);
+  assert.deepEqual(swept, EMERGENCY_FILES);
   const sweeps = logs.filter(({ event }) => event === 'runtime.pid_file_sweep');
-  assert.equal(sweeps.length, 4, 'one line per file');
+  assert.equal(sweeps.length, 5, 'one line per file');
   assert.deepEqual(sweeps.find(({ fields }) => fields.kind === 'ninfer').fields, { kind: 'ninfer', code: 'error' });
   assert.equal(JSON.stringify(sweeps).includes('secret'), false, 'no path, no error text');
   const final = logs.find(({ fields }) => fields.stage === 'emergency_fallback');
@@ -153,7 +155,7 @@ function killProbe({ command, exitsAfterKill = true, alive = true }) {
   };
 }
 
-for (const fileName of PID_FILES.slice(1)) {
+for (const fileName of EMERGENCY_FILES.slice(1)) {
   test(`${fileName}: a record whose live command line matches is killed and cleared`, () => {
     const dir = pidDir(fileName, { pid: 4242, command: 'C:/engine/server.exe --port 9' });
     const probe = killProbe({ command: '"C:/engine/server.exe" --port 9 --extra' });

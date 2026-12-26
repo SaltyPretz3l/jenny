@@ -164,9 +164,7 @@
 
 .mrow-meta {
   margin-top: 1px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   color: var(--text-muted);
   font-size: var(--font-size-caption);
   line-height: 1.4;
@@ -223,9 +221,15 @@
 
 .mrow-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   align-items: center;
   gap: var(--space-1);
+}
+
+/* A failed row's recovery buttons wrap inside the action column instead of spilling over the fit column. */
+.mrow-actions > .btn {
+  white-space: nowrap;
 }
 
 /* One quiet Use per row; it takes the accent only on the row you are on. */

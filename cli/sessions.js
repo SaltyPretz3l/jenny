@@ -14,6 +14,7 @@ const { CLI_ERROR_CODES, HOST_ERROR_CODES } = require('../services/backend/error
 const { hostLaunchOptions, lockOptions, resolveCliRuntime } = require('../services/cli-host/runtime-layout');
 const { emit, fail } = require('./command-output');
 const { EXIT_CODES } = require('./exit-codes');
+const { isHelperSession } = require('../services/backend/session-type');
 
 const ROOT = path.resolve(__dirname, '..');
 const DEFAULT_MESSAGE_LIMIT = 50;
@@ -59,14 +60,14 @@ function withTimeout(promise, ms) {
 // The list and read views, shared with the MCP tools so both speak the
 // commands-v1 shapes.
 function collectSessions(store, projectId, { all = false, limit = DEFAULT_SESSION_LIMIT } = {}) {
-  const every = (store.listSessions() || []).filter((summary) => summary && summary.id).map((summary) => summaryOf(summary, projectId));
+  const every = (store.listSessions() || []).filter((summary) => summary && summary.id && !isHelperSession(summary)).map((summary) => summaryOf(summary, projectId));
   const scoped = all ? every : every.filter((summary) => summary.current_workspace);
   return { v: 1, kind: 'sessions', project_id: projectId, all: all === true, total: scoped.length, sessions: scoped.slice(0, limit) };
 }
 
 function collectSession(store, sessionId, projectId, { limit = DEFAULT_MESSAGE_LIMIT } = {}) {
   const session = store.getSession(sessionId);
-  if (!session) return null;
+  if (!session || isHelperSession(session)) return null; // row 257: a helper reads as a missing session
   const every = (store.getSessionMessages(sessionId) || []).filter((message) => message && typeof message === 'object');
   const messages = every.slice(Math.max(0, every.length - limit)).map(messageOf);
   const summary = summaryOf({ ...session, message_count: Number.isSafeInteger(session.message_count) ? session.message_count : every.length }, projectId);
@@ -115,7 +116,7 @@ async function runSessions({ verb, args, flags, settings, runtime = resolveCliRu
         : [flags.all ? 'No sessions in this profile.' : 'No sessions in this workspace (use --all for every workspace).']);
     }
     const session = store.getSession(sessionId);
-    if (!session) return fail(io, { message: `Session ${sessionId} does not exist in this profile.` });
+    if (!session || isHelperSession(session)) return fail(io, { message: `Session ${sessionId} does not exist in this profile.` });
     if (verb === 'show') {
       const read = collectSession(store, sessionId, projectId, { limit: flags.limit ?? DEFAULT_MESSAGE_LIMIT });
       const { session: summary, messages } = read;

@@ -108,7 +108,7 @@ test('revealSession opens a collapsed project far enough for a chat past its fir
   assert.equal(h.doc.getElementById('search').value, '');
   assert.equal(h.state.ui.sidebarArchivedView, false);
   assert.equal(h.state.ui.chatsProjectFilter, '');
-  assert.equal(h.stored().collapsed.project_alpha, undefined, 'the project is expanded for good');
+  assert.equal(h.stored().collapsed.project_alpha, false, 'the project is expanded for good');
   assert.equal(h.rowsIn(ALPHA).length, 8, 'paged exactly far enough');
   assert.equal(h.controller.revealSession('missing'), false);
 });

@@ -27,14 +27,12 @@ from sidecar.runtime.continuation_codec_fields import (
     SESSION_RUNTIME_CONTINUATION_KIND,
     SESSION_RUNTIME_CONTINUATION_SCHEMA_VERSION,
     SESSION_RUNTIME_DECISION_KIND,
-    SESSION_RUNTIME_DEPENDENCY_KIND,
     ContinuationCodecError,
     _digest,
     _fail,
     _id,
     _integer,
     _normalize_canonical_refs,
-    _normalize_completed_spawns,
     _normalize_eligibility,
     _normalize_identity,
     _normalize_pending_call,
@@ -43,17 +41,14 @@ from sidecar.runtime.continuation_codec_fields import (
     _normalize_wait,
     _record,
     _reference,
-    _validate_dependency_position,
     normalize_continuation_context_fields,
 )
 
 _APPROVAL_BUNDLE_VERSION = 4
-_MIXED_DEPENDENCY_VERSION = 5
 _MUTATION_DECISION_VERSION = 6
 _QUOTA_VERSION = 7
 _RESOURCE_PROGRESS_VERSION = 8
 
-_REPEATED_DEPENDENCY_VERSION = 2
 _DECISION_VERSION = 3
 
 
@@ -127,32 +122,6 @@ def _validate_decision_position(
         _fail("invalid_decision_position")
 
 
-def _validate_mixed_effects(body: dict, spawns: list, waits: list, effects: list) -> None:
-    if body["prior_checkpoint_ref"] is None and body["prior_effect_count"] != 0:
-        _fail("invalid_mixed_dependency_effects")
-    if any(ref["call_id"] in body["position"]["ordered_call_ids"] for ref in effects):
-        _fail("invalid_mixed_dependency_effects")
-    refs = [*spawns, *waits]
-    if (
-        len({ref["call_id"] for ref in refs}) != len(refs)
-        or any(
-            ref["child_work_id"] not in {spawn["child_work_id"] for spawn in (spawns or [])}
-            for ref in waits
-        )
-        or any(
-            not any(
-                effect["call_id"] == ref["call_id"]
-                and effect["success"]
-                and effect["tool_id"] == tool
-                for effect in effects
-            )
-            for tool, group in (("session_spawn", spawns), ("session_wait", waits))
-            for ref in group
-        )
-    ):
-        _fail("invalid_mixed_dependency_effects")
-
-
 def normalize_mutation_ref(value: Any) -> dict[str, Any]:
     ref = _record(
         value,
@@ -191,27 +160,20 @@ def normalize_mutation_ref(value: Any) -> dict[str, Any]:
     }
 
 
-def _variant(value: Any) -> tuple[dict, bool, bool, bool, bool, bool]:
+def _variant(value: Any) -> tuple[dict, bool, bool]:
     if not isinstance(value, Mapping):
         _fail("invalid_continuation")
-    dependency = value.get("kind") == SESSION_RUNTIME_DEPENDENCY_KIND
     decision_kind = value.get("kind") == SESSION_RUNTIME_DECISION_KIND
     decision_version = decision_kind and value.get("schema_version") in (
         _DECISION_VERSION,
         4,
         _MUTATION_DECISION_VERSION,
     )
-    repeated = dependency and value.get("schema_version") == _REPEATED_DEPENDENCY_VERSION
-    mixed = dependency and value.get("schema_version") == _MIXED_DEPENDENCY_VERSION
     resource = (
         value.get("kind") == SESSION_RUNTIME_CONTINUATION_KIND
         and value.get("schema_version") == _RESOURCE_PROGRESS_VERSION
     )
-    keys = _TOP_KEYS | {"completed_spawn_refs"} if dependency else _TOP_KEYS
-    if repeated or mixed:
-        keys |= {"completed_wait_refs", "prior_checkpoint_ref", "prior_effect_count"}
-    if mixed:
-        keys |= {"completed_effect_refs"}
+    keys = _TOP_KEYS
     if resource:
         keys |= {"completed_effect_refs", "prior_checkpoint_ref", "prior_effect_count"}
     if decision_kind:
@@ -223,25 +185,22 @@ def _variant(value: Any) -> tuple[dict, bool, bool, bool, bool, bool]:
     body = _record(value, keys, "continuation")
     if isinstance(body["schema_version"], bool) or (
         body["schema_version"] != SESSION_RUNTIME_CONTINUATION_SCHEMA_VERSION
-        and not repeated
         and not decision_version
-        and not mixed
         and not resource
     ):
         _fail("unsupported_continuation_schema_version")
     if (
         body["kind"] != SESSION_RUNTIME_CONTINUATION_KIND
-        and not dependency
         and not decision_version
     ):
         _fail("unsupported_continuation_kind")
 
-    return body, dependency, repeated, decision_kind, mixed, resource
+    return body, decision_kind, resource
 
 
 def _normalize_quota_wrapper(value: Mapping) -> dict[str, Any]:
     base = value.get("base_schema_version")
-    if type(base) is not int or base not in (1, 2, 3, 4, 5, 6, _RESOURCE_PROGRESS_VERSION):
+    if type(base) is not int or base not in (1, 3, 4, 6, _RESOURCE_PROGRESS_VERSION):
         _fail("invalid_quota_base_version")
     body = {
         key: item
@@ -277,16 +236,9 @@ def _validate_resource_position(resource, effects, position, predecessor, prior_
 
 
 def _normalize_base(value: Any) -> dict[str, Any]:
-    body, dependency, repeated, decision_kind, mixed, resource = _variant(value)
+    body, decision_kind, resource = _variant(value)
+    progressed = decision_kind or resource
 
-    spawns = _normalize_completed_spawns(body["completed_spawn_refs"]) if dependency else None
-    waits = (
-        _normalize_completed_spawns(body["completed_wait_refs"], waits=True)
-        if repeated or (mixed and body["completed_wait_refs"])
-        else []
-    )
-    if mixed and not isinstance(body["completed_wait_refs"], list):
-        _fail("invalid_completed_spawn_refs")
     decision = _normalize_decision(body["decision"]) if decision_kind else None
     mutation = body["schema_version"] == _MUTATION_DECISION_VERSION
     if (
@@ -300,41 +252,17 @@ def _normalize_base(value: Any) -> dict[str, Any]:
         or (mutation and body["approval_inputs_ref"] is not None)
         else None
     )
-    effects = (
-        _normalize_completed_effects(body["completed_effect_refs"])
-        if decision_kind or mixed or resource
-        else []
-    )
-    child_refs = [*(spawns or []), *waits]
-    all_refs = effects if mixed else [*child_refs, *effects]
-    spawn_count = len(all_refs)
+    effects = _normalize_completed_effects(body["completed_effect_refs"]) if progressed else []
     prior_count = (
-        _integer(
-            body["prior_effect_count"], "prior_effect_count", minimum=1, maximum=spawn_count - 1
-        )
-        if repeated
+        _integer(body["prior_effect_count"], "prior_effect_count", maximum=len(effects))
+        if progressed
         else 0
     )
-    if decision_kind or mixed or resource:
-        prior_count = _integer(
-            body["prior_effect_count"], "prior_effect_count", maximum=len(effects)
-        )
     predecessor = (
         _normalize_predecessor(body["prior_checkpoint_ref"])
-        if repeated
-        or ((decision_kind or mixed or resource) and body["prior_checkpoint_ref"] is not None)
+        if progressed and body["prior_checkpoint_ref"] is not None
         else None
     )
-    if repeated and (
-        len({ref["call_id"] for ref in all_refs}) != spawn_count
-        or any(
-            ref["child_work_id"] not in {spawn["child_work_id"] for spawn in (spawns or [])}
-            for ref in waits
-        )
-    ):
-        _fail("invalid_dependency_predecessor")
-    if mixed:
-        _validate_mixed_effects(body, spawns or [], waits, effects)
     normalized_identity = _normalize_identity(body["identity"])
     shared = normalize_continuation_context_fields(
         work_id=normalized_identity["work_id"],
@@ -355,14 +283,12 @@ def _normalize_base(value: Any) -> dict[str, Any]:
     normalized_canonical = _normalize_canonical_refs(body["canonical_refs"])
     if normalized_canonical["turn_ref"]["stream_id"] != normalized_attempt["stream_id"]:
         _fail("turn_ref_stream_mismatch")
-    normalized_position = _normalize_position(
-        body["position"], spawn_count, decision=decision_kind or mixed or resource
-    )
+    normalized_position = _normalize_position(body["position"], len(effects), decision=progressed)
     normalized_pending = _normalize_pending_call(
         body["pending_call"], normalized_position["ordered_call_ids"][0]
     )
 
-    normalized_wait = _normalize_wait(body["wait"], normalized_pending["call_id"], spawns)
+    normalized_wait = _normalize_wait(body["wait"], normalized_pending["call_id"])
     eligibility_input = _record(body["eligibility"], _ELIGIBILITY_KEYS, "eligibility")
     if decision:
         if predecessor is None and prior_count != 0:
@@ -376,24 +302,16 @@ def _normalize_base(value: Any) -> dict[str, Any]:
         )
     normalized_eligibility = _normalize_eligibility(
         eligibility_input,
-        spawn_count - prior_count,
+        len(effects) - prior_count,
         decision_started=decision["execution_started"]
         if decision
-        else (False if mixed or resource else None),
+        else (False if resource else None),
     )
     _validate_resource_position(
         resource, effects, normalized_position, predecessor, prior_count, wait=normalized_wait
     )
-    if spawns is not None:
-        _validate_dependency_position(
-            child_refs,
-            normalized_identity,
-            normalized_position,
-            normalized_pending,
-        )
     return {
         "schema_version": body["schema_version"],
-        **({"completed_effect_refs": effects} if mixed else {}),
         **(
             {
                 "completed_effect_refs": effects,
@@ -416,16 +334,6 @@ def _normalize_base(value: Any) -> dict[str, Any]:
             if decision
             else {}
         ),
-        **(
-            {
-                "completed_wait_refs": waits,
-                "prior_checkpoint_ref": predecessor,
-                "prior_effect_count": prior_count,
-            }
-            if repeated or mixed
-            else {}
-        ),
-        **({"completed_spawn_refs": spawns} if spawns is not None else {}),
         "identity": normalized_identity,
         "source_attempt": normalized_attempt,
         "authority": shared["authority"],
@@ -483,7 +391,6 @@ __all__ = [
     "MAX_CONTINUATION_BODY_BYTES",
     "MAX_CONTINUATION_TOOL_CALLS",
     "SESSION_RUNTIME_CONTINUATION_KIND",
-    "SESSION_RUNTIME_DEPENDENCY_KIND",
     "SESSION_RUNTIME_DECISION_KIND",
     "SESSION_RUNTIME_CONTINUATION_SCHEMA_VERSION",
     "decode_continuation_checkpoint",

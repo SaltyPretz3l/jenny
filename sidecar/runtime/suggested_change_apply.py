@@ -296,7 +296,9 @@ def _resolve_target(root: Path, raw: str) -> tuple[Path, str]:
     relative = Path(os.path.relpath(real, root)).as_posix()
     if relative in {"", "."}:
         raise _Refusal("refused", "path_invalid")
-    if is_reserved_internal_path(relative):
+    from sidecar.ai.tools.builtins.git_protected_paths import git_protected_place
+
+    if is_reserved_internal_path(relative) or git_protected_place(relative, root):
         raise _Refusal("refused", "reserved_path")
     return real, relative
 

@@ -151,25 +151,37 @@ function resolveChildExitCode(code, signal) {
   return code ?? (signal ? 1 : 0);
 }
 
-// Sketch blocks draw from sketch-frame.bundle.js (vendor/sketchy, built by scripts/build/build-sketch.js).
-// A stale or missing bundle only costs the drawings: blocks then show their source, so a failed build
-// prints one line and the app still starts. The stamp check is read-only; esbuild runs in a child
-// process only when a build is due.
-function buildSketchBundlesForLaunch() {
+// Generated bundles whose absence only costs one feature: a failed build prints one line and the app still
+// starts. The stamp check is read-only; esbuild runs in a child process only when a build is due.
+function buildOptionalBundleForLaunch({ script, isCurrentExport, failure }) {
   try {
-    const { isSketchBundleCurrent } = require('./scripts/build/build-sketch');
-    if (isSketchBundleCurrent()) return;
-    const result = spawnSync(process.execPath, [path.join(__dirname, 'scripts', 'build', 'build-sketch.js')], {
+    if (require(`./scripts/build/${script}`)[isCurrentExport]()) return;
+    const result = spawnSync(process.execPath, [path.join(__dirname, 'scripts', 'build', `${script}.js`)], {
       cwd: __dirname,
       encoding: 'utf8',
       windowsHide: true,
     });
     if (result.status === 0) return;
     const detail = String(result.error?.message || result.stderr || '').trim().split(/\r?\n/)[0] || `exit ${result.status}`;
-    console.warn(`Jenny launcher could not build the sketch bundles; sketch blocks will show their source. ${detail}`);
+    console.warn(`${failure} ${detail}`);
   } catch (error) {
-    console.warn(`Jenny launcher could not build the sketch bundles; sketch blocks will show their source. ${String((error && error.message) || error)}`);
+    console.warn(`${failure} ${String((error && error.message) || error)}`);
   }
+}
+
+// Sketch blocks draw from sketch-frame.bundle.js (vendor/sketchy); the Team Live tab draws 3D models with
+// live-3d.bundle.js (three.js).
+function buildOptionalBundlesForLaunch() {
+  buildOptionalBundleForLaunch({
+    script: 'build-sketch',
+    isCurrentExport: 'isSketchBundleCurrent',
+    failure: 'Jenny launcher could not build the sketch bundles; sketch blocks will show their source.',
+  });
+  buildOptionalBundleForLaunch({
+    script: 'build-live-3d',
+    isCurrentExport: 'isLive3dBundleCurrent',
+    failure: 'Jenny launcher could not build the 3D viewer bundle; 3D models will not be drawn.',
+  });
 }
 
 function launch() {
@@ -187,7 +199,7 @@ function launch() {
     process.exit(1);
   }
 
-  buildSketchBundlesForLaunch();
+  buildOptionalBundlesForLaunch();
 
   let launchOptions;
   try {

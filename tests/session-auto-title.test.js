@@ -134,6 +134,13 @@ test('eligibility: the first reply of an untouched chat', (t) => {
   assert.equal(isTitleEligible({}), false);
 });
 
+test('row 257: a helper session is never eligible for a model-written title; the same chat as an ordinary one is', (t) => {
+  const { store } = fixture(t);
+  const ordinary = store.getSession(seedChat(store));
+  assert.equal(isTitleEligible(ordinary), true);
+  assert.equal(isTitleEligible({ ...ordinary, session_type: 'helper' }), false);
+});
+
 test('eligibility: the stored user text and title agree with a real send', (t) => {
   const { store } = fixture(t);
   for (const prompt of [

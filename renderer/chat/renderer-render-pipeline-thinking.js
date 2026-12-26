@@ -37,7 +37,7 @@
   // renderer-error-recovery-utils.js, which this pipeline does not load): a
   // stop the person or Jenny's own closing caused is the square stopped dot,
   // never the red "!" (live gate F9 recheck, 2026-10-05).
-  const calmRecoveryClasses = new Set(['app_restart', 'app_restart_rerun', 'run_mode_changed', 'input_changed', 'cancelled', 'denied']);
+  const calmRecoveryClasses = new Set(['app_restart', 'app_restart_rerun', 'run_mode_changed', 'input_changed', 'approval_expired', 'cancelled', 'denied']);
   function createThinkingPipeline(deps) {
     const {
       state,

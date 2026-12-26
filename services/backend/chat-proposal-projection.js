@@ -85,11 +85,12 @@ function legacyActions(record, state, ctx) {
     actions.test_first = restoredGate(record, choiceAvailability(state, gate, true));
   } else {
     // Offline lockdown withholds run_command from model turns, so it withholds Run too (Copy stays).
-    actions.run = restoredGate(record, choiceAvailability(state, { ...gate, lockdown: ctx.lockdown === true }, ctx.commandRunSupported === true));
-    // A sandbox Run while the sandbox is not ready can only fail: Copy only, and say why.
-    if (actions.run.available && record.binding.command.backend === 'docker' && ctx.commandSandboxReady === false) {
-      actions.run = availability(false, 'sandbox_not_ready');
-    }
+    // A sandbox Run while the sandbox is off or not ready can only fail: Copy only, and say why (switching it also
+    // restarts the engine, which then supports no Run for a moment; the sandbox is still the reason to give).
+    const noSandbox = record.binding.command.backend === 'docker' && ctx.commandSandboxReady === false;
+    actions.run = choiceAvailability(state, { ...gate, lockdown: ctx.lockdown === true }, noSandbox || ctx.commandRunSupported === true);
+    if (actions.run.available && noSandbox && record.restore_requires_confirmation !== true) actions.run = availability(false, 'sandbox_not_ready');
+    actions.run = restoredGate(record, actions.run);
     // Row 106: a card proposed for the other sandbox mode keeps Copy only until the mode matches again.
     if (actions.run.available && record.binding.command.backend === 'docker' && ctx.commandSandboxWorkspace
       && (record.binding.command.workspace || 'copy') !== ctx.commandSandboxWorkspace) {

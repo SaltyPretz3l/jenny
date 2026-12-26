@@ -19,7 +19,7 @@ def _read_fixture(name: str, pages: str) -> dict[str, object]:
     result = read_media_file(
         FIXTURES / name,
         relative_path=name,
-        pages_argument=pages,
+        arguments={"pages": pages},
         authorized_root=FIXTURES,
     )
     return json.loads(result.output)

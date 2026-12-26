@@ -354,6 +354,10 @@
     return source.filter((artifact, index) => latestIndexByKey.get(artifactDedupKey(artifact, index)) === index);
   }
 
+  // Row 239 F5: a running turn rebuilds this list for every new message, and nearly every tool result is plain text
+  // that never earns an entry. The answer is kept per result object, for the text and tool it was read from.
+  const plainToolResults = new WeakMap();
+
   function buildArtifactsFromMessages(messages, options = {}) {
     const sessionId = String(options.sessionId || '').trim();
     const list = Array.isArray(messages) ? messages : [];
@@ -403,6 +407,8 @@
       const pairedToolContext = callId ? toolCallsById.get(callId) || null : null;
       const pairedToolCall = pairedToolContext?.toolCall || null;
       const toolName = String(toolResult?.tool_name || pairedToolCall?.tool_name || 'Tool').trim() || 'Tool';
+      const plain = plainToolResults.get(toolResult);
+      if (plain && plain.output === toolResult.output_text && plain.toolName === toolName && !toolResult.generated_artifacts?.length) continue;
       const artifactSourceMessageId = String(pairedToolContext?.sourceMessageId || sourceMessageId).trim() || sourceMessageId;
       // Raw entries ride along: the generation details read provenance the normalized metadata drops.
       const generatedEntries = (Array.isArray(toolResult?.generated_artifacts) ? toolResult.generated_artifacts : [])
@@ -508,6 +514,7 @@
         diff: toolResult?.metadata?.diff && typeof toolResult.metadata.diff === 'object' ? toolResult.metadata.diff : null,
       };
       if (extractMermaidSourceFromToolArtifact(toolArtifact)) artifacts.push(toolArtifact);
+      else plainToolResults.set(toolResult, { output: toolResult.output_text, toolName });
     }
     return sortArtifactsNewestFirst(dedupeProjectedArtifacts(artifacts));
   }

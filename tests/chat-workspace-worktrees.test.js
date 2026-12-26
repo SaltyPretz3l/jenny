@@ -72,6 +72,7 @@ function createFixture({ hostMode = 'desktop', sandbox = false } = {}) {
     data: { workspace_id: 'root_1', scope: 'working_tree', ref: 'main', head: 'abc1234567', branch: 'main', files: [], file_count: 0, additions: 0, deletions: 0 },
   };
   const emitted = [];
+  const copies = { port: null };
   const service = new ChatWorkspaceService({
     viewStore: createWorkspaceViewStore(sessionStore),
     getStore: () => sessionStore,
@@ -81,6 +82,7 @@ function createFixture({ hostMode = 'desktop', sandbox = false } = {}) {
     getProject: (pid) => projectService.get(pid),
     getWorktreeEntries: () => registryService.listAll(),
     getWorktreeService: () => worktreeService,
+    getHelperWorktrees: () => copies.port,
     isSessionBusy: () => busy,
     getExecutionEnvironment: () => (hostMode === 'server' ? 'hosted' : (sandbox ? 'sandbox' : 'local')),
     changeSummary: { listChanges: async () => changeSummaryResult },
@@ -89,7 +91,7 @@ function createFixture({ hostMode = 'desktop', sandbox = false } = {}) {
   });
 
   return {
-    dir, repoRoot, extWtRoot, project, session, sessionStore, worktreeService, service, emitted,
+    dir, repoRoot, extWtRoot, project, session, sessionStore, worktreeService, service, emitted, copies,
     setBusy: (value) => { busy = value; },
     setChangeSummary: (next) => { changeSummaryResult = next; },
     getListCalls: () => listCalls,
@@ -118,6 +120,31 @@ describe('ChatWorkspaceService worktree switcher (Row 237 Slice 3)', () => {
     assert.equal(res.summary.environment.data.branch, null);
     assert.equal(res.summary.environment.data.detached, true);
     assert.equal(res.summary.environment.data.head, 'a1b2c3d49999');
+  });
+
+  test('a copy a helper left says what is in it, and its delete passes on what the owner saw', async (t) => {
+    const f = createFixture();
+    t.after(() => f.cleanup());
+    const made = await f.worktreeService.createWorktree({ workspaceRoot: f.repoRoot, name: 'tidy-1', branch: 'jenny-helper/tidy-1' });
+    const id = made.worktree.id;
+    const calls = [];
+    const copy = { files: 4, ignored: 0, digest: 'a'.repeat(64) };
+    f.copies.port = {
+      leftCopies: async (root, ids) => { calls.push(['list', root, ids]); return new Map([[id, copy]]); },
+      deleteLeftCopy: async (root, request) => { calls.push(['delete', root, request]); return request.digest === copy.digest ? { ok: true } : { ok: false, reason: 'copy_changed' }; },
+    };
+    const request = { schema_version: 1, session_id: f.session.id };
+    const { worktrees } = await f.service.listWorktrees(request);
+    assert.deepEqual(worktrees.filter((row) => row.helper_copy).map((row) => [row.select_id, row.helper_copy]), [[id, copy]]);
+    const ask = { ...request, worktree_id: id, digest: copy.digest };
+    assert.equal((await f.service.deleteHelperWorktree(ask)).ok, true);
+    assert.equal((await f.service.deleteHelperWorktree({ ...ask, digest: 'b'.repeat(64) })).reason, 'copy_changed');
+    assert.equal((await f.service.deleteHelperWorktree({ ...ask, digest: 'a' })).reason, 'invalid_request');
+    assert.equal((await f.service.deleteHelperWorktree({ ...ask, path: f.repoRoot })).reason, 'invalid_request');
+    assert.deepEqual(calls.map((call) => call[0]), ['list', 'delete', 'delete']);
+    assert.deepEqual(calls[1][2], { worktreeId: id, digest: copy.digest });
+    f.copies.port.leftCopies = async () => { throw new Error('unreadable'); };
+    assert.equal((await f.service.listWorktrees(request)).ok, true, 'the menu still lists');
   });
 
   test('listWorktrees and selectWorktree bind external worktree, emit onChanged, and return to main (F4)', async (t) => {

@@ -60,6 +60,8 @@
     return {
       get: () => liveSessionId,
       isAhead: () => restoredAhead,
+      // The composer still holds this session's draft: a click in the chat list names the next session before the capture.
+      holds: (sessionId) => Boolean(liveSessionId) && !restoredAhead && liveSessionId === normalizeId(sessionId),
       // A live capture read the composer for `sessionId`.
       noteCapture(sessionId) {
         liveSessionId = normalizeId(sessionId);

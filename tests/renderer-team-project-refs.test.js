@@ -189,7 +189,7 @@ test('a team message carries refs only when there are chips; a refusal keeps the
   await flush();
   assert.deepEqual(m.sent('conversationMessagePost')[1].refs, [{ kind: 'conversation', session_id: S2 }]);
   assert.deepEqual(chips(m), ['Chat Blog post draft']);
-  assert.equal(m.q('.team-drive__note').textContent, 'One of the links in this message points at something you cannot open. Remove it and send again.');
+  assert.equal(m.q('[data-outbox] .team-failed').textContent, 'Not sent. One of the links in this message points at something you cannot open. Remove it and send again.');
   type(m, 'ok now');
   key(m, field(m), 'Enter');
   await flush();
@@ -437,6 +437,19 @@ test('L74.8: a decided approval\'s receipt (under its turn, and below the timeli
   assert.ok(m.q('[data-conv-region="live"] .team-conv__receipts .team-plan-thread .team-thread-link'), 'a receipt heard live has it too');
 });
 
+test('an Allow whose file had changed leaves a Not run line under its turn, in place of the withdrawal heard live', async (t) => {
+  const tool = message('t1', 'assistant', '', { kind: 'tool_use', turn_id: 'turn_1', tool_call: { call_id: 'call_t1', tool_name: 'edit_file', input_json: '{}', status: 'pending_approval' } });
+  const turn = [message('u1', 'user', 'Edit it', { author: { kind: 'member', member_id: DOT }, turn_id: 'turn_1' }), tool];
+  const receipt = { seq: 1, session_id: S1, outcome: 'changed', tool_name: 'edit_file', call_id: 'call_t1', approval_id: 'approval_x_s_call_t1', approver_member_id: MAYA, prompter_member_id: DOT, decided_at: '2026-11-12T10:32:00.000Z' };
+  const m = mountConv(t, { open: { ok: true, snapshot: snapshot({ messages: turn, receipts: [receipt] }) } });
+  await flush();
+  m.event('decision_changed', { stream_id: 's', approval_id: 'approval_x_s_call_t1' });
+  await flush();
+  const text = globalThis.document.getElementById('root').textContent;
+  assert.match(text, /Not run: Maya[^.]* allowed this at [^,]+, but the file had changed while it waited\. Nothing was written\./);
+  assert.doesNotMatch(text, /Withdrawn at/);
+});
+
 test('the @ list takes a pick only from inside itself: a look-alike option elsewhere in the conversation is ignored', async (t) => {
   const m = mountConv(t);
   await flush();
@@ -478,6 +491,7 @@ test('the file pane opened at a line shows the file as source with that line mar
   t.after(() => { for (const [k, v] of saved) { if (v === undefined) delete globalThis[k]; else globalThis[k] = v; } });
   const scrolled = [];
   dom.window.Element.prototype.scrollIntoView = function scrollIntoView() { scrolled.push(this.getAttribute('data-preview-line')); };
+  dom.window.Element.prototype.getBoundingClientRect = function rect() { return { top: this.hasAttribute('data-preview-line') ? 520 : 100 }; };
   const { createPane } = require('../renderer/team/renderer-team-project-file-pane');
   const call = async (method) => (method === 'projectFileRead' ? { ok: true, path: 'docs/a.md', size: 8, text: 'a\nb\nc\nd', truncated: false, binary: false } : files('docs/a.md'));
   const pane = createPane({ el: dom.window.document.getElementById('pane'), teamId: OTHER, projectId: P1, call, path: 'docs/a.md', line: 3 });
@@ -485,7 +499,9 @@ test('the file pane opened at a line shows the file as source with that line mar
   await flush();
   const row = dom.window.document.querySelector('[data-preview-line="3"]');
   assert.ok(row, 'a Markdown file opened at a line shows as source');
-  assert.deepEqual([row.classList.contains('is-cited'), row.getAttribute('aria-current'), scrolled.includes('3')], [true, 'true', true]);
+  assert.deepEqual([row.classList.contains('is-cited'), row.getAttribute('aria-current')], [true, 'true']);
+  assert.deepEqual(scrolled, [], 'scrollIntoView would move the whole Team view');
+  assert.equal(row.closest('[tabindex]').scrollTop, 420, 'the pane itself scrolls to the line');
 });
 
 test('C7: Board chip marks data-chip-idle="true" when none is picked and clears it once a board is selected', async (t) => {

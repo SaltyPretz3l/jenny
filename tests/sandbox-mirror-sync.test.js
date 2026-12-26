@@ -168,6 +168,13 @@ test('credential files and folders are not scanned into the mirror and are liste
   assert.equal(stage.index.has('.aws/credentials'), false);
   assert.ok(stage.skipped.every((item) => item.reason !== 'sensitive' || stage.omitted.some((listed) => listed.path === item.path)));
 });
+test('a bare repository inside the folder never enters the mirror, whatever it is called', async (t) => {
+  const setup = await fixture(t);
+  for (const name of ['HEAD', 'objects/pack/p.pack', 'refs/heads/main']) await write(path.join(setup.root, 'old-store', ...name.split('/')), 'x');
+  await write(path.join(setup.root, 'refs', 'notes.md'), 'an ordinary folder');
+  const files = Object.keys(await staged(await stageMirrorSync({ ...setup, omitSensitive: true })));
+  assert.deepEqual(files.filter((name) => /^(?:old-store|refs)\b/u.test(name)), ['refs/notes.md']);
+});
 test('an index that already lists .env stages a delete for it and for a credential folder', async (t) => {
   const setup = await fixture(t);
   await write(path.join(setup.root, '.env'), 'A=1');

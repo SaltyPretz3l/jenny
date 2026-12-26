@@ -24,7 +24,9 @@
   const LOCATIONS = Object.freeze({
     jennyBoardModel: '../../../services/boards/board-model',
     jennyWorkbenchLayoutModel: '../../../shared/workbench-layout-model',
+    jennyWorkbenchLayoutOps: '../../shared/workbench-layout-ops',
     rendererIdeWorkbench: '../renderer-ide-workbench',
+    rendererChatRightStack: '../../chat/renderer-chat-right-stack',
     inventoryActionButton: '../../inventory/action-button',
     inventoryCanvasSurface: '../../inventory/canvas-surface',
     inventoryBoardCard: '../../inventory/board-card',
@@ -111,7 +113,7 @@
     const list = listMod.createBoardListView({
       document: doc, actionButton, startInlineTitleEdit: mod('inventoryInlineTitleEditor').startInlineTitleEdit,
       handlers: {
-        onOpen: (id) => { void openBoard(id); },
+        onOpen: (id) => { bench.workbench.showEditor(); void openBoard(id); }, // a list covering a narrow page makes way
         onCreate: () => { void createBoard(); },
         onRename: (id, name) => renameBoard(id, name),
         onDuplicate: (id) => { void duplicateBoard(id); },
@@ -145,7 +147,7 @@
     container.appendChild(rootEl);
     let chatDock = null;
     const bench = mod('rendererBoardPageWorkbench').createBoardPageWorkbench({
-      workbenchUtils: mod('rendererIdeWorkbench'), layoutModel, store: layoutStore, rootEl, centreEl: views.element, listEl: list.element, jt,
+      workbenchUtils: mod('rendererIdeWorkbench'), rightStackUtils: mod('rendererChatRightStack'), layoutOps: mod('jennyWorkbenchLayoutOps'), layoutModel, store: layoutStore, rootEl, centreEl: views.element, listEl: list.element, jt, isTeam: () => Boolean(project.team),
       onLayoutChange: () => { if (chatDock) chatDock.sync(); teamCall('sync'); scheduleRender(); }, // a column change moves the canvas width: the toolbar re-measures
     });
     // The chat beside the board (slice C1): the app's one chat dock, held here while the Board is on screen.
@@ -279,6 +281,11 @@
       if (doc === true || docFor !== openId) await loadDoc();
       views.sync(); // the view this project was left in
       syncChat();
+      if (renameNew && !disposed && token === listToken && boards.some((board) => board.id === renameNew)) {
+        const id = renameNew;
+        renameNew = '';
+        list.beginRename(id);
+      }
     }
 
     async function openBoard(id) {
@@ -290,6 +297,7 @@
       syncChat();
     }
 
+    let renameNew = '';
     async function createBoard() {
       if (!source || creating) return;
       creating = true; drawList();
@@ -302,8 +310,8 @@
       if (!result.ok) { notify(refusalText(result), { tone: 'warning' }); return; }
       openId = result.board.id;
       layoutStore.saveOpenBoard(project.id, openId);
+      renameNew = openId; // the newest list read opens the name box: the `created` event can start one that replaces this one
       await loadList({});
-      if (!disposed) list.beginRename(result.board.id);
     }
 
     async function duplicateBoard(id) {

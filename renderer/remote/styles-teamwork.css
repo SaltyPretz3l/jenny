@@ -1,0 +1,19 @@
+/* Running a team from the phone (row 277, Wave 5). Concatenated by scripts/build-remote-pwa.js. */
+
+/* Holding a chat's words opens what can be done to it, so the phone must not select them or raise its own menu. */
+.rp-teamchat { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+/* The one button at the end of an invite's or a rule's row, at a finger's size. */
+.rp-teamrow__act { flex: none; min-block-size: 44px; }
+
+/* The way to a new conversation stands clear of the rows above it. */
+.rp-team__section > .rp-card { margin-block-start: var(--space-5); }
+
+/* Tickets */
+/* News is not something that waits for the person, so it is not the amber of a waiting dot. */
+.rp-ticket .rp-dot[data-tone="news"] { background: var(--accent-primary); }
+.rp-ticket__title { margin: var(--space-4) var(--rp-gutter) var(--space-6); font-size: var(--font-size-title); line-height: 1.3; overflow-wrap: anywhere; }
+.rp-ticket__pad { margin-inline: var(--rp-gutter); margin-block-end: var(--space-6); overflow-wrap: anywhere; }
+/* The words and buttons stand in the card itself, with the sheet's own gutter. */
+.rp-ticket__suggest { padding-block-start: var(--space-6); overflow-wrap: anywhere; }
+.rp-ticket__suggest p { margin: 0; }
+.rp-ticket__who { margin: 0 0 var(--space-2); color: var(--text-primary); font-size: var(--font-size-footnote); font-weight: 600; }

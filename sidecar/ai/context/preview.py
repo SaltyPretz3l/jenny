@@ -24,6 +24,7 @@ from sidecar.ai.context.preview_breakdown import (
     breakdown_detail_or_none,
     preview_context_rows,
 )
+from sidecar.ai.context.retained_rows import preview_added_rows
 from sidecar.ai.context.token_budget import (
     CharEstimationBackend,
     apply_budget_check,
@@ -51,6 +52,7 @@ from sidecar.ai.routing.turn_prompt import (
     count_full_tool_schemas,
     is_sub_agent_surface,
 )
+from sidecar.ai.routing.vision_turn import image_token_limit
 from sidecar.runtime.chat_decision_support import (
     apply_request_tool_trim,
     resolve_request_tool_contract,
@@ -126,6 +128,8 @@ def preview_context(
     history = compact_semantic_messages_with_report(
         reframe_tool_history_messages(history, config=config)
     ).messages
+    # A local engine is sent earlier turns' rows again, up to 25k tokens: the ring counts them.
+    history = preview_added_rows(kernel, request, history)
     inner_backend = kernel._tokenizer_backend() or CharEstimationBackend()
     flags = config.feature_flags or {}
     search = bool(
@@ -250,6 +254,8 @@ def preview_context(
         "compact_at_reason": compact_reason,
         # Window space held back above the compaction point.
         "reserve_tokens": capacity - compact_at if capacity and compact_at is not None else None,
+        # What one picture in the draft can cost here; the renderer counts the draft itself.
+        "image_token_limit": image_token_limit(kernel._engine),
         "breakdown": counts,
         "breakdown_detail": breakdown_detail_or_none(
             counts=counts,

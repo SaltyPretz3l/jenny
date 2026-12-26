@@ -342,6 +342,12 @@
       return isSessionStreaming(normalizedSessionId);
     }
 
+    function park(queuedSend) {
+      getOrCreateSendOutbox(state).replace(queuedSend, { status: 'needs_review' });
+      renderComposerState();
+      renderMessages();
+    }
+
     function restoreQueuedSendDraft(sessionId) {
       const queuedSend = getQueuedSendFromState(state, sessionId);
       if (!queuedSend) {
@@ -353,9 +359,7 @@
         || sessionQueue.getQueuedAttachments(state, sessionId).length > 0
         || Boolean(deps.getImageEditDraftController?.()?.snapshot(sessionId));
       if (hasNewerComposerWork) {
-        getOrCreateSendOutbox(state).replace(queuedSend, { status: 'needs_review' });
-        renderComposerState();
-        renderMessages();
+        park(queuedSend);
         return null;
       }
       const imageEdit = queuedSend.meta?.imageEditSnapshot;
@@ -376,6 +380,21 @@
       return queuedSend;
     }
 
+    // JB-258: the Stop of a chat the user has left cannot restore its queued follow-up into the live composer,
+    // which belongs to another chat; it parks the entry as needs_review instead, so it waits in that chat's queue
+    // and is never sent by the next turn's drain. `expectedId` limits it to the entry queued when Stop was pressed.
+    // JB-281: the follow-ups queued behind it are parked too: the user is not looking at that chat, so the cancelled
+    // turn's terminal must not drain the second one in the head's place.
+    function parkQueuedSend(sessionId, expectedId = null) {
+      const queuedSend = getQueuedSendFromState(state, sessionId);
+      if (!queuedSend || (expectedId && queuedSend.id !== expectedId)) return null;
+      if (queuedSend.status !== 'needs_review') park(queuedSend);
+      for (const entry of getOrCreateSendOutbox(state).list(sessionId)) {
+        if (entry.id !== queuedSend.id && !['needs_review', 'sent', 'taken'].includes(entry.status)) park(entry);
+      }
+      return queuedSend;
+    }
+
     function canQueueForSession(sessionId) {
       const normalizedSessionId = String(sessionId || '').trim();
       // Derive eligibility from isSessionBusy (streaming | preflight |
@@ -390,7 +409,7 @@
       );
     }
 
-    return { isSessionBusy, restoreQueuedSendDraft, canQueueForSession };
+    return { isSessionBusy, restoreQueuedSendDraft, parkQueuedSend, canQueueForSession };
   }
 
   function reconcileAcceptedRegenerate(payload = {}, callbacks = {}) {

@@ -424,7 +424,7 @@ test('renderer renders run_command with empty output fallback and exit badge', a
   const block = window.document.querySelector('[data-call-id="call-bash-empty"]');
   const header = block.querySelector('.tool-call-header');
   const details = block.querySelector('.tool-call-details');
-  assert.equal(block.querySelector('.tool-call-name').textContent.trim(), 'Bash');
+  assert.equal(block.querySelector('.tool-call-name').textContent.trim(), 'Run command');
   assert.match(block.querySelector('.tool-call-summary').textContent, /exit 0/);
   assert.equal(header.getAttribute('aria-expanded'), 'false');
   assert.equal(details.hidden, true);

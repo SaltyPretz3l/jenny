@@ -435,11 +435,12 @@ test('P4 git rows: labels, the repo gate and their actions', async () => {
     quickpicks: { openDeleteBranchPicker: () => ran.push('deleteBranch'), openStashPicker: (mode) => ran.push(['stash', mode]) },
   };
   const { registry, calls } = setup({
-    gitFeature: { getActions: () => actions, commitFromPalette: (opts) => ran.push(['commit', opts.amend]) },
+    gitFeature: { getActions: () => actions, commitFromPalette: (opts) => ran.push(['commit', opts.amend]), runNetworkStep: (op) => ran.push(['network', op]) },
   });
   const labels = {
     'ide:git-stage-all': 'Git: Stage All Changes', 'ide:git-unstage-all': 'Git: Unstage All Changes',
     'ide:git-discard-all': 'Git: Discard All Changes', 'ide:git-commit': 'Git: Commit', 'ide:git-commit-amend': 'Git: Commit (Amend)',
+    'ide:git-fetch': 'Git: Fetch', 'ide:git-pull': 'Git: Pull', 'ide:git-push': 'Git: Push',
     'ide:git-open-changes': 'Git: Open Changes', 'ide:git-open-staged-changes': 'Git: Open Staged Changes',
     'ide:git-delete-branch': 'Git: Delete Branch...', 'ide:git-apply-stash': 'Git: Apply Stash...',
     'ide:git-pop-stash': 'Git: Pop Stash...', 'ide:git-drop-stash': 'Git: Drop Stash...',
@@ -451,8 +452,9 @@ test('P4 git rows: labels, the repo gate and their actions', async () => {
   for (const id of Object.keys(labels)) assert.equal(outside.has(id), false, `${id} hidden outside a repo`);
   for (const id of Object.keys(labels)) await runRow(registry, id, repoCtx);
   assert.deepEqual(ran, ['stageAll', 'unstageAll', 'discardAll', ['commit', false], ['commit', true],
+    ['network', 'fetch'], ['network', 'pull'], ['network', 'push'],
     ['openChanges', 'src/a.js'], ['openStaged', 'src/a.js'], 'deleteBranch', ['stash', 'apply'], ['stash', 'pop'], ['stash', 'drop']]);
-  assert.deepEqual(calls.panels.slice(-2), [['source-control', undefined], ['source-control', undefined]]);
+  assert.deepEqual(calls.panels.slice(-5), Array(5).fill(['source-control', undefined]));
 });
 
 // Row 82 P4 (G2): Toggle Inline Blame flips the persisted pref and re-evaluates; the

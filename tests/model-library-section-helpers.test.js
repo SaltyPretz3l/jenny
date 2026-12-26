@@ -34,6 +34,21 @@ test('merge inputs: the signature tracks the state the last merge read', () => {
   assert.equal(merge.accelerationFlagEnabled(), true);
 });
 
+test('merge inputs: a llama-server model whose server is down is not running, whatever the app last used', () => {
+  const state = { status: { model: 'glimmer' }, features: { featureFlags: { llama_server_acceleration: true } },
+    localEngines: { openaiCompatible: { managed: { enabled: true, perModel: { glimmer: { engine: 'llama-server' } } } } } };
+  let llamaServer = null;
+  const merge = createModelLibrarySectionMerge({ state, sourcesModule, mergeModule, loadFailureReader: reader, windowRef: {},
+    getSourceData: () => ({ llamaServer }), getEngineBlocks: () => null });
+  const shown = (server) => { llamaServer = server; return merge.activeModel(); };
+  assert.equal(shown(null), 'glimmer', 'no status read yet');
+  for (const up of ['starting', 'ready']) assert.equal(shown({ state: up }), 'glimmer');
+  for (const down of ['stopped', 'crashed']) assert.equal(shown({ state: down }), '');
+  assert.equal(shown({ state: 'stopped', identityRetained: true }), 'glimmer', 'parked for an image render');
+  state.status.model = 'qwen3:8b';
+  assert.equal(shown({ state: 'stopped' }), 'qwen3:8b', 'a model on Ollama is not this server');
+});
+
 function liveSyncHarness(overrides = {}) {
   const calls = [];
   const timers = [];

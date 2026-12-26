@@ -3,6 +3,7 @@
 // What the Team proxy lets through (row 229 R4.1): identifier shapes, bounded text, the failure table and the
 // field-by-field projections of a team answer. Pure: no state, no calls to the team service. A team answer is
 // untrusted data; every function here builds a fresh object from named fields and never spreads its input.
+const crypto = require('node:crypto');
 const { remoteError } = require('./remote-errors');
 const { COMMAND_TOOLS, FILE_TOOLS, isDesktopOnlyTool } = require('./remote-policy');
 const { cleanText, projectMessage } = require('./remote-snapshot-projector');
@@ -26,6 +27,7 @@ const ids = Object.freeze({
   session: idOf(/^sess_[A-Za-z0-9_-]{1,123}$/u),
   channel: idOf(/^chan_[A-Za-z0-9_-]{1,160}$/u),
   message: idOf(/^msg_[0-9A-HJKMNP-TV-Z]{26}$/u),
+  file: idOf(/^att_[0-9A-HJKMNP-TV-Z]{26}$/u),
   queue: idOf(/^q_[0-9A-HJKMNP-TV-Z]{26}$/u),
   entry: idOf(/^out_[A-Za-z0-9_-]{16,64}$/u),
   word: idOf(/^[A-Za-z0-9_-]{1,128}$/u),
@@ -58,7 +60,7 @@ function channelKind(id) {
 // The project a project channel or sub-channel belongs to, from its id.
 function projectOfChannel(id) {
   const kind = channelKind(id);
-  if (kind === 'project') return id.slice('chan_project_'.length);
+  if (kind === 'project') return id.slice('chan_'.length);
   if (kind === 'project_sub') return id.slice('chan_psub_'.length, -17);
   return '';
 }
@@ -131,6 +133,9 @@ function conversationRow(row, activity, fallbackProject) {
 const publicRow = ({ since, ...row }) => row;
 const nameFor = (names, memberId) => (memberId ? names.get(memberId) || memberId : '');
 
+const fileRows = (rows) => list(rows, 8).map((row) => (isRecord(row) && ids.file(row.id)
+  ? { file_id: row.id, name: line(row.name, 255) || 'file', size: count(row.size_bytes), image: row.kind === 'image' } : null)).filter(Boolean);
+
 function channelMessage(record, { names, me }) {
   const id = isRecord(record) ? ids.message(record.id) : '';
   if (!id) return null;
@@ -149,6 +154,8 @@ function channelMessage(record, { names, me }) {
   if (count(record.reply_count) > 0) out.reply_count = count(record.reply_count);
   const reactions = reactionRows(record.reactions, me);
   if (reactions.length > 0) out.reactions = reactions;
+  const files = isRecord(record.deleted) ? [] : fileRows(record.attachments);
+  if (files.length > 0) out.files = files;
   if (author.kind === 'jenny') {
     out.jenny = { asked_by: nameFor(names, authorId), served_by: nameFor(names, ids.member(record.served_by)) };
   }
@@ -200,10 +207,27 @@ function approvalRow(entry, parked, ctx) {
     parked,
     can_answer: !reader && !secondEyes,
     second_eyes: secondEyes,
+    display_digest: displayDigestOf(entry, parked),
   };
   const exact = exactOfEntry(entry, parked);
   if (exact) row.exact = exact;
   return row;
+}
+
+// JB-240: sha256 over a fixed-order serialization of what a phone renders for an approval: the row's identity, the
+// tool, the summary and the exact text with its completeness. The phone sends it back with Allow once, and the proxy
+// recomputes it from the host's row as it is now, so a text that changed at the same revision is not allowed.
+function displayDigestOf(entry, parked) {
+  const row = isRecord(entry) ? entry : {};
+  const shown = [
+    ids.printable(row.approval_id),
+    ids.word(row.decision_revision),
+    line(row.tool_name, 128),
+    line(row.summary, 300),
+    Boolean(parked),
+    exactOfEntry(row, Boolean(parked)),
+  ];
+  return crypto.createHash('sha256').update(JSON.stringify(shown), 'utf8').digest('hex');
 }
 
 // The exact text a phone is shown for a team approval, or null.
@@ -289,7 +313,7 @@ function projectSnapshot(raw, ctx) {
 
 // Why the host's current row may not be allowed from a phone: 'stale' when it is gone, changed or no longer parked,
 // 'desktop_only' for a tool a phone never answers, 'cannot_allow' when its text is not whole, null when it may.
-function allowRefusal(snapshot, approvalId, revision) {
+function allowRefusal(snapshot, approvalId, revision, displayDigest) {
   const raw = isRecord(snapshot) ? snapshot : {};
   const match = (entry) => isRecord(entry) && entry.approval_id === approvalId && entry.decision_revision === revision;
   const live = list(raw.pending_approvals, 64).find(match);
@@ -297,6 +321,8 @@ function allowRefusal(snapshot, approvalId, revision) {
   const parked = live ? null : list(raw.parked_approvals, 32).find((entry) => match(entry) && entry.state === 'parked' && !entry.decision);
   const entry = live || parked;
   if (!entry) return 'stale';
+  // What the phone showed is not what the host holds now (or the phone showed nothing): the row is stale for it.
+  if (displayDigest !== displayDigestOf(entry, Boolean(parked))) return 'stale';
   const tool = String(entry.tool_name || '');
   if (isDesktopOnlyTool(tool)) return 'desktop_only';
   return allowBlocked(tool, exactOfEntry(entry, Boolean(parked))) ? 'cannot_allow' : null;
@@ -311,6 +337,7 @@ function refusalError(word) {
 module.exports = {
   allowBlocked,
   allowRefusal,
+  displayDigestOf,
   refusalError,
   TEAM_ROLES,
   PROJECT_ROLES,

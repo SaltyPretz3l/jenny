@@ -391,6 +391,33 @@ test('row 175 round 2: the image answer keeps the read\'s authorization matrix a
   assert.equal(await h.reason(v.op('rae', 'team.project.files.read', { path: '../pic.png' })), 'team_project_path_invalid');
 });
 
+test('row 271: a raw read answers the whole file with its hash, past the cap no bytes, under the read\'s own gates', BOUNDED, async (t) => {
+  const v = await readerView(t);
+  const { h } = v;
+  const read = (relative, extra = { raw: true }) => v.op('rae', 'team.project.files.read', { path: relative, ...extra });
+  const page = Buffer.from(`<!doctype html><p>${'x'.repeat(300 * 1024)}</p>`); // past the reader view's 256 KiB of text
+  const model = Buffer.concat([Buffer.from('glTF'), Buffer.from([2, 0, 0, 0, 0, 255, 0, 7])]);
+  for (const [name, bytes] of [['site/index.html', page], ['models/lamp.glb', model], ['pic.png', PICTURES['pic.png'][1]], ['empty.css', Buffer.alloc(0)]]) {
+    v.write(name, bytes);
+    const answer = await h.ok(read(name));
+    assert.deepEqual([answer.path, answer.size, answer.raw], [name, bytes.length,
+      { sha256: crypto.createHash('sha256').update(bytes).digest('hex'), data_base64: bytes.toString('base64') }], name);
+    for (const key of ['text', 'truncated', 'binary', 'image', 'too_large']) assert.equal(Object.hasOwn(answer, key), false, `${name} ${key}`);
+  }
+  assert.equal((await h.ok(read('site/index.html', {}))).truncated, true, 'a read without raw is unchanged');
+  v.write('big.glb', Buffer.alloc(4 * 1024 * 1024 + 1, 1));
+  const over = await h.ok(read('big.glb'));
+  assert.deepEqual([over.path, over.size, over.too_large, over.raw], ['big.glb', 4 * 1024 * 1024 + 1, true, undefined]);
+  const expected = { owner: 'team_not_found', alice: 'ok', carl: 'ok', rae: 'ok', pia: 'member_pending', bob: 'team_not_found' };
+  for (const [who, want] of Object.entries(expected)) {
+    assert.equal(await v.outcome(who, 'team.project.files.read', { path: 'models/lamp.glb', raw: true }), want, who);
+  }
+  v.write('.env', 'KEY=1');
+  assert.equal(await h.reason(read('../lamp.glb')), 'team_project_path_invalid');
+  assert.notEqual(await v.outcome('rae', 'team.project.files.read', { path: '.env', raw: true }), 'ok');
+  assert.notEqual(await v.outcome('rae', 'team.project.files.read', { path: 'pic.png', raw: 'yes' }), 'ok');
+});
+
 test('row 175 round 2: later pages reuse one walk for 30 seconds; a first page takes a walk no older than 2 seconds', BOUNDED, async (t) => {
   let now = Date.now();
   const v = await readerView(t, { clock: () => now, viewLimits: { pageSize: 2 } });

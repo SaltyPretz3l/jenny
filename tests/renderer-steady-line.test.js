@@ -74,14 +74,14 @@ test('the words for each moment of a running turn', (t) => {
   const cases = [
     [[think('a', 'I will read the file. Then I', true)], ['Thinking', 'I will read the file.', 'active']],
     [[think('a', 'Looking at the', true)], ['Thinking', '', 'active']],
-    [[think('a', 'Done.'), tool('c1', 'run_command', 'running', { command: 'npm test' })], ['Bash', 'Run npm test', 'active']],
-    [[tool('c1', 'run_command', 'awaiting_approval', { command: 'npm test' })], ['Waiting for you', 'Bash · Run npm test', 'pending']],
+    [[think('a', 'Done.'), tool('c1', 'run_command', 'running', { command: 'npm test' })], ['Run command', 'Run npm test', 'active']],
+    [[tool('c1', 'run_command', 'awaiting_approval', { command: 'npm test' })], ['Waiting for you', 'Run command · Run npm test', 'pending']],
     [['c1', 'c2', 'c3'].map((id) => tool(id, 'edit_file', 'awaiting_approval', { path: `${id}.js` })), ['Waiting for you', '3 steps', 'pending']],
     [[tool('q1', 'ask_user', 'pending_user_input')], ['Waiting for you', 'Answer the question above', 'pending']],
     [[tool('p1', 'exit_plan_mode', 'awaiting_approval')], ['Waiting for you', 'Review the plan above', 'pending']],
     [[plan('pending')], ['Waiting for you', 'Review the plan above', 'pending']],
     [[tool('c1', 'read_file', 'completed', { path: 'a.js' })], ['Thinking', '', 'active']],
-    [[tool('c1', 'read_file', 'running', { path: 'a.js' }), tool('c2', 'run_command', 'awaiting_approval', { command: 'ls' })], ['Waiting for you', 'Bash · Run ls', 'pending']],
+    [[tool('c1', 'read_file', 'running', { path: 'a.js' }), tool('c2', 'run_command', 'awaiting_approval', { command: 'ls' })], ['Waiting for you', 'Run command · Run ls', 'pending']],
   ];
   for (const [rows, expected] of cases) {
     const { steady } = fresh(t);
@@ -132,11 +132,11 @@ test('the line keeps its words 600 ms and writes a held change when the hold end
   rig.advance(STEADY_HOLD_MS - 201);
   assert.equal(shown(), 'Read');
   rig.advance(1);
-  assert.equal(shown(), 'Bash', 'the held words are written when the hold ends');
+  assert.equal(shown(), 'Run command', 'the held words are written when the hold ends');
   assert.equal(document.querySelector('[data-steady-line] .turn-activity-label').textContent, 'Run npm test');
   assert.ok(invalidated.includes(document.querySelector('.chat-row[data-row-kind="now_line"]')), 'the row\'s reconcile stamp is dropped');
   assert.equal(wordsOf(render(steady, [tool('c1', 'read_file', 'completed'), tool('c2', 'run_command', 'running', { command: 'npm test' })])).name,
-    'Bash', 'the next render agrees with what was written');
+    'Run command', 'the next render agrees with what was written');
   rig.advance(100);
   paint([tool('c1', 'read_file', 'completed'), tool('c2', 'run_command', 'awaiting_approval', { command: 'npm test' })]);
   assert.equal(shown(), 'Waiting for you', 'a wait for the owner does not wait');
@@ -437,7 +437,7 @@ test('a thinking sentence stays up at reading pace before the next thinking sent
   stepRig.rig.advance(STEADY_HOLD_MS - 201);
   assert.equal(s0.words().name, 'Thinking', 'held for 600 ms from the sentence');
   stepRig.rig.advance(1);
-  assert.equal(s0.words().name, 'Bash', 'the step prints within 600 ms of the sentence');
+  assert.equal(s0.words().name, 'Run command', 'the step prints within 600 ms of the sentence');
 
   // Typed words take the short hold too.
   const typedRig = createPanes(t);
@@ -573,4 +573,8 @@ test('dispose releases the observers and the clock subscription', async (t) => {
   assert.equal(steady.inspect().subscribed, true);
   steady.dispose();
   assert.deepEqual(steady.inspect(), { sessions: 0, observers: 0, subscribed: false });
+});
+
+test('a list_dir call being written is named "Listing", never its tool id', () => {
+  assert.equal(describeTypedWords({ typed: { kind: 'tool_input', toolName: 'list_dir', path: 'notes' } }).name, 'Listing');
 });

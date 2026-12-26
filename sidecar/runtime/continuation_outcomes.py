@@ -1,4 +1,4 @@
-"""Exact provider-visible results retained by decision and dependency checkpoints."""
+"""Exact provider-visible results retained by decision and resource-progress checkpoints."""
 
 from __future__ import annotations
 
@@ -49,50 +49,6 @@ def outcome_refs(outcomes: Any, mutation_ref: dict | None = None) -> list[dict]:
     return refs
 
 
-def _legacy_child_effects(results: list, checkpoint: dict) -> list[dict]:
-    expected = [
-        (ref, tool)
-        for tool, refs in (
-            ("session_spawn", checkpoint.get("completed_spawn_refs", [])),
-            ("session_wait", checkpoint.get("completed_wait_refs", [])),
-        )
-        for ref in refs
-    ]
-    refs = []
-    for event in results:
-        matches = [
-            (ref, tool) for ref, tool in expected if ref["call_id"] == event.get("tool_call_id")
-        ]
-        if len(matches) != 1:
-            raise ValueError("dependency_outcome_unreferenced")
-        ref, tool = matches[0]
-        payload = event["payload"]
-        output = payload.get("tool_output_summary")
-        receipt = json.loads(output)
-        canonical = json.dumps(
-            receipt, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
-        ).encode()
-        if (
-            payload.get("tool_name") != tool
-            or payload.get("success") is not True
-            or not isinstance(receipt, dict)
-            or receipt.get("child_work_id") != ref["child_work_id"]
-            or hashlib.sha256(canonical).hexdigest() != ref["result_sha256"]
-        ):
-            raise ValueError("dependency_outcome_receipt_mismatch")
-        refs.append(
-            {
-                "call_id": ref["call_id"],
-                "tool_id": tool,
-                "success": True,
-                "result_sha256": hashlib.sha256(output.encode()).hexdigest(),
-            }
-        )
-    if len(refs) != len(expected):
-        raise ValueError("dependency_outcome_missing")
-    return refs
-
-
 _MIN_BYTES = 2
 # Lockstep with MAX_CONTINUATION_TURN_EVENTS in services/session-runtime/continuation-events.js.
 _MAX_EVENTS = 16_384
@@ -109,9 +65,7 @@ def decode_continuation_outcomes(body: bytes, checkpoint: dict[str, Any]) -> tup
     if not isinstance(events, list) or len(events) > _MAX_EVENTS:
         raise ValueError("decision_canonical_events_invalid")
     results = [event for event in events if event.get("kind") == "tool_result"]
-    refs = checkpoint.get("completed_effect_refs")
-    if refs is None:
-        refs = _legacy_child_effects(results, checkpoint)
+    refs = checkpoint["completed_effect_refs"]
     if len(results) != len(refs):
         raise ValueError("decision_completed_results_mismatch")
     outcomes = []

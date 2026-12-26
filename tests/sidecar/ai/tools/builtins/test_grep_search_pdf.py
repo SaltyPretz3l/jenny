@@ -195,7 +195,7 @@ def test_grep_searches_a_page_read_file_already_recognized_without_budget(
     target = tmp_path / "scan.pdf"
     _write_image_only_pdf(target)
     calls = _fake_rapid(monkeypatch)
-    read_media_file(target, relative_path="scan.pdf", pages_argument="1", authorized_root=tmp_path)
+    read_media_file(target, relative_path="scan.pdf", arguments={"pages": "1"}, authorized_root=tmp_path)
     monkeypatch.setattr(
         "sidecar.ai.tools.builtins.grep_search_pdf.PDF_GREP_FILE_BUDGET_SECONDS", 0.0
     )

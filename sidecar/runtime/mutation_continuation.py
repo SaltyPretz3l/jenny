@@ -49,11 +49,28 @@ class FrozenMutationCheckpoint:
         if not result.ok:
             raise ValueError("mutation_checkpoint_transition_failed")
         if action in {"confirm", "release"}:
-            scope = json.loads(self.scope_json)
-            ref = self.reference()
-            release_live_owner(
-                self.store.live_owner_path(ref["workspace_id"], ref["change_set_id"]),
-                               session_id=scope["session_id"], turn_id=scope["turn_id"])
+            self.release_owner()
+
+    def release_owner(self) -> None:
+        """Drop this process's live lock; the journal keeps the binding for recovery to judge."""
+        scope = json.loads(self.scope_json)
+        ref = self.reference()
+        release_live_owner(self.store.live_owner_path(ref["workspace_id"], ref["change_set_id"]),
+                           session_id=scope["session_id"], turn_id=scope["turn_id"])
+
+
+def _changed_files(outcome: Any) -> bool:
+    """Whether this call may have changed a file.
+
+    An edit that was denied, or refused before it wrote, and one that left the content as it was
+    never open a journal. Counting them made the turn's next card one that could not wait (row
+    186: it never showed, and the turn waited for ever).
+    """
+    return (
+        outcome.tool_name in {"write_file", "edit_file", "delete_file", "move_file"}
+        and getattr(outcome, "success", False) is True
+        and (getattr(outcome, "metadata", {}) or {}).get("changed") is not False
+    )
 
 
 def prepare_mutation_checkpoint(
@@ -75,8 +92,7 @@ def prepare_mutation_checkpoint(
     loaded = store.load(identity.workspace_id, change_set_id)
     if (not loaded.ok and getattr(loaded.failure, "reason", None) == "journal_not_found"
             and not metadata_present
-            and not any(item.tool_name in {"write_file", "edit_file", "delete_file", "move_file"}
-                        for item in plan.outcomes)):
+            and not any(_changed_files(item) for item in plan.outcomes)):
         release_live_owner(store.live_owner_path(identity.workspace_id, change_set_id),
                            session_id=scope["session_id"], turn_id=scope["turn_id"])
         # Approval freezing reserves an ID before any mutation creates a journal.

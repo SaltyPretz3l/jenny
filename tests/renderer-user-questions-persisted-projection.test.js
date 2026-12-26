@@ -349,3 +349,21 @@ test('stream tool handlers register the browser global name the bindings fall ba
   assert.equal(received.length, 1);
   assert.equal(received[0], sandbox.rendererStreamHandlerTools, 'bindings read the global the tools module registers');
 });
+
+// Live gates 2026-12-22: a model that sends no question ids had its answers stored under main's q1, q2, and every one read "Skipped".
+test('a question the model sent without an id keeps the id main stored its answer under', async () => {
+  const askUser = require('../services/tools/builtin/ask-user-tool');
+  const { normalizeQuestions } = require('../renderer/chat/renderer-user-questions-block');
+  const asked = [undefined, 'pick', 'pick', undefined]
+    .map((id, index) => ({ ...(id ? { id } : {}), prompt: `Question ${index}?`, options: ['Yes', 'No'] }));
+  const pendingUserQuestions = new Map();
+  const abort = new AbortController();
+  const waiting = askUser.execute({ questions: asked }, { sessionId: 's1', streamId: 'st1', callId: 'c1', abortSignal: abort.signal,
+    backendService: { pendingUserQuestions, emit() {} } });
+  const [pending] = pendingUserQuestions.values();
+  abort.abort();
+  await waiting;
+  const ids = (questions) => questions.map((question) => question.id);
+  assert.deepEqual(ids(normalizeQuestions(asked)), ids(pending.questions));
+  assert.deepEqual(ids(normalizeQuestions(asked)), ['q1', 'pick', 'pick_2', 'q4']);
+});

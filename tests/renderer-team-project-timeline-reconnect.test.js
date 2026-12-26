@@ -116,3 +116,12 @@ test('savedTextEnd: the native fast path gives the same end as the whitespace-to
     assert.equal(savedTextEnd(words, saved), expected, 'the known end of ' + JSON.stringify([words, segs]));
   }
 });
+
+test('the running line counts from the turn\u2019s start when the host sends it, not from the reconnect', () => {
+  const start = Date.UTC(2026, 11, 23, 14, 0, 0);
+  const snapshot = (turn) => ({ active_turn: { stream_id: 's1', status: 'running', ...turn }, live_projection: { stream_id: 's1', assistant_text: 'alpha' } });
+  const elapsed = (turn) => timeline.chipState({ turn: { status: 'running' }, stream: projectStream(snapshot(turn), start + 40_000), now: start + 41_000 }).elapsed;
+  assert.equal(elapsed({ started_at: new Date(start).toISOString() }), '41s');
+  assert.equal(elapsed({}), '1s', 'a host that sends none');
+  assert.equal(elapsed({ started_at: new Date(start + 90_000).toISOString() }), '1s', 'a host clock ahead of this PC');
+});

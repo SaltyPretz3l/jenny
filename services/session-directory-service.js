@@ -168,8 +168,9 @@ function createSessionDirectoryService({
     }
     // Row 186: a request stored for the owner counts like a live card; its turn is paused, but the chat waits on them.
     for (const parked of attempt(() => [...(read(parkedApprovals) || [])], [])) {
-      // An `approved` one is answered already: its turn is carrying on.
-      if (typeof parked?.session_id === 'string' && parked.status !== 'approved') approvals.set(parked.session_id, (approvals.get(parked.session_id) || 0) + 1);
+      // An `approved` one is answered already: its turn is carrying on. A helper's counts for the chat it works for.
+      const waits = parked?.helper?.parent_session_id || parked?.session_id;
+      if (typeof waits === 'string' && parked.status !== 'approved') approvals.set(waits, (approvals.get(waits) || 0) + 1);
     }
     const children = new Map();
     for (const record of scope.byId.values()) {

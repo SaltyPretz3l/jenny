@@ -10,9 +10,9 @@ from __future__ import annotations
 
 import logging
 from dataclasses import replace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Callable
 
-from sidecar.ai.routing import tool_explicit_pause, tool_resource_deferral
+from sidecar.ai.routing import tool_explicit_pause, tool_hooks, tool_resource_deferral
 from sidecar.ai.routing.tool_loop_call_state import _ToolCallStateMixin
 from sidecar.runtime.turn_state import current_live_run_mode_state
 
@@ -39,8 +39,12 @@ def _refuse_helper_approval(loop: Any, result: Any, call: Any) -> bool:
     Row 184 W3 made this the rule for a writing helper. A read-only helper reaches
     the gate too (an Ask rule or paranoid safety on a read-only command), and no one
     sees a card from a child turn: its round parked and the parent got a blank report.
+    Row 257 Wave 4: a writing helper with its own session does suspend; Electron puts its card in
+    front of the owner and the turn waits for the answer without holding the model.
     """
     if not _is_helper_request(loop.request_context):
+        return False
+    if getattr(getattr(loop.request_context, "runtime_helper", None), "write", None) is not None:
         return False
     import sidecar.ai.routing.tool_loop as _tl_hub
 
@@ -57,11 +61,37 @@ def _refuse_helper_approval(loop: Any, result: Any, call: Any) -> bool:
     return True
 
 
+def _shared_folder_card(loop: Any, call: Any) -> Any | None:
+    """Row 257 Wave 4 (D8): every typed edit of the project folder itself goes to Electron.
+
+    Auto and an always-allow rule do not skip it: Electron shows the owner the first one and
+    answers the later ones from that decision.
+    """
+    from sidecar.ai.routing import route_policy_runtime
+
+    if (
+        loop.approvals_pre_granted or call.tool_id not in {"write_file", "edit_file"}
+        or not route_policy_runtime.writes_shared_folder(loop.request_context)
+    ):
+        return None
+    from sidecar.ai.routing.outside_write_refusal import refuse_write_outside_root
+    from sidecar.ai.routing.router import ApprovalRequest
+
+    entry = loop.tool_contract.entry(call.tool_id)
+    context = getattr(loop.request_context, "execution_context", None)
+    refuse_write_outside_root(entry.descriptor, call.arguments, context)
+    return route_policy_runtime.build_approval_request(
+        ApprovalRequest, call, entry.descriptor, mode=loop.mode_policy.mode,
+        reason="A helper wants to edit the project folder.", policy_decision=None,
+    )
+
+
 def approval_with_recovery(
     loop: Any,
     result: Any,
     *,
     policy_decisions_by_call: dict[str, Any] | None,
+    hook_gate: Callable[..., tuple[Any | None, bool]] | None = None,
 ) -> tuple[Any | None, Any]:
     """Run the approval gate, converting per-call blocks into failed outcomes.
 
@@ -73,6 +103,9 @@ def approval_with_recovery(
     continues — before 2026-07 any of these raised through the loop and killed
     the turn. The first call that needs approval suspends the iteration, as
     before; surviving calls stay in the returned result for the resume path.
+
+    ``hook_gate`` also asks the owner's ``pre_tool`` hooks (row 244) about each call the policy
+    lets through. A resumed batch that may raise no new card leaves it out and asks at dispatch.
 
     Returns ``(approval_request_or_none, result_with_surviving_calls)``;
     ``result.tool_calls`` is empty when every call was blocked.
@@ -125,7 +158,7 @@ def approval_with_recovery(
                 policy_decisions_by_call=policy_decisions_by_call,
                 approval_mode=str(getattr(loop.request_context, "approval_mode", "prompt")),
                 execution_context=getattr(loop.request_context, "execution_context", None),
-            )
+            ) or _shared_folder_card(loop, call)
         except _tl_hub.ToolExecutionFailure as exc:
             failure_message = str(exc.message or "the harness refused the call")
             _tl_hub.log_event(
@@ -149,13 +182,16 @@ def approval_with_recovery(
                 (call,),
                 error_code=exc.code,
                 output_for_call=lambda blocked_call, _message=failure_message: (
-                    f"Tool '{blocked_call.tool_id}' was not executed: {_message}. "
+                    f"Tool '{blocked_call.tool_id}' was not executed: {_message.rstrip('.')}. "
                     "Adjust the arguments or choose a different approach, then continue."
                 ),
                 metadata={"pre_dispatch_blocked": True},
             )
             continue
-        if approval is not None and _refuse_helper_approval(loop, result, call):
+        denied = False
+        if hook_gate is not None:
+            approval, denied = hook_gate(loop, result, call, approval)
+        if denied or (approval is not None and _refuse_helper_approval(loop, result, call)):
             approval = None
             continue
         surviving.append(call)
@@ -214,6 +250,7 @@ class _ToolCallRoundMixin(_ToolCallStateMixin):
             self,
             result,
             policy_decisions_by_call=policy_filter.decisions_by_call,
+            hook_gate=tool_hooks.gate_call,
         )
         if not result.tool_calls:
             # Every call was blocked pre-dispatch and recorded as a
@@ -260,8 +297,10 @@ class _ToolCallRoundMixin(_ToolCallStateMixin):
             if approval_tool_calls != result.tool_calls
             else result
         )
+        from sidecar.ai.routing.tool_execution_snapshots import freeze_for_approval
         frozen_inputs = tuple(
-            kernel._freeze_effective_execution_inputs(
+            freeze_for_approval(
+                kernel,
                 call,
                 session_id=session_id,
                 read_snapshot_cache=self.read_snapshot_cache,
@@ -269,6 +308,8 @@ class _ToolCallRoundMixin(_ToolCallStateMixin):
                 plan_mode=self.plan_mode, read_only=self.read_only,
                 execution_context=execution_context,
                 turn_id=runtime.logical_turn_id or request_id,
+                request_context=self.request_context,
+                request_outcomes=tuple(self.outcomes),
             )
             for call in approval_tool_calls
         )
@@ -359,12 +400,15 @@ class _ToolCallRoundMixin(_ToolCallStateMixin):
             streamed_event_types=self.streamed_event_types,
             outcome_index=self.outcome_index,
         )
-        allow_resource_deferral = tool_explicit_pause.prepare_tool_continuation(
-                self, current_iteration=iteration,
-                outcomes_before_batch=outcomes_len_before_tool_phase,
-                remaining_calls=_remaining, ordered_calls=tool_calls_to_execute)
+        first_batch = {
+            "current_iteration": iteration,
+            "outcomes_before_batch": outcomes_len_before_tool_phase,
+            "remaining_calls": _remaining, "ordered_calls": tool_calls_to_execute}
         # Auto-checkpoint immediately before the canonical in-order dispatcher.
         _tl_hub.maybe_create_auto_checkpoint(self, _remaining)
+        # Asked after it: only a checkpoint still to be taken rules out a pause or a wait (JB-370).
+        allow_resource_deferral = (
+            tool_explicit_pause.prepare_first_batch_pause(self, **first_batch))
         boundary = None
         if _remaining:
             try:
@@ -545,9 +589,9 @@ class _ToolCallRoundMixin(_ToolCallStateMixin):
             result=result,
             current_context_tokens=current_context_tokens,
         )
-        # Row 261 CP4: on uncertain progress when the primary budget tracker has not
-        # already triggered a stop, attempt ONE bounded safe recovery before pausing
-        # with a summary and Continue / change approach / Stop guidance.
+        # Row 261 CP4: on uncertain progress attempt ONE bounded safe recovery before pausing
+        # with a summary and Continue / change approach / Stop guidance. Repeated failures reach
+        # the budget tracker's own window on the same round, so its stop waits for that step too.
         progress_tracker = getattr(self, "_progress_recovery", None)
         if progress_tracker is None:
             progress_tracker = _tl_hub.progress_recovery.ProgressRecoveryTracker()
@@ -555,8 +599,10 @@ class _ToolCallRoundMixin(_ToolCallStateMixin):
         recovery_action = progress_tracker.record_round(round_outcomes)
         stop_reason_fn = getattr(self.budget_tracker, "stop_reason", None)
         stop_reason = stop_reason_fn() if callable(stop_reason_fn) else None
-        if stop_reason is None:
+        if stop_reason in (None, "diminishing_returns"):
             if recovery_action == "recover" and not getattr(self, "is_sub_agent_request", False):
+                if stop_reason is not None:
+                    self.budget_tracker.restart_progress_window()
                 self.working_messages.append(
                     {
                         "role": "user",
@@ -565,13 +611,18 @@ class _ToolCallRoundMixin(_ToolCallStateMixin):
                 )
                 _tl_hub.emit_degradation_status(
                     self,
-                    text="Uncertain progress detected; trying one safe recovery step before pausing.",
+                    text=(
+                        "Uncertain progress detected; trying one safe recovery step before pausing."
+                    ),
                     event="ai.router.uncertain_progress_recovery",
-                    data={"iteration": iteration, "tool_calls_used": int(self.runtime.tool_calls_consumed)},
+                    data={
+                        "iteration": iteration,
+                        "tool_calls_used": int(self.runtime.tool_calls_consumed),
+                    },
                     log_level=_tl_hub.logging.INFO,
                 )
                 return _NEXT_PHASE
-            if recovery_action == "pause":
+            if recovery_action == "pause" and stop_reason is None:
                 stop_reason = "uncertain_progress"
         if stop_reason is None and self.budget_tracker.check_should_continue():
             return _NEXT_PHASE

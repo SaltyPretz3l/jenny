@@ -233,6 +233,44 @@ test('undo, redo, redo cleared by a new apply, and the empty cases', async (t) =
   assert.equal((await reopened.get({ boardId: board.id })).canRedo, false, 'redo is memory only');
 });
 
+test('undo and redo walk back and forth through several changes to one card, after a restart too', async (t) => {
+  const env = setup(t);
+  const board = await created(env.service);
+  const at = async (service) => { const card = (await service.get({ boardId: board.id })).board.cards[uid(1)]; return card ? [card.x, card.data.text] : null; };
+  await applied(env.service, board.id, [note(1)]);
+  await applied(env.service, board.id, [{ op: 'card.place', id: uid(1), x: 100 }]);
+  await applied(env.service, board.id, [{ op: 'card.place', id: uid(1), x: 200 }]);
+  await applied(env.service, board.id, [{ op: 'card.edit', id: uid(1), content_rev: 0, data: { text: 'v1' } }, { op: 'card.place', id: uid(1), x: 300 }]);
+  await applied(env.service, board.id, [{ op: 'card.edit', id: uid(1), content_rev: 1, data: { text: 'v2' } }]);
+  const states = [null, [10, 'note 1'], [100, 'note 1'], [200, 'note 1'], [300, 'v1'], [300, 'v2']];
+  const walk = async (service, direction, expected) => {
+    for (const state of expected) {
+      const r = await service[direction]({ boardId: board.id });
+      assert.deepEqual([r.ok, r.skipped, await at(service)], [true, [], state]);
+    }
+  };
+  await walk(env.service, 'undo', [states[4], states[3]]);
+  await walk(env.service, 'redo', [states[4], states[5]]);
+  await walk(env.service, 'undo', states.slice(0, 5).reverse());
+  await walk(env.service, 'redo', states.slice(1));
+  await walk(env.service, 'undo', [states[4]]);
+  await walk(env.make(), 'undo', states.slice(0, 4).reverse());
+});
+
+test('a new note and its first text are one undo step; a later text is its own', async (t) => {
+  const env = setup(t);
+  const board = await created(env.service);
+  const edit = (rev, text) => ({ op: 'card.edit', id: uid(1), content_rev: rev, data: { text } });
+  await applied(env.service, board.id, [note(1, '')]);
+  const rev = (await env.service.get({ boardId: board.id })).board.cards[uid(1)].content_rev;
+  await applied(env.service, board.id, [edit(rev, 'first')]);
+  await applied(env.service, board.id, [edit(rev + 1, 'second')]);
+  assert.equal((await env.service.undo({ boardId: board.id })).board.cards[uid(1)].data.text, 'first');
+  const gone = await env.service.undo({ boardId: board.id });
+  assert.deepEqual([gone.board.cards[uid(1)], gone.skipped, gone.canUndo], [undefined, [], false]);
+  assert.equal((await env.service.redo({ boardId: board.id })).board.cards[uid(1)].data.text, 'first');
+});
+
 test('a batch whose inverse is over the journal cap still applies with undoable: false', async (t) => {
   const env = setup(t, { journalCaps: { batches: 200, bytes: 4096 } });
   const board = await created(env.service);

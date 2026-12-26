@@ -16,38 +16,28 @@ const { REMOTE_LIMITS } = require('./remote-limits');
 const { remoteError, toWireError } = require('./remote-errors');
 const { createRemoteDeviceStore } = require('./remote-device-store');
 const { createPairingService } = require('./remote-pairing');
+const { buildOrigins } = require('./remote-origins');
+const { createRemoteFullControl } = require('./remote-full-control');
+const { endPcUse } = require('./remote-pc-adapter');
+const { createRemoteActionLog } = require('./remote-action-log');
 const { createRemoteForceLocal } = require('./remote-force-local');
 const { settingsPatch, settingsView, validateIpcPayload } = require('./remote-ipc-contract');
-const { isPrivateIpv4, listLanInterfaces, pickLanAddress } = require('./remote-lan-bind');
+const { isPrivateIpv4, listLanInterfaces, resolveLanBinding } = require('./remote-lan-bind');
+const { readyRemoteStore } = require('./remote-device-store');
 const { normalizeRemoteControl } = require('../shell-config-remote-control');
 
 function noop() {}
 
+// JB-238: the webhook address is a credential (ntfy, Discord and Slack addresses carry the secret), kept like the bearer token.
+const WEBHOOK_URL_KEY = 'remote_control:v2:webhook_url';
+
+// Scheme and host only, for the Settings page: the path is what holds the secret.
+function redactWebhookUrl(url) {
+  try { const parsed = new URL(url); return `${parsed.protocol}//${parsed.host}/…`; } catch { return ''; }
+}
+
 const noRoute = async () => null;
-
-function hostOf(origin) {
-  try { return new URL(origin).host.toLowerCase(); } catch { return ''; }
-}
-
-// The exact origins a phone may use, built from what is bound and what was
-// detected. A Funnel entry is public, so it is never an origin (T13).
-function buildOrigins({ config, port, lanAddress, tailscale }) {
-  const entries = [];
-  const add = (origin, transport, listener, kind) => {
-    const host = hostOf(origin);
-    if (!host || entries.some((entry) => entry.origin === origin)) return;
-    entries.push(Object.freeze({ origin, host, transport, listener, kind }));
-  };
-  if (tailscale && tailscale.serve?.active === true && tailscale.funnel !== true && tailscale.serve.https_origin) {
-    add(tailscale.serve.https_origin, 'loopback_https', 'loopback', 'tailscale');
-  }
-  // A custom origin on the Tailscale name is public too while Funnel is on (R5.2 security review).
-  const funnelName = tailscale && tailscale.funnel === true ? String(tailscale.dns_name || '').toLowerCase().replace(/\.$/, '') : '';
-  const onFunnel = (origin) => funnelName !== '' && hostOf(origin).replace(/:\d+$/, '') === funnelName;
-  if (config.customHttpsOrigin && !onFunnel(config.customHttpsOrigin)) add(config.customHttpsOrigin, 'loopback_https', 'loopback', 'custom');
-  if (lanAddress) add(`http://${lanAddress}:${port}`, 'lan_http', 'lan', 'lan');
-  return Object.freeze(entries);
-}
+const LOG_SHOWN_MAX = 50;
 
 function createRemoteControlService({
   backendService,
@@ -55,6 +45,7 @@ function createRemoteControlService({
   getSecureStore = () => null,
   readOfflineMode = null,
   staticDir = '',
+  actionLogPath = '',
   sendState = noop,
   log = noop,
   buildStatic = null,
@@ -62,6 +53,10 @@ function createRemoteControlService({
   isReady = () => true,
   // True while the owner is at Desktop (the main process knows the window and the lock screen); alerts stay quiet then.
   isDesktopActive = () => false,
+  // Desktop's appearance and its change signal, handed to the runtime as they are.
+  getAppearance, onAppearanceChanged,
+  // What else of the main process only the runtime needs (row 277), handed over as it is.
+  runtimeOptions = {},
   getTrayStatus = () => ({ active: false, reason: '' }),
   detect = (options) => require('./tailscale-detect').detectTailscale(options),
   listLan = listLanInterfaces,
@@ -73,6 +68,7 @@ function createRemoteControlService({
   // Test seams: the slow Funnel re-check runs on these.
   setTimer = setInterval,
   clearTimer = clearInterval,
+  now = Date.now,
 } = {}) {
   if (!backendService || !shellConfigService) throw new TypeError('remote control needs the backend and the shell config');
 
@@ -90,6 +86,8 @@ function createRemoteControlService({
   let queue = Promise.resolve();
   let recheckTimer = null;
   let rechecking = false;
+  let lastProbeAt = 0;
+  let webhookUrl = null; // the secure store's copy once read; null while unknown
 
   function readConfig() {
     let state;
@@ -99,6 +97,18 @@ function createRemoteControlService({
 
   const deviceStore = createRemoteDeviceStore({ getSecureStore });
   const pairing = createPairingService({ deviceStore, onEvent: () => announce() });
+  const actionLog = createRemoteActionLog({ filePath: actionLogPath, log, onChange: () => announce() });
+  // A bare signal to the phones too: each then asks for its own state (`full.status`).
+  const fullControlChanged = () => { runtime?.tellFullControlChanged(); announce(); };
+  const fullControl = createRemoteFullControl({ deviceStore, onChange: fullControlChanged, record: actionLog.record });
+  // Every chat is tried; one that could not be stopped stays on the list for the next press.
+  async function endPcTools(deviceId) {
+    const chats = fullControl.takePcChats(deviceId);
+    const ended = await Promise.allSettled(chats.map((id) => endPcUse(backendService, id)));
+    const failed = ended.flatMap(({ status, reason }, index) => (status === 'rejected' ? [{ reason, id: chats[index] }] : []));
+    for (const { id } of failed) fullControl.usedPcIn({ device_id: deviceId }, id);
+    if (failed.length) throw failed[0].reason;
+  }
   const forceLocal = createRemoteForceLocal({
     readMode: readOfflineMode,
     hold: () => stopRuntime(),
@@ -109,16 +119,58 @@ function createRemoteControlService({
   let push = null;
   function getPush() {
     if (!push) {
-      push = createPush({ getSecureStore, deviceStore, getConfig: readConfig, isHeld: () => !isAdmitted() });
+      push = createPush({ getSecureStore, deviceStore, getConfig: readPushConfig, isHeld: () => !isAdmitted() });
     }
     return push;
   }
 
+  function webhookStore() {
+    try { return readyRemoteStore(getSecureStore); } catch (err) {
+      throw err && err.name === 'RemoteError' ? err : remoteError('not_reachable', 'secure_store');
+    }
+  }
+
+  // The stored address, or '' (also when the store is not ready: nothing is sent then).
+  function readWebhookUrl() {
+    if (webhookUrl !== null) return webhookUrl;
+    try { webhookUrl = String(webhookStore().get(WEBHOOK_URL_KEY) || ''); } catch { return ''; }
+    return webhookUrl;
+  }
+
+  function writeWebhookUrl(url) {
+    const store = webhookStore();
+    try {
+      if (url) store.set(WEBHOOK_URL_KEY, url); else store.delete(WEBHOOK_URL_KEY);
+    } catch { throw remoteError('not_reachable', 'secure_store'); }
+    webhookUrl = url;
+  }
+
+  // An address an older build left in the plaintext config moves to the secure store once, then leaves the config.
+  // Without a ready store it stays where it is (and is not used) until one can take it.
+  function migrateLegacyWebhookUrl() {
+    let legacy;
+    try { legacy = readConfig().webhookUrl; } catch { return; }
+    if (!legacy) return;
+    try {
+      if (!readWebhookUrl()) writeWebhookUrl(legacy);
+      shellConfigService.updateRemoteControlSettings({ webhookUrl: '' });
+    } catch { log('WARN', 'remote.webhook_migration_deferred'); }
+  }
+
+  // What the alert sender sees: the stored address, never the config's.
+  function readPushConfig() {
+    migrateLegacyWebhookUrl();
+    return { ...readConfig(), webhookUrl: readWebhookUrl() };
+  }
+
   const dropDeviceListener = deviceStore.onChange((event) => {
+    // Any of these can be a session the owner no longer trusts: an open Full control set-up ends with it.
+    if (['revoked', 'signed_out', 'replaced'].includes(event?.type)) fullControl.forgetDevice(event.device_id);
     if (event?.type === 'revoked') runtime?.revokeDevice(event.device_id);
     // One origin's session ended (signed out, or paired again there): only that origin's connections are cut.
-    else if (event?.type === 'signed_out' || event?.type === 'replaced') runtime?.dropDeviceOrigin(event.device_id, event.origin);
-    else if (event?.type === 'forgot_all') runtime?.dropAllDevices();
+    else if (event?.type === 'signed_out' || event?.type === 'replaced') runtime?.dropDeviceOrigin(event.device_id, event.origin, event.type);
+    else if (event?.type === 'full_control_removed') runtime?.loseRights('full_control_removed', event.device_id);
+    else if (event?.type === 'forgot_all') { fullControl.clear(); runtime?.dropAllDevices(); }
     announce();
   });
 
@@ -132,7 +184,9 @@ function createRemoteControlService({
   }
 
   function snapshot() {
+    migrateLegacyWebhookUrl();
     const config = readConfig();
+    const hookUrl = readWebhookUrl();
     const listed = readDevices();
     let hasToken;
     try { hasToken = getPush().hasWebhookToken(); } catch { hasToken = false; }
@@ -144,6 +198,9 @@ function createRemoteControlService({
       error_reason: errorReason,
       settings: settingsView(config),
       has_webhook_token: hasToken,
+      // The address itself never leaves main: only whether one is set and where it points.
+      has_webhook_url: hookUrl !== '',
+      webhook_url_display: redactWebhookUrl(hookUrl),
       port: bound ? bound.port : null,
       origins: origins.map((entry) => ({ origin: entry.origin, transport: entry.transport, kind: entry.kind })),
       lan: { allowed: config.allowLan, address: bound ? bound.lanAddress : null, reason: lanReason },
@@ -152,6 +209,7 @@ function createRemoteControlService({
       devices: listed.devices,
       device_limit: REMOTE_LIMITS.MAX_DEVICES,
       pairing: pairing.status(),
+      full_control: { ...fullControl.view(), log: actionLog.list(LOG_SHOWN_MAX) },
       tray: readTray(),
     };
   }
@@ -201,6 +259,7 @@ function createRemoteControlService({
     // The phone page's files are held in memory only while something can serve them.
     staticAssets = null;
     pairing.close();
+    fullControl.clear();
     if (push) push.abortAll();
     if (active) {
       active.sever();
@@ -209,6 +268,7 @@ function createRemoteControlService({
   }
 
   async function probeTailscale(port) {
+    lastProbeAt = now();
     try {
       tailscale = await detect({ port });
     } catch {
@@ -228,7 +288,18 @@ function createRemoteControlService({
     announce();
   }
 
-  // Funnel can be switched on after start; look again every few minutes while
+  // JB-239: a request is a moment to look again too, so a Funnel switched on since the last look takes
+  // the Serve origin away without waiting for the timer. At most one look per TAILSCALE_MIN_PROBE_MS, and only
+  // while running and admitted (never while off or under Force local). The look runs beside the request, which is
+  // answered from the table as it stands.
+  function recheckForRequest() {
+    if (phase !== 'running' || !runtime || rechecking || !isAdmitted()) return;
+    if (now() - lastProbeAt < REMOTE_LIMITS.TAILSCALE_MIN_PROBE_MS) return;
+    rechecking = true;
+    refreshTailscale().catch(noop).finally(() => { rechecking = false; });
+  }
+
+  // Funnel can be switched on after start; look again every 30 seconds while
   // running. Created only while running, cleared on every stop, never keeps the
   // process alive.
   function startRecheck() {
@@ -243,20 +314,30 @@ function createRemoteControlService({
 
   async function readStatic() {
     if (staticAssets) return staticAssets;
-    let loaded = loadStatic({ dir: staticDir });
-    if (!loaded.ok && loaded.reason === 'not_built' && typeof buildStatic === 'function') {
-      // A development checkout: build the phone page once, then read it.
-      await buildStatic();
-      loaded = loadStatic({ dir: staticDir });
+    if (typeof buildStatic === 'function') {
+      // Run from the sources: the page is built again when they changed. If that fails, the last one is served.
+      try { await buildStatic(); } catch { log('WARN', 'remote.page_build_failed'); }
     }
+    const loaded = loadStatic({ dir: staticDir });
     if (!loaded.ok) throw remoteError('not_reachable', 'page_not_built');
     staticAssets = loaded.assets;
     return staticAssets;
   }
 
-  async function startRuntime(config, key) {
-    setPhase('starting');
+  // Another program may let the port go by itself (row 277); until then the page keeps saying the port is in use.
+  function retryPort() {
+    recheckTimer = setTimer(() => { if (phase === 'error') void reconcile('port_retry'); }, REMOTE_LIMITS.PORT_RETRY_MS);
+    recheckTimer?.unref?.();
+  }
+
+  async function startRuntime(config, key, { retry = false } = {}) {
+    if (!retry) setPhase('starting');
     lanReason = '';
+    const refuse = () => {
+      if (isAdmitted() && !disposed) return false;
+      setPhase(refusedPhase());
+      return true;
+    };
     try {
       // A device record needs a real secure store; without one nothing is served.
       deviceStore.count();
@@ -265,18 +346,29 @@ function createRemoteControlService({
       return;
     }
     let lanAddress = null;
+    let lanAdapter = null;
     let created = null;
     try {
       const assets = await readStatic();
+      // JB-513: Force local or quit may have arrived while the page or the adapters were read; nothing is bound then.
+      if (refuse()) return;
       if (config.allowLan) {
-        lanAddress = pickLanAddress(await listLan(), config.lanInterface);
-        if (!lanAddress) lanReason = 'no_adapter';
+        // JB-233: only the adapter the owner chose or confirmed; another one is left unbound.
+        const lan = resolveLanBinding(await listLan(), { configuredAddress: config.lanInterface, remembered: config.lanAdapter });
+        if (refuse()) return;
+        lanAddress = lan.address;
+        lanAdapter = lan.adapter;
+        lanReason = lan.reason;
+      } else if (config.lanAdapter) {
+        rememberLanAdapter(null);
       }
       created = createRuntime({
-        backendService, deviceStore, pairing, push: getPush(), isAdmitted, team, isForceLocal: () => forceLocal.held(), isDesktopActive,
+        ...runtimeOptions, backendService, deviceStore, pairing, push: getPush(), fullControl, isAdmitted, team, isForceLocal: () => forceLocal.held(), isDesktopActive,
+        // Read on each call, so the owner's file switch takes hold at once, with no restart.
+        isFilesEnabled: () => readConfig().filesEnabled, getAppearance, onAppearanceChanged,
         // The desktop's "connected now" follows a phone's stream, not only its pairing.
         onConnectionsChanged: announce,
-        getOrigins: () => origins,
+        getOrigins: () => { recheckForRequest(); return origins; },
         getStaticAssets: () => assets,
       });
       let listening;
@@ -298,6 +390,7 @@ function createRemoteControlService({
       runtime = created;
       runningKey = key;
       bound = { port: listening.port, lanAddress };
+      if (lanAddress !== null && lanAdapter && JSON.stringify(lanAdapter) !== JSON.stringify(config.lanAdapter)) rememberLanAdapter(lanAdapter);
       await probeTailscale(listening.port);
       // Force local or quit may have arrived during the probe: never announce running then.
       if (!isAdmitted() || disposed || runtime !== created) {
@@ -315,18 +408,35 @@ function createRemoteControlService({
       }
       await stopRuntime();
       const wire = toWireError(err).body;
-      setPhase('error', wire.detail || wire.reason);
-      log('WARN', 'remote.start_failed', { reason: wire.detail || wire.reason });
+      const reason = wire.detail || wire.reason;
+      if (!retry || reason !== errorReason) {
+        setPhase('error', reason);
+        log('WARN', 'remote.start_failed', { reason });
+      }
+      if (reason === 'port_in_use') retryPort();
     }
+  }
+
+  function rememberLanAdapter(adapter) {
+    try { shellConfigService.updateRemoteControlSettings({ lanAdapter: adapter }); } catch { log('WARN', 'remote.lan_adapter_not_saved'); }
   }
 
   function refusedPhase() {
     return !denied && !disposed && forceLocal.held() ? 'held' : 'off';
   }
 
+  // True when Force local or quit arrived, or the listeners are no longer `active`: stopped, and said so.
+  async function stoppedSince(active) {
+    if (isAdmitted() && !disposed && runtime === active) return false;
+    await stopRuntime();
+    setPhase(refusedPhase());
+    return true;
+  }
+
   async function reconcileNow(reason) {
     if (disposed || !isReady()) return;
     await forceLocal.changed();
+    migrateLegacyWebhookUrl();
     const config = readConfig();
     if (!config.enabled || denied) {
       await stopRuntime();
@@ -339,7 +449,7 @@ function createRemoteControlService({
       return;
     }
     const key = JSON.stringify([config.port, config.allowLan, config.lanInterface]);
-    if (runtime && key === runningKey && reason !== 'resume') {
+    if (runtime && key === runningKey && reason !== 'resume' && reason !== 'lan_confirmed') {
       // Only the origin table can have changed (a custom origin was edited).
       setOrigins(buildOrigins({ config, port: bound.port, lanAddress: bound.lanAddress, tailscale }));
       announce();
@@ -347,16 +457,23 @@ function createRemoteControlService({
     }
     if (runtime && reason === 'resume') {
       // After sleep the adapter may hold another address; rebind only then.
-      const lanNow = config.allowLan ? pickLanAddress(await listLan(), config.lanInterface) : null;
-      if (lanNow === bound.lanAddress) {
+      const active = runtime;
+      const lanNow = config.allowLan
+        ? resolveLanBinding(await listLan(), { configuredAddress: config.lanInterface, remembered: config.lanAdapter })
+        : { address: null, reason: '' };
+      // JB-513: a hold that arrived during the look has already stopped everything.
+      if (await stoppedSince(active)) return;
+      if (lanNow.address === bound.lanAddress) {
+        lanReason = lanNow.reason;
         await probeTailscale(bound.port);
+        if (await stoppedSince(active)) return;
         setOrigins(buildOrigins({ config, port: bound.port, lanAddress: bound.lanAddress, tailscale }));
         announce();
         return;
       }
     }
     await stopRuntime();
-    await startRuntime(config, key);
+    await startRuntime(config, key, { retry: reason === 'port_retry' });
   }
 
   function reconcile(reason = 'config') {
@@ -387,8 +504,21 @@ function createRemoteControlService({
     getState: async () => ({ state: snapshot() }),
     updateSettings: async (payload) => {
       checkSettings(payload);
-      shellConfigService.updateRemoteControlSettings(settingsPatch(payload));
-      await reconcile('config');
+      const patch = settingsPatch(payload);
+      // JB-238: the address goes to the secure store (a failed write refuses the whole change), never to the config.
+      if (typeof payload.webhook_url === 'string') {
+        writeWebhookUrl(normalizeRemoteControl({ webhookUrl: payload.webhook_url }).webhookUrl);
+        patch.webhookUrl = '';
+      }
+      // JB-233: turning LAN off, or choosing a network (or "automatically"), is the owner's word: the next bind confirms its adapter.
+      if (payload.allow_lan === false || Object.hasOwn(payload, 'lan_interface')) patch.lanAdapter = null;
+      // JB-273: choosing the same network ("automatically" again) after LAN stopped for a changed adapter leaves
+      // the settings key unchanged, so it must ask for the rebind itself.
+      const confirmsLan = Object.hasOwn(payload, 'lan_interface') && lanReason === 'lan_interface_changed';
+      shellConfigService.updateRemoteControlSettings(patch);
+      // JB-512: files put aside while reading was on are dropped with the switch.
+      if (payload.files_enabled === false) runtime?.loseRights('files_disabled');
+      await reconcile(confirmsLan ? 'lan_confirmed' : 'config');
       return { state: snapshot() };
     },
     setWebhookToken: async (payload) => {
@@ -424,10 +554,26 @@ function createRemoteControlService({
       if (!deviceStore.renameDevice(payload.device_id, payload.label)) throw remoteError('not_found');
       return { state: snapshot() };
     },
+    setFullControl: async ({ device_id: deviceId, step, code = '' }) => {
+      if (step === 'open') requireRunning();
+      const steps = { open: fullControl.open, confirm: fullControl.confirm, cancel: () => fullControl.cancel(), remove: fullControl.remove, end_terminal: fullControl.endTerminal };
+      // Also after a removal that could not be written: it holds, and both screens must say so.
+      try {
+        if (step === 'end_pc_tools') await endPcTools(deviceId);
+        else steps[step](deviceId, code);
+      } finally { fullControlChanged(); }
+      return { state: snapshot() };
+    },
     forgetAll: async () => {
       pairing.close();
-      deviceStore.forgetAll();
-      getPush().forgetKeys();
+      try {
+        deviceStore.forgetAll();
+      } finally {
+        // Also when the device record could not be written: the store holds that, these are separate.
+        getPush().forgetKeys();
+        // The address goes with the token: both are the credentials of the alert service.
+        writeWebhookUrl('');
+      }
       return { state: snapshot() };
     },
     // Tailscale is only ever read, and only while Remote Control runs.
@@ -460,6 +606,7 @@ function createRemoteControlService({
   function denyAdmission() {
     denied = true;
     pairing.close();
+    fullControl.clear();
     if (push) push.abortAll();
     runtime?.sever();
   }
@@ -487,4 +634,4 @@ function createRemoteControlService({
   });
 }
 
-module.exports = { createRemoteControlService, buildOrigins };
+module.exports = { createRemoteControlService };

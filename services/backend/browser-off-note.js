@@ -3,6 +3,8 @@
 /* The one line that tells the model the browser exists but is off in this chat (row 117). Without it
  * the model has no way to know, so a request to use a website goes wrong with no explanation. */
 
+const { forcedLocalInference } = require('./api-provider-sidecar-config');
+
 const BROWSER_OFF_NOTE = 'The browser tool is off in this chat. If the user asks you to open, visit or act on a website, '
   + 'tell them they can turn on Browser in the tools menu by the message box, and do that before trying anything else.';
 
@@ -14,7 +16,7 @@ const REMOTE_BROWSER_OFF_NOTE = 'This turn was sent from a paired Remote Control
 
 /** The note, or '' when turning Browser on would not help or it is already on. */
 function browserOffNote(service, sessionId, { planMode = false, remoteControl = false } = {}) {
-  if (planMode || service?.featureFlags?.tools_browser_use_enabled !== true || !service.toolExecutor?.browserUse) return '';
+  if (planMode || service?.featureFlags?.tools_browser_use_enabled !== true || !service.toolExecutor?.browserUse || forcedLocalInference(service)) return '';
   if ((service.configService?.getChatUiState?.()?.safetyMode || 'normal') !== 'normal') return '';
   const session = service.sessionStore?.peekSession?.(sessionId);
   if (!session) return '';
@@ -55,7 +57,7 @@ const WEB_SEARCH_OFF_NOTE = 'Web search is turned off in Settings > Tools. If th
 function webSearchOffNote(service, sessionId, { planMode = false, remoteControl = false } = {}) {
   if (planMode || remoteControl || !service) return '';
   if ((service.configService?.getChatUiState?.()?.safetyMode || 'normal') === 'strict') return '';
-  if (service.offlineIntelligenceService?.getMode?.() === 'local_only') return '';
+  if (forcedLocalInference(service)) return '';
   const configState = service.configService?.getState?.();
   if (configState?.offlineIntelligence?.mode === 'local_only') return '';
   const session = service.sessionStore?.peekSession?.(sessionId);

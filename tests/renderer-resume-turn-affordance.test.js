@@ -53,6 +53,7 @@ test('all supported stop kinds render and invalid inputs return an empty string'
     'uncertain_progress',
     'diminishing_returns',
     'context_budget',
+    'output_length',
   ]);
   for (const kind of RESUMABLE_STOP_KINDS) {
     const markup = buildResumeAffordanceMarkup({ kind, messageId: 'assistant-1' });
@@ -213,6 +214,15 @@ test('rehydrated message data renders Resume without any live stream event', () 
 
   assert.match(html, /data-resume-kind="diminishing_returns"/);
   assert.doesNotMatch(html, /aria-live/);
+});
+
+test('a reply cut off at its length limit says so, also once the chat has moved on', () => {
+  const message = { id: 'assistant-cut', role: 'assistant', status: 'complete', content: 'and the ones that', resumable_stop: 'output_length' };
+  assert.match(buildAssistantRowMarkup({ message }), /reply-cut-off[^>]*>Stopped: this reply reached its length limit\.[\s\S]*data-resume-kind="output_length"/);
+  const older = buildAssistantRowMarkup({ message, resumeTailMessageId: 'assistant-later' });
+  assert.match(older, /reply-cut-off/);
+  assert.doesNotMatch(older, /data-resume-kind/);
+  assert.doesNotMatch(buildAssistantRowMarkup({ message: { ...message, resumable_stop: 'tool_cap' } }), /reply-cut-off/);
 });
 
 test('message ids are escaped in both resume dispatcher attributes', () => {

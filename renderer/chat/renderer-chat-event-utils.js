@@ -420,8 +420,8 @@
         const queueView = globalThis.rendererRuntimeQueueView;
         if (queueView?.handleTakeBackKeydown?.(event, { input: chatInput,
           rows: state.runtimeSendController?.listPending?.(sessionContext.getSessionId()) || [],
-          actions: { withdraw: row => state.runtimeSendController?.withdraw?.(row.key),
-            putDraft: texts => queueView.putBackInComposer(chatInput, texts) } })) return;
+          actions: { withdraw: (row, onLate) => state.runtimeSendController?.withdraw?.(row.key, onLate),
+            putDraft: (texts, sessionId) => globalThis.rendererComposerSessionStateController?.returnDraft?.(sessionId, texts, chatInput) } })) return;
         if (shouldSendOnEnterKeydown(event)) {
           event.preventDefault();
           if (sendButton?.disabled === true) return;

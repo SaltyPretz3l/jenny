@@ -325,3 +325,43 @@ test('T9: the history of a board is every project member\'s to read, newest firs
   }
   assert.deepEqual((await s.h.ok(history('rae'))).changes, read.changes, 'nothing was written, nothing reads as taken back');
 });
+
+test('a new note and its first text are one history line, and taking it back takes the note off', async (t) => {
+  const s = await setupBoards(t);
+  const { X } = s;
+  const apply = (who, ...ops) => s.h.ok(s.h.send(who, 'team.board.apply', s.at(X, { batch: batch(...ops) })));
+  const lines = async () => (await s.h.ok(s.h.send('rae', 'team.board.history', s.at(X)))).changes;
+  const write = (card, text, rev = 0) => ({ op: 'card.edit', id: card.id, content_rev: rev, data: { text } });
+  const before = (await lines()).length;
+  const mine = note('', 0);
+  await apply('carl', mine);
+  const wrote = await apply('carl', write(mine.card, 'Hello'));
+  const [line, ...older] = await lines();
+  assert.deepEqual([line.rev, line.ops, older.length], [wrote.rev, { 'card.add': 1 }, before]);
+  await s.h.ok(s.h.send('alice', 'team.board.revert', { ...s.at(X), rev: wrote.rev }), 'revert');
+  assert.equal((await s.board(X)).cards[mine.card.id], undefined, 'no empty note is left behind');
+  // Someone else's first text is their own change: taking it back leaves the note its maker added.
+  const shared = note('', 1);
+  await apply('carl', shared);
+  const theirs = await apply('alice', write(shared.card, 'From Alice'));
+  assert.deepEqual((await lines()).slice(0, 2).map((row) => row.ops), [{ 'card.edit': 1 }, { 'card.add': 1 }]);
+  await s.h.ok(s.h.send('alice', 'team.board.revert', { ...s.at(X), rev: theirs.rev }), 'revert');
+  assert.equal((await s.board(X)).cards[shared.card.id].data.text, '');
+});
+
+test('JB-500: a teammate message sent while Jenny replies does not drop her proposals, and a redo records its caller', async (t) => {
+  const s = await setupBoards(t);
+  const sessions = s.h.backend.sessionStore;
+  const run = async (n, author) => {
+    const streamId = `stream_jb500_${n}`;
+    assert.ok(sessions.appendMessage(s.sX, { id: `jb_user_${n}`, role: 'user', content: 'Plan this', board_id: s.X.live,
+      author: memberAuthor(s.id('carl')) }));
+    await buildBoardContextBlock(s.h.backend, { boardId: s.X.live, sessionId: s.sX, streamId });
+    assert.ok(sessions.appendMessage(s.sX, { id: `jb_team_${n}`, role: 'user', kind: 'team_message', content: 'me too',
+      author: memberAuthor(s.id('alice')) }));
+    assert.ok(sessions.appendMessage(s.sX, { id: `jb_reply_${n}`, role: 'assistant', content: block('note An idea') }));
+    return readBoardReply(s.h.backend, { sessionId: s.sX, streamId, ...(author ? { author: memberAuthor(s.id(author)) } : {}) });
+  };
+  assert.equal((await run(1))?.prompterMemberId, s.id('carl'));
+  assert.equal((await run(2, 'alice'))?.prompterMemberId, s.id('alice'), 'the admin who regenerated, not the author');
+});

@@ -420,14 +420,14 @@ class CatalogStore:
                         (entry.size, entry.mtime_ns, now, row[0]),
                     )
                 else:
-                    # Retry embed failures and, when space exists, cap skips
-                    # once per scan cycle.
+                    # Retry embed failures, PDFs whose parser process did not start
+                    # and, when space exists, cap skips once per scan cycle.
                     connection.execute(
                         "UPDATE documents SET seen_scan = 1,"
-                        " status = CASE WHEN reason = 'embed_failed'"
+                        " status = CASE WHEN reason IN ('embed_failed', 'pdf_worker_unavailable')"
                         " OR (? AND status = 'skipped' AND reason = 'cap_reached')"
                         " THEN 'pending' ELSE status END,"
-                        " reason = CASE WHEN reason = 'embed_failed'"
+                        " reason = CASE WHEN reason IN ('embed_failed', 'pdf_worker_unavailable')"
                         " OR (? AND status = 'skipped' AND reason = 'cap_reached')"
                         " THEN NULL ELSE reason END WHERE doc_id = ?",
                         (capacity, capacity, row[0]),

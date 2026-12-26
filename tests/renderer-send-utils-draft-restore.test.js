@@ -263,6 +263,22 @@ test('handleStopActiveStream restores a queued send once when cancel is accepted
   assert.equal(harness.calls.publishCancelImpulse.length, 1);
 });
 
+test('handleStopActiveStream announces the press before the cancel reply, and takes it back when refused', async (t) => {
+  const seen = [];
+  let duringCancel = 0;
+  const harness = createHarness({ cancelStream: async () => { duringCancel = seen.length; return false; } });
+  t.after(() => harness.restore());
+  global.window.CustomEvent = class { constructor(type, init) { this.type = type; this.detail = init.detail; } };
+  global.window.dispatchEvent = (event) => seen.push([event.type, event.detail]);
+  harness.multiStreamController.registerStream('session-1', 'stream-1');
+
+  await harness.controller.handleStopActiveStream();
+
+  const stop = { sessionId: 'session-1', streamId: 'stream-1' };
+  assert.equal(duringCancel, 1);
+  assert.deepEqual(seen, [['jenny:chat-stop-requested', stop], ['jenny:chat-stop-requested', { ...stop, resumed: true }]]);
+});
+
 // The cancelled terminal can reach the outbox drain before the cancel IPC
 // resolves. A drain that follows a user Stop must hand the entry back (null
 // makes the terminal handler restore it), never dispatch it as a new turn.
@@ -309,9 +325,12 @@ test('a refused cancel releases the hold so the next drain dispatches normally',
   assert.deepEqual(harness.calls.restoreQueuedSendDraft, []);
 });
 
-test('handleStopActiveStream leaves the queued send when the session switches during cancel', async (t) => {
+// JB-258: the composer now belongs to another chat, so the entry cannot go back into it; it is parked in its own
+// chat (needs_review) instead of staying queued for the next turn's drain to send.
+test('handleStopActiveStream parks the queued send when the session switches during cancel', async (t) => {
   const harness = createHarness({
     trackQueuedRestore: true,
+    queuedSends: [['session-1', readyQueuedSend()]],
     cancelStream: async (_streamId, state) => {
       state.currentSessionId = 'session-2';
       return { ok: true };
@@ -319,12 +338,63 @@ test('handleStopActiveStream leaves the queued send when the session switches du
   });
   t.after(() => harness.restore());
   harness.multiStreamController.registerStream('session-1', 'stream-1');
-  harness.controller.stashQueuedSendForSession('session-1', { prompt: 'queued prompt' });
 
   await harness.controller.handleStopActiveStream();
 
   assert.deepEqual(harness.calls.restoreQueuedSendDraft, []);
-  assert.ok(harness.controller.getQueuedSend('session-1'));
+  assert.equal(harness.controller.getQueuedSend('session-1')?.status, 'needs_review');
+  harness.multiStreamController.clearStream('stream-1');
+  await harness.controller.dispatchQueuedSendForSession('session-1', { streamId: 'stream-later' });
+  assert.deepEqual(harness.calls.startStream, [], 'the cancelled follow-up is never sent by a later drain');
+});
+
+test('JB-281: Stop then switching chats parks every queued follow-up, not only the first', async (t) => {
+  const harness = createHarness({
+    trackQueuedRestore: true,
+    queuedSends: [['session-1', readyQueuedSend()]],
+    cancelStream: async (_streamId, state) => {
+      state.currentSessionId = 'session-2';
+      return { ok: true };
+    },
+  });
+  t.after(() => harness.restore());
+  const { getOrCreateSendOutbox } = require('../renderer/chat/renderer-send-outbox');
+  const outbox = getOrCreateSendOutbox(harness.state);
+  const second = outbox.enqueue('session-1', { status: 'ready', prompt: 'second follow-up' });
+  assert.ok(second, 'a second follow-up is queued');
+  assert.equal(outbox.list('session-1').length, 2);
+  harness.multiStreamController.registerStream('session-1', 'stream-1');
+
+  await harness.controller.handleStopActiveStream();
+  harness.multiStreamController.clearStream('stream-1');
+  await harness.controller.dispatchQueuedSendForSession('session-1', { streamId: 'stream-1' });
+
+  assert.deepEqual(outbox.list('session-1').map((entry) => entry.status), ['needs_review', 'needs_review']);
+  assert.deepEqual(harness.calls.startStream, [], 'the second follow-up is not sent in the first one\'s place');
+});
+
+test('a terminal that uses up the Stop hold after the user left the chat parks the queued send', async (t) => {
+  let drainResult = 'unset';
+  const harness = createHarness({
+    trackQueuedRestore: true,
+    queuedSends: [['session-1', readyQueuedSend()]],
+    cancelStream: async (_streamId, state) => {
+      state.currentSessionId = 'session-2';
+      harness.multiStreamController.clearStream('stream-1');
+      drainResult = await harness.controller.dispatchQueuedSendForSession('session-1', { streamId: 'stream-1' });
+      return { ok: true };
+    },
+  });
+  t.after(() => harness.restore());
+  harness.multiStreamController.registerStream('session-1', 'stream-1');
+
+  await harness.controller.handleStopActiveStream();
+
+  assert.equal(drainResult, null, 'the drain was held');
+  assert.deepEqual(harness.calls.restoreQueuedSendDraft, []);
+  assert.equal(harness.controller.getQueuedSend('session-1')?.status, 'needs_review');
+  await harness.controller.dispatchQueuedSendForSession('session-1', { streamId: 'stream-later' });
+  assert.deepEqual(harness.calls.startStream, [], 'nothing was auto-sent after Stop');
 });
 
 test('stashQueuedSendForSession preserves source/meta and clones queued attachments', (t) => {

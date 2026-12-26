@@ -806,7 +806,7 @@
         globalThis.rendererTaskBoard?.notifyMutation?.();
       }
       setSessionMessages(payload.sessionId, activeMessages, `session_${payload.sessionId}`);
-      if (resultToolName.toLowerCase() === 'todo_write') {
+      if (resultToolName.toLowerCase() === 'todo_write' && !turnNormalizationUtils.unchangedChecklist(payload.content)) {
         try {
           globalThis.rendererTaskRailActions?.refreshChecklist?.({ sessionId: payload.sessionId });
         } catch (_error) { /* optional task-rail affordance only */ }
@@ -864,18 +864,18 @@
       return { buffered: false, terminal: false };
     }
 
-    // A background-job receipt: one quiet system row where the job finished; the open reply segment closes first.
+    // A job receipt closes the open reply segment first; the failed-hook line (row 244) follows the whole reply.
     async function handleBackgroundJobNotice(payload) {
       const message = payload && payload.message;
       const messageId = String(message && message.id || '').trim();
-      if (!messageId || !Array.isArray(message.background_job_notice?.jobs)) return { buffered: false, terminal: false };
+      if (!messageId || !Array.isArray(message.project_hook_notice?.failures || message.background_job_notice?.jobs)) return { buffered: false, terminal: false };
       applyLiveTurnPayload(payload);
-      finishAssistantSegment(payload);
+      if (payload.type !== 'project_hook_notice') finishAssistantSegment(payload);
       const known = getSessionMessages(payload.sessionId);
       if (!known.some((entry) => entry && entry.id === messageId)) {
         setSessionMessages(payload.sessionId, [...known, createNormalizedMessage('system', '', { ...message, status: MESSAGE_STATUS.COMPLETE })], `session_${payload.sessionId}`);
       }
-      queueToolSessionRender(payload, 'background_job_notice', { messages: true }, { allowLivePatch: false });
+      queueToolSessionRender(payload, payload.type, { messages: true }, { allowLivePatch: false });
       return { buffered: false, terminal: false };
     }
 

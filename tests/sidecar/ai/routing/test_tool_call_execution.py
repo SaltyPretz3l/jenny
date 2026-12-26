@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -10,6 +12,7 @@ from sidecar.ai.error_codes import (
     CMP_TOOL_APPROVAL_WINDOW_DROPPED,
     CMP_TOOL_COERCED_ARGS_REJECTED,
     CMP_TOOL_PLACEHOLDER_ARGUMENTS_REJECTED,
+    CMP_TOOL_PRECONDITION_UNMET,
 )
 from sidecar.ai.routing.loop_events import ToolExecutingEvent, ToolResultEvent
 from sidecar.ai.routing.loop_runtime import LoopRuntime
@@ -20,6 +23,7 @@ from sidecar.ai.routing.tool_call_execution import (
     settle_app_refused_call,
     settle_dropped_tool_calls,
 )
+from sidecar.ai.routing.tool_execution_results import tool_result_message
 from sidecar.ai.tools.contracts import ToolExecutionFailure
 from sidecar.ai.tools.models import ToolCallRequest
 
@@ -417,11 +421,37 @@ def test_settle_app_refused_call_tells_the_model_and_leaves_the_row_to_electron(
 
     assert kernel.executed == []
     assert [(item.call_id, item.success, item.output, item.error_code) for item in outcomes] == [
-        ("call-refused", False, '{"ok":false,"reason":"resolves_elsewhere"}', CMP_APPROVAL_REJECTED),
+        ("call-refused", False, '{"ok":false,"reason":"resolves_elsewhere"}', CMP_TOOL_PRECONDITION_UNMET),
     ]
-    assert outcomes[0].metadata == {"app_refused": True}
+    assert outcomes[0].metadata["app_refused"] is True
+    text = _envelope(refused, outcomes[0])
+    assert "error_class: precondition_unmet" in text and "retry: after_fix" in text
+    assert "effects: none" in text and "nobody denied it" in text
+    electron = (Path(__file__).resolve().parents[4] / "services/backend/chat-stream-tool-approval.js").read_text("utf-8")
+    stored = re.search(r"remediation: '(.*?)'\s*\+ '(.*?)'", electron)
+    assert stored and "".join(stored.groups()) == outcomes[0].metadata["remediation"], "a later turn reads the same line"
     assert len(working_messages) == 2
     assert iteration_calls == [refused]
+
+
+def _envelope(call: ToolCallRequest, outcome: ToolExecutionOutcome) -> str:
+    config = SimpleNamespace(tool_result_envelope_enabled=True)
+    return str(tool_result_message(call, outcome, config)["content"])
+
+
+def test_a_user_rule_that_refuses_the_call_still_reads_as_a_denial() -> None:
+    outcomes: list[ToolExecutionOutcome] = []
+    call = _call("settings_change", call_id="c")
+    plan = SimpleNamespace(
+        app_refusal="A rule you set denies this.", approved_call_id="c", call_id="", tool_calls=(call,),
+        generation_result=SimpleNamespace(), request_id="req-1", session_id="session-1",
+    )
+    settle_app_refused_call(
+        plan, kernel=_Kernel(), outcomes=outcomes, working_messages=[], iteration_calls=[],
+    )
+    text = _envelope(call, outcomes[0])
+    assert outcomes[0].error_code == CMP_APPROVAL_REJECTED
+    assert "error_class: denied" in text and "retry: never" in text and "effects: none" in text
 
 
 def test_settle_app_refused_call_reports_the_third_identical_refusal() -> None:

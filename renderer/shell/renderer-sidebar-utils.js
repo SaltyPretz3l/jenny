@@ -124,8 +124,9 @@
 
     function formatSize(sizeBytes) {
       const bytes = Math.max(Number(sizeBytes) || 0, 0);
+      if (bytes < 1024) return jt('sidebar.attachments.sizeB', '{size} B', { size: bytes });
       return bytes < 1024 * 1024
-        ? jt('sidebar.attachments.sizeKb', '{size} KB', { size: Math.max(Math.ceil(bytes / 1024), 1) })
+        ? jt('sidebar.attachments.sizeKb', '{size} KB', { size: Math.ceil(bytes / 1024) })
         : jt('sidebar.attachments.sizeMb', '{size} MB', { size: (bytes / (1024 * 1024)).toFixed(1) });
     }
 
@@ -135,12 +136,14 @@
       return match ? match[1].toUpperCase() : jt('sidebar.attachments.typeFallback', 'File');
     }
 
-    function formatAttachmentMeta(entry) {
+    // `blocked`: the model cannot take this kind (the status line above says so), so the tile must not promise it.
+    function formatAttachmentMeta(entry, blocked = false) {
       const kind = String(entry?.kind || '').trim();
+      if (kind === 'audio' && blocked) return blockedMeta(entry, jt('sidebar.attachments.audioBlocked', 'This model can’t hear it'));
       if (kind === 'audio') {
         return entry?.durationMs
-          ? jt('sidebar.attachments.metaAudio', 'Audio · {duration}', { duration: formatAudioDuration(entry.durationMs) })
-          : jt('sidebar.attachments.metaAudioNoDuration', 'Audio');
+          ? jt('sidebar.attachments.audioHeard', '{duration} · Jenny hears all of it', { duration: formatAudioDuration(entry.durationMs) })
+          : jt('sidebar.attachments.audioHeardNoDuration', 'Jenny hears all of it');
       }
       const params = { type: fileTypeLabel(entry?.displayName), size: formatSize(entry?.sizeBytes) };
       return entry?.truncated
@@ -148,14 +151,19 @@
         : jt('sidebar.attachments.metaFile', '{type} · {size}', params);
     }
 
+    function blockedMeta(entry, words) {
+      return entry?.durationMs ? jt('sidebar.attachments.blockedMeta', '{duration} · {words}', { duration: formatAudioDuration(entry.durationMs), words }) : words;
+    }
+
     function videoStillCount(entry) {
       return Number.isInteger(entry?.stillCount) && entry.stillCount > 0 ? entry.stillCount : 8;
     }
 
-    function formatVideoMeta(entry, count) {
+    function formatVideoMeta(entry, count, blocked) {
+      if (blocked) return blockedMeta(entry, jt('sidebar.attachments.videoBlocked', 'This model can’t watch it'));
       return entry?.durationMs
-        ? jt('sidebar.attachments.metaVideoNoSound', '{duration} · {count} stills, no sound', { duration: formatAudioDuration(entry.durationMs), count })
-        : jt('sidebar.attachments.metaVideoNoSoundNoDuration', '{count} stills, no sound', { count });
+        ? jt('sidebar.attachments.videoStills', '{duration} · {count} stills, no sound', { duration: formatAudioDuration(entry.durationMs), count })
+        : jt('sidebar.attachments.videoStillsNoDuration', '{count} stills, no sound', { count });
     }
 
     // "{source} · {width} × {height}": the image's caption in its tooltip and in the image viewer.
@@ -188,6 +196,7 @@
       const depth = Number(state.attachments.dragDepth) || 0;
       const pending = pendingFor((sessionId) => isLiveQueueSession(sessionId));
       const block = normalizeMediaBlock(state.ui?.composerMediaBlock);
+      const fit = fitFor(getPaneZeroSessionId(), queuedAttachments, block);
       getPaneZeroRoot().classList.toggle('chat-drop-active', depth > 0);
       const empty = !queuedAttachments.length && !pending.length && !pendingSkill && !pendingPrompt && !imagePromptHtml;
       attachmentTray.classList.toggle('hidden', empty);
@@ -195,15 +204,15 @@
       attachmentNotice.textContent = '';
       // Row 153: the same markup is never written twice. A drag only toggles chat-drop-active
       // (the composer's drop hint is CSS), so it never rewrites the tray.
-      const signature = traySignature(getPaneZeroSessionId(), queuedAttachments, pending, pendingSkill, pendingPrompt, imagePromptHtml, block);
+      const signature = traySignature(getPaneZeroSessionId(), queuedAttachments, pending, pendingSkill, pendingPrompt, imagePromptHtml, block, fit);
       if (paneTraySignatures.get(attachmentTray) === signature) return;
       paneTraySignatures.set(attachmentTray, signature);
       if (empty) {
-        attachmentTray.innerHTML = '';
+        attachmentTray.replaceChildren();
         return;
       }
       attachmentTray.innerHTML = imagePromptHtml + skillChipHtml(pendingSkill, 'composerSkillChip') + promptChipHtml(pendingPrompt)
-        + attachmentItemsHtml(queuedAttachments, pending, block);
+        + attachmentItemsHtml(queuedAttachments, pending, block, fit);
       bindPosterFallback(attachmentTray);
       bindImagePromptChips(attachmentTray, getPaneZeroSessionId(), () => { paneTraySignatures.delete(attachmentTray); renderAttachmentTray(); });
       attachmentTray.querySelector('[data-inv-chip="prompt_pending"]')?.addEventListener('click', () => {
@@ -216,7 +225,7 @@
 
     // The session is part of it: the chip listeners bound with the markup act on that session.
     // The gate's block is part of it: a model switch greys or un-greys tiles without changing the queue.
-    function traySignature(sessionId, queued, pending, pendingSkill, pendingPrompt, imagePromptHtml, block) {
+    function traySignature(sessionId, queued, pending, pendingSkill, pendingPrompt, imagePromptHtml, block, fit) {
       return [
         String(sessionId || ''),
         queued.map((entry) => String(entry?.id || '')).join('\u0000'),
@@ -225,6 +234,7 @@
         JSON.stringify(pendingPrompt),
         imagePromptHtml,
         blockSignature(block),
+        JSON.stringify(fit),
       ].join('|');
     }
 
@@ -334,12 +344,12 @@
       }, true);
     }
 
-    function imageItemHtml(entry, overLimit, maxImages, block) {
+    function imageItemHtml(entry, overLimit, block) {
       const name = String(entry?.displayName || '');
       const caption = imageCaption(entry);
       const title = jt('sidebar.attachments.imageTitle', '{name} · {caption}', { name, caption });
       const reason = blockedReason(block, 'image');
-      const tip = reason !== null ? reason : overLimit ? jt('sidebar.attachments.overLimitTitle', '{title} · over the {max}-image limit', { title, max: maxImages }) : title;
+      const tip = reason !== null ? reason : overLimit ? jt('sidebar.attachments.noRoomTitle', '{title} · no room for this one', { title }) : title;
       return `<div class="composer-attachment composer-attachment--image${overLimit ? ' composer-attachment--over' : ''}${blockedClass(reason)}" data-attachment-id="${escapeHtml(entry.id)}">`
         + actionButton({ plain: true, className: 'composer-attachment-thumb', title: tip,
           dataset: { 'attachment-open': String(entry?.id || ''), 'attachment-title': name, 'attachment-caption': caption },
@@ -357,7 +367,7 @@
       return `<div class="composer-attachment composer-attachment--${kind === 'audio' ? 'audio' : 'file'}${blockedClass(reason)}" data-attachment-id="${escapeHtml(entry.id)}"${reason ? ` title="${escapeHtml(reason)}"` : ''}>`
         + icon
         + `<span class="composer-attachment-copy">${nameHtml(name, true)}`
-        + `<span class="composer-attachment-meta">${escapeHtml(formatAttachmentMeta(entry))}</span></span>`
+        + `<span class="composer-attachment-meta">${escapeHtml(formatAttachmentMeta(entry, Boolean(reason)))}</span></span>`
         + removeButtonHtml(entry) + '</div>';
     }
 
@@ -374,7 +384,7 @@
       return `<div class="composer-attachment composer-attachment--video${blockedClass(reason)}" data-attachment-id="${escapeHtml(entry.id)}" title="${escapeHtml(title)}">`
         + lead
         + `<span class="composer-attachment-copy">${nameHtml(name, true)}`
-        + `<span class="composer-attachment-meta">${escapeHtml(formatVideoMeta(entry, count))}</span></span>`
+        + `<span class="composer-attachment-meta">${escapeHtml(formatVideoMeta(entry, count, Boolean(reason)))}</span></span>`
         + removeButtonHtml(entry) + '</div>';
     }
 
@@ -391,24 +401,46 @@
         + `<span class="composer-attachment-meta">${escapeHtml(jt('sidebar.attachments.preparing', 'Preparing…'))}</span></span></div>`;
     }
 
-    // Row 153: the queued items (images past the per-message image limit marked), the placeholders,
-    // "Clear all" from three items ("{count} of {max}" before it at the cap).
-    function attachmentItemsHtml(queued, pending, block) {
-      const maxImages = Number(globalThis.rendererComposerVisionGate?.MAX_IMAGE_ATTACHMENTS) || 4;
-      const maxQueued = Number(globalThis.rendererComposerSessionState?.ATTACHMENT_CAP) || 8;
-      let images = 0;
-      const items = queued.map((entry) => {
+    // Row 275: what the pictures cost and how many fit; a model that cannot see any says so in the status line instead.
+    function fitFor(sessionId, queued, block) {
+      if (block?.kinds?.includes('image')) return null;
+      const fit = globalThis.rendererComposerVisionGate?.measure({ state, sessionId, queued }) || null;
+      if (!fit?.over) return fit;
+      const session = (Array.isArray(state.sessions) ? state.sessions : []).find((entry) => entry?.id === sessionId);
+      const model = globalThis.rendererComposerVisionGate?.resolveActiveModelVision(state, { preferredModel: session?.preferred_model }).modelLabel || '';
+      return { ...fit, model };
+    }
+
+    // One line under the pictures: their cost, or how many fit and the two ways to send.
+    function pictureLineHtml(fit, countText) {
+      const api = globalThis.rendererComposerVisionGate;
+      const count = countText ? `<span class="composer-attachment-count">${escapeHtml(countText)}</span>` : '';
+      if (!fit.over) return `<div class="composer-picture-line"><span>${escapeHtml(api.costText(fit))}</span><span class="composer-picture-line-end">${count}${clearAllButtonHtml()}</span></div>`;
+      return `<div class="composer-picture-line" data-over="true"><span class="status-dot status-dot--warn" aria-hidden="true"></span>`
+        + `<span><b>${escapeHtml(api.fitText(fit))}</b> ${escapeHtml(api.whyText(fit, fit.model))}</span><span class="composer-picture-line-end">${count}`
+        + (fit.smallerEdge ? actionButton({ size: 'sm', dataset: { 'attachment-fit': 'smaller' }, label: jt('sidebar.attachments.makeSmaller', 'Make them smaller') }) : '')
+        + actionButton({ size: 'sm', variant: 'ghost', dataset: { 'attachment-fit': 'remove' }, label: jt('sidebar.attachments.removeOver', 'Remove {count}', { count: fit.over }) })
+        + clearAllButtonHtml() + '</span></div>';
+    }
+
+    // Row 153: the queued items and the placeholders. Row 275: pictures in one row that scrolls (those there is no
+    // room for marked), then files, sound and video, then the picture line from two pictures. "Clear all" from three
+    // items ("{count} of {max}" before it at the cap).
+    function attachmentItemsHtml(queued, pending, block, fit) {
+      const maxQueued = Number(globalThis.rendererComposerSessionState?.ATTACHMENT_CAP) || 20;
+      const isImage = (entry) => String(entry?.kind || '').trim() === 'image';
+      const pictures = queued.filter(isImage).map((entry, index) => imageItemHtml(entry, Boolean(fit) && index >= fit.fits, block))
+        .concat(pending.filter(isImage).map((entry) => pendingItemHtml(entry, block))).join('');
+      const files = queued.filter((entry) => !isImage(entry)).map((entry) => {
         const kind = String(entry?.kind || '').trim();
-        if (kind === 'video') return videoItemHtml(entry, block);
-        if (kind !== 'image') return fileItemHtml(entry, kind, block);
-        images += 1;
-        return imageItemHtml(entry, images > maxImages, maxImages, block);
-      }).join('') + pending.map((entry) => pendingItemHtml(entry, block)).join('');
-      const count = queued.length >= maxQueued
-        ? `<span class="composer-attachment-count">${escapeHtml(jt('sidebar.attachments.countAtCap', '{count} of {max}', { count: queued.length, max: maxQueued }))}</span>`
-        : '';
+        return kind === 'video' ? videoItemHtml(entry, block) : fileItemHtml(entry, kind, block);
+      }).concat(pending.filter((entry) => !isImage(entry)).map((entry) => pendingItemHtml(entry, block))).join('');
+      const countText = queued.length >= maxQueued ? jt('sidebar.attachments.countAtCap', '{count} of {max}', { count: queued.length, max: maxQueued }) : '';
+      const row = pictures ? `<div class="composer-pictures">${pictures}</div>` : '';
+      if (fit && (fit.count > 1 || fit.over)) return row + files + pictureLineHtml(fit, countText);
+      const count = countText ? `<span class="composer-attachment-count">${escapeHtml(countText)}</span>` : '';
       const tail = count || queued.length >= 3 ? `<span class="composer-attachment-tail">${count}${clearAllButtonHtml()}</span>` : '';
-      return items + tail;
+      return row + files + tail;
     }
 
     function promptChipHtml(block) {
@@ -441,10 +473,11 @@
         notice.textContent = '';
       }
       const block = normalizeMediaBlock(target.mediaBlock);
-      const signature = traySignature(sessionId, queuedAttachments, pending, pendingSkill, pendingPrompt, imagePromptHtml, block);
+      const fit = fitFor(sessionId, queuedAttachments, block);
+      const signature = traySignature(sessionId, queuedAttachments, pending, pendingSkill, pendingPrompt, imagePromptHtml, block, fit);
       if (paneTraySignatures.get(tray) === signature) return;
       paneTraySignatures.set(tray, signature);
-      tray.innerHTML = imagePromptHtml + skillChipHtml(pendingSkill, '') + promptChipHtml(pendingPrompt) + attachmentItemsHtml(queuedAttachments, pending, block);
+      tray.innerHTML = imagePromptHtml + skillChipHtml(pendingSkill, '') + promptChipHtml(pendingPrompt) + attachmentItemsHtml(queuedAttachments, pending, block, fit);
       bindPosterFallback(tray);
       bindImagePromptChips(tray, sessionId, () => { paneTraySignatures.delete(tray); renderPaneAttachmentTray(target); });
       tray.querySelector('[data-inv-chip="attached-skill"]')?.addEventListener('click', () => {

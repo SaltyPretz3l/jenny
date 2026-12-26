@@ -157,3 +157,10 @@ test('in the app: the load shows the composer line, the same tooltip and no hero
   assert.equal(doc.getElementById('composerLoadingLine'), null);
   assert.notEqual(sendButton.getAttribute('title'), LOADING);
 });
+
+test('a refused engine argument reads as one plain sentence on the composer line', () => {
+  const backend = { phase: 'model_unavailable', model_lifecycle: { requested_model: 'qwen', failure: { cause: 'other', model: 'qwen',
+    message: 'llama_server_bad_argument:--nope', engine: 'openai-compatible', at: '2026-10-07T12:00:00Z' } } };
+  assert.equal(composerRender.describeModelFailure(backend),
+    'Could not start qwen: its llama-server build does not know --nope. Change Extra arguments in Tune.');
+});

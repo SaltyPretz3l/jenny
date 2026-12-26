@@ -86,6 +86,21 @@ def test_the_reminder_waits_for_a_full_run_of_calls_after_the_update() -> None:
     assert "Wire the parser into the CLI" in row["content"]
 
 
+def test_productive_reads_get_time_but_an_unchanged_write_cannot_reset_it(monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr("sidecar.ai.routing.pending_todos.time", SimpleNamespace(monotonic=lambda: now[0]))
+    loop = _loop([_todo(_OPEN)])
+    assert stale_checklist_reminder(loop) is None
+    loop.outcomes.extend(ToolExecutionOutcome(tool_name="git_show", output=str(i), success=True)
+                         for i in range(STALE_CALLS_LIMIT))
+    assert stale_checklist_reminder(loop) is None
+    loop.outcomes.append(ToolExecutionOutcome(
+        tool_name="todo_write", success=True, output=json.dumps({"todos": _OPEN, "unchanged": True}),
+    ))
+    now[0] += 61
+    assert stale_checklist_reminder(loop) is not None
+
+
 def test_the_next_reminder_needs_another_full_run_of_calls() -> None:
     loop = _loop([_todo(_OPEN), *(_read(i) for i in range(STALE_CALLS_LIMIT))])
     assert stale_checklist_reminder(loop) is not None
@@ -296,7 +311,7 @@ def test_a_final_reply_with_open_steps_updates_the_list_then_replies_again() -> 
     }
     assert "read_file" in _tool_names(engine.requests[3]), "tools return after the step"
     assert any(
-        isinstance(event, StreamResetEvent) and event.reason == "nudge_retry" for event in events
+        isinstance(event, StreamResetEvent) and event.reason == "checklist_update" for event in events
     )
     assert decision.response_text == "All done: the parser is wired and tested."
 

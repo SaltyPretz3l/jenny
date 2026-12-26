@@ -31,10 +31,11 @@ function poolConfig(fx, pool = { context_length: CONTEXT }) {
 }
 
 // Holds every composition the host builds.
-function poolSeam() {
+function poolSeam(mayReadConversation) {
   const built = [];
   const createPool = (input) => {
-    const pool = createPoolComposition(input);
+    if (mayReadConversation) assert.equal(typeof input.mayReadConversation, 'function');
+    const pool = createPoolComposition(mayReadConversation ? { ...input, mayReadConversation } : input);
     built.push({ input, pool });
     return pool;
   };
@@ -208,7 +209,7 @@ test('neither the boot key nor a route token reaches a log record or a parent me
     team: { name: TEAM_NAME, key_source: 'parent_channel', direct_port: null, pool: { context_length: CONTEXT } } } });
   // A real owner: the pool asks the host's authorizer who may use it.
   const seeded = await fx.seedMembers(fx.client().deviceKey);
-  const seam = poolSeam();
+  const seam = poolSeam((member, session) => session === 'session_1' && ['member_node', 'member_two'].includes(member));
   const parent = fx.newParent();
   const starting = fx.start(parent, { createPool: seam.createPool });
   parent.emit({ type: 'start', host_key: fx.hostKey });
@@ -279,7 +280,7 @@ test('F2: on a team host, team.pool.model.set changes the next turn\'s model and
   fx.writeConfig({ source: 'parent_channel', extra: { model_endpoint: undefined,
     team: { name: TEAM_NAME, key_source: 'parent_channel', direct_port: null, pool: { context_length: CONTEXT } } } });
   const { owner } = await fx.seedMembers(fx.client().deviceKey);
-  const seam = poolSeam();
+  const seam = poolSeam((member, session) => session === 'session_1' && ['member_node', 'member_two'].includes(member));
   const parent = fx.newParent();
   const starting = fx.start(parent, { createPool: seam.createPool });
   parent.emit({ type: 'start', host_key: fx.hostKey });

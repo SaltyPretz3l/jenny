@@ -58,7 +58,7 @@
     team_member_limit: () => jt('settings.team.reason.memberLimit', 'The team is full: eight people, you included.'),
     team_device_limit: () => jt('settings.team.reason.deviceLimit', 'That person already has three devices. Remove one first.'),
     team_invite_limit: () => jt('settings.team.reason.inviteLimit', 'There are eight unused invites. Revoke one first.'),
-    team_rate_limit: () => jt('settings.team.reason.rateLimit', 'Too many changes in a minute. Wait a moment and try again.'),
+    team_rate_limit: () => jt('settings.team.reason.rateLimit', 'Too many requests in a minute. Wait a moment and try again.'),
     // Row 218, a pairing code. `error.host` marks the owner's page, which says "Send an invite", not "Ask for an invite".
     team_pair_code_invalid: () => jt('settings.team.reason.pairCodeInvalid', 'One of the digits is wrong. Check the code with them.'),
     team_pair_no_network: (error) => (error && error.host ? jt('settings.team.reason.pairNoNetworkHost', 'This PC is not on a local network a code can reach. Send an invite instead.') : jt('settings.team.reason.pairNoNetwork', 'This PC is not on a local network a code can reach. Ask for an invite instead.')),
@@ -186,7 +186,7 @@
     team_storage_disk_small: () => jt('settings.team.reason.storageDiskSmall', 'This PC’s drive has less free space than Large lets projects hold (64 GB). Free some space, or stay on Standard.'),
     team_update_wait: () => jt('settings.team.reason.updateWait', 'Jenny can compare with the team once a minute. Try again in a moment.'),
     team_link_missing: () => jt('settings.team.reason.linkMissing', 'This project is not linked to a folder on this PC. Import a folder first.'),
-    team_link_folder_missing: () => jt('settings.team.reason.linkFolderMissing', 'The linked folder is no longer there, or it was renamed. Unlink it, then import the folder again.'),
+    team_link_folder_missing: () => jt('settings.team.reason.linkFolderMissing', 'The linked folder is no longer there, or it was renamed. Move it back to its old place and name, then open this project again. If you cannot, unlink it and import a folder with a different name; the team keeps the files it has.'),
     team_link_unavailable: () => jt('settings.team.reason.linkUnavailable', 'Jenny could not change what this PC remembers about that folder.'),
     team_update_listing_capped: () => jt('settings.team.reason.updateCapped', 'This project has more files than Jenny can compare in one go.'),
     team_import_expired: () => jt('settings.team.reason.importExpired', 'That preview is too old. Choose Import a folder again.'),
@@ -210,6 +210,7 @@
     // Row 175 round 2b: conversation actions and plan decisions.
     team_turn_not_latest: () => jt('settings.team.reason.turnNotLatest', 'A newer question was asked since. Only the latest question can be redone.'),
     team_redo_forbidden: () => jt('settings.team.reason.redoForbidden', 'Only the member who asked can do this (a project admin can also regenerate).'),
+    team_redo_model_busy: () => jt('settings.team.reason.redoModelBusy', 'Jenny is busy with another chat. If that chat waits for an answer to a plan, an approval or a question, answer it there. Then try again.'),
     session_active: () => jt('settings.team.reason.sessionActive', 'Jenny is still working in this conversation. Try again when the turn ends.'),
     runtime_unavailable: () => jt('settings.team.reason.runtimeUnavailable', 'The team’s host cannot start a turn right now. Try again later.'),
     runtime_submission_refused: () => jt('settings.team.reason.runtimeRefused', 'The team’s host could not start that turn. Try again.'),
@@ -463,10 +464,11 @@
       case 'owner_transferred': return jt('settings.team.activity.ownerTransferred', '{actor} made {subject} the owner', params);
       case 'recovery_used': return jt('settings.team.activity.recoveryUsed', '{subject} reclaimed ownership on the server’s PC', params);
       case 'team_renamed': return jt('settings.team.activity.teamRenamed', '{actor} renamed the team', params);
-      case 'member_profile_changed': return jt('settings.team.activity.profileChanged', '{actor} changed their name or PC name.', params);
+      case 'member_profile_changed': return jt('settings.team.activity.profileChanged', '{actor} updated a name, icon or PC name', params);
       case 'audit_log_reset': return jt('settings.team.activity.auditLogReset', 'The audit log could not be read and was set aside. A new log starts here.', params);
       case 'invite_name_taken': return jt('settings.team.activity.inviteNameTaken', 'A join was refused because the name was already taken', params);
       case 'pair_opened': return jt('settings.team.activity.pairOpened', '{actor} showed a pairing code.', params);
+      case 'pair_handed_over': return jt('settings.team.activity.pairHandedOver', 'A pairing code was exchanged for an invite.');
       case 'pair_used': return jt('settings.team.activity.pairUsed', 'A pairing code was used to ask to join.');
       case 'pair_refused': return jt('settings.team.activity.pairRefused', 'PCs without the code tried to connect during a pairing.');
       // Row 173: a custom channel archived, brought back or deleted; `name` is the channel's (null when it was not clean text).
@@ -474,9 +476,9 @@
       case 'chat_channel_unarchived': return jt('settings.team.activity.channelUnarchived', '{actor} brought back #{channel}', { actor, channel: entry.name || '?' });
       case 'chat_channel_deleted': return jt('settings.team.activity.channelDeleted', '{actor} deleted #{channel}', { actor, channel: entry.name || '?' });
       // Row 226: a channel's daily brief set, run or paused (the entry's detail holds counts and a result word only).
-      case 'channel_brief_set': return jt('settings.team.activity.briefSet', '{actor} set up or changed a daily brief', params);
-      case 'channel_brief_run': return jt('settings.team.activity.briefRun', 'A daily brief set up by {actor} ran', params);
-      case 'channel_brief_paused': return jt('settings.team.activity.briefPaused', 'A daily brief set up by {actor} was paused', params);
+      case 'channel_brief_set': return jt('settings.team.activity.summarySet', '{actor} set up or changed a daily summary', params);
+      case 'channel_brief_run': return jt('settings.team.activity.summaryRun', 'A daily summary set up by {actor} ran', params);
+      case 'channel_brief_paused': return jt('settings.team.activity.summaryPaused', 'A daily summary set up by {actor} was paused', params);
       default: return jt('settings.team.activity.other', '{actor} changed the team', params);
     }
   }

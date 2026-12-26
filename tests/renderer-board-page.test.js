@@ -255,7 +255,7 @@ test('the page draws three workbench columns of the board profile: the list, the
   const h = pageHarness(t);
   await h.boardWith('Plan');
   await h.start();
-  assert.deepEqual([...h.doc.querySelectorAll('[data-wb-view]')].map((el) => el.dataset.wbView).sort(), ['boards', 'changes', 'chat']);
+  assert.deepEqual([...h.doc.querySelectorAll('[data-wb-view]')].map((el) => el.dataset.wbView).sort(), ['boards', 'changes', 'chat', 'project']);
   assert.ok(h.doc.querySelector('[data-wb-view="boards"] [data-board-list]'));
   assert.ok(h.doc.querySelector('.wb-stack--editor [data-board-centre] .inv-board-canvas'), 'the canvas stands where the editor stands');
   assert.equal(h.doc.querySelector('[data-board-chat-host]').childElementCount, 0);
@@ -532,7 +532,7 @@ test('the open board and the column layout survive a reload, and a stored Worksp
   assert.ok(collapse !== undefined);
   const savedLayout = JSON.parse(first.storage.getItem(LAYOUT_KEY));
   assert.equal(savedLayout.profile, 'board');
-  assert.deepEqual(layoutModel.listViews(savedLayout), ['boards', 'chat', 'changes']);
+  assert.deepEqual(layoutModel.listViews(savedLayout), ['boards', 'chat', 'changes', 'project']);
   assert.equal(JSON.parse(first.storage.getItem(OPEN_KEY))[PROJECT].startsWith('board_'), true);
   page.dispose();
   assert.equal(first.doc.getElementById('boardView').childElementCount, 0);
@@ -555,14 +555,14 @@ test('a Workspace layout in the Board slot is read as a Board layout: no explore
   await h.boardWith('Plan');
   await h.start();
   const ids = [...h.doc.querySelectorAll('[data-wb-view]')].map((el) => el.dataset.wbView).sort();
-  assert.deepEqual(ids, ['boards', 'changes', 'chat']);
+  assert.deepEqual(ids, ['boards', 'changes', 'chat', 'project']);
   assert.equal(h.doc.querySelector('[data-wb-view="explorer"], [data-wb-view="terminal"]'), null);
   assert.equal(h.doc.querySelectorAll('.wb-stack--editor').length, 1);
   assert.equal(JSON.stringify(layoutModel.createDefaultLayout()), before, 'the Workspace default is what it was');
   h.storage.setItem(LAYOUT_KEY, '{"v":1,"root":');
   const damaged = pageHarness(t, { storage: h.storage });
   await damaged.start();
-  assert.deepEqual([...damaged.doc.querySelectorAll('[data-wb-view]')].map((el) => el.dataset.wbView).sort(), ['boards', 'changes', 'chat'], 'damaged storage reads as the default');
+  assert.deepEqual([...damaged.doc.querySelectorAll('[data-wb-view]')].map((el) => el.dataset.wbView).sort(), ['boards', 'changes', 'chat', 'project'], 'damaged storage reads as the default');
 });
 
 test('with no bridge, or one that answers disabled, the page offers nothing; an injected memory source is opt-in', async (t) => {

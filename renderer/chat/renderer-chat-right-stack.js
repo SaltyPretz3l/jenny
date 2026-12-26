@@ -189,7 +189,8 @@
       if (shows) {
         // Workspace and Board: reveal on a new mode or an explicit open only (the rail presents on every render pass,
         // and a stack the solver keeps folded would otherwise force a render each time). Chat: only on a user-asked open.
-        const reveal = d.modeViews ? shownMode !== mode || (info && info.explicit === true) : asked;
+        // A view the room shows by itself (quietViews) is not uncovered by a panel left open in another room.
+        const reveal = d.modeViews ? (info && info.explicit === true) || (shownMode !== mode && (d.quietViews || []).indexOf(viewId) < 0) : asked;
         shownMode = mode;
         lastMode[viewId] = mode;
         suspendedMode = '';
@@ -197,7 +198,7 @@
           if (!bench.hasView(viewId)) bench.addView(viewId);
           const panel = placePanel(viewId);
           if (panel) panel.classList.remove('hidden');
-          if (reveal && !bench.isViewVisible(viewId)) bench.revealView(viewId);
+          if (reveal && !bench.isViewVisible(viewId)) bench.revealView(viewId, { quiet: !asked });
         });
         return true;
       }
@@ -267,21 +268,34 @@
     if (view) view.insertBefore(panel, context && context.parentNode === view ? context : null);
   }
 
-  /* Wave 4: another room's stack over its own workbench (the Workspace's, the Board's). Its views are all
-   * optional: one joins beside the first of opts.near the layout holds, and its Close takes it out.
+  /* Wave 4: another room's stack over its own workbench (the Workspace's, the Board's). A view named
+   * in opts.fixedViews is always there; any other joins beside the first of opts.near the layout holds, and its Close takes it out.
    * opts = { workbench, getLayout(), commit(next), model, ops, modeViews, near: viewId[], jt?, icons?, doc? }; the
-   *   panel is #artifactReviewPanel and its state machine is the one setPanelAccess was given. Returns the stack plus views(): the room's view entries for those tabs. */
+   *   panel is #artifactReviewPanel and its state machine is the one setPanelAccess was given. Returns the stack plus views(): the room's view entries for those tabs, and dispose(). */
   function createRoomStack(opts) {
     const o = opts || {};
     const wb = o.workbench;
     const ids = Object.keys(o.modeViews).map((mode) => o.modeViews[mode]).filter((id, at, list) => list.indexOf(id) === at);
+    const fixed = o.fixedViews || []; // always in the room's tree: no Close, never removed
+    const optional = ids.filter((id) => fixed.indexOf(id) < 0);
     const hasView = (id) => o.model.findView(o.getLayout(), id) !== null;
+    // The room's own view (the chat, else Changes) in the stack that holds a fixed one.
+    const ownBeside = (id) => {
+      const at = o.model.findView(o.getLayout(), id);
+      return at ? ['chat', 'changes'].find((own) => { const found = o.model.findView(o.getLayout(), own); return Boolean(found) && found.stackId === at.stackId; }) : undefined;
+    };
     const getPanel = () => (o.doc || globalThis.document)?.getElementById('artifactReviewPanel') || null;
+    // The live panel never leaves the page inside a tab's host: every room finds it in the document.
+    const sendPanelHome = (id) => {
+      const panel = getPanel();
+      if (panel && wb.hostFor(id)?.contains(panel)) { panel.classList.add('hidden'); parkSidePanel(panel); }
+    };
     const bench = {
       hostFor: (id) => wb.hostFor(id),
       isViewVisible: (id) => wb.isViewVisible(id),
-      revealView: (id) => wb.revealView(id),
-      collapseStackOf: (id) => wb.collapseStackOf(id),
+      revealView: (id, opts) => wb.revealView(id, opts),
+      // A fixed view whose panel closed gives way to the chat; folding its stack would take the chat away too.
+      collapseStackOf: (id) => { const own = fixed.indexOf(id) >= 0 ? ownBeside(id) : ''; return own ? wb.revealView(own, { quiet: true }) : wb.collapseStackOf(id); },
       getActiveView: (id) => wb.getActiveView(id),
       hasView,
       addView(id) {
@@ -291,38 +305,82 @@
       // A view that leaves takes its host out of the document: the live panel goes home first, hidden.
       removeView(id) {
         if (!hasView(id)) return;
-        const panel = getPanel();
-        const host = wb.hostFor(id);
-        if (panel && host && host.contains(panel)) { panel.classList.add('hidden'); parkSidePanel(panel); }
-        o.commit(o.ops.removeView(o.getLayout(), id));
+        sendPanelHome(id);
+        // The tab in front leaves: the chat comes forward, not a neighbour whose panel is not open.
+        const own = o.model.findView(o.getLayout(), id).active ? ownBeside(id) : '';
+        const next = o.ops.removeView(o.getLayout(), id);
+        o.commit(own ? o.model.setActiveView(next, own) : next);
       },
     };
     const stack = createChatRightStack({
-      bench, getPanel, modeViews: o.modeViews, optionalViews: ids,
+      bench, getPanel, modeViews: o.modeViews, optionalViews: optional, quietViews: o.autoRuns ? fixed.concat('runs') : fixed,
       rail: () => panelAccess.rail(),
       openMode: (mode) => panelAccess.openMode(mode),
     });
     // A tab saved in the room's layout would come back empty after a restart (as in Chat, its tab joins when the
-    // panel opens here): the room starts without them.
-    const saved = ids.filter(hasView);
-    if (saved.length) o.commit(saved.reduce((next, id) => o.ops.removeView(next, id), o.getLayout()));
+    // panel opens here): the room starts without them, and on the chat where a fixed one was in front.
+    const start = o.getLayout();
+    let next = optional.filter(hasView).reduce((tree, id) => o.ops.removeView(tree, id), start);
+    fixed.forEach((id) => { const own = ownBeside(id); if (own && o.model.findView(next, id).active) next = o.model.setActiveView(next, own); });
+    if (next !== start) o.commit(next);
     const jt = typeof o.jt === 'function' ? o.jt : (key, fallback) => fallback;
-    const icons = o.icons || (globalThis.rendererChatWorkbench && globalThis.rendererChatWorkbench.ICONS) || {};
+    // Shown while the side panel has nothing to put in Project: no chat is selected (styles/ide-chat-dock.css hides it otherwise).
+    const projectHost = fixed.indexOf('project') >= 0 ? wb.hostFor('project') : null;
+    if (projectHost) {
+      const empty = projectHost.ownerDocument.createElement('p');
+      empty.className = 'room-project-empty';
+      empty.textContent = jt('board.project.noChat', 'Pick or start a chat to see its project here.');
+      projectHost.appendChild(empty);
+    }
+    const icons = () => o.icons || (globalThis.rendererChatWorkbench && globalThis.rendererChatWorkbench.ICONS) || {}; // Chat's room may load after this one
     const LABELS = {
       artifacts: () => jt('chat.workbench.view.artifacts', 'Artifacts'),
       project: () => jt('chat.workbench.view.project', 'Project'),
       runs: () => jt('chat.workbench.view.runs', 'Runs'),
       helpers: () => jt('chat.workbench.view.helpers', 'Helpers'),
     };
+    // Runs and Helpers carry what is running, as Chat's rail does: a tab past the edge then puts its dot on the More button.
+    const win = (o.doc || globalThis.document)?.defaultView || globalThis;
+    const counts = {
+      runs: () => win.rendererBackgroundTasksPanel?.runningCount?.() || 0,
+      helpers: () => win.rendererSubagentHelpers?.runningCount?.() || 0,
+    };
+    // autoRuns: a run that just started brings the Runs tab in behind the view on screen. Once per run, so a Runs tab
+    // the person closed stays closed until the next one starts.
+    const runsSeen = new Set();
+    function sync() {
+      if (typeof o.autoRuns !== 'function' || !o.autoRuns()) return;
+      const fresh = (win.rendererBackgroundTasksPanel?.runningIds?.() || []).filter((id) => !runsSeen.has(id));
+      fresh.forEach((id) => runsSeen.add(id));
+      const near = fresh.length && !hasView('runs') ? (o.near || []).find(hasView) : '';
+      if (!near) return;
+      const tree = o.getLayout();
+      const at = o.model.findView(tree, near);
+      const front = o.model.listViews(tree).find((id) => { const found = o.model.findView(tree, id); return found.stackId === at.stackId && found.active; });
+      const joined = o.model.setActiveView(o.ops.addView(tree, 'runs', near), front);
+      o.commit(o.model.setCollapsed(joined, o.model.findView(joined, 'runs').stackId, at.collapsed));
+    }
+    let countsShown = '';
+    function onSignals() {
+      sync();
+      const now = ids.map((id) => (counts[id] && hasView(id) ? counts[id]() : 0)).join();
+      if (now === countsShown) return;
+      countsShown = now;
+      wb.render();
+    }
+    win.addEventListener?.('jenny:side-signals-changed', onSignals);
+    const dispose = () => win.removeEventListener?.('jenny:side-signals-changed', onSignals);
     function views() {
       const out = {};
       ids.forEach((id) => {
         const label = LABELS[id];
         out[id] = {
           label,
-          icon: icons[id],
+          count: counts[id],
+          get icon() { return icons()[id]; },
           onShow: () => stack.onViewShown(id),
-          actions: () => [{ name: 'close', label: jt('chat.workbench.closeView', 'Close {name}', { name: label() }), icon: icons.close }],
+          onPark: () => sendPanelHome(id), // Zen Mode, or a team board's Project
+          actions: () => (fixed.indexOf(id) >= 0 ? [] : [{ name: 'close', label: jt('chat.workbench.closeView', 'Close {name}', { name: label() }), icon: icons().close }]),
           onAction: (name) => { if (name === 'close') stack.closeView(id); },
         };
       });
@@ -330,7 +388,9 @@
     }
     // Before a reset: the room's tabs leave the way their Close takes them, so the live panel goes home first.
     const releaseViews = () => ids.forEach((id) => bench.removeView(id));
-    return Object.assign({}, stack, { views, ids, releaseViews });
+    // A view the room cannot show now (a team board's Project) sends its panel to Chat instead.
+    const serves = (mode) => stack.serves(mode) && (typeof o.isViewAvailable !== 'function' || o.isViewAvailable(o.modeViews[mode]) !== false);
+    return Object.assign({}, stack, { views, ids, releaseViews, dispose, sync, serves });
   }
 
   // Shared right-rail preview surface reset (row 235 W1.4, Drift Bug #4):
@@ -352,8 +412,8 @@
     ]) {
       if (field) field.textContent = '';
     }
-    if (surface.detailMeta) surface.detailMeta.innerHTML = '';
-    if (surface.provenanceTimeline) surface.provenanceTimeline.innerHTML = '';
+    if (surface.detailMeta) surface.detailMeta.replaceChildren();
+    if (surface.provenanceTimeline) surface.provenanceTimeline.replaceChildren();
     const host = surface.previewContent || surface;
     host?.classList?.remove?.('hidden');
     return host;

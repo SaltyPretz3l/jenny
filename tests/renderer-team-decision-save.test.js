@@ -348,7 +348,7 @@ test('in a project channel and its sub-channel a writer gets Save as decision ri
     const h = await openChannel(t, id);
     openMenu(h);
     const labels = labelsOf(h);
-    assert.deepEqual(labels.slice(0, 7), ['Add reaction', 'PinP', 'Save as decision', 'Send to Jenny', 'Copy', 'Copy as Markdown', 'Copy with source'], id);
+    assert.deepEqual(labels.slice(0, 8), ['Add reaction', 'PinP', 'Save as decision', 'Make a ticket…This team’s host needs a newer Jenny for tickets.', 'Send to Jenny', 'Copy', 'Copy as Markdown', 'Copy with source'], id);
     assert.equal(saveItem(h).disabled, false, 'enabled');
     h.restore();
   }
@@ -377,7 +377,7 @@ test('a right-click menu lists it after Pin too; a deleted message has none', as
   const h = await openChannel(t, 'chan_' + P1, { answers: { chatHistory: (p) => ({ ok: true, has_more: false, channel_id: p.channel_id,
     messages: [message(1, { channel_id: p.channel_id, text: 'live' }), message(2, { channel_id: p.channel_id, text: '', deleted: { at: '2026-11-12T10:00:00.000Z', by: DOT } })] }) } });
   rowOf(h).dispatchEvent(new h.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 5, clientY: 6 }));
-  assert.deepEqual(labelsOf(h).slice(0, 9), ['Reply in threadR', 'Copy linkL', 'Add reaction', 'PinP', 'Save as decision', 'Send to Jenny', 'Copy', 'Copy as Markdown', 'Copy with source']);
+  assert.deepEqual(labelsOf(h).slice(0, 10), ['Reply in threadR', 'Copy linkL', 'Add reaction', 'PinP', 'Save as decision', 'Make a ticket…This team’s host needs a newer Jenny for tickets.', 'Send to Jenny', 'Copy', 'Copy as Markdown', 'Copy with source']);
   h.window.document.body.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   const gone = rowOf(h, 2);
   assert.ok(gone, 'the deleted message is drawn');
@@ -488,7 +488,7 @@ test('Project Chat rows: Save as decision follows Reply in thread, and greys wit
   const e = chatEnv(t);
   const m = e.menuOf(e.row('messageId', 'm1'));
   const values = m.items.map((i) => (i.separator ? '-' : i.value));
-  assert.deepEqual(values.slice(0, 3), ['reply-project', 'save-decision', '-'], 'no thread column here: right after the channel reply; with one it follows Reply in thread');
+  assert.deepEqual(values.slice(0, 4), ['reply-project', 'save-decision', 'make-ticket', '-'], 'no thread column here: right after the channel reply; with one it follows Reply in thread');
   assert.equal(itemOf(m, 'save-decision').disabled, undefined);
   assert.equal(itemOf(m, 'save-decision').label, 'Save as decision');
   const jenny = e.menuOf(e.row('turnId', 'after:m9'));
@@ -504,7 +504,7 @@ test('Project Chat rows: Save as decision follows Reply in thread, and greys wit
 test('Project Chat rows: where a row can hold a thread the item follows Reply in thread', async (t) => {
   const e = chatEnv(t, { thread: { may: () => true, rootOf: () => ({ id: 'root1', kind: 'member' }), open: () => {} } });
   const m = e.menuOf(e.row('messageId', 'm1'));
-  assert.deepEqual(m.items.map((i) => (i.separator ? '-' : i.value)).slice(0, 4), ['reply-project', 'reply-thread', 'save-decision', '-']);
+  assert.deepEqual(m.items.map((i) => (i.separator ? '-' : i.value)).slice(0, 5), ['reply-project', 'reply-thread', 'save-decision', 'make-ticket', '-']);
 });
 
 test('Project Chat rows: the form opens under the row, saves with a turn source and says so', async (t) => {

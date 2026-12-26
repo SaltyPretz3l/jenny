@@ -86,7 +86,7 @@ test('4b member wiring: a loaded team model refuses every caller but its own cha
   const legacy = withTeam({ featureFlags: {}, _emitServiceLog() {}, sidecarClient: {
     request: async (method) => { legacyCalls.push(method); return {}; } } });
   // backend-suggestions.js (titles, memory titles, the briefing) and backend-commit.js (the staged diff).
-  for (const [method, params] of [['suggestions.generate', { recent_session_titles: ['t'] }],
+  for (const [method, params] of [['suggestions.generate', { recent_memory_titles: ['t'] }],
     ['commit.generate_message', { diff: 'd' }]]) {
     for (const owner of [target, legacy]) {
       await assert.rejects(requestRuntimeInference(owner, method, params),
@@ -104,4 +104,22 @@ test('4b member wiring: a loaded team model refuses every caller but its own cha
   // own team_engine_other_chat check runs in prepareSessionHistoryRequest (backend-service-compact-context).
   await requestRuntimeInference(legacy, 'handoff.generate_note', { session_id: 's1' }, { sessionId: 's1' });
   assert.deepEqual(legacyCalls, ['handoff.generate_note']);
+});
+
+test('Force local refuses every background request while a model off this PC is loaded (JB-403)', async () => {
+  const target = service();
+  let mode = 'local_only';
+  target.offlineIntelligenceService = { getMode: () => mode };
+  const ask = () => requestRuntimeInference(target, 'commit.generate_message', { diff: 'd' });
+  await ask(); // mock counts as on this PC
+  for (const [engine, model] of [['openai-compatible', 'x'], ['ollama', 'gpt-oss:120b-cloud']]) {
+    Object.assign(target, { currentEngineType: engine, currentModel: model,
+      configService: { getState: () => ({ localEngines: { openaiCompatible: { apiUrl: 'https://api.example.test/v1' } } }) } });
+    await assert.rejects(ask(), (error) => /only a model on this PC/u.test(error.message));
+  }
+  assert.equal(target.calls.length, 1);
+  assert.equal(target.sessionRuntime.lanes.snapshot().active_leases, 0);
+  mode = 'disabled';
+  await ask();
+  assert.equal(target.calls.length, 2);
 });

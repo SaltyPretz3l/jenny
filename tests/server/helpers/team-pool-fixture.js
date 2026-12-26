@@ -77,7 +77,7 @@ function sseData(text) {
 function composePool(t, { clock = createClock(), logger = createLoggerSpy(), limits, createScheduler: makeScheduler,
   createGateway, contextLength = 32768, mayUsePool = () => true, nodesMustRead, mayReadConversation } = {}) {
   const pool = createPoolComposition({ contextLength, ...(clock ? { clock } : {}), logger, limits, mayUsePool,
-    ...(nodesMustRead === undefined ? {} : { nodesMustRead, mayReadConversation }),
+    ...(nodesMustRead === undefined ? {} : { nodesMustRead }), ...(mayReadConversation === undefined ? {} : { mayReadConversation }),
     randomBytes: crypto.randomBytes,
     ...(makeScheduler ? { createScheduler: makeScheduler } : {}), ...(createGateway ? { createGateway } : {}) });
   t.after(() => pool.stop());

@@ -45,7 +45,7 @@ function realMain(seedManaged) {
   if (seedManaged) service.updateManagedLlamaServer(seedManaged);
   const handlers = new Map();
   registerAuxiliaryIpcHandlers({
-    ipcMainLike: { handle(channel, handler) { handlers.set(channel, handler); } },
+    ipcAuthorization: { authorize: () => true }, ipcMainLike: { handle(channel, handler) { handlers.set(channel, handler); } },
     backendService: {},
     shellConfigService: service,
     processRef: { env: { JENNY_ENABLE_LLAMA_SERVER_ACCELERATION: '1' } },

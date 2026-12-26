@@ -91,7 +91,7 @@ test('attaching an outside audio file awaits the media worker and resolves with 
   const { service } = registerOutsideFileIpc(ipcMain, {
     app: { getPath: () => '' },
     workspaceAuthorization: { authorize: () => true },
-    attachmentAssetStore: new AttachmentAssetStore({ rootDir: path.join(dir, 'assets'), nativeImage: null }),
+    attachmentAssetStore: new AttachmentAssetStore({ rootDir: path.join(dir, 'assets') }),
     isMediaAttachmentsEnabled: () => true,
     getMediaWorker: () => ({ decodeAudio: async () => { await new Promise((resolve) => setTimeout(resolve, 10)); return { wav, durationMs: 900 }; } }),
   });

@@ -28,6 +28,7 @@ const { largestGpuDevice, probeNvidiaSmiVram } = require('../gpu-vram-probe');
 const { MIN_HOLDER_MB, holderMbOnCard, listGpuMemoryHolders } = require('../gpu-memory-holders');
 const { getPidFilePath, readPidFile } = require('../llama-server-pidfile');
 const { isPortOpen } = require('./process-utils');
+const { profileDraftMb } = require('./llama-server-memory-fit');
 
 const VRAM_REFUSAL_REASON = 'vram_in_use';
 const MIB = 1024 * 1024;
@@ -42,7 +43,6 @@ const MAX_NAMED_HOLDERS = 3;
 // smallest context Jenny launches; extra concurrent slots add per-slot KV/state headroom.
 const LLAMA_FLOOR_MB = 1024;
 const LLAMA_EXTRA_SLOT_FLOOR_MB = 1024;
-const LLAMA_DRAFT_CONTEXT_MB = 1024;
 // Profile flags that keep layers or experts on the CPU (or pick devices).
 const CPU_PLACEMENT_FLAGS = new Set([
   '-ot', '--override-tensor', '-cmoe', '--cpu-moe', '-ncmoe', '--n-cpu-moe',
@@ -108,14 +108,12 @@ function estimateLlamaServerMb(options = {}, fsImpl = fs) {
   if (placesLayersOnCpu(args)) return 0;
   const weights = ggufWeightsMb(options.modelPath, fsImpl);
   if (weights <= 0) return 0;
-  const drafted = /draft/.test(argValue(args, ['--spec-type']));
-  const drafter = drafted ? fileMb(argValue(args, ['-md', '--model-draft']), fsImpl) : 0;
   const argSlots = Number(argValue(args, ['-np', '--parallel']));
   const rawSlots = Number.isInteger(argSlots) && argSlots >= 1 ? argSlots : Number(options.slots);
   const slots = Number.isInteger(rawSlots) && rawSlots >= 1 ? Math.min(rawSlots, 16) : 1;
   const slotFloorMb = LLAMA_FLOOR_MB + (slots - 1) * LLAMA_EXTRA_SLOT_FLOOR_MB;
-  return Math.ceil(weights + fileMb(options.projectorPath, fsImpl) + drafter
-    + slotFloorMb + (drafted ? LLAMA_DRAFT_CONTEXT_MB : 0));
+  return Math.ceil(weights + fileMb(options.projectorPath, fsImpl)
+    + profileDraftMb(args, fsImpl) + slotFloorMb);
 }
 
 /** What a NInfer launch holds once loaded, from its launch options. */
@@ -178,6 +176,16 @@ function namedHolder({ pid, name, mb, chain }, liveRunPids) {
   try { live = Array.isArray(liveRunPids()) ? liveRunPids() : []; } catch (_error) { /* unnamed */ }
   const match = live.length > 0 ? (Array.isArray(chain) ? chain : [{ pid }]).find((link) => live.includes(link.pid)) : null;
   return match ? { pid, name, mb, liveRun: true, liveRunPid: match.pid } : { pid, name, mb };
+}
+
+/** What a refused load's failure record says about the refusal: the Live-tab program it blames, else the programs worth closing. */
+function refusalFacts(service, refusal) {
+  const live = liveRunOf(service, refusal);
+  if (live) return { live_run: live };
+  const holders = (Array.isArray(refusal?.holders) ? refusal.holders : []).filter((entry) => entry && Number(entry.mb) > 0)
+    .map((entry) => ({ program: String(entry.name || `PID ${entry.pid}`), mb: Math.round(entry.mb) }));
+  const big = holders.filter((entry) => entry.mb >= 1024); // the desktop's own few hundred MB is not why
+  return holders.length ? { gpu_holders: big.length ? big : holders.slice(0, 1) } : {};
 }
 
 /** The Live-tab program a refusal blames, `{ project_id, program }`, or null (none, unknown project, or garbage). */
@@ -458,6 +466,7 @@ module.exports = {
   estimateNinferMb,
   estimateStrataMb,
   liveRunOf,
+  refusalFacts,
   ownServersCreditMb,
   refusalMessageForStatus,
   vramRefusalError,

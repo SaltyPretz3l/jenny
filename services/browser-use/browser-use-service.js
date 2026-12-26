@@ -20,13 +20,13 @@ const { READER_WORLD_ID, buildReaderCall } = require('./page-reader-script');
 const { FIXED_PORTS } = require('./reserved-ports');
 const { fail, tooManyPagesMessage } = require('./result-format');
 const { createSettler } = require('./settle');
-const { classifyUrl, createUrlGuard, withDefaultScheme } = require('./url-guard');
+const { classifyUrl, createUrlGuard, listensOnThisPc, withDefaultScheme } = require('./url-guard');
 const { createUserControls } = require('./user-controls');
-const { createUserHold } = require('./user-hold');
+const { createUserHold, isHeldByUser } = require('./user-hold');
 const { createPanelSeat } = require('./panel-seat');
 const {
   CLOSED_STATE, KNOWN_ACTIONS, MAX_TARGET_CHARS, MESSAGES, NOTES, linkAbort, noop, overrideResult: overrideFor, runAdBlockAction, stepLimitFailure: countStep, targetOf,
-  createEntryLookup,
+  createDownloadList, createEntryLookup,
 } = require('./service-support');
 
 const KNOWN_ACTION_SET = new Set(KNOWN_ACTIONS);
@@ -38,7 +38,7 @@ const USER_BROWSING_MS = 15000; // long enough for a clicked link to finish redi
 
 function createBrowserUseService({
   createView, sessionFromPartition, getMainWindow, getReservedPorts, getRunningTurnId, isOwnedServer = null, sendBridgeEvent, logger,
-  canOpenByHand, showMenu, writeClipboard, revealFile, adBlocker = null, isAppMuted = () => false, onChatSound = noop, getActionCues = null, persistActionCues = null,
+  canOpenByHand, isOffline = () => false, showMenu, writeClipboard, revealFile, adBlocker = null, isAppMuted = () => false, onChatSound = noop, getActionCues = null, persistActionCues = null,
   now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, randomToken,
   inactivityMs = 600000, maxPages = 2, maxStepsPerTurn = 30, holdIdleMs = 1800000,
 }) {
@@ -47,6 +47,7 @@ function createBrowserUseService({
   const chains = new Map();
   const inflight = new Map();
   const pendingDisposals = new Set();
+  const downloads = createDownloadList();
   let disposed = false;
   let disposePromise = null;
   const forwardChord = createChordForwarder(getMainWindow);
@@ -63,6 +64,11 @@ function createBrowserUseService({
     getEnabled: getActionCues, persistEnabled: persistActionCues, runningTurn: (sessionId) => runningTurn(sessionId), readerFor,
     isCurrent: (entry) => entries.get(entry.sessionId) === entry, setTimer, clearTimer, logger: log,
   });
+
+  // Force local, or offline lockdown of this chat (JB-504). No answer is a yes: nothing may leave on a doubt.
+  const offline = (sessionId) => {
+    try { return isOffline(sessionId) !== false; } catch (_error) { return true; }
+  };
 
   // ---- state pushes and notes ----
 
@@ -183,12 +189,13 @@ function createBrowserUseService({
       randomToken,
       urlGuard: entry.urlGuard,
       consent: entry.consent,
-      isUserHolding: () => entry.mode === 'user' || (entry.current === null && now() < entry.userBrowsingUntil),
+      isUserHolding: () => isHeldByUser(entry, now()),
       isModelActing: () => entry.current !== null,
       adBlocker,
       isAppMuted,
       onBrowserChord: (chord) => controls.onChord(entry, chord),
       onContextMenu: (params) => controls.onContextMenu(entry, params),
+      onDownload: (item) => downloads.add(entry.sessionId, item),
       onUserInput: (reason) => enterUserMode(entry, reason),
       onActivity: () => { if (now() - entry.lastActiveAt >= ACTIVITY_TOUCH_MS) touch(entry); },
       onCrash: () => handleCrash(entry),
@@ -208,7 +215,7 @@ function createBrowserUseService({
       crashNote: false, panelBounds: null, lastSize: { ...DEFAULT_VIEWPORT }, lastActiveAt: now(), timer: null, lastSent: '',
     };
     entry.hold = createUserHold({ getLastActiveAt: () => entry.lastActiveAt, idleLimitMs: holdIdleMs, now, setTimer, clearTimer });
-    entry.urlGuard = createUrlGuard({ resolveHost: (host) => entry.host.resolveHost(host), reservedPorts, now });
+    entry.urlGuard = createUrlGuard({ resolveHost: (host) => entry.host.resolveHost(host), reservedPorts, portInUse: listensOnThisPc, now });
     const ownedServer = typeof isOwnedServer === 'function' ? (verdict, options) => isOwnedServer(sessionId, verdict, options) : null;
     entry.consent = createConsentGate({ urlGuard: entry.urlGuard, getCurrentUrl: () => entry.host?.currentUrl() || '', isOwnedServer: ownedServer, now });
     void adBlocker?.ready?.();
@@ -399,6 +406,7 @@ function createBrowserUseService({
   async function runLocked(input, ctx) {
     if (disposed) return fail('unavailable', MESSAGES.unavailable);
     if (ctx.abortSignal?.aborted) return fail('cancelled', MESSAGES.cancelled);
+    if (offline(ctx.sessionId) && input.action !== 'close') return fail('refused', MESSAGES.offline);
     let entry = entries.get(ctx.sessionId);
     if (!entry) {
       if (input.action !== 'navigate') {
@@ -486,9 +494,9 @@ function createBrowserUseService({
 
   async function capture(sessionId) {
     const entry = entries.get(sessionId);
-    if (!entry) return noPage();
+    if (!entry || isHeldByUser(entry, now())) return noPage();
     const shot = await entry.host.capture();
-    return shot.ok ? shot : { ok: false, reason: 'capture_failed' };
+    return shot.ok && !isHeldByUser(entry, now()) ? shot : { ok: false, reason: 'capture_failed' };
   }
 
   function takeOver(sessionId) {
@@ -510,12 +518,21 @@ function createBrowserUseService({
     return Boolean(callId) && entries.get(sessionId)?.waitedCall === callId;
   }
 
-  async function close(sessionId) {
+  // `offline`: closed by lockdown, not by the user, so what is still downloading for this chat stops too.
+  async function close(sessionId, { offline: wentOffline = false } = {}) {
+    if (wentOffline) downloads.cancel((id) => id === sessionId);
     const entry = entries.get(sessionId);
     if (!entry) return noPage();
-    removeEntry(entry, NOTES.userClosed, 'close');
+    removeEntry(entry, wentOffline ? NOTES.offline : NOTES.userClosed, 'close');
     await entry.host.dispose().catch(noop);
     return { ok: true };
+  }
+
+  // Force local went on. Unlike dispose, the service goes on working for when it is turned off again.
+  async function closeAll() {
+    downloads.cancel();
+    for (const entry of [...entries.values()]) removeEntry(entry, NOTES.offline, 'close');
+    await Promise.allSettled([...pendingDisposals]);
   }
 
   // A chat that reported back to the chat that started it is done with its page. One the user has used by hand, or
@@ -542,6 +559,7 @@ function createBrowserUseService({
   const controls = createUserControls({
     entries,
     canOpen: canOpenByHand,
+    isOffline: offline,
     showMenu,
     writeClipboard,
     revealFile,
@@ -581,7 +599,7 @@ function createBrowserUseService({
   };
 
   return {
-    execute, getState, ...seat, ownsContents, capture, takeOver, handBack, waitedOnUser, close, closeFinished, dispose,
+    execute, getState, ...seat, ownsContents, capture, takeOver, handBack, waitedOnUser, close, closeAll, closeFinished, dispose,
     toggleSound, setAdBlock, setActionCues, applyAppMute,
     navigate: controls.navigate,
     zoom: controls.zoom,

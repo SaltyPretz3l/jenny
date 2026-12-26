@@ -3,7 +3,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { parseCatalog } = require('./build-catalogs');
+const { parseCatalog } = require('./catalog-format');
 
 // Share of English base keys a shipped catalog must still cover when missing
 // keys are only warnings (the default mode).

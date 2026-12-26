@@ -515,7 +515,7 @@ function createTeamService({
     if (Object.hasOwn(POOL_OPERATIONS, method)) return managers.has(value.team_id) ? pools.call(method, value) : invalidRequest('team_not_found');
     if (Object.hasOwn(PROJECT_OPERATIONS, method)) return managers.has(value.team_id) ? projects.call(method, value, options) : invalidRequest('team_not_found');
     if (isModelMethod(method)) return models.call(method, value); // team-models.js answers off, held and unknown teams itself
-    if (isBoardMethod(method)) return boards.call(method, value); // team-board-clients.js answers held and unknown teams itself
+    if (isBoardMethod(method)) return boards.call(method, value, options); // team-board-clients.js answers held and unknown teams itself
     // Closed by default (defence): a method with no host operation never reaches a manager.
     if (!Object.hasOwn(HOST_OPERATIONS, method)) return invalidRequest();
     if (method === 'leave' && replacing === value.team_id) return invalidRequest('team_join_in_progress');

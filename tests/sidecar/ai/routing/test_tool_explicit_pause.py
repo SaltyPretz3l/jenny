@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -7,7 +8,11 @@ import pytest
 from sidecar.ai.mcp.models import MCPToolDescriptor
 from sidecar.ai.routing.loop_events import ToolExecutingEvent, ToolResultEvent
 from sidecar.ai.routing.loop_runtime import LoopRuntime
-from sidecar.ai.routing.tool_resource_deferral import ToolLoopSuspended
+from sidecar.ai.routing.tool_resource_deferral import (
+    ToolLoopSuspended,
+    ToolResourceDeferred,
+    ToolResourceWait,
+)
 from sidecar.ai.tools.models import GenerationResult, ToolCallRequest
 from sidecar.runtime.chat_models import ChatRequestContext
 from tests.sidecar.ai.routing.test_tool_loop import (
@@ -88,6 +93,25 @@ def test_real_first_batch_pauses_before_any_tool_effect_or_executing_event() -> 
     assert saved.pending.frozen_input()["execution_context_payload"]["logical_turn_id"] == "turn_1"
 
 
+def test_a_pause_freezes_with_what_the_request_knows(monkeypatch) -> None:
+    """JB-495: as an approval does, so a shared folder's read and live suggestions are kept."""
+    from sidecar.ai.routing import tool_explicit_pause
+
+    seen: list[dict[str, Any]] = []
+    freeze = tool_explicit_pause.freeze_effective_execution_inputs
+
+    def record(kernel: Any, call: Any, **kwargs: Any) -> Any:
+        seen.append(kwargs)
+        return freeze(kernel, call, **kwargs)
+
+    monkeypatch.setattr(tool_explicit_pause, "freeze_effective_execution_inputs", record)
+    execute, _callback, _client, _events, _engine = _run(paused=True)
+    with pytest.raises(ToolLoopSuspended):
+        execute()
+    assert seen[0]["request_context"].session_id == "session_1"
+    assert seen[0]["request_outcomes"] == ()
+
+
 def test_continue_probe_preserves_normal_tool_dispatch() -> None:
     execute, callback, client, _events, engine = _run(paused=False)
     execute()
@@ -119,8 +143,6 @@ class _RealPositionProbe(_Checkpoint):
 def test_any_tools_per_turn_setting_passes_the_first_batch_probe(setting) -> None:
     # Settings offer 1..500 tool calls per turn; a checkpoint cap of 256 failed every
     # first batch above it with continuation_tool_call_limit_invalid.
-    from dataclasses import replace
-
     from sidecar.ai.config import parse_runtime_config
 
     parsed = parse_runtime_config({"engine_type": "api-provider", "cloud_max_tools_per_turn": setting})
@@ -149,3 +171,51 @@ def test_any_tools_per_turn_setting_passes_the_first_batch_probe(setting) -> Non
         latest_user_content="Read.", mode="assist", approvals_pre_granted=False,
         request_context=context, runtime=runtime)
     assert [item.tool_call_limit for item in probe.probes] == [setting]
+
+
+@pytest.mark.parametrize("paused", [False, True])
+def test_an_auto_command_waits_or_pauses_after_its_own_checkpoint(monkeypatch, paused) -> None:
+    # Live gate 2.30: in Auto the checkpoint a command needs came after the wait was ruled out, so a
+    # held test lane refused the command as "busy" instead of waiting for it. JB-370: Pause was ruled out too.
+    descriptor = MCPToolDescriptor(
+        name="run_command", description="Run", side_effecting=True,
+        input_schema={"type": "object", "properties": {"command": {"type": "string"}}}, server_name="tools")
+    engine = _ToolLoopEngine([_ToolPlan(GenerationResult(content="", tool_calls=(ToolCallRequest(
+        call_id="call_1", tool_id="run_command", arguments={"command": "node --test a.test.js"}),),
+        finish_reason="tool_calls"))])
+    client = _StubMCPClient((descriptor,))
+    order: list[str] = []
+
+    def held(*_args: Any, **_kwargs: Any) -> Any:
+        order.append("held")
+        raise ToolResourceDeferred(ToolResourceWait(
+            operation_id="call_1", resource_class="work", reason="resource_capacity"))
+
+    def checkpoint(loop_run: Any, _remaining: Any) -> None:
+        order.append("checkpoint")
+        loop_run.checkpoint_created = True
+
+    monkeypatch.setattr("sidecar.ai.routing.tool_execution._dispatch_tool_call", held)
+    monkeypatch.setattr("sidecar.ai.routing.tool_loop.maybe_create_auto_checkpoint", checkpoint)
+    saved: list[Any] = []
+
+    class _Waits(_Checkpoint):
+        def __call__(self, continuation: Any) -> dict[str, Any]:
+            saved.append(continuation)
+            return {"checkpoint_id": "checkpoint_wait"}
+
+    callback = _Waits(paused=paused)
+    context = ChatRequestContext(request_id="stream_1", session_id="session_1", mode="assist",
+                                 workspace_root_present=True, trace_id="trace_1", approvals_pre_granted=True)
+    runtime = LoopRuntime(request_id="stream_1", session_id="session_1", streaming=True, emit=lambda _e: None,
+                          continuation_checkpoint=callback, logical_turn_id="turn_1", request_context=context)
+    router = _build_router(engine=engine, mcp_client=client)
+    router._config = replace(router._config, tools_shell_enabled=True)
+    with pytest.raises(ToolLoopSuspended):
+        router.build_chat_decision(
+            request_id="stream_1", messages=[{"role": "user", "content": "Run it."}],
+            latest_user_content="Run it.", mode="assist", approvals_pre_granted=True,
+            request_context=context, runtime=runtime)
+    assert order == (["checkpoint"] if paused else ["checkpoint", "held"])
+    assert len(callback.probes) == 1
+    assert [item.ordered_call_ids for item in saved] == ([] if paused else [("call_1",)])

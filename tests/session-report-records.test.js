@@ -314,3 +314,51 @@ test('a full outbox cannot block a conversion: the slot is already counted', () 
   assert.equal(next.outbox.length, 128);
   assert.equal(R.outboxCapacity(next).records, 128);
 });
+
+// ---------- a helper's report (row 257, helper panel) ----------
+
+const { helperReport, lastAnswerText } = require('../services/backend/session-report-records');
+const { helperFailure } = require('../services/backend/helper-failure');
+const said = (content, extra = {}) => ({ role: 'assistant', turn_id: 't1', content, ...extra });
+const called = () => ({ role: 'assistant', kind: 'tool_use', turn_id: 't1', content: 'Grep', tool_call: { call_id: 'c', tool_name: 'grep_search' } });
+const returned = () => ({ role: 'tool', kind: 'tool_result', turn_id: 't1', content: 'Grep', tool_result: { call_id: 'c', output_text: 'x' } });
+
+test('helperReport is what the helper wrote after its last tool call, without its working notes', () => {
+  const rows = [{ role: 'user', turn_id: 't1', content: 'Find it.' }, said('Looking.'), called(), returned(), said('Now the tests.'),
+    called(), returned(), said('# Report'), said('Second part.'), { ...said('Another turn.'), turn_id: 't2' }];
+  assert.deepEqual(helperReport(rows, 't1'), { text: '# Report\n\nSecond part.', partial: false });
+  assert.equal(lastAnswerText(rows, 't1'), '# Report\n\nSecond part.');
+  assert.equal(lastAnswerText(rows), 'Another turn.');
+});
+
+test('helperReport falls back to the last note, and keeps a long report that a tool call and a sign-off follow', () => {
+  assert.equal(helperReport([said('First.'), called(), returned(), said('Found it.'), called(), returned(), said(' ')], 't1').text, 'Found it.');
+  assert.deepEqual(helperReport([called(), returned()], 't1'), { text: '', partial: false });
+  assert.deepEqual(helperReport(null, 't1'), { text: '', partial: false });
+  const long = 'r'.repeat(1001);
+  assert.equal(helperReport([said(long), called(), returned(), said('Saved.')], 't1').text, `${long}\n\nSaved.`);
+  assert.equal(helperReport([said('A short note.'), called(), returned(), said('Done.')], 't1').text, 'Done.');
+});
+
+test('helperReport is partial when the helper says so, in Markdown too, or its turn ended on its step budget', () => {
+  for (const text of ['PARTIAL: tests not read.', '**PARTIAL:** tests not read.', '> *Partial*: x', '\n partial : x']) {
+    assert.deepEqual(helperReport([called(), returned(), said(text)], 't1'), { text, partial: true }, text);
+  }
+  assert.equal(helperReport([said('Partial results: two of three.')], 't1').partial, false);
+  assert.equal(helperReport([said('Done.', { resumable_stop: true })], 't1').partial, true);
+  const cut = helperReport([said('x'.repeat(1200)), called('a'), said('**PARTIAL:** tests were not run.')], 't1');
+  assert.deepEqual([cut.partial, cut.text.startsWith('**PARTIAL:**'), cut.text.endsWith('x')], [true, true, true], 'a short PARTIAL line leads the report it closes');
+});
+
+test('helperFailure names the cause from the saved error row, in plain words, and keeps the saved text as detail', () => {
+  const failed = (stream_error, error_code = 'CMP-LOOP-0003') => [called(), returned(), said('', { stream_error, error_code })];
+  assert.deepEqual(helperFailure(failed('model generation failed: [CMP-AI-0005] vLLM returned malformed tool-call arguments'), 't1'), {
+    kind: 'bad_tool_call', code: 'CMP-AI-0005', message: 'The model wrote a tool call that Jenny could not read.',
+    detail: 'model generation failed: [CMP-AI-0005] vLLM returned malformed tool-call arguments' });
+  assert.equal(helperFailure(failed('[CMP-AI-0002] engine gone'), 't1').kind, 'connection');
+  const unknown = helperFailure(failed('odd', 'CMP-LOOP-0003'), 't1');
+  assert.deepEqual([unknown.kind, unknown.code, unknown.message], ['error', 'CMP-LOOP-0003', 'The helper stopped with an error.']);
+  assert.doesNotMatch(helperFailure(failed(`401 for Bearer ${'sk-' + 'abcdefgh'.repeat(5)}`), 't1').detail, /abcdefghabcdefgh/);
+  assert.equal(helperFailure([called(), returned(), said('Fine.')], 't1'), null);
+  assert.equal(helperFailure(failed('odd'), 'other-turn'), null);
+});

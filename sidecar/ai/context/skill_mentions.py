@@ -20,6 +20,25 @@ T = TypeVar("T")
 
 # Mentions past this point are not worth a scan of every pasted log.
 MAX_MENTION_SCAN_CHARS = 20_000
+_REVIEW_REQUEST = re.compile(
+    r"^(?:(?:can|could|would) you )?(?:please )?(?:(?:do|perform|run|conduct|give me) (?:an? )?)?"
+    r"(?:(?:code|performance|architecture|reliability|security|engineering|compliance) "
+    r"(?:review|audit)(?! of (?:an? |my |the )?(?:employee|(?:\w+ )?member|manager|intern)\b)"
+    r"|(?:review|audit) (?:my |the |this |our |these )?(?:code|repo|repository|diff|changes|patch|"
+    r"commits?|pull request|implementation|row \d+|[\w-]+ (?:runtime|module|service|codebase))"
+    r"|verify (?:the|these|attached|this report's) (?:review |audit |bug )?findings)\b",
+    re.IGNORECASE,
+)
+
+
+def requests_engineering_review(text: str) -> bool:
+    """Match a direct request, never an example buried in a file or a later paragraph."""
+    lead = text[:512].strip().partition("\n")[0]
+    return bool(_REVIEW_REQUEST.match(lead)) and not re.search(
+        r"\b(?:and|then) (?:fix|edit|implement|apply|rewrite|update)\b", lead, re.IGNORECASE
+    )
+
+
 _FENCED_CODE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})[^\n]*\n.*?(?:^[ \t]*\1[^\n]*$|\Z)", re.M | re.S)
 _INLINE_CODE_RE = re.compile(r"(`+)(?!`).+?(?<!`)\1(?!`)", re.S)
 # Code is masked with a character that is neither an opener nor a terminator,

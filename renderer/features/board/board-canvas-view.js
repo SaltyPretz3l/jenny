@@ -106,7 +106,6 @@
     hint.className = 'board-empty-hint';
     hint.setAttribute('data-board-empty', '');
     hint.hidden = true;
-    hint.textContent = jt('board.canvas.emptyHint', 'Double-click to add a note, drop a file or picture here, or ask Jenny to lay something out.');
     element.appendChild(hint);
 
     const note = doc.createElement('div');
@@ -382,6 +381,8 @@
       if (had) arrive(board, had);
       applyFocus();
       hint.hidden = wanted.size > 0;
+      hint.textContent = edit ? jt('board.canvas.emptyHint', 'Double-click to add a note, drop a file or picture here, or ask Jenny to lay something out.')
+        : jt('board.canvas.emptyReadOnly', 'Nothing on this board yet.');
       if (editing) editing.prune();
     }
 
@@ -425,13 +426,14 @@
         setNote(message, options && options.actions);
         return;
       }
+      const bare = board.id === shownId && Boolean(model) && !bounds();
       draw(board);
       zoombar.hidden = false;
       setNote('');
       if (board.id !== shownId) {
         shownId = board.id;
         fit();
-      }
+      } else if (bare) reveal(Object.keys(board.cards)[0]); // the first card from elsewhere, clear of the toolbar
     }
 
     function onClick(event) {

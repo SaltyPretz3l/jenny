@@ -1,38 +1,8 @@
-.artifacts-detail-empty,
-.artifacts-detail-panel {
-  min-height: 0;
-}
-
-.artifacts-detail-empty {
-  display: grid;
-  align-content: center;
-  gap: 10px;
-  padding: 38px 34px;
-  border-radius: var(--radius-md);
-  border: 1px dashed color-mix(in srgb, var(--border-subtle) 82%, transparent);
-  background:
-    linear-gradient(180deg, color-mix(in srgb, var(--bg-surface) 40%, transparent), color-mix(in srgb, var(--surface-input-background) 88%, transparent)),
-    radial-gradient(circle at top left, color-mix(in srgb, var(--accent) 8%, transparent), transparent 52%);
-  color: var(--text-secondary);
-}
-
-.artifacts-detail-empty.hidden,
 .artifacts-detail-panel.hidden,
 .artifact-editor-shell.hidden,
 .artifact-preview-content.hidden,
 .artifact-editor-fallback.hidden {
   display: none;
-}
-
-.artifacts-detail-empty h3,
-.artifact-detail-title {
-  margin: 0;
-}
-
-.artifacts-detail-empty p {
-  margin: 0;
-  max-width: 44ch;
-  line-height: 1.7;
 }
 
 .artifacts-detail-panel {
@@ -43,62 +13,6 @@
   animation: fade-up var(--motion-duration-emphasis) var(--motion-ease-emphasis);
 }
 
-.artifacts-detail-header {
-  display: grid;
-  gap: 14px;
-}
-
-.artifact-detail-header-status {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.artifact-detail-kicker {
-  color: color-mix(in srgb, var(--accent-cyan) 72%, var(--text-secondary));
-  font-size: var(--font-size-caption);
-  font-weight: 500;
-}
-
-.artifact-detail-title {
-  color: var(--text-primary);
-  font-family: var(--font-family-display);
-  font-size: var(--font-size-title);
-  line-height: 1.2;
-  overflow-wrap: anywhere;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.artifact-detail-path {
-  margin: 0;
-  color: var(--text-secondary);
-  font-size: var(--font-size-code);
-  line-height: 1.6;
-  word-break: break-word;
-  font-family: var(--font-family-mono);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.artifact-detail-status {
-  display: inline-flex;
-  align-items: center;
-  min-height: 32px;
-  padding: 0 12px;
-  border-radius: var(--radius-xs);
-  border: 1px solid color-mix(in srgb, var(--accent) 18%, var(--border-subtle));
-  background: color-mix(in srgb, var(--bg-surface) 64%, transparent);
-  color: color-mix(in srgb, var(--text-primary) 86%, white 8%);
-  font-size: var(--font-size-caption);
-  font-weight: 500;
-}
-
 .artifact-preview-shell {
   display: grid;
   gap: 12px;
@@ -107,39 +21,6 @@
 .artifact-detail-meta {
   display: grid;
   gap: 10px;
-}
-
-.artifact-detail-actions {
-  display: grid;
-  gap: 10px;
-}
-
-.artifact-detail-actions-primary,
-.artifact-detail-actions-secondary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.artifact-detail-note {
-  min-height: 0;
-  padding: 14px 16px;
-  border-radius: var(--radius-md);
-  border: 1px solid color-mix(in srgb, var(--border-default) 78%, transparent);
-  background:
-    linear-gradient(180deg, color-mix(in srgb, var(--bg-surface) 44%, transparent), color-mix(in srgb, var(--surface-input-background) 90%, transparent)),
-    radial-gradient(circle at top left, color-mix(in srgb, var(--accent-cyan) 7%, transparent), transparent 58%);
-  color: color-mix(in srgb, var(--text-secondary) 94%, white 2%);
-  font-size: var(--font-size-footnote);
-  line-height: 1.6;
-}
-
-.artifact-detail-note.detail-note-error {
-  color: var(--widget-stop-color);
-  border-color: color-mix(in srgb, var(--widget-stop-color) 42%, var(--border-default));
-  background:
-    linear-gradient(180deg, color-mix(in srgb, var(--widget-stop-bg) 18%, transparent), color-mix(in srgb, var(--surface-input-background) 92%, transparent)),
-    radial-gradient(circle at top left, color-mix(in srgb, var(--widget-stop-color) 10%, transparent), transparent 54%);
 }
 
 .artifact-detail-meta-item {
@@ -221,36 +102,6 @@
   background:
     linear-gradient(180deg, color-mix(in srgb, var(--bg-surface) 40%, white 16%), color-mix(in srgb, var(--surface-input-background) 82%, transparent)),
     radial-gradient(circle at top left, color-mix(in srgb, var(--accent-cyan) 7%, transparent), transparent 54%);
-}
-
-.artifact-preview-mermaid-toolbar {
-  display: flex;
-  gap: 10px;
-  margin-bottom: 12px;
-  flex: 0 0 auto; /* fixed chrome: never shrinks when the fill chain makes this a flex item */
-}
-
-.artifact-preview-mermaid-toggle {
-  border: 1px solid color-mix(in srgb, var(--border-default) 78%, transparent);
-  background: color-mix(in srgb, var(--bg-surface) 78%, white 18%);
-  color: var(--text-secondary);
-  border-radius: var(--radius-base);
-  padding: 8px 12px;
-  font-size: var(--font-size-caption);
-  font-weight: 500;
-}
-
-.artifact-preview-mermaid-toggle.active {
-  color: var(--text-primary);
-  border-color: color-mix(in srgb, var(--accent) 48%, var(--border-default));
-  background:
-    linear-gradient(180deg, color-mix(in srgb, var(--accent) 12%, white 12%), color-mix(in srgb, var(--accent-cyan) 6%, transparent)),
-    color-mix(in srgb, white 86%, transparent);
-}
-
-.artifact-preview-mermaid-toggle:disabled {
-  opacity: 0.55;
-  cursor: default;
 }
 
 .artifact-preview-mermaid-host {

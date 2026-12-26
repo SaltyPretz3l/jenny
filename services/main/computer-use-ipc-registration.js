@@ -17,7 +17,7 @@ const { computerBlockReason } = require('../backend/computer-use-tool-gate');
 const { STOP_KEY: STOP_CHORD } = require('../computer-use/turn-overlay'); // requires nothing itself
 const SESSION_ID_MAX = 200;
 const PATH_MAX = 1024;
-const TURN_STATES = new Set(['thinking', 'step', 'paused', 'idle']);
+const TURN_STATES = new Set(['thinking', 'step', 'paused', 'approval', 'idle']);
 
 // Method paths; the channels live with the descriptors (services/ipc-contract/descriptors-addons.js).
 const CHANNELS = Object.freeze({

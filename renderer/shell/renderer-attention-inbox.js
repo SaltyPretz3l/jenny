@@ -407,7 +407,8 @@
         }
         decide(actions, row, {
           action: 'deny', label: jt('chat.attentionInbox.deny', 'Deny'), disabled: busy,
-          title: row.parked ? jt('chat.attentionInbox.parkedDenyTitle', 'Refuse this call. The turn ends.')
+          title: row.helper ? jt('chat.attentionInbox.helperDenyTitle', 'Refuse this call. The helper goes on without it.')
+            : row.parked ? jt('chat.attentionInbox.parkedDenyTitle', 'Refuse this call. The turn ends.')
             : jt('chat.attentionInbox.denyTitle', 'Refuse this call'),
           onClick: function onDeny() { answerApproval(row, 'deny'); },
         });
@@ -505,13 +506,25 @@
     }
 
     function handleBadgeClick() {
-      // The section lives in the Chats panel: chat view first.
+      // The section lives in the Chats panel: chat view first, then the panel, which may be closed.
       if (typeof callbacks.setActiveView === 'function') callbacks.setActiveView('chat');
+      var shown = typeof callbacks.showChatsPanel !== 'function' || callbacks.showChatsPanel() !== false;
       render(); // the view just changed, so which chat is "on screen" may have too
       if (readCollapsed()) { writeCollapsed(false); redraw(); }
+      if (!shown) { // a narrow window has no room for the panel: open the first waiting chat itself
+        var title = host.querySelector('.' + TITLE_CLASS);
+        if (title) title.click();
+        return;
+      }
       if (typeof host.scrollIntoView === 'function') host.scrollIntoView({ block: 'start' });
       // The title, never a decision: a stray Space or Enter must not approve a call.
-      var first = host.querySelector('.' + TITLE_CLASS);
+      focusFirstTitle();
+      // The chat view focuses its composer on its first frame; this frame callback runs after that one.
+      if (typeof windowRef.requestAnimationFrame === 'function') windowRef.requestAnimationFrame(focusFirstTitle);
+    }
+
+    function focusFirstTitle() {
+      var first = disposed ? null : host.querySelector('.' + TITLE_CLASS);
       if (first && typeof first.focus === 'function') first.focus();
     }
 
@@ -519,7 +532,12 @@
     var parkedBridge = parkedTools();
     if (parkedBridge && typeof parkedBridge.onParkedChanged === 'function') {
       try {
-        var off = parkedBridge.onParkedChanged(function onParkedChanged() { refreshParkedApprovals(); });
+        var off = parkedBridge.onParkedChanged(function onParkedChanged(change) {
+          refreshParkedApprovals();
+          // A Deny or an expiry ends its turn with no stream event: that chat's rows are read again.
+          var ids = change && Array.isArray(change.session_ids) ? change.session_ids : [];
+          if (options.callbacks && typeof options.callbacks.rereadChat === 'function') ids.forEach(function reread(id) { options.callbacks.rereadChat(id); });
+        });
         if (typeof off === 'function') unsubscribeParked = off;
       } catch (_error) { /* no change events: the list is read at start and after an answer */ }
     }

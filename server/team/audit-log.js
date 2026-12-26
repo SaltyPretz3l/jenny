@@ -1,16 +1,16 @@
 'use strict';
 
 // Bounded, append-only audit log of membership changes: team-audit.json,
-// schema 8, read with a 2 MiB cap. Entries carry ids and a display-name
+// schema 9, read with a 2 MiB cap. Entries carry ids and a display-name
 // snapshot, never a key, an address or an invite string. Project entries
 // (schema 2, TEAM_PROJECTS_SPEC slice 3-1) carry a `project_id` and ids only:
 // no display name, project name or path. Schema 3 adds the kind
 // `audit_log_reset`, schema 4 the kind `member_profile_changed` (row 170) and
 // schema 5 the chat channel kinds (row 173), schema 6 the pairing kinds (row 218), schema 7 the daily channel
-// brief kinds (row 226) and schema 8 the execution kind (row 145), so an older host refuses a newer file as a newer
+// brief kinds (row 226), schema 8 the execution kind and schema 9 scoped channels and invite handovers. An older host refuses a newer
 // schema and never sets it aside. Schema 1
-// to 7 files are upgraded explicitly on load (schema 1 entries gain `project_id: null`) and
-// written as schema 8 by the next append or reconcile.
+// to 8 files are upgraded explicitly on load (schema 1 entries gain `project_id: null`) and
+// written as schema 9 by the next append or reconcile.
 //
 // At host start the member store reads `startState()`. A file refused for its
 // content is set aside (`setAsideAndReset`) and the fresh log's first entry,
@@ -39,9 +39,9 @@ const {
   hasExactKeys, isCleanText, isCount, isPlainObject, isProjectId,
 } = require('./member-schema');
 const { safeLogger } = require('./safe-logger');
-const { channelKind } = require('../../services/host/team-chat-schema');
+const { channelKind, channelProject } = require('../../services/host/team-chat-schema');
 
-const AUDIT_SCHEMA_VERSION = 8;
+const AUDIT_SCHEMA_VERSION = 9;
 const AUDIT_LIMITS = Object.freeze({
   MAX_ENTRIES: 5000,
   MAX_BYTES: 2 * 1024 * 1024,
@@ -68,7 +68,7 @@ const CHAT_AUDIT_KINDS = Object.freeze(['chat_channel_archived', 'chat_channel_u
 // Row 218: a pairing code opened, its invite handed over and redeemed, or keys without the code refused
 // (server/team/pairing/pair-host.js). The actor is the owner; the detail is `pair_id=<id>`, plus
 // `invite_id=<id>` (used) or `count=<n>` (refused, once per pairing). Never the code or a key.
-const PAIR_AUDIT_KINDS = Object.freeze(['pair_opened', 'pair_used', 'pair_refused']);
+const PAIR_AUDIT_KINDS = Object.freeze(['pair_opened', 'pair_used', 'pair_refused', 'pair_handed_over']);
 
 // Row 226: a daily channel brief set or changed, run, or paused because its setter lost the right
 // (server/team/channel-briefs.js, written through services/host/team-chat-host.js `chatAuditWriter`), on every channel
@@ -86,6 +86,7 @@ const EXECUTION_AUDIT_KINDS = Object.freeze(['execution_changed']);
 const KIND_SINCE = Object.freeze({ audit_log_reset: 3, member_profile_changed: 4,
   ...Object.fromEntries(CHAT_AUDIT_KINDS.map((kind) => [kind, 5])),
   ...Object.fromEntries(PAIR_AUDIT_KINDS.map((kind) => [kind, 6])),
+  pair_handed_over: 9,
   ...Object.fromEntries(BRIEF_AUDIT_KINDS.map((kind) => [kind, 7])),
   ...Object.fromEntries(EXECUTION_AUDIT_KINDS.map((kind) => [kind, 8])) });
 
@@ -131,8 +132,14 @@ function isDetail(value) {
     && !KEY_LIKE.test(keyFreeText(value)) && !SECRET_PREFIX.test(value));
 }
 
+function auditChannelProject(entry) {
+  if (!CHAT_AUDIT_KINDS.includes(entry.kind) && !BRIEF_AUDIT_KINDS.includes(entry.kind)) return null;
+  const match = CHANNEL_DETAIL.exec(entry.detail);
+  return match ? channelProject(match[1]) : null;
+}
+
 function validProjectFields(entry) {
-  if (!PROJECT_AUDIT_KINDS.includes(entry.kind)) return entry.project_id === null;
+  if (!PROJECT_AUDIT_KINDS.includes(entry.kind)) return entry.project_id === auditChannelProject(entry);
   return isProjectId(entry.project_id) && entry.name === null && entry.subject_device_id === null;
 }
 
@@ -155,21 +162,23 @@ function broughtLater(entry, version) {
     && KIND_SINCE[entry.kind] > version;
 }
 
-// The explicit migration to schema 8: a schema 1 document whose entries all
+// The explicit migration to schema 9: a schema 1 document whose entries all
 // have exactly the schema 1 keys gains `project_id: null` on every entry; a
-// schema 2 to 7 document is kept as it is. None may hold a kind a later schema
-// brought (KIND_SINCE). Each becomes a fresh schema 8 document held to every
-// schema 8 rule. Returns null for anything else.
+// schema 2 to 8 document gains channel scope. None may hold a kind a later schema
+// brought (KIND_SINCE). Each becomes a fresh schema 9 document held to every
+// schema 9 rule. Returns null for anything else.
 function upgradeDocument(doc) {
   if (!isPlainObject(doc) || !hasExactKeys(doc, LOG_DOCUMENT_KEYS)) return null;
   if (!Array.isArray(doc.entries) || doc.entries.length > AUDIT_LIMITS.MAX_ENTRIES) return null;
-  if (![1, 2, 3, 4, 5, 6, 7].includes(doc.schema_version)) return null;
+  if (![1, 2, 3, 4, 5, 6, 7, 8].includes(doc.schema_version)) return null;
   if (doc.entries.some((entry) => broughtLater(entry, doc.schema_version))) return null;
   let entries = doc.entries;
   if (doc.schema_version === 1) {
     if (!doc.entries.every((entry) => isPlainObject(entry) && hasExactKeys(entry, ENTRY_KEYS_V1))) return null;
     entries = doc.entries.map((entry) => ({ ...entry, project_id: null }));
   }
+  // Schema 9 scopes historical channel events before the first audit read.
+  entries = entries.map((entry) => entry?.project_id === null ? { ...entry, project_id: auditChannelProject(entry) } : entry);
   const upgraded = { ...doc, schema_version: AUDIT_SCHEMA_VERSION, entries };
   return validDocument(upgraded) ? upgraded : null;
 }
@@ -315,7 +324,7 @@ class AuditLog {
       detail: input.detail ?? null,
       store_rev: input.store_rev,
       applied: true,
-      project_id: input.project_id ?? null,
+      project_id: input.project_id ?? auditChannelProject(input),
     }));
     if (!added.every(validEntry)) throw new TypeError('Invalid audit entry.');
     const candidate = this._bounded({

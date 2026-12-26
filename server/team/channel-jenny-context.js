@@ -142,7 +142,7 @@ async function refBlocks({ store, channelId, ask, speakers, readFile }) {
 }
 
 /** The fixed instructions and this request's facts, as the system message. */
-function systemText({ source, projectFiles, facts, brain = null, board = false }) {
+function systemText({ source, projectFiles, facts, brain = null, board = false, tickets = null }) {
   const seen = source === 'thread'
     ? 'the thread you were asked in: its first message and its latest replies'
     : 'the message that asked you and a few channel messages just before it';
@@ -163,6 +163,8 @@ function systemText({ source, projectFiles, facts, brain = null, board = false }
     ...facts.map((line) => plainLabel(line, '').slice(0, 300)).filter(Boolean),
     // Row 223 Phase 4: a project channel's brief and decisions (project-brain-block.js, bounded and escaped there).
     ...(typeof brain === 'string' && brain ? [brain] : []),
+    // Row 272: the project's tickets, for an ask about them (tickets/ticket-context.js, bounded and escaped there).
+    ...(typeof tickets === 'string' && tickets ? [tickets] : []),
   ].join('\n');
 }
 
@@ -184,7 +186,7 @@ function alternating(turns) {
  * coordinator from host data. readFile(path) -> Promise<string|null>, or null when this reply may not read files.
  * Answers { messages, scope: { source, messages, project_files }, refFiles, system } or null when the scope cannot be read
  * (`project_files`: files may be read; `refFiles`: attached file refs that were read; `board`, present and true only
- * when `board` was given: the linked board's section, { content }, was sent). `system({ facts, brain })` is the system
+ * when `board` was given: the linked board's section, { content }, was sent). `system({ facts, brain, tickets })` is the system
  * message again with the facts and brain block known once the lease is held; `messages[0]` is it with `facts` as given.
  */
 async function buildChannelContext({ store, channelId, ask, speakers, facts = [], readFile = null, board = null }) {

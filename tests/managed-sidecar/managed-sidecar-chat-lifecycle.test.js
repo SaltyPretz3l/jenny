@@ -400,6 +400,7 @@ test('managed sidecar keeps a new session durable when the first turn fails befo
   assert.equal(service.sessionMessages[1]?.role, 'assistant');
   assert.equal(service.sessionMessages[1]?.status, 'runtime_error');
   assert.equal(service.sessionMessages[1]?.stream_error, 'model unavailable');
+  assert.equal(service.sessionMessages[1]?.model_used, 'mock-v1');
 });
 
 test('managed sidecar persists separate tool_use and tool_result turn events for finalized turns', async () => {

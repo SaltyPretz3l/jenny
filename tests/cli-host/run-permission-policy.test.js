@@ -91,6 +91,38 @@ test('the ceiling only narrows: stored auto cannot widen, stored deny keeps its 
   assert.equal(decide(bare, 'docs_search'), 'ask');
 });
 
+test('every manifest tool that starts a shell or Python program is desktop-only (JB-428)', () => {
+  // These only watch or stop a job that an allowed command already started.
+  const startNothing = ['check_background_job', 'check_monitor', 'stop_background_job'];
+  const starters = manifest.tools
+    .filter((tool) => ['shell', 'python'].includes(tool.tool_family) && !startNothing.includes(tool.name))
+    .map((tool) => tool.name);
+  assert.deepEqual(starters.filter((name) => !DESKTOP_ONLY_TOOLS.includes(name)), []);
+  const wildcard = createRunPermissionPolicy({ allowedTools: ['*'] });
+  assert.equal(wildcard.isAllowed('monitor'), false);
+  assert.equal(decide(wildcard.ceilingSnapshot(storedSnapshot()), 'monitor'), 'deny');
+  assert.equal(createRunPermissionPolicy({ allowedTools: ['monitor'] }).isAllowed('monitor'), true, 'the exact name does');
+});
+
+test('a glob refusal covers the desktop-only tools; a glob allow still never does (JB-429)', () => {
+  for (const glob of ['*', 'run_*']) {
+    const policy = createRunPermissionPolicy({ allowedTools: ['run_command'], disallowedTools: [glob] });
+    assert.equal(policy.isAllowed('run_command'), false, glob);
+    assert.equal(policy.isDisallowed('run_command'), true, glob);
+    assert.deepEqual(policy.allowedTools, [], glob);
+    assert.equal(decide(policy.ceilingSnapshot(storedSnapshot()), 'run_command'), 'deny', glob);
+  }
+  // An MCP tool is not in the manifest: a refusing glob still wins over its exact allow.
+  const mcp = createRunPermissionPolicy({ allowedTools: ['mcp__docs__search', 'mcp__web__get'], disallowedTools: ['mcp__docs__*'] });
+  assert.deepEqual(mcp.allowedTools, ['mcp__web__get']);
+  assert.equal(mcp.isDisallowed('mcp__docs__search'), true);
+  const everything = createRunPermissionPolicy({ disallowedTools: ['*'] });
+  assert.deepEqual(DESKTOP_ONLY_TOOLS.filter((name) => !everything.disallowedTools.includes(name)), []);
+  // `*` named ask_user before this too: a refusal of everything is no new loss of the decision surface.
+  const run = createRunPermissionPolicy({ disallowedTools: ['run_*'] });
+  assert.equal(decide(run.ceilingSnapshot(storedSnapshot()), 'ask_user'), 'auto');
+});
+
 // Every tool and action the manifest declares, through the real evaluator: the built-in
 // defaults (read-only tools and declared read actions are auto on the desktop) never run a
 // tool the run did not name.

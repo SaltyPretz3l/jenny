@@ -22,10 +22,24 @@
  *   - http(s) targets are opened in the OS default browser,
  *   - everything else is denied.
  *
+ * `will-navigate` is the main frame only. The window's own frames (the HTML
+ * preview, the sketch frame and the Mermaid frame) run model-authored content
+ * whose script can navigate the frame itself, so `will-frame-navigate` holds a
+ * frame to the app's frame documents (JB-423). A frame is stopped silently: it
+ * has no click behind it, so it never opens the OS browser.
+ *
  * Note: only renderer-initiated navigations fire `will-navigate` /
  * `will-redirect`; programmatic loadFile/reload and in-page hash routing do not,
  * so this guard never interferes with the app's own loading or routing.
  */
+
+const { ARTIFACT_FRAME_SCHEME } = require('./artifact-frame-protocol');
+const { SKETCH_FRAME_SCHEME } = require('./sketch-frame-protocol');
+
+const FRAME_SCHEMES = new Set([`${ARTIFACT_FRAME_SCHEME}:`, `${SKETCH_FRAME_SCHEME}:`]);
+const FRAME_HOST = 'frame'; // both schemes serve this one host
+const INLINE_FRAME_URLS = new Set(['about:blank', 'about:srcdoc']);
+const MERMAID_FRAME_FILE = 'mermaid-frame.html';
 
 function isHttpUrl(value) {
   return /^https?:\/\//i.test(String(value || '').trim());
@@ -66,6 +80,22 @@ function isSameDocumentNavigation(targetUrl, currentUrl) {
   const from = documentParts(current);
   if (!to || !from || to.path !== from.path || to.search !== from.search) return false;
   return target.includes('#') || to.hash === from.hash;
+}
+
+/* The documents a frame of the app window may hold. Electron asks for a frame's
+ * first load too, so this is also what lets the app's own frames start. */
+function isAppFrameDocument(targetUrl, currentUrl) {
+  const target = String(targetUrl || '');
+  if (INLINE_FRAME_URLS.has(target)) return true;
+  try {
+    const url = new URL(target);
+    if (FRAME_SCHEMES.has(url.protocol)) return url.host === FRAME_HOST;
+    const mermaid = documentParts(new URL(MERMAID_FRAME_FILE, currentUrl).href);
+    const to = documentParts(target);
+    return to.path === mermaid.path && to.search === '';
+  } catch (_error) {
+    return false;
+  }
 }
 
 function attachMainWindowNavigationGuards({ windowRef, shell, log = () => {} } = {}) {
@@ -115,8 +145,24 @@ function attachMainWindowNavigationGuards({ windowRef, shell, log = () => {} } =
     });
   }
 
+  function handleFrameNavigation(event, url) {
+    if (isAppFrameDocument(url, getCurrentUrl())) {
+      return;
+    }
+    event.preventDefault();
+    log('WARN', 'window.frame_navigation_blocked', { scheme: urlScheme(url) });
+  }
+
   webContents.on('will-navigate', handleAttemptedNavigation);
-  webContents.on('will-redirect', handleAttemptedNavigation);
+  webContents.on('will-frame-navigate', (event) => {
+    // The main frame gets its own will-navigate right after this one.
+    if (event.isMainFrame !== true) handleFrameNavigation(event, event.url);
+  });
+  webContents.on('will-redirect', (event, legacyUrl, _isInPlace, legacyIsMainFrame) => {
+    const url = event.url ?? legacyUrl;
+    if ((event.isMainFrame ?? legacyIsMainFrame) === false) handleFrameNavigation(event, url);
+    else handleAttemptedNavigation(event, url);
+  });
 
   if (typeof webContents.setWindowOpenHandler === 'function') {
     webContents.setWindowOpenHandler((details = {}) => {

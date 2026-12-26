@@ -7,11 +7,11 @@ const path = require('path');
 // registerIpcHandlers(), which take direct references to what it returns.
 // (Renderer IPC is held until that callback returns.)
 const { createStatsVisibilityPause } = require('./runtime-service-composition-visibility');
+const { localOnlyReader } = require('../ollama-local-only-gate');
 
 function createPostWindowRuntimeServices({
   core,
   app,
-  nativeImage,
   powerMonitor,
   shell,
   rootDir,
@@ -48,6 +48,7 @@ function createPostWindowRuntimeServices({
   const { isToolsWorktreeEnabled } = require('../shell-config-state');
   const { SystemStatsMonitor } = require('../system-stats');
   const { createDefaultRegistry, ToolPathPolicy, ToolPermissionStore, ToolExecutor } = require('../tools');
+  const { desktopRegistryOptions } = require('../tools/desktop-registry-options');
   const { UpdateService } = require('../update-service');
   const { createGitHubReleaseClient } = require('../github-release-client');
   const { createWorkspaceIdeSnapshotStore } = require('../workspace-ide-snapshot-store');
@@ -55,6 +56,7 @@ function createPostWindowRuntimeServices({
   const { WorktreeService } = require('../worktree-service');
   const { WorktreeRegistryService, defaultRegistryPath } = require('../worktree-registry-service');
   const { createDesktopNotifier, isRuntimeChildSession } = require('./desktop-notifier');
+  const { isHelperSession } = require('../backend/session-type');
   const { createReminderNotifier } = require('./reminder-notifier');
   const { createUnattendedGuard } = require('./unattended-guard');
   const {
@@ -121,9 +123,10 @@ function createPostWindowRuntimeServices({
       dialogImpl: require('electron').dialog, getMainWindow, log,
     }),
   });
+  const isLocalOnly = localOnlyReader(() => shellConfigService);
   const reaInstallService = new ReaInstallService({
     manifest: require('../../config/rea-install-manifest.json'),
-    userDataPath, discovery: mcpDiscoveryService, skillsService, logger: log,
+    userDataPath, discovery: mcpDiscoveryService, skillsService, logger: log, isLocalOnly,
   });
   // Repairs an install killed part-way; installs start from a user action, so this waits for the window.
   setImmediate(() => {
@@ -141,7 +144,6 @@ function createPostWindowRuntimeServices({
     const manager = getBackendService()?.ollamaManager;
     return manager?._getOwnedPid?.(manager?._readOwnedState?.()) || 0;
   };
-  const isLocalOnly = () => shellConfigService.getState()?.offlineIntelligence?.mode === 'local_only';
   const setupService = new SetupService({
     getOwnedOllamaPid,
     isLocalOnly,
@@ -224,7 +226,6 @@ function createPostWindowRuntimeServices({
   }
   const attachmentAssetStore = new AttachmentAssetStore({
     rootDir: path.join(userDataPath, 'attachments'),
-    nativeImage,
   });
   const personalityWorkspace = new PersonalityWorkspaceService({
     userDataPath: userDataPath,
@@ -236,6 +237,8 @@ function createPostWindowRuntimeServices({
   const artifactService = new ArtifactWorkspaceService({
     configService: shellConfigService,
     projectAuthorityProvider: () => getBackendService()?.projectAuthority,
+    // A General chat with no folder saves artifacts in its own scratch folder (desktop only).
+    generalScratchProvider: () => getBackendService()?.generalScratchService,
     sessionMessageReader: async (sessionId) => {
       const backendService = getBackendService();
       if (!backendService || typeof backendService.getSessionMessages !== 'function') {
@@ -280,6 +283,7 @@ function createPostWindowRuntimeServices({
   // Row 196 / Row 258: the computer tool; its modules load on first use and it shares the Live tab's helper.
   const computerUse = require('./computer-use-composition').createLazyComputerUse({
     getRunView: () => getBackendService()?.runView,
+    getBackendService,
     getMaxStepsPerTurn: () => shellConfigService.getState()?.computerUseMaxStepsPerTurn ?? null,
     userDataPath,
     log,
@@ -338,7 +342,8 @@ function createPostWindowRuntimeServices({
     sendBridgeEvent,
     log, isPrimarySession: (sessionId) => getBackendService()?.primaryChatControls?.isPrimary?.(sessionId) === true, // row 89 quiet hours
     isEnabled: () => buildEffectiveFeatureFlags().desktop_notifications === true,
-    isChildSession: (sessionId) => isRuntimeChildSession(getBackendService()?.sessionRuntime, sessionId),
+    isChildSession: (sessionId) => isRuntimeChildSession(getBackendService()?.sessionRuntime, sessionId, { sessionStore: getBackendService()?.sessionStore })
+      || isHelperSession(getBackendService()?.sessionStore?.peekSessionSummary?.(sessionId)), // row 257: a helper is muted like a child
   });
   desktopNotifier.start();
   systemStats.desktopNotifier = desktopNotifier;
@@ -378,6 +383,12 @@ function createPostWindowRuntimeServices({
     logger: log, userDataPath, appDataPath: process.env.APPDATA || process.env.XDG_CONFIG_HOME,
     localAppDataPath: process.env.LOCALAPPDATA,
   });
+  const { ProjectToolRuleStore } = require('../tools/project-tool-rules');
+  toolPermissionStore.projectToolRules = new ProjectToolRuleStore(path.join(userDataPath, 'project-tool-rules.json'), {
+    logger: log, protection: () => commandProtection(shellConfigService.getCommandSandbox(), { syncedAllowed }),
+    mcpServers: () => mcpDiscoveryService.policyServers(), onChange: () => toolPermissionStore.notifyChange(),
+  });
+  mcpDiscoveryService.onToolsReReviewed = (toolNamePrefix) => toolPermissionStore.forgetToolGrants(toolNamePrefix);
   // Preserve a retired per-type inspect deny by disabling the folded capability.
   if (toolPermissionStore.consumeRetiredInspectDenyNotice()) {
     try {
@@ -391,35 +402,9 @@ function createPostWindowRuntimeServices({
   // window on every launch and again on each feature or worktree toggle.
   function createToolRegistryForCurrentConfig() {
     const flags = buildEffectiveFeatureFlags();
-    const primaryChat = flags.primary_chat !== false;
-    const toolsTerminalEnabled = flags.terminal_tools !== false;
-    return createDefaultRegistry({
-      toolsWorktreeEnabled: isToolsWorktreeEnabled(shellConfigService.getState()),
-      toolsAutomationsEnabled: flags.tools_automations_enabled === true,
-      toolsWorkspacePresentEnabled: flags.tools_workspace_present_enabled === true,
-      toolsPreviewTestEnabled: flags.tools_preview_test_enabled === true,
-      toolsVerifyEnabled: flags.tools_verify_enabled === true,
-      toolsBrowserUseEnabled: flags.tools_browser_use_enabled === true,
-      toolsRunViewEnabled: flags.tools_run_view_enabled === true && flags.live_run_view !== false, // row 197
-      toolsComputerUseEnabled: flags.tools_computer_use_enabled === true && process.platform === 'win32', // row 196
-      toolsImageGenerateEnabled: flags.tools_image_generate_enabled === true,
-      toolsHomeEnabled: flags.tools_home_enabled === true,
-      toolsNextStepEnabled: flags.tools_next_step_enabled === true,
-      toolsTaskBoardEnabled: flags.tools_task_board_enabled === true,
-      toolsProjectNotesEnabled: flags.tools_project_notes_enabled === true,
-      toolsConversationsEnabled: flags.memory_v2_enabled === true,
-      // Rows 69 / 88 / 94 / 85: declared in feature-flags.js, default on; JENNY_ENABLE_TOOLS_SESSION_DIRECTORY_ENABLED=0 / JENNY_ENABLE_PRIMARY_SETTINGS_WRITES=0 / JENNY_ENABLE_PRIMARY_CHAT_MANAGE=0 / JENNY_ENABLE_PRIMARY_CHAT_PLACEMENT=0 / JENNY_ENABLE_PRIMARY_SCHEDULED_CHECKS=0 turn them off.
-      toolsSessionDirectoryEnabled: flags.tools_session_directory_enabled !== false,
-      toolsPrimarySettingsEnabled: flags.primary_settings_writes !== false,
-      toolsPrimaryChatManageEnabled: flags.primary_chat_manage !== false,
-      toolsPrimaryChatPlacementEnabled: flags.primary_chat_placement !== false && primaryChat,
-      toolsPrimaryAppViewEnabled: flags.primary_app_view !== false && primaryChat,
-      toolsPrimaryChatExportEnabled: flags.primary_chat_export !== false && primaryChat,
-      toolsTerminalEnabled,
-      toolsTerminalRunEnabled: toolsTerminalEnabled && primaryChat,
-      toolsPrimarySchedulesEnabled: flags.primary_scheduled_checks !== false && primaryChat,
-      toolsPrimaryDigestsEnabled: flags.primary_digests === true && primaryChat, // row 86: default off
-    });
+    return createDefaultRegistry(desktopRegistryOptions(flags, {
+      worktreeEnabled: isToolsWorktreeEnabled(shellConfigService.getState()),
+    }));
   }
 
   // Pre-change snapshots captured fail-open on the write/edit tool path; the

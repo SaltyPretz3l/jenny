@@ -593,6 +593,7 @@ def test_turn_budget_cap_covers_the_largest_setting_plus_browser_and_computer_st
 
     from sidecar.ai.config import parse_runtime_config
     from sidecar.ai.routing import iteration_limits
+    from sidecar.ai.routing.tool_quota_state import MAX_ADMISSIONS
     from sidecar.runtime import continuation_checkpoint as checkpoint
     from sidecar.runtime.continuation_codec_fields import (
         MAX_CONTINUATION_TOOL_CALL_LIMIT,
@@ -604,9 +605,8 @@ def test_turn_budget_cap_covers_the_largest_setting_plus_browser_and_computer_st
     assert parse_runtime_config({"max_tools_per_turn": largest + 1}).max_tools_per_turn == 0
     browsing = SimpleNamespace(executable_descriptor=lambda tool_id: object())
     local_cfg = parse_runtime_config({"engine_type": "ollama", "max_tools_per_turn": largest})
-    assert iteration_limits.turn_tool_call_limit(local_cfg, browsing) == (
-        largest + iteration_limits.BROWSER_USE_TURN_STEPS + iteration_limits.COMPUTER_USE_TURN_STEPS
-    )
+    # Every call the turn may make has a quota record, so none is refused as an internal error.
+    assert iteration_limits.turn_tool_call_limit(local_cfg, browsing) == 1_990 < MAX_ADMISSIONS
     cloud_cfg = parse_runtime_config({"engine_type": "api-provider", "cloud_max_tools_per_turn": 1000})
     assert iteration_limits.turn_tool_call_limit(cloud_cfg, browsing) == (
         1000 + iteration_limits.BROWSER_USE_TURN_STEPS + iteration_limits.COMPUTER_USE_TURN_STEPS
@@ -616,7 +616,8 @@ def test_turn_budget_cap_covers_the_largest_setting_plus_browser_and_computer_st
     )
     assert cap == 100_090
     assert checkpoint._MAX_TOOL_CALL_LIMIT == MAX_CONTINUATION_TOOL_CALL_LIMIT == cap
-    assert iteration_limits._MAX_CHECKPOINTED_TOOL_CALLS == cap
+    # The saved form still reads turns parked when the turn's own ceiling was that high.
+    assert iteration_limits.MAX_CHECKPOINTED_TOOL_CALLS < cap
     # One batch stays at 256 calls; only the turn's budget follows the setting.
     assert checkpoint._MAX_TOOL_CALLS == MAX_CONTINUATION_TOOL_CALLS == 256
     checkpoint._position(replace(_continuation(), tool_call_limit=cap))

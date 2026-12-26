@@ -230,7 +230,7 @@
     const {
       resetState: resetStreamRevealState = () => {},
       buildTimelineStructureSignature = () => '',
-      buildStreamingBubbleMarkup = (message) => ({ bubbleInnerHtml: renderMarkdown(message && message.content) }),
+      buildStreamingBubbleMarkup = (message) => ({ bubbleInnerHtml: renderMarkdown(message && message.content, { breaks: true }) }),
       commitFullRender: commitStreamRevealFullRender = () => {},
       replayReasoningHandoff: replayStreamRevealHandoff = () => {},
       canPatchMessage: canPatchStreamRevealMessage = () => false,

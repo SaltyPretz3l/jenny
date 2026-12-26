@@ -21,7 +21,7 @@ require('./helpers/memo-scrypt').stubForFile();
 
 const canonicalOrigin = 'https://jenny.test';
 
-async function fixture(t, isReady = () => true, routerOverride = null, executionStatus = () => false) {
+async function fixture(t, isReady = () => true, routerOverride = null, executionStatus = () => false, options = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-http-'));
   fs.chmodSync(root, 0o700);
   const staticRoot = path.join(root, 'browser');
@@ -46,7 +46,7 @@ async function fixture(t, isReady = () => true, routerOverride = null, execution
   assert.equal((await auth.initializePassword('test-password-strong')).ok, true);
   const router = createCommandRouter({ backend: composition.backend, clients, leases, bootEpoch,
     receipts: new CommandReceipts({ filePath: path.join(userDataPath, 'receipts.json') }), eventStream: events });
-  const transport = createHttpServer({ canonicalOrigin, staticRoot, auth, clients, events, router: routerOverride || router, bootEpoch, isReady, executionStatus });
+  const transport = createHttpServer({ canonicalOrigin, staticRoot, auth, clients, events, router: routerOverride || router, bootEpoch, isReady, executionStatus, ...options });
   await new Promise((resolve) => transport.server.listen(0, '127.0.0.1', resolve));
   const port = transport.server.address().port;
   t.after(async () => {
@@ -300,4 +300,60 @@ test('readBodyBytes destroys the request stream immediately when an unframed bod
   req.emit('data', Buffer.alloc(10, 0x62));
   await assert.rejects(promise, (err) => err && err.message === 'body_limit');
   assert.equal(destroyed, true, 'oversized chunked stream must be destroyed immediately');
+});
+
+test('only configured proxies can supply the client login bucket', async (t) => {
+  for (const trusted of [false, true]) {
+    const f = await fixture(t, undefined, null, undefined, { trustedProxyAddresses: trusted ? ['127.0.0.1'] : [] });
+    const keys = [];
+    const login = f.auth.login.bind(f.auth);
+    f.auth.login = (input) => { keys.push(input.rateKey); return login(input); };
+    const result = await f.request('POST', '/api/v1/auth/login', { password: 'test-password-strong' },
+      { 'X-Forwarded-For': '192.0.2.9, 192.0.2.10, 127.0.0.1' });
+    assert.equal(result.status, 200);
+    assert.deepEqual(keys, [trusted ? '192.0.2.10' : '127.0.0.1']);
+  }
+});
+
+test('JB-306: the IPv6 addresses of one /64 share a login bucket; IPv4 stays per address', () => {
+  const { addressRateKey } = require('../../server/browser-access-policy');
+  assert.equal(addressRateKey('2001:db8:1:2:aaaa::1'), '2001:db8:1:2::/64');
+  assert.equal(addressRateKey('2001:DB8:1:2:0:0:0:9'), '2001:db8:1:2::/64');
+  assert.equal(addressRateKey('2001:db8:1:3::1'), '2001:db8:1:3::/64');
+  assert.equal(addressRateKey('2001:db8::1'), '2001:db8:0:0::/64');
+  assert.equal(addressRateKey('::1'), '0:0:0:0::/64');
+  assert.equal(addressRateKey('fe80::1%eth0'), 'fe80:0:0:0::/64');
+  assert.equal(addressRateKey('::ffff:192.0.2.9'), '192.0.2.9');
+  assert.equal(addressRateKey('::ffff:c000:209'), '192.0.2.9', 'JB-359: the hex form is the same client');
+  assert.equal(addressRateKey('192.0.2.10'), '192.0.2.10');
+  assert.equal(addressRateKey('unknown'), 'unknown');
+});
+
+test('JB-306: an IPv6 client behind a trusted proxy cannot rotate addresses for a new bucket', async (t) => {
+  const f = await fixture(t, undefined, null, undefined, { trustedProxyAddresses: ['127.0.0.1'] });
+  const keys = [];
+  const login = f.auth.login.bind(f.auth);
+  f.auth.login = (input) => { keys.push(input.rateKey); return login(input); };
+  for (const address of ['2001:db8:1:2::1', '2001:db8:1:2:ffff::7']) {
+    await f.request('POST', '/api/v1/auth/login', { password: 'test-password-strong' }, { 'X-Forwarded-For': address });
+  }
+  assert.deepEqual(keys, ['2001:db8:1:2::/64', '2001:db8:1:2::/64']);
+});
+
+test('a pending login cannot occupy all request slots', async (t) => {
+  const f = await fixture(t, undefined, null, undefined, { resourceLimits: { maxConcurrentRequests: 2 } });
+  let release;
+  let started;
+  const pending = new Promise((resolve) => { started = resolve; });
+  const gate = new Promise((resolve) => { release = resolve; });
+  const login = f.auth.login.bind(f.auth);
+  f.auth.login = async (input) => { started(); await gate; return login(input); };
+  const send = () => f.request('POST', '/api/v1/auth/login', { password: 'test-password-strong' });
+  const first = send();
+  await Promise.race([pending, first]);
+  try {
+    assert.equal((await send()).status, 429);
+    assert.equal((await f.request('GET', '/')).status, 200);
+  } finally { release(); }
+  assert.equal((await first).status, 200);
 });

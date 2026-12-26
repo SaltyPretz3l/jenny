@@ -75,7 +75,7 @@ test('managed ask_user opens and answers its panel with distinct logical turn an
 });
 
 // Card behaviour through the real transcript bindings (jsdom, no renderer app).
-function mountCard(t, { answerResult = true, questions } = {}) {
+function mountCard(t, { answerResult = true, questions, state = { currentSessionId: 'session-1', messagesBySession: new Map() }, ...deps } = {}) {
   const dom = new JSDOM(`<!doctype html><body><div id="chatTimeline">${renderUserQuestionsBlock({
     toolCallId: 'call-1',
     questionRef: 'question-ref',
@@ -96,7 +96,7 @@ function mountCard(t, { answerResult = true, questions } = {}) {
   global.document = window.document;
   const bindings = createTranscriptEventBindings({
     chatTimeline: window.document.getElementById('chatTimeline'),
-    state: { currentSessionId: 'session-1', messagesBySession: new Map() },
+    state,
     appendClientLog() {},
     showComposerActionError() {},
     resolveToolCallId: () => '',
@@ -105,6 +105,7 @@ function mountCard(t, { answerResult = true, questions } = {}) {
     syncThinkingBlockNode() {},
     getSessionMessages: () => [],
     setSessionMessages() {},
+    ...deps,
   });
   bindings.bindTranscriptEvents((target, name, handler, options) => target.addEventListener(name, handler, options));
   t.after(() => {
@@ -430,4 +431,31 @@ test('a demoted card keeps the prompts it asked in its stale stamp', async (t) =
     ['Pick one', 'Pick many', 'Add notes']
   );
   assert.equal(root.querySelector('.user-questions-block').getAttribute('aria-label'), 'These questions are no longer active');
+});
+
+// JB-508: the card asked which chat had the focus, so one answered in the other pane was stamped on the wrong chat.
+test('a card in an unfocused pane is settled on its own chat, also when the focus moves meanwhile', async (t) => {
+  const writes = [];
+  const state = { currentSessionId: 'focused-chat', messagesBySession: new Map() };
+  const { root, settle } = mountCard(t, {
+    answerResult: false,
+    state,
+    getSessionId: () => 'side-chat',
+    getSessionMessages: (id) => { writes.push(id); return []; },
+  });
+  root.querySelector('[data-user-question-option][value="Alpha"]').click();
+  root.querySelector('.user-questions-submit-btn').click();
+  await settle();
+  assert.deepEqual([...new Set(writes)], ['side-chat'], 'the dead card is marked in the chat it belongs to');
+
+  const live = mountCard(t, { state, getSessionId: () => 'side-chat' });
+  live.root.querySelector('[data-user-question-option][value="Alpha"]').click();
+  live.window.document.body.insertAdjacentHTML('beforeend', '<textarea id="chatInput"></textarea>');
+  live.submit.focus();
+  live.submit.click();
+  state.currentSessionId = 'side-chat'; // the person clicks into that pane while the answer travels
+  await settle();
+  live.root.querySelector('.user-questions-block').remove();
+  await settle();
+  assert.equal(live.window.document.activeElement.id, 'chatInput', 'the focus hand-off still runs');
 });

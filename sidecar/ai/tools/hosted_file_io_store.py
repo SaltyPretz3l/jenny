@@ -49,6 +49,7 @@ from sidecar.ai.tools.workspace_store import (
     StoreEntry,
     StoreRead,
     StoreRef,
+    StoreWriteMode,
     WorkspaceStoreKind,
 )
 
@@ -133,7 +134,8 @@ class HostedWorkspaceStore(GuardedWorkspaceStore):
         """The lock file is made through the pin and locked on the pinned handle."""
         path = self._path(ref)
         try:
-            self._write_bytes_atomic(ref, b"", max_bytes=0, mode=0o600, exclusive=True)
+            self._write_bytes_atomic(ref, b"", max_bytes=0, mode=0o600,
+                                     write=StoreWriteMode(exclusive=True))
         except FileExistsError:
             pass
         with hosted.open_regular_file(path, "rb") as handle:
@@ -146,7 +148,9 @@ class HostedWorkspaceStore(GuardedWorkspaceStore):
                 _release(descriptor)
 
     def _write_bytes_atomic(self, ref: StoreRef, content: bytes, *, max_bytes: int,
-                            mode: int | None, exclusive: bool) -> StoredObject:
+                            mode: int | None, write: StoreWriteMode) -> StoredObject:
+        # Hosted writes ignore ``write.durable``: the hosted helper owns its own sync policy.
+        exclusive = write.exclusive
         limit = bounded_workspace_store_limit(max_bytes, MAX_STORE_WRITE_BYTES)
         if len(content) > limit:
             raise _cap_failure("workspace store write exceeds byte limit")

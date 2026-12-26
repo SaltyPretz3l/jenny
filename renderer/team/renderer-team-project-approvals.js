@@ -79,6 +79,8 @@
     let dock = null;
     let spot = null; // where the dock goes, until it is made
     let waiting = 0; // the rows last drawn
+    let loaded = false; // drawn with a snapshot before
+    let arrival = false; // so a card drawn now came while the chat was open
     let last = null; // the card control that last held the keyboard: { id, key }
     let focusBox = () => {};
     const receipts = [];
@@ -318,6 +320,8 @@
       const api = dock || spot ? dockModule() : null;
       const list = docked();
       waiting = list.length;
+      arrival = loaded;
+      loaded = Boolean(snapshot());
       return list.map((a) => {
         const identity = ' data-tool-call-id="' + escapeHtml(String(a.approval_id || '')) + '"';
         const card = '<div class="approval-gap-row"' + identity + ' data-approval-status="' + WAITING + '">' + cardOf(a) + '</div>';
@@ -349,6 +353,7 @@
     // control that held it (never to Allow in its place: Enter there would answer). A card that went hands it to the
     // card shown now, whose answers the place guard covers, else to the dock while one still waits, else to the box.
     function sync() {
+      const away = !dock || dock.element.hidden; // read first: making the dock may already show it
       if (!dock && waiting && spot) open();
       if (!dock || (!waiting && dock.element.hidden)) return;
       const doc = dock.element.ownerDocument;
@@ -358,6 +363,8 @@
       const own = held && from.closest ? from.closest(CARD) : null;
       if (own) last = { id: own.getAttribute('data-tool-call-id'), key: keyOf(from) };
       dock.sync();
+      // Row 271: the card rises once when the dock appears, not when a chat opens with one waiting (renderer-team-motion.js).
+      if (arrival && away && !dock.element.hidden) (globalThis.rendererTeamMotion || require('./renderer-team-motion')).mark(dock.element);
       const active = doc.activeElement;
       if (!held || (active !== dock.element && dock.contains(active))) return;
       const card = Array.from(dock.element.querySelectorAll(CARD)).find((one) => !one.hidden);
@@ -383,6 +390,8 @@
     }
 
     return {
+      // The calls whose card waits durably, unanswered: their turn ended for the host, not for the reader.
+      waitingCalls: () => new Set(parkedList().filter((p) => p.state === 'parked' && !answered.has(p.approval_id)).map((p) => p.call_id)),
       pending, decided, decide, ruleAnswered, batch, decideBatch, rowsHtml, mount, sync, click, keptHtml, dropKept,
       // `placed(approvalId)` (item 11): a decision the host's receipt already draws under its turn is left out here.
       // L74.8: a decided approval's receipt has its thread's reply foot (`receiptFoot(approvalId)`, '' while the thread has no replies).

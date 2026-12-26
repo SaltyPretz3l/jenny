@@ -294,7 +294,7 @@ test('answering: the payloads, a losing answer\'s sentence, receipts allowed, de
   t.after(() => { delete globalThis.inventoryContextMenu; }); globalThis.inventoryContextMenu = require('../renderer/inventory/context-menu'); m.q('.tool-approve-caret').click(); m.window.document.querySelector('.inv-context-menu-item').click();
   // decision_changed arrives before the answer: the receipt is whole from what this member asked.
   m.event('decision_changed', { stream_id: 'stream_1', approval_id: 'appr_1', approver_member_id: DOT, prompter_member_id: LENA, approved: true });
-  assert.match(m.q('[data-approval-status="resolved"]').textContent, /^You allowed this once at .+, in Lena’s turn, and asked the project’s admins to always allow edit_file here\./);
+  assert.match(m.q('[data-approval-status="resolved"]').textContent, /^You allowed this once at .+, in Lena’s turn, and asked the project’s admins to always allow editing files here\./);
   await flush();
   assert.deepEqual(m.sent('conversationDecide'), [
     { team_id: OTHER, session_id: S1, stream_id: 'stream_1', approval_id: 'appr_1', decision_revision: 'rev_1', approved: true },
@@ -320,7 +320,7 @@ test('the asker\'s outcome line: allowed in a folder, declined with the reason; 
   for (const seq of [4, 5, 6]) m.conv.push({ kind: 'rule_answered', session_id: S1, request_seq: seq, outcome: 'allowed' });
   await flush();
   const lines = [...m.root.querySelectorAll('[data-team-outcome]')].map((el) => el.textContent);
-  assert.deepEqual(lines, ['Maya always allowed edit_file in jenny-site, in posts/ only.', 'Maya did not always allow edit_file: “Keep drafts reviewed until the launch.” Each edit still asks.']);
+  assert.deepEqual(lines, ['Maya always allowed editing files in jenny-site, in posts/ only.', 'Maya did not always allow editing files: “Keep drafts reviewed until the launch.” Each edit still asks.']);
 });
 
 test('caps at the edge and one past: 400 messages, 32 tools, 32 receipts, 16 outcome lines, 8 in Next up; dispose leaves nothing', async (t) => {

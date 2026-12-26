@@ -161,6 +161,7 @@ def test_connections_dispatch_injects_request_local_lockdown_metadata(
 
     assert captured[0]["_jenny_session_offline_lockdown"] is True
     assert captured[1]["_jenny_session_offline_lockdown"] is False
+    assert captured[0]["_jenny_connections_engine"]["type"] == RuntimeConfig().engine_type
 
 
 def test_build_default_registry_never_binds_mermaid_generate() -> None:

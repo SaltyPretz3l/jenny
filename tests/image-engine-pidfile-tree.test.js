@@ -199,11 +199,49 @@ for (const [name, survivors] of Object.entries(UNTRACKED_SURVIVORS)) {
   });
 }
 
+test('a crash that left only a marked record clears by itself once nothing of the render can still run', async () => {
+  const userDataPath = createTrackedTempDir('jenny-image-tree-');
+  const pidPath = pidfile.getImageEnginePidPath(userDataPath);
+  const record = { pid: ROOT, exePath: process.execPath, opId: 'render_tree_9', output: path.join(userDataPath, 'x.png'), startedAt: 50_000, treeSince: 50_000 };
+  const self = { pid: 9, ppid: 4, createdMs: 80_000 }; // this run, started after the crash
+  const none = { ok: true, pids: [], unreadable: [] };
+  const tryWith = (rows, traces = none, extra = {}) => {
+    pidfile.writeRenderRecord(pidPath, record, { isProcessAliveImpl: () => false });
+    return pidfile.reconcileRenderRecord({ userDataPath, isProcessAliveImpl: () => false,
+      processTools: { ownPid: 9, bootedMs: 1000, listProcessRows: async () => ({ ok: true, rows }), terminatePids: () => assert.fail('nothing is killed'),
+        findProgramTraces: async (asked) => { assert.deepEqual(asked, { token: record.opId, folder: path.dirname(process.execPath) }); return traces; }, ...extra } });
+  };
+  const kept = { confirmed: false, action: 'unconfirmed' };
+  const cleared = { confirmed: true, action: 'cleared_stale' };
+  assert.deepEqual(await tryWith([self, { pid: WORKER, ppid: ROOT, createdMs: 51_000 }]), kept, 'a child of the render still runs');
+  assert.deepEqual(await tryWith([self, { pid: WORKER, ppid: ROOT, createdMs: null }]), kept, 'a child of unknown age is doubt');
+  assert.deepEqual(await tryWith([self], { ...none, pids: [77] }), kept, 'a process names the render or runs from its folder');
+  assert.deepEqual(await tryWith([self], { ...none, ok: false }), kept, 'the programs could not be read');
+  assert.deepEqual(await tryWith([self, { pid: 42003, ppid: WORKER, createdMs: 51_000 }], { ...none, unreadable: [42003] }), kept, 'a parentless process of that time is hidden');
+  assert.deepEqual(await tryWith([], none, { listProcessRows: async () => ({ ok: false, rows: [] }) }), kept, 'the table could not be read');
+  assert.deepEqual(await tryWith([{ ...self, createdMs: null }]), kept, 'a table without times proves nothing');
+  assert.deepEqual(await tryWith([{ ...self, createdMs: 40_000 }]), kept, 'the run that drew it never clears it this way');
+  assert.ok(pidfile.readRenderRecord(pidPath));
+  // Other programs: parentless ones that can be read, a hidden older one, an older child, a child of the pid's new holder.
+  assert.deepEqual(await tryWith([self, { pid: 13, ppid: 77, createdMs: 51_000 }, { pid: 14, ppid: 77, createdMs: 200 }, { pid: ROOT, ppid: 9, createdMs: 90_000 },
+    { pid: 11, ppid: ROOT, createdMs: 91_000 }, { pid: 12, ppid: ROOT, createdMs: 200 }], { ...none, unreadable: [14] }), cleared);
+  assert.equal(pidfile.readRenderRecord(pidPath), null);
+  assert.deepEqual(await tryWith([], none, { bootedMs: 200_000, listProcessRows: () => assert.fail('a restarted PC needs no table') }), cleared);
+});
+
+test('traces of a program: matched by name on the command line or by folder; a failed or cut-short lookup never reads as none', async () => {
+  const ask = (stdout, error = null) => processTools.findProgramTraces({ token: 'render_tree_9', folder: 'C:\\Engines\\sd' },
+    { platform: 'win32', execFileImpl: (_f, _a, _o, done) => done(error, stdout) });
+  assert.deepEqual(await ask('4\t\t\r\n12\tC:\\x.exe\tx -o render_tree_9.png\r\n40\tc:\\engines\\SD\\bin\\w.exe\tw\r\n41\tC:\\Engines\\sd2\\w.exe\tw\r\ndone\r\n'),
+    { ok: true, pids: [12, 40], unreadable: [4] });
+  for (const bad of [await ask(''), await ask('done\r\n'), await ask('12\ta\tb\r\n'), await ask('', new Error('timeout'))]) assert.equal(bad.ok, false);
+});
+
 test('a marked record clears on the kill-with-proof pass over its live root, never on a dead root', async () => {
   const userDataPath = createTrackedTempDir('jenny-image-tree-');
   const pidPath = pidfile.getImageEnginePidPath(userDataPath);
   const record = { pid: ROOT, exePath: process.execPath, opId: 'render_tree_3', output: path.join(userDataPath, 'x.png'),
-    startedAt: 1, treeSince: 1 };
+    startedAt: Date.now(), treeSince: Date.now() };
   const empty = { listProcessRows: async () => ({ ok: true, rows: [] }) };
   pidfile.writeRenderRecord(pidPath, record, { isProcessAliveImpl: () => false });
   assert.deepEqual(await pidfile.reconcileRenderRecord({ userDataPath, isProcessAliveImpl: () => false, processTools: empty }),

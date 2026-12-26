@@ -28,6 +28,7 @@ function harness({ pick = 'C:\\models\\embeddinggemma.gguf', verdict = { ok: tru
     notifyChanged(reason) { calls.push(['notify', reason]); },
   };
   const channels = registerCatalogIpcHandlers(ipc, {
+    authorization: { authorize: () => true },
     enabled,
     getCatalogService: () => service,
     shellConfigService: {

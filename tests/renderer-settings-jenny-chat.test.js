@@ -123,7 +123,7 @@ function createHarness({ digests = false, quiet = {} } = {}) {
   };
 }
 
-test('the Digests group renders the switch; the Quiet hours group one row: From select, "to", To select', (t) => {
+test('the Digests group renders the switch; the Quiet hours group one row: "From" select "to" select on one line, the help under it', (t) => {
   const h = createHarness({ quiet: { digestQuietStart: '23:30', digestQuietEnd: 'bogus' } });
   t.after(() => h.cleanup());
   const rows = h.list.querySelectorAll('.settings-field');
@@ -132,7 +132,10 @@ test('the Digests group renders the switch; the Quiet hours group one row: From 
   assert.equal(h.document.querySelector('[data-inv-toggle="primaryDigestsToggle"]').getAttribute('aria-checked'), 'false');
   const row = h.row();
   assert.ok(h.quietList.contains(row));
-  assert.equal(row.querySelector('.settings-field-title').textContent, 'Quiet hours');
+  assert.equal(row.querySelector('.settings-field-title'), null, 'the group heading names the row; "From" stands beside its own box');
+  assert.deepEqual([...row.querySelector('.settings-field-stack-line').children].map((el) => el.querySelector('select')?.id || el.textContent),
+    ['From', 'digestQuietStartSelect', 'to', 'digestQuietEndSelect']);
+  assert.ok(row.classList.contains('settings-field--block'), 'the line of times takes the full row');
   assert.equal(row.querySelector('.settings-field-help').textContent, 'Between these times the Jenny chat sends no desktop notifications and no digest. Anything that needs you waits in Needs you.');
   const start = h.byId('digestQuietStartSelect');
   const end = h.byId('digestQuietEndSelect');
@@ -143,11 +146,11 @@ test('the Digests group renders the switch; the Quiet hours group one row: From 
   assert.equal(end.getAttribute('aria-label'), 'Quiet hours end');
   assert.equal(start.getAttribute('aria-describedby'), 'digestQuietHoursHelp');
   const line = row.querySelector('.settings-field-control > .settings-field-stack-line');
-  const to = line.querySelector('.settings-field-side');
+  const to = line.querySelectorAll('.settings-field-side')[1];
   assert.equal(to.textContent, 'to');
   assert.ok(line.contains(start) && line.contains(end));
   const FOLLOWING = h.window.Node.DOCUMENT_POSITION_FOLLOWING;
-  assert.ok(start.compareDocumentPosition(to) & FOLLOWING, 'From comes first');
+  assert.ok(start.compareDocumentPosition(to) & FOLLOWING, 'the start box comes first');
   assert.ok(to.compareDocumentPosition(end) & FOLLOWING, 'then "to", then To');
 });
 
@@ -249,7 +252,7 @@ test('row 194: Chat holds one read-only row, with no model select, that follows 
   assert.equal(h.list.querySelectorAll('select').length, 0);
   const row = h.list.querySelector('.roles-pointer');
   assert.equal(row.querySelector('.settings-field-title').textContent, "Jenny's model");
-  assert.equal(h.text(), "Follows the chat's picker, now lfm3:2b. Scheduled checks run on lfm3:2b.");
+  assert.equal(h.text(), "Follows the chat's picker, now lfm3:2b. Scheduled checks will wait: lfm3:2b is under 7B.");
   assert.equal(row.querySelector('[data-open-model-roles]').textContent, 'Change in Models');
 });
 
@@ -317,4 +320,13 @@ test('row 194: with no store at all the row still renders', (t) => {
   assert.doesNotThrow(() => renderJennyChatModels(list, { modelList: { data: [] } }, { store: null }));
   assert.equal(list.querySelectorAll('select').length, 0);
   assert.equal(list.querySelectorAll('.roles-pointer').length, 1);
+});
+
+test('the line says checks wait when their model is under 7B, as Model roles does', (t) => {
+  const small = modelsHarness({ snapshot: { model: 'qwen3:27b', check_model: 'lfm3:2b' } });
+  t.after(() => small.cleanup());
+  assert.equal(small.text(), 'qwen3:27b. Scheduled checks will wait: lfm3:2b is under 7B.');
+  const cloud = modelsHarness({ snapshot: { check_model: 'gpt-6' } });
+  t.after(() => cloud.cleanup());
+  assert.equal(cloud.text(), "Follows the chat's picker, now lfm3:2b. Scheduled checks run on gpt-6.");
 });

@@ -240,3 +240,61 @@ def test_the_compaction_ledger_is_bounded() -> None:
         )
     entries = store.get_snapshot_for_request("req_b")["compactions"]
     assert len(entries) == 8 and entries[-1]["tokens_before"] == 19
+
+
+# -- visible tokens/s excludes the tool time between provider calls (report UNS-04) -------------
+
+
+def _stream_visible_call(store, clock, request_id: str, *, start: float, chars: int) -> None:
+    """One provider call: first visible text at its start, ending one second later."""
+    clock[0] = start
+    _start_call(store, request_id)
+    store.record_visible_output(request_id=request_id, text="x" * chars)
+    clock[0] = start + 1.0
+    store.complete_provider_request(request_id=request_id)
+
+
+def test_visible_tokens_per_second_excludes_tool_time_between_provider_calls(monkeypatch) -> None:
+    clock = _frozen_clock(monkeypatch)
+    store = TurnDiagnosticsStore()
+    store.begin_turn(request_id="req_tool", session_id="sess", mode="assist")
+    _stream_visible_call(store, clock, "req_tool", start=1000.0, chars=160)  # 40 tokens
+    _stream_visible_call(store, clock, "req_tool", start=1011.0, chars=160)  # after 10 s of tools
+
+    snap = store.snapshot()
+    assert snap is not None
+    assert snap["visible_output_tokens_estimate"] == 80
+    # Two one-second windows, not the 12 s from the first token to the last call's end.
+    assert snap["visible_tokens_per_second_estimate"] == 40.0
+
+
+def test_visible_tokens_per_second_single_call_is_first_token_to_call_end(monkeypatch) -> None:
+    clock = _frozen_clock(monkeypatch)
+    store = TurnDiagnosticsStore()
+    store.begin_turn(request_id="req_one", session_id="sess", mode="chat")
+    clock[0] = 1000.0
+    _start_call(store, "req_one")
+    clock[0] = 1002.0
+    store.record_visible_output(request_id="req_one", text="x" * 160)
+    clock[0] = 1006.0
+    store.complete_provider_request(request_id="req_one")
+    # A repeated completion must not double count the window.
+    store.complete_provider_request(request_id="req_one")
+
+    snap = store.snapshot()
+    assert snap is not None
+    assert snap["visible_tokens_per_second_estimate"] == 10.0  # 40 tokens over 4 s
+
+
+def test_visible_tokens_per_second_absent_without_a_positive_window(monkeypatch) -> None:
+    clock = _frozen_clock(monkeypatch)
+    store = TurnDiagnosticsStore()
+    store.begin_turn(request_id="req_zero", session_id="sess", mode="chat")
+    clock[0] = 1000.0
+    _start_call(store, "req_zero")
+    store.record_visible_output(request_id="req_zero", text="x" * 160)
+    store.complete_provider_request(request_id="req_zero")  # same instant: zero-length window
+
+    snap = store.snapshot()
+    assert snap is not None
+    assert "visible_tokens_per_second_estimate" not in snap

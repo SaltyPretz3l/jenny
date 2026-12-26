@@ -246,6 +246,7 @@ def build_operation_admission_callback(  # noqa: PLR0913
     response_reader_factory: Callable[..., Callable[[float], dict[str, Any]]] | None,
     cancel_handle: Any,
     continuation_enabled: bool = False,
+    tool_hooks: tuple[str, ...] = (),
 ) -> Callable[..., dict[str, Any]] | None:
     """Build the runtime-edge callback injected into the AI tool loop."""
 
@@ -327,9 +328,34 @@ def build_operation_admission_callback(  # noqa: PLR0913
             **fields,
         )
 
+    def _helper_batch(*, action: str, operation_id: str, **fields: Any) -> Any:
+        from sidecar.runtime.helper_batch_admission import request_helper_batch
+
+        return request_helper_batch(
+            request_id=request_id,
+            session_id=str(session_id or ""),
+            authority_revision=current_context[0].authority_revision,
+            operation_id=operation_id,
+            action=action,
+            write_message=write_message,
+            response_reader_factory=response_reader_factory,
+            cancel_handle=cancel_handle,
+            **fields,
+        )
+
+    if tool_hooks:  # row 244: loaded only for a project with a hook for tool calls
+        from sidecar.runtime.tool_hook_admission import tool_hook_callback
+
+        _admit.tool_hook = tool_hook_callback(  # type: ignore[attr-defined]
+            tool_hooks, request_id=request_id, session_id=str(session_id or ""),
+            write_message=write_message, response_reader_factory=response_reader_factory,
+            cancel_handle=cancel_handle,
+        )
     _admit.acquire_resource = _acquire_resource  # type: ignore[attr-defined]
     # Row 184 W3: a writing helper's worktree is issued on this same request.
     _admit.helper_worktree = _helper_worktree  # type: ignore[attr-defined]
+    # Row 257 1B: a delegate call spawns and awaits its helper sessions on this request.
+    _admit.helper_batch = _helper_batch  # type: ignore[attr-defined]
     _admit.set_execution_context = _set_execution_context  # type: ignore[attr-defined]
     return _admit
 

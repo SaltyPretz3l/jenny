@@ -260,3 +260,17 @@ test('off Settings a loaded page waits: renders rebuild the carriers and release
   h.chrome.renderSettings();
   assert.deepEqual(calls, ['page.render'], 'entering Settings renders the page in full');
 });
+
+test('a settings drawer closes when the user leaves Settings for another tab', async (t) => {
+  const { window, dispose } = await loadRendererApp();
+  t.after(dispose);
+  const doc = window.document;
+  doc.getElementById('settingsTopRailTab').click();
+  await waitForUi(window, 30);
+  const drawer = window.inventoryDrawer.createDrawer({ documentRef: doc, id: 'leaveSettingsDrawer' });
+  drawer.open({ title: 'Image engine' });
+  assert.equal(drawer.isOpen(), true);
+  doc.querySelector('[data-tab-id="chat"]').click();
+  await waitForUi(window, 30);
+  assert.equal(drawer.isOpen(), false);
+});

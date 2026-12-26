@@ -36,6 +36,8 @@
     ['renderer/features/renderer-ide-workbench-focus.js', 'rendererIdeWorkbenchFocus'],
     ['renderer/features/renderer-ide-workbench-dnd.js', 'rendererIdeWorkbenchDnd'],
     ['renderer/features/renderer-ide-workbench.js', 'rendererIdeWorkbench'],
+    // The side panel's views beside the chat (row 195): Project, Artifacts, Runs. Chat loads it too, maybe after the Board.
+    ['renderer/chat/renderer-chat-right-stack.js', 'rendererChatRightStack'],
     // The chat dock the Board shares with the Workspace (slice C1): the picker, the scroll anchors, then the controller.
     ['renderer/features/renderer-ide-chat-session-picker.js', 'rendererIdeChatSessionPicker'],
     ['renderer/features/renderer-ide-chat-dock-anchors.js', 'rendererIdeChatDockAnchors'],

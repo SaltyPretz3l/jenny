@@ -9,6 +9,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from sidecar.ai.context.token_budget import TokenBudget, estimate_messages_tokens
+from sidecar.ai.context.turn_context import build_turn_context_row
 from sidecar.ai.error_codes import CMP_TOOL_BACKGROUND_NOT_FOUND
 from sidecar.ai.routing import chat_decision, mutation_change_set_lifecycle
 from sidecar.ai.routing.iteration_limits import append_wind_down_system_message
@@ -31,7 +32,11 @@ def _final_plan() -> _ToolPlan:
 
 
 def _resumed_leg(
-    monkeypatch: pytest.MonkeyPatch, *, replay_row: bool, iteration_base: int = 8
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    replay_row: bool,
+    iteration_base: int = 8,
+    then: tuple[dict[str, Any], ...] = (),
 ) -> _ToolLoopEngine:
     real_run_tool_loop = chat_decision.run_tool_loop
 
@@ -40,6 +45,7 @@ def _resumed_leg(
         # past the 75% mark left its wind-down row in them.
         if replay_row:
             append_wind_down_system_message(kwargs["working_messages"])
+        kwargs["working_messages"].extend(then)
         return real_run_tool_loop(**kwargs)
 
     monkeypatch.setattr(chat_decision, "run_tool_loop", _replaying_run_tool_loop)
@@ -82,6 +88,16 @@ def test_a_resumed_leg_without_the_row_still_gets_one(monkeypatch: pytest.Monkey
     engine = _resumed_leg(monkeypatch, replay_row=False)
 
     assert _wind_down_rows(engine) == 1
+
+
+def test_a_resumed_leg_does_not_trust_an_earlier_turns_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A local engine's request repeats what earlier turns added (retained_rows.py).
+    this_turn = (build_turn_context_row(["Branch: main"]), {"role": "user", "content": "Go on."})
+    engine = _resumed_leg(monkeypatch, replay_row=True, then=this_turn)
+
+    assert _wind_down_rows(engine) == 2
 
 
 def test_a_first_leg_does_not_trust_an_old_row(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -6,9 +6,6 @@ const { JSDOM } = require('jsdom');
 
 const { createRunModeHarness, restoreGlobal } = require('./helpers/run-mode-harness');
 const {
-  createComposerV2FlowController,
-} = require('../renderer/chat/renderer-composer-v2-flow');
-const {
   createHealthPillController,
 } = require('../renderer/shell/renderer-health-pill-utils');
 const {
@@ -20,62 +17,6 @@ const {
   createRunModeSwitcherRenderer,
 } = require('../renderer/chat/renderer-composer-v2-render');
 const segmentedControl = require('../renderer/inventory/segmented-control');
-
-const { deferred } = require('./helpers/deferred');
-
-function createSendHarness(prompt = 'hello') {
-  const calls = [];
-  const chatInput = { value: prompt };
-  const controller = createComposerV2FlowController({
-    chatInput,
-    startPromptSend: async (...args) => { calls.push(args); },
-    state: { currentSessionId: 'session-1', sessions: [{ id: 'session-1' }] },
-  });
-  return { calls, chatInput, controller };
-}
-
-function createInteractiveSendHarness() {
-  const batch = {
-    batch_id: 'batch-1',
-    round_index: 1,
-    questions: [{ id: 'question-1' }],
-  };
-  const draft = {
-    batchId: batch.batch_id,
-    selections: {},
-    customModeByQuestionId: {},
-    customTextByQuestionId: {},
-    skippedByQuestionId: {},
-  };
-  const calls = [];
-  const state = {
-    currentSessionId: 'session-1',
-    sessions: [{ id: 'session-1', pending_question_batch: batch }],
-  };
-  const controller = createComposerV2FlowController({
-    INTERACTIVE_GUARDRAIL_PROMPT: 'Use the best available answer.',
-    INTERACTIVE_SEQUENCE_FALLBACK_REQUESTED: 'fallback_requested',
-    buildInteractiveAnswerPrompt: () => 'Selected answer.',
-    buildInteractiveSelectedAnswers: () => [],
-    chatInput: { value: '' },
-    ensureInteractiveDraft: () => draft,
-    getInteractiveDraft: () => draft,
-    getPendingQuestionBatch: () => batch,
-    isInteractiveQuestionAnswered: () => true,
-    normalizePendingQuestionBatch: (value) => value,
-    patchSessionSummary() {},
-    startPromptSend: async (...args) => { calls.push(args); },
-    state,
-    windowRef: { jennyShell: { sessions: { setPreferences: async () => ({}) } } },
-  });
-  return { batch, calls, controller };
-}
-
-async function runInteractiveSendPaths(harness) {
-  await harness.controller.handleInteractiveSubmit(harness.batch.batch_id);
-  await harness.controller.handleInteractiveSkip(harness.batch.batch_id);
-  await harness.controller.requestInteractiveGuardrailAnswer('session-1', harness.batch);
-}
 
 function readySnapshot() {
   return {
@@ -90,8 +31,8 @@ function readySnapshot() {
   };
 }
 
-test('switching to Auto never asks; the send-time dialog keeps its copy (FG-003)', async (t) => {
-  const harness = createRunModeHarness(t, { confirmation: () => Promise.resolve(false) });
+test('switching to Auto never asks (FG-003)', async (t) => {
+  const harness = createRunModeHarness(t);
   const initialRefreshes = harness.calls.refreshes;
 
   assert.equal(await harness.control.setRunMode('auto'), true);
@@ -101,257 +42,6 @@ test('switching to Auto never asks; the send-time dialog keeps its copy (FG-003)
   assert.equal(harness.prefs.runMode, 'auto');
   assert.equal(initialRefreshes, 1, 'registration refreshes an already-mounted health pill');
   assert.equal(harness.calls.refreshes, initialRefreshes + 3);
-
-  assert.equal(await harness.control.confirmAutoRun(), false);
-  assert.equal(harness.calls.confirm.length, 1);
-  assert.equal(harness.calls.confirm[0].title, 'Turn on Auto run?');
-  assert.equal(harness.calls.confirm[0].confirmLabel, 'Turn on Auto');
-  assert.equal(harness.calls.confirm[0].cancelLabel, 'Cancel');
-  assert.equal(harness.calls.confirm[0].variant, 'danger');
-  assert.equal(harness.prefs.runMode, 'auto', 'a cancelled send leaves the mode alone');
-});
-
-test('overlapping Auto sends in one project share one confirmation dialog', async (t) => {
-  const gate = deferred();
-  const harness = createRunModeHarness(t, { confirmation: () => gate.promise });
-
-  const first = harness.control.confirmAutoRun();
-  const second = harness.control.confirmAutoRun();
-  assert.equal(harness.calls.confirm.length, 1);
-  gate.resolve(true);
-
-  assert.deepEqual(await Promise.all([first, second]), [true, true]);
-  assert.equal(harness.calls.persistence.length, 0, 'the acknowledgement never writes the run mode');
-});
-
-test('the Auto acknowledgement is per project, shared by its sessions, and persists (FG-003)', async (t) => {
-  const saved = new Map([['jenny.auto-run-warning-ack.v1', '1']]);
-  const storage = { getItem: (key) => saved.get(key), setItem: (key, value) => saved.set(key, value) };
-  const sessions = [
-    { id: 'a1', project_id: 'project_alpha' },
-    { id: 'a2', project_id: 'project_alpha' },
-    { id: 'b1', project_id: 'project_beta' },
-    { id: 'g1' },
-  ];
-  const harness = createRunModeHarness(t, { storage, sessions, currentSessionId: 'a1' });
-
-  assert.equal(await harness.control.confirmAutoRun('a1'), true, 'the old global v1 key does not count');
-  assert.equal(await harness.control.confirmAutoRun('a2'), true);
-  assert.equal(await harness.control.confirmAutoRun(), true, 'no id reads the current session');
-  assert.equal(harness.calls.confirm.length, 1, 'one prompt for every session of a project');
-  assert.equal(await harness.control.confirmAutoRun('b1'), true);
-  assert.equal(await harness.control.confirmAutoRun('g1'), true);
-  assert.equal(harness.calls.confirm.length, 3, 'each other project (General too) asks once');
-  assert.equal(saved.get('jenny.auto-run-warning-ack.v2:project_alpha'), '1');
-  assert.equal(saved.get('jenny.auto-run-warning-ack.v2:project_beta'), '1');
-  assert.equal(saved.get('jenny.auto-run-warning-ack.v2:project_general'), '1');
-  harness.cleanup();
-
-  const restarted = createRunModeHarness(t, { storage, sessions, withDialog: false });
-  assert.equal(await restarted.control.confirmAutoRun('a2'), true, 'survives a restart');
-  assert.equal(restarted.calls.confirm.length, 0);
-});
-
-test('an Auto send in another project waits for the open prompt, then asks for its own', async (t) => {
-  const gate = deferred();
-  const answers = [() => gate.promise, () => Promise.resolve(true)];
-  const sessions = [{ id: 'a1', project_id: 'project_alpha' }, { id: 'b1', project_id: 'project_beta' }];
-  const harness = createRunModeHarness(t, { sessions, confirmation: () => answers.shift()() });
-
-  const alpha = harness.control.confirmAutoRun('a1');
-  const beta = harness.control.confirmAutoRun('b1');
-  assert.equal(harness.calls.confirm.length, 1, 'one dialog at a time');
-  gate.resolve(false);
-  assert.deepEqual(await Promise.all([alpha, beta]), [false, true]);
-  assert.equal(harness.calls.confirm.length, 2);
-});
-
-test('acknowledged Auto warning survives renderer restart and resumed conversation sends', async (t) => {
-  const saved = new Map();
-  const storage = { getItem: (key) => saved.get(key), setItem: (key, value) => saved.set(key, value) };
-  const first = createRunModeHarness(t, { storage, runMode: 'auto' });
-  assert.equal(await first.control.confirmAutoRun(), true);
-  assert.equal(first.calls.confirm.length, 1);
-  first.cleanup();
-
-  const resumed = createRunModeHarness(t, { storage, runMode: 'auto', withDialog: false });
-  const send = createSendHarness();
-  await send.controller.handleSend();
-  assert.equal(send.calls.length, 1);
-  assert.equal(resumed.calls.confirm.length, 0);
-  assert.equal(resumed.calls.persistence.length, 0, 'warning acknowledgement does not change run mode');
-});
-
-test('cancelled or stale warning acknowledgement is not persisted', async (t) => {
-  const saved = new Map();
-  const storage = { getItem: (key) => saved.get(key), setItem: (key, value) => saved.set(key, value) };
-  const cancelled = createRunModeHarness(t, { storage, confirmation: async () => false });
-  assert.equal(await cancelled.control.confirmAutoRun(), false);
-  cancelled.cleanup();
-  assert.equal(saved.size, 0);
-
-  const gate = deferred();
-  const stale = createRunModeHarness(t, { storage, confirmation: () => gate.promise });
-  const pending = stale.control.confirmAutoRun();
-  stale.cleanup();
-  gate.resolve(true);
-  assert.equal(await pending, false);
-  assert.equal(saved.size, 0);
-});
-
-test('unavailable acknowledgement storage still asks and accepts an explicit confirmation', async (t) => {
-  const storage = {
-    getItem() { throw new Error('storage blocked'); },
-    setItem() { throw new Error('storage blocked'); },
-  };
-  const harness = createRunModeHarness(t, { storage });
-  assert.equal(await harness.control.confirmAutoRun(), true);
-  assert.equal(await harness.control.confirmAutoRun(), true);
-  assert.equal(harness.calls.confirm.length, 1);
-});
-
-test('disposing an open Auto gate rejects it and a fresh instance prompts again', async (t) => {
-  const gate = deferred();
-  const firstHarness = createRunModeHarness(t, { confirmation: () => gate.promise });
-  const pending = firstHarness.control.confirmAutoRun();
-  firstHarness.cleanup();
-  gate.resolve(true);
-  assert.equal(await pending, false);
-
-  const secondHarness = createRunModeHarness(t);
-  assert.equal(await secondHarness.control.confirmAutoRun(), true);
-  assert.equal(secondHarness.calls.confirm.length, 1);
-});
-
-test('confirmAutoSend asks only for an Auto session, once per project (send boundary, FG-003)', async (t) => {
-  const harness = createRunModeHarness(t, { runMode: 'ask' });
-  assert.equal(await harness.control.confirmAutoSend(), true);
-  assert.equal(harness.calls.confirm.length, 0);
-  harness.prefs.runMode = 'auto';
-  assert.equal(await harness.control.confirmAutoSend(), true);
-  assert.equal(await harness.control.confirmAutoSend(), true);
-  assert.equal(harness.calls.confirm.length, 1);
-});
-
-test('first send in inherited Auto mode confirms once while Ask sends never confirm', async (t) => {
-  const previous = globalThis.rendererRunModeControl;
-  let confirms = 0;
-  let confirmed = false;
-  globalThis.rendererRunModeControl = {
-    currentRunMode: () => 'auto',
-    confirmAutoRun: async () => {
-      if (!confirmed) confirms += 1;
-      confirmed = true;
-      return true;
-    },
-  };
-  t.after(() => restoreGlobal('rendererRunModeControl', previous));
-  const auto = createSendHarness();
-  await auto.controller.handleSend();
-  await auto.controller.handleSend();
-  assert.equal(confirms, 1);
-  assert.equal(auto.calls.length, 2);
-
-  globalThis.rendererRunModeControl = {
-    currentRunMode: () => 'ask',
-    confirmAutoRun: async () => { confirms += 1; return true; },
-  };
-  const ask = createSendHarness();
-  await ask.controller.handleSend();
-  assert.equal(confirms, 1);
-  assert.equal(ask.calls.length, 1);
-});
-
-test('cancelled first Auto send keeps the composer input and skips sending', async (t) => {
-  const previous = globalThis.rendererRunModeControl;
-  globalThis.rendererRunModeControl = {
-    currentRunMode: () => 'auto',
-    confirmAutoRun: async () => false,
-  };
-  t.after(() => restoreGlobal('rendererRunModeControl', previous));
-  const harness = createSendHarness('keep me');
-
-  await harness.controller.handleSend();
-  assert.equal(harness.calls.length, 0);
-  assert.equal(harness.chatInput.value, 'keep me');
-});
-
-test('cancelled Auto confirmation blocks every interactive continuation send path', async (t) => {
-  const previous = globalThis.rendererRunModeControl;
-  let confirms = 0;
-  globalThis.rendererRunModeControl = {
-    currentRunMode: () => 'auto',
-    confirmAutoRun: async () => { confirms += 1; return false; },
-  };
-  t.after(() => restoreGlobal('rendererRunModeControl', previous));
-  const harness = createInteractiveSendHarness();
-
-  await harness.controller.handleInteractiveSubmit(harness.batch.batch_id);
-  assert.equal(confirms, 1);
-  assert.equal(harness.calls.length, 0);
-  await harness.controller.handleInteractiveSkip(harness.batch.batch_id);
-  assert.equal(confirms, 2);
-  assert.equal(harness.calls.length, 0);
-  await harness.controller.requestInteractiveGuardrailAnswer('session-1', harness.batch);
-  assert.equal(confirms, 3);
-  assert.equal(harness.calls.length, 0);
-});
-
-test('confirmed Auto continuation paths prompt only once per renderer lifetime', async (t) => {
-  const confirmation = createRunModeHarness(t, { runMode: 'auto' });
-  const harness = createInteractiveSendHarness();
-
-  await harness.controller.handleInteractiveSubmit(harness.batch.batch_id);
-  assert.equal(confirmation.calls.confirm.length, 1);
-  assert.equal(harness.calls.length, 1);
-  await harness.controller.handleInteractiveSkip(harness.batch.batch_id);
-  await harness.controller.requestInteractiveGuardrailAnswer('session-1', harness.batch);
-  assert.equal(confirmation.calls.confirm.length, 1);
-  assert.equal(harness.calls.length, 3);
-});
-
-test('Ask mode interactive continuation paths never prompt', async (t) => {
-  const previous = globalThis.rendererRunModeControl;
-  let confirms = 0;
-  globalThis.rendererRunModeControl = {
-    currentRunMode: () => 'ask',
-    confirmAutoRun: async () => { confirms += 1; return true; },
-  };
-  t.after(() => restoreGlobal('rendererRunModeControl', previous));
-  const harness = createInteractiveSendHarness();
-
-  await runInteractiveSendPaths(harness);
-
-  assert.equal(confirms, 0);
-  assert.equal(harness.calls.length, 3);
-});
-
-test('missing confirm dependency fails closed without locking out a later prompt', async (t) => {
-  const harness = createRunModeHarness(t, { runMode: 'auto', withDialog: false });
-  const send = createSendHarness();
-
-  assert.equal(await harness.control.confirmAutoRun(), false);
-  await send.controller.handleSend();
-  assert.equal(send.calls.length, 0);
-  assert.deepEqual(harness.calls.logs, [{
-    level: 'WARN',
-    event: 'run_mode.auto_confirm_unavailable',
-    details: { confirmDialogAvailable: false, helpOverlayAvailable: true },
-  }]);
-
-  globalThis.rendererIdeConfirmDialog = {
-    createIdeConfirmDialog() {
-      return {
-        confirm(configure) {
-          harness.calls.confirm.push(configure);
-          return Promise.resolve(true);
-        },
-      };
-    },
-  };
-  await send.controller.handleSend();
-  assert.equal(harness.calls.confirm.length, 1);
-  assert.equal(send.calls.length, 1);
 });
 
 test('health-pill markup and controller project Auto and pause state', (t) => {
@@ -421,20 +111,9 @@ test('Auto settings help says blocked commands are refused', () => {
   assert.doesNotMatch(markup, /blocked commands[^.]*prompt/i);
 });
 
-
-for (const minutes of [0, 45]) {
-  test(`Auto confirmation describes configured inactivity behavior (${minutes})`, async (t) => {
-    const harness = createRunModeHarness(t, { unattendedGuardMinutes: minutes });
-    assert.equal(await harness.control.confirmAutoRun(), true);
-    const text = harness.calls.confirm[0].message;
-    assert.match(text, minutes === 0 ? /Inactivity pause is off/ : /after 45 minutes/);
-    assert.match(text, /Settings > Permissions > Pause Auto when you are away/);
-  });
-}
-
 /* Collapsed settings popover (spec 2026-09-26 §4 step 4): a segment click in
  * the run-mode slot sets that exact mode through setRunMode (an unchanged mode
- * is a no-op; Auto asks at send time, not here); the chip click still cycles. */
+ * is a no-op); the chip click still cycles. */
 const segment = (harness, mode) => harness.runModeSlot.querySelector(`[data-inv-segmented="composer-run-mode"] [data-value="${mode}"]`);
 // The app installs the segmented control's handlers on document at boot; the harness has no inventory barrel.
 const segmentHarness = (t, options) => {
@@ -461,7 +140,7 @@ test('a segment click (on its icon too) sets that exact mode, and the chip click
 });
 
 test('an Auto segment click sets Auto without the confirmation dialog (FG-003)', async (t) => {
-  const harness = segmentHarness(t, { switcher: true, confirmation: () => Promise.resolve(false) });
+  const harness = segmentHarness(t, { switcher: true });
   segment(harness, 'auto').click();
   await settleRunMode();
   assert.equal(harness.calls.confirm.length, 0, 'switching never asks');

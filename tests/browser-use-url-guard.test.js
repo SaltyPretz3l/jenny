@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const {
-  classifyAddress, classifyUrl, createUrlGuard, normalizeHostname, withDefaultScheme,
+  classifyAddress, classifyUrl, createUrlGuard, listensOnThisPc, normalizeHostname, withDefaultScheme,
 } = require('../services/browser-use/url-guard');
 const { cases } = require('./fixtures/browser-use-address-cases.json');
 
@@ -139,6 +139,21 @@ test('one private answer among several refuses the name', async () => {
 test('a public name answering with loopback is refused', async () => {
   const { guard } = guardWith({ 'evil.example': ['127.0.0.1'] });
   assert.equal((await guard.check('http://evil.example:11434/')).reason, 'resolves_to_private_address');
+});
+
+test('JB-582: a plain http address of a public name is refused on a port that something on this PC listens on', async (t) => {
+  const server = require('node:net').createServer((socket) => socket.destroy());
+  await new Promise((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+  t.after(() => server.close());
+  const { port } = server.address();
+  const { guard } = guardWith({ 'rebind.example': ['93.184.216.34'] }, { portInUse: listensOnThisPc });
+  for (const [url, kind] of [[`http://rebind.example:${port}/`, 'navigation'], [`http://rebind.example:${port}/api`, 'subresource'], [`ws://rebind.example:${port}/`, 'subresource']]) {
+    assert.equal((await guard.check(url, { kind })).reason, 'port_used_here', url);
+  }
+  // No program here can show the name's certificate, and a site's own port is not asked about.
+  for (const url of [`https://rebind.example:${port}/`, 'http://rebind.example/']) assert.equal((await guard.check(url)).allowed, true, url);
+  await new Promise((resolve) => { server.close(resolve); });
+  assert.equal((await guard.check(`http://rebind.example:${port}/`)).allowed, true, 'nothing listens there any more');
 });
 
 test('DNS failure, an empty answer and a missing resolver all fail closed', async () => {

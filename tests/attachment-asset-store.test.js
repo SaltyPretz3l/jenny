@@ -1,6 +1,7 @@
 'use strict';
 
 const { jpegStill } = require('./helpers/jpeg-still');
+const { pngBytes } = require('./helpers/png-bytes');
 const { isVideoStill, jpegDimensions } = require('../services/attachment-video-group');
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -91,9 +92,7 @@ test('image intake stores signature MIME for a PNG named jpg', () => {
   const file = path.join(rootDir, 'photo.jpg');
   const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a9ZkAAAAASUVORK5CYII=', 'base64');
   fs.writeFileSync(file, bytes);
-  const store = new AttachmentAssetStore({ rootDir, nativeImage: { createFromBuffer: () => ({
-    isEmpty: () => false, getSize: () => ({ width: 1, height: 1 }),
-  }) } });
+  const store = new AttachmentAssetStore({ rootDir });
   const saved = store.saveImportedImage(file, { mimeType: 'image/jpeg' });
   assert.equal(saved.mimeType, 'image/png');
   assert.equal(path.extname(saved.assetPath), '.png');
@@ -127,21 +126,11 @@ test('AttachmentAssetStore writes managed audio assets under the configured root
   assert.equal(path.dirname(saved.assetPath), path.join(rootDir, 'audio'));
 });
 
-test('AttachmentAssetStore writes image assets after native image validation', () => {
+test('AttachmentAssetStore writes image assets with the size their header gives', () => {
   const rootDir = createTrackedTempDir('jenny-attachment-assets-image-');
-  const store = new AttachmentAssetStore({
-    rootDir,
-    nativeImage: {
-      createFromBuffer() {
-        return {
-          isEmpty: () => false,
-          getSize: () => ({ width: 32, height: 16 }),
-        };
-      },
-    },
-  });
+  const store = new AttachmentAssetStore({ rootDir });
 
-  const saved = store.saveImageBufferSync(Buffer.from('89504e470d0a1a0a', 'hex'), {
+  const saved = store.saveImageBufferSync(pngBytes(), {
     displayName: 'Capture.png',
     mimeType: 'image/png',
   });
@@ -152,23 +141,36 @@ test('AttachmentAssetStore writes image assets after native image validation', (
   assert.equal(saved.height, 16);
 });
 
-test('AttachmentAssetStore rejects invalid image bytes from native image validation', () => {
+test('AttachmentAssetStore rejects invalid image bytes', () => {
   const rootDir = createTrackedTempDir('jenny-attachment-assets-bad-image-');
-  const store = new AttachmentAssetStore({
-    rootDir,
-    nativeImage: {
-      createFromBuffer() {
-        return {
-          isEmpty: () => true,
-        };
-      },
-    },
-  });
+  const store = new AttachmentAssetStore({ rootDir });
+  const refused = (bytes) => assert.throws(() => store.saveImageBufferSync(bytes, { mimeType: 'image/png' }), /not a supported image/i);
+  refused(Buffer.from('not-an-image'));
+  refused(Buffer.from('89504e470d0a1a0a', 'hex'));
+  refused(pngBytes('half a download').subarray(0, 40));
+  refused(Buffer.from('BM'));
+});
 
-  assert.throws(
-    () => store.saveImageBufferSync(Buffer.from('not-an-image'), { mimeType: 'image/png' }),
-    /not a supported image/i
-  );
+test('JB-361: a small file that declares a huge picture is refused before anything decodes it', () => {
+  const rootDir = createTrackedTempDir('jenny-attachment-assets-huge-');
+  const store = new AttachmentAssetStore({ rootDir });
+  assert.throws(() => store.saveImageBufferSync(pngBytes('', { width: 40000, height: 40000 })), /larger than 40 megapixels/);
+  assert.deepEqual(fs.readdirSync(path.join(rootDir, 'images')), []);
+  assert.equal(store.saveImageBufferSync(pngBytes('', { width: 8000, height: 5000 })).width, 8000, 'exactly the limit');
+});
+
+test('JB-361: GIF, WebP and BMP pictures attach with their size', () => {
+  const store = new AttachmentAssetStore({ rootDir: createTrackedTempDir('jenny-attachment-assets-kinds-') });
+  const gif = Buffer.from('R0lGODlhAwACAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
+  const webp = Buffer.from('UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA', 'base64');
+  const bmp = Buffer.alloc(58);
+  bmp.write('BM');
+  bmp.writeUInt32LE(40, 14);
+  bmp.writeInt32LE(5, 18);
+  bmp.writeInt32LE(-4, 22);
+  const saved = [gif, webp, bmp].map((bytes) => store.saveImageBufferSync(bytes));
+  assert.deepEqual(saved.map((item) => [item.mimeType, item.width, item.height]),
+    [['image/gif', 3, 2], ['image/webp', 1, 1], ['image/bmp', 5, 4]]);
 });
 
 test('AttachmentAssetStore rejects empty and oversized buffers', () => {
@@ -373,9 +375,6 @@ test('a relative saved path is never mapped to the current root', () => {
 // Row 143 S3: a video is stored as a group of files sharing one name stem in `video/`: its stills
 // and its soundtrack. The first still is the group's one asset path; the store expands it.
 const JPEG_STILL = jpegStill();
-function stillImage(size = { width: 768, height: 432 }, empty = false) {
-  return { createFromBuffer: () => ({ isEmpty: () => empty, getSize: () => size }) };
-}
 function videoInput(overrides = {}) {
   return {
     stills: Array.from({ length: 8 }, () => JPEG_STILL), wav: wavBytes(), displayName: 'Trip.mp4',
@@ -385,7 +384,7 @@ function videoInput(overrides = {}) {
 
 test('a video is saved as eight stills and a soundtrack under video/, named by its first still', () => {
   const rootDir = createTrackedTempDir('jenny-attachment-video-');
-  const store = new AttachmentAssetStore({ rootDir, nativeImage: stillImage() });
+  const store = new AttachmentAssetStore({ rootDir });
   const saved = store.saveVideoDerivatives(videoInput());
   assert.equal(saved.kind, 'video');
   assert.match(saved.id, /^video_/);
@@ -405,7 +404,7 @@ test('a video is saved as eight stills and a soundtrack under video/, named by i
 
 test('a video with no soundtrack keeps its stills and says so', () => {
   const rootDir = createTrackedTempDir('jenny-attachment-video-mute-');
-  const store = new AttachmentAssetStore({ rootDir, nativeImage: stillImage() });
+  const store = new AttachmentAssetStore({ rootDir });
   const saved = store.saveVideoDerivatives(videoInput({ wav: null }));
   assert.equal(saved.hasSound, false);
   assert.equal(store.resolveVideoGroup(saved.assetPath).soundPath, '');
@@ -413,16 +412,16 @@ test('a video with no soundtrack keeps its stills and says so', () => {
 });
 
 test('a bad still or soundtrack stores nothing', () => {
-  for (const [nativeImage, input] of [
-    [stillImage(), videoInput({ stills: [...videoInput().stills.slice(1), Buffer.from('GIF89a')] })],
-    [stillImage(), videoInput({ stills: [...videoInput().stills.slice(1), jpegStill({ width: 4000, height: 3000 })] })],
-    [stillImage(), videoInput({ stills: [...videoInput().stills.slice(1), Buffer.from([0xff, 0xd8, 0xff, 0xd9])] })],
-    [stillImage(), videoInput({ wav: Buffer.from('OggS') })],
-    [stillImage(), videoInput({ stills: [] })],
-    [stillImage(), videoInput({ stills: Array.from({ length: 17 }, () => JPEG_STILL) })],
+  for (const input of [
+    videoInput({ stills: [...videoInput().stills.slice(1), Buffer.from('GIF89a')] }),
+    videoInput({ stills: [...videoInput().stills.slice(1), jpegStill({ width: 4000, height: 3000 })] }),
+    videoInput({ stills: [...videoInput().stills.slice(1), Buffer.from([0xff, 0xd8, 0xff, 0xd9])] }),
+    videoInput({ wav: Buffer.from('OggS') }),
+    videoInput({ stills: [] }),
+    videoInput({ stills: Array.from({ length: 17 }, () => JPEG_STILL) }),
   ]) {
     const rootDir = createTrackedTempDir('jenny-attachment-video-bad-');
-    const store = new AttachmentAssetStore({ rootDir, nativeImage });
+    const store = new AttachmentAssetStore({ rootDir });
     assert.throws(() => store.saveVideoDerivatives(input));
     assert.deepEqual(fs.readdirSync(path.join(rootDir, 'video')), []);
   }
@@ -430,7 +429,7 @@ test('a bad still or soundtrack stores nothing', () => {
 
 test('deleting or pruning a video acts on its whole group', () => {
   const rootDir = createTrackedTempDir('jenny-attachment-video-prune-');
-  const store = new AttachmentAssetStore({ rootDir, nativeImage: stillImage() });
+  const store = new AttachmentAssetStore({ rootDir });
   const kept = store.saveVideoDerivatives(videoInput());
   const orphan = store.saveVideoDerivatives(videoInput());
   const pruned = store.pruneUnreferencedAssets([kept.assetPath], { minAgeMs: 0 });
@@ -444,7 +443,7 @@ test('deleting or pruning a video acts on its whole group', () => {
 
 test('a missing middle still breaks the group instead of shrinking it', () => {
   const rootDir = createTrackedTempDir('jenny-attachment-video-gap-');
-  const store = new AttachmentAssetStore({ rootDir, nativeImage: null });
+  const store = new AttachmentAssetStore({ rootDir });
   const saved = store.saveVideoDerivatives(videoInput());
   fs.unlinkSync(saved.assetPath.replace(/_s01\.jpg$/, '_s03.jpg'));
   assert.equal(store.resolveVideoGroup(saved.assetPath), null);
@@ -456,8 +455,7 @@ test('a still is sized from its JPEG header, never decoded, and fails closed wit
   assert.equal(jpegDimensions(Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00])), null, 'a cut header');
   assert.equal(isVideoStill(jpegStill({ width: 769, height: 10 })), false);
   assert.equal(isVideoStill(jpegStill({ width: 0, height: 10 })), false);
-  // No image decoder at all (nativeImage missing) still checks the header: it never fails open.
-  const store = new AttachmentAssetStore({ rootDir: createTrackedTempDir('jenny-attachment-video-nodec-'), nativeImage: null });
+  const store = new AttachmentAssetStore({ rootDir: createTrackedTempDir('jenny-attachment-video-nodec-') });
   assert.throws(() => store.saveVideoDerivatives(videoInput({ stills: [jpegStill({ width: 4000, height: 3000 })] })),
     /not a supported video still/);
 });
@@ -465,7 +463,7 @@ test('a still is sized from its JPEG header, never decoded, and fails closed wit
 test('a group member that links outside the video folder breaks the group', { skip: fileSymlinkSkip() }, () => {
   const rootDir = createTrackedTempDir('jenny-attachment-video-link-');
   const outside = createTrackedTempDir('jenny-attachment-video-outside-');
-  const store = new AttachmentAssetStore({ rootDir, nativeImage: stillImage() });
+  const store = new AttachmentAssetStore({ rootDir });
   const saved = store.saveVideoDerivatives(videoInput());
   const third = saved.assetPath.replace(/_s01\.jpg$/, '_s03.jpg');
   const target = path.join(outside, 'secret.jpg');

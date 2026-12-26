@@ -67,6 +67,7 @@
       configurationDigest: String(trust.configuration_digest || ''),
       toolsDigest: String(trust.advertised_tools_digest || ''), failure: row.failure || null,
       auth: row.auth || null, readOnlyAutoAllow: row.readOnlyAutoAllow === true,
+      disabledTools: Array.isArray(row.disabledTools) ? row.disabledTools.filter(function (item) { return typeof item === 'string'; }) : [],
       readiness: hasReadinessProbe(row.name) && row.readiness && typeof row.readiness === 'object' ? row.readiness : null };
   }
   function normalizeDiscoveryState(payload) {
@@ -92,6 +93,11 @@
   }
   function toggleId(name) { return 'mcpServerToggle_' + encodeName(name); }
   function readOnlyToggleId(name) { return 'mcpServerReadOnly_' + encodeName(name); }
+  // '__' cannot occur inside one encoded name (every character ends in a single '_').
+  function toolToggleId(serverName, toolName) { return 'mcpServerTool_' + encodeName(serverName) + '__' + encodeName(toolName); }
+  // The store keeps a disabled name only when it is 1-128 characters without control characters.
+  // eslint-disable-next-line no-control-regex -- rejecting control characters is the point.
+  function toolNameStorable(name) { return name.length > 0 && name.length <= 128 && !/[\u0000-\u001f\u007f-\u009f]/.test(name); }
 
   function createMcpServersController(deps) {
     var options = deps || {};
@@ -241,6 +247,18 @@
         + actionButton({ label: jt('common.cancel', 'Cancel'), variant: 'ghost', size: 'sm', dataset: {
           'mcp-servers-action': 'details', 'mcp-server-name': name } }) + '</div></div>';
     }
+    // One switch per discovered tool, on unless the owner switched it off; it narrows what a model is offered.
+    function toolRowMarkup(server, tool) {
+      var id = toolToggleId(server.name, tool.name);
+      var label = jt('mcp.servers.toolAllowLabel', 'Allow {tool}', { tool: tool.name });
+      return '<div class="settings-field-row mcp-tool-row"><span class="settings-field-row-text"><strong>' + escapeHtml(tool.name) + '</strong>'
+        + (tool.readOnlyClaim ? ' <span class="mcp-tool-claim">' + escapeHtml(jt('mcp.servers.readOnlyClaimTag', 'read-only')) + '</span>' : '')
+        + (tool.description ? '<small>' + escapeHtml(tool.description) + '</small>' : '') + '</span>'
+        + '<span hidden id="' + escapeHtml(id + '_label') + '">' + escapeHtml(label) + '</span>'
+        + (root.inventoryToggleSwitch?.toggleSwitch?.({ id: id, bare: true, labelledBy: id + '_label',
+          checked: server.disabledTools.indexOf(tool.name) < 0,
+          disabled: discovery.readOnly || Boolean(busy) || !toolNameStorable(tool.name) }) || '') + '</div>';
+    }
     function toolReviewMarkup(server) {
       var inspection = inspections.get(server.name);
       if (!inspection && server.trustStatus === 'approved') {
@@ -257,11 +275,7 @@
         + (server.configurationDigest ? '<p>' + escapeHtml(jt('mcp.servers.configurationDigest', 'Configuration digest')) + '</p><code>'
           + escapeHtml(server.configurationDigest) + '</code>' : '')
         + (claimed ? '<p class="settings-note">' + escapeHtml(jt('mcp.servers.readOnlyClaimsNote', '{claimed} of {count} tools claim to be read-only. Claims are shown as the server reports them; nothing changes unless you turn on the switch below.', { claimed: claimed, count: inspection.toolCount })) + '</p>' : '')
-        + inspection.tools.map(function (tool) {
-          return '<p><strong>' + escapeHtml(tool.name) + '</strong>'
-            + (tool.readOnlyClaim ? ' <span class="mcp-tool-claim">' + escapeHtml(jt('mcp.servers.readOnlyClaimTag', 'read-only')) + '</span>' : '')
-            + (tool.description ? ' — ' + escapeHtml(tool.description) : '') + '</p>';
-        }).join('') + (inspection.prompts.length ? '<p>' + escapeHtml(jt('mcp.servers.discoveredPrompts', '{count} discovered prompt(s)', { count: inspection.prompts.length })) + '</p>'
+        + inspection.tools.map(function (tool) { return toolRowMarkup(server, tool); }).join('') + (inspection.prompts.length ? '<p>' + escapeHtml(jt('mcp.servers.discoveredPrompts', '{count} discovered prompt(s)', { count: inspection.prompts.length })) + '</p>'
           + inspection.prompts.map(function (prompt) { return '<code>' + escapeHtml(prompt.name + '(' + (prompt.arguments || []).map(function (arg) { return arg.name + (arg.required ? '*' : ''); }).join(', ') + ')') + '</code>'; }).join(' ') : '') + '</div>';
     }
     function detailsMarkup(server) {
@@ -499,6 +513,28 @@
       drawDrawer();
       if (hadFocus) resolveFocusTarget(focus)?.focus?.();
     }
+    // Saves the narrowed list through the same update the switch above uses; the digest does not
+    // cover it, so the row keeps its trust and the inspection stays on screen.
+    async function setToolAllowed(server, toolName, allowed) {
+      var focus = { kind: 'toggle', id: toolToggleId(server.name, toolName) };
+      var hadFocus = documentRef.activeElement?.dataset?.invToggle === focus.id;
+      var disabled = server.disabledTools.filter(function (item) { return item !== toolName; });
+      if (!allowed) disabled.push(toolName);
+      await run('updateServer', { name: server.name, server: rowPayload(server, { disabled_tools: disabled }) });
+      if (!drawerActiveFor(server.name, 'details')) return;
+      drawDrawer();
+      if (hadFocus) resolveFocusTarget(focus)?.focus?.();
+    }
+    function findToolSwitch(id) {
+      for (var index = 0; index < discovery.servers.length; index += 1) {
+        var server = discovery.servers[index];
+        var tools = inspections.get(server.name)?.tools || [];
+        for (var toolIndex = 0; toolIndex < tools.length; toolIndex += 1) {
+          if (toolToggleId(server.name, tools[toolIndex].name) === id) return { server: server, tool: tools[toolIndex] };
+        }
+      }
+      return null;
+    }
     async function removeServer(name) {
       if (!await confirmDanger({ title: jt('mcp.servers.removeConfirmTitle', 'Remove MCP connection?'), message: jt('mcp.servers.removeConfirmMessage', 'Remove MCP connection “{name}”?', { name: name }),
         confirmLabel: jt('common.remove', 'Remove'), cancelLabel: jt('mcp.servers.keep', 'Keep') }) || !drawerActiveFor(name)) return;
@@ -562,7 +598,9 @@
       var server = discovery.servers.find(function (row) { return toggleId(row.name) === id; });
       if (server) { void run('setServerEnabled', { name: server.name, enabled: event.detail?.checked === true }); return; }
       server = discovery.servers.find(function (row) { return readOnlyToggleId(row.name) === id; });
-      if (server) void setReadOnlyAutoAllow(server, event.detail?.checked === true);
+      if (server) { void setReadOnlyAutoAllow(server, event.detail?.checked === true); return; }
+      var toolSwitch = findToolSwitch(id);
+      if (toolSwitch) void setToolAllowed(toolSwitch.server, toolSwitch.tool.name, event.detail?.checked === true);
     }
     function syncFeatureState() {
       load();

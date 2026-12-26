@@ -3,8 +3,9 @@
  * to the controllers that hold a part of it. It draws nothing itself: it calls the view's `draw`.
  *
  * `createIntake({ s, history, typing, nextUp, rulesWatch, approvals, pop, plan, titles, kept, staged, ch, painter, clock, remember,
- * filesChanged, questionsIn, running, authorOf, draw, stopClock, exec, execSoon })` -> { take, onEvent }. It is built inside `createConversation`
- * once those controllers exist. */
+ * filesChanged, questionsIn, running, authorOf, draw, stopClock, exec, execSoon, timers, projectId, outbox, arrived(messages) })`
+ * -> { take, onEvent, changed, stopFiles }. It is built inside `createConversation` once those controllers exist. `changed` takes the
+ * store's `changes` (a file of the project was written), `arrived` the messages a later snapshot brings. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(require('./renderer-team-project-timeline'));
@@ -17,14 +18,39 @@
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const ENDS = tl.ENDS;
   const SNAPSHOT_FOLLOWS = new Set(['chat_saved', 'renamed', 'preferences', 'message']); // main re-reads after these (project-conversations.js)
+  const FILES_AFTER_MS = 300; // one files read for a burst of writes
 
-  function createIntake({ s, history, typing, nextUp, rulesWatch, approvals, pop, plan, titles, kept, staged, ch, painter, fastLane, clock, remember, filesChanged, questionsIn, running, authorOf, draw, stopClock, exec, execSoon }) {
+  function createIntake({ s, history, typing, nextUp, rulesWatch, approvals, pop, plan, titles, kept, staged, ch, painter, fastLane, clock, remember, filesChanged, questionsIn, running, authorOf, draw, stopClock, exec, execSoon, timers, projectId, outbox, arrived }) {
+    let filesTimer = null;
+    let heard = false; // this turn's host says each write as it happens
+    const filesSoon = () => {
+      if (filesTimer !== null) timers.clear(filesTimer);
+      filesTimer = timers.set(() => { filesTimer = null; filesChanged(); }, FILES_AFTER_MS);
+    };
+    function changed(change) {
+      if (change.project_id !== projectId) return;
+      heard = true;
+      filesSoon();
+    }
+    // A view that closes with a read still owed tells the open panes at once.
+    function stopFiles() {
+      if (filesTimer === null) return;
+      timers.clear(filesTimer);
+      filesTimer = null;
+      filesChanged();
+    }
+
     function take(snapshot) {
       // Jenny's messages this snapshot brings: the answer of a turn that ended is among them once it is saved.
       const known = new Set(history.messages().map((m) => m.id));
       const answered = snapshot.messages.some((m) => m.role === 'assistant' && !known.has(m.id));
       // A teammate whose message landed has stopped typing.
       for (const m of snapshot.messages) if (m.kind === 'team_message' && !known.has(m.id)) typing.done(authorOf(m));
+      // What arrived: not the first page, nor a page that no longer joins what is held (a gap after a resync).
+      if (s.snapshot && (!known.size || snapshot.messages.some((m) => known.has(m.id)))) {
+        const fresh = snapshot.messages.filter((m) => !known.has(m.id) && m.kind !== 'tool_use' && m.kind !== 'tool_result' && m.kind !== 'team_message_rejected');
+        if (fresh.length) arrived(fresh);
+      }
       s.snapshot = snapshot;
       s.seq += 1; pop.sync(); // its thread counts, before the log is drawn
       if (Object.hasOwn(snapshot, 'gpu_wait')) s.gpu = snapshot.gpu_wait || null;
@@ -49,7 +75,7 @@
       const before = s.stream;
       s.stream = tl.applyStream(s.stream, event, clock()); if (type === 'tool_result' && /^(write|edit)_file$/.test(String(event.event.tool_name))) s.wrote = true;
       // A new turn: its row is the stream's until a snapshot names its saved turn.
-      if (type === 'started') { s.settling = false; s.liveTurn = ''; s.streamEpoch = (s.streamEpoch || 0) + 1; if (fastLane) fastLane.reset(); }
+      if (type === 'started') { heard = false; s.settling = false; s.liveTurn = ''; s.streamEpoch = (s.streamEpoch || 0) + 1; if (fastLane) fastLane.reset(); }
       else if (type === 'stream_reset') { s.streamEpoch = (s.streamEpoch || 0) + 1; if (fastLane) fastLane.reset(); }
       else if (ENDS.has(type)) {
         if (fastLane) fastLane.reset();
@@ -58,7 +84,8 @@
         if (before && !before.ended && before.startedAt && s.liveTurn) { remember(s.thought, s.liveTurn, clock() - before.startedAt); ch.invalidate(); }
         s.settling = true;
         s.gpu = null;
-        s.lastEnd = type; if (s.wrote) { s.wrote = false; filesChanged(); }
+        // For a host that says nothing as Jenny writes. A word that comes late reads again, but a whole wait later.
+        s.lastEnd = type; if (s.wrote) { s.wrote = false; if (!heard) filesChanged(); }
         if (s.noteWait) { s.note = ''; s.noteWait = false; }
       } else if (type === 'delta' && !Array.isArray(event.event && event.event.reasoning) && typeof painter.tryFastText === 'function' && painter.tryFastText()) {
         return;
@@ -74,7 +101,7 @@
           if (event.question_ref) { remember(s.answeredQ, event.question_ref, true); draw(); } else if (!plan.decided(event)) approvals.decided(event);
           return;
         case 'session_changed':
-          if (event.state === 'deleted') { s.closed = jt('team.conv.deleted', 'This conversation was deleted.'); titles.close(); kept.forget(); staged.discard(); stopClock(); }
+          if (event.state === 'deleted') { s.closed = jt('team.conv.deleted', 'This conversation was deleted.'); titles.close(); kept.forget(); staged.discard(); outbox.forget(); stopClock(); }
           if (event.state === 'deleted' || !SNAPSHOT_FOLLOWS.has(event.reason)) draw(); // else main's snapshot push draws
           return;
         // Row 223: typing (live only), the GPU wait, Next up (main pushes the snapshot again) and a thread's counts (Phase 2).
@@ -87,7 +114,7 @@
       }
     }
 
-    return { take, onEvent };
+    return { take, onEvent, changed, stopFiles };
   }
 
   return { createIntake };

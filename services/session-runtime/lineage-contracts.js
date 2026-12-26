@@ -3,6 +3,8 @@
 const { createHash } = require('node:crypto');
 const { stableJson, validId } = require('./contracts');
 
+// A helper starts no helper (owner, 2026-12-22), so a new root allows one level. Older records may hold more and stay readable.
+const HELPER_DEPTH = 1;
 const MAX_LINEAGE_ROOTS = 4096;
 const MAX_LINEAGE_CHILDREN = 512;
 const MAX_LINEAGE_BYTES = 1024 * 1024;
@@ -94,5 +96,5 @@ function validatePortableLineageSnapshot(value) {
   return { schema_version: 1, records };
 }
 
-module.exports = { MAX_LINEAGE_ROOTS, MAX_LINEAGE_CHILDREN, MAX_LINEAGE_BYTES,
+module.exports = { HELPER_DEPTH, MAX_LINEAGE_ROOTS, MAX_LINEAGE_CHILDREN, MAX_LINEAGE_BYTES,
   copy, exact, fail, sha, spawnIdentity, validLineageLimits: validLimits, validateLineageRecord, validatePortableLineageSnapshot };

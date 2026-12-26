@@ -369,9 +369,8 @@
           && (card.engineType === '' || card.engineType === 'ollama');
       });
       if (ranking && typeof ranking.rankInstalledModels === 'function') {
-        var ranked = ranking.rankInstalledModels(list, hardware().budgetMb);
-        var usable = ranked.filter(function (card) { return card._chatUsable; });
-        return usable.length ? usable : ranked;
+        // An embedding or helper model cannot answer a chat, so with only those there is no model yet.
+        return ranking.rankInstalledModels(list, hardware().budgetMb).filter(function (card) { return card._chatUsable; });
       }
       return list;
     }

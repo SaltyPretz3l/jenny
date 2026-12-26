@@ -93,19 +93,15 @@ def test_construction_failure_settles_already_claimed_owner(tmp_path, monkeypatc
     from sidecar.ai.tools.workspace_mutation_journal_contract import workspace_identity
     from sidecar.runtime import mutation_continuation
     from tests.sidecar.runtime.test_mutation_terminal_cleanup import CHANGE_SET, _paused_edit
-    workspace, store, config, run, _plan = _paused_edit(tmp_path)
     request, runtime = _fresh_request()
     arguments = _arguments(request, runtime)
+    # A real checkpoint claim requires the same session and logical turn.
+    workspace, store, config, _run, _plan = _paused_edit(
+        tmp_path, session_id=arguments["session_id"], turn_id=request.logical_turn_id)
     config.feature_flags = {"resource_discipline": False}
     arguments["kernel"]._config = config
-    path = store.live_owner_path(workspace_identity(workspace).workspace_id, CHANGE_SET)
-    live.release_live_owner(path, session_id="session", turn_id="turn")
-    live.acquire_live_owner(path, session_id=arguments["session_id"], turn_id=request.logical_turn_id)
-    # A genuine owner was acquired by the prior turn; isolate the construction
-    # fault from checkpoint serialization already covered by the handoff test.
     monkeypatch.setattr(mutation_continuation, "claim_mutation_checkpoint", lambda *_a, **_k: CHANGE_SET)
-    monkeypatch.setattr("sidecar.ai.routing.mutation_run_settlement.run_journal_owner",
-                        lambda _run: (store, str(workspace)))
+
     def fail(**_kwargs):
         raise RuntimeError("run construction failed")
     monkeypatch.setattr(resume, "_ToolLoopRun", fail)

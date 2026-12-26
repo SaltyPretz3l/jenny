@@ -114,6 +114,7 @@ for (const [label, sideWidth] of [['the default width', ''], ['a width the membe
           + '<div class="team-turn-pop-host"><div class="team-turn-pop"></div></div>'
           + '<div class="team-rail-grip" role="separator" data-side="end"></div></div>';
         document.body.appendChild(host);
+        for (const running of document.getAnimations()) running.finish(); // the column slides in (row 271): measure it at rest
         const grip = document.querySelector('#gripHost .team-rail-grip').getBoundingClientRect();
         const column = document.querySelector('#gripHost .team-turn-pop-host').getBoundingClientRect();
         return { gripLeft: grip.left, gripRight: grip.right, columnLeft: column.left, columnWidth: column.width, view: window.innerWidth };

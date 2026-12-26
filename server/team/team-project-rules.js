@@ -303,14 +303,14 @@ function createTeamProjectRules({
     return mustBe(memberId, projectId, always === 'rule' ? 'admin' : 'writer');
   }
 
-  // After the decision applied, in the same synchronous run as `precheck` (no await between, so the role it read
-  // still holds): saves the rule or files the request. Answers { ok, rule_seq | request_seq } or { ok: false, reason };
-  // never throws, and a refusal never undoes the allow it rode on.
+  // After the decision applied: asks `precheck` again (the handler awaits a file read between the two, JB-439), then
+  // saves the rule or files the request. Answers { ok, rule_seq | request_seq } or { ok: false, reason }; never
+  // throws, and a refusal never undoes the allow it rode on.
   function record({ always, projectId, sessionId, toolName, memberId }) {
     let done;
     try {
-      done = always === 'rule' ? saveRule(projectId, toolName, null, memberId)
-        : fileRequest(projectId, sessionId, toolName, memberId);
+      done = precheck({ always, projectId, toolName, memberId }) || (always === 'rule' ? saveRule(projectId, toolName, null, memberId)
+        : fileRequest(projectId, sessionId, toolName, memberId));
     } catch {
       done = unavailable();
     }
@@ -420,7 +420,8 @@ function createTeamProjectRules({
       // A delete drops the project's entry itself (team-project-delete.js); only a member leaving matters here.
       if (typeof event?.project_id !== 'string' || event.reason !== 'members') return;
       for (const memberId of Array.isArray(event.member_ids) ? event.member_ids : []) {
-        if (directory.projectRole(memberId, event.project_id) == null) dropRequests(memberId, [event.project_id]);
+        // Gone, or now a reader: a reader asks for nothing (JB-550).
+        if (!roleAtLeast(directory.projectRole(memberId, event.project_id), 'writer')) dropRequests(memberId, [event.project_id]);
       }
     });
     return [offMembers, offProjects, () => {

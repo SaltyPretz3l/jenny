@@ -78,6 +78,7 @@
       if (!ok || remoteWatchDisposed) return;
       remoteWatch = win.rendererRemoteWatch.createRemoteWatch({
         bridge: win.jennyShell.remote,
+        primaryChat: win.jennyShell.primaryChat,
         showToastMessage: (...a) => ctx.showToastMessage(...a),
         openSettingsSection: (sectionId) => ctx.openSettingsSection(sectionId),
         documentRef: ctx.document,
@@ -101,6 +102,27 @@
     }).catch(() => null);
   };
   ctx.registerRendererCleanup(() => { sandboxOfferDisposed = true; sandboxOffer?.stop(); }); onIdle(startSandboxOffer);
+  /* Row 257 1E: the toasts for a background helper that finished and for a held wake. A small listener starts once the
+     app is idle; the notices module loads with the first such event, so an owner who runs no helper never loads it. */
+  let helperNotices = null; let helperNoticesLoad = null; let helperNoticesOff = null; let helperNoticesDisposed = false;
+  const loadHelperNotices = () => {
+    const win = ctx.window;
+    helperNoticesLoad = helperNoticesLoad || Promise.resolve(win.scriptLoaderUtils?.ensureScript?.({ src: 'renderer/chat/renderer-subagent-notices.js', isReady: () => Boolean(win.rendererSubagentNotices) })).then((ok) => {
+      if (ok && !helperNoticesDisposed && !helperNotices) helperNotices = win.rendererSubagentNotices.createSubagentNotices({ windowRef: win, state: ctx.state, showToastMessage: (...a) => ctx.showToastMessage(...a), dismissToast: (...a) => ctx.dismissToast?.(...a), appendClientLog: (...a) => ctx.appendClientLog?.(...a) });
+      return helperNotices;
+    }).catch(() => { helperNoticesLoad = null; return null; });
+    return helperNoticesLoad;
+  };
+  const startHelperNotices = () => {
+    const api = ctx.window.jennyShell?.subagentControl;
+    if (helperNoticesDisposed || helperNoticesOff || typeof api?.onChanged !== 'function') return;
+    helperNoticesOff = api.onChanged((event) => {
+      if (event?.kind === 'session_cleared') { void helperNoticesLoad?.then((notices) => { if (!helperNoticesDisposed) notices?.handle(event); }); return; }
+      if (event?.kind !== 'helper_finished' && event?.kind !== 'wake_held') return;
+      void loadHelperNotices().then((notices) => { if (!helperNoticesDisposed) notices?.handle(event); });
+    });
+  };
+  ctx.registerRendererCleanup(() => { helperNoticesDisposed = true; if (typeof helperNoticesOff === 'function') helperNoticesOff(); }); onIdle(startHelperNotices);
   const backendStatusTaskFence = ctx.window.rendererAsyncFence.createDisposalFence();
   const backendStatusTimeoutHandles = new Set();
   function scheduleBackendStatusTask(task) {

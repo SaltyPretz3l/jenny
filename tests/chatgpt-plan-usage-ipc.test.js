@@ -75,6 +75,7 @@ function baseDeps(overrides = {}) {
   const pushed = [];
   return {
     deps: {
+      authorization: { authorize: () => true },
       backendService: buildBackendService(),
       shellConfigService: { getState: () => ({ preferredEngineType: 'chatgpt' }) },
       sendBridgeEvent: (methodPath, payload) => pushed.push({ methodPath, payload }),

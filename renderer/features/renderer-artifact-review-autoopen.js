@@ -51,6 +51,13 @@
       return !Number.isFinite(time) || time >= runStartedAt;
     }
 
+    // A picture the user attached, or Jenny's own screenshot of a page it is testing, is not a result to show.
+    // (Browser and computer screenshots stay in their chat rows and are never artifacts.)
+    function isIncidental(artifact) {
+      return artifact?.sourceKind === 'message_attachment'
+        || (artifact?.artifactType === 'image' && artifact.tool?.toolName === 'preview_test');
+    }
+
     // Spends the chat's one presentation without presenting (FIFO bounded).
     function markPresented(sessionId) {
       const id = String(sessionId || '').trim();
@@ -84,7 +91,7 @@
         return false;
       }
       const artifacts = getArtifacts();
-      if (!Array.isArray(artifacts) || !artifacts.some(isFromThisRun)) {
+      if (!Array.isArray(artifacts) || !artifacts.some((artifact) => isFromThisRun(artifact) && !isIncidental(artifact))) {
         return false;
       }
       if (isArtifactReviewEligible() !== true) {

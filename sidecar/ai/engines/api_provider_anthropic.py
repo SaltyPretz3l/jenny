@@ -93,8 +93,7 @@ class ApiProviderAnthropicEngine(BaseEngine):
     # The whole prompt in Claude's tokenizer runs ~1.75x chars/4 with the tool framing, so a
     # calibration is trusted up to this ratio (row 183 W2; local engines keep 1.6).
     calibration_ceiling = 2.5
-    # The ephemeral cache_control breakpoint lives five minutes after its last read (row 230).
-    prompt_cache_lifetime_seconds = 300
+    image_token_limit = 1600
     # Adaptive thinking is bounded by effort and max_tokens and arrives summarized.
     provider_bounds_thinking = True
 
@@ -115,6 +114,8 @@ class ApiProviderAnthropicEngine(BaseEngine):
             raise ProviderDescriptorError("provider transport unavailable")
         self._limits = validate_model_limits(limits)
         self._cache_ttl = cache_ttl if cache_ttl in CACHE_TTLS else DEFAULT_CACHE_TTL
+        # How long a breakpoint of that ttl lives after its last read (row 230, JB-468).
+        self.prompt_cache_lifetime_seconds = 3_600 if self._cache_ttl == "1h" else 300
         headers = {**resolved_auth_headers(admitted, api_key), **static_headers()}
         self._base_url = str(admitted["endpoint"])
         self._service = AnthropicHttpService(

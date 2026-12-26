@@ -40,7 +40,10 @@
 /* ── The row ────────────────────────────────────────────────────────────── */
 /* One hairline above every row, wherever the row is mounted (straight in its
    list, in a mount host, in a controller's own host), except the first row
-   under a group heading: the heading's rule is already there. */
+   under a group heading: the heading's rule is already there. A fold's summary
+   is its first child, so the row after it is counted, not looked for with
+   `summary +`: a sibling rule that starts from a bare tag restyles every row of
+   an open chat on each new row (row 268). */
 /* The row wraps rather than squeezing: the text keeps at least
    --settings-row-text-basis, and a control that does not fit beside it drops
    under the text, still on the row's end edge. */
@@ -67,9 +70,12 @@
   box-shadow: none;
 }
 
-:is(.settings-group-heading, .settings-group-copy, summary) + .settings-field--row,
-:is(.settings-group-heading, .settings-group-copy, summary) + :not(.settings-field) > .settings-field--row:first-child,
-:is(.settings-group-heading, .settings-group-copy, summary) + :not(.settings-field) > :not(.settings-field):first-child > .settings-field--row:first-child {
+:is(.settings-group-heading, .settings-group-copy) + .settings-field--row,
+:is(.settings-group-heading, .settings-group-copy) + :not(.settings-field) > .settings-field--row:first-child,
+:is(.settings-group-heading, .settings-group-copy) + :not(.settings-field) > :not(.settings-field):first-child > .settings-field--row:first-child,
+details > .settings-field--row:nth-child(2),
+details > :not(.settings-field):nth-child(2) > .settings-field--row:first-child,
+details > :not(.settings-field):nth-child(2) > :not(.settings-field):first-child > .settings-field--row:first-child {
   border-top-color: transparent;
 }
 
@@ -416,7 +422,7 @@
 }
 
 /* Quick picks: joined under the field at the same width, shown only while the
-   field (or a pick) has focus, over the row below like an open dropdown. */
+   field or a pick has focus, over the row below like a dropdown. (:focus-within sticks.) */
 .settings-field-number .settings-field-picks {
   position: absolute;
   z-index: 2;
@@ -432,11 +438,11 @@
   background: var(--bg-surface-2);
 }
 
-.settings-field-number:focus-within .settings-field-picks {
+.settings-field-number:has(:focus) .settings-field-picks {
   display: grid;
 }
 
-.settings-field-number:focus-within:has(.settings-field-picks) .inv-number-input-control {
+.settings-field-number:has(:focus):has(.settings-field-picks) .inv-number-input-control {
   border-end-start-radius: 0;
   border-end-end-radius: 0;
 }
@@ -477,9 +483,13 @@
 .settings-page-status-value {
   min-width: 0;
   color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+/* A path, not words. */
+code.settings-page-status-value {
   font-family: var(--font-family-mono);
   font-size: var(--font-size-footnote);
-  overflow-wrap: anywhere;
 }
 
 .settings-page-status-note:empty,

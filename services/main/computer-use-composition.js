@@ -10,6 +10,7 @@
  */
 
 const path = require('path');
+const { isScreenLocked } = require('./screen-lock');
 
 /** Every process and program file of Jenny itself: the helper refuses input to any of them. */
 function readJennyIdentity({ app, processRef = process }) {
@@ -75,13 +76,38 @@ function createPillAuthorizer({ log = null } = {}) {
   };
 }
 
-function createLazyComputerUse({ getRunView, getMaxStepsPerTurn = null, userDataPath, log, electron = null, processRef = process, createOverlay = null }) {
+function createLazyComputerUse({
+  getRunView, getBackendService = null, getMaxStepsPerTurn = null, userDataPath, log, electron = null, processRef = process, createOverlay = null,
+}) {
   let service = null;
   let programs = null;
   let overlay = null;
   let disposed = false;
   const turnListeners = new Set();
-  const logger = { warn: (message) => { try { log?.('WARN', 'computer_use.warning', { message: String(message).slice(0, 120) }); } catch (_error) { /* logging never breaks a step */ } } };
+  const logger = {
+    info: (event, data = {}) => { try { log?.('INFO', String(event || 'computer_use.info'), data); } catch (_error) { /* logging never breaks a step */ } },
+    warn: (message) => { try { log?.('WARN', 'computer_use.warning', { message: String(message).slice(0, 120) }); } catch (_error) { /* logging never breaks a step */ } },
+  };
+
+  function answerComputerApproval(sessionId, callId, approved) {
+    const wantCallId = String(callId || '').trim();
+    if (!sessionId || !wantCallId) return { ok: false };
+    const backend = typeof getBackendService === 'function' ? getBackendService() : null;
+    const pendingMap = backend?.pendingToolApprovals;
+    if (!(pendingMap instanceof Map)) return { ok: false };
+    let match = null;
+    for (const pending of pendingMap.values()) {
+      if (pending?.toolName === 'computer' && pending?.sessionId === sessionId
+        && String(pending?.callId || '') === wantCallId) {
+        match = pending;
+        break;
+      }
+    }
+    if (!match) return { ok: false };
+    const ref = String(match.approvalId || match.callId || '');
+    const resolved = approved === true ? backend.approveToolCall?.(ref) : backend.denyToolCall?.(ref);
+    return { ok: resolved === true };
+  }
 
   /** The owner's program list, one store for the finder and Settings. */
   function ownerPrograms() {
@@ -106,6 +132,10 @@ function createLazyComputerUse({ getRunView, getMaxStepsPerTurn = null, userData
       authorizeSender: createPillAuthorizer({ log }),
       onResume: (sessionId) => service.resume(sessionId),
       onStop: (sessionId) => service.stop(sessionId),
+      onApprove: (sessionId, callId) => answerComputerApproval(sessionId, callId, true),
+      onDeny: (sessionId, callId) => answerComputerApproval(sessionId, callId, false),
+      onPillDragStart: (sessionId) => service?.onPillDragStart?.(sessionId),
+      onPillDragEnd: (sessionId) => service?.onPillDragEnd?.(sessionId),
       stopKeyRegistered: () => service.stopChordRegistered(),
       positions: createPillSpots({ filePath: path.join(userDataPath, 'computer-use-pill.json'), log }),
     });
@@ -140,9 +170,11 @@ function createLazyComputerUse({ getRunView, getMaxStepsPerTurn = null, userData
       getHost: () => getRunView?.()?.helperHost?.() || null,
       finder,
       jennyIdentity: () => readJennyIdentity({ app, processRef }),
+      isScreenLocked: () => isScreenLocked((electron || require('electron')).powerMonitor),
       getMaxStepsPerTurn,
       logger,
       onTurnState,
+      isPointOnPill: (pt) => overlay?.containsScreenPoint?.(pt) === true,
     });
     return service;
   }
@@ -152,6 +184,7 @@ function createLazyComputerUse({ getRunView, getMaxStepsPerTurn = null, userData
     // The service if it has started, else null: a turn end or a delete never starts it.
     peek: () => service,
     ownerPrograms,
+    answerComputerApproval,
     /** Turn states { sessionId, state, action, programName, screenPoint }; returns an unsubscribe. */
     subscribeTurnState(listener) {
       if (typeof listener !== 'function') return () => {};

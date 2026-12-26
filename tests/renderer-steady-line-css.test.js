@@ -100,7 +100,7 @@ test('previous thinking steps in Thinking view show a muted Thought label, align
   const panelCollapse = declsOf(`${T} .turn-row-list .reasoning-row-panel.expanded[data-collapsing="true"]`);
   assert.equal(panelCollapse.get('padding-block'), '0');
   assert.equal(panelCollapse.get('border'), '0');
-  const flush = declsOf(`${T} .chat-row[data-row-kind="work_ledger"][data-ledger-expanded="false"] ~ .chat-row[data-row-kind="reasoning"]:not([data-run-member])`);
+  const flush = declsOf(`${T} .chat-row[data-ledger-member][data-ledger-edge="true"]`);
   assert.equal(flush.get('padding-inline-start'), '0');
 });
 

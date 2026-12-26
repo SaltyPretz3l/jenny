@@ -481,3 +481,24 @@ test('unloaded Default chat resolves configured managed boot target or local fal
     engineType: 'openai-compatible',
   });
 });
+
+test('a Default chat on a loaded model that is not the chosen default reads Loaded', () => {
+  const pill = (offline, status) => {
+    const state = { offline, status, modelList: { data: [] } };
+    const inputs = {
+      preferredModel: '',
+      backendModel: utils.resolveDefaultChatModel(state).model,
+      loadedModel: status.model,
+      defaultLocal: true,
+      loadedNotDefault: utils.runsLoadedNotDefault(state),
+    };
+    assert.equal(/^Loaded: ornith15:9b, on this PC\. It is not your default/.test(utils.buildPillTitle(inputs)), inputs.loadedNotDefault);
+    return utils.formatComposerModelPillLabel(inputs);
+  };
+  const loaded = { model: 'ornith15:9b', engine: 'ollama' };
+  assert.equal(pill({ preferredLocalModel: 'gemma4:12b' }, loaded), 'Loaded · ornith15');
+  assert.equal(pill({ preferredLocalModel: 'ornith15:9b' }, loaded), 'Default · ornith15');
+  assert.equal(pill({}, loaded), 'Default · ornith15', 'no chosen default');
+  assert.equal(pill({ preferredLocalModel: 'team/team_alpha1/qwen3:8b' }, loaded), 'Default · ornith15', 'a team id is no default');
+  assert.equal(pill({ preferredLocalModel: 'gemma4:12b' }, { model: '', engine: '' }), 'Default · gemma4', 'nothing loaded');
+});

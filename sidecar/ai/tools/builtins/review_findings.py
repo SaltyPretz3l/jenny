@@ -23,8 +23,11 @@ from sidecar.ai.tools.sanitization import sanitize_tool_output_no_truncate
 from sidecar.ai.tools.workspace import WorkspaceGuard
 
 MAX_FINDINGS: Final[int] = 30
+MIN_ANCHOR_LENGTH = 4
+MAX_EVIDENCE_CHARS = 180
 MAX_TITLE_CHARS: Final[int] = 160
 MAX_BODY_CHARS: Final[int] = 2_000
+MAX_FIX_CHARS: Final[int] = 240
 MAX_SCOPE_CHARS: Final[int] = 120
 MAX_SUMMARY_CHARS: Final[int] = 600
 MAX_END_LINE_SPAN: Final[int] = 50
@@ -50,12 +53,22 @@ _SEVERITY_ALIASES: Final[dict[str, str]] = {
     **dict.fromkeys(("medium", "moderate", "p2", "warning", "warn"), "medium"),
     **dict.fromkeys(("low", "minor", "p3", "nit", "info", "suggestion"), "low"),
 }
+# The label the card shows and filters by (row 274). The words come from this list only;
+# anything else has no label.
+_AREA_ALIASES: Final[dict[str, str]] = {
+    **dict.fromkeys(("ui", "ux", "ui/ux", "frontend", "front-end", "css", "accessibility"), "ui"),
+    **dict.fromkeys(("backend", "back-end", "server", "api", "logic"), "backend"),
+    **dict.fromkeys(("data", "database", "storage", "persistence"), "data"),
+    **dict.fromkeys(("security", "privacy"), "security"),
+    **dict.fromkeys(("tests", "test", "testing"), "tests"),
+    **dict.fromkeys(("docs", "doc", "documentation"), "docs"),
+}
 _WHITESPACE_RE = re.compile(r"\s+")
 _LINE_SUFFIX_RE = re.compile(r":(\d+)(?::\d+)?$")
 _INVALID_MESSAGE: Final[str] = (
-    "report_findings needs `findings`: a list of 1 to 30 objects, each with a non-empty "
-    "`title` and a `severity` of high, medium or low, plus optional `body`, `file` "
-    "(workspace-relative path), `line` and `end_line`. Send the findings again in that shape."
+    "report_findings needs 1 to 30 findings with a title and severity. "
+    "For confirmed defects include file, line, classification, trigger, expected, actual, "
+    "impact, method and unique source anchor. Keep evidence fields within 180 characters."
 )
 
 
@@ -75,6 +88,10 @@ def _text(value: object, *, max_chars: int, collapse: bool = False) -> str:
 def _severity(value: object) -> str:
     key = value.strip().lower() if isinstance(value, str) else ""
     return _SEVERITY_ALIASES.get(key, "medium")
+
+
+def _area(value: object) -> str:
+    return _AREA_ALIASES.get(value.strip().lower(), "") if isinstance(value, str) else ""
 
 
 def _line_number(value: object) -> int:
@@ -154,19 +171,59 @@ class _Finding:
     line: int
     end_line: int
     resolved: Path | None
+    classification: str
+    evidence: dict[str, str]
+    area: str = ""
+    fix: str = ""
     excerpt: dict[str, object] | None = None
 
     def to_payload(self, index: int) -> dict[str, object]:
         return {
             "index": index,
+            "classification": self.classification,
+            "evidence": self.evidence,
             "severity": self.severity,
+            "area": self.area,
             "title": self.title,
             "body": self.body,
+            "fix": self.fix,
             "file": self.file,
             "line": self.line,
             "end_line": self.end_line,
             "excerpt": self.excerpt,
         }
+
+
+_EVIDENCE_KEYS = ("trigger", "expected", "actual", "impact", "method", "anchor")
+
+
+def _review_evidence(entry: dict[str, object]) -> tuple[str, dict[str, str]]:
+    if entry.get("classification") == "recommendation":
+        return "recommendation", {}
+    if entry.get("classification") != "confirmed" or entry.get("severity") not in _SEVERITIES:
+        return "potential", {}
+    details = {
+        key: _text(entry.get(key), max_chars=MAX_EVIDENCE_CHARS + 1) for key in _EVIDENCE_KEYS
+    }
+    if any(len(value) > MAX_EVIDENCE_CHARS for value in details.values()):
+        return "potential", {}
+    if not all(details.values()) or details["method"] not in ("inspection", "execution"):
+        return "potential", {}
+    if entry.get("revision") or details["actual"] == details["expected"]:
+        return "potential", {}
+    return "confirmed", details
+
+
+def _check_location(finding: _Finding, lines: list[str] | None) -> None:
+    if finding.classification != "confirmed":
+        return
+    anchor = finding.evidence["anchor"]
+    if (lines and 1 <= finding.line <= finding.end_line <= len(lines)
+            and len(anchor) >= MIN_ANCHOR_LENGTH and anchor in lines[finding.line - 1]
+            and sum(anchor in row for row in lines) == 1):
+        return
+    finding.classification = "potential"
+    finding.evidence = {}
 
 
 def _normalise_finding(entry: object, workspace: WorkspaceGuard) -> _Finding | None:
@@ -176,11 +233,16 @@ def _normalise_finding(entry: object, workspace: WorkspaceGuard) -> _Finding | N
     if not title:
         return None
     path_text, suffix_line = _split_location(entry.get("file"))
-    file, resolved = _workspace_relative(path_text, workspace)
+    # A historical claim must never acquire evidence from the working tree.
+    file, resolved = _workspace_relative("" if entry.get("revision") else path_text, workspace)
     line = (_line_number(entry.get("line")) or suffix_line) if file else 0
     end_line = _line_number(entry.get("end_line"))
     end_line = min(max(end_line, line), line + MAX_END_LINE_SPAN) if line else 0
+    classification, evidence = _review_evidence(entry)
+    if "end_line" in entry and _line_number(entry["end_line"]) != end_line:
+        classification, evidence = "potential", {}
     return _Finding(
+        classification=classification, evidence=evidence,
         severity=_severity(entry.get("severity")),
         title=title,
         body=_text(entry.get("body"), max_chars=MAX_BODY_CHARS),
@@ -188,13 +250,16 @@ def _normalise_finding(entry: object, workspace: WorkspaceGuard) -> _Finding | N
         line=line,
         end_line=end_line,
         resolved=resolved,
+        area=_area(entry.get("area")),
+        fix=_text(entry.get("fix"), max_chars=MAX_FIX_CHARS, collapse=True),
     )
 
 
 def _render(findings: list[_Finding], *, scope: str, summary: str, dropped: int) -> str:
     payload = {
-        "kind": "review_findings",
-        "version": 1,
+        # Old clients treat every v1 entry as actionable. Give v2 a distinct discriminator.
+        "kind": "review_findings_v2",
+        "version": 2,
         "scope": scope,
         "summary": summary,
         "counts": {
@@ -265,7 +330,7 @@ def report_findings_tool(
     arguments: dict[str, object],
     workspace: WorkspaceGuard,
 ) -> ToolHandlerResult:
-    """Normalise review findings into the ``review_findings`` v1 payload."""
+    """Publish confirmed defects and informational observations in the v2 payload."""
     raw_findings = arguments.get("findings")
     if not isinstance(raw_findings, list):
         raise _invalid()
@@ -288,16 +353,22 @@ def report_findings_tool(
     for finding in findings:
         if finding.resolved is not None and finding.line >= 1:
             by_file.setdefault(finding.resolved, []).append(finding)
+        else:
+            _check_location(finding, None)
     for resolved, group in by_file.items():
         lines = _read_lines(resolved, group[0].file, workspace.root)
         for finding in group:
             finding.excerpt = _excerpt(lines, finding.line, finding.end_line)
+            _check_location(finding, lines)
+    findings.sort(key=lambda item: item.classification != "confirmed")
     output = _fit_output(
         findings,
         scope=_text(arguments.get("scope"), max_chars=MAX_SCOPE_CHARS),
         summary=_text(arguments.get("summary"), max_chars=MAX_SUMMARY_CHARS),
         dropped=dropped,
     )
+    if not _fits(output):
+        raise _invalid()
     return ToolHandlerResult(
         output=output,
         success=True,

@@ -174,6 +174,8 @@ function registerLlamaServerIpcHandlers(ipcMainLike, {
   };
 
   // The manager resolves a failed launch as a status, never a rejection.
+  // JB-334: the renderer names a model, never a file. Main knows each model's path from its own settings and scan.
+  const launchSpec = (payload) => normalizeSpec({ ...payload, modelPath: undefined }, { platform });
   const launched = (status) => ({
     ...status,
     ok: status.state === 'ready',
@@ -269,7 +271,7 @@ function registerLlamaServerIpcHandlers(ipcMainLike, {
   // is false for them and lstat never follows).
   let lastScanEntries = null;
   const archCache = createArchitectureCache({ fsImpl });
-  const runLocalGgufScan = async () => {
+  const runLocalGgufScan = async ({ ollama = true } = {}) => {
     await getManager()?.firstLoad?.prepare?.();
     const builtInRoots = Array.from(new Set([
       getModelsRoot?.(),
@@ -462,7 +464,7 @@ function registerLlamaServerIpcHandlers(ipcMainLike, {
 
     let ollamaTags = [];
     try {
-      ollamaTags = await getOllamaTags() || [];
+      ollamaTags = (ollama && await getOllamaTags()) || [];
     } catch (_error) { /* Ollama unavailable: local paths only */ }
     const pendingKeys = new Set();
     const tags = (Array.isArray(ollamaTags) ? ollamaTags : [])
@@ -501,29 +503,36 @@ function registerLlamaServerIpcHandlers(ipcMainLike, {
       entries.push(entry);
       entryKeys.add(key);
     }
-    lastScanEntries = entries.filter((entry) => !superseded.has(entry))
+    const listed = entries.filter((entry) => !superseded.has(entry))
       .sort((left, right) => left.tag.localeCompare(right.tag)).slice(0, MAX_LOCAL_GGUF_ENTRIES);
+    if (ollama) lastScanEntries = listed;
     return {
-      entries: lastScanEntries,
+      entries: listed,
       diffusion: diffusion.sort((left, right) => left.dir.localeCompare(right.dir) || left.file.localeCompare(right.file))
         .slice(0, 64),
     };
   };
   const scanLocalGgufs = createCoalescedScan(runLocalGgufScan, () => archCache.clear());
+  // startOllama: false is the hidden library's read at boot. Finding a model in Ollama's store starts its daemon, so
+  // that read lists the files on disk only; opening the page reads again in full.
+  const scanWithoutOllama = createCoalescedScan(() => runLocalGgufScan({ ollama: false }));
   const listLocalGgufs = async (options) => (await scanLocalGgufs(options)).entries;
   const listLocalDiffusionGgufs = async (options) => (await scanLocalGgufs(options)).diffusion;
 
   const channels = registerIpcInvokeHandlers(ipcMainLike, {
     'llamaServer.getStatus': manage('get_status', (manager) => manager.getStatus()),
     'llamaServer.start': manage('start', async (manager, payload) => launched(
-      await manager.start(normalizeSpec(payload, { platform }))
+      await manager.start(launchSpec(payload))
     ), { kind: 'llama-server' }),
     'llamaServer.stop': manage('stop', (manager) => manager.stop(), { kind: 'llama-server' }),
     'llamaServer.restart': manage('restart', async (manager, payload) => launched(
-      await manager.restart(normalizeSpec(payload, { platform }))
+      await manager.restart(launchSpec(payload))
     ), { kind: 'llama-server' }),
     'llamaServer.listLocalGgufs': async (_event, payload) => {
-      try { return finish('list_local_ggufs', { ok: true, entries: await listLocalGgufs({ force: payload?.force === true }) }); }
+      try {
+        const scan = payload?.startOllama === false ? scanWithoutOllama : scanLocalGgufs;
+        return finish('list_local_ggufs', { ok: true, entries: (await scan({ force: payload?.force === true })).entries });
+      }
       catch (error) { return finish('list_local_ggufs', { ok: false, reason: reasonFor(error) }); }
     },
     'llamaServer.chooseGguf': async (_event, payload) => {

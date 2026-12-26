@@ -234,3 +234,23 @@ test('buildRecentChangesModel formats null defaults and noMeta enums, and disabl
   assert.equal(recent.entries[2].canPutBack, false, 'truncated entries disable Put back');
   assert.equal(recent.entries[3].canPutBack, false, 'custom theme bundle disables Put back');
 });
+
+test('row 261: with the 24-hour setting off a change time follows the system format', () => {
+  const at = new Date(2026, 11, 17, 14, 2, 0);
+  const label = (use24HourTime, localeTag) => model.buildRecentChangesModel({
+    rawEntries: [{ id: 't1', at: at.toISOString(), settingId: 'commandSandboxMode', before: 'copy', after: 'synced', who: 'you' }],
+    getDescriptor: (id) => descriptors.getSettingDescriptor(id),
+    readValue: () => ({ known: true, value: 'synced' }),
+    pageOf: (d) => d.sectionId,
+    pageOrder: ['tools'],
+    describeValue: descriptors.describeSettingDefaultValue,
+    now: at,
+    use24HourTime,
+    localeTag,
+  }).entries[0].timeLabel;
+  const expected = (localeTag, extra) => new Intl.DateTimeFormat(localeTag, { hour: '2-digit', minute: '2-digit', ...extra }).format(at);
+  for (const localeTag of ['en-US', 'de-DE']) {
+    assert.equal(label(false, localeTag), expected(localeTag, {}), `${localeTag} off`);
+    assert.equal(label(true, localeTag), expected(localeTag, { hourCycle: 'h23' }), `${localeTag} on`);
+  }
+});

@@ -15,6 +15,7 @@
     switch (reason) {
       case 'provider_retry': return jt('chat.discardedDraft.reason.provider_retry', 'the engine dropped the reply, so Jenny asked again');
       case 'nudge_retry': return jt('chat.discardedDraft.reason.nudge_retry', 'it skipped a tool it needed, so Jenny asked again');
+      case 'checklist_update': return jt('chat.discardedDraft.reason.checklist_update', 'its checklist still had open steps, so Jenny asked again');
       case 'reflexive_retry': return jt('chat.discardedDraft.reason.reflexive_retry', 'the first answer missed, so Jenny asked again');
       case 'post_tool_restart': return jt('chat.discardedDraft.reason.post_tool_restart', "the answer after the tools didn't hold up, so Jenny asked again");
       case 'deterministic_replacement': return jt('chat.discardedDraft.reason.deterministic_replacement', "it made up a result Jenny couldn't get, so Jenny replaced it");
@@ -28,6 +29,7 @@
     switch (reason) {
       case 'provider_retry': return jt('chat.discardedDraft.receiptReason.provider_retry', 'the engine dropped the reply');
       case 'nudge_retry': return jt('chat.discardedDraft.receiptReason.nudge_retry', 'it skipped a tool it needed');
+      case 'checklist_update': return jt('chat.discardedDraft.receiptReason.checklist_update', 'its checklist still had open steps');
       case 'reflexive_retry': return jt('chat.discardedDraft.receiptReason.reflexive_retry', 'the first answer missed');
       case 'post_tool_restart': return jt('chat.discardedDraft.receiptReason.post_tool_restart', "the answer after the tools didn't hold up");
       case 'deterministic_replacement': return jt('chat.discardedDraft.receiptReason.deterministic_replacement', 'it made up a result');
@@ -88,6 +90,7 @@
         return buildStreamUnitsMarkup(renderOptions.streamUnits);
       }
       const renderModel = renderStreamingMarkdownUnits(stripCitationMarkersForDisplay(String(text || ''), { streaming: true }), {
+        breaks: true,
         previousFingerprints: Array.isArray(renderOptions.previousFingerprints)
           ? renderOptions.previousFingerprints
           : [],

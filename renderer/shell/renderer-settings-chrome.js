@@ -180,6 +180,7 @@
     function dispose() {
       pageRenderer?.dispose?.();
       overlayRenderer.dispose?.();
+      composerMeasure.dispose?.();
       disposed = true;
       readyCallbacks.length = 0;
     }

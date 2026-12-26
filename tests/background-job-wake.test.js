@@ -270,3 +270,44 @@ test('wiring: tracker settles wake and reads are noted', async () => {
   assert.match(submits[0].prompt, /bbbbbbbbbbbb/);
   assert.doesNotMatch(submits[0].prompt, /3869b0f37a73/);
 });
+
+test('an injected shared wake policy is consulted for the window and told about each accepted wake', async () => {
+  const calls = [];
+  let refuse = false;
+  const wakePolicy = {
+    check: (source, sessionId) => { calls.push(['check', source, sessionId]); return refuse ? { ok: false, reason: 'rate_limited', count: 6 } : { ok: true }; },
+    record: (source, sessionId) => { calls.push(['record', source, sessionId]); },
+  };
+  const submits = [];
+  const ops = createBackgroundJobWakeOps({
+    getSessionSummary: () => summary(),
+    submitTurn: async (request) => { submits.push(request); return { ok: true, turn_id: 'turn_1' }; },
+    wakePolicy,
+  });
+  assert.equal((await ops.onJobSettled(job())).outcome, 'submitted');
+  assert.deepEqual(calls, [['check', 'background_job', CHAT], ['record', 'background_job', CHAT]]);
+  refuse = true;
+  assert.equal((await ops.onJobSettled(job({ jobId: 'aaaaaaaaaaaa' }))).outcome, 'rate_limited', 'the policy\'s refusal drops the jobs');
+  assert.equal(submits.length, 1);
+  assert.equal(calls.filter(([kind]) => kind === 'record').length, 1, 'a refused wake is not recorded');
+});
+
+test('wiring: the job wake uses the backend\'s shared wake policy once it exists', async () => {
+  const backend = new EventEmitter();
+  const submits = [];
+  const calls = [];
+  backend.featureFlags = {};
+  backend.sessionStore = { getSessionSummary: () => summary(), peekActiveTurn: () => null };
+  backend.sessionRuntime = { hasSessionWork: () => false, submitApplicationTurn: async (request) => { submits.push(request); return { ok: true }; } };
+  backend.wakePolicy = {
+    check: (source) => { calls.push(['check', source]); return { ok: false, reason: 'rate_limited' }; },
+    record: () => { calls.push(['record']); },
+    stats: () => ({ windows: 0 }),
+  };
+  let settled = null;
+  wireBackgroundJobWake(backend, { onJobSettled: (fn) => { settled = fn; } });
+  settled(job());
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(calls, [['check', 'background_job']]);
+  assert.equal(submits.length, 0);
+});

@@ -20,6 +20,7 @@ from sidecar.ai.error_codes import (
 )
 from sidecar.ai.routing import loop_event_emit, route_policy_runtime
 from sidecar.ai.routing import router as _router
+from sidecar.ai.routing import tool_hooks as _tool_hooks
 from sidecar.ai.routing import tool_resource_deferral as _tool_resource_deferral
 from sidecar.ai.routing import tool_restored_inputs as _tool_restored_inputs
 from sidecar.ai.routing.tool_call_prefilter import (
@@ -36,6 +37,7 @@ from sidecar.ai.routing.tool_call_settlement import (
     settle_dropped_tool_calls,
 )
 from sidecar.ai.routing.tool_resolution import contract_entry_for_call
+from sidecar.ai.routing.turn_boundary import batch_ends_before
 from sidecar.ai.tools import assembly as _tool_assembly
 from sidecar.ai.tools import contracts as _tool_contracts
 from sidecar.ai.tools import sanitization as _sanitization
@@ -184,7 +186,8 @@ def execute_tool_calls_sequentially(  # noqa: C901, PLR0912, PLR0913, PLR0915
 
     Returns the end-of-turn boundary when a successful ``propose_session`` /
     ``complete_session_handoff`` outcome raised one: the unstarted rest of the
-    batch is settled as not executed and the caller must end the turn without
+    batch (offers directly after an offer still run, up to three cards) is
+    settled as not executed and the caller must end the turn without
     another model generation. Every other batch returns ``None``.
     """
     if restored_first_input is not None and (
@@ -195,7 +198,17 @@ def execute_tool_calls_sequentially(  # noqa: C901, PLR0912, PLR0913, PLR0915
         )
     outcomes_at_entry = len(outcomes)
     active_request_context = getattr(runtime, "request_context", None) or request_context
+    boundaries: list[_router.TurnBoundary] = []
     for call_position, (call, outcome_index) in enumerate(indexed_calls):
+        if batch_ends_before(boundaries, call):
+            settle_after_turn_boundary(
+                kernel=kernel, runtime=runtime, result=result, request_id=request_id,
+                session_id=session_id, boundary=boundaries[0],
+                unstarted_calls=indexed_calls[call_position:], outcomes=outcomes,
+                working_messages=working_messages, iteration_calls=iteration_calls,
+                streamed_event_types=streamed_event_types,
+            )
+            break
         runtime.raise_if_interrupted()
         call_id = str(call.call_id or "").strip()
         dispatch_ready = False
@@ -240,6 +253,7 @@ def execute_tool_calls_sequentially(  # noqa: C901, PLR0912, PLR0913, PLR0915
                     message=message,
                     retryable=True,
                 )
+            _tool_hooks.check_start(runtime, call)  # row 244: the owner's guards, once per call
             if call.tool_id == TOOL_SEARCH_TOOL_NAME:
                 kernel_config = getattr(kernel, "_config", None)
                 tool_result = _preparation_blocked(call, active_request_context)
@@ -407,15 +421,8 @@ def execute_tool_calls_sequentially(  # noqa: C901, PLR0912, PLR0913, PLR0915
                 return None
         boundary = _router.detect_turn_boundary(tool_result)
         if boundary is not None:
-            settle_after_turn_boundary(
-                kernel=kernel, runtime=runtime, result=result, request_id=request_id,
-                session_id=session_id, boundary=boundary,
-                unstarted_calls=indexed_calls[call_position + 1:], outcomes=outcomes,
-                working_messages=working_messages, iteration_calls=iteration_calls,
-                streamed_event_types=streamed_event_types,
-            )
-            return boundary
-    return None
+            boundaries.append(boundary)
+    return boundaries[0] if boundaries else None
 
 
 def prevalidate_call_arguments(

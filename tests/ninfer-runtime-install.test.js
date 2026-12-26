@@ -32,7 +32,7 @@ function makeZip({ flat = false, omit = [], editSums = (lines) => lines, sums = 
   return assembleZip(entries).bytes;
 }
 
-function build(t, { zip = makeZip(), pin = {}, fetchImpl, now, chunkSize = 64, pauseFirst = false } = {}) {
+function build(t, { zip = makeZip(), pin = {}, fetchImpl, now, chunkSize = 64, pauseFirst = false, isLocalOnly } = {}) {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-ninfer-runtime-'));
   const userDataPath = path.join(temp, 'profile');
   fs.mkdirSync(userDataPath);
@@ -63,7 +63,8 @@ function build(t, { zip = makeZip(), pin = {}, fetchImpl, now, chunkSize = 64, p
   let time = 0;
   const logs = [];
   const service = new NinferRuntimeInstallService({ userDataPath, runtime, fetchImpl: fetchImpl || defaultFetch,
-    now: now || (() => (time += 300)), logger: (level, event, fields) => logs.push({ level, event, fields }) });
+    now: now || (() => (time += 300)), logger: (level, event, fields) => logs.push({ level, event, fields }),
+    ...(isLocalOnly ? { isLocalOnly } : {}) });
   t.after(() => { service.dispose(); fs.rmSync(temp, { recursive: true, force: true }); });
   const states = [];
   service.on('changed', (state) => states.push(state));
@@ -292,4 +293,18 @@ test('state never carries an absolute path', async (t) => {
     for (const needle of [...escaped(c.temp), ...escaped(c.userDataPath)]) assert.equal(text.includes(needle), false);
     assert.equal(/[A-Za-z]:[\\/]/.test(text), false);
   }
+});
+
+test('Local only refuses an install without a request and stops one in flight', async (t) => {
+  const refused = build(t, { isLocalOnly: () => true });
+  assert.deepEqual(await refused.service.install(ACCEPT), { ok: false, reason: 'local_only' });
+  assert.equal(refused.calls.length, 0);
+  assert.equal(refused.service.getState().last_error, null);
+  assertUnpublished(refused);
+
+  let mid;
+  mid = build(t, { isLocalOnly: () => Boolean(mid) && mid.calls.length >= 2 });
+  assert.deepEqual(await mid.service.install(ACCEPT), { ok: false, reason: 'local_only' });
+  assert.equal(mid.service.getState().last_error, 'local_only');
+  assertUnpublished(mid);
 });

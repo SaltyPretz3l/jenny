@@ -15,7 +15,7 @@ const {
   parseContentLength,
 } = require('./sidecar-client-transport-codec');
 const { resolveRequestTimeoutMs } = require('./sidecar-request-timeouts');
-const { initializeSidecarClient } = require('./sidecar-client-initialize');
+const { initializeSecondStack, initializeSidecarClient } = require('./sidecar-client-initialize');
 const { invalidateRuntimeInferenceProtocol } = require('../session-runtime/inference-protocol');
 const {
   endSidecarInput,
@@ -99,9 +99,13 @@ class SidecarClient extends EventEmitter {
         ? { chatgpt_model_catalog: options.chatgptModelCatalog } : {}),
     });
   }
-  async modelsUnload() {
+  async initializeSecondStack(payload, { timeoutMs, signal } = {}) {
+    return initializeSecondStack(this, payload, { timeoutMs, signal }, API_VERSION);
+  }
+  async modelsUnload({ stackSlot = '' } = {}) {
     return this.request('models.unload', {
       accept_version: API_VERSION,
+      ...(stackSlot ? { stack_slot: stackSlot } : {}),
     });
   }
   async backgroundRun(task, params = {}) {
@@ -599,7 +603,6 @@ class SidecarClient extends EventEmitter {
       }
       const headerLength = separatorIndex - this.bufferOffset;
       if (headerLength > MAX_HEADER_BYTES) this._failTransport(new Error('Sidecar transport header exceeded the maximum allowed size.'));
-      if (availableBytes > headerLength + 4 + MAX_FRAME_BYTES) this._failTransport(new Error('Sidecar transport exceeded the maximum buffered frame size.'));
       const contentLength = parseContentLength(this.buffer.toString('utf8', this.bufferOffset, separatorIndex));
       if (!contentLength || contentLength > MAX_FRAME_BYTES) this._failTransport(new Error('Sidecar transport declared an invalid frame size.'));
       if (availableBytes < headerLength + 4 + contentLength) break;
@@ -817,6 +820,7 @@ class SidecarClient extends EventEmitter {
   }
 
   async _handleApprovalRequest(message) {
+    const sourceProcess = this.process;
     const params = message.params && typeof message.params === 'object' ? message.params : {};
     const requestId = String(params.request_id || '').trim();
     const handler = requestId ? this.approvalHandlers.get(requestId) : null;
@@ -847,7 +851,8 @@ class SidecarClient extends EventEmitter {
       approvalResult = false;
       handlerError = error instanceof Error ? error : new Error(String(error));
     } finally {
-      this._writeFrame({
+      // Every sidecar numbers its approvals from the same start: only the one that asked may be answered (JB-430).
+      if (this.process === sourceProcess) this._writeFrame({
         jsonrpc: JSONRPC_VERSION,
         id: message.id,
         result: projectDecisionPause(approvalResult)

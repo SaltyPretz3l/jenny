@@ -97,6 +97,9 @@ class _ToolLoopRun(
         self.working_messages[:] = _tl_hub.normalize_history_for_loop(self.working_messages)
         # Mid-turn compaction may summarise the trailing turn-context row away.
         self.turn_context_row: dict[str, Any] | None = None
+        self.retained_turn = _tl_hub.retained_rows.retained_turn(
+            kernel, request_context, self.working_messages
+        )
         self._hold_turn_context_row()
         self.tool_contract = tool_contract
         self.tool_payload = tool_payload
@@ -164,7 +167,11 @@ class _ToolLoopRun(
         self.thinking_budget_checkpoints = 0
         self.consecutive_repetition_recoveries = 0
         self.total_repetition_recoveries = 0
-        self.computer_pacing: Any | None = None
+        self.computer_pacing: Any | None = _tl_hub.maybe_seed_computer_pacing_state(
+            self.tool_payload,
+            self.working_messages,
+            kernel._config,
+        )
         self.reflexive_retries_used: dict[str, int] = {}
         self.pending_retry_response_format: Any | None = None
         self.post_tool_continuations = 0
@@ -221,7 +228,7 @@ class _ToolLoopRun(
         self.gate_attempts = 0
         # A resumed leg replays this turn's history, which may already carry the row.
         self.wind_down_injected = self.iteration_base > 0 and has_wind_down_system_message(
-            self.working_messages
+            _tl_hub.turn_context.current_turn_rows(self.working_messages)
         )
         self.feature_flags = kernel._config.feature_flags or {}
 
@@ -306,4 +313,7 @@ class _ToolLoopRun(
             self._run_settle_failed_run(_mcl, error)
             raise
         finally:
+            _tl_hub.retained_rows.remember_added_rows(
+                self.kernel, self.retained_turn, self.working_messages
+            )
             _mcl.release_run_context(self)

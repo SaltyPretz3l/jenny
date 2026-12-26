@@ -321,9 +321,11 @@ test('not found is one answer: another project, an unknown project, a malformed 
   answers.push(await h.boards.restore({ projectId: P, boardId: board.id, actor: ALICE }));
   for (const answer of answers) assert.deepEqual(answer, answers[0]);
   assert.equal(answers[0].error.reason, 'team_board_not_found');
+  // A case variant of a project folder is a clash on every platform (board-host-files.js `projectState`), so a
+  // team made on a case-sensitive host still restores on a case-insensitive one.
   assert.equal(reasonOf(await h.boards.create({ projectId: 'project_Alpha', actor: ALICE, name: 'Case' })),
-    process.platform === 'linux' ? undefined : 'team_board_not_found', 'a case variant never writes into the other folder');
-  if (process.platform !== 'linux') assert.deepEqual(tree(h.root), before);
+    'team_board_not_found', 'a case variant never writes into the other folder');
+  assert.deepEqual(tree(h.root), before);
   const text = JSON.stringify(h.logs);
   for (const marker of ['Plan', 'Trashed', h.profile]) assert.equal(text.includes(marker), false, marker);
 });

@@ -392,7 +392,7 @@ _GIT_RESPONSES = {
     ("rev-parse", "--is-inside-work-tree"): "true",
     ("rev-parse", "--abbrev-ref", "HEAD"): "feature/deadline",
     ("rev-parse", "--short=7", "HEAD"): "abc1234",
-    ("status", "--porcelain=v1", "--branch"): (
+    ("status", "--porcelain=v1", "--branch", "--ignore-submodules=dirty"): (
         "## feature/deadline...origin/feature/deadline [ahead 2, behind 1]\n"
         " M alpha.py\n"
         " M beta.py\n"
@@ -416,6 +416,7 @@ def _install_recording_git(monkeypatch) -> list[float]:
         "get_owned_process_service",
         lambda: service,
     )
+    monkeypatch.setattr(workspace_manifest, "configured_git_keys", lambda **_kwargs: [])
     return granted_timeouts
 
 

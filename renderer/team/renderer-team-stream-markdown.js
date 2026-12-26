@@ -15,7 +15,7 @@
 
   const CADENCE_MS = 32;
   const FADE_MS = 180;
-  const TEAM_MARKDOWN_OPTIONS = Object.freeze({ mermaid: 'rich', rawHtml: 'escape', images: 'omit', inlinePaths: false });
+  const TEAM_MARKDOWN_OPTIONS = Object.freeze({ mermaid: 'rich', rawHtml: 'escape', images: 'omit', inlinePaths: false, breaks: true });
 
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
     || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;

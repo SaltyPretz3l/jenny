@@ -49,7 +49,7 @@ test('a stored Workspace layout holding chat-2 and changes-2 normalizes to the s
   assert.equal(listViews(out).some((id) => id === 'chat-2' || id === 'changes-2'), false);
   assert.equal(findStack(out, 'stack-chat-2'), null, 'the stack they held is dropped');
   assert.equal(shape(out.root), shape(base.root), 'same tree as without them');
-  assert.deepEqual(findStack(out, chatStackId).views, ['chat', 'changes']);
+  assert.deepEqual(findStack(out, chatStackId).views, ['chat', 'changes', 'project']);
   assert.equal(out.bind && out.bind['chat-2'], undefined, 'their binding goes with them');
 });
 
@@ -83,14 +83,14 @@ test("addStackBeside 'col' below chat wraps its stack in a col split and keeps t
   assert.equal(after.node.t, 'split');
   assert.equal(after.node.dir, 'col');
   assert.equal(after.node.children.length, 2);
-  assert.deepEqual(after.node.children[0].node.views, ['chat', 'changes'], 'the old stack is first');
+  assert.deepEqual(after.node.children[0].node.views, ['chat', 'changes', 'project'], 'the old stack is first');
   const fresh = after.node.children[1].node;
   assert.equal(fresh.kind, 'views');
   assert.deepEqual(fresh.views, ['terminal-2']);
   assert.equal(fresh.active, 'terminal-2');
   assert.equal(fresh.collapsed, false);
   assert.equal(stackOf(next, 'terminal-2'), fresh);
-  assert.equal(shape(next.root), 'row(explorer+search+source-control,col(E,terminal+problems+run+test-runner+test-output+activity!),col(chat+changes!,terminal-2))');
+  assert.equal(shape(next.root), 'row(explorer+search+source-control,col(E,terminal+problems+run+test-runner+test-output+activity!),col(chat+changes+project!,terminal-2))');
   assert.equal(shape(base.root).includes('terminal-2'), false, 'input untouched');
 });
 
@@ -116,7 +116,7 @@ test("addStackBeside 'row' places the new stack after the near stack in reading 
   const next = ops.addStackBeside(base, ['terminal-3', 'terminal-2'], 'chat', 'row', 400);
   const kids = next.root.children;
   assert.equal(kids.length, base.root.children.length + 1, 'the root row already runs that way: a sibling, no wrapper');
-  assert.deepEqual(kids[kids.length - 2].node.views, ['chat', 'changes']);
+  assert.deepEqual(kids[kids.length - 2].node.views, ['chat', 'changes', 'project']);
   assert.deepEqual(kids[kids.length - 1].node.views, ['terminal-3', 'terminal-2'], 'order kept, after the near stack');
   assert.equal(kids[kids.length - 1].node.active, 'terminal-3', 'active is the first view');
   assert.equal(kids[kids.length - 1].size, 400);
@@ -204,7 +204,7 @@ test('removeView drops a terminal-2 tab and moves the active tab to its neighbou
   const tabbed = ops.addView(createDefaultLayout(), 'terminal-2', 'chat');
   assert.equal(stackOf(tabbed, 'chat').active, 'terminal-2');
   const removed = ops.removeView(tabbed, 'terminal-2');
-  assert.deepEqual(stackOf(removed, 'chat').views, ['chat', 'changes']);
+  assert.deepEqual(stackOf(removed, 'chat').views, ['chat', 'changes', 'project']);
   assert.equal(stackOf(removed, 'chat').active, 'chat');
 });
 

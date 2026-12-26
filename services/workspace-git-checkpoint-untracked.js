@@ -213,7 +213,8 @@ function shaLines(stdout, expected) {
   return lines;
 }
 
-function createUntrackedCheckpointSupport({ exec, mutate, fs = fsPromises, limits = {} }) {
+// `leaveOutOf(root, paths)`: resolves to a test for the untracked files this kind of checkpoint does not hold (skip reason 'sensitive').
+function createUntrackedCheckpointSupport({ exec, mutate, fs = fsPromises, limits = {}, leaveOutOf = async () => () => false }) {
   const caps = { ...DEFAULT_UNTRACKED_LIMITS, ...limits };
 
   function read(tx, args, options = {}) {
@@ -287,7 +288,8 @@ function createUntrackedCheckpointSupport({ exec, mutate, fs = fsPromises, limit
   // (null when nothing untracked was captured), or { stale } / { failure } for
   // an abort or root change. Any other capture failure degrades to the
   // tracked-only checkpoint (owner decision 3) with reason 'capture_failed'.
-  async function captureCheckpoint(tx, { stashSha }) {
+  // `keep`: paths held even when `leaveOutOf` names them (a restore is about to replace them).
+  async function captureCheckpoint(tx, { stashSha, keep = [] }) {
     let summary = emptySummary();
     try {
       const listed = await listUntracked(tx);
@@ -298,8 +300,9 @@ function createUntrackedCheckpointSupport({ exec, mutate, fs = fsPromises, limit
       }
       if (!listed.paths.length) return { sha: null, summary };
       const realRoot = await fs.realpath(tx.root);
+      const leaveOut = await leaveOutOf(tx.root, listed.paths);
       const plan = await planUntrackedCapture(listed.paths, caps,
-        (relPath) => inspectEntry(fs, tx.root, realRoot, relPath));
+        (relPath) => (leaveOut(relPath) && !keep.includes(relPath) ? { skip: 'sensitive' } : inspectEntry(fs, tx.root, realRoot, relPath)));
       summary = plan.summary;
       if (!plan.entries.length) return { sha: null, summary };
       const blobs = await hashEntries(tx, plan.entries);

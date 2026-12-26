@@ -1,7 +1,7 @@
 'use strict';
 
 const { API_VERSION } = require('./api-contract');
-const { messageAuthorFor } = require('../services/backend/message-author');
+const { memberAuthor, messageAuthorFor } = require('../services/backend/message-author');
 const { TEAM_MESSAGE_KEYS, TEAM_MESSAGE_KIND, applyTeamMessageRule } = require('../services/backend/team-message-fields');
 
 const DEFAULT_MAX_MESSAGES = 40;
@@ -36,7 +36,17 @@ const MESSAGE_FIELDS = Object.freeze([
   'turn_events', 'phases', 'visible_segments', 'tool_steps', 'reasoning',
   'tool_call', 'tool_result', 'generated_artifacts', 'interactive_batch',
   'interactive_round_recap', 'plan_object', 'plan_document',
+  'board_id', // the team board a prompt was sent beside: its reply's `board` block is drawn as one line
 ]);
+
+// Why a saved answer failed, as one bounded code; the error's own words never leave the host. The vision refusal
+// shares its code with every malformed request, so it is told apart here.
+const ERROR_CODE = /^[A-Za-z0-9_.-]{1,64}$/;
+function errorCodeOf(value) {
+  if (value.role !== 'assistant') return '';
+  if (/does not support image attachments/i.test(text(value.stream_error, 400))) return 'model_lacks_vision';
+  return typeof value.error_code === 'string' && ERROR_CODE.test(value.error_code) ? value.error_code : '';
+}
 
 function projectMessage(source) {
   if (!record(source) || typeof source.id !== 'string' || !source.id) return null;
@@ -53,6 +63,10 @@ function projectMessage(source) {
   // Team slice 3-5: the member who wrote a user row; clients resolve the name.
   const author = messageAuthorFor(value.role, value.author);
   if (author) result.author = author;
+  // A pool turn's reply names the member whose PC served it; a question changed with Edit and resend says when.
+  const served = value.role === 'assistant' ? memberAuthor(value.served_by)?.member_id : null;
+  if (served) result.served_by = served;
+  if (value.role === 'user' && typeof value.prompt_edited_at === 'string') result.prompt_edited_at = text(value.prompt_edited_at, 40);
   result.attachments = (Array.isArray(value.attachments) ? value.attachments : []).map((attachment) => ({
     id: text(attachment?.id, 128), kind: text(attachment?.kind, 32),
     display_name: text(attachment?.displayName || attachment?.display_name, 240),
@@ -60,6 +74,8 @@ function projectMessage(source) {
     size_bytes: Number.isSafeInteger(attachment?.sizeBytes) ? attachment.sizeBytes : 0,
   })).filter((attachment) => attachment.id);
   if (value.finalizedAt) result.finalized_at = text(value.finalizedAt, 80);
+  const errorCode = errorCodeOf(value);
+  if (errorCode) result.error_code = errorCode;
   return result;
 }
 

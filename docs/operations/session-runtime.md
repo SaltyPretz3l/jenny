@@ -407,7 +407,7 @@ canonical history are untouched. Existing index/record caps still reject new wor
 at capacity; tombstones are never evicted to reuse an idempotency key. Compaction
 uses the existing write-ahead journal and fails closed on uncertain publication.
 
-### Child cancellation and repeated dependency waits
+### Child cancellation
 
 Parent cancellation fences its retained descendants before propagating abort.
 Root lineage cancellation is durable; failed publication remains fenced until
@@ -415,15 +415,9 @@ recovery and an explicit retry prove cleanup. Session cancellation includes chil
 producers in other sessions. Restart finishes already-recorded cancellation without
 resuming work; missing lineage evidence cannot claim complete cleanup.
 
-Repeated `before_dependency_wait` checkpoints use closed body schema2. Each binds
-the exact prior checkpoint and retains cumulative completed spawn/wait references.
-The application rechecks canonical result bytes, direct-child lineage, historical
-selectors and nonincreasing remaining budgets before publication and hydration.
-Chains retain the existing20-artifact and256-call bounds. Early tool announcements
-are optional; when present, the pending request is retained as evidence and excluded
-from provider history until its saved execution. Text projections retain their exact
-application IDs and hashes. No prior tool effect is replayed. Production continuation
-capability advertisement remains withheld pending the remaining program gates.
+A run saved by an older Jenny inside the retired `session_wait` (`before_dependency_wait`) stays
+readable and paused. Resume refuses it with `runtime_resume_retired_wait`; Discard ends it and the
+chat keeps everything it already held.
 
 ### Completed-work retention
 

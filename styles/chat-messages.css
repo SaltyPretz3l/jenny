@@ -1,8 +1,6 @@
-/* Addressed session messaging (row 59 checkpoint 4): the Send to chat dialog, the composer
-   message strip (inbox backlog + sender receipts), the Review dialog and the sidebar unread
-   mark. Markup: renderer/chat/renderer-chat-send-modal.js, renderer-composer-message-strip.js,
-   renderer-chat-messages-review.js, renderer/shell/renderer-session-unread.js. Logical
-   properties and tokens only; the dot echoes the state word, it never carries it alone. */
+/* Session messages: Send to chat, the composer strip, Review and the unread mark. Markup: renderer/chat/renderer-chat-send-modal.js, renderer-composer-message-strip.js,
+   renderer-chat-messages-review.js, renderer/shell/renderer-session-unread.js. The dot only
+   echoes the state word. */
 
 /* ---------- Composer message strip ---------- */
 .composer-message-strip {
@@ -165,6 +163,7 @@
 }
 
 .chat-send__option:hover:not(:disabled) { background: var(--rail-hover-bg); }
+.chat-send__option.chat-send__option:focus-visible { outline-offset: -2px; }
 .chat-send__option[aria-selected="true"] { background: color-mix(in srgb, var(--text-primary) 9%, transparent); }
 
 .chat-send__option:disabled {

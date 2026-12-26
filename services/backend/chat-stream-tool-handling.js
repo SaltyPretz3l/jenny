@@ -1,6 +1,7 @@
 const { waitForApproval } = require('./chat-stream-tool-approval');
 const { sessionRootPath } = require('./parked-approval-gate');
 const { summarizeToolPayload } = require('./backend-service-utils');
+const { turnView } = require('./turn-stack-slot');
 const {
   resolveToolResultStatus,
 } = require('./chat-stream-terminal-utils');
@@ -33,6 +34,7 @@ const {
   sanitizeToolSummary,
   buildPersistedToolInputSnapshot,
   buildApprovalCanonicalEvent,
+  refusedResultProof,
   normalizeGeneratedArtifactsFromNotification,
   mergeLocalGeneratedArtifactPaths,
   normalizeToolResultMetadataFromNotification,
@@ -150,6 +152,7 @@ function persistTerminalApprovalResult({
   turnEventCollector = null,
   output: outputOverride = '',
   metadata: extraMetadata = null,
+  turnContinues = false,
 }) {
   const normalizedState = String(approvalState || 'denied').trim() || 'denied';
   const output = String(outputOverride || '').trim() || approvalTerminalOutput(toolName, normalizedState);
@@ -199,7 +202,10 @@ function persistTerminalApprovalResult({
   });
   noteTurnEvent('tool_result', () => {
     const toolResultMessageId = buildToolResultMessageId(streamId, callId);
+    const proof = turnContinues ? refusedResultProof({ streamId, sessionId, callId, toolName,
+      input: inputSnapshot?.input || {}, output, metadata }) : null;
     return {
+      ...(proof ? { event_id: proof.event_id } : {}),
       primary_message_id: toolResultMessageId,
       source_message_ids: [toolResultMessageId],
       tool_call_id: callId,
@@ -214,12 +220,14 @@ function persistTerminalApprovalResult({
         parent_stream_id: streamId,
         generated_artifacts: [],
         metadata,
+        ...proof?.payload,
       },
     };
   });
   service.emit('chat-stream', {
     type: 'tool_result',
     streamId,
+    turnId: turnEventCollector?.turnId || streamId,
     sessionId,
     model,
     callId,
@@ -650,7 +658,7 @@ function settlePendingApprovalsForStream(
         type: 'tool_use',
         streamId: normalizedStreamId,
         sessionId: normalizedSessionId,
-        model: service.currentModel,
+        model: turnView(service, normalizedStreamId).currentModel,
         callId,
         ...(policyDecisionId ? { policyDecisionId } : {}),
         toolName,

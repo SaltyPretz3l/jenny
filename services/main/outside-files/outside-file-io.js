@@ -15,6 +15,7 @@
 // mid-write can truncate the file while the editor still holds the content.
 
 const crypto = require('node:crypto');
+const { constants: fsConstants } = require('node:fs');
 const fsPromises = require('node:fs/promises');
 const nodePath = require('node:path');
 
@@ -42,6 +43,50 @@ function samePath(left, right, platform) {
   const a = String(left || '');
   const b = String(right || '');
   return platform === 'win32' || platform === 'darwin' ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
+// Windows device, pipe and NT-namespace paths (\\.\pipe\x, \\host\pipe\x, \\?\C:\x, \??\x): looking one up can
+// already open it (JB-365).
+function isDevicePath(filePath) {
+  return /^(?:[\\/]{2}(?:[.?]|[^\\/]+[\\/]+pipe)|[\\/]\?\?)(?:[\\/]|$)/i.test(String(filePath || ''));
+}
+
+function isNetworkPath(filePath) {
+  return /^[\\/]{2}/.test(String(filePath || ''));
+}
+
+const MAX_LINKS = 40;
+
+// Where a link on the way to a Windows file leads, read without following it: 'device', 'network' or '' (JB-365).
+// Looking a file up through one would already open the pipe or sign in to the share.
+async function linkLeavesThisPc(fs, filePath) {
+  let current = nodePath.resolve(filePath);
+  for (let links = 0; links < MAX_LINKS; links += 1) {
+    const { root } = nodePath.parse(current);
+    const parts = current.slice(root.length).split(nodePath.sep).filter(Boolean);
+    let next = '';
+    for (let at = 0, here = root; at < parts.length && !next; at += 1) {
+      here = nodePath.join(here, parts[at]);
+      if (!(await fs.lstat(here)).isSymbolicLink()) continue;
+      const target = await fs.readlink(here);
+      // A folder on another local volume is spelled \\?\Volume{...}\ or \\?\D:\. What follows on it may be a link too (JB-564).
+      if (/^[\\/]{2}\?[\\/]Volume\{/i.test(target)) { next = nodePath.join(target, ...parts.slice(at + 1)); continue; }
+      const plain = target.replace(/^[\\/]{2}\?[\\/](?=[a-z]:)/i, '').replace(/^[\\/]{2}\?[\\/]UNC[\\/]/i, '\\\\');
+      if (isDevicePath(plain)) return 'device';
+      if (isNetworkPath(plain)) return 'network';
+      next = nodePath.resolve(nodePath.dirname(here), plain, ...parts.slice(at + 1));
+    }
+    if (!next) return '';
+    current = next;
+  }
+  return 'device';
+}
+
+// Non-blocking and never through a link, so a named pipe swapped in after the path check cannot hold a file thread
+// (JB-366). Windows has neither flag.
+function openFlags(fs, access) {
+  const { O_NOFOLLOW = 0, O_NONBLOCK = 0 } = fs.constants || fsConstants;
+  return access | O_NOFOLLOW | O_NONBLOCK;
 }
 
 function osError(error, details) {
@@ -95,7 +140,7 @@ async function readOutsideSnapshot(realPath, {
   }
   let handle;
   try {
-    handle = await fs.open(realPath, 'r');
+    handle = await fs.open(realPath, openFlags(fs, fsConstants.O_RDONLY));
   } catch (error) {
     throw osError(error, details);
   }
@@ -175,7 +220,7 @@ async function writeOutsideFileInPlace(realPath, {
   let after;
   let started = false;
   try {
-    handle = await fs.open(realPath, 'r+');
+    handle = await fs.open(realPath, openFlags(fs, fsConstants.O_RDWR));
   } catch (error) {
     throw osError(error, details);
   }
@@ -210,6 +255,9 @@ async function writeOutsideFileInPlace(realPath, {
 
 module.exports = {
   DEFAULT_MAX_OUTSIDE_BYTES,
+  isDevicePath,
+  isNetworkPath,
+  linkLeavesThisPc,
   pathHint,
   readOutsideSnapshot,
   samePath,

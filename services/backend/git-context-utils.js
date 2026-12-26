@@ -12,6 +12,7 @@
 const fs = require('fs');
 const path = require('path');
 const { runGit } = require('../git-runner');
+const { redactSensitivePatch } = require('../tools/sensitive-patch');
 
 const GIT_TIMEOUT_MS = 5000;
 const MAX_DIFF_CHARS = 4000;
@@ -23,7 +24,10 @@ const NULL_DEVICE = process.platform === 'win32' ? 'NUL' : '/dev/null';
 // no git hooks, and (on the diffs) no external diff driver or textconv filter.
 // The runner also scrubs the child env (GIT_EXTERNAL_DIFF, GIT_CONFIG_*, ...).
 const SAFE_CONFIG_ARGS = ['-c', 'core.fsmonitor=false', '-c', `core.hooksPath=${NULL_DEVICE}`];
-const NO_HELPER_DIFF_ARGS = ['--no-ext-diff', '--no-textconv'];
+// Git never looks into a submodule's files: the overrides here cannot name a filter only its config defines (JB-426).
+const SUBMODULE_ARGS = ['--ignore-submodules=dirty'];
+// `--submodule=short`: `diff.submodule=diff` would diff inside the submodule under its own config's programs.
+const NO_HELPER_DIFF_ARGS = ['--no-ext-diff', '--no-textconv', '--submodule=short', ...SUBMODULE_ARGS];
 
 // `git status` and `git diff HEAD` run a configured clean/process filter over
 // working-tree files, and no command-line flag turns that off, so the configured
@@ -128,7 +132,7 @@ async function getGitContextForChat(workspaceRoot) {
     const configArgs = await neutralizedConfigArgs(workspaceRoot);
     gitResults = await Promise.all([
       gitExec(['rev-parse', '--abbrev-ref', 'HEAD'], workspaceRoot, configArgs),
-      gitExec(['status', '--porcelain', '--untracked-files=normal'], workspaceRoot, configArgs),
+      gitExec(['status', '--porcelain', '--untracked-files=normal', ...SUBMODULE_ARGS], workspaceRoot, configArgs),
       gitExec(['diff', ...NO_HELPER_DIFF_ARGS, '--stat', 'HEAD'], workspaceRoot, configArgs),
       gitExec(['diff', ...NO_HELPER_DIFF_ARGS, 'HEAD'], workspaceRoot, configArgs),
     ]);
@@ -140,7 +144,7 @@ async function getGitContextForChat(workspaceRoot) {
   // staged. Trimming the whole output turned the first unstaged line into a
   // staged one (session review 2026-12-15), so only line endings come off it.
   const [rawBranch, rawStatus, rawDiffStat, rawDiffContent] = gitResults;
-  const [branch, diffStat, diffContent] = [rawBranch, rawDiffStat, rawDiffContent]
+  const [branch, diffStat, diffContent] = [rawBranch, rawDiffStat, redactSensitivePatch(rawDiffContent)]
     .map((value) => value.trim());
   const statusLines = porcelainLines(rawStatus);
 

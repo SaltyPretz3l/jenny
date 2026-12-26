@@ -55,7 +55,7 @@
 
   // `nameOf(memberId)`: the person's name ('' when not on the team); `markdown(text, mentions)`: the app's sanitized rendering;
   // `timeText(value)` and `dayLabel(dayKey)`: the #team row's words for a time and a day; `roleOf(memberId)`: the project role's
-  // word ('' when unknown); `marks(message)`: a teammate message's { chips, facts, note, sig, smiley } (null: none); `online()`.
+  // word ('' when unknown); `marks(message)`: a teammate message's { chips, pin, note, sig, smiley } (null: none); `online()`.
   const NO_THREADS = { rootOfItem: () => null, threadOf: () => null, mayReply: () => false, replyButton: () => '' };
   // `refChips`: { rowHtml(message) } (renderer-team-project-refs.js), the chips under a sent teammate message, or null.
   // `files`: { html(ownerKey, attachments) } (renderer-team-project-attachments.js), the files of a sent ask, under its text, or null.
@@ -81,6 +81,7 @@
     const ctx = { author, nameOf: nameFor, get online() { return online(); } };
 
     // An item as the row `rowInnerHtml` draws: the host message's `content` and `timestamp` as `text` and `created_at`.
+    const spokenWords = (text) => row.spokenText({ author: { kind: 'jenny' }, text });
     function shape(item, bodyOf, toolsRunningOf) {
       const side = threads() || NO_THREADS;
       const root = side.rootOfItem(item);
@@ -116,8 +117,8 @@
         }
         // Copy reads the saved turn (by its last saved words: the controller copies all of them), not a live stream's.
         const spoken = text && text === item.text ? tl.spokenOf(messages).pop() : null;
-        return { key: 't:' + str(item.id), id: str(item.id), attr: 'data-turn-id', turn: true, team: false, asked: false, mentions: [], live: isLive, leadIn, finalText, copyId: spoken ? str(spoken.id) : '', thread,
-          message: { id: str(item.id), author: { kind: 'jenny' }, created_at: when((messages[0] || {}).timestamp) || when(item.startedAt), text, ...replies } };
+        return { key: 't:' + str(item.id), id: str(item.id), attr: 'data-turn-id', turn: true, team: false, asked: false, mentions: [], live: isLive, leadIn, finalText: isLive ? finalText : spokenWords(finalText), copyId: spoken ? str(spoken.id) : '', thread,
+          message: { id: str(item.id), author: { kind: 'jenny' }, created_at: when((messages[0] || {}).timestamp) || when(item.startedAt), text: isLive ? text : spokenWords(text), ...replies } };
       }
       const m = item.message;
       const team = m.kind === TEAM;
@@ -126,6 +127,7 @@
       const by = m.author && m.author.kind === 'member' ? str(m.author.member_id) : '';
       const mentions = team && Array.isArray(m.mentions) ? m.mentions.filter((id) => typeof id === 'string') : [];
       return { key: 'm:' + str(m.id), id: str(m.id), attr: 'data-message-id', turn: false, copyId: text ? str(m.id) : '', team, asked: !team && m.role === 'user', mentions, raw: m, thread,
+        edited: !team && m.role === 'user' ? when(m.prompt_edited_at) : '',
         message: { id: str(m.id), author: { kind: 'member', member_id: by }, created_at: when(m.timestamp), text, ...replies,
           ...(team && !deleted && m.edited_at ? { edited_at: when(m.edited_at) } : {}), ...(deleted ? { deleted } : {}) } };
     }
@@ -138,13 +140,19 @@
       leadBodies.set(key, { text: leadIn, html });
       return html;
     }
+    // A question changed with "Edit and resend": #channel's quiet word after its text. No earlier version is kept to open.
+    function editedMark(html, at) {
+      const mark = ' <span class="team-msg__time" title="' + escapeHtml(jt('team.conv.editedAt', 'Edited {time}', { time: timeText(at) })) + '">'
+        + escapeHtml(jt('team.chat.edited', 'edited')) + '</span>';
+      return /<\/p>\s*$/.test(html) ? html.replace(/<\/p>\s*$/, mark + '</p>') : html + mark;
+    }
     const leadCountOf = (leadIn) => (leadIn ? leadIn.split(/\n{2,}/).filter((p) => p.trim()).length : 0);
 
     function body(key, text, live, mentions = [], leadIn = '', finalText = '', separateLead = false) {
       const target = separateLead ? finalText : text;
       if (!target) return { html: '', rev: 0 };
       const split = !separateLead && Boolean(leadIn && finalText);
-      const seen = (split ? leadIn + '\u0001' + finalText : target) + (mentions.length ? SEP + mentions.join(',') : '');
+      const seen = (split ? leadIn + '\u0001' + finalText : target) + (mentions.length ? SEP + mentions.join(',') : '') + row.ticketKey(target);
       const hit = bodies.get(key);
       if (hit && hit.text === seen) return hit;
       const render = (src) => String((live ? liveMarkdown(src) : markdown(src, mentions)) || '');
@@ -242,20 +250,21 @@
           const histOpen = Boolean(s.team && !s.message.deleted && s.message.edited_at && versionsOpen(s.id));
           const editsSig = histOpen && Array.isArray(s.raw && s.raw.edits) ? s.raw.edits.map((e) => (e ? e.edited_at : '')).join(',') : '';
           const streamKey = s.turn && s.live && s.finalText && typeof streamKeyOf === 'function' ? str(streamKeyOf(item)) : '';
-          const key = [first, who.name, who.former ? 1 : 0, who.avatarKey || '', role, s.message.created_at, timeText(s.message.created_at), streamKey ? '' : s.message.text, s.leadIn || '', streamKey ? '' : (s.finalText || ''), s.copyId, beforeHtml, afterHtml, foot, s.mentions.join(','),
-            s.message.edited_at || '', histOpen ? 1 : 0, editsSig, s.message.deleted ? s.message.deleted.by : '', mark ? mark.sig + '|' + (mark.smiley || '') : '', online(),
+          const key = [first, who.name, who.former ? 1 : 0, who.avatarKey || '', role, s.message.created_at, timeText(s.message.created_at), streamKey ? '' : s.message.text + row.ticketKey(s.message.text), s.leadIn || '', streamKey ? '' : (s.finalText || ''), s.copyId, beforeHtml, afterHtml, foot, s.mentions.join(','),
+            s.message.edited_at || '', s.edited || '', histOpen ? 1 : 0, editsSig, s.message.deleted ? s.message.deleted.by : '', mark ? mark.sig + '|' + (mark.smiley || '') : '', online(),
             s.message.reply_count, s.message.last_reply_at || '', s.thread ? s.thread.reply : '', links, sent, streamKey].join(SEP);
           const hit = cache.get(s.key);
           if (hit && hit.key === key) out += hit.html;
           else {
             const rendered = streamKey ? { html: '', rev: 0 } : body(s.key, s.message.text, s.live, s.mentions, s.leadIn, s.finalText, separateLead);
-            const bodyKeep = streamKey ? 'stream:' + streamKey : (rendered.rev ? s.key + ':' + rendered.rev + (s.message.edited_at ? ':e:' + s.message.edited_at + ':' + (online() ? 1 : 0) + ':' + (histOpen ? 1 : 0) : '') : '');
+            const bodyKeep = streamKey ? 'stream:' + streamKey : (rendered.rev ? s.key + ':' + rendered.rev + (s.edited ? ':p:' + s.edited : '') + (s.message.edited_at ? ':e:' + s.message.edited_at + ':' + (online() ? 1 : 0) + ':' + (histOpen ? 1 : 0) : '') : '');
             const hist = histHtml(s, histOpen);
             const parts = { message: s.message, first, before: beforeHtml, after: afterHtml + hist, body: rendered.html, bodyKeep, foot, acts: actsHtml(s, mark), author: tags(s, who, role),
-              ...(links || sent ? { files: sent + links } : {}), ...(mark ? { chips: mark.chips, facts: mark.facts } : {}) };
+              ...(s.edited ? { body: editedMark(rendered.html, s.edited) } : {}),
+              ...(links || sent ? { files: sent + links } : {}), ...(mark ? { chips: mark.chips, pin: mark.pin } : {}) };
             const rawInner = row.rowInnerHtml(parts, ctx);
             const inner = s.message.edited_at ? withEditedExpanded(rawInner, histOpen) : rawInner;
-            const html = '<div class="team-msg" data-first="' + first + '" ' + s.attr + '="' + escapeHtml(s.id) + '"' + (s.team ? ' data-team-message="true"' : '') + (s.asked ? ' data-asked-jenny="true"' : '') + ' tabindex="-1">' + inner + '</div>';
+            const html = '<div class="team-msg" data-first="' + first + '" ' + s.attr + '="' + escapeHtml(s.id) + '"' + (s.team ? ' data-team-message="true"' : '') + (s.asked ? ' data-asked-jenny="true"' + (s.raw.board_id ? ' data-message-mark="board"' : '') : '') + ' tabindex="-1">' + inner + '</div>';
             cache.set(s.key, { key, html });
             out += html;
           }

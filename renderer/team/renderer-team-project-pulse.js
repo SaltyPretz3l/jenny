@@ -1,6 +1,6 @@
 /* Team tab: the milestone pulse's setting on a project page (row 223 Phase 3; TEAM_CHANNEL_JENNY_SPEC 3.5, D4 A).
  *
- * One section, "Channel" (its heading is for screen readers: the row names it), for every member of the project: the Settings row
+ * One line, "Posts in #<project>" (`rows()`, renderer-team-project-groups.js), for every member of the project: the Settings row
  * "Milestones in #<project>" (inventory.settingsField, variant row, with the inventory switch on its end edge) and, while it is on,
  * four inventory checkboxes (a plan is accepted, files are uploaded, a Project Chat is started, Jenny waits for an approval with
  * nobody watching). Off by default: a project with no settings answers revision 0 and `enabled: false`. A project admin changes
@@ -13,16 +13,16 @@
  * host's sentence (`errorText`). The settings are read once when the page makes this section (lazily, never at startup) and again
  * on `refresh()` (the project's `settings_changed` push); nothing is kept after `dispose()`.
  *
- * `createPulse({ teamId, projectId, call, reader, isAdmin(), projectName(), errorText(error), onChange() })` -> { html(), onClick(event),
+ * `createPulse({ teamId, projectId, call, reader, isAdmin(), projectName(), errorText(error), onChange() })` -> { rows(), onClick(event),
  * onChange(event), refresh(), dispose() }. `reader`: the page's one read of the settings (renderer-team-project-data.js). `onClick` and `onChange` take the page's click and change events and answer true when
  * the event was this section's. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('./renderer-team-project-column'), require('./renderer-team-project-data'));
+    module.exports = factory(require('./renderer-team-project-column'), require('./renderer-team-project-data'), require('./renderer-team-set-rows'));
     return;
   }
-  root.rendererTeamProjectPulse = factory(root.rendererTeamProjectColumn, root.rendererTeamProjectData);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (column, dataModule) {
+  root.rendererTeamProjectPulse = factory(root.rendererTeamProjectColumn, root.rendererTeamProjectData, root.rendererTeamSetRows);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (column, dataModule, setRows) {
   'use strict';
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
@@ -48,6 +48,14 @@
       case 'upload': return jt('team.pulse.kind.upload', 'Files are uploaded');
       case 'conversation': return jt('team.pulse.kind.conversation', 'A Project Chat is started');
       default: return jt('team.pulse.kind.approval', 'Jenny waits for an approval with nobody watching');
+    }
+  };
+  const kindWord = (kind) => {
+    switch (kind) {
+      case 'plan': return jt('team.pulse.now.plan', 'accepted plans');
+      case 'upload': return jt('team.pulse.now.upload', 'uploaded files');
+      case 'conversation': return jt('team.pulse.now.conversation', 'new chats');
+      default: return jt('team.pulse.now.approval', 'approvals nobody is watching');
     }
   };
   // The events in the spec's order, only the kinds known here.
@@ -110,12 +118,14 @@
 
     const mayChange = () => Boolean(data) && isAdmin() && !busy;
 
-    function html() {
+    // The page's line; before the read there is nothing to say.
+    function rows() {
+      if (disposed || !data) return !disposed && error ? { pulse: { now: error } } : {};
       const project = column.clean(projectName());
       const admin = isAdmin();
       const why = admin ? '' : jt('team.pulse.onlyAdmins', 'Only {project}’s admins can change this.', { project });
       const off = !mayChange();
-      const on = Boolean(data && data.enabled);
+      const on = data.enabled;
       const label = jt('team.pulse.label', 'Milestones in #{project}', { project });
       // The switch's tooltip (on its label, over the track too): the reason when greyed, else its name.
       const toggle = toggleSwitch({ id: SWITCH_ID, domId: SWITCH_ID, bare: true, labelledBy: 'teamPulseTitle', describedBy: why ? WHY_ID : '', checked: on, disabled: off, tooltip: why || label });
@@ -124,8 +134,10 @@
       const kinds = on ? '<div class="team-pulse-kinds" role="group" aria-label="' + escapeHtml(jt('team.pulse.kinds', 'Which milestones')) + '"' + (why ? ' title="' + escapeHtml(why) + '"' : '') + '>'
         + KINDS.map((kind) => checkbox({ id: KIND_ID + kind, label: kindLabel(kind), checked: data.events.includes(kind), disabled: off, dataset: { 'pulse-kind': kind } })).join('') + '</div>' : '';
       const notes = [error, note].filter(Boolean).map((text) => '<p class="team-set-note" role="status">' + escapeHtml(text) + '</p>').join('');
-      return '<section data-team-project-section="pulse"><h4 class="team-sec-quiet">' + escapeHtml(jt('team.pulse.heading', 'Channel')) + '</h4>' + row + kinds
+      const now = on && data.events.length ? jt('team.pulse.now.on', 'About {kinds}', { kinds: setRows.listText(data.events.map(kindWord)) }) : jt('team.pulse.now.off', 'Nothing is posted');
+      const body = '<section data-team-project-section="pulse"><h4 class="team-sec-quiet">' + escapeHtml(jt('team.pulse.heading', 'Channel')) + '</h4>' + row + kinds
         + (why ? '<p class="sr-only" id="' + WHY_ID + '">' + escapeHtml(why) + '</p>' : '') + notes + '</section>';
+      return { pulse: { now, may: admin, body } };
     }
 
     function onClick(event) {
@@ -150,7 +162,7 @@
 
     void read();
     const refresh = () => { if (own) rd.invalidate(ids, ['settings']); return read(); };
-    return { html, onClick, onChange: onBoxChange, refresh, dispose() { disposed = true; } };
+    return { rows, onClick, onChange: onBoxChange, refresh, dispose() { disposed = true; } };
   }
 
   return { createPulse, KINDS };

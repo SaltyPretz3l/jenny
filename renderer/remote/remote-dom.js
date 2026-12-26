@@ -57,18 +57,6 @@ function field(doc, options = {}) {
   return { root, control: root.querySelector('.inv-text-field-control') };
 }
 
-// A sheet rising from the bottom over a dimmed page; tapping the dimmed part dismisses it.
-function sheet(doc, { title, children, onDismiss }) {
-  const panel = el(doc, 'div', { className: 'rp-sheet', data: { role: 'sheet' }, attrs: { role: 'dialog' }, aria: { modal: 'true' } }, [
-    el(doc, 'div', { className: 'rp-sheet__grab', aria: { hidden: 'true' } }),
-    el(doc, 'h2', { text: title }),
-    ...children,
-  ]);
-  const scrim = el(doc, 'div', { className: 'rp-scrim' }, [panel]);
-  scrim.addEventListener('click', (event) => { if (event.target === scrim && onDismiss) onDismiss(); });
-  return scrim;
-}
-
 // A list row: a title, one fact line and one signal. Returns the row button.
 function rowButton(doc, { title, fact, tone, trailing, data }) {
   const text = el(doc, 'span', { className: 'rp-row__text' }, [
@@ -83,6 +71,11 @@ function rowButton(doc, { title, fact, tone, trailing, data }) {
   });
 }
 
+// Writes a text only where it differs, so a screen that is drawn again every second leaves the rest alone.
+function setText(node, text) {
+  if (node.textContent !== text) node.textContent = text;
+}
+
 function formatClock(millis) {
   try {
     return new Date(millis).toLocaleTimeString(globalThis.jennyI18n?.tag?.(), { hour: 'numeric', minute: '2-digit' });
@@ -91,4 +84,12 @@ function formatClock(millis) {
   }
 }
 
-module.exports = { el, fromHtml, clear, button, field, sheet, rowButton, formatClock, appendAll };
+// Has a screen reader say something that is on screen only a moment. The place for it is part of the frame (remote-shell.js).
+function announce(doc, text) {
+  const place = doc.querySelector('[data-role="announcer"]');
+  if (place) place.textContent = text;
+}
+
+module.exports = {
+  el, announce, fromHtml, clear, button, field, rowButton, setText, formatClock,
+};

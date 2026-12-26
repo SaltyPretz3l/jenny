@@ -184,6 +184,24 @@ test('an old report without steps or an answer still maps', () => {
   assert.equal(child.stepCount, 0);
 });
 
+test('the chat row keeps the helper\'s title once it is done, and says when it was sent to the background', () => {
+  const batch = (...statuses) => model.buildMonitorViewModel({ key: 'c', terminal: { kind: 'batch', report: { status: 'completed',
+    tasks: statuses.map((status, i) => ({ task_id: `t${i}`, label: `Helper ${i}`, status })) } } });
+  const row = (view) => [view.summaryLabel, view.statusCopy, view.terminal];
+  assert.deepEqual(row(batch('completed')), ['Helper 0', 'Completed', true]);
+  assert.deepEqual(row(batch('background')), ['Helper 0', 'Sent to the background', true]);
+  assert.deepEqual(row(batch('completed', 'background')), ['Delegated research', 'Completed', true]);
+});
+
+test('a background helper never shows the note written for the model', () => {
+  const note = `Running in the background as helper childwork_${'a'.repeat(64)}. Its result will arrive in this chat.`;
+  const child = model.buildMonitorViewModel({
+    terminal: { kind: 'single', report: { task_id: 'child-1', status: 'background', summary: note, answer: note } },
+  }).selected;
+  assert.equal(child.summary, 'Working on it.');
+  assert.equal(child.answer, '');
+});
+
 test('the parent state is i18n copy with a stable key, and tokens read "Tokens not reported"', () => {
   const responding = model.buildMonitorViewModel({
     terminal: { kind: 'single', report: { task_id: 'c', status: 'completed', summary: 'Done.' } },
@@ -214,7 +232,7 @@ test('terminalCopy is the status word unless the report names a reason', () => {
   assert.equal(model.terminalCopy('', 'failed'), 'Failed');
   assert.equal(model.terminalCopy('deadline_exceeded', 'failed'), 'Ran out of time');
   assert.equal(model.terminalCopy('', 'running'), 'Running');
-  assert.equal(model.terminalCopy(undefined, 'partial'), 'Partially completed');
+  assert.equal(model.terminalCopy(undefined, 'partial'), 'Partly done');
 });
 
 test('HB-019: the parent reads Responding only while its answer streams, then the status copy', () => {
@@ -245,20 +263,6 @@ test('settled advisory child duration freezes while another child continues', ()
 
 const modelUtils = model;
 
-test('groupSteps merges consecutive ok calls of one tool on one target; failures and running calls stand alone', () => {
-  const ok = (target, range) => ({ tool: 'read_file', display: 'Read File', ok: true, target, range });
-  const groups = modelUtils.groupSteps([
-    ok('a.pdf', 'p1'), ok('a.pdf', 'p2'), ok('a.pdf', 'p1'),
-    { tool: 'read_file', display: 'Read File', ok: false, target: 'a.pdf' },
-    ok('a.pdf', 'p3'),
-    { tool: 'read_file', display: 'Read File', ok: true, target: 'a.pdf', status: 'running' },
-    ok('b.pdf'),
-  ]);
-  assert.deepEqual(groups.map((group) => group.calls.length), [3, 1, 1, 1, 1]);
-  assert.deepEqual(groups[0].ranges, ['p1', 'p2']);
-  assert.deepEqual(modelUtils.groupSteps(undefined), []);
-});
-
 test('report children carry the prompt, the cut flag and a step limit; step range and path survive, path only on ok', () => {
   const model = modelUtils.buildMonitorViewModel({ terminal: { kind: 'batch', report: { status: 'completed', tasks: [{
     task_id: 'a', status: 'completed', summary: 'S', prompt: '  Do the thing.  ', answer_truncated: true,
@@ -281,17 +285,13 @@ test('report children carry the prompt, the cut flag and a step limit; step rang
   assert.equal(old.stepLimit, null);
 });
 
-test('a failed child shows no step-limit note; a group lists ranges only when every call has one, and keeps its start index', () => {
+test('a failed child shows no step-limit note', () => {
   const report = (status) => modelUtils.buildMonitorViewModel({ terminal: { kind: 'single', report: {
     task_id: 'a', status, summary: 'S', budget: { max_steps: 4, iterations_used: 4 },
   } } }).children[0];
   assert.equal(report('failed').stepLimit, null);
   assert.equal(report('cancelled').stepLimit, null);
   assert.deepEqual(report('partial').stepLimit, { used: 4, max: 4 });
-  const read = (range) => ({ tool: 'read_file', display: 'Read File', ok: true, target: 'a.pdf', ...(range ? { range } : {}) });
-  const groups = modelUtils.groupSteps([{ tool: 'glob', display: 'Glob', ok: true }, read(), read('p2'), read('p3')]);
-  assert.deepEqual(groups.map((group) => group.start), [0, 1]);
-  assert.deepEqual(groups[1].ranges, [], 'a whole-file read beside p2 lists no ranges');
 });
 
 test('report and live children carry a normalized transcript; unknown kinds and fields drop', () => {
@@ -423,4 +423,39 @@ test('the access line comes from the task mode while running, the worktree once 
   assert.equal(settled(null, { tasks: [{ task: 'a write one', mode: 'write' }] }), 'write', 'null worktree falls back to the call');
   assert.equal(settled(null, { tasks: ['a read one'] }), 'read');
   assert.equal(settled(null, null), '', 'nothing known: no line');
+});
+
+test('splitReport takes the PARTIAL line off the report, with or without Markdown emphasis', () => {
+  assert.deepEqual(model.splitReport('PARTIAL: two files left\n\nBody.'), { left: 'two files left', body: 'Body.' });
+  assert.deepEqual(model.splitReport('**Partial:** `my_file.js` unread\n    code'), { left: 'my_file.js unread', body: '    code' });
+  assert.deepEqual(model.splitReport('__PARTIAL__: x'), { left: 'x', body: '' });
+  assert.deepEqual(model.splitReport('Nothing partial: here'), { left: '', body: 'Nothing partial: here' });
+  assert.deepEqual(model.splitReport(undefined), { left: '', body: '' });
+});
+
+test('workSummary counts by kind from toolCounts, else the transcript, else the steps', () => {
+  const tool = (name) => ({ kind: 'tool', tool: name, status: 'completed' });
+  assert.equal(model.workSummary({ toolCounts: { grep_search: 1, edit_file: 2, web_search: 1 }, transcript: [], steps: [] }), '1 search, 2 file edits, 1 web page');
+  assert.equal(model.workSummary({ toolCounts: null, transcript: [tool('read_file'), { kind: 'text', text: 'x' }], steps: [] }), '1 file read');
+  assert.equal(model.workSummary({ transcript: [], steps: [{ tool: 'odd' }] }), '1 other step');
+  assert.equal(model.workSummary({ transcript: [], steps: [], toolCounts: {} }), '');
+});
+
+test('saved and live children carry the new fields; a repaint signature sees them', () => {
+  const transcript = [{ kind: 'text', text: 'First.' }, { kind: 'text', text: 'Last.' },
+    { kind: 'tool', call_id: 'c', tool: 'grep_search', status: 'running', hint: { kind: 'matches', count: 2 } }];
+  const saved = model.buildMonitorViewModel({ terminal: { kind: 'single', report: { task_id: 'a', status: 'completed', transcript } } }).selected;
+  assert.deepEqual([saved.failure, saved.lastNote, saved.toolCounts, saved.transcriptDroppedFrom], [null, 'Last.', null, 'end']);
+  assert.deepEqual(saved.transcript[2].hint, { kind: 'matches', count: 2 });
+  const live = model.buildMonitorViewModel({ steps: [liveStep({ childActivity: { sequence: 1, transcript, transcript_version: 1 } })] });
+  assert.deepEqual([live.selected.failure, live.selected.lastNote, live.selected.transcriptDroppedFrom], [null, 'Last.', 'end']);
+  const signature = () => JSON.stringify(model.signatureState(live));
+  for (const change of [{ lastNote: 'New.' }, { readFailed: true }, { toolCounts: { a: 1 } }, { failure: { kind: 'error' } }]) {
+    const before = signature();
+    Object.assign(live.children[0], change);
+    assert.notEqual(signature(), before, Object.keys(change)[0]);
+  }
+  const before = signature();
+  live.children[0].transcript = live.children[0].transcript.map((entry) => (entry.kind === 'tool' ? { ...entry, status: 'completed' } : entry));
+  assert.notEqual(signature(), before, 'a step that settles repaints');
 });

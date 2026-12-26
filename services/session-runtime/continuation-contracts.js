@@ -6,6 +6,8 @@ const { normalizeCheckpointRef, stableJson } = require('./contracts');
 
 const CONTINUATION_SCHEMA_VERSION = 1;
 const CONTINUATION_KIND = 'before_tool_dispatch';
+// Read only: the retired `session_wait` wrote these. The checkpoint store decodes every saved file when it opens and
+// locks if one fails, so old ones stay readable; nothing writes or resumes them (runtime-continuation-resume.js).
 const DEPENDENCY_CONTINUATION_KIND = 'before_dependency_wait';
 const DECISION_CONTINUATION_KIND = 'before_decision_wait';
 const MAX_CONTINUATION_BYTES = 1024 * 1024;

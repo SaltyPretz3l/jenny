@@ -147,7 +147,8 @@
   line-height: 1.4;
 }
 
-.home-loop-meta > * + *::before {
+/* Not `* + *`: a sibling rule that names no class restyles every row of an open chat on each new row (row 268). */
+.home-loop-meta > :where(:not(:first-child))::before {
   content: "\00B7" / "";
   margin-inline-end: var(--space-3);
 }

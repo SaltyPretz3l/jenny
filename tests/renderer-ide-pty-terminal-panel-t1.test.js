@@ -156,7 +156,7 @@ test('T1: scrollback comes from the editor preference at creation and follows la
   assert.equal(term.options.scrollback, 20000, 'a changed preference is applied to the live terminal');
   ide.terminalScrollback = 'garbage';
   panel.renderTerminalPanel();
-  assert.equal(term.options.scrollback, 1000, 'a non-numeric value falls back to the default');
+  assert.equal(term.options.scrollback, 5000, 'a non-numeric value falls back to the default');
   ide.terminalScrollback = 5;
   panel.renderTerminalPanel();
   assert.equal(term.options.scrollback, 500, 'and a tiny one clamps up');
@@ -165,13 +165,13 @@ test('T1: scrollback comes from the editor preference at creation and follows la
   assert.equal(term.options.scrollback, 25000, 'a huge one clamps down to 25,000');
 });
 
-test('T1: the default scrollback is 1000 when no preference exists', async (t) => {
+test('T1: the default scrollback is 5000 when no preference exists', async (t) => {
   const harness = createHarness();
   t.after(() => harness.dispose());
   const { panel, term } = buildT1Panel(harness);
   panel.renderTerminalPanel();
   await panel.startSession();
-  assert.equal(term.createOptions.scrollback, 1000);
+  assert.equal(term.createOptions.scrollback, 5000);
 });
 
 test('T1: the search and web-links addons load next to the fit addon; a missing or throwing one only degrades', async (t) => {
@@ -311,14 +311,14 @@ test('T1: a terminal started while the Workspace is hidden takes the palette and
 test('T1: terminalScrollback is an integer clamped to 500..25000 in the renderer state (D1)', () => {
   const state = require('../renderer/features/renderer-ide-state');
   const scrollbackOf = (value) => state.applyPersistedState(state.createIdeUiState(), { terminalScrollback: value }).terminalScrollback;
-  assert.equal(scrollbackOf(undefined), 1000);
+  assert.equal(scrollbackOf(undefined), 5000);
   assert.equal(scrollbackOf(2500.7), 2500);
   assert.equal(scrollbackOf('4000'), 4000);
   assert.equal(scrollbackOf(1), 500);
   assert.equal(scrollbackOf(100000), 25000, 'a stored pre-D1 value clamps on load');
   assert.equal(scrollbackOf(9e9), 25000);
   for (const bad of ['abc', '', null, NaN, true, {}, []]) {
-    assert.equal(scrollbackOf(bad), 1000, `non-numeric ${JSON.stringify(bad)} -> 1000`);
+    assert.equal(scrollbackOf(bad), 5000, `non-numeric ${JSON.stringify(bad)} -> 5000`);
   }
 });
 

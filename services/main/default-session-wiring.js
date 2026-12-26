@@ -6,42 +6,43 @@ const { isMainFrameCaptureRequest } = require('./display-capture-slot');
 const { createArtifactFrameProtocol } = require('../artifact-frame-protocol');
 const { createSketchFrameProtocol } = require('../sketch-frame-protocol');
 const { buildFeatureFlags } = require('../feature-flags');
+const { isRemoteFileUrl } = require('../remote-file-url');
 
 // Chromium on Windows serves file://host/... (and file:////host/...) over SMB,
 // handing the user's NTLM hash to whatever host model-authored content names.
 // The pattern's host part is ignored for file: URLs, so this matches every
-// file: request of the listed types; app pages and local images (host-less
-// file:///) still pass. Scripts and stylesheets are left out: the app loads
-// hundreds of its own over file: at startup, each listener call is a blocking
-// hop to the main process, and the CSP already pins them to the bundle.
-// Only Electron's filter vocabulary is accepted: an unknown token such as
-// 'other' (a details.resourceType, not a filter type) throws "Invalid type"
-// and aborts backend start.
+// file: request of every resource type (a remote script or stylesheet leaks the
+// hash like any other); app pages and local files (host-less file:///) still
+// pass. The list names every resource type Electron's filter accepts, script
+// and stylesheet included (JB-250); an unknown token such as 'other' (a
+// details.resourceType, not a filter type) throws "Invalid type" and aborts
+// backend start. The web patterns are for frames only (JB-423): the listener
+// passes every other web request as before.
 const FILE_REQUEST_FILTER = Object.freeze({
-  urls: ['file://*/*'],
-  types: ['mainFrame', 'subFrame', 'image', 'font', 'object', 'xhr', 'ping', 'cspReport', 'media', 'webSocket'],
+  urls: ['file://*/*', 'http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'],
+  types: Object.freeze([
+    'mainFrame', 'subFrame', 'stylesheet', 'script', 'image', 'font', 'object',
+    'xhr', 'ping', 'cspReport', 'media', 'webSocket',
+  ]),
 });
 
-function isRemoteFileUrl(rawUrl) {
-  let parsed;
-  try {
-    parsed = new URL(String(rawUrl || ''));
-  } catch (_error) {
-    return true;
-  }
-  if (parsed.protocol !== 'file:') return false;
-  const host = parsed.hostname.toLowerCase();
-  return (host !== '' && host !== 'localhost') || /^\/(?:[\\/]|%5c|%2f)/i.test(parsed.pathname);
-}
+const WEB_URL = /^(?:https?|wss?):/i;
 
 /**
- * Cancel every file: request on the session that names a remote host. Electron
- * keeps one onBeforeRequest listener per session; nothing else registers one on
- * the default session (the browser tool filters its own partitions).
+ * Cancel every file: request on the session that names a remote host, and every
+ * web request for a frame's document: no frame of the app shows a web page, so
+ * this backs up the navigation guard of the main window. Electron keeps one
+ * onBeforeRequest listener per session; nothing else registers one on the
+ * default session (the browser tool filters its own partitions).
  */
 function installRemoteFileRequestFilter({ session, log = () => {} }) {
   if (!session?.webRequest || typeof session.webRequest.onBeforeRequest !== 'function') return false;
   session.webRequest.onBeforeRequest(FILE_REQUEST_FILTER, (details, callback) => {
+    if (details?.resourceType === 'subFrame' && WEB_URL.test(String(details.url))) {
+      log('WARN', 'session.frame_web_request_blocked');
+      callback({ cancel: true });
+      return;
+    }
     if (!isRemoteFileUrl(details?.url)) {
       callback({});
       return;
@@ -58,7 +59,7 @@ function installRemoteFileRequestFilter({ session, log = () => {} }) {
  * Everything main.js pins on session.defaultSession at app-ready, in order:
  * the deny-by-default web-permission guard (before the main window loads any
  * model/user-authored content — Electron's out-of-the-box behavior grants
- * camera/mic/geolocation/etc.), the remote file:// request filter, the
+ * camera/mic/geolocation/etc.), the remote-file and framed-web-page filter, the
  * display-media source picker, the jenny-artifact:// one-shot document
  * protocol for the sandboxed HTML preview frame, and the jenny-sketch:// scheme
  * that serves the sandboxed sketch frame's three files. Both schemes'
@@ -92,4 +93,6 @@ function installDefaultSessionWiring({
   return { displayMediaSourceHandler };
 }
 
-module.exports = { installDefaultSessionWiring, installRemoteFileRequestFilter, isRemoteFileUrl };
+module.exports = {
+  installDefaultSessionWiring, installRemoteFileRequestFilter, isRemoteFileUrl, FILE_REQUEST_FILTER,
+};

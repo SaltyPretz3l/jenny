@@ -46,7 +46,7 @@ function fakeShellConfig(initial = {}) {
 
 const jsonResponse = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
-function setup({ backend, config, fetchImpl } = {}) {
+function setup({ backend, config, fetchImpl, lookup = publicLookup } = {}) {
   const shellConfigService = fakeShellConfig(config);
   const secureStore = fakeSecureStore();
   const events = [];
@@ -58,7 +58,7 @@ function setup({ backend, config, fetchImpl } = {}) {
     backendService,
     sendBridgeEvent: (channel, payload) => events.push({ channel, payload }),
     fetchImpl: fetchImpl || (async () => jsonResponse({ data: [] })),
-    lookup: publicLookup,
+    lookup,
     nowProvider: () => NOW,
     log: (...args) => logs.push(args),
   });
@@ -258,6 +258,37 @@ test('discover without a key reports key_missing and stores that code', async ()
   assert.equal(result.ok, false);
   assert.equal(result.code, 'key_missing');
   assert.equal(ctx.service.getState().instances[0].discovery.error.code, 'key_missing');
+});
+
+test('under Force local a stored key and a load contact nobody, except a server on this computer (JB-453)', async () => {
+  let mode = 'local_only';
+  const contacted = [];
+  const ctx = setup({
+    backend: { featureFlags: {}, offlineIntelligenceService: { getMode: () => mode } },
+    fetchImpl: async (url) => { contacted.push(new URL(url).host); return jsonResponse({ data: [{ id: 'qwen4' }] }); },
+    lookup: async (host) => { contacted.push(`dns:${host}`); return [{ address: '192.168.1.20', family: 4 }]; },
+  });
+  const { instanceId } = await ctx.service.addInstance({ presetId: 'openai-api' });
+  const custom = (endpoint) => ctx.service.addInstance({ presetId: 'custom', label: 'Mine', endpoint, authProfile: 'none' });
+  const here = await custom('http://127.0.0.1:8080/v1');
+  const lan = await custom('http://192.168.1.20:8080/v1');
+  assert.deepEqual(await ctx.service.setKey(instanceId, KEY), { ok: true });
+  assert.equal(ctx.secureStore.keys.get(instanceId), KEY);
+  assert.deepEqual(await ctx.service.discover(instanceId), { ok: false, code: 'force_local' });
+  assert.deepEqual(await ctx.service.discover(lan.instanceId), { ok: false, code: 'force_local' });
+  // Only the name needs a lookup, and a lookup is a contact too.
+  assert.deepEqual(await custom('http://box.example/v1'), { ok: false, code: 'force_local' });
+  assert.deepEqual(contacted, []);
+  const state = ctx.service.getState();
+  assert.equal(state.localOnly, true);
+  assert.deepEqual(state.instances.map((instance) => [instance.id, instance.discoveryBlocked, instance.discovery.error]),
+    [[instanceId, true, null], [here.instanceId, false, null], [lan.instanceId, true, null]]);
+  assert.deepEqual(await ctx.service.discover(here.instanceId), { ok: true, count: 1 });
+  assert.deepEqual(contacted, ['127.0.0.1:8080']);
+  mode = 'disabled';
+  assert.equal(ctx.service.getState().instances[0].discoveryBlocked, false);
+  assert.deepEqual(await ctx.service.discover(instanceId), { ok: true, count: 1 });
+  assert.equal((await custom('http://box.example/v1')).ok, true);
 });
 
 test('setModelEnabled, setModelPin and acknowledgeNotice update the config', async () => {

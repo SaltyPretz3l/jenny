@@ -305,3 +305,13 @@ test('the named control and the engine popover lift the approved rules', () => {
   assertDeclares(css, '.workbench-health-popover--engine', { width: '360px' }, { at: null });
   assertDeclares(css, '.workbench-health-popover-tech > summary', { cursor: 'pointer' }, { at: null });
 });
+
+test('a state word is marked so it never clips; a model name may', () => {
+  const pill = (signal) => fragment(buildPillMarkup({ segments: [], ...signal }, {})).querySelector('#workbenchHealthPillButton');
+  const marked = (signal) => pill(signal).classList.contains('workbench-health-pill--state');
+  assert.equal(marked({ tone: 'danger', label: 'Model failed', words: 'Model failed', kind: 'failed' }), true);
+  assert.equal(marked({ tone: 'muted', label: 'Ready', words: 'No model loaded', kind: 'idle' }), true);
+  assert.equal(marked({ tone: 'pending', label: 'Starting' }), true);
+  assert.equal(marked({ tone: 'success', label: 'Ready', words: 'qwen3:14b', kind: 'loaded' }), false);
+  assert.equal(marked({ tone: 'pending', label: 'Loading qwen 0:14', words: 'Loading qwen 0:14', kind: 'loading', loading: true }), false);
+});

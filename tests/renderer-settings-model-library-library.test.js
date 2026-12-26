@@ -12,7 +12,7 @@ const {
 test('Running now unloads the local llama-server beside a cloud model and keeps the provider selected', async t => {
   const current = state();
   current.features.featureFlags.llama_server_acceleration = true;
-  current.status = { engine: 'api-provider', model: 'cloud-model' };
+  current.status = { engine: 'api-provider', model: 'api-provider/acme/cloud-model' };
   let stops = 0;
   const server = { alias: 'local-gguf', state: 'ready', reused: false, port: 8080 };
   const manager = {
@@ -29,7 +29,7 @@ test('Running now unloads the local llama-server beside a cloud model and keeps 
   const { getBridgeChannel } = require('../services/ipc-contract');
   require('../services/main/llama-server-ipc-handlers').registerLlamaServerIpcHandlers(
     { handle: (channel, handler) => handlers.set(channel, handler), on() {} },
-    { getManager: () => manager, getBackendService: () => backend },
+    { authorization: { authorize: () => true }, getManager: () => manager, getBackendService: () => backend },
   );
   const invoke = method => handlers.get(getBridgeChannel(method, 'invoke'))({});
   const h = harness(t, { state: current, llamaServer: {
@@ -41,6 +41,7 @@ test('Running now unloads the local llama-server beside a cloud model and keeps 
   await flush();
   const running = h.document.getElementById('modelRunningHost');
   assert.equal(running.querySelector('.mm-name').textContent, 'local-gguf');
+  assert.match(running.textContent, /Cloud · cloud-model/);
   const unload = running.querySelector('[data-local-helper]');
   assert.equal(unload.dataset.modelTag, 'local-gguf');
   click(h.windowRef, unload);
@@ -50,8 +51,25 @@ test('Running now unloads the local llama-server beside a cloud model and keeps 
   assert.equal(backend.currentEngineType, 'api-provider');
   assert.equal(backend.currentModel, 'cloud-model');
   assert.equal(h.calls.some(([method]) => method === 'unload'), false);
-  assert.equal(h.state.status.model, 'cloud-model');
+  assert.equal(h.state.status.model, 'api-provider/acme/cloud-model');
   assert.equal(running.querySelector('[data-local-helper]'), null);
+  assert.equal(running.querySelector('.mm-name').textContent, 'cloud-model');
+});
+
+test('Running now follows a local helper that stopped as soon as the feature state says so', async t => {
+  const current = state();
+  current.features.featureFlags.llama_server_acceleration = true;
+  current.status = { engine: 'api-provider', model: 'cloud-model' };
+  const server = { alias: 'local-gguf', state: 'ready', reused: false, port: 8080 };
+  const h = harness(t, { state: current, llamaServer: { getStatus: async () => ({ ...server }) } });
+  h.windowRef.jennyShell.diagnostics = { getJennyStatus: async () => ({ runtime: current.status }) };
+  h.controller.bind();
+  await flush();
+  const running = h.document.getElementById('modelRunningHost');
+  assert.equal(running.querySelector('.mm-name').textContent, 'local-gguf');
+  server.state = 'stopped';
+  await h.featureChanged()(current.features);
+  await flush();
   assert.equal(running.querySelector('.mm-name').textContent, 'cloud-model');
 });
 

@@ -83,8 +83,7 @@ def settled_effects(
     completed effects no longer extend the predecessor checkpoint's effects.
     """
 
-    # Imported at the request edge: decision snapshot imports the checkpoint
-    # transport, which imports the legacy dependency dataclass at startup.
+    # Imported at the request edge: the decision snapshot imports the router.
     from sidecar.runtime.decision_checkpoint import _assert_supported, _previous
 
     _assert_supported(

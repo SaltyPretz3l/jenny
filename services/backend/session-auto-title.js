@@ -16,7 +16,7 @@ const { acquireTurnRoute } = require('./turn-route');
 const { normalizeMessageAuthor } = require('./message-author');
 const { requestRuntimeInference } = require('./backend-runtime-inference');
 const { isDefaultSessionTitle } = require('./interactive-session-utils');
-const { PLUGIN_SESSION_TYPE, readSessionType } = require('./session-type');
+const { PLUGIN_SESSION_TYPE, isHelperSession, readSessionType } = require('./session-type');
 // The title rule the send path applies, so the stored title can be recognised.
 const { deriveSessionTitleFromMessage } = require('../../shared/string-utils');
 const { stubBoardBlocks } = require('../boards/board-fence');
@@ -50,6 +50,7 @@ function isTitleEligible(session, { teamHost = false } = {}) {
   if (!session || typeof session !== 'object') return false;
   if (session.session_role === 'primary' || readSessionType(session) === PLUGIN_SESSION_TYPE) return false;
   if (session.spawned_from) return false;
+  if (isHelperSession(session)) return false; // row 257: a helper keeps the name it was spawned with
   const messages = (Array.isArray(session.messages) ? session.messages : []).filter((m) => m?.role !== 'context');
   // Row 223: a teammate's message is no prompt, so it neither counts nor names the conversation.
   const users = messages.filter((m) => m?.role === 'user' && m.kind !== 'team_message' && m.kind !== 'team_message_rejected');

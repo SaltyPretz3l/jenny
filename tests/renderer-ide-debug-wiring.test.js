@@ -56,7 +56,7 @@ function setup(t, overrides = {}) {
     windowRef,
     editorHost,
     isEnabled: () => overrides.enabled !== false,
-    saveForLaunch: async () => overrides.saveOk !== false,
+    saveForLaunch: async () => { if (overrides.switchOnSave) listeners['ide:workspace-root-committed'](); return overrides.saveOk !== false; },
     revealLine: (path, line) => revealed.push([path, line]),
     showPanel: (id) => shown.push(id),
     showError: (message) => toasts.push(message),
@@ -162,6 +162,13 @@ test('a dirty file is saved first; a failed save does not start', async (t) => {
   editorHost.dirty = true;
   assert.equal((await wiring.startActiveFile()).code, 'not_saved');
   assert.equal(session.calls.some(([n]) => n === 'start'), false);
+});
+
+test('a project switch while the file is saved starts nothing in the new project (JB-510)', async (t) => {
+  const h = setup(t, { switchOnSave: true });
+  h.editorHost.dirty = true;
+  assert.deepEqual(await h.wiring.startActiveFile(), { ok: false, code: 'stale' });
+  assert.equal(h.session.calls.some(([name]) => name === 'start'), false);
 });
 
 test('a stop reveals the paused line once and the status item says where', async (t) => {

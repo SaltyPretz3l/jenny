@@ -1,0 +1,1980 @@
+{
+  "payloads": [
+    {
+      "type": "started",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>"
+    },
+    {
+      "type": "thinking_status",
+      "text": "Starting iteration 1/100000...",
+      "thinkingId": "think_<stream-1>_iter1",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 1,
+      "sequenceEnd": 1,
+      "channel": "control",
+      "channelSequence": 1,
+      "channelSequenceEnd": 1,
+      "phase": {
+        "thinkingId": "think_<stream-1>_iter1"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "phase_started",
+      "phaseId": "phase_tool_use_<stream-1>_call_missing",
+      "phaseKind": "tool_use",
+      "iteration": 1,
+      "thinkingId": "",
+      "toolCallId": "call_missing",
+      "toolName": "read_file",
+      "summary": "Running read_file",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 2,
+      "sequenceEnd": 2,
+      "channel": "phase",
+      "channelSequence": 1,
+      "channelSequenceEnd": 1,
+      "phase": {
+        "phaseId": "phase_tool_use_<stream-1>_call_missing",
+        "phaseKind": "tool_use",
+        "iteration": 1,
+        "toolCallId": "call_missing",
+        "toolName": "read_file",
+        "summary": "Running read_file"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "tool_use",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "next_assistant_message_id": "assistant_<stream-1>_seg0",
+      "callId": "call_missing",
+      "toolName": "read_file",
+      "input": {
+        "path": "notes/none.txt"
+      },
+      "summary": "Read notes/none.txt",
+      "status": "running"
+    },
+    {
+      "type": "phase_completed",
+      "phaseId": "phase_tool_use_<stream-1>_call_missing",
+      "phaseKind": "tool_use",
+      "iteration": 1,
+      "thinkingId": "",
+      "toolCallId": "call_missing",
+      "toolName": "read_file",
+      "summary": "Finished read_file",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 3,
+      "sequenceEnd": 3,
+      "channel": "phase",
+      "channelSequence": 2,
+      "channelSequenceEnd": 2,
+      "phase": {
+        "phaseId": "phase_tool_use_<stream-1>_call_missing",
+        "phaseKind": "tool_use",
+        "iteration": 1,
+        "toolCallId": "call_missing",
+        "toolName": "read_file",
+        "summary": "Finished read_file"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "phase_started",
+      "phaseId": "phase_tool_result_<stream-1>_call_missing",
+      "phaseKind": "tool_result",
+      "iteration": 1,
+      "thinkingId": "",
+      "toolCallId": "call_missing",
+      "toolName": "read_file",
+      "summary": "Reading read_file result",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 4,
+      "sequenceEnd": 4,
+      "channel": "phase",
+      "channelSequence": 3,
+      "channelSequenceEnd": 3,
+      "phase": {
+        "phaseId": "phase_tool_result_<stream-1>_call_missing",
+        "phaseKind": "tool_result",
+        "iteration": 1,
+        "toolCallId": "call_missing",
+        "toolName": "read_file",
+        "summary": "Reading read_file result"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "tool_result",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "callId": "call_missing",
+      "toolName": "read_file",
+      "input": {
+        "path": "notes/none.txt"
+      },
+      "content": "Tool 'read_file' failed: path does not exist: notes/none.txt.",
+      "summary": "Read notes/none.txt",
+      "isError": true,
+      "approvalState": "auto",
+      "durationMs": "<duration>",
+      "generatedArtifacts": [],
+      "errorCode": "CMP-TOOL-0004",
+      "metadata": {
+        "effects": "none",
+        "failure_class": "bad_arguments",
+        "trace_id": "<stream-1>",
+        "late_events": []
+      }
+    },
+    {
+      "type": "tool_result",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "callId": "call_missing",
+      "toolName": "read_file",
+      "input": {
+        "path": "notes/none.txt"
+      },
+      "content": "Tool 'read_file' failed: path does not exist: notes/none.txt.",
+      "summary": "Read notes/none.txt",
+      "isError": true,
+      "approvalState": "auto",
+      "durationMs": "<duration>",
+      "generatedArtifacts": [],
+      "errorCode": "CMP-TOOL-0004",
+      "metadata": {
+        "effects": "none",
+        "failure_class": "bad_arguments",
+        "late_events": []
+      }
+    },
+    {
+      "type": "phase_completed",
+      "phaseId": "phase_tool_result_<stream-1>_call_missing",
+      "phaseKind": "tool_result",
+      "iteration": 1,
+      "thinkingId": "",
+      "toolCallId": "call_missing",
+      "toolName": "read_file",
+      "summary": "Recorded read_file result",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 5,
+      "sequenceEnd": 5,
+      "channel": "phase",
+      "channelSequence": 4,
+      "channelSequenceEnd": 4,
+      "phase": {
+        "phaseId": "phase_tool_result_<stream-1>_call_missing",
+        "phaseKind": "tool_result",
+        "iteration": 1,
+        "toolCallId": "call_missing",
+        "toolName": "read_file",
+        "summary": "Recorded read_file result"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "thinking_status",
+      "text": "Starting iteration 2/100000...",
+      "thinkingId": "think_<stream-1>_iter2",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 6,
+      "sequenceEnd": 6,
+      "channel": "control",
+      "channelSequence": 2,
+      "channelSequenceEnd": 2,
+      "phase": {
+        "thinkingId": "think_<stream-1>_iter2"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "phase_started",
+      "phaseId": "phase_tool_use_<stream-1>_call_invalid",
+      "phaseKind": "tool_use",
+      "iteration": 2,
+      "thinkingId": "",
+      "toolCallId": "call_invalid",
+      "toolName": "read_file",
+      "summary": "Running read_file",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 7,
+      "sequenceEnd": 7,
+      "channel": "phase",
+      "channelSequence": 5,
+      "channelSequenceEnd": 5,
+      "phase": {
+        "phaseId": "phase_tool_use_<stream-1>_call_invalid",
+        "phaseKind": "tool_use",
+        "iteration": 2,
+        "toolCallId": "call_invalid",
+        "toolName": "read_file",
+        "summary": "Running read_file"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "tool_use",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "next_assistant_message_id": "assistant_<stream-1>_seg0",
+      "callId": "call_invalid",
+      "toolName": "read_file",
+      "input": {
+        "bogus": 1
+      },
+      "summary": "Read",
+      "status": "running"
+    },
+    {
+      "type": "phase_completed",
+      "phaseId": "phase_tool_use_<stream-1>_call_invalid",
+      "phaseKind": "tool_use",
+      "iteration": 2,
+      "thinkingId": "",
+      "toolCallId": "call_invalid",
+      "toolName": "read_file",
+      "summary": "Finished read_file",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 8,
+      "sequenceEnd": 8,
+      "channel": "phase",
+      "channelSequence": 6,
+      "channelSequenceEnd": 6,
+      "phase": {
+        "phaseId": "phase_tool_use_<stream-1>_call_invalid",
+        "phaseKind": "tool_use",
+        "iteration": 2,
+        "toolCallId": "call_invalid",
+        "toolName": "read_file",
+        "summary": "Finished read_file"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "phase_started",
+      "phaseId": "phase_tool_result_<stream-1>_call_invalid",
+      "phaseKind": "tool_result",
+      "iteration": 2,
+      "thinkingId": "",
+      "toolCallId": "call_invalid",
+      "toolName": "read_file",
+      "summary": "Reading read_file result",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 9,
+      "sequenceEnd": 9,
+      "channel": "phase",
+      "channelSequence": 7,
+      "channelSequenceEnd": 7,
+      "phase": {
+        "phaseId": "phase_tool_result_<stream-1>_call_invalid",
+        "phaseKind": "tool_result",
+        "iteration": 2,
+        "toolCallId": "call_invalid",
+        "toolName": "read_file",
+        "summary": "Reading read_file result"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "tool_result",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "callId": "call_invalid",
+      "toolName": "read_file",
+      "input": {
+        "bogus": 1
+      },
+      "content": "Tool 'read_file' rejected malformed arguments: missing required argument 'path'.",
+      "summary": "Read",
+      "isError": true,
+      "approvalState": "auto",
+      "durationMs": "<duration>",
+      "generatedArtifacts": [],
+      "errorCode": "CMP-LOOP-0016",
+      "metadata": {
+        "trace_id": "<stream-1>",
+        "validation_error": "missing required argument 'path'",
+        "late_events": []
+      }
+    },
+    {
+      "type": "tool_result",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "callId": "call_invalid",
+      "toolName": "read_file",
+      "input": {
+        "bogus": 1
+      },
+      "content": "Tool 'read_file' rejected malformed arguments: missing required argument 'path'.",
+      "summary": "Read",
+      "isError": true,
+      "approvalState": "auto",
+      "durationMs": "<duration>",
+      "generatedArtifacts": [],
+      "errorCode": "CMP-LOOP-0016",
+      "metadata": {
+        "validation_error": "missing required argument 'path'",
+        "late_events": []
+      }
+    },
+    {
+      "type": "phase_completed",
+      "phaseId": "phase_tool_result_<stream-1>_call_invalid",
+      "phaseKind": "tool_result",
+      "iteration": 2,
+      "thinkingId": "",
+      "toolCallId": "call_invalid",
+      "toolName": "read_file",
+      "summary": "Recorded read_file result",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 10,
+      "sequenceEnd": 10,
+      "channel": "phase",
+      "channelSequence": 8,
+      "channelSequenceEnd": 8,
+      "phase": {
+        "phaseId": "phase_tool_result_<stream-1>_call_invalid",
+        "phaseKind": "tool_result",
+        "iteration": 2,
+        "toolCallId": "call_invalid",
+        "toolName": "read_file",
+        "summary": "Recorded read_file result"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "thinking_status",
+      "text": "Starting iteration 3/100000...",
+      "thinkingId": "think_<stream-1>_iter3",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 11,
+      "sequenceEnd": 11,
+      "channel": "control",
+      "channelSequence": 3,
+      "channelSequenceEnd": 3,
+      "phase": {
+        "thinkingId": "think_<stream-1>_iter3"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "phase_started",
+      "phaseId": "phase_text_<stream-1>_iter3_1",
+      "phaseKind": "text",
+      "iteration": 3,
+      "thinkingId": "",
+      "toolCallId": "",
+      "toolName": "",
+      "summary": "Writing response",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 12,
+      "sequenceEnd": 12,
+      "channel": "phase",
+      "channelSequence": 9,
+      "channelSequenceEnd": 9,
+      "phase": {
+        "phaseId": "phase_text_<stream-1>_iter3_1",
+        "phaseKind": "text",
+        "iteration": 3,
+        "summary": "Writing response"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "delta",
+      "content": "I could not read it.",
+      "aggregate": "I could not read it.",
+      "aggregateLength": 20,
+      "tokenSequence": 2,
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 14,
+      "sequenceEnd": 14,
+      "channel": "response",
+      "channelSequence": 2,
+      "channelSequenceEnd": 2,
+      "phase": {
+        "phaseId": "phase_text_<stream-1>_iter3_1",
+        "phaseKind": "text",
+        "iteration": 3,
+        "summary": "Writing response"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "phase_completed",
+      "phaseId": "phase_text_<stream-1>_iter3_1",
+      "phaseKind": "text",
+      "iteration": 3,
+      "thinkingId": "",
+      "toolCallId": "",
+      "toolName": "",
+      "summary": "Writing response",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 15,
+      "sequenceEnd": 15,
+      "channel": "phase",
+      "channelSequence": 10,
+      "channelSequenceEnd": 10,
+      "phase": {
+        "phaseId": "phase_text_<stream-1>_iter3_1",
+        "phaseKind": "text",
+        "iteration": 3,
+        "summary": "Writing response"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "thinking_status",
+      "text": "",
+      "thinkingId": "",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 16,
+      "sequenceEnd": 16,
+      "channel": "control",
+      "channelSequence": 4,
+      "channelSequenceEnd": 4,
+      "phase": {
+        "phaseId": "phase_text_<stream-1>_iter3_1",
+        "phaseKind": "text",
+        "iteration": 3,
+        "summary": "Writing response"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "complete",
+      "content": "I could not read it.",
+      "usage": {
+        "input_tokens": 1200,
+        "output_tokens": 40,
+        "total_tokens": 1240,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+        "cache_creation_1h_input_tokens": 0,
+        "estimated": false,
+        "context_tokens_estimate": 0,
+        "context_used_tokens": 1200,
+        "context_used_source": "provider",
+        "context_window": 32768,
+        "last_request_input_tokens": 1200,
+        "compact_threshold_tokens": 0,
+        "cost_usd": null,
+        "cost_source": "unavailable",
+        "model": "replay-model",
+        "provider": "replay"
+      },
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "canonicalTurnEvents": [
+        {
+          "event_id": "<turn-1>:user_prompt:0",
+          "turn_id": "<turn-1>",
+          "kind": "user_prompt",
+          "status": "",
+          "primary_message_id": "user_<stream-1>",
+          "source_message_ids": [
+            "user_<stream-1>"
+          ],
+          "target_message_id": "",
+          "tool_call_id": "",
+          "segment_group_index": null,
+          "phase_id": "",
+          "started_at": "<time>",
+          "completed_at": "<time>",
+          "payload": {
+            "content": "Read a file that is not there.",
+            "attachments": []
+          }
+        },
+        {
+          "event_id": "<stream-1>:canonical:3",
+          "turn_id": "<turn-1>",
+          "kind": "tool_executing",
+          "status": "running",
+          "primary_message_id": "tool_use_<stream-1>_call_missing",
+          "source_message_ids": [
+            "tool_use_<stream-1>_call_missing"
+          ],
+          "target_message_id": "",
+          "tool_call_id": "call_missing",
+          "segment_group_index": 0,
+          "phase_id": "",
+          "started_at": "<time>",
+          "completed_at": "<time>",
+          "payload": {
+            "tool_name": "read_file",
+            "tool_input": {
+              "path": "notes/none.txt"
+            },
+            "trace_id": "<stream-1>",
+            "canonical_event_type": "tool_execution_started",
+            "canonical_part_id": "<turn-1>:tool_part:3",
+            "canonical_seq": 3
+          }
+        },
+        {
+          "event_id": "<stream-1>:canonical:6",
+          "turn_id": "<turn-1>",
+          "kind": "tool_result",
+          "status": "error",
+          "primary_message_id": "tool_result_<stream-1>_call_missing",
+          "source_message_ids": [
+            "tool_result_<stream-1>_call_missing"
+          ],
+          "target_message_id": "",
+          "tool_call_id": "call_missing",
+          "segment_group_index": 0,
+          "phase_id": "",
+          "started_at": "<time>",
+          "completed_at": "<time>",
+          "payload": {
+            "tool_name": "read_file",
+            "success": false,
+            "tool_output_summary": "Tool 'read_file' failed: path does not exist: notes/none.txt.",
+            "content_type": "text",
+            "tool_input": {
+              "path": "notes/none.txt"
+            },
+            "error_code": "CMP-TOOL-0004",
+            "metadata": {
+              "failure_class": "bad_arguments",
+              "effects": "none"
+            },
+            "trace_id": "<stream-1>",
+            "canonical_event_type": "tool_execution_failed",
+            "canonical_part_id": "<turn-1>:tool_part:6",
+            "canonical_seq": 6
+          }
+        },
+        {
+          "event_id": "<stream-1>:canonical:10",
+          "turn_id": "<turn-1>",
+          "kind": "tool_executing",
+          "status": "running",
+          "primary_message_id": "tool_use_<stream-1>_call_invalid",
+          "source_message_ids": [
+            "tool_use_<stream-1>_call_invalid"
+          ],
+          "target_message_id": "",
+          "tool_call_id": "call_invalid",
+          "segment_group_index": 0,
+          "phase_id": "",
+          "started_at": "<time>",
+          "completed_at": "<time>",
+          "payload": {
+            "tool_name": "read_file",
+            "tool_input": {
+              "bogus": 1
+            },
+            "trace_id": "<stream-1>",
+            "canonical_event_type": "tool_execution_started",
+            "canonical_part_id": "<turn-1>:tool_part:10",
+            "canonical_seq": 10
+          }
+        },
+        {
+          "event_id": "<stream-1>:canonical:13",
+          "turn_id": "<turn-1>",
+          "kind": "tool_result",
+          "status": "error",
+          "primary_message_id": "tool_result_<stream-1>_call_invalid",
+          "source_message_ids": [
+            "tool_result_<stream-1>_call_invalid"
+          ],
+          "target_message_id": "",
+          "tool_call_id": "call_invalid",
+          "segment_group_index": 0,
+          "phase_id": "",
+          "started_at": "<time>",
+          "completed_at": "<time>",
+          "payload": {
+            "tool_name": "read_file",
+            "success": false,
+            "tool_output_summary": "Tool 'read_file' rejected malformed arguments: missing required argument 'path'.",
+            "content_type": "text",
+            "tool_input": {
+              "bogus": 1
+            },
+            "error_code": "CMP-LOOP-0016",
+            "metadata": {
+              "validation_error": "missing required argument 'path'"
+            },
+            "trace_id": "<stream-1>",
+            "canonical_event_type": "tool_execution_failed",
+            "canonical_part_id": "<turn-1>:tool_part:13",
+            "canonical_seq": 13
+          }
+        },
+        {
+          "event_id": "<stream-1>:canonical:20",
+          "turn_id": "<turn-1>",
+          "kind": "assistant_text_segment",
+          "status": "",
+          "primary_message_id": "assistant_<stream-1>",
+          "source_message_ids": [
+            "assistant_<stream-1>"
+          ],
+          "target_message_id": "",
+          "tool_call_id": "",
+          "segment_group_index": 0,
+          "phase_id": "",
+          "started_at": "<time>",
+          "completed_at": "<time>",
+          "payload": {
+            "text": "I could not read it.",
+            "assistant_phase": "final_answer",
+            "segment_id": "assistant_<stream-1>_seg_0",
+            "segment_group_index": 0,
+            "completion_source": "model",
+            "trace_id": "<stream-1>",
+            "canonical_event_type": "text_part_completed",
+            "canonical_part_id": "<turn-1>:text_part:20",
+            "canonical_seq": 20
+          }
+        },
+        {
+          "event_id": "<turn-1>:tool_use:0",
+          "turn_id": "<turn-1>",
+          "kind": "tool_use",
+          "status": "error",
+          "primary_message_id": "tool_use_<stream-1>_call_missing",
+          "source_message_ids": [
+            "tool_use_<stream-1>_call_missing"
+          ],
+          "target_message_id": "",
+          "tool_call_id": "call_missing",
+          "segment_group_index": null,
+          "phase_id": "",
+          "started_at": "<time>",
+          "completed_at": "<time>",
+          "payload": {
+            "tool_name": "read_file",
+            "input": {
+              "path": "notes/none.txt"
+            },
+            "input_json": "{\"path\":\"notes/none.txt\"}",
+            "approval_state": "auto",
+            "summary": "Read notes/none.txt",
+            "parent_stream_id": "<stream-1>"
+          }
+        },
+        {
+          "event_id": "<turn-1>:tool_use:1",
+          "turn_id": "<turn-1>",
+          "kind": "tool_use",
+          "status": "error",
+          "primary_message_id": "tool_use_<stream-1>_call_invalid",
+          "source_message_ids": [
+            "tool_use_<stream-1>_call_invalid"
+          ],
+          "target_message_id": "",
+          "tool_call_id": "call_invalid",
+          "segment_group_index": null,
+          "phase_id": "",
+          "started_at": "<time>",
+          "completed_at": "<time>",
+          "payload": {
+            "tool_name": "read_file",
+            "input": {
+              "bogus": 1
+            },
+            "input_json": "{\"bogus\":1}",
+            "approval_state": "auto",
+            "summary": "Read",
+            "parent_stream_id": "<stream-1>"
+          }
+        }
+      ],
+      "terminalStatus": "complete",
+      "durability": {
+        "state": "saved",
+        "reason": null,
+        "repairDurable": null,
+        "artifactId": null
+      }
+    }
+  ],
+  "checkpoints": [
+    {
+      "after": "started",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "row",
+          "row_id": "row:<receipt-2>:user_prompt:0",
+          "turn_id": "<receipt-2>",
+          "message_id": "user_<receipt-2>",
+          "text": "Read a file that is not there."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "thinking_status",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Read a file that is not there."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "phase_started",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Read a file that is not there."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "tool_use",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Read a file that is not there."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_missing",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_missing",
+          "tool_call_id": "call_missing",
+          "status": "running",
+          "tool_name": "read_file",
+          "duplicate_tool_use_count": 0,
+          "input": "{\"path\":\"notes/none.txt\"}"
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "phase_completed",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Read a file that is not there."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_missing",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_missing",
+          "tool_call_id": "call_missing",
+          "status": "running",
+          "tool_name": "read_file",
+          "duplicate_tool_use_count": 0,
+          "input": "{\"path\":\"notes/none.txt\"}"
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "phase_started",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Read a file that is not there."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_missing",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_missing",
+          "tool_call_id": "call_missing",
+          "status": "running",
+          "tool_name": "read_file",
+          "duplicate_tool_use_count": 0,
+          "input": "{\"path\":\"notes/none.txt\"}"
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "tool_result",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Read a file that is not there."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_missing",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_missing",
+          "tool_call_id": "call_missing",
+          "status": "errored",
+          "tool_name": "read_file",
+          "error_code": "CMP-TOOL-0004",
+          "result_is_error": true,
+          "duplicate_tool_use_count": 0,
+          "input": "{\"path\":\"notes/none.txt\"}",
+          "text": "Tool 'read_file' failed: path does not exist: notes/none.txt."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "tool_result",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Read a file that is not there."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_missing",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_missing",
+          "tool_call_id": "call_missing",
+          "status": "errored",
+          "tool_name": "read_file",
+          "error_code": "CMP-TOOL-0004",
+          "result_is_error": true,
+          "duplicate_tool_use_count": 0,
+          "input": "{\"path\":\"notes/none.txt\"}",
+          "text": "Tool 'read_file' failed: path does not exist: notes/none.txt."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "phase_completed",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Read a file that is not there."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_missing",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_missing",
+          "tool_call_id": "call_missing",
+          "status": "errored",
+          "tool_name": "read_file",
+          "error_code": "CMP-TOOL-0004",
+          "result_is_error": true,
+          "duplicate_tool_use_count": 0,
+          "input": "{\"path\":\"notes/none.txt\"}",
+          "text": "Tool 'read_file' failed: path does not exist: notes/none.txt."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "thinking_status",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Read a file that is not there."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_missing",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_missing",
+          "tool_call_id": "call_missing",
+          "status": "errored",
+          "tool_name": "read_file",
+          "error_code": "CMP-TOOL-0004",
+          "result_is_error": true,
+          "duplicate_tool_use_count": 0,
+          "input": "{\"path\":\"notes/none.txt\"}",
+          "text": "Tool 'read_file' failed: path does not exist: notes/none.txt."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "phase_started",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Read a file that is not there."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_missing",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_missing",
+          "tool_call_id": "call_missing",
+          "status": "errored",
+          "tool_name": "read_file",
+          "error_code": "CMP-TOOL-0004",
+          "result_is_error": true,
+          "duplicate_tool_use_count": 0,
+          "input": "{\"path\":\"notes/none.txt\"}",
+          "text": "Tool 'read_file' failed: path does not exist: notes/none.txt."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "tool_use",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Read a file that is not there."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_missing",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_missing",
+          "tool_call_id": "call_missing",
+          "status": "errored",
+          "tool_name": "read_file",
+          "error_code": "CMP-TOOL-0004",
+          "result_is_error": true,
+          "duplicate_tool_use_count": 0,
+          "input": "{\"path\":\"notes/none.txt\"}",
+          "text": "Tool 'read_file' failed: path does not exist: notes/none.txt."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_invalid",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_invalid",
+          "tool_call_id": "call_invalid",
+          "status": "running",
+          "tool_name": "read_file",
+          "duplicate_tool_use_count": 0,
+          "input": "{\"bogus\":1}"
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "phase_completed",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Read a file that is not there."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_missing",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_missing",
+          "tool_call_id": "call_missing",
+          "status": "errored",
+          "tool_name": "read_file",
+          "error_code": "CMP-TOOL-0004",
+          "result_is_error": true,
+          "duplicate_tool_use_count": 0,
+          "input": "{\"path\":\"notes/none.txt\"}",
+          "text": "Tool 'read_file' failed: path does not exist: notes/none.txt."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_invalid",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_invalid",
+          "tool_call_id": "call_invalid",
+          "status": "running",
+          "tool_name": "read_file",
+          "duplicate_tool_use_count": 0,
+          "input": "{\"bogus\":1}"
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "phase_started",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Read a file that is not there."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_missing",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_missing",
+          "tool_call_id": "call_missing",
+          "status": "errored",
+          "tool_name": "read_file",
+          "error_code": "CMP-TOOL-0004",
+          "result_is_error": true,
+          "duplicate_tool_use_count": 0,
+          "input": "{\"path\":\"notes/none.txt\"}",
+          "text": "Tool 'read_file' failed: path does not exist: notes/none.txt."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_invalid",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_invalid",
+          "tool_call_id": "call_invalid",
+          "status": "running",
+          "tool_name": "read_file",
+          "duplicate_tool_use_count": 0,
+          "input": "{\"bogus\":1}"
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "tool_result",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Read a file that is not there."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_missing",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_missing",
+          "tool_call_id": "call_missing",
+          "status": "errored",
+          "tool_name": "read_file",
+          "error_code": "CMP-TOOL-0004",
+          "result_is_error": true,
+          "duplicate_tool_use_count": 0,
+          "input": "{\"path\":\"notes/none.txt\"}",
+          "text": "Tool 'read_file' failed: path does not exist: notes/none.txt."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_invalid",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_invalid",
+          "tool_call_id": "call_invalid",
+          "status": "errored",
+          "tool_name": "read_file",
+          "error_code": "CMP-LOOP-0016",
+          "result_is_error": true,
+          "duplicate_tool_use_count": 0,
+          "input": "{\"bogus\":1}",
+          "text": "Tool 'read_file' rejected malformed arguments: missing required argument 'path'."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "tool_result",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Read a file that is not there."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_missing",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_missing",
+          "tool_call_id": "call_missing",
+          "status": "errored",
+          "tool_name": "read_file",
+          "error_code": "CMP-TOOL-0004",
+          "result_is_error": true,
+          "duplicate_tool_use_count": 0,
+          "input": "{\"path\":\"notes/none.txt\"}",
+          "text": "Tool 'read_file' failed: path does not exist: notes/none.txt."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_invalid",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_invalid",
+          "tool_call_id": "call_invalid",
+          "status": "errored",
+          "tool_name": "read_file",
+          "error_code": "CMP-LOOP-0016",
+          "result_is_error": true,
+          "duplicate_tool_use_count": 0,
+          "input": "{\"bogus\":1}",
+          "text": "Tool 'read_file' rejected malformed arguments: missing required argument 'path'."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "phase_completed",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Read a file that is not there."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_missing",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_missing",
+          "tool_call_id": "call_missing",
+          "status": "errored",
+          "tool_name": "read_file",
+          "error_code": "CMP-TOOL-0004",
+          "result_is_error": true,
+          "duplicate_tool_use_count": 0,
+          "input": "{\"path\":\"notes/none.txt\"}",
+          "text": "Tool 'read_file' failed: path does not exist: notes/none.txt."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_invalid",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_invalid",
+          "tool_call_id": "call_invalid",
+          "status": "errored",
+          "tool_name": "read_file",
+          "error_code": "CMP-LOOP-0016",
+          "result_is_error": true,
+          "duplicate_tool_use_count": 0,
+          "input": "{\"bogus\":1}",
+          "text": "Tool 'read_file' rejected malformed arguments: missing required argument 'path'."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "thinking_status",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Read a file that is not there."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_missing",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_missing",
+          "tool_call_id": "call_missing",
+          "status": "errored",
+          "tool_name": "read_file",
+          "error_code": "CMP-TOOL-0004",
+          "result_is_error": true,
+          "duplicate_tool_use_count": 0,
+          "input": "{\"path\":\"notes/none.txt\"}",
+          "text": "Tool 'read_file' failed: path does not exist: notes/none.txt."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_invalid",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_invalid",
+          "tool_call_id": "call_invalid",
+          "status": "errored",
+          "tool_name": "read_file",
+          "error_code": "CMP-LOOP-0016",
+          "result_is_error": true,
+          "duplicate_tool_use_count": 0,
+          "input": "{\"bogus\":1}",
+          "text": "Tool 'read_file' rejected malformed arguments: missing required argument 'path'."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "phase_started",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Read a file that is not there."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_missing",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_missing",
+          "tool_call_id": "call_missing",
+          "status": "errored",
+          "tool_name": "read_file",
+          "error_code": "CMP-TOOL-0004",
+          "result_is_error": true,
+          "duplicate_tool_use_count": 0,
+          "input": "{\"path\":\"notes/none.txt\"}",
+          "text": "Tool 'read_file' failed: path does not exist: notes/none.txt."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_invalid",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_invalid",
+          "tool_call_id": "call_invalid",
+          "status": "errored",
+          "tool_name": "read_file",
+          "error_code": "CMP-LOOP-0016",
+          "result_is_error": true,
+          "duplicate_tool_use_count": 0,
+          "input": "{\"bogus\":1}",
+          "text": "Tool 'read_file' rejected malformed arguments: missing required argument 'path'."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "phase_completed",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Read a file that is not there."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_missing",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_missing",
+          "tool_call_id": "call_missing",
+          "status": "errored",
+          "tool_name": "read_file",
+          "error_code": "CMP-TOOL-0004",
+          "result_is_error": true,
+          "duplicate_tool_use_count": 0,
+          "input": "{\"path\":\"notes/none.txt\"}",
+          "text": "Tool 'read_file' failed: path does not exist: notes/none.txt."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_invalid",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_invalid",
+          "tool_call_id": "call_invalid",
+          "status": "errored",
+          "tool_name": "read_file",
+          "error_code": "CMP-LOOP-0016",
+          "result_is_error": true,
+          "duplicate_tool_use_count": 0,
+          "input": "{\"bogus\":1}",
+          "text": "Tool 'read_file' rejected malformed arguments: missing required argument 'path'."
+        },
+        {
+          "kind": "assistant_text",
+          "drawn_from": "row",
+          "row_id": "row:assistant_text:<turn-1>:0",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>_seg0",
+          "assistant_phase": "final_answer",
+          "segment": 0,
+          "text": "I could not read it."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "thinking_status",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Read a file that is not there."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_missing",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_missing",
+          "tool_call_id": "call_missing",
+          "status": "errored",
+          "tool_name": "read_file",
+          "error_code": "CMP-TOOL-0004",
+          "result_is_error": true,
+          "duplicate_tool_use_count": 0,
+          "input": "{\"path\":\"notes/none.txt\"}",
+          "text": "Tool 'read_file' failed: path does not exist: notes/none.txt."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_invalid",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_invalid",
+          "tool_call_id": "call_invalid",
+          "status": "errored",
+          "tool_name": "read_file",
+          "error_code": "CMP-LOOP-0016",
+          "result_is_error": true,
+          "duplicate_tool_use_count": 0,
+          "input": "{\"bogus\":1}",
+          "text": "Tool 'read_file' rejected malformed arguments: missing required argument 'path'."
+        },
+        {
+          "kind": "assistant_text",
+          "drawn_from": "row",
+          "row_id": "row:assistant_text:<turn-1>:0",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>_seg0",
+          "assistant_phase": "final_answer",
+          "segment": 0,
+          "text": "I could not read it."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "complete",
+      "phase": "ending",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "row",
+          "row_id": "row:<turn-1>:user_prompt:0",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "text": "Read a file that is not there."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_missing",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_missing",
+          "tool_call_id": "call_missing",
+          "status": "errored",
+          "tool_name": "read_file",
+          "error_code": "CMP-TOOL-0004",
+          "raw_terminal": "errored",
+          "result_is_error": true,
+          "duplicate_tool_use_count": 1,
+          "input": "{\"path\":\"notes/none.txt\"}",
+          "text": "Tool 'read_file' failed: path does not exist: notes/none.txt."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_invalid",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_invalid",
+          "tool_call_id": "call_invalid",
+          "status": "errored",
+          "tool_name": "read_file",
+          "error_code": "CMP-LOOP-0016",
+          "raw_terminal": "errored",
+          "result_is_error": true,
+          "duplicate_tool_use_count": 1,
+          "input": "{\"bogus\":1}",
+          "text": "Tool 'read_file' rejected malformed arguments: missing required argument 'path'."
+        },
+        {
+          "kind": "assistant_text",
+          "drawn_from": "row",
+          "row_id": "row:assistant_text:<turn-1>:0",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "assistant_phase": "final_answer",
+          "segment": 0,
+          "text": "I could not read it."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "settled",
+      "phase": "terminal",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "row",
+          "row_id": "row:<turn-1>:user_prompt:0",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "text": "Read a file that is not there."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_missing",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_missing",
+          "tool_call_id": "call_missing",
+          "status": "errored",
+          "tool_name": "read_file",
+          "error_code": "CMP-TOOL-0004",
+          "raw_terminal": "errored",
+          "result_is_error": true,
+          "duplicate_tool_use_count": 1,
+          "input": "{\"path\":\"notes/none.txt\"}",
+          "text": "Tool 'read_file' failed: path does not exist: notes/none.txt."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_invalid",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_invalid",
+          "tool_call_id": "call_invalid",
+          "status": "errored",
+          "tool_name": "read_file",
+          "error_code": "CMP-LOOP-0016",
+          "raw_terminal": "errored",
+          "result_is_error": true,
+          "duplicate_tool_use_count": 1,
+          "input": "{\"bogus\":1}",
+          "text": "Tool 'read_file' rejected malformed arguments: missing required argument 'path'."
+        },
+        {
+          "kind": "assistant_text",
+          "drawn_from": "row",
+          "row_id": "row:assistant_text:<turn-1>:0",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "assistant_phase": "final_answer",
+          "segment": 0,
+          "text": "I could not read it."
+        }
+      ],
+      "decisions": []
+    }
+  ],
+  "stored": {
+    "rows": [
+      {
+        "kind": "user_bubble",
+        "drawn_from": "row",
+        "row_id": "row:<turn-1>:user_prompt:0",
+        "turn_id": "<turn-1>",
+        "message_id": "user_<stream-1>",
+        "text": "Read a file that is not there."
+      },
+      {
+        "kind": "tool_call",
+        "drawn_from": "row",
+        "row_id": "row:tool_call:<turn-1>:call_missing",
+        "turn_id": "<turn-1>",
+        "message_id": "tool_use_<stream-1>_call_missing",
+        "tool_call_id": "call_missing",
+        "status": "errored",
+        "tool_name": "read_file",
+        "error_code": "CMP-TOOL-0004",
+        "raw_terminal": "errored",
+        "result_is_error": true,
+        "duplicate_tool_use_count": 1,
+        "input": "{\"path\":\"notes/none.txt\"}",
+        "text": "Tool 'read_file' failed: path does not exist: notes/none.txt."
+      },
+      {
+        "kind": "tool_call",
+        "drawn_from": "row",
+        "row_id": "row:tool_call:<turn-1>:call_invalid",
+        "turn_id": "<turn-1>",
+        "message_id": "tool_use_<stream-1>_call_invalid",
+        "tool_call_id": "call_invalid",
+        "status": "errored",
+        "tool_name": "read_file",
+        "error_code": "CMP-LOOP-0016",
+        "raw_terminal": "errored",
+        "result_is_error": true,
+        "duplicate_tool_use_count": 1,
+        "input": "{\"bogus\":1}",
+        "text": "Tool 'read_file' rejected malformed arguments: missing required argument 'path'."
+      },
+      {
+        "kind": "assistant_text",
+        "drawn_from": "row",
+        "row_id": "row:assistant_text:<turn-1>:0",
+        "turn_id": "<turn-1>",
+        "message_id": "assistant_<stream-1>",
+        "assistant_phase": "final_answer",
+        "segment": 0,
+        "text": "I could not read it."
+      }
+    ]
+  },
+  "reopened": {
+    "rows": [
+      {
+        "kind": "user_bubble",
+        "drawn_from": "row",
+        "row_id": "row:<turn-1>:user_prompt:0",
+        "turn_id": "<turn-1>",
+        "message_id": "user_<stream-1>",
+        "text": "Read a file that is not there."
+      },
+      {
+        "kind": "tool_call",
+        "drawn_from": "row",
+        "row_id": "row:tool_call:<turn-1>:call_missing",
+        "turn_id": "<turn-1>",
+        "message_id": "tool_use_<stream-1>_call_missing",
+        "tool_call_id": "call_missing",
+        "status": "errored",
+        "tool_name": "read_file",
+        "error_code": "CMP-TOOL-0004",
+        "raw_terminal": "errored",
+        "result_is_error": true,
+        "duplicate_tool_use_count": 1,
+        "input": "{\"path\":\"notes/none.txt\"}",
+        "text": "Tool 'read_file' failed: path does not exist: notes/none.txt."
+      },
+      {
+        "kind": "tool_call",
+        "drawn_from": "row",
+        "row_id": "row:tool_call:<turn-1>:call_invalid",
+        "turn_id": "<turn-1>",
+        "message_id": "tool_use_<stream-1>_call_invalid",
+        "tool_call_id": "call_invalid",
+        "status": "errored",
+        "tool_name": "read_file",
+        "error_code": "CMP-LOOP-0016",
+        "raw_terminal": "errored",
+        "result_is_error": true,
+        "duplicate_tool_use_count": 1,
+        "input": "{\"bogus\":1}",
+        "text": "Tool 'read_file' rejected malformed arguments: missing required argument 'path'."
+      },
+      {
+        "kind": "assistant_text",
+        "drawn_from": "row",
+        "row_id": "row:assistant_text:<turn-1>:0",
+        "turn_id": "<turn-1>",
+        "message_id": "assistant_<stream-1>",
+        "assistant_phase": "final_answer",
+        "segment": 0,
+        "text": "I could not read it."
+      }
+    ],
+    "decisions": []
+  }
+}

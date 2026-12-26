@@ -31,6 +31,9 @@
 //   note and the dependency report as ports; its command family joins the same owner; its volumes go with a deleted
 //   project; it starts with `start` and stops with `dispose`.
 //
+// - Row 272, project tickets (tickets/ticket-host.js): their operations join the same owner; a chat started from a ticket and an ask about
+//   tickets in a project's own channel get their section; a completed reply is read for suggestions; a deleted project's tickets go with it.
+//
 // Names here come from the member store (display names, flattened by the readers); no log line carries one.
 
 const { hostFailure, validParams } = require('../api-contract');
@@ -48,6 +51,7 @@ const { createMilestonePulse } = require('./milestone-pulse');
 const { createProjectSettings } = require('./project-settings');
 const { createProjectSettingsStore } = require('./project-settings-store');
 const { activeProjectRole, effectiveProjectRole, roleAtLeast } = require('./project-visibility');
+const { createTicketHost } = require('./tickets/ticket-host');
 const { createTeamTurnContext } = require('./turn-context');
 const { createUnifiedSearch } = require('./unified-search');
 const { createProjectFileSingleRoute } = require('./project-file-single-route');
@@ -110,9 +114,12 @@ function createTeamCollabHost({
   const pulse = createMilestonePulse({ settings, post: hostPost, logger, clock });
   const stopMilestones = approvals.onMilestone(pulse.note);
   const roleOf = (live, projectId) => activeProjectRole(directory, live, projectId);
+  const tickets = createTicketHost({ userDataPath: config.userDataPath, members: store, audit: (entry) => approvals.append(entry), authorize, publish,
+    chat: () => chat()?.store ?? null, backend, channelAudience: (channelId) => chat()?.channelAudience?.(channelId) ?? new Set(), sessionAudience,
+    nameOf, logger, clock, env });
   // Row 223 Phase 5: review policies and the durable approval wait (review-wiring.js).
   const reviewWiring = createReviewWiring({ config, settings, writersOf, isWriter, approvals, nameOf, folders, pool, backend, publish, clock,
-    logger, env, directory, authorize, single: () => attempt(() => files()?.single ?? null) });
+    logger, env, directory, authorize, single: () => attempt(() => files()?.single ?? null), onChangeRecorded: tickets.noteChange });
   const changes = reviewWiring.changes;
   const singleRoute = createProjectFileSingleRoute({ single: () => attempt(() => files()?.single ?? null), changes: () => changes, logger });
 
@@ -154,7 +161,7 @@ function createTeamCollabHost({
   const fileTools = (projectId) => config.team?.fileTools === true && attempt(() => folders.locate(projectId)?.ok === true, false);
   const brain = createProjectBrain({ store: brainStore, directory, audit: (entry) => approvals.append(entry), chat: () => chat()?.store ?? null,
     backend, authorize, folders, fileTools, nameOf, logger, clock, enabled: brainOn });
-  const turnContext = createTeamTurnContext({ store, brain: (projectId) => brain.blockFor(projectId) });
+  const turnContext = createTeamTurnContext({ store, brain: (projectId) => brain.blockFor(projectId), ticket: tickets.forChat });
 
   // Catch me up on a Project Chat: the row as of now, the conversation's readers, its transcript.
   const conversations = Object.freeze({
@@ -182,7 +189,7 @@ function createTeamCollabHost({
     enabled: require('./channel-jenny').channelJennyEnabled(env), brain: (projectId) => brain.blockFor(projectId),
     conversations, recapEnabled: brainOn,
     // Row 223 Phase 7 C5: the board ports the board host hands the backend (boards/board-turn-ports.js), read lazily.
-    boards: () => attempt(() => backend()?.channelBoards ?? null),
+    boards: () => attempt(() => backend()?.channelBoards ?? null), projectTickets: tickets.channel,
     // Row 226: the models a channel may pick, offered by a connected PC now (the pool's own list, read per check).
     offered: () => attempt(() => pool()?.turnRoute?.offeredModels?.(), null) ?? [],
   });
@@ -243,6 +250,7 @@ function createTeamCollabHost({
     chat: () => chat()?.store ?? null,
     hostPost,
     speakers,
+    ticketWork: tickets.work,
     conversationCreated: ({ sessionId, projectId, memberId }) => {
       if (projectId) pulse.note({ event: 'conversation', projectId, actorMemberId: memberId, sessionId });
     },
@@ -257,17 +265,18 @@ function createTeamCollabHost({
   return Object.freeze({
     // The families the team commands route to (createTeamCommands `settings`), in order: the settings, the brain, the
     // conversation recap, the Changes and, when on, the search.
-    settings: [settings, brain, catchUp, changes, search, execution?.commands].filter(Boolean), roleOf, teamCollab, turnContext, projectWriters: writersOf,
-    routes: singleRoute,
+    settings: [settings, brain, catchUp, changes, search, tickets.commands, execution?.commands].filter(Boolean), roleOf, teamCollab, turnContext, projectWriters: writersOf,
+    routes: singleRoute, filesPlaced: changes.placed,
     // Row 225 wave 4: the sensitive names a project carries, for the folders, the upload and the projects list.
     carriedOf: (projectId) => settings.carriedOf(projectId),
     carriedNames: (projectId) => settings.carriedNamesOf(projectId),
     // Row 223 Phase 5: the router's approvals gain `review`; the backend gets the turn context, review and parking ports.
     withReview: reviewWiring.withReview,
-    attach: (host) => [turnContext.attach(host), ...reviewWiring.attach(host)],
+    attach: (host) => [turnContext.attach(host), tickets.attach(host), ...reviewWiring.attach(host)],
     jenny: () => jennyPort,
     // The deleter's step: a deleted project's settings, brain and change copies go with it; true when all are gone.
     removeProject: (projectId) => [settingsStore.remove(projectId), brainStore.remove(projectId), changes.removeProject(projectId),
+      tickets.removeProject(projectId),
       execution ? execution.removeProject(projectId) : true].every(Boolean),
     // Row 145 E1: what the execution wiring reads (modes, names) and its dependency report's announce.
     executionOf: (projectId) => settings.executionOf(projectId), projectNames,
@@ -277,13 +286,14 @@ function createTeamCollabHost({
       attempt(() => folders?.sweepWrites?.());
       attempt(() => briefs.start());
       attempt(() => execution?.start());
-      return settingsStore.prune(isLive) + brainStore.prune(isLive) + changes.prune(isLive);
+      return settingsStore.prune(isLive) + brainStore.prune(isLive) + changes.prune(isLive) + tickets.start(isLive);
     },
     dispose() {
       attempt(stopMilestones);
       jenny.dispose();
       briefs.dispose();
       pulse.dispose();
+      tickets.dispose();
       return execution?.dispose();
     },
   });

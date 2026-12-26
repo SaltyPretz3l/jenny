@@ -192,6 +192,31 @@ def test_the_first_boundary_wins() -> None:
     assert outcomes[1].metadata["turn_boundary_not_executed"] is True
 
 
+def test_offers_made_together_each_run_up_to_three() -> None:
+    kernel = _BoundaryKernel({"propose_session": OFFER_METADATA})
+    boundary, outcomes, iteration_calls, *_rest = _run(
+        kernel, ["propose_session", "propose_session", "read_file", "propose_session"]
+    )
+    assert boundary == tb.TurnBoundary("awaiting_proposal", PROPOSAL_ID)
+    assert kernel.executed == ["propose_session"] * 2  # another tool still ends the batch
+    assert [o.success for o in outcomes] == [True, True, False, False]
+    assert len(iteration_calls) == 4
+
+    kernel = _BoundaryKernel({"propose_session": OFFER_METADATA})
+    boundary, outcomes, *_rest = _run(kernel, ["propose_session"] * 5)
+    assert boundary is not None
+    assert kernel.executed == ["propose_session"] * tb.MAX_OFFERS_PER_BATCH
+    assert [o.success for o in outcomes] == [True, True, True, False, False]
+
+
+def test_nothing_runs_after_a_completed_handoff_not_even_an_offer() -> None:
+    kernel = _BoundaryKernel(
+        {"propose_session": OFFER_METADATA, "complete_session_handoff": HANDOFF_METADATA}
+    )
+    _run(kernel, ["complete_session_handoff", "propose_session"])
+    assert kernel.executed == ["complete_session_handoff"]
+
+
 def test_the_handoff_boundary_stops_the_batch_too() -> None:
     kernel = _BoundaryKernel({"complete_session_handoff": HANDOFF_METADATA})
     boundary, outcomes, *_rest = _run(kernel, ["complete_session_handoff", "read_file"])
@@ -307,11 +332,11 @@ def test_the_loop_stops_without_another_generation_and_keeps_the_preamble(tmp_pa
     decision = _decide(router)
 
     assert engine.calls == 1
-    assert router.executed == ["propose_session"]
+    assert router.executed == ["propose_session"] * 2  # each offer gets its card
     assert decision.turn_boundary == tb.TurnBoundary("awaiting_proposal", PROPOSAL_ID)
     assert decision.response_text == "Offering a choice."
     assert decision.resumable_stop is None
-    assert [o.success for o in decision.tool_results] == [True, False]
+    assert [o.success for o in decision.tool_results] == [True, True]
 
 
 def test_a_turn_may_end_at_the_boundary_with_no_visible_text(tmp_path: Any) -> None:

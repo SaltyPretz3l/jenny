@@ -9,10 +9,10 @@ const vm = require('node:vm');
 const { spawnSync } = require('node:child_process');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
-const BUILD_CLI = path.join(REPO_ROOT, 'scripts', 'i18n', 'build-catalogs.js');
 const VALIDATE_CLI = path.join(REPO_ROOT, 'scripts', 'i18n', 'validate-catalogs.js');
 const PASS_CLI = path.join(REPO_ROOT, 'scripts', 'i18n', 'translation-pass.js');
 const { applyTranslations, computeWorklist, englishDigest } = require('../scripts/i18n/translation-pass');
+const { parseCatalog } = require('../scripts/i18n/catalog-format');
 const I18N_SOURCE = fs.readFileSync(path.join(REPO_ROOT, 'shared', 'i18n-utils.js'), 'utf8');
 const createdFixtures = [];
 
@@ -74,84 +74,32 @@ function expectValidationFailure(mutate, pattern, ...extraArgs) {
   assert.match(result.stderr, pattern);
 }
 
-test('catalog build is byte-deterministic across repeated runs', () => {
-  const root = validFixture();
-  const first = run(BUILD_CLI, root);
-  assert.equal(first.status, 0, first.stdout + first.stderr);
-  const before = new Map(
-    fs.readdirSync(root)
-      .filter((name) => name.endsWith('.catalog.js'))
-      .map((name) => [name, fs.readFileSync(path.join(root, name))])
-  );
-
-  const second = run(BUILD_CLI, root);
-  assert.equal(second.status, 0, second.stdout + second.stderr);
-  assert.deepEqual(
-    [...before.keys()],
-    fs.readdirSync(root).filter((name) => name.endsWith('.catalog.js'))
-  );
-  for (const [name, bytes] of before) assert.deepEqual(fs.readFileSync(path.join(root, name)), bytes, name);
+test('each locale ships once, as JSON: no generated script copy and no generator', () => {
+  const names = fs.readdirSync(path.join(REPO_ROOT, 'locales'));
+  assert.deepEqual(names.filter((name) => !name.endsWith('.json')), []);
+  assert.ok(names.includes('en.json') && names.includes('qps-ploc.json'));
+  assert.equal(fs.existsSync(path.join(REPO_ROOT, 'scripts', 'i18n', 'build-catalogs.js')), false);
 });
 
-test('generated pseudolocale script loads through the browser i18n global', () => {
-  const root = fixture();
-  for (const tag of ['en', 'qps-ploc']) {
-    fs.copyFileSync(path.join(REPO_ROOT, 'locales', `${tag}.json`), path.join(root, `${tag}.json`));
-  }
-  const result = run(BUILD_CLI, root);
-  assert.equal(result.status, 0, result.stdout + result.stderr);
-
-  const raw = JSON.parse(fs.readFileSync(path.join(root, 'qps-ploc.json'), 'utf8'));
-  const strings = raw.strings || raw;
+test('the pseudolocale JSON loads through the browser i18n global as the boot locale hands it over', () => {
+  const raw = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'locales', 'qps-ploc.json'), 'utf8'));
+  const strings = parseCatalog(raw, 'qps-ploc');
   const context = vm.createContext({ Intl });
   vm.runInContext(I18N_SOURCE, context);
-  vm.runInContext(fs.readFileSync(path.join(root, 'qps-ploc.catalog.js'), 'utf8'), context);
+  // services/main/boot-locale.js sends JSON text; renderer/shared/i18n-bootstrap.js parses it in the page.
+  context.catalogJson = JSON.stringify(strings);
+  assert.equal(vm.runInContext("jennyI18n.load({ tag: 'qps-ploc', strings: JSON.parse(catalogJson) })", context), true);
 
   assert.equal(context.jennyI18n.tag(), 'qps-ploc');
-  assert.equal(
-    context.jennyI18n.t('settings.about.version', 'x'),
-    strings['settings.about.version']
-  );
+  assert.equal(context.jennyI18n.t('settings.about.version', 'x'), strings['settings.about.version']);
 });
 
-test('catalog build removes scripts without a matching JSON catalog', () => {
-  const root = fixture();
-  writeCatalog(root, 'en', { greeting: 'Hello' });
-  fs.writeFileSync(path.join(root, 'orphan.catalog.js'), 'stale\n', 'utf8');
-
-  const result = run(BUILD_CLI, root);
-  assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.equal(fs.existsSync(path.join(root, 'orphan.catalog.js')), false);
-  assert.equal(fs.existsSync(path.join(root, 'en.catalog.js')), true);
-});
-
-test('catalog writes retry a transient lock and leave unchanged catalogs alone', () => {
-  // 2026-12-14 review F11: one UNKNOWN open of qps-ploc.catalog.js failed the build.
-  const { writeCatalogFile } = require('../scripts/i18n/build-catalogs');
-  const root = fixture();
-  const target = path.join(root, 'en.catalog.js');
-  let renameFailures = 1;
-  const pauses = [];
-  const flaky = {
-    ...fs,
-    renameSync(from, to) {
-      if (renameFailures > 0) {
-        renameFailures -= 1;
-        throw Object.assign(new Error('locked'), { code: 'UNKNOWN' });
-      }
-      return fs.renameSync(from, to);
-    },
-  };
-
-  assert.equal(writeCatalogFile(target, 'one\n', { fsImpl: flaky, pause: (ms) => pauses.push(ms) }), true);
-  assert.equal(fs.readFileSync(target, 'utf8'), 'one\n');
-  assert.deepEqual(pauses, [50]);
-  assert.equal(writeCatalogFile(target, 'one\n', { fsImpl: flaky }), false, 'unchanged: not rewritten');
-  assert.deepEqual(fs.readdirSync(root), ['en.catalog.js'], 'no temporary file left behind');
-
-  const stuck = { ...fs, renameSync() { throw Object.assign(new Error('denied'), { code: 'ENOSPC' }); } };
-  assert.throws(() => writeCatalogFile(target, 'two\n', { fsImpl: stuck, pause: () => {} }), /denied/);
-  assert.deepEqual(fs.readdirSync(root), ['en.catalog.js']);
+test('parseCatalog accepts the flat and wrapped shapes and refuses a foreign tag or a non-string', () => {
+  assert.deepEqual(parseCatalog({ a: 'b' }, 'de'), { a: 'b' });
+  assert.deepEqual(parseCatalog({ tag: 'de', strings: { a: 'b' } }, 'de'), { a: 'b' });
+  assert.throws(() => parseCatalog({ tag: 'fr', strings: {} }, 'de'), /tag must match/);
+  assert.throws(() => parseCatalog({ a: 1 }, 'de'), /a: value must be a string/);
+  assert.throws(() => parseCatalog([], 'de'), /JSON object/);
 });
 
 test('validator warns about a missing key by default (runtime falls back to English)', () => {
@@ -283,14 +231,11 @@ test('validator catches a wrong plural category set', () => {
 });
 
 for (const invalid of [[], { tag: 'wrong', strings: {} }, { strings: [] }, { key: 2 }]) {
-  test(`builder and validator reject the same catalog schema: ${JSON.stringify(invalid)}`, () => {
+  test(`the validator rejects a malformed catalog schema: ${JSON.stringify(invalid)}`, () => {
     const root = fixture();
     fs.writeFileSync(path.join(root, 'en.json'), JSON.stringify(invalid));
-    const built = run(BUILD_CLI, root);
     const validated = run(VALIDATE_CLI, root);
-    assert.equal(built.status, 1);
     assert.equal(validated.status, 1);
-    assert.match(built.stderr, /must (?:be|match)/);
     assert.match(validated.stdout + validated.stderr, /must (?:be|match)/);
   });
 }

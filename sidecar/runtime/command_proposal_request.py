@@ -21,6 +21,7 @@ from sidecar.runtime.continuation_context import (
     continuation_context_from_params,
 )
 from sidecar.runtime.execution_context import ExecutionContext, execution_context_from_params
+from sidecar.runtime.tool_hook_admission import tool_hooks_from_params
 
 COMMAND_PROPOSAL_VERSION = 1
 SCHEMA_VERSION = 1
@@ -68,6 +69,7 @@ _TOP_KEYS = frozenset(
         "runtime_operation_context",
         "binding",
         "input",
+        "tool_hooks",
     }
 )
 _REQUIRED_KEYS = frozenset(
@@ -144,6 +146,7 @@ class CommandProposalRequest:
     timeout_seconds: int
     expected_exit_codes: tuple[int, ...]
     purpose: str
+    tool_hooks: tuple[str, ...] = ()
 
     def tool_arguments(self) -> dict[str, Any]:
         """The exact ``run_command`` arguments: nothing added, nothing dropped."""
@@ -306,6 +309,10 @@ def parse_command_proposal_params(  # noqa: C901, PLR0912, PLR0915
             raise CommandProposalRefusal("runtime_operation_context_invalid") from error
         if continuation is None or continuation.turn_id != turn_id:
             raise CommandProposalRefusal("runtime_operation_context_invalid")
+    try:
+        tool_hooks = tool_hooks_from_params(params)
+    except ValueError as error:
+        raise CommandProposalRefusal("field_tool_hooks") from error
     return CommandProposalRequest(
         request_id=request_id,
         trace_id=trace_id,
@@ -328,6 +335,7 @@ def parse_command_proposal_params(  # noqa: C901, PLR0912, PLR0915
         timeout_seconds=timeout,
         expected_exit_codes=exit_codes,
         purpose=purpose,
+        tool_hooks=tool_hooks,
     )
 
 

@@ -322,6 +322,34 @@ test('read_only_auto_allow is an optional digest-covered boolean on both transpo
   }
 });
 
+test('disabled_tools is an optional sorted narrowing list kept out of both digests', () => {
+  for (const base of [V1_DOCS_ROW, SSE_ROW]) {
+    const normalized = normalizedServerConfig({ ...base, disabled_tools: ['b', 'a', 'a'] });
+    assert.equal(normalized.ok, true);
+    assert.deepEqual(normalized.value.disabled_tools, ['a', 'b']);
+    assert.deepEqual(projectServerConfig({ ...normalized.value, enabled: true }).disabled_tools, ['a', 'b']);
+    assert.equal(configurationDigest({ ...base, disabled_tools: ['b', 'a', 'a'] }), configurationDigest(base));
+    // An empty list is stored as absent.
+    assert.equal('disabled_tools' in normalizedServerConfig({ ...base, disabled_tools: [] }).value, false);
+  }
+  assert.equal(configurationDigest(V1_DOCS_ROW), V1_DOCS_DIGEST);
+  const tooMany = Array.from({ length: 257 }, (_, index) => `t${index}`);
+  for (const value of ['a', [1], [''], ['x'.repeat(129)], ['bad\nname'], tooMany, [['a']], {}, null]) {
+    assert.deepEqual(normalizedServerConfig({ ...V1_DOCS_ROW, disabled_tools: value }),
+      { ok: false, reason: 'disabled_tools_invalid' });
+  }
+});
+
+test('a row with disabled_tools loads and validates under its unchanged approved trust', () => {
+  const row = { ...V1_DOCS_ROW, disabled_tools: ['b', 'a'] };
+  const checked = validateDocument({ mcp_config_schema_version: 2, mcp_sse_enabled: false, mcp_servers: [{
+    ...row, enabled: true, trust: { status: 'approved', configuration_digest: V1_DOCS_DIGEST,
+      advertised_tools_digest: 'a'.repeat(64), advertised_prompts_digest: '', reviewed_at: '2026-10-14T00:00:00Z' },
+  }] });
+  assert.equal(checked.ok, true);
+  assert.deepEqual(checked.value.mcp_servers[0].disabled_tools, ['a', 'b']);
+});
+
 function promptDocument(prompts, trustOverrides = {}) {
   const row = { ...V1_DOCS_ROW, enabled: true, prompts, trust: {
     status: 'approved', configuration_digest: V1_DOCS_DIGEST, advertised_tools_digest: 'a'.repeat(64),
@@ -412,4 +440,11 @@ test('advertised prompt digest defaults to empty and validates without coercion'
     assert.deepEqual(validateDocument(promptDocument([], { advertised_prompts_digest: digest })),
       { ok: false, reason: 'trust_record_invalid' });
   }
+});
+
+test('of two names with one tool prefix in a restored or edited file only the first runs (JB-569)', () => {
+  const enabledOf = (...rows) => validateDocument({ mcp_config_schema_version: MCP_CONFIG_SCHEMA_VERSION, mcp_sse_enabled: false,
+    mcp_servers: rows.map(([name, enabled]) => ({ ...currentServer({ name }), enabled })) }).value.mcp_servers.filter((row) => row.enabled).map((row) => row.name);
+  assert.deepEqual(enabledOf(['Docs', true], ['docs', true], ['other', true]), ['Docs', 'other']);
+  assert.deepEqual(enabledOf(['Docs', false], ['docs', true]), ['docs'], 'one that is off takes no name away');
 });

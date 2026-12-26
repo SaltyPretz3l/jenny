@@ -70,9 +70,11 @@
     const field = () => o.field();
 
     function stamp(el, path) {
+      const line = el.getAttribute('data-chat-path-line') || (/:(\d{1,7})(?::\d+)?$/.exec(el.dataset.mdFile || el.textContent.trim()) || [])[1] || '';
       for (const name of el.getAttributeNames()) if (name.startsWith('data-chat-path')) el.removeAttribute(name);
-      if (el.localName === 'code') el.classList.add('chat-inline-path');
+      if (el.localName === 'code' || el.localName === 'a') el.classList.add('chat-inline-path');
       Object.entries({ 'data-team-path': path, role: 'link', tabindex: '0', title: jt('team.paths.open', 'Open {path}', { path }) }).forEach(([k, v]) => el.setAttribute(k, v));
+      if (Number(line) >= 1) el.dataset.teamLine = line; // the line the answer named: the file opens there
     }
 
     /** True when `el` of the popover's markup is now a chip. */
@@ -81,6 +83,7 @@
       let path = '';
       if (el.classList.contains('tool-path-chip') || el.classList.contains('chat-inline-path')) path = el.getAttribute('data-chat-path-kind') === 'dir' ? '' : isProjectPath(el.getAttribute('data-chat-path-open'));
       else if (el.localName === 'code' && el.closest('.chat-bubble-markdown, .team-msg__text') && !el.closest('pre, a, button')) path = codePath(el.textContent);
+      else if (el.localName === 'a' && el.dataset.mdFile && !el.hasAttribute('href')) path = isProjectPath(el.dataset.mdFile.replace(/:\d+(?::\d+)?$/, '')); // a named link to a project file (shared/safe-markdown.js)
       if (!path) return false;
       stamp(el, path);
       return true;
@@ -90,12 +93,12 @@
     function mark(box) {
       if (!box || disposed || typeof box.querySelectorAll !== 'function') return;
       marked.add(box);
-      if (enabled()) box.querySelectorAll('.team-msg__text code:not([data-team-path])').forEach(adopt);
+      if (enabled()) box.querySelectorAll('.team-msg__text :is(code, a[data-md-file]):not([data-team-path])').forEach(adopt);
     }
 
     function openFile(chip) {
       const files = explorer();
-      if (enabled() && files) files.open({ teamId: o.teamId, projectId: o.projectId, projectName: o.projectName(), path: chip.dataset.teamPath, from: chip });
+      if (enabled() && files) files.open({ teamId: o.teamId, projectId: o.projectId, projectName: o.projectName(), path: chip.dataset.teamPath, line: Number(chip.dataset.teamLine) || null, from: chip });
     }
 
     function ensureMore(chip) {

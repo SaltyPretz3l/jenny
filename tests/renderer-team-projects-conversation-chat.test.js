@@ -565,3 +565,20 @@ test('T3: Copy with no clipboard says the sentence on the button and in the box'
   assert.equal(copy.getAttribute('aria-label'), 'The message could not be copied.');
   assert.match(box(m), /The message could not be copied\./);
 });
+
+test('a finished reply says whose PC served it, after the words or the heading, and an edited question says so', async (t) => {
+  const reply = (turn, servedBy) => said('a' + turn, 'Done.', turn, { finalized_at: at(1), ...(servedBy ? { served_by: servedBy } : {}) });
+  const messages = [ask('u1', 'One', 'turn_1'), reply('turn_1', DOT),
+    { ...ask('u2', 'Two', 'turn_2'), prompt_edited_at: at(5) }, toolUse('t2', 'turn_2', 'a.js'), reply('turn_2', MAYA),
+    ask('u3', 'Three', 'turn_3'), reply('turn_3', 'member_gone'), ask('u4', 'Four', 'turn_4'), reply('turn_4')];
+  const m = mount(t, { open: { ok: true, snapshot: snapshot({ messages }) } });
+  await flush();
+  const line = (turn) => turnRow(m, turn).querySelector('.team-turn-line').textContent.replace(/[\u2068\u2069]/g, '');
+  assert.match(line('turn_1'), /^Thought for 1s \u00b7 Ran on your PC/);
+  assert.match(line('turn_2'), /^Read a file\u00b7 Ran on Maya\u2019s PC/);
+  assert.match(line('turn_3'), /\u00b7 Ran on a teammate\u2019s PC/);
+  assert.doesNotMatch(line('turn_4'), /Ran on/);
+  const question = (id) => m.q(`.team-msg[data-message-id="${id}"] .team-msg__text`);
+  assert.equal(question('u2').textContent.trim(), 'Two edited');
+  assert.equal(question('u1').textContent.trim(), 'One');
+});

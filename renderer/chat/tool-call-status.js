@@ -57,10 +57,11 @@
     }
 
     // The shell tool stopped the command at its time limit (sidecar timed_out,
-    // older Electron-run timedOut); the row reads Timed out, not Errored.
+    // older Electron-run timedOut, a Docker sandbox receipt's status); the row reads
+    // Timed out, not Errored.
     function readToolTimedOut(metadata) {
       const m = metadata && typeof metadata === 'object' && !Array.isArray(metadata) ? metadata : {};
-      return m.timed_out === true || m.timedOut === true;
+      return m.timed_out === true || m.timedOut === true || normalizeString(m.execution?.status).toLowerCase() === 'timed_out';
     }
 
     const GRANULAR_TOOL_STATUSES = new Set([
@@ -230,6 +231,8 @@
       const p = payload && typeof payload === 'object' ? payload : {};
       const status = normalizeToolStatus(p.status || p.state || p.terminal_status || p.approval_state);
       if (GRANULAR_TOOL_STATUSES.has(status)) return status;
+      // An approved terminal command that was then refused (its folder changed, no free terminal) never ran.
+      if (p.metadata?.result_kind === 'terminal_run' && p.metadata.status === 'refused') return 'blocked';
       if (p.is_error !== true && p.result_is_error !== true) return 'completed';
       const outcome = classifyToolResultOutcome(p);
       // A guard refused the command before it ran; nobody denied anything.
@@ -509,7 +512,7 @@
       const resultSummary = String(resultPayload && (resultPayload.result_summary || resultPayload.summary) || '');
       const toolKind = tcu.normalizeToolKind(toolName);
       const rowName = tcu.getToolRowDisplayName || tcu.getToolDisplayName;
-      const displayToolName = rowName(toolName, payload.tool_display_name);
+      const displayToolName = rowName(toolName, payload.tool_display_name, isRunning);
       const isFileOperation = /^(Write|Edit|Move)$/.test(toolKind);
       const computerStep = normalizeId(toolName) === 'computer' && !isError ? computerStepDisplay()?.computerStepDisplay?.(metadata) : null;
       const failureSummary = isError
@@ -536,9 +539,13 @@
     function runMemberOf({ toolName, payload, status, isError, metadata, durationMs, startedAtMs }, tcu) {
       return {
         tool: toolName, toolLabel: tcu.getToolDisplayName(toolName, payload.tool_display_name), status, isError,
+        // The file an edit wrote, so a run counts files; other steps carry none.
+        ...(/^(Edit|Write)$/.test(tcu.normalizeToolKind(toolName)) ? { path: String(parseInput(payload)?.file_path || parseInput(payload)?.path || '') } : {}),
         lines: tcu.toolRunMemberLines(toolName, status, isError, tcu.getToolLineCounts(toolName, metadata, status, isError)),
         durationMs: Number(durationMs) || 0,
-        label: tcu.formatToolCallSummary(toolName, parseInput(payload)),
+        // The command itself ran out of time: unlike an approval card nobody answered, it ran.
+        ran: tcu.readToolTimedOut(metadata),
+        label: tcu.formatToolCallSummary(toolName, parseInput(payload), { live: true }),
         startedAtMs,
       };
     }

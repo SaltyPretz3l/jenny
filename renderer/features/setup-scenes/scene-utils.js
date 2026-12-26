@@ -198,16 +198,9 @@
   }
 
   async function persistFirstRunMemoryPreference(d, memoryEnabled) {
-    var featuresBridge = (d.jennyShell && d.jennyShell.features) || (d.windowRef && d.windowRef.jennyShell && d.windowRef.jennyShell.features);
-    if (typeof d.saveMemoryPreference === 'function') {
-      var saveRes = await d.saveMemoryPreference(memoryEnabled);
-      if (saveRes && saveRes.ok === false) throw new Error(saveRes.message || 'Could not save memory preference.');
-      return;
-    }
-    if (!memoryEnabled && featuresBridge && typeof featuresBridge.updateSettings === 'function') {
-      var memRes = await featuresBridge.updateSettings({ memory: { takeNotes: false, useInChats: false } });
-      if (memRes && memRes.ok === false) throw new Error(memRes.message || 'Could not save memory preference.');
-    }
+    if (typeof d.saveMemoryPreference !== 'function') return;
+    var saveRes = await d.saveMemoryPreference(memoryEnabled);
+    if (saveRes && saveRes.ok === false) throw new Error(saveRes.message || 'Could not save memory preference.');
   }
 
   return {

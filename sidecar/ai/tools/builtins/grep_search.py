@@ -15,12 +15,12 @@ from sidecar.ai.error_codes import (
     CMP_TOOL_IO_FAILED,
 )
 from sidecar.ai.tools.argument_coercion import bounded_int as _bounded_int
-from sidecar.ai.tools.builtins.file_state import is_binary_extension
 from sidecar.ai.tools.builtins.filesystem_common import SensitiveWalkFilter, workspace_relative_path
 from sidecar.ai.tools.builtins.filesystem_external import (
     external_scope,
     is_external_folder,
-    is_not_local,
+    left_out_items,
+    with_left_out_note,
 )
 from sidecar.ai.tools.builtins.grep_search_client import (
     REGEX_SEARCH_TIMEOUT_SECONDS,
@@ -34,6 +34,7 @@ from sidecar.ai.tools.builtins.grep_search_file import (
     BraceExpansionLimitError,
     FileSearchResult,
     expand_brace_patterns,
+    file_kind,
     iter_candidate_files,
     matches_relative_glob,
 )
@@ -162,7 +163,9 @@ def grep_search_tool(arguments: dict[str, object], workspace: WorkspaceGuard) ->
         return search_state.aborted_by_runtime_budget
 
     scan = _CandidateScan(compiled, workspace, context_lines, search_state, worker, started_at)
-    sensitive = SensitiveWalkFilter(workspace.root, external=is_external_folder(workspace))
+    sensitive = SensitiveWalkFilter(
+        workspace.root, external=external, left_out=left_out_items(workspace),
+    )
     candidates = sensitive.only_allowed(
         _iter_candidate_files(
             search_root,
@@ -180,7 +183,8 @@ def grep_search_tool(arguments: dict[str, object], workspace: WorkspaceGuard) ->
     if ignore_filter is not None:
         search_state.ignored_directories_skipped = skipped_directories
 
-    return sensitive.annotate(_build_result(pattern=query.shown_pattern, state=search_state))
+    result = sensitive.annotate(_build_result(pattern=query.shown_pattern, state=search_state))
+    return replace(result, output=with_left_out_note(result.output, workspace))
 
 
 def _file_match_cap(max_results: int) -> int:
@@ -263,12 +267,9 @@ class _CandidateScan:
         return True
 
     def _run_segment(self, segment: list[Path]) -> bool:
-        binary = [is_binary_extension(path) for path in segment]
-        text_files = [path for path, skip in zip(segment, binary, strict=True) if not skip]
-        if is_external_folder(self.workspace):
-            # Row 252: a cloud file that is only online would be downloaded by reading it. Only
-            # files about to be read pay for the check.
-            text_files = [path for path in text_files if not is_not_local(path)]
+        # One kind per file, in step: only a "text" file has an outcome to take (JB-443).
+        kinds = [file_kind(self.workspace, path) for path in segment]
+        text_files = [path for path, kind in zip(segment, kinds, strict=True) if kind == "text"]
         outcomes = _scan_text_batches(
             self.worker,
             text_files,
@@ -289,10 +290,15 @@ class _CandidateScan:
         def count_binary(path: Path) -> bool:
             return self._apply(path, _BINARY_BY_EXTENSION)
 
+        def count_not_local(_path: Path) -> bool:
+            # Not read, so it could not be searched; never part of a run of read failures.
+            self.state.skipped_unreadable_files += 1
+            return True
+
+        searches = {"binary": count_binary, "not_local": count_not_local, "text": scan_next}
         try:
-            for candidate, skip in zip(segment, binary, strict=True):
-                keep_going = self._run_one(candidate, count_binary if skip else scan_next)
-                if not keep_going:
+            for candidate, kind in zip(segment, kinds, strict=True):
+                if not self._run_one(candidate, searches[kind]):
                     return False
         finally:
             outcomes.close()

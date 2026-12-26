@@ -198,6 +198,12 @@ class SessionStorageBackend {
     this._turnEventStamps.set(sessionId, this.getTurnEventStamp(sessionId) + 1);
   }
 
+  // One index summary by reference, without copying the index: callers only read it.
+  peekIndexSummary(sessionId) {
+    const sessions = this._cachedIndex.sessions;
+    return sessions && Object.hasOwn(sessions, sessionId) ? sessions[sessionId] : null;
+  }
+
   getIndexSnapshot() {
     return {
       schema_version: this._cachedIndex.schema_version,

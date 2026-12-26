@@ -3,6 +3,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { isChildPath } = require('./backend/path-utils');
 const videoGroup = require('./attachment-video-group');
+const { MAX_IMAGE_PIXELS, imageHeaderSize } = require('./image-pixel-guard');
 
 // Matches MAX_IMAGE_SIZE_BYTES in attachment-service.js (cannot import due to circular dependency).
 // Sits at the MAX_FRAME_BYTES ceiling in services/backend/sidecar-client.js; a near-cap
@@ -62,6 +63,9 @@ const MIME_TO_AUDIO_EXTENSION = new Map([
   ['audio/flac', '.flac'],
 ]);
 
+// The id createAttachmentId('image') mints; image_generate accepts it as an edit source.
+const IMAGE_ATTACHMENT_ID = /^image_[a-zA-Z0-9_-]{1,200}$/;
+
 function createAttachmentId(prefix = 'attachment') {
   if (typeof crypto.randomUUID === 'function') {
     return `${prefix}_${crypto.randomUUID()}`;
@@ -107,6 +111,18 @@ function imageMimeTypeFromBytes(buffer) {
   throw new Error('Attachment is not a supported image.');
 }
 
+// The size comes from the header and nothing is decoded in this process (JB-361). `anySize`: a restored chat keeps a
+// picture larger than a new one may be.
+function checkedImageSize(buffer, mimeType, { anySize }) {
+  const size = imageHeaderSize(buffer);
+  const cutPng = mimeType === 'image/png' && !buffer.includes('IEND');
+  if (!size || cutPng) throw new Error('Attachment is not a supported image file.');
+  if (!anySize && size.width * size.height > MAX_IMAGE_PIXELS) {
+    throw new Error(`Image is larger than ${MAX_IMAGE_PIXELS / 1_000_000} megapixels. Make it smaller, then attach it again.`);
+  }
+  return size;
+}
+
 // ISO base-media major brands that carry audio; AVIF/HEIF images share the
 // `ftyp` box and must not pass as audio/mp4.
 const MP4_AUDIO_BRANDS = new Set(['M4A ', 'M4B ', 'M4P ', 'mp41', 'mp42', 'isom', 'iso2',
@@ -128,7 +144,9 @@ function audioMimeTypeFromBytes(buffer) {
 function readImportedBytes(filePath, maxBytes, label) {
   const readPath = realpathExisting(filePath);
   const before = fs.statSync(readPath);
-  const descriptor = fs.openSync(readPath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+  // Non-blocking: a named pipe put here after the check must not hold the main thread (JB-366).
+  const descriptor = fs.openSync(readPath,
+    fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0));
   try {
     const opened = fs.fstatSync(descriptor);
     if (!opened.isFile() || before.dev !== opened.dev || before.ino !== opened.ino
@@ -255,9 +273,8 @@ const VIDEO_KIT = Object.freeze({
 });
 
 class AttachmentAssetStore {
-  constructor({ rootDir, nativeImage }) {
+  constructor({ rootDir }) {
     this.rootDir = normalizeRootDir(rootDir);
-    this.nativeImage = nativeImage;
   }
 
   ensureRootDir() {
@@ -391,7 +408,7 @@ class AttachmentAssetStore {
       imageDir,
       `${Date.now()}_${crypto.randomBytes(6).toString('hex')}${extension}`
     );
-    const dimensions = this._resolveImageDimensions(buffer);
+    const dimensions = checkedImageSize(buffer, mimeType, { anySize: options.restoring === true });
     fs.writeFileSync(assetPath, buffer);
     return {
       id: createAttachmentId('image'),
@@ -553,27 +570,13 @@ class AttachmentAssetStore {
     const candidates = this.listManagedAssetPaths(options);
     return this.pruneAssetPaths(candidates, referencedAssetPaths);
   }
-
-  _resolveImageDimensions(buffer) {
-    if (!this.nativeImage || typeof this.nativeImage.createFromBuffer !== 'function') {
-      return { width: 0, height: 0 };
-    }
-    const image = this.nativeImage.createFromBuffer(buffer);
-    if (!image || typeof image.isEmpty !== 'function' || image.isEmpty()) {
-      throw new Error('Attachment is not a supported image file.');
-    }
-    const size = typeof image.getSize === 'function' ? image.getSize() : {};
-    return {
-      width: Math.max(Number(size.width || 0), 0),
-      height: Math.max(Number(size.height || 0), 0),
-    };
-  }
 }
 
 module.exports = {
   AttachmentAssetStore,
   AUDIO_EXTENSION_TO_MIME,
   DEFAULT_ORPHAN_ASSET_MIN_AGE_MS,
+  IMAGE_ATTACHMENT_ID,
   IMAGE_EXTENSION_TO_MIME,
   MAX_AUDIO_SIZE_BYTES,
   MAX_IMAGE_SIZE_BYTES,

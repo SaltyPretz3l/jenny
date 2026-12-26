@@ -14,7 +14,7 @@
 const http = require('node:http');
 const { MAX_STREAM_REQUEST_BYTES: MAX_REQUEST_BYTES } = require('../http-client'); // the host's limits.maxRequestBytes
 const { JOB_ID } = require('./node-link');
-const { isCloudModelName } = require('../../cli-host/local-only-providers');
+const { isCloudModelName } = require('../../model-size-class');
 const { isCanonicalBody } = require('../../../server/team/engine-request-fields');
 
 const MAX_CHUNK_BYTES = 64 * 1024; // the host's limits.maxChunkBytes

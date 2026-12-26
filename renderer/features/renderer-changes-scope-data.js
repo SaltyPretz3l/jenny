@@ -80,6 +80,7 @@
       loadedOnce: false,
       token: 0,
       chatPaths: null, // Working tree only: Set of the paths this chat changed, or null when unknown
+      chatAsked: false, // the helpers were asked for this listing: a redraw does not ask again, whatever they said
       opened: new Map(), // path -> { fingerprint, ranges: [{ start, lines }], states: Map(key -> 'busy' | 'file_changed' | 'failed') }
     };
   }
@@ -121,6 +122,38 @@
   function countNotFromChat(files, chatPaths) {
     if (!(chatPaths instanceof Set) || !Array.isArray(files)) return null;
     return files.filter((file) => !chatPaths.has(file.path)).length;
+  }
+
+  const MAX_HELPER_ROWS = 64; // listHelpers' own limit: a full list may have left a merged helper out
+
+  // The chat's own paths plus what merges of its helpers wrote; null when any part of that is not known.
+  function withMergedPaths(own, answer) {
+    // 'disabled' is a host without helpers, so no merge happened there.
+    if (answer?.ok !== true) return answer?.reason === 'disabled' ? own : null;
+    const rows = Array.isArray(answer.helpers) ? answer.helpers : [];
+    if (rows.length >= MAX_HELPER_ROWS) return null;
+    const all = new Set(own);
+    for (const row of rows) {
+      if (row.editsUnknown) return null;
+      if (row.write?.outcome !== 'merged') continue;
+      if (!Array.isArray(row.write.paths) || row.write.pathsCut) return null;
+      for (const path of row.write.paths) all.add(path);
+    }
+    return all;
+  }
+
+  // Sets slice.chatPaths from the chat's own list (`own`, not a Set while unknown). The helpers are asked once per
+  // listing or chat change, so a merge made since is never missed; only the newest ask lands.
+  function takeChatPaths(slice, own, sessionId, api, redraw) {
+    const run = slice.chatRun = (slice.chatRun || 0) + 1;
+    slice.chatAsked = own instanceof Set;
+    if (!slice.chatAsked) return;
+    if (typeof api?.listHelpers !== 'function') { slice.chatPaths = own; return; }
+    Promise.resolve().then(() => api.listHelpers({ sessionId })).catch(() => null).then((answer) => {
+      if (run !== slice.chatRun) return;
+      slice.chatPaths = withMergedPaths(own, answer);
+      redraw();
+    });
   }
 
   function visibleFiles(slice, filter) {
@@ -332,6 +365,6 @@
 
   return {
     LISTED_SCOPES, MAX_FILES, MAX_RANGE_LINES, addRange, applyListing, countNotFromChat, createDiffLoader, createRangeLoader, createSlice,
-    diffRequest, gapsFor, listRequest, normalizeScope, pageModel, parseGap, rangeFor, sanitizeFiles, toCount, visibleFiles,
+    diffRequest, gapsFor, listRequest, normalizeScope, pageModel, parseGap, rangeFor, sanitizeFiles, takeChatPaths, toCount, visibleFiles,
   };
 });

@@ -230,6 +230,12 @@
   justify-content: flex-end;
   align-items: baseline;
   gap: var(--space-6);
+  /* It floats over the chat, so it carries the toast surface itself. */
+  width: auto;
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-base);
+  background: var(--surface-toast-background);
 }
 
 .inv-toast.toast-exiting {

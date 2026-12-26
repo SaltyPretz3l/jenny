@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const { ParkedDecisionStore } = require('../services/session-runtime/parked-decisions');
 const { cardMayPark, immediateParkTrigger, visibleInputDigest } = require('../services/backend/parked-approval-gate');
 const {
-  answerParkedApproval, attachParkedApprovals, listParkedApprovals, noteParkedWorkChange, parkToolApproval,
+  answerParkedApproval, attachParkedApprovals, closeReplacedRequests, listParkedApprovals, noteParkedWorkChange, parkToolApproval,
   parkWaitingCardsForStream, parkedApprovalCounts, requestParkedSweep, sweepParkedApprovals,
 } = require('../services/backend/parked-approval-service');
 const { PARKED_APPROVAL_ERROR_CODES } = require('../services/backend/error-codes');
@@ -353,6 +353,21 @@ test('a request past its 7 days expires: nothing runs and the receipt says why',
   assert.deepEqual(service.events[1].payload, { approval_id: 'approval-call_1', approval_state: 'timed_out', approved: false,
     approval_scope: 'parked', tool_name: 'write_file' });
   assert.equal(service.resumes.length, 0);
+});
+
+test('Regenerate or an edit takes the waiting request of the turn it replaced with it, and no other', async (t) => {
+  const service = createService(t);
+  service.runtime.run();
+  service.runtime.pauseOn(WORK, 'cp_1');
+  const record = storeRecord(service);
+  service.messages.push({ id: 'user_1', role: 'user', turn_id: TURN });
+  closeReplacedRequests(service, SESSION);
+  assert.equal(listParkedApprovals(service).parked.length, 1, 'its turn is still in the chat');
+  service.messages[0].turn_id = 'turn_new';
+  closeReplacedRequests(service, SESSION);
+  assert.deepEqual(listParkedApprovals(service).parked, [], 'it leaves the list at once');
+  assert.deepEqual(service.runtime.cancels.map(call => [call.workId, call.reason]), [[WORK, 'parked_approval_changed']]);
+  assert.equal(service.parkedDecisions.get(record.parked_id).status, 'closing', 'the sweep ends the turn once the chat is idle');
 });
 
 test('a request whose turn moved on by another path is void: answers are refused and the sweep deletes it', async (t) => {

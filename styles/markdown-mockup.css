@@ -1,6 +1,7 @@
 /* Mockup blocks in rendered markdown. Loaded by renderer/features/renderer-mockup-block.js with the first
    ```mockup block, never at startup. A mockup block is the reply's page shown live in the sandboxed HTML frame,
-   with its code kept behind a text toggle. It sits on the same surface as the chat's code blocks. */
+   with its code kept behind a text toggle. The frame has no surface of its own: the page is drawn on the chat's background,
+   so only what the model drew stands out (owner, 2026-12-23). */
 
 .markdown-mockup-block {
   margin: var(--markdown-block-gap, 1.15em) 0;
@@ -32,7 +33,6 @@
   min-height: 120px;
   overflow: hidden;
   border-radius: var(--tl-radius-panel);
-  background: var(--tl-code-bg);
 }
 
 .markdown-mockup-frame > iframe {
@@ -47,6 +47,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  background: var(--tl-code-bg);
 }
 
 .markdown-mockup-note {

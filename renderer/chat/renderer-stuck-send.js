@@ -24,7 +24,10 @@
     const grace = GRACE_MS[wait.reason];
     const since = Date.parse(wait.since);
     if (!grace || !Number.isFinite(since) || now - since < grace) return null;
-    return Object.freeze({ reason: wait.reason, blockingSessionId: String(wait.blocking_session_id || '').trim() });
+    // Row 257 1D: a hidden helper blocker comes with its display title ('' untitled), never a chat to open.
+    const helperTitle = typeof wait.blocking_helper_title === 'string' ? wait.blocking_helper_title : null;
+    return Object.freeze({ reason: wait.reason, blockingSessionId: String(wait.blocking_session_id || '').trim(),
+      blockingHelperTitle: helperTitle });
   }
 
   function sessionTitle(state, sessionId) {

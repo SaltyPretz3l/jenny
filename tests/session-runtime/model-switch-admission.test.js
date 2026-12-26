@@ -69,3 +69,60 @@ test('a running turn is not re-checked against its neighbours', (t) => {
   adapter.contexts.set('b', context('b', sessionId, 'model-b', { lease: { identity: {} } }));
   assert.throws(() => adapter.validateWork(work('b', sessionId, 'running'), ROUTE), (error) => !isModelWait(error));
 });
+
+test('row 212: a cloud turn and a local turn run together in either order; a third model waits', (t) => {
+  const { adapter, service, sessionId } = createAdapterHarness(t);
+  Object.assign(service, { currentModel: 'model-a', currentEngineType: 'ollama', featureFlags: { two_model_streaming: true } });
+  const cloud = { route: { engine_type: 'chatgpt' } };
+  const start = (workId, model, extra = {}) => {
+    admit(adapter, workId, sessionId, model, extra)();
+    const own = adapter.contexts.get(workId);
+    own.lease = { identity: {} };
+    return own.stackSlot;
+  };
+  const end = (...ids) => ids.forEach((id) => adapter.contexts.delete(id));
+  assert.deepEqual([start('local', 'model-a'), start('cloud', 'gpt-x', cloud)], ['primary', 'second'], 'local first');
+  end('local', 'cloud');
+  assert.deepEqual([start('cloud', 'gpt-x', cloud), start('local', 'model-a')], ['second', 'primary'], 'cloud first');
+  assert.equal(start('cloud2', 'gpt-x', cloud), 'second', 'the same cloud model again');
+  assert.throws(admit(adapter, 'third', sessionId, 'gpt-y', cloud), isModelWait);
+  assert.throws(admit(adapter, 'local2', sessionId, 'model-b'), isModelWait, 'two local models still wait');
+  end('third', 'local2', 'local');
+  assert.throws(admit(adapter, 'third', sessionId, 'gpt-y', cloud), isModelWait,
+    'an idle local model keeps its place, so a second cloud model waits (two models at most)');
+  end('third', 'cloud', 'cloud2');
+  Object.assign(service, { currentModel: 'gpt-x', currentEngineType: 'chatgpt' });
+  assert.deepEqual([start('one', 'gpt-x', cloud), start('two', 'vendor', { route: { engine_type: 'api-provider' } })], ['primary', 'second'], 'two cloud models');
+  end('one', 'two');
+  Object.assign(service, { currentModel: 'model-a', currentEngineType: 'ollama', featureFlags: {} });
+  start('local', 'model-a');
+  assert.throws(admit(adapter, 'off', sessionId, 'gpt-x', cloud), isModelWait, 'flag off: as before');
+});
+
+test('row 257 1F: a helper turn that changes the local model is counted; the same model and cloud routes are not', (t) => {
+  const { adapter, service, sessionId } = createAdapterHarness(t);
+  const logs = [];
+  service._emitServiceLog = (level, event, details) => logs.push([event, details.count]);
+  const local = { engine_type: 'openai-compatible', requires_gpu: true };
+  const helper = { runtimeHelper: { schema_version: 1 } };
+  const run = (workId, model, { request = {}, route = local } = {}) => {
+    const own = context(workId, sessionId, model, { route });
+    own.request = { ...own.request, ...request };
+    adapter.contexts.set(workId, own);
+    const before = adapter.lastLocalModelKey;
+    adapter.assertModelAdmission(work(workId, sessionId), own);
+    assert.equal(adapter.lastLocalModelKey, before, 'validation alone records nothing: the turn may still wait');
+    adapter.noteLocalModel(work(workId, sessionId), own); // what claimCanonical does once the turn holds its lease
+    adapter.contexts.delete(workId);
+  };
+  run('owner_a', 'model-a');
+  run('helper_a', 'model-a', { request: helper });
+  assert.equal(adapter.helperModelReloads, 0, 'a helper on the loaded model reloads nothing');
+  run('owner_b', 'model-b');
+  assert.equal(adapter.helperModelReloads, 0, 'an owner turn that switches is not a helper reload');
+  run('helper_back', 'model-a', { request: helper });
+  assert.equal(adapter.helperModelReloads, 1);
+  run('cloud_helper', 'gpt-x', { route: { engine_type: 'chatgpt', requires_gpu: false }, request: helper });
+  assert.equal(adapter.helperModelReloads, 1, 'a cloud route holds no local model');
+  assert.deepEqual(logs, [['session_runtime.helper_model_reload', 1]]);
+});

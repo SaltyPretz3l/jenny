@@ -65,6 +65,7 @@ function harness(options = {}) {
     callbacks: {
       openSession: (sessionId) => openCalls.push(sessionId),
       setActiveView: (viewId) => viewCalls.push(viewId),
+      showChatsPanel: () => { viewCalls.push('chats panel'); return !options.noRoom; },
     },
     getAttentionInbox: options.getAttentionInbox,
   });
@@ -346,12 +347,27 @@ test('the conversation on screen keeps a one-line row with no decisions; elsewhe
   h.window.close();
 });
 
-test('the badge reveals the section and focuses the first title, never Allow', () => {
+test('the badge opens the Chats panel and focuses the first title, never Allow, after the composer took focus', () => {
   const h = harness({ sessions: [session('s1')], pendingToolApprovals: map([approval()]), currentSessionId: 'other' });
+  const frames = [];
+  h.window.requestAnimationFrame = (fn) => frames.push(fn);
   h.controller.render();
   h.document.getElementById('attentionInboxBadge').click();
-  assert.deepEqual(h.viewCalls, ['chat']);
+  assert.deepEqual(h.viewCalls, ['chat', 'chats panel']);
   assert.equal(h.document.activeElement, h.title('approval:call-1'));
+  h.document.activeElement.blur(); // the chat view's own first frame moves focus to the composer
+  frames.forEach((frame) => frame());
+  assert.equal(h.document.activeElement, h.title('approval:call-1'));
+  h.controller.dispose();
+  h.window.close();
+});
+
+test('the badge opens the waiting chat itself when the window has no room for the Chats panel', () => {
+  const h = harness({ sessions: [session('s1')], pendingToolApprovals: map([approval()]), currentSessionId: 'other', noRoom: true });
+  h.controller.render();
+  h.document.getElementById('attentionInboxBadge').click();
+  assert.deepEqual(h.openCalls, ['s1']);
+  assert.equal(h.approveCalls.length, 0);
   h.controller.dispose();
   h.window.close();
 });

@@ -63,6 +63,15 @@ address and fetches nothing at run time.
   https://github.com/topojson/world-atlas (country outlines originate from
   Natural Earth, public domain).
 
+## three.js (bundled into live-3d.bundle.js)
+
+The 3D model viewer in a team's Live tab is built into `live-3d.bundle.js` by
+`scripts/build/build-live-3d.js` from the npm package and its bundled add-ons.
+The bundle fetches nothing at run time.
+
+- three.js 0.188.0 — MIT License, Copyright (c) 2010-2026 three.js authors:
+  https://github.com/mrdoob/three.js
+
 ## Sidecar media site (`vendor/sidecar-media-site`, packaged as `resources/sidecar-media-site`)
 
 - Pillow — MIT-CMU; numpy — BSD-3-Clause.

@@ -760,6 +760,19 @@ def test_openai_host_gets_a_stable_cache_key_per_chat(make_engine) -> None:
     assert len({keys[0], keys[2], keys[3]}) == 3
 
 
+@pytest.mark.parametrize("turn_agent", ["main@{}", "helper@{}"])
+def test_a_chats_next_turn_keeps_its_cache_key(make_engine, turn_agent: str) -> None:
+    """The app names a turn's own agent after its request, so that id is new every turn."""
+    sent: list[httpx.Request] = []
+    engine = make_engine(_replay("text_usage.sse", sent=sent))
+    for request_id in ("stream-1", "stream-2"):
+        _bind_chat(engine, "chat-a", agent_id=turn_agent.format(request_id))
+        list(engine.stream("hi", max_tokens=300))
+
+    keys = [_body(request)["prompt_cache_key"] for request in sent]
+    assert keys[0] == keys[1]
+
+
 def test_another_responses_host_gets_no_cache_key(make_engine) -> None:
     sent: list[httpx.Request] = []
     engine = make_engine(

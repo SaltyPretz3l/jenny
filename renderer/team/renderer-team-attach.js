@@ -204,7 +204,7 @@
         file.bytes = null;
         continue;
       }
-      if (picture && !where.route && urls() && typeof urls().createObjectURL === 'function' && typeof Blob === 'function') {
+      if (picture && urls() && typeof urls().createObjectURL === 'function' && typeof Blob === 'function') {
         // One backing copy: picked bytes move into the Blob the chip shows, and upload and Retry read that Blob.
         try {
           if (!file.blob) { file.blob = new Blob([file.bytes], { type: declared }); file.bytes = null; }

@@ -203,7 +203,6 @@ test('a wait the coordinator dropped ends: the reply is paused, not continuing b
 test('only a resource wait of this process is announced, and a holder without a chat is not named', () => {
   const { broker, emitted, notices, advance } = harness();
   assert.equal(notices.note(pausedWork({ attempt: { stream_id: 'stream_b', incarnation: 'earlier_process' } }), folder()), false);
-  assert.equal(notices.note(pausedWork(), [{ type: 'dependency', work_id: 'work_child' }]), false);
   assert.equal(notices.note(pausedWork(), []), false);
 
   // The IDE, git or a test run holds the folder: there is no chat to name.

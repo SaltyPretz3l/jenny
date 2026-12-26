@@ -21,9 +21,22 @@
   // `web:` keeps unrelated bracketed text ("[webinar: 1]", links) untouched.
   const CITATION_MARKER_PATTERN = /[ \t]?[[【]\s*web:\s*\d+(?:\s*,\s*\d+)*\s*[\]】]/gi;
 
+  // End-of-turn markers some local models print after their answer; the desktop twin of engine_messages.py's strip.
+  const TRAILING_END_TOKENS = /(?<=\S)\s*(?:<\|(?:eot|eot_id|im_end|end_of_text)\|>\s*)+$/;
+
+  // Display only, at the very end of the text; a marker inside an open or indented code block is the code's.
+  function stripEndTokens(text) {
+    const match = TRAILING_END_TOKENS.exec(text);
+    if (!match) return text;
+    const head = text.slice(0, match.index);
+    const fences = head.match(/^ {0,3}(?:```|~~~)/gm);
+    const coded = (fences && fences.length % 2 === 1) || /(?:^|\n)(?: {4}|\t)[ \t]*$/.test(text.slice(0, text.indexOf('<|', match.index)));
+    return coded ? text : head;
+  }
+
   function stripCitationMarkers(text) {
     const raw = String(text ?? '');
-    return raw && raw.replace(CITATION_MARKER_PATTERN, '');
+    return raw && stripEndTokens(raw).replace(CITATION_MARKER_PATTERN, '');
   }
 
   // Any prefix of a marker (with its optional leading space) at the very end of the text.
@@ -204,10 +217,10 @@
    *  stray sentinel in the model text are removed. */
   function renderTextWithReferences(text, { rowId, index, renderMarkdown, escapeHtml: esc = fallbackEscapeHtml } = {}) {
     const numbers = index?.rowNumbers?.get(asText(rowId));
-    const prepared = String(text ?? '').replace(SENTINEL_STRAY, '').replace(CITATION_MARKER_PATTERN, (marker) => (numbers
+    const prepared = stripEndTokens(String(text ?? '')).replace(SENTINEL_STRAY, '').replace(CITATION_MARKER_PATTERN, (marker) => (numbers
       ? parseMarkerIds(marker).map((id) => numbers.get(id)).filter(Boolean).map((num) => ` ${SENTINEL_OPEN}${num}${SENTINEL_CLOSE}`).join('')
       : ''));
-    return injectReferenceGroups(String(renderMarkdown(prepared)), index, esc).replace(SENTINEL_STRAY, '');
+    return injectReferenceGroups(String(renderMarkdown(prepared, { breaks: true })), index, esc).replace(SENTINEL_STRAY, '');
   }
 
   // Open state of the "Also searched" fold, per turn id; survives re-renders.

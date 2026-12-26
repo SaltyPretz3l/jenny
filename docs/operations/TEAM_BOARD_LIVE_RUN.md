@@ -13,7 +13,7 @@ Every launch here is yours to do. Nothing in this guide changes a setting on the
 
 ## What you need
 
-- Two PCs on the same build of the `wt/team-board` branch, each passing `jenny doctor --team`
+- Two PCs on the same build of `main` (or two Jennys on one PC for the agent's pass), each passing `jenny doctor --team`
   ([getting a second PC ready](TEAM_SECOND_PC.md)).
 - Team on in both apps. It is on by default on this branch; a PC that still carries `JENNY_ENABLE_TEAM=0`
   from an earlier test has it off (see that guide). Boards are on by default

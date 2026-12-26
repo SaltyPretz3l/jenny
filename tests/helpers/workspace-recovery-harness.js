@@ -100,7 +100,7 @@ function createRecoveryHarness(root, {
         },
       },
     },
-    ipcAuthorization: {},
+    ipcAuthorization: { authorize: () => true },
     gitService,
     ideService,
     safetyCopies,

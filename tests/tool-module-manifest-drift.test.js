@@ -30,7 +30,7 @@ function toolsOf(file) {
 }
 
 const byName = new Map(manifest.tools.map((entry) => [entry.name, entry]));
-const files = [...MODULES, 'session-runtime-tools', 'conversations-tool'];
+const files = [...MODULES, 'conversations-tool'];
 
 test('fenced builtin modules serve the manifest description and schema', () => {
   let checked = 0;
@@ -44,7 +44,7 @@ test('fenced builtin modules serve the manifest description and schema', () => {
       checked += 1;
     }
   }
-  assert.equal(checked, 26);
+  assert.equal(checked, 23);
 });
 
 test('fenced builtin modules carry no description or parameters literal', () => {

@@ -10,7 +10,6 @@ import math
 from typing import Any, Callable, Mapping, NoReturn
 
 from sidecar.ai.error_codes import CMP_TOOL_EXECUTION_FAILED
-from sidecar.ai.routing.tool_dependency_wait import BeforeDependencyWaitContinuation
 from sidecar.ai.routing.tool_quota_state import decode_quota_state
 from sidecar.ai.routing.tool_resource_deferral import BeforeToolDispatchContinuation
 from sidecar.ai.tools.contracts import ToolExecutionFailure
@@ -213,27 +212,19 @@ def _request_params(
     frozen_input, frozen_body = _normalize_frozen_input(continuation)
     if calls[0]["tool_id"] != continuation.pending.tool_id:
         _fail("continuation_pending_tool_mismatch")
-    dependency = (
-        continuation if isinstance(continuation, BeforeDependencyWaitContinuation) else None
-    )
-    refs = [ref.to_wire() for ref in dependency.completed_spawn_refs] if dependency else []
     effects_json = getattr(continuation, "completed_effects_json", None)
-    mixed = effects_json is not None
+    progressed = effects_json is not None
     prior_checkpoint_json = getattr(continuation, "prior_checkpoint_json", None)
-    repeated = dependency is not None and prior_checkpoint_json is not None
-    waits = [ref.to_wire() for ref in dependency.completed_wait_refs] if dependency else []
-    prior_count = getattr(continuation, "prior_effect_count", 0) if dependency or mixed else 0
+    prior_count = getattr(continuation, "prior_effect_count", 0)
     effects = json.loads(effects_json) if effects_json is not None else []
     return {
         **({"quota_state": decode_quota_state(continuation.quota_state_json)}
            if continuation.quota_state_json is not None else {}),
-        **({"completed_effect_refs": effects} if mixed else {}),
-        **({**({"completed_wait_refs": waits} if dependency else {}),
+        **({"completed_effect_refs": effects,
             "prior_effect_count": prior_count,
             "prior_checkpoint_ref": (json.loads(prior_checkpoint_json)
                                      if prior_checkpoint_json is not None else None)}
-           if repeated or mixed else {}),
-        **({"completed_spawn_refs": refs} if dependency else {}),
+           if progressed else {}),
         "api_version": API_VERSION,
         "schema_version": 1,
         "kind": "continuation",
@@ -246,11 +237,8 @@ def _request_params(
         "position": _position(continuation),
         "eligibility": {
             "pending_call_index": 0,
-            "prior_outcome_count": (
-                len(effects) if mixed else len(refs) + len(waits)
-            ) - prior_count,
-            "emitted_tool_execution_count": (getattr(continuation, "current_execution_count", 0)
-                                             if mixed else len(refs) + len(waits) - prior_count),
+            "prior_outcome_count": len(effects) - prior_count,
+            "emitted_tool_execution_count": getattr(continuation, "current_execution_count", 0),
             "preview_count": 0,
             "approval_pending": False,
             "mutation_started": False,
@@ -381,16 +369,6 @@ def build_continuation_checkpoint_callback(
             self, continuation: BeforeToolDispatchContinuation,
         ) -> dict[str, Any] | None:
             return send(continuation, "pause_probe")
-
-        def probe_dependency(
-            self, continuation: BeforeDependencyWaitContinuation,
-        ) -> dict[str, Any]:
-            if not isinstance(continuation, BeforeDependencyWaitContinuation):
-                _fail("continuation_dependency_value_invalid")
-            result = send(continuation, "dependency_checkpoint")
-            if result is None:
-                _fail("continuation_checkpoint_response_malformed")
-            return result
 
     return CheckpointCallback()
 

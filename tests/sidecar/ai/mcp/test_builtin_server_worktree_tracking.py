@@ -123,7 +123,11 @@ def _git_workspace(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def test_read_only_command_reports_no_change_after_the_call(tmp_path: Path) -> None:
+def test_read_only_command_reports_no_change_after_the_call(tmp_path: Path, monkeypatch) -> None:
+    def unexpected_probe(**kwargs):
+        raise AssertionError("lock-free reads cannot attribute overlapping writes")
+
+    monkeypatch.setattr(builtin_server, "run_with_change_observation", unexpected_probe)
     recorder = _ResultRecorder()
     workspace = WorkspaceGuard(str(_git_workspace(tmp_path)), mutation_journal=recorder)
     tools = builtin_server._default_tools({"tools_shell_enabled": True})

@@ -340,7 +340,8 @@
       return preferred.family + (preferred.tagHead ? ' · ' + preferred.tagHead : '') + effortSuffix;
     }
     if (backendModel) {
-      return 'Default · ' + splitModelId(backendModel).family + effortSuffix;
+      var family = splitModelId(backendModel).family;
+      return (source.loadedNotDefault === true ? jt('composer.modelPicker.pillLoaded', 'Loaded · {model}', { model: family }) : 'Default · ' + family) + effortSuffix;
     }
     return 'Default' + effortSuffix;
   }
@@ -356,7 +357,9 @@
       ? 'Model: ' + displayModelId(preferredModel)
       : local ? (waits
         ? jt('composer.modelPicker.pillDefaultLocalWaits', 'Default: {model}, on this PC. Jenny loads it with your next message', { model: displayModelId(backendModel) })
-        : jt('composer.modelPicker.pillDefaultLocal', 'Default: {model}, on this PC', { model: displayModelId(backendModel) }))
+        : source.loadedNotDefault === true
+          ? jt('composer.modelPicker.pillLoadedLocal', 'Loaded: {model}, on this PC. It is not your default model', { model: displayModelId(backendModel) })
+          : jt('composer.modelPicker.pillDefaultLocal', 'Default: {model}, on this PC', { model: displayModelId(backendModel) }))
         : (backendModel ? 'Model: default (' + displayModelId(backendModel) + ')' : 'Model: default');
     if (source.effortSupported === true) {
       title += '. Thinking: ' + selectedEffortLabel(source);
@@ -407,6 +410,15 @@
       id: id, engineType: engine, provider: source.provider,
       apiProviderInstanceId: source.apiProviderInstanceId || (apiMatch ? apiMatch[1] : ''),
     }).label;
+  }
+
+  // True when a Default chat runs on the loaded model and the chosen default is another one.
+  function runsLoadedNotDefault(state) {
+    var model = resolveDefaultChatModel(state).model;
+    var chosen = String((state && state.offline && state.offline.preferredLocalModel) || '').trim();
+    var loaded = String((state && ((state.status && state.status.model) || (state.modelList && state.modelList.active_model))) || '').trim();
+    var tag = function (id) { return id.toLowerCase().replace(/:latest$/, ''); };
+    return Boolean(chosen) && !isTeamModel(chosen) && model === loaded && tag(chosen) !== tag(loaded);
   }
 
   // { label, title, ariaTitle } for the pill of a chat whose resolved model is a cloud one; null otherwise.
@@ -495,6 +507,7 @@
     resolveDefaultChatModel: resolveDefaultChatModel,
     resolveCloudProvider: resolveCloudProvider,
     describeCloudPill: describeCloudPill,
+    runsLoadedNotDefault: runsLoadedNotDefault,
     syncCloudMark: syncCloudMark,
   };
 });

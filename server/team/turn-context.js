@@ -21,18 +21,21 @@
 // (`brain(projectId)`, project-brain.js / project-brain-block.js: bounded to 20 KiB and escaped there), so `build` is
 // asynchronous. The section starts at the first `\n## Project Brief & Decisions` line, which nothing before it can
 // hold (the fixed part has none and every fact is one flattened line), and the serving member's line goes in before
-// it, so a brief cannot pass for the server line or hide it. General has no brain.
+// it, so a brief cannot pass for the server line or hide it. General has no brain. Row 272: a chat started from a ticket
+// has a `## Ticket` section before it, bounded and escaped the same way; the serving member's line goes before both.
 
 const { memberAuthor } = require('../../services/backend/message-author');
 const { plainLabel } = require('../../services/backend/profile-overview-block');
 const { BRAIN_HEADING } = require('./project-brain-block');
+const { TICKET_HEADING } = require('./tickets/ticket-context');
 
 const TEAM_BLOCK_KIND = 'team';
 
 const TEAM_ROLE_LABELS = Object.freeze({ owner: 'owner', member: 'member', read_only: 'read-only member' });
 const PROJECT_ROLE_LABELS = Object.freeze({ admin: 'admin', writer: 'writer', reader: 'reader' });
 const SERVER_LINE_HEAD = 'Model runs on the computer of';
-const BRAIN_MARK = `\n${BRAIN_HEADING}\n`;
+// What people typed starts at the first of these; nothing before it can hold one.
+const TYPED_MARKS = Object.freeze([`\n${TICKET_HEADING}\n`, `\n${BRAIN_HEADING}\n`]);
 
 // The fixed part. No names, counts or dates, so it reads the same on every turn of every conversation.
 const TEAM_INSTRUCTIONS = [
@@ -90,17 +93,17 @@ function speakerFor(store, project, memberId) {
 
 /**
  * store: the member store (teamName, getMember, getProject). brain(projectId): the project's brain section (a promise
- * of text or null).
+ * of text or null). ticket(projectId, sessionId): the section of the ticket a chat was started from (tickets/ticket-context.js), likewise.
  * Answers { build(backend, { sessionId, projectId, hasProjectFolder }), withServer(block, memberId), speakers(projectId), attach(backend) }.
  */
-function createTeamTurnContext({ store, brain = async () => null } = {}) {
+function createTeamTurnContext({ store, brain = async () => null, ticket = async () => null } = {}) {
   if (!store || typeof store.getMember !== 'function') throw new TypeError('createTeamTurnContext requires the member store.');
 
-  async function brainSection(project, projectId) {
-    if (!project) return '';
+  // A section that starts with its own heading, on a new line; '' for anything else or a failure.
+  async function section(read, heading) {
     try {
-      const text = await brain(projectId);
-      return typeof text === 'string' && text.startsWith(BRAIN_HEADING) ? `\n${text}` : '';
+      const text = await read();
+      return typeof text === 'string' && text.startsWith(`${heading}\n`) ? `\n${text}` : '';
     } catch {
       return '';
     }
@@ -119,7 +122,8 @@ function createTeamTurnContext({ store, brain = async () => null } = {}) {
         hasProjectFolder === true ? 'Project folder: yes. File tools, when offered, use paths relative to it.'
           : 'Project folder: none, so no file tools are offered in this conversation.',
       ];
-      return { kind: TEAM_BLOCK_KIND, content: `${TEAM_INSTRUCTIONS}\n${facts.join('\n')}${await brainSection(project, projectId)}` };
+      const typed = project ? await Promise.all([section(() => ticket(projectId, sessionId), TICKET_HEADING), section(() => brain(projectId), BRAIN_HEADING)]) : [];
+      return { kind: TEAM_BLOCK_KIND, content: `${TEAM_INSTRUCTIONS}\n${facts.join('\n')}${typed.join('')}` };
     } catch {
       return null;
     }
@@ -131,7 +135,7 @@ function createTeamTurnContext({ store, brain = async () => null } = {}) {
   function withServer(block, memberId) {
     try {
       if (block?.kind !== TEAM_BLOCK_KIND || typeof block.content !== 'string') return block;
-      const cut = block.content.indexOf(BRAIN_MARK);
+      const cut = TYPED_MARKS.map((mark) => block.content.indexOf(mark)).filter((at) => at !== -1).sort((a, b) => a - b)[0] ?? -1;
       const head = cut === -1 ? block.content : block.content.slice(0, cut);
       if (head.includes(`\n${SERVER_LINE_HEAD} (`)) return block;
       const line = serverLine(store, memberId);

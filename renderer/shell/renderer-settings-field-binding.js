@@ -746,8 +746,11 @@
       errors.clear();
       shown.forEach(paintError);
       disposed = true;
+      offRestart();
       watchErrors();
     }
+    // A put back on Changed settings settles the restart list after this row was painted.
+    const offRestart = list.some((d) => d.restartRequired) ? restartList().onChange(() => list.forEach((d) => { if (d.restartRequired) sync(d); })) : () => {};
     const painterKey = list.map((d) => d.id).join('\u0001');
     const painters = errorPainters.get(container) || new Map();
     errorPainters.set(container, painters);

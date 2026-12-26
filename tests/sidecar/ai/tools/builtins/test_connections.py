@@ -149,6 +149,22 @@ def test_connections_reports_request_local_offline_lockdown_only_when_active() -
     assert "Offline lockdown" not in unlocked
 
 
+def test_a_shared_tool_server_reports_the_engine_of_the_turn_that_asks() -> None:
+    shared = {"connections_engine_type": "unknown"}
+    cloud = connections_list_tool(
+        {"_jenny_connections_engine": {"type": "chatgpt", "host": ""}}, object(), config=shared
+    )
+    local = connections_list_tool(
+        {"_jenny_connections_engine": {"type": "ollama", "host": "127.0.0.1:11434"}},
+        object(),
+        config=shared,
+    )
+
+    assert "- Engine: chatgpt — remote (chatgpt.com)" in cloud
+    assert "- Engine: ollama — local" in local
+    assert "— local" not in _render(shared), "a call that names no engine never claims local"
+
+
 def test_builtin_transport_admits_lockdown_metadata_outside_public_schema(tmp_path) -> None:
     tool = BuiltinTool(
         name="connections_list",
@@ -160,8 +176,9 @@ def test_builtin_transport_admits_lockdown_metadata_outside_public_schema(tmp_pa
 
     arguments, _operation_id, _scope = _prepare_call_arguments(
         tool,
-        {"_jenny_session_offline_lockdown": True},
+        {"_jenny_session_offline_lockdown": True, "_jenny_connections_engine": {"type": "x"}},
         WorkspaceGuard(str(tmp_path)),
     )
 
     assert arguments["_jenny_session_offline_lockdown"] is True
+    assert arguments["_jenny_connections_engine"] == {"type": "x"}

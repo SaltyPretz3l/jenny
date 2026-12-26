@@ -10,10 +10,13 @@ from typing import Any
 import pytest
 
 from sidecar.ai.config import RuntimeConfig
+from sidecar.ai.error_codes import CMP_TOOL_OUTSIDE_WORKSPACE
+from sidecar.ai.execution_policy import BUILTIN_MCP_SERVER_NAME
 from sidecar.ai.routing import auto_approval_scope
 from sidecar.ai.routing.auto_approval_scope import auto_runs_without_card
 from sidecar.ai.routing.mutation_change_set_lifecycle import _CURRENT_RUN, _RunAttribution
 from sidecar.ai.routing.tool_execution import approval_if_needed
+from sidecar.ai.tools.contracts import ToolExecutionFailure
 from sidecar.ai.tools.models import ToolCallRequest
 from sidecar.ai.tools.workspace_mutation_journal_contract import signature_for_path
 
@@ -203,12 +206,12 @@ class _Contract:
 def _approval(  # noqa: PLR0913 - the scenario's knobs, spelled out.
     tool: str, arguments: dict[str, object], *, context: object, family: str = "python",
     approval_mode: str = "auto_run", safety_mode: str = "normal",
-    feature_flags: dict[str, bool] | None = None,
+    feature_flags: dict[str, bool] | None = None, server_name: str = "builtin",
 ) -> object | None:
     descriptor = SimpleNamespace(
         name=tool, side_effecting=True,
         input_schema={"type": "object", "properties": {}},
-        source_kind="builtin", tool_family=family, server_name="builtin",
+        source_kind="builtin", tool_family=family, server_name=server_name,
     )
     kernel = SimpleNamespace(
         _config=RuntimeConfig(safety_mode=safety_mode, tools_shell_enabled=True,
@@ -264,3 +267,35 @@ def test_auto_deletes_a_turn_written_file_without_a_card(turn: SimpleNamespace) 
     asked = _approval("delete_file", {"path": "notes.txt"}, context=turn.context,
                       family="filesystem", approval_mode="prompt")
     assert asked is not None
+
+
+# --- a write outside the project folder -----------------------------------------------------
+
+@pytest.mark.parametrize("tool", ["write_file", "edit_file"])
+@pytest.mark.parametrize("place", ["absolute", "relative"])
+def test_a_write_outside_the_folder_is_refused_before_any_card(
+    tmp_path: Path, tool: str, place: str,
+) -> None:
+    root = tmp_path / "project"
+    root.mkdir()
+    path = str(tmp_path / "other.txt") if place == "absolute" else "../other.txt"
+    with pytest.raises(ToolExecutionFailure) as refused:
+        _approval(tool, {"path": path, "file_path": path}, context=SimpleNamespace(root_path=str(root)),
+                  family="filesystem", approval_mode="prompt", server_name=BUILTIN_MCP_SERVER_NAME)
+    assert refused.value.code == CMP_TOOL_OUTSIDE_WORKSPACE
+
+
+@pytest.mark.parametrize(("path", "server_name", "bound"), [
+    ("new/notes.txt", BUILTIN_MCP_SERVER_NAME, True),   # inside
+    ("../other.txt", "someone_elses_server", True),     # its own folders, not this project's
+    ("../other.txt", BUILTIN_MCP_SERVER_NAME, False),   # no folder to judge against
+    ("bad\0name", BUILTIN_MCP_SERVER_NAME, True),       # any other fault keeps its card
+])
+def test_every_other_write_keeps_its_card(
+    tmp_path: Path, path: str, server_name: str, bound: bool,
+) -> None:
+    root = tmp_path / "project"
+    root.mkdir()
+    context = SimpleNamespace(root_path=str(root) if bound else None)
+    assert _approval("write_file", {"path": path}, context=context, family="filesystem",
+                     approval_mode="prompt", server_name=server_name) is not None

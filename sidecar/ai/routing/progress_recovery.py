@@ -52,7 +52,8 @@ def _call_signature(outcome: Any) -> str:
         args_repr = json.dumps(raw_args, sort_keys=True, default=str)[:256] if raw_args else ""
     except (TypeError, ValueError):
         args_repr = str(raw_args or "")[:256]
-    return hashlib.sha256(f"{tool_name}|{args_repr}".encode("utf-8", errors="ignore")).hexdigest()[:16]
+    raw_hash = hashlib.sha256(f"{tool_name}|{args_repr}".encode("utf-8", errors="ignore"))
+    return raw_hash.hexdigest()[:16]
 
 
 def _target_output_digest(outcome: Any) -> str:
@@ -82,9 +83,14 @@ def _is_verified_write(outcome: Any) -> bool:
     if tool_name in _WRITE_TOOL_HINTS:
         return True
     meta = getattr(outcome, "metadata", None)
-    if isinstance(meta, dict) and (meta.get("written") or meta.get("edited") or meta.get("observed_changes")):
+    if isinstance(meta, dict) and any(
+        meta.get(key) for key in ("written", "edited", "observed_changes")
+    ):
         return True
     return False
+
+
+_MAX_SEEN_ENTRIES = 1024
 
 
 @dataclass
@@ -113,16 +119,16 @@ class ProgressRecoveryTracker:
         call_sigs = [_call_signature(o) for o in round_outcomes]
         all_exact_repeats = all(sig in self._seen_call_sigs for sig in call_sigs)
         for sig in call_sigs:
-            if len(self._seen_call_sigs) < 1024:
+            if len(self._seen_call_sigs) < _MAX_SEEN_ENTRIES:
                 self._seen_call_sigs.add(sig)
 
         round_digests = [_target_output_digest(o) for o in round_outcomes]
         any_novel_success = any(
             bool(getattr(o, "success", False)) and digest not in self._seen_digests
-            for o, digest in zip(round_outcomes, round_digests)
+            for o, digest in zip(round_outcomes, round_digests, strict=True)
         )
         for digest in round_digests:
-            if len(self._seen_digests) < 1024:
+            if len(self._seen_digests) < _MAX_SEEN_ENTRIES:
                 self._seen_digests.add(digest)
 
         if any_write or any_novel_success:

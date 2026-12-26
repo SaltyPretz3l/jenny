@@ -17,6 +17,9 @@ alone), so the call would run on arguments the model never composed. An unknown
 future tag fails closed the same way. The Codex CLI transport reads the same
 character-level set. The vLLM path never heals, so nothing here loosens its
 strict rejection.
+
+``charge_malformed_argument_round`` bounds the other half: calls that never
+parsed at all and are handed back to the model to re-send.
 """
 
 from __future__ import annotations
@@ -25,6 +28,8 @@ import logging
 from typing import Any
 
 from sidecar.ai.error_codes import CMP_LOOP_INVALID_TOOL_CALL
+from sidecar.ai.exceptions import GenerationError
+from sidecar.ai.routing import generation_runtime_step, tool_call_retry
 from sidecar.ai.routing.tool_loop_recovery import record_failed_tool_calls
 from sidecar.ai.tools.tool_actions import effective_side_effecting
 from sidecar.ai.tools.tool_call_healing import CHARACTER_LEVEL_ARGUMENT_REPAIRS
@@ -68,6 +73,24 @@ def partition_structurally_repaired_calls(
     if not rejected:
         return calls, ()
     return tuple(call for call in calls if call not in rejected), rejected
+
+
+def charge_malformed_argument_round(loop: Any) -> None:
+    """Spend one per-turn retry on a reply with unparseable arguments, or end the turn.
+
+    Counts replies, not calls. A spent budget raises the same failure a broken
+    generation does (``CMP-AI-0005``), naming the engine that is running.
+    """
+    trigger = tool_call_retry.TRIGGER_MALFORMED_ARGUMENTS
+    used = loop.reflexive_retries_used.get(trigger, 0)
+    if used < tool_call_retry.RETRY_BUDGETS[trigger]:
+        loop.reflexive_retries_used[trigger] = used + 1
+        return
+    loop._settle_unfinished_tool_results("malformed_tool_arguments")
+    engine_name = getattr(loop.kernel._engine, "_DISPLAY_NAME", "") or "The model server"
+    error = GenerationError(f"{engine_name} returned malformed tool-call arguments")
+    retryable, metadata = generation_runtime_step._log_generation_error(error)
+    raise generation_runtime_step._generation_failure(error, retryable, metadata) from error
 
 
 def reject_structurally_repaired_calls(

@@ -136,7 +136,7 @@ function flushed(sessionStore, sessionId) {
 // Places the row for this turn and returns it; THROWS a coded error on any failure (never best-effort).
 //   brandNew  true: insert before the user anchor (idempotent by id) and flush before dispatch.
 //   brandNew false (checkpoint resume, edit/failure retry): the first attempt's row (any turn id) must already be there.
-// Test seam: `supportsHandoff` (function) replaces the negotiated-capability read of service.sidecarClient.
+// `supportsHandoff` (function): the turn's own reading of what the sidecar agreed to, instead of service.sidecarClient's.
 function admitSessionHandoffForTurn({
   service, sessionId, turnId, userMessageId, handoff, brandNew = true, lease = null, supportsHandoff,
 } = {}) {

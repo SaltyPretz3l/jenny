@@ -60,8 +60,8 @@ function submit(store, suffix, overrides = {}) {
 
 function runtimeFor(store, { enabled = false, closing = false } = {}) {
   const limits = {
-    local: { runnable_turns: 4, inference_requests: 6, descendants: 8, descendant_depth: 2 },
-    cloud: { runnable_turns: 2, inference_requests: 4, descendants: 0, descendant_depth: 0 },
+    local: { runnable_turns: 4, inference_requests: 6, descendants: 8 },
+    cloud: { runnable_turns: 2, inference_requests: 4, descendants: 0 },
     resources: { tool_operations: 4, native_processes: 3, tests: 2 },
   };
   const lanes = new RuntimeLaneAdmission({
@@ -131,13 +131,11 @@ test('snapshot pages safe summaries using listSummaries without record, transcri
     runnable_turns: 3,
     inference_requests: 5,
     descendants: 8,
-    descendant_depth: 2,
   });
   assert.deepEqual(result.lanes.effective_limits.cloud, {
     runnable_turns: 2,
     inference_requests: 4,
     descendants: 0,
-    descendant_depth: 0,
   });
   assert.deepEqual(result.resources.configured_limits, {
     tool_operations: 4,
@@ -229,7 +227,8 @@ test('work detail projects attempt and recovery state without durable private co
   assert.equal(result.work.recovery, null);
   assert.deepEqual(Object.keys(result.work), [
     'work_id', 'project_id', 'session_id', 'turn_id', 'purpose', 'status', 'revision',
-    'submission_sequence', 'created_at', 'updated_at', 'admission_wait', 'resumable', 'started', 'recovery_kind', 'prompt_preview', 'attempt', 'checkpoint',
+    'submission_sequence', 'created_at', 'updated_at', 'admission_wait', 'resumable', 'started', 'recovery_kind', 'prompt_preview',
+    'user_message', 'waiting_text', 'rewritten', 'attempt', 'checkpoint',
     'control', 'recovery',
   ]);
   const serialized = JSON.stringify(result);
@@ -336,7 +335,7 @@ test('pause answers "requested" for a running turn and pauses queued work outrig
   const scheduler = new SessionRuntimeScheduler({
     store,
     lanes: new RuntimeLaneAdmission({ limits: { local: { runnable_turns: 1, inference_requests: 1,
-      descendants: 0, descendant_depth: 0 } }, maxRunnableTurns: 1, maxInferenceRequests: 1 }),
+      descendants: 0 } }, maxRunnableTurns: 1, maxInferenceRequests: 1 }),
     resolveRoute: () => null,
     validateWork: () => true,
     claimCanonical: () => true,
@@ -563,7 +562,7 @@ test('snapshot rows say whether paused work can resume, by the scheduler rule', 
   const scheduler = new SessionRuntimeScheduler({
     store: reopened,
     lanes: new RuntimeLaneAdmission({ limits: { local: { runnable_turns: 1, inference_requests: 1,
-      descendants: 0, descendant_depth: 0 } }, maxRunnableTurns: 1, maxInferenceRequests: 1 }),
+      descendants: 0 } }, maxRunnableTurns: 1, maxInferenceRequests: 1 }),
     resolveRoute: () => null, validateWork: () => true, claimCanonical: () => true,
     startProducer: () => true, pauseProducer: () => true,
   });

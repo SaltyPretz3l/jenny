@@ -50,7 +50,9 @@
       editor.addCommand(monacoApi.KeyMod.CtrlCmd | monacoApi.KeyCode.KeyS, () => { if (typeof onSave === 'function') onSave(); });
       editor.onDidFocusEditorWidget?.(() => { setFocusedGroupEditor(editor); if (typeof onFocus === 'function') onFocus(); });
       editor.onDidChangeCursorSelection?.(() => { if (focusedGroupEditor === editor) onCursorActivity(getFocusedCursorInfo()); });
+      editor.onDidChangeModelLanguage?.(() => options.syncWrap(editor));
       editor.onDidChangeModel?.(() => {
+        options.syncWrap(editor);
         if (focusedGroupEditor === editor) dispatchActiveFileChanged(getFocusedPath());
         const shown = pathOfModel(editor.getModel?.());
         if (shown) onModelShown(shown);
@@ -160,7 +162,8 @@
     }
 
     function updateOptions(applied) {
-      for (const editor of groupEditors.keys()) editor.updateOptions?.(applied);
+      // Each group wraps by its own file, not by the primary's.
+      for (const editor of groupEditors.keys()) editor.updateOptions?.('wordWrap' in applied ? { ...applied, wordWrap: options.wrapFor(editor) } : applied);
     }
 
     function releaseAll() {

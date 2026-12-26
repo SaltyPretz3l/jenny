@@ -29,6 +29,7 @@
     const paneSessionId = typeof context.paneSessionId === 'string'
       ? context.paneSessionId
       : String(state?.currentSessionId || '').trim();
+    timelineVisibilityTracker?.noteSessionShown?.(paneSessionId);
 
     // Post-approval flicker RCA: every full render is charged to the FIRST
     // gate that was true, in the same order the ladder below tests them, so

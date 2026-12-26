@@ -19,8 +19,11 @@ from sidecar.ai.personality import build_personality_system_message
 # Request history has already passed the wire-level per-message admission gate.
 # These are an aggregate emergency ceiling for the model-facing copy, not a
 # routine "last N rows" policy.  Complete user turns remain indivisible even
-# when one unusually large turn exceeds the soft row ceiling.
-MAX_SEMANTIC_MESSAGES = 1_024
+# when one unusually large turn exceeds the soft row ceiling.  The row ceiling
+# matches the chat.send cap: a lower one would drop turns from every send of a
+# long chat and, as incomplete input, keep automatic compaction from saving the
+# summary that shortens it.
+MAX_SEMANTIC_MESSAGES = 16_384
 MAX_SEMANTIC_BYTES = 2 * 1024 * 1024
 _BASE64_BLOB_RE = re.compile(r"data:image/[^;]+;base64,[A-Za-z0-9+/=]*|[A-Za-z0-9+/=]{800,}")
 _THINK_TAG_RE = re.compile(

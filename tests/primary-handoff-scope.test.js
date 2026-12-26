@@ -112,3 +112,13 @@ test('the scope resolves a known project, else asks for one with the list and a 
   assert.deepEqual(ok.project, { id: 'project_atlas', name: 'Atlas' });
   assert.deepEqual(ok.otherNames, ['Zeta site']);
 });
+
+test('row 257: a helper session never decides the suggestion, names a project through a tool input or flags its title', () => {
+  const summaries = [
+    { id: 'helper_1', title: 'Secret helper title', project_id: 'project_atlas', session_type: 'helper', updated_at: '2026-12-01' },
+    { id: 'chat_z', title: 'Zeta work', project_id: 'project_zeta', updated_at: '2026-10-21' },
+  ];
+  const svc = service({ summaries, messages: [toolUse('session_status', { session_id: 'helper_1' })] });
+  assert.equal(suggestHandoffProject(svc, 'primary', listHandoffProjects(svc)), 'project_zeta');
+  assert.deepEqual(otherWorkNames(svc, 'project_general', listHandoffProjects(svc)), ['Atlas', 'Zeta site', 'Zeta work']);
+});

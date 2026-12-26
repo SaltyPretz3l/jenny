@@ -74,7 +74,7 @@ describe('hydrate — code list', () => {
 
     assert.equal(h.host.querySelector('.artifact-file-preview-code').getAttribute('tabindex'), '0');
     const menu = openMenuOnRow(h, 2);
-    findItem(menu, 'Open in IDE at line 2').action();
+    findItem(menu, 'Open in Workspace at line 2').action();
     assert.deepEqual(h.calls.ide, [{ path: 'src/app.js', line: 2 }]);
     assert.equal(findItem(menu, 'View file at line 2'), undefined, 'already viewing the file');
     findItem(menu, 'Reload file').action();

@@ -3,7 +3,7 @@
 const { randomUUID } = require('node:crypto');
 const { t } = require('../i18n-main');
 const { InferenceOperations } = require('../session-runtime/inference-operations');
-const { assertRuntimeInferenceProtocol } = require('../session-runtime/inference-protocol');
+const { agreedProtocolClient, assertRuntimeInferenceProtocol } = require('../session-runtime/inference-protocol');
 const { captureSessionRuntimeProviderRoute, assertSessionRuntimeProviderRouteCurrent } = require('./session-runtime-provider-route');
 const { assertChatTurnAdmissible } = require('./chat-turn-admission');
 const { assertSessionAdmissible } = require('./chat-stream-admission');
@@ -11,18 +11,22 @@ const { getTrustedExecutionBinding } = require('./session-execution-authority');
 const { retainRuntimeSettlementHandler } = require('./sidecar-client-request-rpc');
 const { RUNTIME_ERROR_CODES } = require('./error-codes');
 const { registerPreemptibleAuxiliary } = require('./auxiliary-preemption');
-const { isLocalEngine, openAiCompatibleUrlFromService } = require('./session-lockdown-gate');
+const { assertForceLocalAllows, isLocalEngine, openAiCompatibleUrlFromService } = require('./session-lockdown-gate');
 const { liveTeamSelection, otherChatRefusal } = require('./team-engine-models');
+const { SECOND_SLOT } = require('./turn-stack-slot');
+const { noteSecondStackMissing, secondStackHolds } = require('./second-model-stack');
 
 const METHODS = new Set([
   'suggestions.generate', 'commit.generate_message', 'chat.compact', 'memory.reflect', 'handoff.generate_note',
-  'session.generate_title',
+  'session.generate_title', 'prompt.enhance',
 ]);
 // Session-scoped methods hold the session's turn lease and captured authority.
 const SCOPED_METHODS = new Set(['chat.compact', 'memory.reflect', 'handoff.generate_note']);
 // While a team model is loaded only the chat that chose it may use it (its compaction and handoff note,
 // which check that themselves); reflection and naming are refused by the local-only route check below.
 const TEAM_CHAT_METHODS = new Set(['chat.compact', 'handoff.generate_note', 'memory.reflect', 'session.generate_title']);
+// What may run on a chat's own model instead of the loaded one.
+const SECOND_STACK_METHODS = new Set(['chat.compact', 'handoff.generate_note']);
 const unsettledRequests = new WeakMap();
 
 function admissionError(reason) {
@@ -36,8 +40,11 @@ function admissionError(reason) {
 // Auxiliary requests consume inference capacity without manufacturing a session,
 // project grant, transcript, or durable autonomous run. A `preemptible` request
 // (background work) is cancelled by chat admission; see auxiliary-preemption.js.
+// `cancelSignal` is a person's stop of a preemptible request: it asks the sidecar to stop and keeps the
+// lane and the registration until it answers, so a send right after it waits instead of being refused.
 async function requestRuntimeInference(service, method, params, {
-  signal, timeoutMs, sessionId = null, consumeResult = value => value, preemptible = false, engineType = null,
+  signal, cancelSignal = null, timeoutMs, sessionId = null, consumeResult = value => value, preemptible = false, engineType = null,
+  stack = null, // { engineType, model }: a chat's own cloud model on the second stack (row 212)
 } = {}) {
   if (!METHODS.has(method)) throw new TypeError('runtime_auxiliary_method_invalid');
   const scoped = SCOPED_METHODS.has(method);
@@ -45,9 +52,10 @@ async function requestRuntimeInference(service, method, params, {
   const reflect = method === 'memory.reflect';
   // Background reflection and chat naming read a chat's text: it never leaves the machine.
   const localOnly = reflect || method === 'session.generate_title';
-  if (typeof consumeResult !== 'function' || (engineType !== null && !reflect) || (scoped
+  if (typeof consumeResult !== 'function' || (engineType !== null && !reflect) || (stack && !SECOND_STACK_METHODS.has(method)) || (scoped
     ? typeof sessionId !== 'string' || !sessionId.trim() || params?.session_id !== sessionId
     : sessionId !== null)) throw new TypeError('runtime_auxiliary_scope_invalid');
+  if (stack && !service?.sessionRuntime) throw admissionError('runtime_unavailable');
   if (!TEAM_CHAT_METHODS.has(method) && liveTeamSelection(service)) throw otherChatRefusal();
   const runtime = service?.sessionRuntime;
   const client = service?.sidecarClient;
@@ -67,13 +75,14 @@ async function requestRuntimeInference(service, method, params, {
   if (!(client?.runtimeOperationHandlers instanceof Map) || !client.process || !runtime.lanes) {
     throw admissionError('runtime_bridge_unavailable');
   }
-  assertRuntimeInferenceProtocol(client);
+  const assertProtocol = () => assertRuntimeInferenceProtocol(stack ? agreedProtocolClient(client) : client);
+  assertProtocol();
   const pending = unsettledRequests.get(service) || new Map();
   unsettledRequests.set(service, pending);
   if (pending.size >= 64) throw admissionError('runtime_unresolved_capacity');
-  const route = captureSessionRuntimeProviderRoute(service, engineType === null ? {} : { engineType });
+  const route = captureSessionRuntimeProviderRoute(service, stack || (engineType === null ? {} : { engineType }));
   if (localOnly && (route.resource_class !== 'local'
-    || !isLocalEngine(route.engine_type, openAiCompatibleUrlFromService(service)))) {
+    || !isLocalEngine(route.engine_type, openAiCompatibleUrlFromService(service), service.currentModel))) {
     throw admissionError('runtime_route_not_local');
   }
   const requestId = `aux_${randomUUID()}`;
@@ -94,11 +103,13 @@ async function requestRuntimeInference(service, method, params, {
   const assertCurrent = () => {
     if (runtime.scheduler?.closing === true || runtime.shutdownRequest) throw admissionError('runtime_closing');
     if (signal?.aborted || client.process !== sourceProcess) throw admissionError('runtime_request_stale');
-    assertRuntimeInferenceProtocol(client);
+    assertProtocol();
     assertSessionRuntimeProviderRouteCurrent(service, route);
     trusted?.assertCurrent();
     if (scoped && readSessionIdentity() !== sessionIdentity) throw admissionError('runtime_session_stale');
     assertChatTurnAdmissible(service, sessionId, route);
+    // The route names the engine only; Ollama can have a hosted model loaded.
+    assertForceLocalAllows(service, { engineType: route.engine_type, model: stack?.model || service.currentModel });
     if (scoped) assertSessionAdmissible(service, { sessionId, store: service.sessionStore });
   };
   const releaseConfirmed = () => {
@@ -141,8 +152,13 @@ async function requestRuntimeInference(service, method, params, {
     client.runtimeOperationHandlers.set(requestId, handler);
     pending.set(requestId, gateway);
     assertCurrent();
+    // Another chat may have loaded its model there since: this chat's text goes to its own model or nowhere.
+    if (stack && !secondStackHolds(service, stack)) throw admissionError('runtime_model_switched');
     if (preemptible) preemption = registerPreemptibleAuxiliary(service, { requestId, method, sessionId, signal });
-    const result = await client.request(method, { ...params, request_id: requestId, inference_context: inferenceContext }, {
+    cancelSignal?.addEventListener('abort', () => preemption?.cancelProducer('user_cancel'), { once: true });
+    const result = await client.request(method, {
+      ...params, ...(stack ? { stack_slot: SECOND_SLOT } : {}), request_id: requestId, inference_context: inferenceContext,
+    }, {
       signal: preemption?.signal || signal, timeoutMs, requestKey: requestId,
     });
     responded = true;
@@ -155,6 +171,7 @@ async function requestRuntimeInference(service, method, params, {
     preemption?.assertNotPreempted();
     return await consumeResult(result, { assertNotPreempted: () => preemption?.assertNotPreempted() });
   } catch (error) {
+    if (stack) noteSecondStackMissing(service, error); // the next try loads it again
     // No sidecar answer (`rpc` is its error reply): the producer may still run.
     if (preemption && !responded && !error?.rpc) {
       preemption.cancelProducer(signal?.aborted ? 'transport_abort' : 'timeout');

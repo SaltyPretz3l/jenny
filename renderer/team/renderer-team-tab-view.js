@@ -35,12 +35,12 @@
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(require('../shell/renderer-settings-team-strings'), require('../shell/renderer-settings-team-view'),
       require('../shell/renderer-settings-team-owner-view'), require('./renderer-team-chat-store'), require('./renderer-team-channels'), require('./renderer-team-gpus'),
-      require('./renderer-team-pins'), require('./renderer-team-project-column'), require('./renderer-team-server'), require('./renderer-team-channel-menu'), require('./renderer-team-list-rail'));
+      require('./renderer-team-pins'), require('./renderer-team-project-column'), require('./renderer-team-server'), require('./renderer-team-channel-menu'), require('./renderer-team-list-rail'), require('./renderer-team-project-at-work'));
     return;
   }
   root.rendererTeamTabView = factory(root.rendererSettingsTeamStrings, root.rendererSettingsTeamView, root.rendererSettingsTeamOwnerView,
-    root.rendererTeamChatStore, root.rendererTeamChannels, root.rendererTeamGpus, root.rendererTeamPins, root.rendererTeamProjectColumn, root.rendererTeamServer, root.rendererTeamChannelMenu, root.rendererTeamListRail);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (words, settingsView, ownerView, chatStore, channels, gpus, pins, projectColumn, serverPage, channelMenu, rail) {
+    root.rendererTeamChatStore, root.rendererTeamChannels, root.rendererTeamGpus, root.rendererTeamPins, root.rendererTeamProjectColumn, root.rendererTeamServer, root.rendererTeamChannelMenu, root.rendererTeamListRail, root.rendererTeamProjectAtWork);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (words, settingsView, ownerView, chatStore, channels, gpus, pins, projectColumn, serverPage, channelMenu, rail, atWork) {
   'use strict';
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
@@ -179,8 +179,9 @@
   function personDot(vm, ids, named = false) {
     if (ids.length !== 1) return '';
     const member = (vm.presence || []).find((m) => m.member_id === ids[0]) || null;
-    const presence = member && live(member) ? member.state : 'offline';
-    const fact = escapeHtml(channels.presenceText(member, vm.lastSeen));
+    const lost = vm.team.state !== 'online';
+    const presence = lost ? 'unknown' : member && live(member) ? member.state : 'offline';
+    const fact = escapeHtml(lost ? jt('team.people.statusUnknown', 'status unknown') : channels.presenceText(member, vm.lastSeen));
     return '<span class="team-dot" data-p="' + presence + '" title="' + fact + '"' + (named ? ' role="img" aria-label="' + fact + '"' : ' aria-hidden="true"') + '></span>';
   }
 
@@ -215,7 +216,7 @@
       + (open ? gone.map((channel) => channelRow(vm, channel, { className: ' team-row--archived',
         title: jt('team.channels.row.archived', '{channel}, archived', { channel: '#' + vm.channelName(channel.channel_id) }) })).join('') : '') : '';
     const folded = vm.listFolds.channels;
-    return '<div class="team-channels"' + (folded ? ' data-folded="true"' : '') + '>' + overviewRow(vm)
+    return '<div class="team-channels"' + (folded ? ' data-folded="true"' : '') + '>' + overviewRow(vm) + ticketsMine().rowHtml(vm)
       + projectColumn.sectionHead({ key: 'channels', text: jt('team.chat.channels', 'Channels'), folded, ...rolledUp(vm.channels), add: plus })
       + (folded ? '' : vm.channels.map((channel) => channelRow(vm, channel)).join('') + fold) + '</div>';
   }
@@ -227,6 +228,9 @@
   const live = (member) => member.state === 'online' || member.state === 'away';
   // The dot's state (audit N3): the three the host sends; anything else, or no presence read yet, is not known.
   const stateOf = (member) => (member.state === 'online' || member.state === 'away' || member.state === 'offline' ? member.state : 'unknown');
+
+  // What the host last said of people counts only while the team is connected: otherwise nothing claims presence.
+  const presenceKnown = (vm) => Boolean(vm.presence) && vm.team.state === 'online';
 
   // A person's state in words for assistive technology, after the name ("Dot, online"). Away is said by the visible fact already.
   function stateWords(vm, member, known) {
@@ -242,9 +246,10 @@
     if (known && member.state === 'away') fact = jt('team.chat.presence.away', 'away');
     else if (known && member.state === 'offline' && member.last_seen_at) fact = vm.lastSeen(member.last_seen_at) || fact;
     const av = avatarsApi();
+    const pip = vm.team.state !== 'online' ? 'unknown' : known ? stateOf(member) : '';
     const lead = av && typeof av.miniAvatarHtml === 'function'
-      ? av.miniAvatarHtml(member, { presence: known ? stateOf(member) : '' })
-      : (known ? '<span class="team-dot" data-p="' + stateOf(member) + '" aria-hidden="true"></span>' : '');
+      ? av.miniAvatarHtml(member, { presence: pip })
+      : (pip ? '<span class="team-dot" data-p="' + pip + '" aria-hidden="true"></span>' : '');
     return lead + '<span class="team-row__name" dir="auto">' + escapeHtml(personName(vm, member)) + '</span><span class="team-row__meta">' + escapeHtml(fact) + '</span>' + (withState ? stateText(vm, member, known) : '');
   }
 
@@ -272,17 +277,19 @@
     return '<li' + (known && !live(member) ? ' data-off="true"' : '') + '>' + personButton(vm, member, known) + '</li>';
   }
 
-  // The people to draw: online (and away) first, then offline, each in `sortPeople`'s order; the roster alone before presence is read.
+  // The people to draw: online (and away) first, then offline, each in `sortPeople`'s order; one plain sorted list while
+  // presence is not read or the team is not connected.
   function peopleOf(vm) {
-    if (vm.presence) return sortPeople(vm.presence.filter(live)).concat(sortPeople(vm.presence.filter((member) => !live(member))));
-    return vm.people ? sortPeople(vm.people) : null;
+    if (presenceKnown(vm)) return sortPeople(vm.presence.filter(live)).concat(sortPeople(vm.presence.filter((member) => !live(member))));
+    const list = vm.presence || vm.people;
+    return list ? sortPeople(list) : null;
   }
 
   // One People list under one heading ("N online", or how many there are before presence is read), foldable.
   function peopleHtml(vm) {
     const note = settingsView.note(vm.rosterError ? words.errorText(vm.rosterError) : '');
     const people = peopleOf(vm);
-    const known = Boolean(vm.presence);
+    const known = presenceKnown(vm);
     const online = known ? people.filter(live).length : 0;
     const fact = known ? jt('team.people.online', '{count} online', { count: online }) : people ? String(people.length) : '';
     const folded = vm.listFolds.people;
@@ -295,7 +302,7 @@
   // channels, direct conversations, projects with their channels and conversations, then other people without a 1:1 DM.
   function jumpNames(vm) {
     const row = (channel, options) => channelRow(vm, channel, options);
-    const known = Boolean(vm.presence);
+    const known = presenceKnown(vm);
     const where = jt('team.search.whereChannel', 'Channel');
     const dmWhere = jt('team.search.whereDm', 'Direct message');
     const directRows = (vm.directs || []).map((channel) => {
@@ -321,10 +328,13 @@
   function panelHtml(vm) {
     return wantsHtml(vm) + channelsHtml(vm) + directsHtml(vm)
       + projectColumn.sectionHtml(vm.projects, { channelRow: (channel, options) => channelRow(vm, channel, options), folded: vm.listFolds.projects })
-      + '<div class="team-aside">' + gpus.sectionHtml(vm.gpus, { sectionHead: projectColumn.sectionHead, folded: vm.listFolds.gpus }) + peopleHtml(vm) + '</div>';
+      + '<div class="team-aside">' + atWork.sectionHtml(vm.projects, { folded: vm.listFolds.at_work }) + gpus.sectionHtml(vm.gpus, { sectionHead: projectColumn.sectionHead, folded: vm.listFolds.gpus }) + peopleHtml(vm) + '</div>';
   }
 
   // ------------------------------------------------------------ the Overview
+
+  // Row 272: the My tickets row under Overview (renderer-team-tickets-mine.js, resolved when used).
+  const ticketsMine = () => globalThis.rendererTeamTicketsMine || (typeof require === 'function' ? require('./renderer-team-tickets-mine') : null);
 
   // The row above Channels' label, in its block: a page, not a channel, so it has its own action and no unread state. The
   // count is the people waiting to join, for the owner who lets them in.
@@ -343,7 +353,7 @@
   // The Overview's header: its name, where the team is hosted, and Team settings. Back shows under 720 px.
   function overviewHead(vm) {
     const name = words.teamName(vm.team);
-    const owner = (vm.people || []).find((member) => member.role === 'owner');
+    const owner = vm.team.role !== 'owner' && (vm.people || []).find((member) => member.role === 'owner'); // never "hosted by" yourself
     const where = vm.hostedHere ? jt('team.ov.subHere', '{team} · hosted on this PC', { team: name })
       : owner ? jt('team.ov.subBy', '{team} · hosted by {owner}', { team: name, owner: owner.display_name }) : name;
     const back = jt('team.chat.back', 'Back to the list');
@@ -364,7 +374,7 @@
         ? inv().actionButton({ plain: true, className: 'team-ov__link team-ov-people__edit', label: jt('team.ov.changeIcon', 'Change icon'),
           disabled: offline, ...(reason ? { title: reason } : {}), dataset: { 'team-action': 'ov-avatar' } })
         : '';
-      return { key: member.member_id, html: withAttrs(personRow(vm, member, Boolean(vm.presence), edit), { 'data-ov-key': member.member_id }) };
+      return { key: member.member_id, html: withAttrs(personRow(vm, member, presenceKnown(vm), edit), { 'data-ov-key': member.member_id }) };
     });
   }
 

@@ -35,6 +35,34 @@ test('Shift+Tab cycles the run mode and swallows the keystroke', (t) => {
   assert.equal(event.defaultPrevented, true);
 });
 
+test('Esc, then Shift+Tab, leaves the box; without Esc, or after any other key, it cycles', (t) => {
+  const win = buildDoc();
+  const calls = { cycle: 0 };
+  withControl(t, { cycleRunMode: () => { calls.cycle += 1; } });
+  const box = win.document.getElementById('chatInput');
+  box.focus();
+  const press = (key, init) => {
+    const event = keyEvent(win, key, init);
+    box.addEventListener('keydown', (e) => handleRunModeCycleShortcut(e, win.document), { once: true });
+    box.dispatchEvent(event);
+    return event;
+  };
+  press('Escape');
+  press('Shift', { shiftKey: true });
+  assert.equal(press('Tab', { shiftKey: true }).defaultPrevented, false, 'the browser moves focus back');
+  assert.equal(calls.cycle, 0);
+  assert.equal(press('Tab', { shiftKey: true }).defaultPrevented, true, 'one press only');
+  press('Escape');
+  press('a');
+  press('Tab', { shiftKey: true });
+  press('Escape');
+  box.blur();
+  box.focus();
+  assert.equal(calls.cycle, 2);
+  assert.equal(press('Tab', { shiftKey: true }).defaultPrevented, true, 'leaving the box disarmed Esc');
+  assert.equal(calls.cycle, 3);
+});
+
 test('Shift+Tab stands down when no run-mode control is registered', (t) => {
   const win = buildDoc();
   withControl(t, undefined);

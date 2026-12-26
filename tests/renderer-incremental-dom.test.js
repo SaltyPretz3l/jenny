@@ -259,7 +259,7 @@ test('pretext full renders keep predicted-height metadata on the turn containing
   assert.ok(turnArticle.querySelector('[data-row-kind="tool_call"][data-tool-call-id="call_tool_pretext"][data-source-message-id="tool_use_tool_pretext"]'));
 });
 
-test('pretext stream patches keep predicted-height metadata on the streaming assistant article', async (t) => {
+test('a new reply segment is born without a reserved height (row 239 F5)', async (t) => {
   const { window } = await loadRendererTestApp(t, {
     shell: {
       features: {
@@ -280,35 +280,25 @@ test('pretext stream patches keep predicted-height metadata on the streaming ass
   sendButton.click();
   await waitForUi(window, 20);
   // The reader scrolled away: a live turn under a reader following it gets no reservation
-  // (row 131, D5), so the prediction path is exercised with follow released.
+  // (row 131, D5), so with follow released only the birth build can be why there is none.
   window.__rendererState.ui.followLatest = false;
 
   await window.jennyShell.__emitChat({
     type: 'delta',
     sessionId: 'session-1',
     streamId: 'stream-pretext-patch',
-    content: 'Streaming assistant content that should get a predicted height.',
-    aggregate: 'Streaming assistant content that should get a predicted height.',
+    content: 'Streaming assistant content with no reservation.',
+    aggregate: 'Streaming assistant content with no reservation.',
   });
-  await waitForUiState(window, () => {
-    const a = timeline.querySelector('[data-message-id="assistant_stream-pretext-patch"]');
-    return a && /^\d+$/.test(a.getAttribute('data-predicted-height') || '');
-  });
+  await waitForUiState(window, () => /no reservation/.test(timeline.querySelector('[data-message-id="assistant_stream-pretext-patch"]')?.textContent || ''));
 
   const assistantArticle = timeline.querySelector('[data-message-id="assistant_stream-pretext-patch"]');
   assert.ok(assistantArticle, 'streaming assistant article should exist');
-  assert.match(String(assistantArticle.getAttribute('data-predicted-height') || ''), /^\d+$/);
-
-  await waitForUiState(
-    window,
-    () => timeline.querySelector('[data-message-id="assistant_stream-pretext-patch"]')?.style.minHeight === ''
-  );
-
-  const assistantArticleAfterPaint = timeline.querySelector('[data-message-id="assistant_stream-pretext-patch"]');
-  assert.equal(assistantArticleAfterPaint?.style.minHeight, '');
+  assert.equal(assistantArticle.hasAttribute('data-predicted-height'), false);
+  assert.equal(assistantArticle.style.minHeight, '');
 });
 
-test('pretext stream patches still predict height when content appears after reasoning-only deltas', async (t) => {
+test('a segment born from reasoning gets no reserved height when its content arrives (row 239 F5)', async (t) => {
   const { window, shell } = await loadRendererTestApp(t, {
     shell: {
       features: {
@@ -329,7 +319,7 @@ test('pretext stream patches still predict height when content appears after rea
   sendButton.click();
   await waitForUi(window, 20);
   // The reader scrolled away: a live turn under a reader following it gets no reservation
-  // (row 131, D5), so the prediction path is exercised with follow released.
+  // (row 131, D5), so with follow released only the birth build can be why there is none.
   window.__rendererState.ui.followLatest = false;
 
   await shell.__emitChat({
@@ -358,15 +348,9 @@ test('pretext stream patches still predict height when content appears after rea
 
   const assistantArticle = timeline.querySelector('[data-message-id="assistant_stream-pretext-reasoning-first"]');
   assert.ok(assistantArticle, 'streaming assistant article should exist after reasoning-first content arrives');
-  assert.match(String(assistantArticle.getAttribute('data-predicted-height') || ''), /^\d+$/);
-
-  await waitForUiState(
-    window,
-    () => timeline.querySelector('[data-message-id="assistant_stream-pretext-reasoning-first"]')?.style.minHeight === ''
-  );
-
-  const assistantArticleAfterPaint = timeline.querySelector('[data-message-id="assistant_stream-pretext-reasoning-first"]');
-  assert.equal(assistantArticleAfterPaint?.style.minHeight, '');
+  assert.match(assistantArticle.textContent, /Visible content arrives/);
+  assert.equal(assistantArticle.hasAttribute('data-predicted-height'), false);
+  assert.equal(assistantArticle.style.minHeight, '');
 });
 
 test('pretext streaming predictions exclude collapsed tool bodies from timeline height', async (t) => {

@@ -56,6 +56,11 @@
   const inv = () => globalThis.inventory || {};
   const line = (text, acts = '') => '<div class="team-drive team-drive--above" role="status"><span dir="auto">' + escapeHtml(text) + '</span>' + acts + '</div>';
 
+  // The line while nobody shares a GPU with the team (`gpu`: { team, canShare }), for this box and a channel's
+  // (renderer-team-channel-controls.js). Only a member who can share gets the button; the Team tab's click handler opens Settings.
+  const noGpuText = (team) => jt('team.conv.noGpu', 'Nobody is sharing a GPU with {team} right now, so Jenny cannot answer here yet.', { team });
+  const noGpuHtml = (gpu) => line(noGpuText(gpu.team), gpu.canShare ? button('share-gpu', jt('team.conv.shareGpu', 'Share this PC’s GPU…'), { dataset: { 'team-tab-action': 'share-settings' } }) : '');
+
   // `s`: { role ('admin' | 'writer' | 'reader'; a team read-only member is a reader here), running, busy, note, boardHint (the
   // Board's line, or ''), gpu (null, or { team, canShare } when the team is connected and its GPU list is read and empty), prefs
   // (null, or the conversation controls' { tools, model, above, offline }), connection ('' while the team is online, else
@@ -70,10 +75,8 @@
       return { above: '', locked: '<span dir="auto">' + escapeHtml(jt('settings.team.reason.projectReadOnly', 'You can read this project. Only its writers and admins can send.')) + '</span>',
         composer: false, left: '', bar: '', below, lifecycle };
     }
-    // Nobody shares a GPU: a turn cannot be placed. The box stays usable, a GPU may appear while typing. Only a member who can share gets the button;
-    // the Team tab's own click handler opens Settings > Team at the share switch.
-    const nobody = s.gpu ? line(jt('team.conv.noGpu', 'Nobody is sharing a GPU with {team} right now, so Jenny cannot answer here yet.', { team: s.gpu.team }),
-      s.gpu.canShare ? button('share-gpu', jt('team.conv.shareGpu', 'Share this PC’s GPU…'), { dataset: { 'team-tab-action': 'share-settings' } }) : '') : '';
+    // Nobody shares a GPU: a turn cannot be placed. The box stays usable, a GPU may appear while typing.
+    const nobody = s.gpu ? noGpuHtml(s.gpu) : '';
     // The field's bar (the hint, Ask Jenny and Send, Stop on the Board) is composerParts's.
     return { above: nobody, locked: '', composer: true, left: '', bar: '', below, lifecycle };
   }
@@ -208,13 +211,20 @@
     return '<p class="tool-approval-who" dir="auto">' + escapeHtml(text) + '</p>';
   }
 
+  // A waiting card's record keeps no policy words, so the three tools that can wait
+  // get the live card's words (approval_presentation.py); the card itself translates them.
+  const FILE_POLICY_VOCABULARY = Object.freeze({ scope: 'Workspace files', consequence: 'May change data in this scope.' });
+  const PARKED_POLICY_VOCABULARY = Object.freeze({ write_file: FILE_POLICY_VOCABULARY, edit_file: FILE_POLICY_VOCABULARY,
+    run_command: Object.freeze({ scope: 'Local command execution', consequence: 'May run a local command and change local state.' }) });
+
   // `a`: a pending or a parked approval from the snapshot; `s`: { role, planMode, paused (the project's rules are paused: no always button), projectName, prompter (name or ''), busy, note,
   // askHtml, and row 223 Phase 5's me, nameOf, review (the conversation's { mode, sole_writer } or null), guidance (the open note box or null), changed (the file-changed state or null) }.
   function cardHtml(a, s) {
     const tool = String(a.tool_name || '');
     const summary = column.plain(a.summary, SUMMARY_MAX); // the first line of the earlier layout; quoted under the question in the one layout (row 206)
+    const policy = (a.parked && !a.policy_scope && PARKED_POLICY_VOCABULARY[tool]) || { scope: a.policy_scope, consequence: a.policy_consequence };
     const card = approvalBlock.renderApprovalBlock({ mode: 'card', toolCallId: a.call_id || a.approval_id, approvalId: a.approval_id, toolName: tool,
-      prompt: summary, commandText: summary, policyScope: a.policy_scope, policyConsequence: a.policy_consequence,
+      prompt: summary, commandText: summary, policyScope: policy.scope, policyConsequence: policy.consequence,
       reason: a.reason, oneOffOnly: true, ...(Object.hasOwn(a, 'exact_approval') ? { exactApproval: a.exact_approval } : {}) });
     // The chat's own card, edited as nodes: a reader's buttons are greyed with the reason; the always choice is a caret joined to Allow.
     const doc = (typeof document !== 'undefined' && document) || null;
@@ -254,20 +264,22 @@
     return block.outerHTML;
   }
 
-  // A receipt: { outcome ('allowed' | 'declined' | 'withdrawn'), approver (name), prompter (name or ''), time, asked (tool
+  // A receipt: { outcome ('allowed' | 'declined' | 'withdrawn' | 'changed'), approver (name), prompter (name or ''), time, asked (tool
   // or ''), rule (tool or ''), failed (the sentence of an always that did not land, or ''), what (the call it answered,
-  // "write_file · README.md", or '') }.
+  // "Editing files · README.md", or '') }.
   function receiptHtml(r) {
-    const params = { name: r.approver, prompter: r.prompter, time: r.time, tool: column.clean(r.asked || r.rule, 64) };
+    const rules = globalThis.rendererTeamProjectRules || require('./renderer-team-project-rules');
+    const params = { name: r.approver, prompter: r.prompter, time: r.time, tool: rules.toolPhrase(column.clean(r.asked || r.rule, 64)) };
     let text;
-    if (r.outcome === 'withdrawn') text = jt('team.conv.withdrawn', 'Withdrawn at {time}: the turn no longer asks.', params);
+    if (r.outcome === 'changed') text = jt('team.conv.notRunChanged', 'Not run: {name} allowed this at {time}, but the file had changed while it waited. Nothing was written.', params);
+    else if (r.outcome === 'withdrawn') text = jt('team.conv.withdrawn', 'Withdrawn at {time}: the turn no longer asks.', params);
     else if (r.outcome === 'declined') text = r.prompter ? jt('team.conv.denied', '{name} denied this at {time}, in {prompter}’s turn', params) : jt('team.conv.deniedNoPrompter', '{name} denied this at {time}', params);
     else if (r.asked) text = r.prompter ? jt('team.conv.allowedAsked', '{name} allowed this once at {time}, in {prompter}’s turn, and asked the project’s admins to always allow {tool} here.', params)
       : jt('team.conv.allowedAskedNoPrompter', '{name} allowed this once at {time} and asked the project’s admins to always allow {tool} here.', params);
     else if (r.rule) text = r.prompter ? jt('team.conv.allowedRule', '{name} allowed this at {time}, in {prompter}’s turn, and saved a rule to always allow {tool} in this project.', params)
       : jt('team.conv.allowedRuleNoPrompter', '{name} allowed this at {time} and saved a rule to always allow {tool} in this project.', params);
     else text = r.prompter ? jt('team.conv.allowed', '{name} allowed this at {time}, in {prompter}’s turn', params) : jt('team.conv.allowedNoPrompter', '{name} allowed this at {time}', params);
-    const decision = r.outcome === 'declined' ? 'denied' : r.outcome === 'withdrawn' ? 'withdrawn' : 'allowed';
+    const decision = r.outcome === 'declined' ? 'denied' : r.outcome === 'withdrawn' || r.outcome === 'changed' ? 'withdrawn' : 'allowed';
     return '<div class="tool-approval-block" data-approval-status="resolved" data-approval-decision="' + decision + '"><p class="tool-approval-receipt" dir="auto">'
       + (r.what ? '<bdi class="team-receipt__what">' + escapeHtml(jt('team.conv.receiptWhat', '{what}:', { what: r.what })) + '</bdi> ' : '')
       + escapeHtml(r.failed ? text + ' ' + r.failed : text) + '</p></div>';
@@ -275,7 +287,8 @@
 
   // The asker's outcome line (a request of theirs answered): { outcome, by (name), tool, folder, reason, project }.
   function outcomeHtml(o) {
-    const params = { name: o.by, tool: column.clean(o.tool, 64), project: o.project, folder: column.clean(o.folder || '', 255), reason: column.clean(o.reason || '', 200) };
+    const rules = globalThis.rendererTeamProjectRules || require('./renderer-team-project-rules');
+    const params = { name: o.by, tool: rules.toolPhrase(column.clean(o.tool, 64)), project: o.project, folder: column.clean(o.folder || '', 255), reason: column.clean(o.reason || '', 200) };
     const text = o.outcome === 'declined'
       ? jt('team.conv.outcomeDeclined', '{name} did not always allow {tool}: “{reason}” Each edit still asks.', params)
       : o.folder ? jt('team.conv.outcomeFolder', '{name} always allowed {tool} in {project}, in {folder} only.', params)
@@ -290,5 +303,5 @@
     return Boolean(a.exact_approval) && typeof a.exact_approval === 'object' && a.exact_approval.too_large !== true;
   }
 
-  return { boxParts, composerParts, stagedHtml, keysHtml, placeholderOf, composerFieldHtml, cardHtml, receiptHtml, outcomeHtml, offersAllow, BOX_ID, HINT_ID, PROMPT_MAX, ALWAYS_TOOLS };
+  return { noGpuText, noGpuHtml, boxParts, composerParts, stagedHtml, keysHtml, placeholderOf, composerFieldHtml, cardHtml, receiptHtml, outcomeHtml, offersAllow, BOX_ID, HINT_ID, PROMPT_MAX, ALWAYS_TOOLS };
 });

@@ -3,12 +3,12 @@
  * under a sent message). The conversation (renderer-team-project-conversation.js) only calls what is returned here.
  *
  * `createProjectRefs({ root, teamId, projectId, sessionId, idPrefix, store, off, field(), mayWrite(), redraw(), redrawLog(), land(what) })` ->
- * { onInput, onKeydown, onClick, filePicked, payload, sent, askedWithChips, refused, rowHtml, boardChipHtml, join, stagedHtml, refs, hint, boardId, dispose }:
+ * { onInput, onKeydown, onClick, filePicked, sent, askedWithChips, refused, rowHtml, boardChipHtml, join, stagedHtml, refs, hint, boardId, dispose }:
  * - `#` at a word start, or the box's `#` button (`data-project-action="ref-open"`), opens the reference list (it never takes focus; the box's
  *   keydown asks `onKeydown` first). A pick stages a chip above the text (`stagedHtml()`), removes the typed `#word` and keeps the caret. A file
  *   picked from the `@` list (`filePicked(path)`) adds a File chip whose line follows `:14` / `:14-20` typed after the path.
  * - Chips are kept per chat in memory for this run (64 chats, never in the saved draft); `forgetTeam(teamId)` drops a team's.
- * - `payload()` is what a team message carries (`{ refs }` or `{}`), `sent()` drops the chips the host took; an ask takes none: `askedWithChips()`
+ * - `sent(refs)` drops the chips the host took with a team message; an ask takes none: `askedWithChips()`
  *   says so once in the hint place (`hint()`).
  * - `rowHtml(message)`: the chips under a sent teammate message; a click or Enter/Space on one (`onClick`/`onKeydown`) lands on a message of this
  *   chat in place, anything else goes through rendererTeamNotify. With the channel slice loaded (rendererTeamComposerRefs) the per-team reads
@@ -65,7 +65,7 @@
     const { root, teamId, projectId, sessionId, store } = o;
     const key = teamId + '\u0000' + sessionId;
     const chipId = (o.idPrefix || '') + 'teamConvBoardChip';
-    const live = { hint: '', quiet: false, started: false, disposed: false, lastSent: [], at: null, refusal: null, board: null };
+    const live = { hint: '', quiet: false, started: false, disposed: false, at: null, refusal: null, board: null };
     const field = () => (typeof o.field === 'function' ? o.field() : null);
     const host = () => root.querySelector('.team-conv__stage') || root;
     const redraw = () => { if (live.started && !live.disposed && typeof o.redraw === 'function') o.redraw(); };
@@ -283,13 +283,7 @@
     }
 
     // ---- sending
-    function payload() {
-      live.lastSent = o.off ? [] : staged.refs();
-      return live.lastSent.length ? { refs: live.lastSent } : {};
-    }
-    function sent() {
-      const done = live.lastSent;
-      live.lastSent = [];
+    function sent(done = []) {
       const now = staged.refs();
       for (let i = now.length - 1; i >= 0; i -= 1) if (done.some((ref) => sameRef(ref, now[i]))) staged.remove(i);
       live.hint = '';
@@ -306,7 +300,7 @@
 
     live.started = true;
     return {
-      onInput, onKeydown, onClick, filePicked, payload, sent, askedWithChips, refused, rowHtml, boardChipHtml,
+      onInput, onKeydown, onClick, filePicked, sent, askedWithChips, refused, rowHtml, boardChipHtml,
       // The bar's controls with the Board chip after Plan (the conversation's `prefs`, already joined with the Plan chip).
       join: (parts) => (parts && !o.off ? { ...parts, tools: parts.tools + boardChipHtml() } : parts),
       stagedHtml: () => (o.off ? '' : staged.html()),

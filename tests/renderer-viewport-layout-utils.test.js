@@ -197,6 +197,30 @@ test('an open permission dock is measured as the thread\'s lower neighbour; a hi
   assert.equal(layout.measureComposerSafeOffset(), 168, 'closed, the message box is the neighbour again');
 });
 
+// Owner, 2026-12-21: the script box on the permission card was sized from the thread's height, which the
+// card itself shrinks, so it opened tall and stepped down over several frames.
+test('opening the permission dock changes the thread height but not the room the card is sized from', () => {
+  const dom = new JSDOM('<main id="chatView"><section id="stage"></section><div id="dock" data-approval-dock hidden></div><form id="composer"></form></main>');
+  const byId = (id) => dom.window.document.getElementById(id);
+  const [chatView, chatThreadStage, dock, composerWrap] = ['chatView', 'stage', 'dock', 'composer'].map(byId);
+  setRect(chatView, { height: 1450 });
+  setRect(chatThreadStage, { top: 50, bottom: 1290, height: 1240 });
+  setRect(composerWrap, { top: 1300, height: 100 });
+  const layout = createViewportLayoutUtils({
+    state: { currentSessionId: 's1', ui: { activeView: 'chat', chatMode: 'thread' } },
+    dom: { chatView, chatThreadStage, composerWrap },
+    callbacks: { scheduleMessageViewportSync() {} },
+  });
+  const read = (name) => chatView.style.getPropertyValue(name);
+  layout.updateComposerSafeOffset({ force: true });
+  assert.deepEqual([read('--chat-thread-viewport-h'), read('--chat-dock-room-h')], ['1240px', '1250px']);
+  dock.hidden = false;
+  setRect(dock, { top: 910, height: 390 });
+  setRect(chatThreadStage, { top: 50, bottom: 900, height: 850 });
+  layout.updateComposerSafeOffset({ force: true });
+  assert.deepEqual([read('--chat-thread-viewport-h'), read('--chat-dock-room-h')], ['850px', '1250px']);
+});
+
 // Owner, 2026-12-06: a side panel narrows the chat column and the transcript
 // rewraps while the gaps the measurement watches stay the same. The width
 // change alone forces the viewport sync that keeps a follower at the bottom.

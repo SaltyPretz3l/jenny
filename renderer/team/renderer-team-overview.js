@@ -16,12 +16,12 @@
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(require('../shell/renderer-settings-team-strings'), require('../shell/renderer-settings-team-view'),
-      require('../shell/renderer-settings-team-owner-view'), require('./renderer-team-channels'), require('./renderer-team-gpus'), require('./renderer-team-store'));
+      require('../shell/renderer-settings-team-owner-view'), require('./renderer-team-channels'), require('./renderer-team-gpus'), require('./renderer-team-store'), require('./renderer-team-common'));
     return;
   }
   root.rendererTeamOverview = factory(root.rendererSettingsTeamStrings, root.rendererSettingsTeamView, root.rendererSettingsTeamOwnerView,
-    root.rendererTeamChannels, root.rendererTeamGpus, root.rendererTeamStore);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (words, view, ownerView, channels, gpus, teamStore) {
+    root.rendererTeamChannels, root.rendererTeamGpus, root.rendererTeamStore, root.rendererTeamCommon);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (words, view, ownerView, channels, gpus, teamStore, common) {
   'use strict';
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
@@ -62,10 +62,10 @@
   }
 
   // One fact: what it is, what it is now (600 weight, an optional muted second line) and at most one action.
-  function fact(key, label, value, second = '', action = '', labelId = '') {
+  function fact(key, label, value, second = '', action = '', labelId = '', secondId = '') {
     return { key, html: '<li class="team-ov-fact" data-ov-key="' + key + '"><span class="team-ov-fact__k"' + (labelId ? ' id="' + labelId + '"' : '') + '>' + escapeHtml(label) + '</span>'
       + '<span class="team-ov-fact__v"><span class="team-ov-fact__main">' + escapeHtml(value) + '</span>'
-      + (second ? '<span class="team-ov-fact__sub">' + escapeHtml(second) + '</span>' : '') + '</span><span class="team-ov-fact__a">' + action + '</span></li>' };
+      + (second ? '<span class="team-ov-fact__sub"' + (secondId ? ' id="' + secondId + '"' : '') + '>' + escapeHtml(second) + '</span>' : '') + '</span><span class="team-ov-fact__a">' + action + '</span></li>' };
   }
 
   // ------------------------------------------------------------ the controller
@@ -91,8 +91,8 @@
       if (!team || team.team_id !== teamId) return null;
       const data = store.snapshot();
       const lists = data.lists[teamId] || {};
-      const owned = store.ownedHostedTeam();
-      return { vm, team, data, lists, roster: lists.roster || null, owner: Boolean(owned && owned.team_id === teamId), waiting: vm.waiting || [] };
+      const hostedHere = store.isHostedHere(team);
+      return { vm, team, data, lists, roster: lists.roster || null, owner: store.ownsOnline(team), hostedHere, waiting: vm.waiting || [] };
     }
     const helpers = () => ({ forceLocal: store.forceLocal(), isBusy: (key) => s.busy.has(key), confirm: s.confirm, copied: s.copied });
 
@@ -103,11 +103,12 @@
       const out = [];
       const readOnly = team.role === 'read_only';
       const mine = data.sharing && data.sharing.team_id === teamId && data.sharing.state !== 'finishing' ? data.sharing : null;
-      const reason = store.forceLocal() ? words.forceLocalText() : readOnly ? jt('settings.team.gpu.readOnly', 'Read-only members cannot share a GPU. The owner can change your role.') : '';
+      const reason = store.forceLocal() ? words.forceLocalText() : readOnly ? jt('settings.team.gpu.readOnly', 'Read-only members cannot share a GPU. The owner can change your role.')
+        : team.state !== 'online' ? jt('settings.team.profile.offline', 'Connect to the team to change this.') : '';
       const toggle = inv().toggleSwitch({ id: SHARE_ID, domId: SHARE_ID, bare: true, labelledBy: 'teamOvGpuLabel', checked: !readOnly && Boolean(mine),
-        disabled: Boolean(reason) || s.busy.has('share'), ...(reason ? { tooltip: reason } : {}) });
+        disabled: Boolean(reason) || s.busy.has('share'), ...(reason ? { tooltip: reason, describedBy: 'teamOvGpuWhy' } : {}) });
       out.push(fact('gpu', jt('settings.team.summary.gpu', 'This PC’s GPU'), mine && !readOnly ? jt('team.ov.gpuShared', 'Shared with the team') : jt('settings.team.summary.notShared', 'Not shared'),
-        reason || (mine ? jt('team.ov.gpuFirst', 'your own chats always go first') : ''), toggle, 'teamOvGpuLabel'));
+        reason || (mine ? jt('team.ov.gpuFirst', 'your own chats always go first') : ''), toggle, 'teamOvGpuLabel', reason ? 'teamOvGpuWhy' : ''));
       if (data.pools && Object.hasOwn(data.pools, teamId)) {
         const list = gpus.viewOf(team, data.pools, vm.presence || vm.people, data.sharing);
         const first = list && list.rows[0];
@@ -127,9 +128,9 @@
     }
 
     function ownerFacts(m, b) {
-      const out = [];
-      out.push(fact('server', jt('settings.team.status.label', 'Server'), jt('settings.team.status.running', 'Running on this PC'), jt('team.ov.serverNote', 'runs while Jenny is open'),
-        view.button(b, 'stop', jt('settings.team.status.stop', 'Stop'))));
+      // Server controls only where the server runs; an owner elsewhere sees their connection and role in their place.
+      const out = m.hostedHere ? [fact('server', jt('settings.team.status.label', 'Server'), jt('settings.team.status.running', 'Running on this PC'), jt('team.ov.serverNote', 'runs while Jenny is open'),
+        view.button(b, 'stop', jt('settings.team.status.stop', 'Stop')))] : whereFacts(m);
       if (m.roster) {
         const waiting = m.roster.filter((member) => member.state === 'pending').length;
         const solo = m.roster.filter((member) => member.state === 'active').length <= 1 && !waiting;
@@ -137,16 +138,18 @@
           waiting ? jt('team.ov.seatsWaiting', '{count} waiting to be let in', { count: waiting }) : solo ? jt('team.ov.onlyYou', 'only you so far') : '',
           view.button(b, 'ov-invite', jt('settings.team.invite.heading', 'Invite someone'), { variant: solo ? 'primary' : 'secondary' })));
       }
-      const network = ownerView.summaryFacts({ host: m.data.host, maxMembers: teamStore.MAX_MEMBERS }, { team: m.team, roster: null, devices: null }, m.data, { network: true, share: false }).find((item) => item.id === 'network');
+      const network = m.hostedHere && ownerView.summaryFacts({ host: m.data.host, maxMembers: teamStore.MAX_MEMBERS }, { team: m.team, roster: null, devices: null }, m.data, { network: true, share: false }).find((item) => item.id === 'network');
       if (network) out.push(fact('joining', network.label, network.value, '', link(jt('team.ov.networkSettings', 'Network settings'))));
       return out.concat(gpuFacts(m), deviceFact(m));
     }
 
-    function memberFacts(m) {
-      const owner = (m.vm.people || []).find((member) => member.role === 'owner');
+    function memberFacts(m) { return whereFacts(m).concat(gpuFacts(m), deviceFact(m)); }
+
+    function whereFacts(m) {
+      const owner = m.team.role !== 'owner' && (m.vm.people || []).find((member) => member.role === 'owner');
       const connected = m.team.state === 'online' ? jt('team.ov.connected', 'Connected') : words.connectionText(m.team.state).replace(/^./, (c) => c.toUpperCase());
       return [fact('connection', jt('team.ov.connection', 'Connection'), connected, owner ? jt('team.ov.hostedBy', 'hosted by {owner}', { owner: owner.display_name }) : ''),
-        fact('role', jt('team.ov.role', 'Your role'), words.roleText(m.team.role))].concat(gpuFacts(m), deviceFact(m));
+        fact('role', jt('team.ov.role', 'Your role'), words.roleText(m.team.role))];
     }
 
     function closeInvite() {
@@ -247,7 +250,7 @@
         } };
       }
       if (s.confirm === 'stop:overview') {
-        if (!(m.data.host && m.data.host.state === 'running' && othersActive(m))) { s.confirm = ''; return { sig: '', spec: null }; }
+        if (!(m.hostedHere && othersActive(m))) { s.confirm = ''; return { sig: '', spec: null }; }
         const busy = s.busy.has('stop');
         const label = jt('settings.team.ownership.stopAction', 'Stop server');
         return { sig: 'stop:' + busy + ':' + b.forceLocal, spec: {
@@ -305,10 +308,10 @@
         if (id === m.team.member_id) return jt('settings.team.activity.you', 'You');
         return ((m.roster || []).find((member) => member.member_id === id) || {}).display_name || '';
       };
-      const entries = (m.lists.audit || []).slice(-PREVIEW).reverse();
+      const entries = common.activityLines(m.lists.audit || [], m.team.member_id, nameOf, words.activityText).slice(0, PREVIEW);
       if (!entries.length) return [{ key: 'empty', html: '<li class="team-ov__empty" data-ov-key="empty">' + escapeHtml(jt('settings.team.activity.empty', 'Nothing has happened yet.')) + '</li>' }];
-      return entries.map((entry) => ({ key: 'a:' + entry.seq, html: '<li data-ov-key="a:' + escapeHtml(String(entry.seq)) + '"><time>' + escapeHtml(words.formatTime(entry.at)) + '</time><span>'
-        + escapeHtml(words.activityText(entry, nameOf)) + '</span></li>' }));
+      return entries.map(({ entry, text }) => ({ key: 'a:' + entry.seq, html: '<li data-ov-key="a:' + escapeHtml(String(entry.seq)) + '"><time>' + escapeHtml(words.formatTime(entry.at)) + '</time><span>'
+        + escapeHtml(text) + '</span></li>' }));
     }
 
     // The page as sections: `{ key, head, ulClass, items: [{ key, html }], note }`, in page order.
@@ -320,7 +323,7 @@
           items: m.waiting.map((member) => ({ key: 'w:' + member.member_id, html: channels.withAttrs(ownerView.pendingRow(b, member), { 'data-ov-key': 'w:' + member.member_id }) })),
           note: view.note(s.errors.needs) });
       }
-      out.push({ key: 'facts', head: head('facts', m.owner ? jt('team.ov.serverSharing', 'Server and sharing') : jt('team.ov.you', 'You in this team')), ulClass: 'team-ov-facts',
+      out.push({ key: 'facts', head: head('facts', m.owner && m.hostedHere ? jt('team.ov.serverSharing', 'Server and sharing') : jt('team.ov.you', 'You in this team')), ulClass: 'team-ov-facts',
         items: m.owner ? ownerFacts(m, b) : memberFacts(m), note: view.note(s.errors.server || (s.inviteOpen ? '' : s.errors.invite) || s.errors.share) });
       const people = peopleRows(m.vm);
       if (people) {
@@ -551,7 +554,7 @@
         }
         case 'ov-invite': s.confirm = ''; s.avatarOpen = false; s.avatarDraft = null; s.inviteOpen = true; update(); return true;
         case 'stop':
-          if (!m.owner) return true;
+          if (!m.owner || !m.hostedHere) return true;
           if (othersActive(m)) { s.inviteOpen = false; s.avatarOpen = false; s.avatarDraft = null; s.confirm = 'stop:overview'; update(); } else void stop();
           return true;
         case 'decline': if (m.owner && memberId) { s.inviteOpen = false; s.avatarOpen = false; s.avatarDraft = null; s.confirm = 'decline:' + memberId; update(); } return true;

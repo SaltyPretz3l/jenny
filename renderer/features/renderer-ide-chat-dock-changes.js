@@ -25,6 +25,8 @@
    * @param {object} deps.workbench the workbench stub (getChangesHost, isVisible, reveal, onCountChange)
    * @param {() => Promise<object|null>} deps.loadChangesView resolves rendererChangesView
    * @param {object} deps.viewDeps createChangesView deps (host is forced to 'dock')
+   * @param {() => Promise<object|null>} [deps.loadPictures] resolves rendererChangePictures: fills the view's before-and-after slots
+   * @param {() => boolean} [deps.picturesEnabled]
    * @param {() => void} [deps.focusChatInput] focuses the composer when Chat is chosen
    * @param {() => boolean} deps.isChatOnScreen whether the chat's transcript is on screen
    * @param {() => boolean} [deps.isActive] whether the Workspace is the active view (default true)
@@ -48,6 +50,7 @@
     let seen = null; // { sessionId, key } of the last observation; null until the first one
     let view = null;
     let viewLoad = null;
+    let pictures = null; // the before-and-after pictures attached to the mounted view
     let disposed = false;
     // What the mounted view last painted: its session and turn view models
     // (a copy, compared by identity). null forces the next repaint.
@@ -76,6 +79,22 @@
           });
       }
       return viewLoad;
+    }
+
+    // Pictures follow the view (row 122): best effort, the text diff shows without them.
+    async function attachPictures(host) {
+      try {
+        const module = await deps.loadPictures?.();
+        if (!module || disposed || !mounted || pictures || !host.isConnected) return;
+        pictures = module.attachPanel(host, { ...viewDeps, isEnabled: deps.picturesEnabled });
+      } catch (error) {
+        appendClientLog('WARN', 'ide_chat_dock.change_pictures_attach_failed', { message: String(error && error.message || error) });
+      }
+    }
+
+    function detachPictures() {
+      pictures?.dispose();
+      pictures = null;
     }
 
     function setUnread(next) {
@@ -139,6 +158,7 @@
       if (!isChangesShown()) {
         if (mounted && view) view.unmount();
         mounted = false;
+        detachPictures();
         return;
       }
       if (mounted) {
@@ -153,6 +173,7 @@
         if (!host || mounted) return;
         ready.mount(host);
         mounted = true;
+        attachPictures(host);
         painted = null;
         chatChangedSincePaint(chatSnapshot()); // mount painted the current chat
       });
@@ -193,6 +214,7 @@
       disposed = true;
       if (typeof unsubscribeSuggested === 'function') unsubscribeSuggested();
       unsubscribeSuggested = null;
+      detachPictures();
       if (view) view.dispose();
       view = null;
       mounted = false;

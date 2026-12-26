@@ -26,6 +26,10 @@ from sidecar.runtime.chat_helpers import notification_context
 from sidecar.runtime.chat_models import ChatRequestError, ChatResponse, TerminalChatStateError
 from sidecar.runtime.chat_response_builders import _terminal_chat_response, _tool_failure_error_data
 from sidecar.runtime.chat_resume_budget import resume_budget_tracker
+from sidecar.runtime.chat_resume_prefix import (
+    _build_live_approval_working_messages,
+    personality_row_is_replaceable,
+)
 from sidecar.runtime.chat_tool_observations import chat_response_with_tool_observations
 
 if TYPE_CHECKING:
@@ -162,13 +166,30 @@ def _transition_after_approved_calls(  # noqa: PLR0913 - the closure's request i
     resumed_system_prompt = plan.system_prompt
     if was_plan_mode and not resumed_request_context.plan_mode:
         widen_turn_tool_budget(runtime, stack.config, refreshed_tool_contract)
+        build_plan = replace(
+            plan,
+            request_context=resumed_request_context,
+            working_messages=tuple(working_messages),
+        )
         resumed_system_prompt = _chat_hub._build_live_approval_system_prompt(
-            replace(plan, request_context=resumed_request_context),
+            build_plan,
             brain_container=brain_container,
             live_params=live_params,
             tool_statuses=refreshed_tool_contract.status_entries,
         )
-        working_messages[0] = {"role": "system", "content": str(resumed_system_prompt)}
+        # The prompt is not the only row that names the callable tools: the skills list does too.
+        # The next approval compares the whole prefix with this same rebuild, so a row left as
+        # Plan Mode rendered it would read as drift and end the turn.
+        working_messages[:] = _build_live_approval_working_messages(
+            build_plan,
+            live_system_prompt=resumed_system_prompt,
+            dynamic_system_messages=_chat_hub._build_live_dynamic_system_messages(
+                brain_container=brain_container,
+                tool_statuses=refreshed_tool_contract.status_entries,
+                plan=build_plan,
+            ),
+            personality_row_replaceable=personality_row_is_replaceable(build_plan, stack.config),
+        )
         apply_restored_tool_contract(
             working_messages=working_messages,
             tool_statuses=refreshed_tool_contract.status_entries,

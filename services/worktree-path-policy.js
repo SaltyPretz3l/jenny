@@ -1,6 +1,7 @@
 'use strict';
 
 const path = require('path');
+const fsSync = require('fs');
 const fs = require('fs/promises');
 
 const DEFAULT_WINDOWS_MAX_PATH_LENGTH = 240;
@@ -167,7 +168,21 @@ class WorktreePathPolicy {
   }
 }
 
+/** The real folder a path leads to, in the form paths are compared in; a folder that is gone compares by its name. */
+function comparableRealPath(targetPath) {
+  if (typeof targetPath !== 'string' || !targetPath.trim()) return '';
+  try {
+    const resolved = typeof fsSync.realpathSync?.native === 'function'
+      ? fsSync.realpathSync.native(targetPath)
+      : fsSync.realpathSync(targetPath);
+    return normalizeComparablePath(resolved);
+  } catch {
+    return normalizeComparablePath(path.resolve(targetPath));
+  }
+}
+
 module.exports = {
   WorktreePathPolicy,
+  comparableRealPath,
   normalizeComparablePath,
 };

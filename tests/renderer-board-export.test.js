@@ -265,6 +265,28 @@ test('each board row has an Export icon button whose menu offers the six formats
   assert.deepEqual(h.toasts.slice(-1).map((toast) => toast.message), ['Saved as x.jennyboard. 2 pictures could not be included.']);
 });
 
+// JB-263: a bridge call that rejects instead of answering a failure still tells the user: the board source turns a
+// rejection into { ok: false, reason: 'io' } (board-source-bridge.js), so the menu's awaits never see one.
+test('a rejected export or import bridge call shows a failure instead of failing silently', async (t) => {
+  const h = pageHarness(t);
+  await h.source.create({ projectId: PROJECT, name: 'Plan' });
+  await h.start();
+  const rejecting = () => ({ then: (_resolve, reject) => reject(new Error('bridge down')) });
+  h.answers.exportFile = rejecting();
+  const before = h.toasts.length;
+  h.openExportSub('Plan');
+  await flush();
+  h.menuItems()[5].click();
+  await flush();
+  assert.equal(h.toasts.length, before + 1, 'the failed export is told');
+  assert.doesNotMatch(h.toasts.at(-1).message, /Saved/);
+  h.window.jennyShell.boards.importFile = rejecting;
+  h.importButton().click();
+  await flush();
+  assert.equal(h.toasts.length, before + 2, 'the failed import is told');
+  assert.doesNotMatch(h.toasts.at(-1).message, /imported/);
+});
+
 test('the Markdown, SVG, Excalidraw and JSON Canvas exports are built in the page and saved through dialog.saveFile', async (t) => {
   const h = pageHarness(t);
   const board = (await h.source.create({ projectId: PROJECT, name: 'Plan' })).board;

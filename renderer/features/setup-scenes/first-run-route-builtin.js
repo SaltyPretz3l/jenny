@@ -33,55 +33,19 @@
   var builtinHelpers = inventory('rendererFirstRunRouteBuiltinHelpers', './first-run-route-builtin-helpers');
 
   var POLL_MS = 1000;
-  var NAME = /^[A-Za-z0-9._-]{1,96}$/;
-  var FITS = { fits: true, small_card: true, unknown_card: true };
+  var NAME = builtinHelpers.NAME;
   var MIB = 1024 * 1024;
   var GIB = MIB * 1024;
 
-  function positive(value) {
-    var number = Number(value);
-    return Number.isFinite(number) && number > 0 ? number : 0;
-  }
+  var positive = builtinHelpers.positive;
 
   function size(bytes) { return (formatUtils && formatUtils.formatHumanSize(bytes)) || ''; }
 
-  function lastSegment(value) {
-    var parts = String(value || '').split(/[\\/]+/).filter(Boolean);
-    return parts.length ? parts[parts.length - 1] : '';
-  }
-
-  // Copied from renderer/shell/renderer-model-library-folders.js: llama.cpp loads a split model from its
-  // first shard, so any shard stands for its "-00001-of-NNNNN" sibling.
-  function firstShardPath(filePath) {
-    return String(filePath == null ? '' : filePath).replace(/-\d{5}(-of-\d{5}\.gguf)$/i, '-00001$1');
-  }
-
-  // Copied from the same file: main keeps lastPickDir only for an absolute folder.
-  function usableFolder(dir) {
-    var value = typeof dir === 'string' ? dir.trim() : '';
-    return /^(?:[a-z]:[\\/]|[\\/])/i.test(value) ? value : '';
-  }
-
-  // "owner/repo", also from "hf.co/owner/repo" or "https://huggingface.co/owner/repo" (as model-library-hf.js reads it).
-  function repoOf(address) {
-    var rest = String(address == null ? '' : address).trim().replace(/^https?:\/\//i, '').replace(/^(?:hf\.co|huggingface\.co)\//i, '').replace(/\/$/, '');
-    var parts = rest.split('/');
-    return parts.length === 2 && parts.every(function (part) { return NAME.test(part) && !/^\.+$/.test(part); }) ? parts.join('/') : '';
-  }
-
-  // The offer as the row reads it, or null: untrusted fields typed and bounded.
-  function cleanPick(raw) {
-    var source = raw && typeof raw === 'object' ? raw : null;
-    if (!source) return null;
-    var repo = repoOf(source.hfAddress);
-    var versionId = typeof source.versionId === 'string' && NAME.test(source.versionId) ? source.versionId : '';
-    if (!repo || !versionId) return null;
-    var label = typeof source.label === 'string' ? source.label.trim().slice(0, 96) : '';
-    return {
-      label: label || String(source.id || versionId).slice(0, 96), repo: repo, versionId: versionId,
-      downloadBytes: positive(source.downloadBytes), fit: FITS[source.fit] ? source.fit : 'unknown_card', cardBytes: positive(source.vramBytes),
-    };
-  }
+  var lastSegment = builtinHelpers.lastSegment;
+  var firstShardPath = builtinHelpers.firstShardPath;
+  var usableFolder = builtinHelpers.usableFolder;
+  var repoOf = builtinHelpers.repoOf;
+  var cleanPick = builtinHelpers.cleanPick;
 
   function createRoute(deps) {
     var d = deps || {};
@@ -92,7 +56,10 @@
     var offerState = 'loading'; // loading | ok | failed | unavailable
     var pick = null;
     var listLoaded = false;
-    var existingList = []; // ranked llama-server models Jenny already has
+    var listLoading = false;
+    var listFailed = false; // the last read of the model list failed: what is installed is unknown
+    var installedRaw = [];
+    var existingList = []; // ranked llama-server chat models Jenny already has
     var existing = null; // selected entry from existingList
     var userSelectedExisting = false;
     var destInfo = null; // { destination, freeBytes, tight, suggestedDrive }
@@ -163,6 +130,7 @@
       } else if (source && source.ok !== false) {
         pick = cleanPick(source.pick);
         offerState = pick ? 'ok' : 'failed';
+        if (installedRaw.length) rankExisting(); // the offer carries the card's memory, which the ranking needs
         if (pick) void loadDestination();
       } else {
         offerState = 'failed';
@@ -170,34 +138,41 @@
       notify();
     }
 
+    // The listed models, or null when the list could not be read.
     function loadModels() {
       return call('models', 'list').then(function (payload) {
+        if (!payload) return null;
         var data = Array.isArray(payload) ? payload : (payload && Array.isArray(payload.data) ? payload.data : []);
         return data.filter(function (entry) { return entry && typeof entry === 'object' && typeof entry.id === 'string' && entry.id.trim(); });
       });
     }
 
     function loadExisting() {
+      listLoading = true;
       return loadModels().then(function (entries) {
+        listLoading = false;
         if (disposed) return;
-        var raw = entries.filter(function (entry) { return entry.managed === 'llama-server' && entry.available !== false; })
-          .map(function (entry) {
-            return { tag: entry.id.trim(), bytes: positive(entry.size), sizeBytes: positive(entry.size), recommended: entry.recommended === true };
-          });
-        var ranked = ranking && typeof ranking.rankInstalledModels === 'function'
-          ? ranking.rankInstalledModels(raw, cardMb())
-          : raw;
-        existingList = ranked;
-        if (userSelectedExisting && existing) {
-          var kept = existingList.filter(function (item) { return item.tag === existing.tag; })[0];
-          existing = kept || existingList[0] || null;
-          if (!kept) userSelectedExisting = false;
-        } else {
-          existing = existingList[0] || null;
-        }
         listLoaded = true;
+        listFailed = !entries;
+        if (entries) {
+          installedRaw = entries.filter(function (entry) { return entry.managed === 'llama-server' && entry.available !== false; })
+            .map(function (entry) {
+              return { tag: entry.id.trim(), bytes: positive(entry.size), sizeBytes: positive(entry.size), recommended: entry.recommended === true };
+            });
+          rankExisting();
+        }
         notify();
       });
+    }
+
+    function rankExisting() {
+      existingList = ranking && typeof ranking.rankInstalledModels === 'function'
+        ? ranking.rankInstalledModels(installedRaw, cardMb()).filter(function (item) { return item._chatUsable; })
+        : installedRaw;
+      var kept = userSelectedExisting && existing
+        ? existingList.filter(function (item) { return item.tag === existing.tag; })[0] : null;
+      userSelectedExisting = Boolean(kept);
+      existing = kept || existingList[0] || null;
     }
 
     function startPolling() {
@@ -233,8 +208,11 @@
         if (moved) notify();
         return;
       }
-      if (phase !== 'downloading') { stopPolling(); return; } // a status from before this sheet has nothing to show
       stopPolling();
+      // A download that failed while this sheet was closed is still worth its reason and Try again.
+      var failedAway = phase === 'idle' && source.state === 'failed' && versionId && typeof source.repo === 'string' && repoOf(source.repo);
+      if (failedAway) dl = { repo: failedAway, versionId: versionId, received: positive(source.receivedBytes), total: positive(source.totalBytes) };
+      else if (phase !== 'downloading') return;
       if (source.state === 'done') {
         downloaded = typeof source.modelTag === 'string' && source.modelTag.length <= 200 ? source.modelTag : '';
         if (downloaded) phase = 'downloaded';
@@ -262,21 +240,21 @@
       notify();
     }
 
-    var destScan = builtinHelpers && typeof builtinHelpers.createDestinationAndScanController === 'function'
-      ? builtinHelpers.createDestinationAndScanController({
-        call: call,
-        isDisposed: function () { return disposed; },
-        isDownloading: function () { return phase === 'downloading'; },
-        onDestRefusal: function (res) { lastRefusal = res; phase = 'dlfailed'; notify(); },
-        reloadDest: loadDestination,
-        onExternalChange: notify,
-        onConfirmPath: function (chosenPath) { void checkFile(chosenPath, ''); },
-      })
-      : null;
+    var destScan = builtinHelpers.createDestinationAndScanController({
+      call: call,
+      isDisposed: function () { return disposed; },
+      isDownloading: function () { return phase === 'downloading'; },
+      onDestRefusal: function (res) { lastRefusal = res; phase = 'dlfailed'; notify(); },
+      reloadDest: loadDestination,
+      onExternalChange: notify,
+      onConfirmPath: function (chosenPath) { void checkFile(chosenPath, ''); },
+    });
 
     function startDownload() {
-      if (disposed || starting || phase === 'downloading' || !pick || localOnly()) return;
-      var target = pick;
+      // Try again repeats the download that stopped, which need not be the recommended one.
+      var target = phase === 'dlfailed' && dl && dl.repo && dl.versionId
+        ? { repo: dl.repo, versionId: dl.versionId, downloadBytes: dl.total } : pick;
+      if (disposed || starting || phase === 'downloading' || !target || localOnly()) return;
       starting = true;
       cancelWanted = false;
       cancelRequested = false;
@@ -348,7 +326,7 @@
       if (!tag || !key) return reject('generic', name);
       return Promise.all([loadModels(), call('llamaServer', 'planGgufImport', { path: path })]).then(function (answers) {
         if (disposed) return null;
-        var entries = answers[0];
+        var entries = answers[0] || [];
         var plan = answers[1] && answers[1].ok === true ? answers[1] : null;
         var own = entries.some(function (entry) { return entry.managed === 'llama-server' && entry.id.trim() === tag; });
         var taken = !own && entries.some(function (entry) { return sources.sharesModelName(entry.id, tag); });
@@ -388,14 +366,14 @@
     function readyModel() {
       if (phase === 'file' && file) return { tag: file.tag };
       if (phase === 'downloaded' && downloaded) return { tag: downloaded };
-      if (phase === 'idle' && existing) return { tag: existing.tag };
+      if ((phase === 'idle' || phase === 'dlfailed') && existing) return { tag: existing.tag };
       return null;
     }
 
     function presence() {
       if (offerState === 'unavailable') return 'unavailable';
       if (readyModel()) return 'ready';
-      if (offerState === 'loading' || !listLoaded) return 'unknown';
+      if (offerState === 'loading' || !listLoaded || listFailed) return 'unknown';
       return 'absent';
     }
 
@@ -425,7 +403,7 @@
       return '<div class="first-run-model"><span class="first-run-model-copy"><span>' + esc(name) + '</span>'
         + (meta ? '<span class="first-run-model-meta">' + esc(meta) + '</span>' : '') + '</span></div>';
     }
-    function recommendation() { return builtinHelpers ? builtinHelpers.recommendationHtml(pick, cardGb(), esc, size) : ''; }
+    function recommendation() { return builtinHelpers.recommendationHtml(pick, cardGb(), esc, size); }
     function downloadLabel() {
       if (pick && dl && dl.versionId === pick.versionId) return pick.label;
       return dl ? (dl.versionId || dl.repo) : '';
@@ -445,25 +423,26 @@
     }
 
     function fileDetail() {
-      return builtinHelpers ? builtinHelpers.fileDetailHtml(file, cardGb(), esc, size, note, modelLine, actions, chooseAnother) : '';
+      return builtinHelpers.fileDetailHtml(file, cardGb(), esc, size, note, modelLine, actions, chooseAnother);
     }
 
     function problemDetail() {
-      return builtinHelpers ? builtinHelpers.problemDetailHtml(phase, problem, problemLine, actions, chooseAnother) : '';
+      return builtinHelpers.problemDetailHtml(phase, problem, problemLine, actions, chooseAnother);
+    }
+
+    function existingHtml() {
+      if (!existing) return '';
+      return builtinHelpers.installedModelsHtml(existingList, existing, esc, size, radioGroup, modelLine);
     }
 
     function idleDetail() {
       var scanButton = button(jt('setup.firstRun.builtin.scanExternal', 'Scan LM Studio & Hugging Face'), 'builtin.scanExternal', 'ghost');
-      var scanState = destScan ? destScan.getExternalScan() : null;
-      var extHtml = builtinHelpers ? builtinHelpers.externalScanHtml(scanState, esc, size, radioGroup, button) : '';
+      var extHtml = builtinHelpers.externalScanHtml(destScan.getExternalScan(), esc, size, radioGroup, button);
       if (existing) {
-        var listHtml = builtinHelpers
-          ? builtinHelpers.installedModelsHtml(existingList, existing, esc, size, radioGroup, modelLine)
-          : modelLine(existing.tag, size(existing.bytes));
-        return listHtml + extHtml + actions(chooseButton(chooseLabel(), 'ghost') + scanButton);
+        return existingHtml() + extHtml + actions(chooseButton(chooseLabel(), 'ghost') + scanButton);
       }
       if (offerState === 'failed') return extHtml + actions(chooseButton(chooseLabel(), 'primary') + scanButton);
-      var destHtml = builtinHelpers ? builtinHelpers.destinationNoteHtml(destInfo, esc, size, button) : '';
+      var destHtml = builtinHelpers.destinationNoteHtml(destInfo, esc, size, button);
       return note(recommendation()) + destHtml + localOnlyNote() + extHtml
         + actions(downloadButton(jt('setup.firstRun.builtin.download', 'Download {model}', { model: pick.label })) + chooseButton(chooseLabel(), 'ghost') + scanButton);
     }
@@ -495,12 +474,9 @@
       } else if (phase === 'dlfailed') {
         result.glyph = 'warning';
         result.badgeHtml = badge('danger', jt('setup.firstRun.builtin.downloadStopped', 'Download stopped'));
-        var failText = builtinHelpers
-          ? builtinHelpers.refusalMessage(lastRefusal, downloadLabel(), size)
-          : jt('setup.firstRun.builtin.downloadFailed', 'The download of {model} stopped. Check your internet connection, then try again.', { model: downloadLabel() });
-        var destHtmlFail = builtinHelpers ? builtinHelpers.destinationNoteHtml(destInfo, esc, size, button) : '';
-        result.detailHtml = problemLine(failText)
-          + destHtmlFail
+        result.detailHtml = problemLine(builtinHelpers.refusalMessage(lastRefusal, downloadLabel(), size))
+          + existingHtml()
+          + builtinHelpers.destinationNoteHtml(destInfo, esc, size, button)
           + localOnlyNote()
           + actions(downloadButton(jt('setup.firstRun.builtin.tryAgain', 'Try again')) + chooseButton(chooseLabel(), 'ghost'));
       } else if (phase === 'downloaded') {
@@ -547,8 +523,9 @@
         void checkStatus();
       },
       refresh: function refresh() {
-        if (disposed || readAfterEngineReady || dl || !engineReady()) return;
-        readOfferAndModels();
+        if (disposed || phase === 'downloading' || !engineReady()) return;
+        if (!readAfterEngineReady) readOfferAndModels();
+        else if (listFailed && !listLoading) void loadExisting();
       },
       // A running download or install keeps going in the main process: nothing here cancels it.
       dispose: function dispose() {
@@ -563,11 +540,11 @@
         if (actionId === 'builtin.download') startDownload();
         else if (actionId === 'builtin.cancel') cancelDownload();
         else if (actionId === 'builtin.chooseFile') chooseFile();
-        else if (actionId === 'builtin.changeDest') destScan && destScan.changeDestination();
-        else if (actionId === 'builtin.useSuggestedDest') destScan && destScan.useSuggestedDestination(destInfo);
-        else if (actionId === 'builtin.scanExternal') destScan && destScan.scanExternal();
-        else if (actionId === 'builtin.confirmExternal') destScan && destScan.confirmExternalSelection();
-        else if (actionId === 'builtin.dismissExternal') destScan && destScan.dismissExternal();
+        else if (actionId === 'builtin.changeDest') destScan.changeDestination();
+        else if (actionId === 'builtin.useSuggestedDest') destScan.useSuggestedDestination(destInfo);
+        else if (actionId === 'builtin.scanExternal') destScan.scanExternal();
+        else if (actionId === 'builtin.confirmExternal') destScan.confirmExternalSelection();
+        else if (actionId === 'builtin.dismissExternal') destScan.dismissExternal();
         else return false;
         return true;
       },
@@ -578,7 +555,7 @@
           var chosen = existingList.filter(function (item) { return item.tag === target.value; })[0];
           if (chosen) { existing = chosen; userSelectedExisting = true; notify(); return true; }
         }
-        if (target.name === 'firstRunExternalModel' && destScan) {
+        if (target.name === 'firstRunExternalModel') {
           destScan.selectExternal(target.value);
           return true;
         }

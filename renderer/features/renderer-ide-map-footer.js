@@ -251,7 +251,7 @@
       if (hostEl) {
         hostEl.removeEventListener('click', onClick);
         hostEl.removeEventListener('inv-popover-toggle', onPopoverToggle);
-        hostEl.innerHTML = '';
+        hostEl.replaceChildren();
       }
       findingsEl = null;
     }

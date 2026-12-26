@@ -3,6 +3,7 @@ const { shutdownAnyLocalOllamaSync } = require('../backend/ollama-shutdown');
 const { drainSessionStoresSync } = require('../backend/session-store-drain');
 const { shutdownManagedSidecarSync } = require('../backend/sidecar-shutdown');
 const llamaServerLifecycle = require('../llama-server-lifecycle');
+const fs = require('fs');
 const { chatModelRefusal } = require('../llama-server-gguf-files');
 const { firstLoadSourceFor } = require('../llama-server-first-load-context');
 const { stopRuntimeWithDependencies } = require('../runtime-stop');
@@ -18,8 +19,9 @@ const {
   estimateLlamaServerMb, estimateNinferMb, estimateStrataMb,
 } = require('../backend/vram-load-preflight');
 const {
-  createEndpointBrokering, sweepManagedPidFilesSync, wireManagedServer,
+  MANAGED_PID_FILES, createEndpointBrokering, sweepManagedPidFilesSync, wireManagedServer,
 } = require('./managed-server-wiring');
+const { VLLM_STATE_FILENAME } = require('../backend/vllm-process-manager');
 const {
   localSubagentEngineLoadPlan, repaintHelperState, startLocalSubagentEngine,
 } = require('../backend/local-subagent-engine');
@@ -73,6 +75,7 @@ function createRuntimeShutdownController({
   shutdownLlamaServerSyncImpl = llamaServerLifecycle.shutdownLlamaServerSync,
   llamaServerLifecycleImpl = llamaServerLifecycle,
   resolveLaunchAccelerationImpl = resolveLaunchAcceleration,
+  modelFileExists = fs.existsSync,
   ninferLifecycleImpl = ninferLifecycle,
   createNinferWatchdogImpl = undefined,
   strataLifecycleImpl = strataLifecycle,
@@ -191,7 +194,8 @@ function createRuntimeShutdownController({
         // A diffusion GGUF (image model) picked or persisted as a chat model is
         // refused at plan resolution, so boot autostart and the chat reconnect
         // never serve it through llama-server.
-        chatModelGate: ({ modelPath }) => (modelPath ? chatModelRefusal(modelPath) : ''),
+        // A file that is gone is refused here too, before the model that is running is stopped for it.
+        chatModelGate: ({ modelPath }) => (!modelPath ? '' : modelFileExists(modelPath) ? chatModelRefusal(modelPath) : 'llama_server_model_file_missing'),
         firstLoad: firstLoadSourceFor(getBackendService, () => app.getPath('userData')), // row 205 D3: a new model's first-load context, card remembered
         fitCache: createLlamaServerFitCache({ userDataPath: () => app.getPath('userData'), logger: log }), // D5: remembered memory plans
         // While the chat GPU handoff holds the lease (or the app is closing) no
@@ -285,6 +289,7 @@ function createRuntimeShutdownController({
   let workspaceDisposalConfirmed = false;
 
   function beginSessionRuntimeShutdown(reason, observeResult = false) {
+    getBackendService()?.backgroundJobTracker?.holdRecord?.();
     const runtime = getBackendService()?.sessionRuntime;
     if (typeof runtime?.beginShutdown !== 'function') return false;
     try {
@@ -806,12 +811,11 @@ function createRuntimeShutdownController({
     }
     try {
       // F2d: a retained (unconfirmed) kill must not be reported as a clean
-      // emergency shutdown. Every managed pid file is swept, whether or not its
-      // manager still holds a handle (a crash mid-spawn leaves a record only).
+      // emergency shutdown. Every managed pid file is swept, and vLLM's record (JB-538), whether
+      // or not its manager still holds a handle (a crash mid-spawn leaves a record only).
       llamaExitConfirmed = sweepManagedPidFilesSync({
-        userDataPath: app.getPath('userData'),
-        logger: log,
-        shutdownLlamaServerSyncImpl,
+        entries: [...MANAGED_PID_FILES, { kind: 'vllm', fileName: VLLM_STATE_FILENAME }],
+        userDataPath: app.getPath('userData'), logger: log, shutdownLlamaServerSyncImpl,
       }).confirmed;
     } catch (_error) {
       llamaExitConfirmed = false;

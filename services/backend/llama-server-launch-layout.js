@@ -9,6 +9,11 @@
 // by hand or split across cards, so the weights on this card cannot be worked out; 'unknown' llama.cpp chose
 // (no -ngl, or 'auto'), so neither can they. Slots (-np) are not read: llama-server's context size is the whole
 // cache, shared by its slots.
+//
+// draftPath (only when there is one): the draft model's file, on the GPU beside the model. projectorOffGpu (only when
+// true): the vision file is kept in system memory. The file itself is status.mmproj, which the launcher adds later.
+
+const { gpuDraftModelPath } = require('./llama-server-memory-fit');
 
 const GPU_LAYER_FLAGS = new Set(['-ngl', '--gpu-layers', '--n-gpu-layers']);
 const CACHE_K_FLAGS = new Set(['-ctk', '--cache-type-k']);
@@ -52,7 +57,7 @@ function readArgs(args) {
   return pairs;
 }
 
-function launchMemoryLayout(args) {
+function launchMemoryLayout(args, binaryPath = '') {
   let layers = null;
   let cacheK = 'f16';
   let cacheV = 'f16';
@@ -69,7 +74,12 @@ function launchMemoryLayout(args) {
   if (layers === 'all' || layers === '-1' || (/^\d+$/.test(layers || '') && Number(layers) >= ALL_LAYERS_AT)) placement = 'all';
   else if (/^\d+$/.test(layers || '')) { placement = 'layers'; gpuLayers = Number(layers); }
   if (custom && placement !== 'unknown') { placement = 'custom'; gpuLayers = null; }
-  return { placement, gpuLayers, cacheTypeK: cacheK, cacheTypeV: cacheV };
+  const draftPath = gpuDraftModelPath(args, binaryPath);
+  const projectorOffGpu = Array.isArray(args) && args.includes('--no-mmproj-offload');
+  return {
+    placement, gpuLayers, cacheTypeK: cacheK, cacheTypeV: cacheV,
+    ...(draftPath ? { draftPath } : {}), ...(projectorOffGpu ? { projectorOffGpu } : {}),
+  };
 }
 
 // The split takes one figure for keys and values together; the mean is exact when key and value rows are the

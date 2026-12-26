@@ -281,7 +281,6 @@ test('a run-mode menu pick in pane 1 writes session-b only', async (t) => {
 
 test('a send from pane 1 while pane 0 is focused carries session-b\'s model, effort and run mode', async (t) => {
   const { window, pane1 } = await openTwoPanes(t);
-  window.localStorage.setItem('jenny.auto-run-warning-ack.v2:project_general', '1');
   pane1.dom.chatInput.value = 'hello from beta';
   pane1.dom.chatInput.dispatchEvent(new window.Event('input', { bubbles: true }));
   pane1.sendButton.click();

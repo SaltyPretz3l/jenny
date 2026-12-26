@@ -25,9 +25,11 @@ from sidecar.ai.utils.coercion import coerce_non_negative_int
 _MAX_CHUNK_LINES = 50
 _MAX_CHUNK_LINE_CHARS = 4_000
 
-# Only run_command streams live output today; scoping the emitter here keeps
-# every other tool's dispatch (and its test fakes) byte-identical.
-_STREAMING_OUTPUT_TOOLS = frozenset({"run_command"})
+# Mutating builtins can also emit an ephemeral workspace queue notice.
+_STREAMING_OUTPUT_TOOLS = frozenset({
+    "run_command", "write_file", "edit_file", "delete_file", "move_file",
+    "create_artifact", "run_temp_script",
+})
 
 
 def build_output_chunk_emitter(runtime: Any, call: Any) -> Any:

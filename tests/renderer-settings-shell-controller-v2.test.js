@@ -439,3 +439,69 @@ test('navigateSettingsSection applies the feature flags to the rail first, so Te
     global.document = previousDocument;
   }
 });
+
+test('a deep link waits for a block that loads on the first visit, then focuses it in the middle on Models', async () => {
+  const previousWindow = global.window;
+  const previousDocument = global.document;
+  const calls = [];
+  const row = {
+    querySelectorAll: () => [], matches: () => true, disabled: false, getAttribute: () => null, closest: () => null,
+    focus: () => calls.push('focus'), scrollIntoView: (options) => calls.push(options.block),
+  };
+  let loaded = false;
+  global.window = { localStorage: createLocalStorage(), requestAnimationFrame: (fn) => fn() };
+  global.document = { getElementById: (id) => (id === 'modelRoleCheckSelect' && loaded ? row : null) };
+  try {
+    const { controller } = createGuardedHost({ state: { ui: { activeView: 'chat', activeSettingsSection: 'usage' } }, resolve: (id) => id });
+    assert.equal(controller.navigateSettingsSection('models', { focusId: 'modelRoleCheckSelect' }), true);
+    assert.deepEqual(calls, []);
+    loaded = true;
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    assert.deepEqual(calls, ['focus', 'center']);
+    controller.dispose();
+  } finally {
+    global.window = previousWindow;
+    global.document = previousDocument;
+  }
+});
+
+test('a deep link keeps the focus on its control through a late enable and a rebuild, until the person acts', async () => {
+  const previousWindow = global.window;
+  const previousDocument = global.document;
+  const listeners = {};
+  const body = { tagName: 'BODY' };
+  const heading = { tagName: 'H3' };
+  const picker = (disabled) => {
+    const node = { tagName: 'SELECT', disabled, querySelectorAll: () => [], matches: () => true, getAttribute: () => null,
+      closest: () => null, scrollIntoView: () => {}, focus: () => { global.document.activeElement = node; } };
+    return node;
+  };
+  let row = picker(true);
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 130));
+  global.window = { localStorage: createLocalStorage(), requestAnimationFrame: (fn) => fn() };
+  global.document = { body, activeElement: heading, getElementById: () => row,
+    addEventListener: (type, fn) => { listeners[type] = fn; }, removeEventListener: () => {} };
+  try {
+    const { controller } = createGuardedHost({ state: { ui: { activeView: 'chat', activeSettingsSection: 'usage' } }, resolve: (id) => id });
+    controller.navigateSettingsSection('models', { focusId: 'modelRoleCheckSelect' });
+    await pause();
+    assert.equal(global.document.activeElement, heading, 'a disabled picker cannot take the focus yet');
+    row.disabled = false;
+    await pause();
+    assert.equal(global.document.activeElement, row);
+
+    row = picker(false); // the block repainted: the focused node is gone
+    global.document.activeElement = body;
+    await pause();
+    assert.equal(global.document.activeElement, row);
+
+    listeners.keydown();
+    global.document.activeElement = body;
+    await pause();
+    assert.equal(global.document.activeElement, body, 'the person moved on');
+    controller.dispose();
+  } finally {
+    global.window = previousWindow;
+    global.document = previousDocument;
+  }
+});

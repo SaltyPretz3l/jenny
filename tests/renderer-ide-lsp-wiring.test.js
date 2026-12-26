@@ -42,6 +42,7 @@ function harness() {
       made.editsDeps = deps;
       made.edits = {
         answerServerEdit: async (event, bridge) => log.push(['answer', event.id, bridge === made.bridge]),
+        resetForRoot: () => log.push('edits.resetForRoot'),
         dispose: () => log.push('edits.dispose'),
       };
       return made.edits;
@@ -80,6 +81,7 @@ function harness() {
     getConfirmDialog: () => ({ tag: 'dialog' }),
     statusBar: { attachLsp: (source) => attached.push(source) },
     showToastMessage: (message, options) => toasts.push([message, options]),
+    dismissToast: (id) => log.push(['dismiss', id]),
     openEditorSettings: () => log.push('settings'),
   });
   return { wiring, log, made, listeners, attached, toasts, ops, windowRef };
@@ -118,7 +120,9 @@ test('a server applyEdit goes to the edits module; Allow resyncs; a project swit
   h.made.statusDeps.onConfirmed();
   assert.equal(h.log.at(-1), 'bridge.resync');
   h.listeners.get('ide:workspace-root-committed')();
-  assert.deepEqual(h.log.slice(-2), ['bridge.refresh', 'status.refresh']);
+  assert.deepEqual(h.log.slice(-3), ['edits.resetForRoot', 'bridge.refresh', 'status.refresh'], 'JB-462: edits of the old project end');
+  h.made.editsDeps.dismissToast('toast-7');
+  assert.deepEqual(h.log.at(-1), ['dismiss', 'toast-7']);
   h.wiring.dispose();
 });
 

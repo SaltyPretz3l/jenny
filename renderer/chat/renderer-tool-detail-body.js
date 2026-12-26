@@ -424,8 +424,10 @@
     }
 
     // Row 145 C8: a result that parses to { stdout, stderr, exit_code } is what the command body draws; an Error box would repeat it.
+    // So is a stopped command's one line, and a stop is no error.
     function drawnByCommandBody(model) {
       const text = String(model.outputText || '').trim();
+      if (text && toolCallUtils.statusForToolResult?.({ is_error: true, error_code: model.errorCode }) === 'cancelled') return true;
       if (!text.startsWith('{') || text.length > TOOL_DETAIL_PREVIEW_MAX_CHARS) return false;
       try { const p = JSON.parse(text); return Number.isInteger(p.exit_code) && ('stdout' in p || 'stderr' in p); } catch (_error) { return false; }
     }

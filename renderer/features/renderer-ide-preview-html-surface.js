@@ -254,7 +254,7 @@
       if (!swap) {
         drop(current);
         current = null;
-        body.innerHTML = '';
+        body.replaceChildren();
       }
       const host = body.ownerDocument.createElement('div');
       host.className = swap ? `${HOST_CLASS} ${HOST_CLASS}--pending` : HOST_CLASS;

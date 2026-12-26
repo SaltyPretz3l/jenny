@@ -123,3 +123,45 @@ test('a background-job receipt between two tool calls keeps its place and carrie
   assert.equal(receipt.payload.subkind, 'background_job_notice');
   assert.equal(receipt.event_id, `${TURN}:background_job_notice:job_notice_stream_a_3c7602e7737b`);
 });
+
+test('the failed-hook line stays after the reply text and carries the live reducer id', () => {
+  const collector = new CanonicalTurnEventCollector({ turnId: TURN, sessionId: 'sess', canonicalPrimary: true });
+  captureLive(collector);
+  const notice = message('hook_notice_stream_a', {
+    role: 'system', kind: 'system_notice', system_notice_kind: 'project_hook_notice', content: '', status: 'complete',
+    project_hook_notice: { failures: [{ hook_id: 'format', event: 'post_tool', code: 'exit_code', count: 1 }] },
+  });
+  const events = collector.buildFinalizedTurnEvents(TURN, [...turnMessages({ withSteer: false, withCompaction: false }), notice]);
+  assert.equal(events.at(-1).payload.subkind, 'project_hook_notice');
+  assert.equal(events.at(-1).event_id, `${TURN}:project_hook_notice:hook_notice_stream_a`);
+  assert.equal(events.at(-2).kind, 'assistant_text_segment');
+});
+
+test('a reply that fails after a tool keeps its unfinished text, before the error', () => {
+  const collector = new CanonicalTurnEventCollector({ turnId: TURN, sessionId: 'sess', canonicalPrimary: true });
+  collector.noteEvent({ kind: 'assistant_text_segment', turn_id: TURN, event_id: 'live_text', primary_message_id: 'a0', payload: { text: 'Let me read it.' } });
+  collector.noteEvent({ kind: 'tool_use', turn_id: TURN, event_id: 'use', tool_call_id: 'c1', primary_message_id: 'tool_use_c1', payload: { tool_name: 'read' } });
+  collector.noteEvent({ kind: 'tool_result', turn_id: TURN, event_id: 'result', tool_call_id: 'c1', primary_message_id: 'tool_result_c1', payload: { tool_name: 'read', output_text: 'one' } });
+  const [prompt, toolUse, toolResult] = turnMessages();
+  const events = collector.buildFinalizedTurnEvents(TURN, [
+    prompt, message('a0', { content: 'Let me read it.' }), toolUse, toolResult,
+    message('a1', { content: 'The plan says', status: 'runtime_error', stream_error: 'the engine closed the stream' }),
+  ]);
+  assert.deepEqual(events.map((event) => `${event.kind}:${event.payload.text || ''}`), [
+    'user_prompt:', 'assistant_text_segment:Let me read it.', 'tool_use:', 'tool_result:',
+    'assistant_text_segment:The plan says', 'assistant_error:',
+  ]);
+});
+
+test('a failed reply that was thinking keeps its thinking above its unfinished text', () => {
+  for (const savedText of [false, true]) {
+    const collector = new CanonicalTurnEventCollector({ turnId: TURN, sessionId: 'sess', canonicalPrimary: true });
+    if (savedText) collector.noteEvent({ kind: 'assistant_text_segment', turn_id: TURN, event_id: 'live_text', primary_message_id: 'a0', payload: { text: 'First.' } });
+    collector.noteEvent({ kind: 'reasoning_phase', turn_id: TURN, event_id: 'think', primary_message_id: 'a1', phase_id: 'p1', payload: { phase_id: 'p1', entries: [{ id: 'r1', text: 'Hmm.' }] } });
+    const events = collector.buildFinalizedTurnEvents(TURN, [
+      turnMessages()[0], ...(savedText ? [message('a0', { content: 'First.' })] : []),
+      message('a1', { content: 'The plan', status: 'runtime_error', stream_error: 'closed' }),
+    ]);
+    assert.deepEqual(events.map((event) => event.kind).slice(-3), ['reasoning_phase', 'assistant_text_segment', 'assistant_error'], `earlier text saved: ${savedText}`);
+  }
+});

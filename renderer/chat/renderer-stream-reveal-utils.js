@@ -324,6 +324,7 @@
       // already provides frame-rate smoothing; an extra paced cursor on top
       // only adds visible lag and a snap-in when the bubble flips to complete.
       const renderModel = renderStreamingMarkdownUnits(fullContent, {
+        breaks: true, // as the settled reply (one line per line the model wrote)
         previousUnits: hasPreviousState ? runtime.previousUnits : [],
       });
       const unitCount = renderModel.units.length;

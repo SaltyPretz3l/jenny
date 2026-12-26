@@ -24,6 +24,7 @@
   // Main reports a reason code (dictation-model-service.js); the words live here.
   function problemText(reason) {
     switch (reason) {
+      case 'local_only': return jt('models.library.runtime.localOnly', 'Local only is on, so Jenny downloads nothing.');
       case 'checksum_mismatch':
       case 'size_mismatch':
       case 'byte_overflow': return jt('settings.dictation.model.problem.damaged', 'The download was damaged. Try again.');

@@ -6,6 +6,7 @@ from dataclasses import replace
 from typing import Any, NoReturn
 
 from sidecar.ai.error_codes import CMP_TOOL_EXECUTION_FAILED
+from sidecar.ai.routing import tool_hooks
 from sidecar.ai.routing import tool_loop as _tool_loop
 from sidecar.ai.routing.loop_runtime import LoopRuntime
 from sidecar.ai.routing.route_policy_runtime import apply_route_policy_pre_dispatch
@@ -205,7 +206,9 @@ def _check_approval(run: Any, result: Any, policy: Any, approvals: list[Any] | N
     before_outcomes = tuple(run.outcomes)
     before_messages = [dict(item) for item in run.working_messages]
     approval, approved = _tool_loop.tool_loop_calls_phases.approval_with_recovery(
-        run, result, policy_decisions_by_call=policy.decisions_by_call
+        run, result, policy_decisions_by_call=policy.decisions_by_call,
+        # Row 244: only a batch that may show a card asks here; a refusal waits for dispatch.
+        hook_gate=tool_hooks.card_only if approvals is not None else None,
     )
     granted_call_id = _approved_call_id(run)
     if (

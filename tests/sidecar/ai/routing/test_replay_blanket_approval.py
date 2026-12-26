@@ -96,8 +96,9 @@ class _FileMCPClient:
         *,
         timeout_seconds: float | None = None,
         cancel_handle: object = None,
+        on_output_chunk: object = None,
     ) -> MCPToolResult:
-        _ = (timeout_seconds, cancel_handle)
+        _ = (timeout_seconds, cancel_handle, on_output_chunk)
         target = self._workspace / str(arguments["path"])
         if tool_name == "read_file":
             raw = target.read_bytes()
@@ -170,8 +171,9 @@ class _ArtifactMCPClient(_FileMCPClient):
         *,
         timeout_seconds: float | None = None,
         cancel_handle: object = None,
+        on_output_chunk: object = None,
     ) -> MCPToolResult:
-        _ = timeout_seconds, cancel_handle
+        _ = timeout_seconds, cancel_handle, on_output_chunk
         if tool_name == "read_file":
             return super().execute_tool(tool_name, arguments)
         assert tool_name == "create_artifact"

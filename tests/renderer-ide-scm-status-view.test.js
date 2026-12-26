@@ -47,6 +47,7 @@ function setup(snapshot, opts = {}) {
       return typeof opts.commit === 'function' ? opts.commit() : (opts.commitResult || { ok: true, committed: true, shortSha: 'abc1234' });
     },
     gitActions: { copyText: async (text) => { calls.copied.push(text); return true; } },
+    gitClient: opts.gitClient,
     headerActions: opts.noHeader ? undefined : {
       refresh: () => calls.header.push('refresh'),
       switchBranch: () => calls.header.push('switch'),
@@ -73,7 +74,7 @@ test('describeCommitFailure maps every typed reason and keeps the raw output', (
     'lock_held', 'signing_failed', 'not_repo_toplevel', 'message_too_long'];
   const summaries = new Set(reasons.map((reason) => statusView.describeCommitFailure({ reason }).summary));
   assert.equal(summaries.size, reasons.length, 'each reason has its own copy');
-  assert.match(statusView.describeCommitFailure({ reason: 'timed_out' }).summary, /60 seconds/);
+  assert.match(statusView.describeCommitFailure({ reason: 'timed_out' }).summary, /15 minutes/);
   assert.match(statusView.describeCommitFailure({ reason: 'identity_missing' }).summary, /git config --global user\.email/);
   const unknown = statusView.describeCommitFailure({ reason: 'git_failed', message: 'one line', detail: 'line 1\nline 2' });
   assert.match(unknown.summary, /Commit failed/);
@@ -94,6 +95,7 @@ test('a hook failure shows its diagnosis, Git output collapsed until asked, and 
   const toggle = host.querySelector('[data-ide-scm-action="toggle-error-details"]');
   assert.equal(toggle.getAttribute('aria-expanded'), 'false');
   assert.equal(toggle.textContent.trim(), 'Show Git output', 'the label carries no triangle glyph');
+  assert.equal(toggle.hasAttribute('title'), false, 'no tooltip repeats the label over the failure sentence');
   assert.equal(host.querySelector('[data-ide-scm-input="commit"]').value, 'wip', 'draft kept');
   click('toggle-error-details');
   assert.equal(host.querySelector('.ide-scm-error-log').textContent, 'pre-commit\nlint: 2 errors');
@@ -109,7 +111,7 @@ test('a hook failure shows its diagnosis, Git output collapsed until asked, and 
   assert.ok(host.querySelector('.ide-scm-error-block'), 'typing keeps the error (only hints and the receipt clear)');
 });
 
-test('committing shows the busy label and live line, then the receipt, which clears on typing and dispose', async () => {
+test('committing shows the busy label and the progress block, then the receipt, which clears on typing and dispose', async () => {
   let release;
   const { host, panel, typeMessage, click } = setup(repo(), {
     commit: () => new Promise((resolve) => { release = () => resolve({ ok: true, committed: true, shortSha: 'abc1234' }); }),
@@ -121,7 +123,7 @@ test('committing shows the busy label and live line, then the receipt, which cle
   assert.equal(button.textContent, 'Committing…');
   assert.equal(button.getAttribute('aria-busy'), 'true');
   assert.equal(button.disabled, true);
-  assert.match(host.querySelector('.ide-scm-live-status').textContent, /running repository hooks/);
+  assert.equal(host.querySelector('.ide-scm-commit .ide-scm-progress-title').textContent, 'Running commit checks');
   release();
   await settle();
   assert.equal(host.querySelector('[data-ide-scm-input="commit"]'), input, 'the textarea survived the whole commit');
@@ -130,6 +132,25 @@ test('committing shows the busy label and live line, then the receipt, which cle
   typeMessage('n');
   assert.equal(host.querySelector('.ide-scm-commit-receipt'), null, 'typing clears the receipt at once');
   panel.dispose();
+});
+
+test('Cancel stops the running commit and keeps the message; it is a receipt, not a failure', async () => {
+  let resolveCommit;
+  const cancelled = [];
+  const { host, calls, typeMessage, click } = setup(repo(), {
+    commit: () => new Promise((resolve) => { resolveCommit = resolve; }),
+    gitClient: { cancelOperation: async ({ operationId }) => { cancelled.push(operationId); return { ok: true, cancelled: true }; } },
+  });
+  typeMessage('slow hooks');
+  click('commit');
+  click('commit-cancel');
+  assert.deepEqual(cancelled, [calls.commit[0].options.operationId]);
+  resolveCommit({ ok: false, reason: 'aborted' });
+  await settle();
+  assert.match(host.querySelector('.ide-scm-commit-receipt').textContent, /Commit stopped\. Your message and staged files are kept/);
+  assert.equal(host.querySelector('.ide-scm-error-block'), null);
+  assert.equal(host.querySelector('[data-ide-scm-input="commit"]').value, 'slow hooks');
+  assert.equal(host.querySelector('.ide-scm-progress'), null);
 });
 
 test('the receipt clears itself after 6 seconds, and dispose cancels the timer', async (t) => {
@@ -204,14 +225,12 @@ test('an unborn repo disables Amend with its reason and never sends --amend (C7)
   assert.equal(calls.commit[0].options.amend, false);
 });
 
-test('the header: branch button, local sync pill, Refresh and the More menu (D3 A)', async () => {
+test('the header: branch button, Refresh and the More menu (D3 A)', async () => {
   const { doc, dom, host, calls, click } = setup(repo({ ahead: 2, behind: 1 }));
   const branch = host.querySelector('.ide-scm-branch-btn');
   assert.match(branch.textContent, /main/);
   assert.equal(branch.querySelectorAll('.inv-disclosure-chevron--trailing').length, 1, 'the picker button ends in one trailing chevron');
   assert.equal(branch.querySelector('svg.icon-mirror-rtl, path[d="M4 6l4 4 4-4z"]'), null, 'no filled triangle');
-  assert.equal(host.querySelector('.ide-scm-sync').textContent, '↑2 ↓1');
-  assert.match(host.querySelector('.ide-scm-sync').title, /no network call/);
   branch.click();
   click('refresh-scm');
   assert.deepEqual(calls.header, ['switch', 'refresh']);

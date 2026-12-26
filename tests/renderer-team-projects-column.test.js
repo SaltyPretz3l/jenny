@@ -68,7 +68,7 @@ test('running and the approval count come from the activity push, in words and a
   push({ kind: 'activity', session_id: S1, running: true, approvals: 0 });
   assert.equal(label(row()), 'Palette loader cleanup, running');
   push({ kind: 'activity', session_id: S1, running: true, approvals: 2 });
-  assert.equal(label(row()), 'Palette loader cleanup, running, 2 approvals waiting');
+  assert.equal(label(row()), 'Palette loader cleanup, 2 approvals waiting', 'a chat that waits is not said to run');
   assert.equal(row().querySelector('.team-wait').textContent, '2');
   assert.equal(row().querySelectorAll('.team-wait .status-dot--pending').length, 1, 'row 221 C8: the pending dot and the number');
   assert.equal(row().querySelector('.team-count'), null, 'approvals that wait are never the unread pill');
@@ -87,10 +87,10 @@ test('a folded project carries what its rows would show: the channel\'s unread, 
   assert.equal(label(projectRow(h, P1)), 'jenny-site', 'open: its rows say it');
   assert.equal(projectRow(h, P1).querySelector('.team-count, .team-wait, .status-dot'), null);
   h.view.q(`[data-team-tab-action="project-fold"][data-project-id="${P1}"]`).click();
-  assert.equal(label(projectRow(h, P1)), 'jenny-site, 4 unread in its channel, running, 3 approvals waiting');
+  assert.equal(label(projectRow(h, P1)), 'jenny-site, 4 unread in its channel, 3 approvals waiting');
   assert.deepEqual([...projectRow(h, P1).querySelectorAll('.team-count')].map((el) => [el.textContent, el.dataset.mention || '']), [['4', 'true']], 'only the unread is a pill');
   assert.equal(projectRow(h, P1).querySelector('.team-wait').textContent, '3', 'the approvals sum is the waiting mark');
-  assert.ok(projectRow(h, P1).querySelector('.status-dot--active'));
+  assert.equal(projectRow(h, P1).querySelector('.status-dot--active'), null, 'its one running chat waits');
   push({ kind: 'activity', session_id: S1, running: false, approvals: 0 });
   push({ kind: 'activity', session_id: S2, running: false, approvals: 0 });
   chatPush(h, { type: 'channels', channels: [chatChannel(), chatChannel({ channel_id: 'chan_' + P1, kind: 'project' })] });
@@ -320,7 +320,7 @@ test('fix list S7/S9: a repeated activity push tells nobody; activity, requests 
   push({ kind: 'projects', ...listAnswer({ projects: [project(P1, 'jenny-site', 'writer'), project(P2, 'palette-tools', 'admin', { root_revision: 5 })] }) });
   await flush();
   assert.ok(menu(), 'still open after the pushes');
-  assert.equal(label(h.view.q(`[data-session-id="${S1}"]`)), 'Palette loader cleanup, running, 1 approval waiting', 'the lists were redrawn');
+  assert.equal(label(h.view.q(`[data-session-id="${S1}"]`)), 'Palette loader cleanup, 1 approval waiting', 'the lists were redrawn');
 });
 
 test('fix list S14: a project gone from the list loses its fold; back again it folds as new', async (t) => {
@@ -408,7 +408,7 @@ test('row 175 F9: the counts main seeded from the host list show at the first dr
   const { h, push } = await openProjects({ list: listAnswer({ activity: { [S1]: { approvals: 2, running: false, questions: 1 } } }) });
   t.after(h.restore);
   const row = () => h.view.q(`[data-session-id="${S1}"]`);
-  assert.equal(label(row()), 'Palette loader cleanup, 2 approvals waiting', 'known before any event');
+  assert.equal(label(row()), 'Palette loader cleanup, 2 approvals waiting, Jenny has a question', 'known before any event');
   const { getProjectStore } = require('../renderer/team/renderer-team-project-store');
   assert.deepEqual(getProjectStore().team(OTHER).activity[S1], { approvals: 2, running: false, questions: 1 });
   push({ kind: 'activity', session_id: S1, running: false, approvals: 0, questions: 1 });
@@ -436,6 +436,11 @@ test('a new project: Upload files offers a folder, Download a copy is greyed wit
   region(h).querySelector('[data-project-action="upload-menu"]').click();
   const [, folder, , download] = [...h.window.document.querySelectorAll('.inv-context-menu-item')]; // row 225: Import a folder… sits third
   assert.deepEqual([folder.disabled, download.disabled, download.textContent.includes('Nothing to download yet.')], [false, true, true]);
+  push({ kind: 'transfer', direction: 'upload', project_id: P3, state: 'done', files: 2, bytes: 9 });
+  const openMenu = () => region(h).querySelector('[data-project-action="upload-menu"]').click();
+  if (h.window.document.querySelector('.inv-context-menu-item')) openMenu();
+  openMenu();
+  assert.equal(h.window.document.querySelectorAll('.inv-context-menu-item')[3].disabled, false, 'files arrived');
   const start = () => region(h).querySelector('[data-project-action="conv-new"]');
   const rowButtons = () => [...h.view.q('[data-team-region="lists"]').querySelectorAll('[data-team-tab-action="conv-new"]')];
   assert.ok(rowButtons().length > 0 && rowButtons().every((b) => !b.disabled));

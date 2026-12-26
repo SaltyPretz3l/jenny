@@ -382,7 +382,7 @@ describe('Electron tool bridge: session producer tools and the handoff preparati
     const allowed = await run(bridge, 'complete_session_handoff');
     assert.equal(allowed.result.success, true);
     assert.deepEqual(allowed.calls, ['complete_session_handoff']);
-    for (const other of ['propose_session', 'propose_command', 'ask_user', 'task_board', 'session_spawn']) {
+    for (const other of ['propose_session', 'propose_command', 'ask_user', 'task_board']) {
       const refused = await run(bridge, other);
       assert.equal(refused.result.success, false, other);
       assert.equal(refused.result.error_code, TOOL_ERROR_CODES.DISABLED, other);

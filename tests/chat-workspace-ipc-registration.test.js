@@ -29,6 +29,7 @@ const CHANNELS = {
   writeInstructionFile: 'chat-workspace:write-instruction-file',
   listWorktrees: 'chat-workspace:list-worktrees',
   selectWorktree: 'chat-workspace:select-worktree',
+  deleteHelperWorktree: 'chat-workspace:delete-helper-worktree',
 };
 
 function register({ allow = true, service } = {}) {

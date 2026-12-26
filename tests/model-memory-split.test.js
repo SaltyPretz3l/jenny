@@ -2,6 +2,9 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { parseGgufHeaderBuffer } = require('../services/gguf-header');
 const { estimateModelMemorySplit } = require('../services/model-memory-split');
 const { createModelMemorySplitSource } = require('../services/performance/model-memory-split-source');
@@ -97,6 +100,15 @@ test('explicit key_length and value_length replace the embedding-derived per-hea
   assert.equal(estimateModelMemorySplit(request({ header: half })).context_bytes, GIB);
   const invalid = header({ 'llama.attention.key_length': 192, 'llama.attention.value_length': 0 });
   assert.equal(estimateModelMemorySplit(request({ header: invalid })).context_bytes, GIB);
+});
+
+test('a model that attends in every 4th block only counts those blocks (Qwen3.8-27B: 65 blocks, the last one draft-only)', () => {
+  const kv = { 'qwen35.block_count': 65, 'qwen35.embedding_length': 5120, 'qwen35.attention.head_count': 24, 'qwen35.attention.head_count_kv': 4,
+    'qwen35.attention.key_length': 256, 'qwen35.attention.value_length': 256, 'qwen35.nextn_predict_layers': 1, 'qwen35.full_attention_interval': 4 };
+  const at = (extra) => estimateModelMemorySplit(request({ header: header({ ...kv, ...extra }, 'qwen35'), fileBytes: 21_980_441_504, contextTokens: 65536 }));
+  assert.equal(at().context_bytes, 16 * 65536 * 512 * 4 * 2);
+  assert.ok(at().weights_bytes + at().context_bytes < 26_712_612_864, 'measured on the card 2026-12-23');
+  for (const interval of [1, 0, 'x']) assert.equal(at({ 'qwen35.full_attention_interval': interval }).context_bytes, 65 * 65536 * 512 * 4 * 2);
 });
 
 test('keys are read under the header architecture name', () => {
@@ -270,9 +282,30 @@ test('a ready llama-server model: weights, context, the measured total and the r
   assert.equal(entry.basis.context_tokens, 65536);
 });
 
+test('a draft and a vision model beside it have their own bytes, and only the rest is the remainder', () => {
+  const sizes = { 'D:\\models\\draft.gguf': 1.5 * GB, 'D:\\models\\mmproj.gguf': 0.9 * GB };
+  const statFile = (filePath) => {
+    if (filePath === 'D:\\models\\gone.gguf') throw new Error('ENOENT');
+    return { size: Math.round(sizes[filePath] || FILE_BYTES) };
+  };
+  const total = Math.round(31 * GB);
+  const entry = (patch) => source({ llamaStatus: llama(patch), statFile }).split.entries(gpuWith(4100, total))[0];
+  const both = entry({ memoryLayout: { ...LAYOUT, draftPath: 'D:\\models\\draft.gguf' }, mmproj: 'D:\\models\\mmproj.gguf' });
+  assert.equal(both.draft_bytes, Math.round(1.5 * GB));
+  assert.equal(both.vision_bytes, Math.round(0.9 * GB));
+  assert.equal(both.other_bytes, total - both.weights_bytes - both.context_bytes - both.draft_bytes - both.vision_bytes);
+  const offCard = entry({ memoryLayout: { ...LAYOUT, draftPath: 'D:\\models\\gone.gguf', projectorOffGpu: true }, mmproj: 'D:\\models\\mmproj.gguf' });
+  assert.equal('draft_bytes' in offCard, false, 'an unread file is not 0');
+  assert.equal('vision_bytes' in offCard, false, 'a vision model in system memory is not on the card');
+  assert.equal(offCard.other_bytes, total - FILE_BYTES - CONTEXT_BYTES);
+});
+
 test('the remainder is never below zero, and null with no measured total', () => {
   const { split } = source();
   assert.equal(split.entries(gpuWith(4100, 10 * GB))[0].other_bytes, 0);
+  assert.equal(split.entries(gpuWith(4100, 10 * GB))[0].context_bytes, null, 'no room left for it: unknown, never 0');
+  const [tight] = split.entries(gpuWith(4100, FILE_BYTES + 1000)); // gate 2026-12-23: the rows added up to 1.7 GB over the total
+  assert.deepEqual([tight.context_bytes, tight.other_bytes], [1000, 0], 'the calculated context gives way to the measured total');
   const [unmeasured] = split.entries({ state: 'fresh', managed_process: null, external_processes: [] });
   assert.equal(unmeasured.total_bytes, null);
   assert.equal(unmeasured.other_bytes, null);
@@ -367,4 +400,20 @@ test('nothing ready, nothing listed; a starting server is not listed; a name fal
 test('a throwing status getter yields an empty list, never an exception', () => {
   const split = createModelMemorySplitSource({ getLlamaServerStatus: () => { throw new Error('gone'); } });
   assert.deepEqual(split.entries(null), []);
+});
+
+test('a real file whose tokenizer lists run past 4 MiB is split: only the keys before them are read', (t) => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-split-')), 'big.gguf');
+  t.after(() => fs.rmSync(path.dirname(file), { recursive: true, force: true }));
+  const u32 = (v) => { const b = Buffer.alloc(4); b.writeUInt32LE(v); return b; };
+  const u64 = (v) => { const b = Buffer.alloc(8); b.writeBigUInt64LE(BigInt(v)); return b; };
+  const str = (v) => Buffer.concat([u64(v.length), Buffer.from(v)]);
+  const numbers = Object.entries(header().kv).filter(([, v]) => typeof v === 'number');
+  const tokens = 6 * 1024 * 1024; // one uint8 list, bigger than the header read ever was
+  fs.writeFileSync(file, Buffer.concat([Buffer.from('GGUF'), u32(3), u64(0), u64(numbers.length + 2),
+    str('general.architecture'), u32(8), str('llama'), ...numbers.flatMap(([k, v]) => [str(k), u32(4), u32(v)]),
+    str('tokenizer.ggml.tokens'), u32(9), u32(0), u64(tokens), Buffer.alloc(tokens)]));
+  const [entry] = createModelMemorySplitSource({ getLlamaServerStatus: () => llama({ modelPath: file }) }).entries(null);
+  assert.equal(entry.available, true, entry.reason);
+  assert.ok(entry.context_bytes > 0);
 });

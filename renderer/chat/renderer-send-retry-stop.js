@@ -13,7 +13,7 @@
     const {
       sendReceipts, multiStreamController, isSessionBusy, showComposerActionError, startPromptSend,
       getCurrentSessionId, getSessionMessages, setSessionMessages, renderMessages, appendClientLog,
-      getQueuedSend, restoreQueuedSendDraft, getDispatcher, publishCancelImpulse, busyReason,
+      getQueuedSend, restoreQueuedSendDraft, parkQueuedSend = () => null, getDispatcher, publishCancelImpulse, busyReason,
     } = env;
 
     function getFailedPayloadRetryAvailability(payloadId) {
@@ -108,6 +108,13 @@
       return sendReceipts.dismissFailedPayload(payloadId);
     }
 
+    // Said on the press, ahead of the cancel round trip: a running image card shows it at once.
+    function announceStop(detail) {
+      if (typeof window.CustomEvent === 'function') {
+        window.dispatchEvent?.(new window.CustomEvent('jenny:chat-stop-requested', { detail }));
+      }
+    }
+
     async function handleStopActiveStream(sessionIdInput) { // session-scoped callers (lockdown) share the Stop hold protocol
       const activeSessionId = (typeof sessionIdInput === 'string' && sessionIdInput.trim()) || getCurrentSessionId();
       const activeStreamId = String(
@@ -121,6 +128,8 @@
       // first must restore the queued entry to the composer, not send it.
       const queuedAtStop = getQueuedSend(activeSessionId) || null;
       if (queuedAtStop) getDispatcher().holdNextDispatch(activeSessionId, activeStreamId);
+      const stopDetail = { sessionId: activeSessionId, streamId: activeStreamId };
+      announceStop(stopDetail);
       let cancelResult;
       try {
         cancelResult = await window.jennyShell.chat.cancelStream(activeStreamId);
@@ -128,6 +137,7 @@
         // A failed cancel leaves the stream running: its terminal must drain
         // the queued entry normally, not restore it as if Stop had worked.
         getDispatcher().releaseHold(activeSessionId, activeStreamId);
+        announceStop({ ...stopDetail, resumed: true });
         throw error;
       }
       // CTL-009: a refused cancel (stream already finished/unknown by the time
@@ -137,16 +147,20 @@
       // Refusal shape owned by isCancelStreamRefused.
       if (multiStreamController.isCancelStreamRefused(cancelResult)) {
         appendClientLog('WARN', 'chat.cancel_refused', { streamId: activeStreamId, sessionId: activeSessionId });
+        announceStop({ ...stopDetail, resumed: true });
         getDispatcher().releaseHold(activeSessionId, activeStreamId);
         return null;
       }
       // The terminal may already have restored the head entry itself;
       // restoring whatever is queued NOW would act on the next entry and park
       // it as needs_review. Only the entry queued when Stop was pressed is ours.
+      // JB-258: a user who switched chats during the round-trip still meant to cancel it: the entry is parked
+      // in its own chat (needs_review), never left queued for the next turn's drain to send.
       const queuedAfterCancel = getQueuedSend(activeSessionId) || null;
-      if (queuedAtStop && queuedAfterCancel?.id === queuedAtStop.id && getCurrentSessionId() === activeSessionId) {
+      if (queuedAtStop && queuedAfterCancel?.id === queuedAtStop.id) {
         getDispatcher().releaseHold(activeSessionId, activeStreamId);
-        restoreQueuedSendDraft(activeSessionId);
+        if (getCurrentSessionId() === activeSessionId) restoreQueuedSendDraft(activeSessionId);
+        else parkQueuedSend(activeSessionId, queuedAtStop.id);
       }
       // No stream payload exists at the cancel site — omit timeStamp so the
       // manager stamps the impulse with its own monotonic clock.

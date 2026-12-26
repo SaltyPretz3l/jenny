@@ -16,6 +16,7 @@ const {
   STAGED_TTL_MS,
   createAssetCommands,
 } = require('../../services/host/asset-commands');
+const { MEMBER_MAX_BYTES, MEMBER_MAX_RECORDS, TEAM_MAX_MEMBERS } = require('../../services/host/asset-member-quota');
 const { HOST_TEXT_MAX_BYTES, HOST_TEXT_PREVIEW_CHARS } = require('../../services/host/attachment-content-store');
 const { createAssetRoutes } = require('../../server/asset-routes');
 
@@ -518,4 +519,68 @@ test('resolveStoredAttachments hydrates canonical image and text entries after s
   assert.equal((await commands.resolveStoredAttachments(stored, { sessionId: 'session_1', messageId: 'm1' })).ok, false, 'missing image fails closed');
   fs.unlinkSync(path.join(root, 'attachments', 'host-text', `${txtUp.attachment.id}.json`));
   assert.equal((await commands.resolveStoredAttachments([stored[1]], { sessionId: 'session_1', messageId: 'm1' })).ok, false, 'missing text fails closed');
+});
+
+test('a team member cannot fill the staged pool: each member has a share and others are unaffected', (t) => {
+  const userDataPath = makeTemp(t);
+  const commands = createAssetCommands({ backend: makeBackend(userDataPath), userDataPath });
+  const upload = (deviceId, memberId, index) => commands.upload({ deviceId, memberId, bytes: Buffer.from(`x${index}`),
+    displayName: `x${index}.txt`, mimeType: 'text/plain' });
+  for (let index = 0; index < MEMBER_MAX_RECORDS; index += 1) assert.equal(upload('device_a', 'member_a', index).ok, true);
+  const over = upload('device_a2', 'member_a', 99);
+  assert.equal(over.ok, false);
+  assert.equal(over.error.reason, 'staged_attachment_member_quota', 'a second device of the same member shares the member quota');
+  assert.equal(upload('device_b', 'member_b', 1).ok, true, 'another member keeps their own share');
+});
+
+test('JB-276: a full team of shares fits the pool, and a revoked member stops counting', (t) => {
+  assert.equal(MEMBER_MAX_RECORDS * TEAM_MAX_MEMBERS, 128);
+  assert.equal(MEMBER_MAX_BYTES * TEAM_MAX_MEMBERS, 64 * 1024 * 1024);
+  assert.ok(MEMBER_MAX_BYTES >= MAX_STAGED_IMAGE_BYTES, 'a member can still stage the largest image');
+  const userDataPath = makeTemp(t);
+  const active = new Set(Array.from({ length: TEAM_MAX_MEMBERS }, (_, index) => `member_${index}`));
+  const commands = createAssetCommands({ backend: makeBackend(userDataPath), userDataPath, isActiveMember: (id) => active.has(id) });
+  const upload = (memberId, index) => commands.upload({ deviceId: `device_${memberId}`, memberId, bytes: Buffer.from(`z${index}`),
+    displayName: `z${index}.txt`, mimeType: 'text/plain' });
+  // Seven members fill their shares; the eighth still has all of its own.
+  for (let member = 0; member < TEAM_MAX_MEMBERS - 1; member += 1) {
+    for (let index = 0; index < MEMBER_MAX_RECORDS; index += 1) assert.equal(upload(`member_${member}`, index).ok, true);
+  }
+  for (let index = 0; index < MEMBER_MAX_RECORDS; index += 1) assert.equal(upload(`member_${TEAM_MAX_MEMBERS - 1}`, index).ok, true);
+  assert.equal(upload('member_9', 0).error.reason, 'staged_attachment_capacity', 'the pool is full now');
+  // Revoking a member frees their room for everyone at once.
+  active.delete('member_0');
+  active.add('member_9');
+  assert.equal(upload('member_9', 1).ok, true);
+  // JB-285: the upload rewrote the stored list without the revoked member's records, so a newcomer filling the
+  // freed room keeps the list on disk within its bounds and a host restart still loads it.
+  for (let index = 2; index <= MEMBER_MAX_RECORDS; index += 1) assert.equal(upload('member_9', index).ok, true);
+  const stored = JSON.parse(fs.readFileSync(path.join(userDataPath, 'host-attachments.json'), 'utf8'));
+  assert.equal(stored.records.length, 128);
+  assert.equal(stored.records.some((record) => record.member_id === 'member_0'), false);
+  const restarted = createAssetCommands({ backend: makeBackend(userDataPath), userDataPath, isActiveMember: (id) => active.has(id) });
+  assert.equal(restarted.upload({ deviceId: 'device_member_1', memberId: 'member_1', bytes: Buffer.from('after'),
+    displayName: 'after.txt', mimeType: 'text/plain' }).error.reason, 'staged_attachment_capacity');
+});
+
+test('the single-owner upload path carries no member and keeps the global cap only', (t) => {
+  const userDataPath = makeTemp(t);
+  const commands = createAssetCommands({ backend: makeBackend(userDataPath), userDataPath });
+  for (let index = 0; index < MEMBER_MAX_RECORDS + 1; index += 1) {
+    assert.equal(commands.upload({ deviceId: 'device_1', bytes: Buffer.from(`y${index}`), displayName: `y${index}.txt`, mimeType: 'text/plain' }).ok, true);
+  }
+});
+
+test('asset routes pass the acting team member to the upload command and never the single-owner member', async () => {
+  const seen = [];
+  const routes = createAssetRoutes({ commands: { upload: async (params) => { seen.push(params.memberId); return { ok: true, attachment: { id: 'a' } }; },
+    readAttachment: async () => ({ ok: false }), readMessage: async () => ({ ok: false }) }, guardRequired: true });
+  for (const actor of [{ member_id: 'member_a', device_id: 'device_1', role: 'member', state: 'active' },
+    { member_id: 'member_single_owner', device_id: 'device_1', role: 'owner', state: 'active' }]) {
+    const response = responseStub();
+    const request = Object.assign(Readable.from([Buffer.from('hello')]), { method: 'POST', headers: { 'content-type': 'text/plain' } });
+    await routes({ ...getContext({ request, response, pathname: '/api/v1/attachments' }), actor, guard: () => ({ ok: true }) });
+    assert.equal(response.statusCode, 201);
+  }
+  assert.deepEqual(seen, ['member_a', undefined]);
 });

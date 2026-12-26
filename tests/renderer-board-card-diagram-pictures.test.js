@@ -115,6 +115,23 @@ test('a theme change in the middle of a draw gives the draw up and draws the sce
   assert.deepEqual(seen, ['ready']);
 });
 
+test('a palette named before its sheet has loaded is read again once it has', async (t) => {
+  const h = setup(t);
+  let colours = 'old';
+  h.sketch.readPalette = () => ({ theme: colours });
+  h.pictures.hold('a', 'one', () => {});
+  await h.sketch.drain();
+  let loaded;
+  h.window.stylesheetLoaderUtils = { isPaletteStylesheetReady: () => false, ensurePaletteStylesheet: () => new Promise((resolve) => { loaded = resolve; }) };
+  h.doc.documentElement.setAttribute('data-palette', 'chalk');
+  await flush();
+  assert.equal(h.sketch.requests.length, 1, 'the page still has the old colours');
+  colours = 'new';
+  loaded(true);
+  await h.sketch.drain();
+  assert.equal(h.sketch.requests.length, 2, 'drawn again in the palette that is on screen');
+});
+
 test('a theme change while hidden clears and draws nothing; showing runs one sweep', async (t) => {
   const h = setup(t);
   h.pictures.hold('a', 'one', () => {});

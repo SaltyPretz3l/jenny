@@ -439,7 +439,7 @@
       // No graph yet, or a failed/empty scan: the map's state panel speaks.
       lensEl.classList.toggle('hidden', !graph);
       if (!graph) {
-        lensEl.innerHTML = '';
+        lensEl.replaceChildren();
       } else if (!draft) {
         renderMessage(
           jt('ide.map.components.unavailable', 'Components aren’t available for this map'),

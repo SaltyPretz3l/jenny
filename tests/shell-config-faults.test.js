@@ -18,27 +18,17 @@ const { workspaceRootId } = require('../services/workspace-root-identity');
 const { buildCleanupTargets } = require('../services/data-lifecycle/cleanup-service');
 const { PortablePreferencesStore } = require('../services/data-lifecycle/portable-preferences-store');
 const { FIXED_NOW, agentNameFor, createService, saveStep } = require('./helpers/shell-config-fault-child');
-const {
-  cleanupTrackedResources,
-  createTrackedTempDir,
-  trackProcess,
-} = require('./helpers/resource-cleanup');
+const { cleanupTrackedResources, createTrackedTempDir, trackProcess } = require('./helpers/resource-cleanup');
 
 const CHILD = path.join(__dirname, 'helpers', 'shell-config-fault-child.js');
 const CONFIG_NAME = 'shell-config.json';
 const TMP_ORPHAN = /^shell-config\.json\.\d{10,16}\.[0-9a-f]{12}\.tmp$/;
 
-test.afterEach(async () => {
-  await cleanupTrackedResources();
-});
+test.afterEach(async () => { await cleanupTrackedResources(); });
 
-function newProfile() {
-  return createTrackedTempDir('jenny-shell-config-faults-');
-}
+const newProfile = () => createTrackedTempDir('jenny-shell-config-faults-');
 
-function configPathOf(dir) {
-  return path.join(dir, CONFIG_NAME);
-}
+const configPathOf = (dir) => path.join(dir, CONFIG_NAME);
 
 function openService(dir, extra = {}) {
   const events = [];
@@ -117,8 +107,11 @@ function replaceOnce(text, from, to) {
   return text.slice(0, index) + to + text.slice(index + from.length);
 }
 
+// A corrupt/restored profile (marked by sessions.db) is not new: legacy values + adoption offer (row 261).
 function defaultState() {
-  return openService(newProfile()).service.getState();
+  const dir = newProfile();
+  fs.writeFileSync(path.join(dir, 'sessions.db'), '');
+  return openService(dir).service.getState();
 }
 
 // Dotted paths at which two JSON-like values differ; empty when equal.
@@ -194,7 +187,10 @@ for (const [row, mode] of [['C1', 'kill-before'], ['C2', 'kill-after']]) {
         assert.equal(parsed.version, CONFIG_VERSION);
         assert.equal(parsed.assistantIdentity.agentName, agentNameFor(survivingSeq));
       } else {
-        assert.equal(fs.existsSync(configPathOf(dir)), false, 'no save completed, so no config file');
+        // A fresh profile writes its first-run defaults on build (row 261): never a torn write.
+        const parsed = readJson(configPathOf(dir));
+        assert.equal(parsed.version, CONFIG_VERSION);
+        assert.equal(parsed.assistantIdentity.agentName, 'Jenny');
       }
 
       const orphans = listDir(dir).filter((name) => name.endsWith('.tmp'));
@@ -344,12 +340,15 @@ test('C6 a config with no version key migrates and keeps every listed user prefe
   assert.deepEqual(preservedCopies(dir), []);
 });
 
-// The one-way retirements a version-1 re-run applies to current data: the
-// token_budget override (v58) and a stored app zoom of 100 (v57, becomes the
-// new default). Everything else must come back unchanged.
+// One-way retirements a version-1 re-run applies: token_budget (v58), app zoom 100 (v57), and the v64
+// pin of legacy local budgets (a re-migrated profile is not new; row 261). All else comes back unchanged.
+const V64_LEGACY_LOCAL_BUDGETS = Object.freeze({ maxToolsPerTurn: 500, maxChatLoopIterations: 300,
+  maxTaskLoopIterations: 300, maxToolCallsPerSession: 10000, maxWebToolCallsPerTurn: 100, maxLoopWallSeconds: 7200 });
+
 function expectedAfterRetirements(state, { appZoomWas100 }) {
   const expected = JSON.parse(JSON.stringify(state));
   delete expected.featureOverrides.token_budget;
+  Object.assign(expected.engineTuning, V64_LEGACY_LOCAL_BUDGETS);
   if (appZoomWas100) expected.windowUi.appZoomPercent = 110;
   return expected;
 }
@@ -463,7 +462,7 @@ test('C8 out-of-range and wrong-typed numbers are clamped or defaulted on read',
   writeJson(configPathOf(dir), huge);
   const second = openService(dir).service.getState();
   assert.equal(second.chatUi.zoomPercent, 135, 'a numeric string is coerced then clamped to the maximum');
-  assert.equal(second.autoApproveStreakCap, 500);
+  assert.equal(second.autoApproveStreakCap, 10000, 'the streak-cap maximum was raised to 10000 (4dd5852c5, row 261)');
   assert.equal(second.unattendedGuardMinutes, 120);
 
   service.updateAssistantIdentity({ agentName: 'Sane' });

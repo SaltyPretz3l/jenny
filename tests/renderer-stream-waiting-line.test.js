@@ -301,6 +301,120 @@ test('row 136: a reply waiting for the model names the chat that has it and offe
   assert.equal(rowText(timeline), 'Waiting for "G5 fix attempt 4" to finish a command in this folder. Continues on its own.');
 });
 
+// Row 257: a model wait behind a hidden helper names the helper and offers one stop.
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+const stopButton = (timeline) => findRow(timeline).querySelector('.turn-activity-wait-action');
+
+test('row 257: a wait behind a helper reads as its own sentence, with a title or without', (t) => {
+  const { timeline, row } = makeWaitHarness(t, { onStopHelper: () => Promise.resolve({ ok: true }), isFirstChat: () => false,
+    onFinishFirst: () => {} });
+  noteEvent(row, 'delta');
+  noteModelWait(row, { blockingSessionId: 'helper-1', holderKind: 'helper', holderTitle: 'Read the <b>logs</b>' });
+  assert.equal(rowText(timeline),
+    'Waiting for "Read the <b>logs</b>"\'s current reply step to finish. Continues on its own. Stop helper');
+  assert.equal(findRow(timeline).querySelector('.turn-activity-wait-link'), null, 'a helper has no chat to open');
+  assert.equal(findRow(timeline).querySelector('b'), null, 'the title is text, never markup');
+  noteModelWait(row, { blockingSessionId: 'helper-1', holderKind: 'helper', holderTitle: '' });
+  assert.equal(rowText(timeline),
+    'Waiting for a helper\'s current reply step to finish. Continues on its own. Stop helper');
+  // The notice's caps hold in the renderer too: no control characters, 80 code points.
+  noteModelWait(row, { blockingSessionId: 'helper-1', holderKind: 'helper', holderTitle: `A\u0007\u202e${'x'.repeat(200)}` });
+  const named = rowText(timeline);
+  assert.equal(named.includes('\u0007') || named.includes('\u202e'), false, 'no control or bidi characters');
+  assert.equal(named.includes(`"A${'x'.repeat(79)}"`), true, 'the 80th code point is the last one kept');
+});
+
+test('row 257: Stop helper passes the blocking session id, waits disabled, and re-enables when refused', async (t) => {
+  const calls = [];
+  let answer = { ok: false, reason: 'not_found' };
+  const { timeline, row } = makeWaitHarness(t, {
+    onStopHelper: (sessionId) => { calls.push(sessionId); return Promise.resolve(answer); },
+  });
+  noteEvent(row, 'delta');
+  noteModelWait(row, { blockingSessionId: 'helper-1', holderKind: 'helper', holderTitle: 'Read the logs' });
+  const button = stopButton(timeline);
+  assert.equal(button.textContent, 'Stop helper');
+  button.click();
+  assert.deepEqual(calls, ['helper-1']);
+  assert.equal(button.disabled, true, 'disabled while the call is pending');
+  await flush();
+  assert.equal(button.disabled, false, 'a refusal re-enables the button');
+  assert.equal(rowText(timeline),
+    'Waiting for "Read the logs"\'s current reply step to finish. Continues on its own. Stop helper');
+  answer = { ok: true, status: 'stopping' };
+  button.click();
+  await flush();
+  assert.deepEqual(calls, ['helper-1', 'helper-1']);
+  assert.equal(button.disabled, true, 'the wait ends on its own granted event');
+  row.tick();
+  assert.equal(stopButton(timeline), button, 'a tick does not replace the control');
+  answer = null;
+  noteModelWait(row, { blockingSessionId: 'helper-2', holderKind: 'helper', holderTitle: 'Next' });
+  const again = stopButton(timeline);
+  answer = { ok: false, reason: 'unavailable' };
+  again.click();
+  await flush();
+  assert.equal(again.disabled, false);
+});
+
+test('row 257: a disabled refusal keeps Stop helper disabled and says why; another refusal re-enables it', async (t) => {
+  let answer = { ok: false, reason: 'disabled' };
+  const { timeline, row } = makeWaitHarness(t, { onStopHelper: () => Promise.resolve(answer) });
+  noteEvent(row, 'delta');
+  noteModelWait(row, { blockingSessionId: 'helper-1', holderKind: 'helper', holderTitle: 'Read the logs' });
+  const button = stopButton(timeline);
+  button.click();
+  await flush();
+  assert.equal(button.disabled, true, 'stopping is turned off: nothing to retry');
+  assert.equal(button.title, 'Stopping helpers is turned off.');
+  assert.equal(button.getAttribute('aria-description'), 'Stopping helpers is turned off.');
+  answer = { ok: false, reason: 'not_found' };
+  noteModelWait(row, { blockingSessionId: 'helper-2', holderKind: 'helper', holderTitle: 'Next' });
+  const other = stopButton(timeline);
+  other.click();
+  await flush();
+  assert.equal(other.disabled, false, 'any other refusal can be tried again');
+  assert.equal(other.hasAttribute('aria-description'), false);
+});
+
+test('row 257: Finish this first is absent on a helper wait and present on an ordinary one; no button without the bridge', (t) => {
+  const stops = [];
+  const { timeline, row } = makeWaitHarness(t, { isFirstChat: () => false, onFinishFirst: () => {},
+    onStopHelper: (sessionId) => stops.push(sessionId) });
+  noteEvent(row, 'delta');
+  noteModelWait(row, { holderKind: 'helper', holderTitle: 'Read the logs' });
+  assert.equal(rowText(timeline).includes('Finish this first'), false);
+  noteModelWait(row, { holderKind: '', holderTitle: '' });
+  assert.equal(rowText(timeline),
+    'Waiting for the model while "G5 fix attempt 4" uses it. Continues on its own. Finish this first');
+  assert.equal(findRow(timeline).querySelectorAll('.turn-activity-wait-action').length, 1);
+
+  const bare = makeWaitHarness(t, { isFirstChat: () => false, onFinishFirst: () => {} });
+  noteEvent(bare.row, 'delta');
+  noteModelWait(bare.row, { holderKind: 'helper', holderTitle: 'Read the logs' });
+  assert.equal(rowText(bare.timeline), 'Waiting for "Read the logs"\'s current reply step to finish. Continues on its own.');
+  assert.equal(findRow(bare.timeline).querySelector('.turn-activity-wait-action'), null);
+  const gated = makeWaitHarness(t, { onStopHelper: () => {}, canStopHelper: () => false });
+  noteEvent(gated.row, 'delta');
+  noteModelWait(gated.row, { holderKind: 'helper', holderTitle: 'Read the logs' });
+  assert.equal(findRow(gated.timeline).querySelector('.turn-activity-wait-action'), null);
+});
+
+test('row 257: the wiring stops a helper through the bridge, and offers it only when the bridge has the method', async () => {
+  const { createWaitingRowWiring } = require('../renderer/chat/renderer-stream-waiting-line');
+  const seen = [];
+  let bridge = { stopHelper: async (request) => { seen.push(request); return { ok: true, status: 'stopping' }; } };
+  const wiring = createWaitingRowWiring({ state: {}, subagentControl: () => bridge });
+  assert.equal(wiring.rowOptions.canStopHelper(), true);
+  assert.deepEqual(await wiring.rowOptions.onStopHelper('helper-1'), { ok: true, status: 'stopping' });
+  assert.deepEqual(seen, [{ helperSessionId: 'helper-1' }]);
+  bridge = {};
+  assert.equal(wiring.rowOptions.canStopHelper(), false);
+  assert.deepEqual(await wiring.rowOptions.onStopHelper('helper-1'), { ok: false, reason: 'unavailable' });
+  bridge = null;
+  assert.equal(wiring.rowOptions.canStopHelper(), false);
+});
+
 test('row 136: a chat still on its placeholder title is not named, and the real title replaces the sentence when it arrives', (t) => {
   const { timeline, titles, row } = makeWaitHarness(t);
   noteEvent(row, 'delta');

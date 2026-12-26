@@ -34,8 +34,8 @@ function timed(t) { t.mock.timers.enable({ apis: ['setTimeout'] }); return liveT
 test('the field shows for a connected member with its header button before the bell, and not for a locked team', async (t) => {
   const { h } = await openChat();
   t.after(h.restore);
-  assert.equal(field(h).getAttribute('placeholder'), 'Search names and messages');
-  assert.equal(field(h).getAttribute('aria-label'), 'Search names and messages');
+  assert.equal(field(h).getAttribute('placeholder'), 'Search the team', 'short enough for Large text');
+  assert.equal(field(h).getAttribute('aria-label'), 'Search the team');
   assert.ok(field(h).closest('nav.team-panel'), 'in the left column');
   const order = [...h.view.q('nav.team-panel').querySelectorAll('#teamTabSwitch, .team-search, .team-channels')].map((el) => el.id || el.classList[el.classList.length - 1]);
   assert.deepEqual(order, ['teamTabSwitch', 'team-search', 'team-channels'], 'under the switcher, above Channels');

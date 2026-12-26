@@ -57,7 +57,6 @@
     return ORIGINS.includes(value) ? value : 'chat';
   }
 
-
   function createSubagentRail(deps) {
     const d = deps || {};
     const state = d.state;
@@ -81,7 +80,7 @@
     const claimOwner = typeof d.claimOwner === 'function' ? d.claimOwner : noop;
     const onSignalsChanged = typeof d.onSignalsChanged === 'function' ? d.onSignalsChanged : noop;
     const listenerToken = `subagent-rail-${Math.random().toString(36).slice(2)}`;
-    let activeHandle = null, lastSurface = null, lastMarkup = '', originalLabel = null;
+    let activeHandle = null, lastSurface = null, lastMarkup = '', originalLabel = null, shown = true; // shown: the panel is up (no detail reads while not)
     let foldOpen = true, listSessionId = '', returnScrollTop = 0, signalKey = '';
     let bound = false, disposed = false, generation = 0;
 
@@ -90,11 +89,13 @@
       const view = sid ? monitorViewOf(windowRef) : null;
       return typeof view?.readHelperRuns === 'function' ? view.readHelperRuns(getMessages(sid), sid, windowRef?.rendererSubagentControls) : [];
     }
+    const runtimeOnly = (sid) => (list ? list.runtimeOnlyLive(String(sid != null ? sid : getPanelSessionId()).trim()) : []);
     const runningRows = (sid) => {
       const view = monitorViewOf(windowRef);
-      return readHelpers(sid).filter((row) => row.live).map((row) => view?.helperRowData?.(row) || { id: row.id, kind: 'helper', label: row.label, detail: row.statusLabel, startedAt: row.startedAtMs || 0, canStop: false });
+      return readHelpers(sid).filter((row) => row.live).map((row) => view?.helperRowData?.(row) || { id: row.id, kind: 'helper', label: row.label, detail: row.statusLabel, startedAt: row.startedAtMs || 0, canStop: false })
+        .concat(runtimeOnly(sid).map((row) => ({ id: row.id, kind: 'helper', label: row.title, detail: row.statusLabel, startedAt: row.startedAt || 0, canStop: false })));
     };
-    const runningCount = (sid) => readHelpers(sid).filter((row) => row.live).length;
+    const runningCount = (sid) => readHelpers(sid).filter((row) => row.live).length + runtimeOnly(sid).length;
     const finishedCount = (sid) => readHelpers(sid).filter((row) => !row.live).length;
     function checkSignals() {
       if (disposed) return;
@@ -102,41 +103,46 @@
       const key = `${getPanelSessionId()}\n${finishedCount()}\n${rows.map((r) => `${r.id}|${r.label}|${r.detail}`).join('\n')}`;
       if (key !== signalKey) { signalKey = key; onSignalsChanged(); }
     }
+    // Row 257 2B: the list page (rows, runtime reads, Stop outcomes, the clock) is the lazily loaded helpers-list module's; the rail owns the surface.
+    let list = null;
+    function helpersList() {
+      const mod = windowRef.rendererSubagentHelpersList || (typeof require === 'function' ? require('../chat/renderer-subagent-helpers-list') : null);
+      if (!list && mod?.createHelpersList) list = mod.createHelpersList({ windowRef, documentRef: windowRef.document, getSessionId: getPanelSessionId, onChange: refreshHelpers, openSession: d.openSession, onLaunch: openLauncher, getFeatureFlags: () => state.features?.featureFlags });
+      if (!list && !disposed) Promise.all([windowRef.scriptLoaderUtils?.ensureScript?.({ src: 'renderer/chat/renderer-subagent-helpers-list.js', isReady: () => Boolean(windowRef.rendererSubagentHelpersList) }), windowRef.stylesheetLoaderUtils?.ensureGroup?.('helpers')]).then(([ok]) => { if (ok) refreshHelpers(); }, noop); // its lazy sheet with it
+      return list;
+    }
+    // Row 257 2H: the New helper page replaces the list; its module loads on first use and owns the page, the form and the keys.
+    let launcher = null; const writeHtml = (el, html) => { el.innerHTML = html; };
+    function openLauncher() {
+      const mod = windowRef.rendererSubagentLauncher || (typeof require === 'function' ? require('../chat/renderer-subagent-launcher') : null);
+      if (!mod) { windowRef.scriptLoaderUtils?.ensureScript?.({ src: 'renderer/chat/renderer-subagent-launcher.js', isReady: () => Boolean(windowRef.rendererSubagentLauncher) })?.then?.((ok) => { if (ok) openLauncher(); }, noop); return; }
+      launcher = launcher || mod.createLauncher({ windowRef, getSessionId: getPanelSessionId, getState: () => state, onChange: refreshHelpers, openHelperSession: (id) => openRow({ helperSessionId: id }, getPanelSessionId(), 'helpers', panelEl) });
+      launcher.open(); refreshHelpers();
+    }
     function paintList(surface) {
-      const view = monitorViewOf(windowRef);
-      if (typeof view?.renderHelpersList !== 'function') return false;
+      const ctl = typeof monitorViewOf(windowRef)?.readHelperRuns === 'function' ? helpersList() : null;
+      if (!ctl) return false;
       prepareSurface(surface);
       const host = surface.previewContent;
       if (!host) return false;
       const sid = getPanelSessionId();
       if (sid !== listSessionId) { listSessionId = sid; returnScrollTop = 0; }
-      const html = view.renderHelpersList(readHelpers(sid), { foldOpen });
-      const shell = host.querySelector(':scope > .subagent-monitor-shell');
-      if (html === lastMarkup && shell && shell.getAttribute('data-subagent-page') === 'list') return true;
-      const prevBody = host.querySelector('.subagent-monitor-body');
-      const prevScroll = prevBody && prevBody.getAttribute('data-subagent-page') === 'list' ? prevBody.scrollTop : returnScrollTop;
-      const active = windowRef?.document?.activeElement;
-      const focusAttr = active && host.contains(active) ? (['data-subagent-list-open', 'data-subagent-list-fold'].find((name) => active.hasAttribute?.(name)) || '') : '';
-      const focusVal = focusAttr ? active.getAttribute(focusAttr) : null;
-      host.innerHTML = html;
-      lastMarkup = html;
-      const nextBody = host.querySelector('.subagent-monitor-body');
-      if (nextBody && prevScroll) nextBody.scrollTop = prevScroll;
-      if (focusAttr) [...host.querySelectorAll(`[${focusAttr}]`)].find((node) => node.getAttribute(focusAttr) === focusVal)?.focus?.({ preventScroll: true });
+      ctl.attach(sid);
+      if (!launcher?.paint(host, { write: writeHtml })) ctl.paint(host, { sid, messageRows: readHelpers(sid), foldOpen, scrollFallback: returnScrollTop, write: writeHtml });
       applyLabel(jt('chat.workbench.view.helpers', 'Helpers'));
       return true;
     }
     function refreshHelpers() {
       if (disposed) return;
-      checkSignals();
       if (lastSurface && !getRecord() && isSubagentsMode() && state.ui?.artifactReview?.enabled === true) paintList(lastSurface);
+      checkSignals(); // runtimeOnlyLive reads the projection built by this paint.
     }
     function openList(options = {}) {
       if (disposed) return false;
       const owner = String(options.sessionId || '').trim();
       if (owner) claimOwner(owner);
       if (getRecord()) { generation += 1; clearRecord()?.released?.('list'); }
-      lastMarkup = '';
+      lastMarkup = ''; list?.invalidate();
       if (openArtifactRail(MODE, options.focus === false ? { focus: false, userAsked: true } : { userAsked: true }) !== MODE) return false;
       renderArtifactReviewPanel();
       const focusId = String(options.focusTaskId || '').trim();
@@ -148,19 +154,28 @@
       const owner = String(options.sessionId || '').trim();
       if (owner) claimOwner(owner);
       const sid = owner || getPanelSessionId();
+      // A helper named by its own session (the completion toast) opens on it when a pane shows its chat.
+      const helperSessionId = String(options.helperSessionId || '').trim();
+      const inPane = () => sid === String(state.currentSessionId || '').trim() || (state.panes?.panes || []).some((pane) => pane?.sessionId === sid);
+      const onUnavailable = () => { if (!disposed && inPane()) openList({ sessionId: sid }); }; // pruned, or its read failed
+      if (helperSessionId && inPane() && openHelper({ sessionId: sid, helperSessionId, origin: options.origin || 'helpers', onUnavailable }) === true) return true;
       const targetId = String(id || options.taskId || '').trim();
-      const hit = targetId ? readHelpers(sid).find((row) => row.id === targetId) : null;
-      return hit ? openHelper({ sessionId: sid, key: hit.delegationKey, childKey: hit.childKey, origin: options.origin || 'helpers' }) === true : openList({ ...options, sessionId: sid });
+      const hit = targetId ? readHelpers(sid).find((row) => row.id === targetId) || list?.find(targetId) : null;
+      return hit ? openRow(hit, sid, options.origin || 'helpers') : openList({ ...options, sessionId: sid });
     }
+    // A helper with messages in the chat opens through its delegation; one only the runtime knows opens on its own session (row 257 2C).
+    const openRow = (row, sid, origin, opener) => openHelper({ sessionId: sid, ...(row.delegationKey ? { key: row.delegationKey, childKey: row.childKey } : { helperSessionId: row.helperSessionId }), origin, opener }) === true;
     function handleListClick(event) {
       if (event.target.closest?.('[data-subagent-list-fold]')) { event.preventDefault(); foldOpen = !foldOpen; if (lastSurface) paintList(lastSurface); return; }
       const openBtn = event.target.closest?.('[data-subagent-list-open]');
-      if (!openBtn) return;
+      if (!openBtn) { list?.handleClick(event); return; }
       event.preventDefault();
       returnScrollTop = Number(panelEl?.querySelector?.('.subagent-monitor-body[data-subagent-page="list"]')?.scrollTop || 0);
       const sid = getPanelSessionId();
-      const hit = readHelpers(sid).find((row) => row.id === (openBtn.getAttribute('data-subagent-list-open') || ''));
-      if (hit && openHelper({ sessionId: sid, key: hit.delegationKey, childKey: hit.childKey, origin: 'helpers', opener: panelEl }) !== true) {
+      const id = openBtn.getAttribute('data-subagent-list-open') || '';
+      list?.select(id);
+      const hit = list?.find(id) || readHelpers(sid).find((row) => row.id === id);
+      if (hit && !openRow(hit, sid, 'helpers', panelEl)) {
         const region = panelEl?.querySelector?.('[data-subagent-list-announce]');
         if (region) region.textContent = jt('chat.subagentMonitor.detailsUnavailable', 'Details unavailable.');
       }
@@ -207,7 +222,7 @@
 
     function emptySurface() {
       const host = lastSurface?.previewContent;
-      if (host?.querySelector?.(':scope > .subagent-monitor-shell')) host.innerHTML = '';
+      if (host?.querySelector?.(':scope > .subagent-monitor-shell')) host.replaceChildren();
     }
 
     // Ends the record without touching the prefs; returns the controller that held it.
@@ -313,7 +328,6 @@
       else host.innerHTML = html;
       lastMarkup = html;
       if (enteredDetail) host.querySelector(`${HELPERS_BACK}, ${RUNS_BACK}, ${PANEL_BACK}`)?.focus?.({ preventScroll: true }); // the row that was clicked is gone: land on Back
-
     }
 
     // The pull: called by renderSplitDetail for mode `subagents`. With a live
@@ -322,6 +336,7 @@
       if (disposed || !surface || !isSubagentsMode()) return false;
       const record = getRecord();
       if (!record) { lastSurface = surface; return paintList(surface); }
+      list?.detach(); launcher?.close();
       const handle = activeHandle;
       if (!handle || handle.isBoundTo?.(record) !== true) return false;
       const parts = handle.panelMarkup?.();
@@ -334,9 +349,11 @@
     // Called by the bridge on every artifact-panel layout sync (`syncOwnerLine`).
     function handleLayoutSync(mode, visible) {
       const record = getRecord();
+      const wasShown = shown;
+      if (mode === MODE) shown = visible === true; // the list page counts too: isShown answers for it
       if (!record) {
         if (mode === MODE && visible === true) applyLabel(jt('chat.workbench.view.helpers', 'Helpers'));
-        else restoreLabel();
+        else { restoreLabel(); list?.detach(); } // Helpers is out of view: the list stops reading until it paints again
         return;
       }
       if (mode !== MODE) {
@@ -368,7 +385,7 @@
       // the record, like the tasks and file-preview rails keep theirs: the
       // pull repaints when the panel shows again, and an explicit close
       // still restores the prior prefs.
-      if (visible === true) applyLabel();
+      if (shown) { applyLabel(); if (!wasShown) activeHandle?.wake?.(); } // catch the open helper's detail up now
     }
 
     function openPath(link) {
@@ -381,6 +398,9 @@
         cancelable: true,
       }));
     }
+
+    // A file named in the report or a note is answered by the chat's own path handler (absolute paths, folders, column).
+    const openInText = (event) => windowRef.rendererChatPathSurface?.activate(event) === true;
 
     function isActive() {
       return !disposed && Boolean(getRecord()) && isSubagentsMode() && Boolean(activeHandle);
@@ -445,6 +465,7 @@
         activeHandle.close();
         return;
       }
+      if (openInText(event)) return;
       const link = event.target.closest?.('[data-chat-path-open]');
       if (link) {
         event.preventDefault();
@@ -454,26 +475,21 @@
       activeHandle.handleClick?.(event);
     }
 
-    // Capture phase: the monitor answers (and preventDefaults) before the
-    // artifact panel's own Escape handler could collapse or un-maximize.
+    // Capture phase: the monitor answers (and preventDefaults) before the artifact panel's own Escape handler could collapse it.
+    // Escape, one step a press (row 257 2D): the navigator's overlay, then a maximized drawer (its own handler restores it), then Back.
     function handlePanelKeydown(event) {
       if (!isActive()) return;
-      if (event.key === 'Escape' && !event.isComposing && getRecord()?.origin === 'helpers') {
-        event.preventDefault();
-        event.stopPropagation();
-        backToHelpers();
-        return;
-      }
-      if (event.key === 'Escape' && !event.isComposing && getRecord()?.origin === 'runs') {
-        event.preventDefault();
-        event.stopPropagation();
-        backToRuns();
-        return;
+      if (event.key === 'Escape' && !event.isComposing) {
+        const origin = getRecord()?.origin;
+        const stop = () => { event.preventDefault(); event.stopPropagation(); };
+        if (activeHandle.dismissOverlay?.()) { stop(); return; }
+        if (panelEl?.closest?.('[data-maximized="true"]')) return;
+        if (origin === 'helpers' || origin === 'runs') { stop(); if (origin === 'helpers') backToHelpers(); else backToRuns(); return; }
       }
       const link = event.target?.closest?.('[data-chat-path-open]');
       if (link && (event.key === 'Enter' || event.key === ' ')) {
         event.preventDefault();
-        openPath(link);
+        if (!openInText(event)) openPath(link);
         return;
       }
       activeHandle.handleKeydown?.(event);
@@ -496,6 +512,7 @@
       const handle = clearRecord();
       handle?.released?.('dispose');
       disposed = true;
+      list?.dispose(); launcher?.dispose();
       if (bound) {
         panelEl.removeEventListener('click', handleCollapseCapture, true);
         panelEl.removeEventListener('click', handlePanelClick);
@@ -508,7 +525,7 @@
 
     const api = {
       PANEL_ID, backToHelpers, backToRuns, bind, close, dispose, finishedCount, getRecord,
-      handleLayoutSync, open, openList, openRun, refreshHelpers, renderSubagentsSurface,
+      handleLayoutSync, isShown: () => shown, open, openList, openRun, refreshHelpers, renderSubagentsSurface,
       repaint, runningCount, runningRows, setPage,
     };
     return api;
@@ -517,12 +534,18 @@
   // Row 195 / 206 C32: a helper's row in Helpers (or Runs) opens that helper's page by id, through the monitor of the
   // pane that shows the chat (the pane's own controller builds the page from its messages), whether or not the helper's
   // card is drawn in the chat. Only the panes showing that chat are asked (pane 0 when none does, as before); false when
-  // none of their monitors has that delegation.
-  function openHelperRun({ doc, panes, sessionId, key, childKey, origin = 'helpers' }) {
+  // none of their monitors has that delegation. A `helperSessionId` target (a helper with no delegation in the chat's messages, row 257 2C)
+  // opens on that helper's own session through the first of those monitors; the read is asynchronous, so the answer is only that one took it.
+  function openHelperRun({ doc, panes, sessionId, key, childKey, helperSessionId, origin = 'helpers', opener, onUnavailable }) {
     const monitors = doc?.defaultView?.rendererSubagentMonitors;
     if (typeof monitors?.get !== 'function') return false;
     const showing = (Array.isArray(panes) ? panes : []).map((entry, index) => (entry?.sessionId === sessionId ? index : -1)).filter((index) => index >= 0);
     const ordered = (showing.length ? showing : [0]).map((paneId) => monitors.get(paneId));
+    if (helperSessionId) {
+      const bySession = ordered.find((entry) => typeof entry?.openHelperSession === 'function');
+      if (bySession) void Promise.resolve(bySession.openHelperSession(String(helperSessionId), { origin, opener })).then((ok) => { if (ok === false) onUnavailable?.(); });
+      return Boolean(bySession);
+    }
     const controller = ordered.find((entry) => entry?.open?.(String(key || ''), null, { origin }) === true);
     if (!controller) return false;
     if (childKey) controller.select(String(childKey));
@@ -533,6 +556,7 @@
     const helpersApi = {
       open: (options) => ensureController()?.openList?.(options) === true,
       openRun: (id, options) => ensureController()?.openRun?.(id, options) === true,
+      isShown: () => getController()?.isShown?.() !== false,
       runningCount: (sessionId) => {
         const rail = getController();
         if (rail) return rail.runningCount?.(sessionId) || 0;
@@ -549,6 +573,17 @@
     };
     windowRef.rendererSubagentHelpers = helpersApi;
     let helperTimer = 0;
+    const loadControls = () => void loadScripts([['renderer/chat/renderer-subagent-controls.js', 'rendererSubagentControls']]).then((ok) => {
+      if (!ok) return;
+      windowRef.rendererSubagentControls?.bind?.({ windowRef, state });
+      windowRef.rendererSubagentControls?.syncComposerPills?.({ documentRef: windowRef.document, state });
+      getController()?.refreshHelpers?.();
+      signalsChanged();
+    });
+    // A helper the owner starts leaves no row in the chat, so its launch is what brings the pill above the message box.
+    const offChanged = windowRef.jennyShell?.subagentControl?.onChanged?.((event) => {
+      if (event?.kind === 'helper_launched' && !windowRef.rendererSubagentControls) loadControls();
+    });
     const readHelpersSoon = () => {
       if (helperTimer) return;
       helperTimer = windowRef.setTimeout(() => {
@@ -557,15 +592,7 @@
         if (ctrl) { ctrl.bind?.({ windowRef, state }); ctrl.syncComposerPills?.({ documentRef: windowRef.document, state }); }
         const messages = state.messagesBySession?.get?.(sidePanel.getSessionId()) || [];
         const hasHelpers = messages.length && (monitorViewOf(windowRef)?.helperRuns?.(messages) || []).length > 0;
-        if (hasHelpers && !ctrl && windowRef.jennyShell?.subagentControl) {
-          void loadScripts([['renderer/chat/renderer-subagent-controls.js', 'rendererSubagentControls']]).then((ok) => {
-            if (!ok) return;
-            windowRef.rendererSubagentControls?.bind?.({ windowRef, state });
-            windowRef.rendererSubagentControls?.syncComposerPills?.({ documentRef: windowRef.document, state });
-            getController()?.refreshHelpers?.();
-            signalsChanged();
-          });
-        }
+        if (hasHelpers && !ctrl && windowRef.jennyShell?.subagentControl) loadControls();
         if (getController()) getController().refreshHelpers?.();
         else if (hasHelpers) signalsChanged();
       }, 500);
@@ -574,6 +601,7 @@
     registerCleanup(() => {
       windowRef.document?.removeEventListener?.('transcript-view-rendered', readHelpersSoon, true);
       if (helperTimer) windowRef.clearTimeout(helperTimer);
+      if (typeof offChanged === 'function') offChanged();
       windowRef.rendererSubagentControls?.dispose?.();
       if (windowRef.rendererSubagentHelpers === helpersApi) delete windowRef.rendererSubagentHelpers;
     });

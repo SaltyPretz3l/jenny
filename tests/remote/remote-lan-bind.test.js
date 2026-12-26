@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 
 const {
-  listLanInterfaces, pickLanAddress, assertBindableAddress, isPrivateIpv4,
+  listLanInterfaces, pickLanAddress, assertBindableAddress, isPrivateIpv4, resolveLanBinding,
 } = require('../../services/remote/remote-lan-bind');
 
 const v4 = (address, netmask = '255.255.255.0', internal = false) => ({ family: 'IPv4', address, netmask, internal });
@@ -165,4 +165,33 @@ test('assertBindableAddress accepts loopback and private IPv4 only', () => {
       return true;
     }, String(bad));
   }
+});
+
+// JB-233: an unpinned LAN binds only the adapter the owner confirmed.
+test('resolveLanBinding: nothing remembered binds the pick; a different remembered adapter binds nothing', () => {
+  const rows = [{ name: 'Ethernet', address: '192.168.1.20', virtual: false, is_default: true }];
+  assert.deepEqual(resolveLanBinding(rows, { configuredAddress: null, remembered: null }),
+    { address: '192.168.1.20', adapter: { name: 'Ethernet', address: '192.168.1.20' }, reason: '' });
+  assert.equal(resolveLanBinding(rows, { configuredAddress: null, remembered: { name: 'Ethernet', address: '192.168.1.20' } }).address, '192.168.1.20');
+  for (const remembered of [{ name: 'Wi-Fi', address: '192.168.1.20' }, { name: 'Ethernet', address: '192.168.2.21' }, { name: 'Ethernet', address: '10.0.0.21' }]) {
+    const out = resolveLanBinding(rows, { configuredAddress: null, remembered });
+    assert.equal(out.address, null);
+    assert.equal(out.reason, 'lan_interface_changed');
+    assert.deepEqual(out.adapter, { name: 'Ethernet', address: '192.168.1.20' });
+  }
+});
+
+test('JB-273: a new DHCP lease on the same adapter and /24 still binds', () => {
+  const rows = [{ name: 'Ethernet', address: '192.168.1.37', virtual: false, is_default: true }];
+  const out = resolveLanBinding(rows, { configuredAddress: null, remembered: { name: 'Ethernet', address: '192.168.1.20' } });
+  assert.deepEqual(out, { address: '192.168.1.37', adapter: { name: 'Ethernet', address: '192.168.1.37' }, reason: '' });
+});
+
+test('resolveLanBinding: a pinned address ignores the memory, and no adapter says no_adapter', () => {
+  const rows = [{ name: 'Wi-Fi', address: '192.168.1.40', virtual: false, is_default: false }];
+  const pinned = resolveLanBinding(rows, { configuredAddress: '192.168.1.40', remembered: { name: 'Ethernet', address: '10.0.0.7' } });
+  assert.equal(pinned.address, '192.168.1.40');
+  assert.equal(pinned.reason, '');
+  assert.deepEqual(resolveLanBinding([], { configuredAddress: null, remembered: null }), { address: null, adapter: null, reason: 'no_adapter' });
+  assert.equal(resolveLanBinding(rows, { configuredAddress: '192.168.1.99', remembered: null }).reason, 'no_adapter');
 });

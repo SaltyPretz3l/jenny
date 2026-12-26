@@ -33,13 +33,12 @@ function invalidateRunCommands(userDataPath, log) {
   }
 }
 
-async function promotePendingRestore(app, nativeImage, log = () => {}) {
+async function promotePendingRestore(app, log = () => {}) {
   const userDataPath = app.getPath('userData');
   if (!fs.existsSync(restorePointerPath(userDataPath))) return { ok: true, status: 'none' };
   const result = await loadRestoreService().attemptPendingRestore({
     userDataPath,
     runtimePath: runtimePath(),
-    nativeImage,
   });
   if (!result.ok) log('WARN', 'data_lifecycle.restore_promotion_failed', result.error);
   if (result.ok && result.status === 'promoted') invalidateRunCommands(userDataPath, log);
@@ -72,11 +71,11 @@ async function finalizeSuccessfulRestoredBoot(app, log = () => {}) {
 
 function startUninstallAssistant(argv, rootDir, { electronLike = null, runAssistant = null } = {}) {
   if (!isUninstallAssistantMode(argv)) return false;
-  const { app, BrowserWindow, dialog, ipcMain, nativeImage } = electronLike || require('electron');
+  const { app, BrowserWindow, dialog, ipcMain } = electronLike || require('electron');
   const { UNINSTALL_EXIT_CODES } = require('../data-lifecycle/uninstall-contract');
   void Promise.resolve()
     .then(() => (runAssistant || require('./uninstall-assistant-main').runStandaloneUninstallAssistant)({
-      app, BrowserWindow, ipcMain, dialog, nativeImage, rootDir,
+      app, BrowserWindow, ipcMain, dialog, rootDir,
     }))
     .catch(() => app.exit(UNINSTALL_EXIT_CODES.HELPER_FAILURE));
   return true;

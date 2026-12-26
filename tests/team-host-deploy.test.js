@@ -143,7 +143,7 @@ async function deployThroughRegistration(t, backendExtra) {
   const shutdown = [];
   const backendService = { currentModel: 'any-model', featureFlags: { team: true },
     getBackendStatus: () => ({ phase: 'ready' }), on() {}, off() {}, removeListener() {}, ...backendExtra };
-  registerTeam({ handle: (channel, fn) => handlers.set(channel, fn) }, { featureFlags: { team: true }, backendService,
+  registerTeam({ handle: (channel, fn) => handlers.set(channel, fn) }, { authorization: { authorize: () => true }, featureFlags: { team: true }, backendService,
     userDataPath, getSecureStore: () => createMemorySecureStore(), readOfflineMode: () => 'disabled', // Force local off (E64: no reader wired counts as on)
     getMainLifecycle: () => ({ registerShutdownTask: (task) => shutdown.push(task) }),
     hostOptions: { platform: 'win32', isPackaged: () => false, fork: fake.fork, entryPath: 'e.js',

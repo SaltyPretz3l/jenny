@@ -285,3 +285,53 @@ test('native import refusal permits a saved-snapshot retry while timeout stays a
     }
   }
 });
+
+test('row 257: a helper session is not listed as a copy source and cannot be copied', async (t) => {
+  const f = fixture(t);
+  const chat = f.sessions.createSession({ title: 'Ordinary chat' });
+  f.sessions.createSessionWithId('sess_helper_fixture', { title: 'Child task', sessionType: 'helper',
+    helperMeta: { schema_version: 1, helper_id: 'work_1', parent_session_id: chat.id, root_run_id: 'root_1', depth: 1 } });
+  assert.equal(f.sessions.getSession('sess_helper_fixture').session_type, 'helper');
+  assert.deepEqual((await f.adapter.list()).map((row) => row.id), [chat.id]);
+  await assert.rejects(f.adapter.snapshot('sess_helper_fixture'), /no longer exists/);
+});
+
+test('a locked-down chat never leaves for Codex, a saved copy of it either (JB-561)', async (t) => {
+  const f = fixture(t);
+  const chat = f.sessions.createSession({ title: 'Private' });
+  f.sessions.appendMessage(chat.id, { role: 'user', content: 'keep this here' });
+  const sent = [];
+  f.codex.copy = async (snapshot) => { sent.push(snapshot.title); return CODEX_ID; };
+  let locked = true;
+  f.adapter.isLocked = (session) => locked && session?.id === chat.id;
+  const request = { source: 'jenny', destination: 'codex', sourceId: chat.id };
+  await assert.rejects(f.service.preview(request), { reason: 'source_locked' });
+  locked = false;
+  const { previewToken } = await f.service.preview(request);
+  locked = true;
+  await assert.rejects(f.service.copy({ previewToken }), { reason: 'source_locked' });
+  assert.deepEqual(sent, []);
+  locked = false;
+  await f.service.copy({ previewToken });
+  assert.deepEqual(sent, ['Private']);
+});
+
+test('under Force local Codex is neither started nor handed a chat, and a chat it already gave still opens (JB-561)', async (t) => {
+  const f = fixture(t);
+  let started = 0;
+  let forced = false;
+  const codex = new CodexConversationAdapter({ codexHome: path.join(f.root, 'codex'), receiptStore: f.receipts, forcedLocal: () => forced,
+    clientFactory: () => { started += 1; throw new Error('started'); } });
+  const done = await f.service.copy({ previewToken: (await f.preview()).previewToken });
+  f.service.adapters.codex = codex;
+  forced = true;
+  const chat = f.sessions.createSession({ title: 'Mine' });
+  f.sessions.appendMessage(chat.id, { role: 'user', content: 'hello' });
+  await assert.rejects(f.service.list({ source: 'codex' }), { reason: 'force_local' });
+  await assert.rejects(f.service.preview({ source: 'jenny', destination: 'codex', sourceId: chat.id }), { reason: 'force_local' });
+  assert.equal(started, 0);
+  assert.equal(f.receipts.records.length, 1);
+  assert.equal((await f.service.open({ operationId: done.receipt.operationId })).ok, true);
+  forced = false;
+  await assert.rejects(f.service.list({ source: 'codex' }), /started/);
+});

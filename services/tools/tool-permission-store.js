@@ -258,9 +258,7 @@ function commitDocument(instance, document) {
   instance._document = validatedDocument;
   instance._snapshotCache = null;
   instance._authoritySnapshots.clear();
-  for (const listener of [...instance._changeListeners]) {
-    try { listener(); } catch (_error) { /* a listener never undoes a stored decision */ }
-  }
+  instance.notifyChange();
 }
 
 // Idempotent: the same tool, match and authority is one grant id.
@@ -370,6 +368,21 @@ class ToolPermissionStore {
     if (typeof listener !== 'function') return () => {};
     this._changeListeners.add(listener);
     return () => { this._changeListeners.delete(listener); };
+  }
+
+  // Also called when a rule kept beside this store changes (projectToolRules, row 252).
+  notifyChange() {
+    for (const listener of [...this._changeListeners]) {
+      try { listener(); } catch (_error) { /* a listener never undoes a stored decision */ }
+    }
+  }
+
+  // Row 252: an MCP server was reviewed again after it changed, so what was always allowed on it was
+  // another server's tool.
+  forgetToolGrants(toolNamePrefix) {
+    const next = cloneDocument(this._document);
+    next.scoped_grants = next.scoped_grants.filter((grant) => !grant.tool_name.startsWith(toolNamePrefix));
+    if (next.scoped_grants.length !== this._document.scoped_grants.length) commitDocument(this, next);
   }
 
   getDefaults() {
@@ -567,13 +580,17 @@ class ToolPermissionStore {
     // call evaluates against one, and the document rarely changes. The protection is part
     // of the key: a change of sandbox mode must not serve the other mode's grants.
     const protection = this._protection();
-    const cacheKey = `${protection}|${authoritySnapshotKey(normalizedAuthority)}`;
+    // Row 252: rules made in Settings for this project come first, so no count cap drops them.
+    const projectRules = this.projectToolRules?.policyRules(normalizedAuthority) || [];
+    const projectKey = projectRules.length ? `${this.projectToolRules.revision}:${projectRules.map((rule) => rule.id)}` : '';
+    const cacheKey = `${protection}|${projectKey}|${authoritySnapshotKey(normalizedAuthority)}`;
     const cached = this._authoritySnapshots.get(cacheKey);
     if (cached) return cached;
     const snapshot = normalizePolicySnapshot({
       version: base.version,
       legacy_policies: base.legacy_policies,
       rules: [
+        ...projectRules,
         ...base.rules,
         ...this._document.scoped_grants
           .filter((grant) => authoritiesMatch(grant.authority, normalizedAuthority)

@@ -28,6 +28,20 @@
   transition: border-color var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
+/* A dropdown whose value is a name grows to show it whole where the row has room. */
+.settings-field--row.settings-field--fit-select .settings-field-control .inv-select-field,
+.settings-field--row.settings-field--fit-select .settings-field-control .inv-select-field-control {
+  width: auto;
+  min-width: var(--settings-row-control-wide);
+  max-width: 100%;
+}
+
+/* Quiet hours: "From [ ] to [ ]" on one line, the help under it, a save error last. */
+.settings-field--row.settings-field--block[data-settings-field="digestQuietHoursRow"] .inv-select-field { width: var(--settings-row-control-width); }
+[data-settings-field="digestQuietHoursRow"] .settings-field-side { min-width: 0; }
+[data-settings-field="digestQuietHoursRow"] > .settings-field-text { order: 1; }
+[data-settings-field="digestQuietHoursRow"] > .settings-field-error { order: 2; }
+
 /* A dropdown that cannot be used reads as unavailable (Team model with no GPU online), like a disabled segmented control. */
 .settings-field--row .inv-select-field-control:disabled,
 .team-set-inline > .inv-select-field .inv-select-field-control:disabled {

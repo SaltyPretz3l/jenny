@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from sidecar.ai.config import RuntimeConfig
+from sidecar.ai.context import retained_rows
 from sidecar.ai.error_codes import CMP_TOOL_EXECUTION_FAILED
 from sidecar.ai.memory.contracts import (
     ALWAYS_ON_BUDGET_CHARS,
@@ -418,7 +419,10 @@ def test_recall_then_forget_archives_the_row_and_is_undoable(harness: _Harness) 
     memory_id = saved.memory.id
 
     recalled = harness.run({"action": "recall", "query": "tabs"})
+    retained_rows._STORE.turns["r1"] = retained_rows.RetainedTurn(("s", "", ""), "r1")
     forgot = harness.run({"action": "forget", "id": memory_id})
+    # The recalled text must not return through a context row kept from an earlier turn.
+    assert not retained_rows._STORE.turns
 
     assert recalled.output == f"[id {memory_id}] (preference, project) Prefers tabs"
     assert recalled.metadata["status"] == "ok"

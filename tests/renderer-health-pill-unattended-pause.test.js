@@ -105,6 +105,17 @@ test('legacy stream events pause and clear only the tracked unattended stream', 
   assert.equal(modeText(harness.slot), 'Auto');
 });
 
+test('a card that starts to wait ends the tracked stream, so the pause does not outlive the turn', (t) => {
+  const harness = createHarness(t);
+  harness.emitPause({ state: 'requested', stream_id: 's1', session_id: 'session-1' });
+  harness.controller.observeStreamPayload({ type: 'tool_approval_needed', streamId: 's1' });
+  assert.equal(modeText(harness.slot), 'Auto \u00b7 Paused');
+  harness.controller.observeStreamPayload({ type: 'tool_approval_withdrawn', streamId: 's1', reason: 'other' });
+  assert.equal(modeText(harness.slot), 'Auto \u00b7 Paused', 'only the runtime pause ends the stream');
+  harness.controller.observeStreamPayload({ type: 'tool_approval_withdrawn', streamId: 's1', reason: 'runtime_pause' });
+  assert.equal(modeText(harness.slot), 'Auto');
+});
+
 test('v2 envelope events drive the same unattended pause transitions', (t) => {
   const harness = createHarness(t);
   harness.emitPause({ state: 'requested', stream_id: 's1', session_id: 'session-1' });

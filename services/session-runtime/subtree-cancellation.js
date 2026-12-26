@@ -1,19 +1,30 @@
 'use strict';
 
 const { TERMINAL } = require('./terminal-retention-contract');
+const { publishedTurnRootId } = require('./helper-root');
 
-function cancellationScope(runtime, work) {
-  const rootId = work.input?.root_run?.root_run_id || work.input?.child_run?.root_run_id;
+// An ordinary turn that published helpers (row 257 1B) roots its lineage at its turn root.
+// `deleting`: the chat itself is going, so its detached helpers go with it.
+function cancellationScope(runtime, work, { deleting = false } = {}) {
+  const rootId = work.input?.root_run?.root_run_id || work.input?.child_run?.root_run_id
+    || publishedTurnRootId(runtime, work);
   if (!rootId || !runtime.lineageStore) return { works: [work], ids: new Set([work.work_id]), rootId: null };
   let lineage;
   try { lineage = runtime.lineageStore.get(rootId); }
   catch (error) { if (error?.message === 'lineage_not_found') return { works: [work], ids: new Set([work.work_id]), rootId: null }; throw error; }
   const ids = new Set([work.work_id]);
+  // A detached helper (row 257 1C) outlives its parent's stop: it is outside the subtree, and while one
+  // is live the root's lineage is not cancelled (the fenced, cancelled parent can publish nothing more).
+  // Deleting the chat is the exception: a detached helper is stopped by it (design record, 1C).
+  let detachedLive = false;
   for (const child of [...lineage.children].sort((a, b) => a.depth - b.depth)) {
-    if (ids.has(child.parent_work_id)) ids.add(child.work_id);
+    if (!ids.has(child.parent_work_id)) continue;
+    const record = child.work_id === work.work_id ? null : runtime.store.get(child.work_id);
+    if (!deleting && record && runtime.children?.isDetached(record)) { detachedLive ||= !TERMINAL.has(record.status); continue; }
+    ids.add(child.work_id);
   }
   const works = [...ids].map(id => runtime.store.get(id)).filter(Boolean);
-  return { works, ids, rootId: lineage.root_work_id === work.work_id ? rootId : null };
+  return { works, ids, rootId: lineage.root_work_id === work.work_id && !detachedLive ? rootId : null };
 }
 
 // Fence the complete known subtree before any abort can settle a producer or wake
@@ -27,7 +38,7 @@ function cancelRuntimeSubtree(runtime, workId, options = {}) {
   runtime.eligibilityCoordinator?.forget(work.work_id);
   let scope;
   let failure = null;
-  try { scope = cancellationScope(runtime, work); }
+  try { scope = cancellationScope(runtime, work, { deleting: Boolean(options.deletionHandle) }); }
   catch (error) {
     failure = error;
     scope = { works: [work], ids: new Set([workId]), rootId: null };

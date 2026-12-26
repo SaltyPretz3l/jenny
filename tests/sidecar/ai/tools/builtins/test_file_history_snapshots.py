@@ -1,7 +1,7 @@
 """Row 236 W4.3: checkpoint hot path and gzip snapshot objects.
 
 # new-test-file: test_file_history_lifecycle.py would pass 600 lines; these cover the new
-# snapshot surface (gzip objects, pre-read reuse, metadata-trusting dedupe, the sweep skip).
+# snapshot surface (gzip objects, pre-read reuse, checked dedupe, the sweep skip).
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from types import SimpleNamespace
 import pytest
 
 from sidecar.ai.routing.mutation_change_set_lifecycle import MutationChangeSetLifecycle
+from sidecar.ai.tools.builtins import checkpoint_records
 from sidecar.ai.tools.builtins import file_history as file_history_module
 from sidecar.ai.tools.builtins import settings as tool_settings
 from sidecar.ai.tools.builtins.edit_file import edit_file_tool
@@ -138,7 +139,7 @@ def test_a_file_swapped_after_the_plan_falls_back_to_a_reread_and_refuses(
     assert "checkpoint identity changed" in raised.value.message
 
 
-def test_dedupe_skip_trusts_metadata_and_size_without_reading_the_snapshot(
+def test_dedupe_does_not_read_a_snapshot_this_process_wrote(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     target = tmp_path / "notes.txt"
@@ -157,6 +158,48 @@ def test_dedupe_skip_trusts_metadata_and_size_without_reading_the_snapshot(
 
     assert second.created is False
     assert [name for name in read_names if "@v" in name] == []
+
+
+@pytest.mark.parametrize("gzipped", [False, True])
+def test_a_planted_snapshot_is_never_taken_for_the_files_content(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gzipped: bool
+) -> None:
+    """JB-379: a cloned project can bring metadata and an object that disagree."""
+    data = b"known content\n" * (30_000 if gzipped else 1)
+    target = tmp_path / "notes.txt"
+    target.write_bytes(data)
+    first = file_history_module.create_checkpoint(target, tmp_path)
+    snapshot = tmp_path / str(first.workspace_relative_path)
+    planted = b"planted bytes\n" * (30_000 if gzipped else 1)
+    snapshot.write_bytes(gzip.compress(planted, mtime=0) if gzipped else planted)
+    metadata_path = next(snapshot.parent.glob("*.json"))
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    stored = snapshot.read_bytes()
+    prefix = "stored_" if gzipped else ""
+    metadata["last_snapshot"][f"{prefix}byte_size"] = len(stored)
+    metadata["last_snapshot"][f"{prefix}sha256"] = hashlib.sha256(stored).hexdigest()
+    metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
+    monkeypatch.setattr(checkpoint_records, "_KNOWN_OBJECTS", {})  # a new process
+
+    second = file_history_module.create_checkpoint(target, tmp_path)
+
+    assert second.created is True and second.version == 2
+    saved = (tmp_path / str(second.workspace_relative_path)).read_bytes()
+    assert (gzip.decompress(saved) if gzipped else saved) == data
+
+
+def test_an_honest_snapshot_from_an_earlier_run_is_still_reused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "notes.txt"
+    target.write_bytes(b"hello\n" * 60_000)
+    first = file_history_module.create_checkpoint(target, tmp_path)
+    monkeypatch.setattr(checkpoint_records, "_KNOWN_OBJECTS", {})
+
+    second = file_history_module.create_checkpoint(target, tmp_path)
+
+    assert second.created is False
+    assert (second.byte_size, second.sha256) == (first.byte_size, first.sha256)
 
 
 def test_checkpoints_well_below_quota_skip_the_backups_sweep(

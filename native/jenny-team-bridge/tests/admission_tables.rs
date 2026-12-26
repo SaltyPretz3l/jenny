@@ -7,8 +7,9 @@ use std::time::{Duration, Instant};
 use iroh::endpoint::IncomingAddr;
 use iroh::{RelayUrl, SecretKey};
 use jenny_team_bridge::admission::{
-    relayed_slot_share, send_summary, slots_full, Admission, Cause, Counts, Source,
-    MAX_COOLED_KEYS, MAX_RELAYED_SOURCES, MAX_SOURCES, RATE_WINDOW,
+    relayed_class_share, relayed_slot_share, send_summary, site_in_flight_cap, slots_full,
+    source_in_flight_cap, Admission, Cause, Counts, Held, SlotClass, Source, MAX_COOLED_KEYS,
+    MAX_RELAYED_SOURCES, MAX_SOURCES, RATE_WINDOW,
 };
 use jenny_team_bridge::control::Out;
 use tokio::sync::mpsc;
@@ -296,16 +297,140 @@ fn a_full_relayed_table_refuses_newcomers_keeps_its_known_ids_and_frees_after_th
 fn relayed_dials_hold_at_most_half_the_handshake_slots() {
     assert_eq!(relayed_slot_share(64), 32);
     assert_eq!(relayed_slot_share(1), 1);
-    let relay = relayed(1);
-    let ip = direct(1);
-    assert!(!slots_full(&relay, 31, 31, 64));
-    assert!(slots_full(&relay, 32, 32, 64), "the relayed share is held");
+    assert_eq!(relayed_class_share(64), 16);
+    assert_eq!(relayed_class_share(1), 1);
+    let held = |total, relayed_known, relayed_stranger| Held {
+        total,
+        relayed_known,
+        relayed_stranger,
+    };
+    let (known, stranger, ip) = (
+        SlotClass::RelayedKnown,
+        SlotClass::RelayedStranger,
+        SlotClass::Direct,
+    );
+    assert!(!slots_full(stranger, held(31, 15, 15), 64));
     assert!(
-        !slots_full(&ip, 32, 32, 64),
+        slots_full(stranger, held(32, 16, 16), 64),
+        "the relayed share is held"
+    );
+    assert!(
+        !slots_full(ip, held(32, 16, 16), 64),
         "a direct member still finds a slot"
     );
-    assert!(slots_full(&ip, 64, 32, 64));
-    assert!(slots_full(&relay, 64, 0, 64));
+    assert!(slots_full(ip, held(64, 16, 16), 64));
+    assert!(slots_full(stranger, held(64, 0, 0), 64));
+    // JB-255: a relay claiming known keys holds at most its part, not the direct half, and
+    // strangers holding theirs leave the known part free.
+    assert!(slots_full(known, held(16, 16, 0), 64));
+    assert!(!slots_full(ip, held(16, 16, 0), 64));
+    assert!(!slots_full(known, held(16, 0, 16), 64));
+    assert!(slots_full(stranger, held(16, 0, 16), 64));
+}
+
+// JB-255: a relayed dial claiming a known key is told apart only to choose its part of the
+// relayed share.
+#[test]
+fn relayed_dials_are_classed_by_the_claimed_key() {
+    let mut admission = Admission::new(8, COOLDOWN);
+    let member = relayed(5);
+    let IncomingAddr::Relay { endpoint_id, .. } = &member else {
+        unreachable!()
+    };
+    admission.set_known([*endpoint_id.as_bytes()]);
+    assert_eq!(admission.slot_class(&member), SlotClass::RelayedKnown);
+    assert_eq!(
+        admission.slot_class(&relayed(6)),
+        SlotClass::RelayedStranger
+    );
+    assert_eq!(admission.slot_class(&direct(1)), SlotClass::Direct);
+}
+
+// JB-237: one source stalling its handshakes holds only its own share of the slots, so the
+// pairing bridge's four slots need four sources and the host's 64 need sixteen.
+#[test]
+fn one_source_holds_only_its_share_of_handshakes_in_flight() {
+    assert_eq!(source_in_flight_cap(4), 1);
+    assert_eq!(source_in_flight_cap(64), 4);
+    assert_eq!(site_in_flight_cap(64), 16);
+    let mut admission = Admission::new(8, COOLDOWN);
+    let staller = direct(1);
+    let mut flights = Vec::new();
+    for _ in 0..4 {
+        assert!(!admission.source_busy(&staller, 64));
+        flights.push(admission.begin_flight(&staller));
+    }
+    assert!(admission.source_busy(&staller, 64), "the fifth waits");
+    assert!(
+        !admission.source_busy(&direct(2), 64),
+        "another source does not"
+    );
+    assert!(admission.source_busy(&staller, 4) && !admission.source_busy(&direct(2), 4));
+    for flight in flights {
+        admission.end_flight(flight);
+    }
+    assert!(!admission.source_busy(&staller, 64));
+    assert_eq!(
+        admission.in_flight_entries(),
+        0,
+        "nothing is kept once the slots free"
+    );
+}
+
+// JB-237: many /64 networks of one IPv6 /48 share the site's count.
+#[test]
+fn ipv6_networks_of_one_site_share_its_handshakes_in_flight() {
+    let v6 = |net: u16| {
+        IncomingAddr::Ip(SocketAddr::new(
+            IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0x1, net, 0, 0, 0, 1)),
+            4433,
+        ))
+    };
+    let mut admission = Admission::new(8, COOLDOWN);
+    for net in 0..16 {
+        assert!(!admission.source_busy(&v6(net), 64));
+        admission.begin_flight(&v6(net));
+    }
+    assert!(
+        admission.source_busy(&v6(99), 64),
+        "the site holds its quarter"
+    );
+    let other_site = IncomingAddr::Ip(SocketAddr::new(
+        IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0x2, 0, 0, 0, 0, 1)),
+        4433,
+    ));
+    assert!(!admission.source_busy(&other_site, 64));
+}
+
+// JB-237: addresses of one public IPv4 /24 share its count; private addresses are not grouped.
+#[test]
+fn public_ipv4_addresses_of_one_network_share_its_handshakes_in_flight() {
+    let public = |host: u8| {
+        IncomingAddr::Ip(SocketAddr::new(
+            IpAddr::V4(Ipv4Addr::new(203, 0, 113, host)),
+            4433,
+        ))
+    };
+    let mut admission = Admission::new(8, COOLDOWN);
+    for host in 1..=16 {
+        assert!(!admission.source_busy(&public(host), 64));
+        admission.begin_flight(&public(host));
+    }
+    assert!(
+        admission.source_busy(&public(99), 64),
+        "the /24 holds its quarter"
+    );
+    let other_net = IncomingAddr::Ip(SocketAddr::new(
+        IpAddr::V4(Ipv4Addr::new(198, 51, 100, 1)),
+        4433,
+    ));
+    assert!(!admission.source_busy(&other_net, 64));
+    // The room's network on the pairing bridge: four private addresses each keep a slot.
+    let mut pairing = Admission::new(2, COOLDOWN);
+    for index in 1..=4 {
+        assert!(!pairing.source_busy(&direct(index), 4));
+        pairing.begin_flight(&direct(index));
+    }
 }
 
 #[test]

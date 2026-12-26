@@ -61,7 +61,7 @@ def _read(target: Path, root: Path):
     return read_media_file(
         target,
         relative_path=target.name,
-        pages_argument="1",
+        arguments={"pages": "1"},
         authorized_root=root,
     )
 

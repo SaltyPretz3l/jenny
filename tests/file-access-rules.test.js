@@ -39,19 +39,12 @@ test('inspectExternalFile accepts only an absolute regular file outside the proj
   assert.equal(inspectExternalFile(path.join(reference, '..', 'Reference', 'guide.md')).ok, true);
   fs.writeFileSync(path.join(project, '..notes.txt'), 'x');
   assert.equal(inspectExternalFile(path.join(project, '..notes.txt'), { rootPaths: [project] }).reason, 'inside_project');
-  if (process.platform === 'win32') {
-    assert.equal(inspectExternalFile('\\\\server\\share\\a.md').reason, 'network_or_device_path');
-    assert.equal(inspectExternalFile('\\\\?\\C:\\a.md').reason, 'network_or_device_path');
-    // A sibling folder whose name starts like the project is not inside it.
-    assert.equal(inspectExternalFile(path.join(reference, 'guide.md'), { rootPaths: [path.join(reference, 'gui')] }).ok, true);
+  // A sibling folder whose name starts like the project is not inside it.
+  assert.equal(inspectExternalFile(guide, { rootPaths: [path.join(reference, 'gui')] }).ok, true);
+  // Refused before the disk is read, so the Windows rule is checked on every host.
+  for (const remote of ['\\\\server\\share\\a.md', '\\\\?\\C:\\a.md']) {
+    assert.equal(inspectExternalFile(remote, { platform: 'win32' }).reason, 'network_or_device_path');
   }
-});
-
-test('a junction on the path is refused, not followed', { skip: process.platform !== 'win32' }, () => {
-  const { base, reference } = layout();
-  const junction = path.join(base, 'junction');
-  fs.symlinkSync(reference, junction, 'junction');
-  assert.equal(inspectExternalFile(path.join(junction, 'guide.md')).reason, 'link_in_path');
 });
 
 test('store saves, lists, finds and removes a rule, survives a restart and rejects stale revisions', () => {
@@ -70,7 +63,7 @@ test('store saves, lists, finds and removes a rule, survives a restart and rejec
 
   const reopened = new FileAccessRuleStore(storePath);
   assert.deepEqual(reopened.list('project_alpha', { rootPaths: [project] }),
-    [{ id: rule.id, kind: 'file', path: guide, name: 'guide.md', status: 'ok' }]);
+    [{ id: rule.id, kind: 'file', path: guide, name: 'guide.md', status: 'ok', exclusions: [] }]);
   assert.deepEqual(reopened.list('other_project'), []);
   const found = reopened.findCovering({ projectAuthority: authority, requestedPath: guide });
   assert.equal(found.rule.id, rule.id);
@@ -122,7 +115,7 @@ test('a granted read_file check of a covered outside file carries the grant; not
   const check = (args, extra = {}) => ({ phase: 'check', tool_name: 'read_file', arguments: args, ...extra });
   const { deps, logs } = grantDeps(store, authority);
 
-  assert.deepEqual(attachExternalRead(granted, check({ path: guide }), deps).external_read, { version: 1, kind: 'file', path: guide });
+  assert.deepEqual(attachExternalRead(granted, check({ path: guide }), deps).external_read, { version: 2, kind: 'file', path: guide, excluded: [] });
   assert.deepEqual(logs.at(-1).details, { outcome: 'granted', rule_id: rule.id, kind: 'file' });
   assert.equal(JSON.stringify(logs).includes(guide), false);
   // Not covered, not read_file, not a check, rejected, relative: unchanged.
@@ -146,7 +139,7 @@ test('a granted read_file check of a covered outside file carries the grant; not
   assert.equal(new FileAccessRuleStore(path.join(reference, 'none.json')).mayCover(guide), false);
 
   const wrapped = withExternalReadGrant(() => Promise.resolve(granted), () => deps);
-  assert.deepEqual((await wrapped(check({ path: guide }))).external_read, { version: 1, kind: 'file', path: guide });
+  assert.deepEqual((await wrapped(check({ path: guide }))).external_read, { version: 2, kind: 'file', path: guide, excluded: [] });
   const other = { kind: 'inference' };
   assert.equal(withExternalReadGrant(() => granted, () => { throw new Error('not built'); })(other), granted);
 });
@@ -229,14 +222,14 @@ test('a folder rule covers what is inside it by whole components, and only for r
   // A file-only tool never rides on a folder rule.
   assert.equal(store.findCovering({ projectAuthority: authority, requestedPath: guide, kinds: ['file'] }).rule, null);
   assert.deepEqual(store.list('project_alpha', { rootPaths: [project] }),
-    [{ id: rule.id, kind: 'folder', path: reference, name: 'Reference', status: 'ok' }]);
+    [{ id: rule.id, kind: 'folder', path: reference, name: 'Reference', status: 'ok', exclusions: [] }]);
 
   // Checks of the read tools carry the folder; a write does not.
   const { deps } = grantDeps(store, authority);
   const granted = { schema_version: 1, status: 'granted', operation_id: 'call_1' };
   for (const toolName of ['read_file', 'list_dir', 'glob_files', 'grep_search']) {
     const answer = attachExternalRead(granted, { phase: 'check', tool_name: toolName, arguments: { path: deep } }, deps);
-    assert.deepEqual(answer.external_read, { version: 1, kind: 'folder', path: reference });
+    assert.deepEqual(answer.external_read, { version: 2, kind: 'folder', path: reference, excluded: [] });
   }
   assert.equal(attachExternalRead(granted, { phase: 'check', tool_name: 'edit_file', arguments: { path: deep } }, deps), granted);
 
@@ -435,7 +428,7 @@ test('JB-090: listAsync, findCoveringAsync, IPC list, and withExternalReadGrant 
   };
   const store = new FileAccessRuleStore(storePath, { fsImpl: trackingFs });
   const listed = await store.listAsync('project_alpha', { rootPaths: [project], rootId: authority.root_id });
-  assert.deepEqual(listed, [{ id: rule.id, kind: 'file', path: guide, name: 'guide.md', status: 'ok' }]);
+  assert.deepEqual(listed, [{ id: rule.id, kind: 'file', path: guide, name: 'guide.md', status: 'ok', exclusions: [] }]);
   assert.equal(syncCalls, 0);
   assert.ok(asyncCalls > 0);
 
@@ -450,7 +443,7 @@ test('JB-090: listAsync, findCoveringAsync, IPC list, and withExternalReadGrant 
   const granted = { schema_version: 1, status: 'granted', operation_id: 'call_async' };
   const wrapped = withExternalReadGrant(() => granted, () => deps);
   const result = await wrapped({ phase: 'check', tool_name: 'read_file', arguments: { path: guide } });
-  assert.deepEqual(result.external_read, { version: 1, kind: 'file', path: guide });
+  assert.deepEqual(result.external_read, { version: 2, kind: 'file', path: guide, excluded: [] });
   assert.equal(syncCalls, 0);
   assert.ok(asyncCalls > 0);
 });

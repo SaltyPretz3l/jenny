@@ -76,7 +76,7 @@ test('an NInfer row opens on the NInfer section: context + MTP + vision, NInfer 
   assert.equal(doc.querySelector('[data-model-tuning-ninfer] .model-tuning-section-title').textContent, 'NInfer', 'the section names NInfer');
   assert.equal(doc.querySelector('.model-tuning-drawer-grid').dataset.engineType, 'openai-compatible');
   assert.match(doc.querySelector('[data-model-tuning-row="ninferContext"] .model-tuning-row-label').getAttribute('data-tooltip'), /8-bit cache/);
-  assert.match(h.text(), /Starts when you press Use/);
+  assert.match(h.text(), /Starts when you press Load/);
   const select = doc.getElementById('modelTuningNinferContext');
   assert.deepEqual([...select.options].map((option) => option.textContent), ['16k tokens', '32k tokens', '64k tokens', '128k tokens', '150k tokens · 8-bit cache', '256k tokens · 8-bit cache']);
   assert.equal(select.value, '65536');

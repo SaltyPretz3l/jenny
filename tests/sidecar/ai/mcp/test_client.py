@@ -993,6 +993,39 @@ def test_read_only_auto_allow_applies_to_the_approved_claiming_tools(
     assert effects == {"list_unknowns": side_effecting, "delete_session": True}
 
 
+def test_disabled_tools_are_never_registered_and_the_digest_still_covers_the_full_surface(
+    monkeypatch: Any,
+) -> None:
+    from sidecar.ai.mcp.tool_surface import summarize_tools, tools_digest
+
+    tools = [{"name": "a"}, {"name": "b"}, {"name": "c"}]
+    transport = _FakeTransport("docs", tools)
+    client = MCPClient()
+    monkeypatch.setattr(client, "_build_transport", lambda *_args, **_kwargs: transport)
+    client.configure((MCPServerConfig(name="docs", transport="stdio", command="python",
+                                      approved_tools_digest=tools_digest(summarize_tools(tools)),
+                                      disabled_tools=("b",)),), sse_enabled=False)
+    assert sorted(tool.server_tool_name for tool in client.available_tools) == ["a", "c"]
+    assert client.diagnostics().failures == ()
+    assert transport.closed is False
+    assert client._resolve_tool_descriptor("mcp__docs__a", emit_compat_warning=False) is not None
+    assert client._resolve_tool_descriptor("mcp__docs__b", emit_compat_warning=False) is None
+
+
+def test_disabling_every_tool_keeps_the_server_connected_with_nothing_offered(monkeypatch: Any) -> None:
+    from sidecar.ai.mcp.tool_surface import summarize_tools, tools_digest
+
+    tools = [{"name": "a"}]
+    transport = _FakeTransport("docs", tools)
+    client = MCPClient()
+    monkeypatch.setattr(client, "_build_transport", lambda *_args, **_kwargs: transport)
+    client.configure((MCPServerConfig(name="docs", transport="stdio", command="python",
+                                      approved_tools_digest=tools_digest(summarize_tools(tools)),
+                                      disabled_tools=("a",)),), sse_enabled=False)
+    assert client.available_tools == []
+    assert client.diagnostics().failures == ()
+
+
 def test_read_only_auto_allow_needs_an_approved_surface(monkeypatch: Any) -> None:
     tools = [{"name": "list_unknowns", "read_only_claim": True, "annotations": {"readOnlyHint": True}}]
     transport = _FakeTransport("rea", tools)

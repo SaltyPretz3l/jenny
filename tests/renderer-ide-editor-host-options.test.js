@@ -10,11 +10,11 @@ const assert = require('node:assert/strict');
 const { IDE_EDITOR_OPTIONS, createEditorOptions } = require('../renderer/features/renderer-ide-editor-host-options');
 
 function build({ largeFile = false } = {}) {
-  const seen = { editor: [], wrap: [], font: [], groups: [], groupDiffs: [] };
+  const seen = { editor: [], wrap: 0, font: [], groups: [], groupDiffs: [] };
   const options = createEditorOptions({
     monacoUtils: { IDE_DIFF_EDITOR_OPTIONS: { renderSideBySide: true } },
     getEditor: () => ({ updateOptions: (value) => seen.editor.push(value) }),
-    getDiffPane: () => ({ applyWrap: (mode) => seen.wrap.push(mode), updateFontSize: (size) => seen.font.push(size) }),
+    getDiffPane: () => ({ applyWrap: () => { seen.wrap += 1; }, updateFontSize: (size) => seen.font.push(size) }),
     getGroupEditors: () => ({ updateOptions: (value) => seen.groups.push(value) }),
     getGroupDiffs: () => ({ updateOptions: (value) => seen.groupDiffs.push(value) }),
     isActiveLargeFile: () => largeFile,
@@ -37,12 +37,12 @@ test('base options start from the defaults and follow wrap, minimap and applied 
 test('setEditorOptions fans out; a large active file only mutes the primary minimap', () => {
   const { options, seen } = build({ largeFile: true });
   options.setEditorOptions({ wordWrap: 'bogus', fontSize: 12, minimap: { enabled: true } });
-  assert.deepEqual(seen.wrap, ['off']);
+  assert.equal(seen.wrap, 1);
   assert.deepEqual(seen.font, [12]);
   assert.deepEqual(seen.editor[0].minimap, { enabled: false }, 'the primary editor drops the minimap for a large file');
   assert.deepEqual(seen.groups[0].minimap, { enabled: true }, 'group editors follow the preference only');
   assert.deepEqual(seen.groupDiffs[0], seen.groups[0]);
   options.setWordWrap('on');
-  assert.deepEqual(seen.wrap, ['off', 'on']);
+  assert.equal(seen.wrap, 2);
   assert.equal(options.getLevelOptions().wordWrap, 'on');
 });

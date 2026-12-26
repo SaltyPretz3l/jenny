@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -188,6 +189,7 @@ def test_run_all_wires_phase1_policy_checks() -> None:
     assert "check_release_version_policy.py" in module.CHECKS
     assert "check_markdown_links.py" in module.CHECKS
     assert "check_docs_freshness.py" in module.CHECKS
+    assert "check_inventory_coverage.py" in module.CHECKS
 
 
 def test_backend_seam_scan_prunes_generated_and_ignored_trees(
@@ -231,17 +233,18 @@ def test_run_all_reports_current_check_and_elapsed_time(monkeypatch, capsys) -> 
     assert all(kwargs["encoding"] is None for kwargs in observed_kwargs)
 
 
-def test_run_all_reports_in_list_order_and_stops_at_the_first_failing_check(monkeypatch, capsys) -> None:
+def test_run_all_reports_every_failure_in_list_order(monkeypatch, capsys) -> None:
     # Checks run in parallel (2026-10-04); a later check finishing first, or
-    # failing, must not reorder the report or outrank an earlier failure.
+    # failing, must not reorder the report or outrank an earlier failure. One run
+    # names every failure: a first-failure stop cost a commit attempt per failure.
     module = _load_script_module("run_all.py")
-    monkeypatch.setattr(module, "CHECKS", ["slow_pass.py", "slow_fail.py", "fast_fail.py"])
+    monkeypatch.setattr(module, "CHECKS", ["slow_pass.py", "slow_fail.py", "fast_fail.py", "last_pass.py"])
 
     def _fake_run(command, **kwargs):
         label = kwargs["label"]
         if label.startswith("slow"):
             time.sleep(0.3)
-        code = 0 if label == "slow_pass.py" else (3 if label == "slow_fail.py" else 7)
+        code = 0 if label.endswith("_pass.py") else (3 if label == "slow_fail.py" else 7)
         return subprocess.CompletedProcess(command, code, stdout=f"out {label}", stderr="")
 
     monkeypatch.setattr(module, "run_bounded", _fake_run)
@@ -249,17 +252,33 @@ def test_run_all_reports_in_list_order_and_stops_at_the_first_failing_check(monk
     assert module.main() == 3
     output = capsys.readouterr().out
     assert output.index("PASS: slow_pass.py") < output.index("FAIL: slow_fail.py")
-    assert "fast_fail.py" not in output.replace("RUN [3/3] fast_fail.py", "")
-    assert "RUN [3/3]" not in output
+    assert output.index("FAIL: slow_fail.py") < output.index("out fast_fail.py") < output.index("FAIL: fast_fail.py")
+    assert "PASS: last_pass.py" in output
+    assert "PASS: all policy checks" not in output
+    assert re.search(r"FAIL: 2 of 4 policy checks \([\d.]+s\): slow_fail\.py, fast_fail\.py\n$", output)
 
 
 def test_run_ci_uses_sidecar_coverage_gate() -> None:
     module = _load_script_module("run_ci.py")
     flat_commands = [" ".join(stage.command) for stage in module.STAGES]
 
+    # JB-284: every crate is gated, the workspace with its features and jenny-file-access on its own manifest.
     for operation in ("fmt", "test", "clippy"):
-        assert any(command.startswith(f"cargo {operation} ") and "-p jenny-computer" in command
-                   and "-p jenny-team-bridge" in command for command in flat_commands)
+        assert any(command.startswith(f"cargo {operation} ") and "native/Cargo.toml" in command
+                   and ("--all" in command.split() or "--workspace" in command.split())
+                   for command in flat_commands)
+        assert any(command.startswith(f"cargo {operation} ")
+                   and "native/jenny-file-access/Cargo.toml" in command for command in flat_commands)
+    assert not any(" -p " in f" {command} " for command in flat_commands if command.startswith("cargo "))
+    assert all("--all-features" in command for command in flat_commands
+               if command.startswith(("cargo clippy", "cargo test --manifest-path native/Cargo.toml")))
+    # JB-314: off Windows the gate leaves out the Windows bootstrap crate, as ci-public.yml's native-unix job does.
+    unix = {stage.name: " ".join(stage.command) for stage in module._native_stages(windows=False)}
+    assert "file_access_clippy" not in unix
+    windows = {stage.name: " ".join(stage.command) for stage in module._native_stages(windows=True)}
+    for name in ("native_clippy", "native_tests"):
+        assert "--exclude jenny-launch" in unix[name]
+        assert "--exclude" not in windows[name]
 
     # run_ci.py runs pytest with sidecar coverage measurement enabled, fanned
     # out via pytest-xdist (fixed -n so the heavy wave budgets the host).
@@ -271,7 +290,8 @@ def test_run_ci_uses_sidecar_coverage_gate() -> None:
     node_stage = next(stage for stage in module.STAGES if stage.name == "node_test_safe")
     # The gate must not go green with the sidecar-backed Node suites left out
     # (scripts/run-node-tests-safe-python-gate.js skips them when .venv is missing).
-    assert node_stage.env == {"JENNY_TEST_WORKERS": "14", "JENNY_REQUIRE_PYTHON_TESTS": "1"}
+    require_e2e = {"JENNY_REQUIRE_FILE_ACCESS": "1", "JENNY_REQUIRE_TEAM_BRIDGE": "1"} if sys.platform == "win32" else {}
+    assert node_stage.env == {"JENNY_TEST_WORKERS": "14", "JENNY_REQUIRE_PYTHON_TESTS": "1", **require_e2e}
     assert "--timeout-ms=1200000" in node_stage.command
     assert module.DEFAULT_GLOBAL_TIMEOUT_SECONDS == 1800
 
@@ -279,6 +299,16 @@ def test_run_ci_uses_sidecar_coverage_gate() -> None:
     # subprocess-timing tests that pass with each lane alone (2026-10-03).
     pytest_stage = next(stage for stage in module.STAGES if stage.name == "pytest_sidecar")
     assert pytest_stage.command[pytest_stage.command.index("-n") + 1] == "12"
+    # JB-288: on Windows the native end-to-end outputs are built before the lanes that need them,
+    # and a missing one fails the lane instead of skipping.
+    builds = [stage for stage in module.STAGES if stage.name.startswith("build_")]
+    if sys.platform == "win32":
+        assert {stage.name for stage in builds} == {
+            "build_file_access", "build_file_access_seams", "build_team_bridge"}
+        assert all(stage.wave < pytest_stage.wave for stage in builds)
+        assert pytest_stage.env == {"JENNY_REQUIRE_FILE_ACCESS": "1", "JENNY_REQUIRE_TEAM_BRIDGE": "1"}
+    else:
+        assert builds == [] and pytest_stage.env is None
     assert pytest_stage.wave < node_stage.wave
     package_stage = next(stage for stage in module.STAGES if stage.name == "smoke_packaged_flow")
     assert package_stage.wave == 4
@@ -396,6 +426,18 @@ def test_run_ci_power_throttling_keeper_opts_out_a_spawned_child(monkeypatch: py
         child.wait()
         keeper.stop()
     assert not keeper._thread.is_alive()
+
+def test_every_python_test_file_belongs_to_a_lane() -> None:
+    """JB-315: a test_*.py outside every lane passes forever because nothing runs it."""
+    module = _load_script_module("run_ci.py")
+    tooling = next(stage for stage in module.STAGES if stage.name == "pytest_tooling").command
+    lanes = ("tests/sidecar/", "tests/release-compat/", "tests/worker/", "tests/eval/fixtures/",
+             *(f"{arg}/" if not arg.endswith(".py") else arg for arg in tooling if arg.startswith("tests/")))
+    files = [path.relative_to(ROOT).as_posix() for path in (ROOT / "tests").rglob("test_*.py")]
+    assert len(files) > 100
+    assert [name for name in files if not name.startswith(lanes)] == []
+    assert "tests/eval/fixtures" in " ".join(tooling)
+
 
 def test_run_ci_lints_the_sidecar_with_ruff_beside_eslint() -> None:
     # Sidecar ruff joined the gate on 2026-09-25 (sweep S5); `make lint` runs the same command.

@@ -28,9 +28,12 @@
   white-space: pre-wrap;
 }
 
+.rp-pending { opacity: 0.72; }
+
+.rp-md { min-inline-size: 0; max-inline-size: 100%; overflow-wrap: anywhere; }
 .rp-md > :first-child { margin-block-start: 0; }
 .rp-md > :last-child { margin-block-end: 0; }
-.rp-md p, .rp-md ul, .rp-md ol, .rp-md blockquote, .rp-md .rp-tablewrap, .rp-md .rp-codewrap, .rp-md table, .rp-md pre { margin: 0 0 var(--rp-prose-gap); }
+.rp-md p, .rp-md ul, .rp-md ol, .rp-md blockquote, .rp-md .rp-tablewrap, .rp-md .rp-codewrap, .rp-md table { margin: 0 0 var(--rp-prose-gap); }
 .rp-md strong { color: var(--text-primary); font-weight: 600; }
 .rp-md ul, .rp-md ol { padding-inline-start: var(--space-10); }
 .rp-md li + li { margin-block-start: var(--space-2); }
@@ -48,40 +51,33 @@
   background: var(--bg-surface-2);
   color: var(--text-primary);
 }
-.rp-codewrap { border: 1px solid var(--border-subtle); border-radius: var(--radius-base); background: var(--bg-surface); overflow: hidden; }
-.rp-codehead {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-2) var(--space-5) var(--space-2) var(--space-6);
-  border-block-end: 1px solid var(--border-subtle);
-  background: var(--bg-surface-2);
-  color: var(--text-muted);
-  font-family: var(--font-family-mono);
-  font-size: var(--font-size-caption);
-}
-.rp-copybtn {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-block-size: 32px;
-  padding: var(--space-1) var(--space-4);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-sm);
-  background: var(--bg-surface);
-  color: var(--text-secondary);
-  font-family: system-ui, -apple-system, var(--font-family-body);
-  font-size: var(--font-size-caption);
-  font-weight: 500;
-  cursor: pointer;
-}
-.rp-copybtn:active, .rp-copybtn[data-copied="true"] { border-color: var(--accent-primary); color: var(--text-primary); }
-.rp-codewrap pre, .rp-md > pre { margin: 0; padding: var(--space-5) var(--space-6); background: transparent; overflow-x: auto; font-family: var(--font-family-mono); font-size: var(--font-size-code); line-height: 1.5; color: var(--text-primary); }
-.rp-md > pre { border-radius: var(--radius-base); background: var(--bg-surface); border: 1px solid var(--border-subtle); margin-block-end: var(--rp-prose-gap); }
+/* A fenced block is the desktop's code block (styles/markdown.css): the phone spaces it and sizes Copy. */
+.rp-codewrap .markdown-code-block { margin: 0; }
+.rp-codewrap .markdown-code-header.inv-codeblock-toolbar { padding-block: 0; }
+.rp-codewrap .inv-codeblock-copy { min-inline-size: 44px; min-block-size: 44px; gap: var(--space-2); }
+/* Text still arriving has no header yet: the bare block takes the same background and corner. */
+.rp-md > pre { margin: 0 0 var(--rp-prose-gap); padding: var(--space-5) var(--space-6); border-radius: var(--tl-radius-panel); background: var(--tl-code-bg); overflow-x: auto; font-family: var(--font-family-mono); font-size: var(--font-size-code); line-height: 1.5; color: var(--text-primary); }
+.rp-md > pre > code { font: inherit; }
 
-.rp-tablewrap { border: 1px solid var(--border-default); border-radius: var(--radius-base); overflow-x: auto; background: var(--bg-surface); }
-.rp-md table { inline-size: 100%; margin: 0; border-collapse: collapse; font-size: calc(var(--rp-prose-size) * 0.92); overflow-wrap: normal; }
+/* Columns keep a readable width and the table scrolls inside its wrapper. The soft shade at the end edge shows there is
+ * more; the first layer moves with the content and covers it once the end is reached. */
+.rp-tablewrap {
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-base);
+  overflow-x: auto;
+  background:
+    linear-gradient(to left, var(--bg-surface) 40%, transparent) 100% 0 / 48px 100% no-repeat local,
+    linear-gradient(to left, color-mix(in srgb, var(--text-primary) 12%, transparent), transparent) 100% 0 / 24px 100% no-repeat,
+    var(--bg-surface);
+}
+[dir="rtl"] .rp-tablewrap {
+  background:
+    linear-gradient(to right, var(--bg-surface) 40%, transparent) 0 0 / 48px 100% no-repeat local,
+    linear-gradient(to right, color-mix(in srgb, var(--text-primary) 12%, transparent), transparent) 0 0 / 24px 100% no-repeat,
+    var(--bg-surface);
+}
+.rp-md table { inline-size: max-content; min-inline-size: 100%; margin: 0; border-collapse: collapse; font-size: calc(var(--rp-prose-size) * 0.92); overflow-wrap: normal; }
+.rp-md th, .rp-md td { max-inline-size: 16rem; overflow-wrap: break-word; }
 .rp-md th { padding: var(--space-4) var(--space-5); background: var(--bg-surface-2); color: var(--text-primary); font-weight: 600; text-align: start; border-block-end: 1px solid var(--border-default); white-space: nowrap; }
 .rp-md td { padding: var(--space-4) var(--space-5); color: var(--rp-prose-color); border-block-start: 1px solid var(--border-subtle); text-align: start; vertical-align: top; }
 .rp-md td > code { white-space: nowrap; }
@@ -89,7 +85,28 @@
 
 .rp-msg-acts { display: flex; align-items: center; gap: var(--space-3); margin: calc(var(--space-5) * -1) 0 var(--space-6); }
 .rp-quietbtn { display: inline-flex; align-items: center; gap: var(--space-2); min-block-size: 36px; padding-inline: var(--space-4); border: 0; border-radius: var(--radius-sm); background: none; color: var(--text-muted); font: inherit; font-size: var(--font-size-caption); cursor: pointer; }
-.rp-quietbtn:active { background: var(--bg-surface-2); color: var(--text-primary); }
+.rp-quietbtn:active, .rp-quietbtn[data-copied="true"] { color: var(--text-primary); }
+.rp-quietbtn:active { background: var(--bg-surface-2); }
+.rp-msg-acts--room { min-block-size: 36px; }
+
+/* ---- Waiting messages and one message's choices (row 277, Wave 2) ---- */
+.rp-queueline { display: flex; align-items: center; gap: var(--space-3); inline-size: 100%; min-block-size: 44px; margin: 0; padding-inline: var(--space-3); border: 0; background: none; color: var(--text-muted); font: inherit; font-size: var(--font-size-footnote); text-align: start; cursor: pointer; }
+.rp-queueline[hidden] { display: none; }
+.rp-queueline > .rp-ico, .rp-queueline__count { flex: none; }
+.rp-queueline__first { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rp-queued { padding: var(--space-5) var(--space-6) var(--space-2); }
+.rp-queued__t { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rp-queued__acts { display: flex; flex-wrap: wrap; gap: var(--space-3); }
+.rp-queued__form { display: grid; gap: var(--space-3); }
+.rp-queued__form .btn { min-block-size: 44px; }
+.rp-queued__note { margin-inline: var(--rp-gutter); }
+.rp-queued .rp-quietbtn, .rp-msg-acts [data-action="msg-more"] { min-block-size: 44px; min-inline-size: 44px; }
+.rp-set:disabled { color: var(--text-muted); cursor: default; }
+.rp-msg--you[data-hold] { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+
+/* ---- Text as it arrives ---- */
+.rp-new { animation: rp-new-in var(--motion-duration-regular) ease-out both; }
+@keyframes rp-new-in { from { opacity: 0; } to { opacity: 1; } }
 
 /* ---- Photo thumbnails, voice attachment pills & lightbox ---- */
 .rp-thumbs { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin: calc(var(--space-5) * -1) 0 var(--space-6); }
@@ -97,7 +114,7 @@
 .rp-thumb { inline-size: 84px; block-size: 84px; padding: 0; border: 1px solid var(--border-default); border-radius: var(--radius-base); overflow: hidden; background: var(--bg-surface-2); cursor: pointer; display: block; }
 .rp-thumb img { inline-size: 100%; block-size: 100%; object-fit: cover; display: block; }
 .rp-voicepill { display: inline-flex; align-items: center; gap: var(--space-3); min-block-size: 34px; padding: var(--space-2) var(--space-5); border-radius: var(--radius-pill); border: 1px solid var(--border-default); background: var(--bg-surface); color: var(--text-secondary); font-size: var(--font-size-caption); font-variant-numeric: tabular-nums; }
-.rp-lightbox { position: fixed; inset: 0; z-index: 20; background: color-mix(in srgb, var(--bg-base) 92%, transparent); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-5); padding: var(--space-8); }
+.rp-lightbox { position: fixed; inset: 0; z-index: 20; background: color-mix(in srgb, var(--bg-base) calc(92% * var(--rp-scrim, 1)), transparent); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-5); padding: var(--space-8); touch-action: pinch-zoom; }
 .rp-lightbox img { max-inline-size: 100%; max-block-size: 76%; border-radius: var(--radius-md); border: 1px solid var(--border-default); }
 .rp-lightbox__cap { color: var(--text-secondary); font-size: var(--font-size-caption); }
 
@@ -120,16 +137,16 @@
 .rp-proposal-ro__title { margin: 0; font-size: var(--font-size-footnote); font-weight: 600; color: var(--text-primary); }
 .rp-proposal-ro__detail { margin: 0; font-family: var(--font-family-mono); font-size: var(--font-size-caption); color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* ---- Quiet work line, live phase, reasoning & steps drawer ---- */
-.rp-workwrap { margin: 0 0 var(--space-4); }
-.rp-workrow { display: flex; align-items: center; gap: var(--space-3); }
-.rp-work {
+/* ---- The work line and the sheet it opens: one quiet line, then a timeline of the turn's steps ---- */
+.rp-workwrap { display: flex; align-items: center; gap: var(--space-3); margin: 0 0 var(--space-4); }
+.rp-act {
   flex: 1;
   min-inline-size: 0;
   display: flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-4);
   min-block-size: 44px;
+  margin: 0;
   padding: 0;
   border: 0;
   background: none;
@@ -139,7 +156,10 @@
   text-align: start;
   cursor: pointer;
 }
+.rp-act > .rp-ico { flex: none; }
+.rp-work__text { flex: 1; display: flex; min-inline-size: 0; }
 .rp-work__label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rp-work__secs { flex: none; white-space: pre; font-variant-numeric: tabular-nums; }
 .rp-work__act {
   flex: none;
   min-block-size: 44px;
@@ -153,17 +173,58 @@
   cursor: pointer;
 }
 .rp-work__act:disabled { color: var(--text-muted); cursor: default; }
-[data-role="steps"] {
-  margin-block-end: var(--space-4);
-  padding: var(--space-4) var(--space-6);
-  border-radius: var(--radius-base);
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  display: grid;
-  gap: var(--space-3);
+/* A line down the side joins one small dot for each step; the step that runs has her sprite on its dot's place. */
+.rp-timeline { list-style: none; margin: 0; padding: 0 var(--rp-gutter); }
+.rp-timeline li { position: relative; padding-inline-start: 28px; }
+.rp-timeline li::before { content: ""; position: absolute; inset-inline-start: 6px; inset-block-start: 19px; inline-size: 8px; block-size: 8px; border-radius: 50%; background: var(--border-strong); }
+.rp-timeline li:not(:last-child)::after { content: ""; position: absolute; inset-inline-start: 9.5px; inset-block: 34px -12px; inline-size: 1px; background: var(--border-default); }
+.rp-timeline li[data-live]::before { display: none; }
+.rp-timeline__mark { position: absolute; inset-inline-start: 0; inset-block-start: 13px; block-size: 20px; }
+.rp-timeline__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  inline-size: 100%;
+  min-block-size: 46px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--font-size-footnote);
+  text-align: start;
 }
+button.rp-timeline__head { cursor: pointer; }
+.rp-timeline__head > .rp-ico { flex: none; color: var(--text-muted); }
+.rp-timeline__words { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
+.rp-timeline__status { flex: none; color: var(--text-muted); font-size: var(--font-size-caption); }
+.rp-timeline__body { min-inline-size: 0; margin-block-end: var(--space-4); }
+.rp-timeline__body[hidden] { display: none; }
 .rp-thought { margin: 0; color: var(--text-muted); font-size: var(--font-size-caption); line-height: 1.5; white-space: pre-wrap; font-style: italic; }
-.rp-step { margin: 0; color: var(--text-secondary); font-size: var(--font-size-caption); overflow-wrap: anywhere; }
+.rp-timeline__waiting { padding-inline: var(--rp-gutter); }
+
+/* ---- An empty chat greets in the middle of the screen ---- */
+.rp-chat .rp-hello { position: absolute; inset: 0; display: grid; align-content: center; justify-items: center; gap: var(--space-3); padding-inline: var(--rp-gutter); text-align: center; pointer-events: none; }
+.rp-hello h2 { margin: var(--space-6) 0 0; font-size: calc(28px * var(--font-scale, 1)); font-weight: 600; }
+.rp-hello p { margin: 0; color: var(--text-secondary); }
+
+/* ---- Cards under the chat: as wide as the messages ---- */
+.rp-chat .rp-tray { margin: 0; }
+.rp-chat .rp-tray li:last-child { margin-block-end: var(--space-5); }
+.rp-chat .rp-note.rp-notice { margin-inline: 0; }
+
+/* Messages fade out under the header as they do over the message box, no deeper than the room above the first one. */
+.rp-stage:has(> .rp-chat)::before {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  inset-inline: 0;
+  inset-block-start: 0;
+  block-size: var(--space-6);
+  background: linear-gradient(to bottom, var(--bg-base), transparent);
+  pointer-events: none;
+}
 
 /* ---- Composer + soft top fade + Quick Steer + Inline voice bar ---- */
 .rp-composer {
@@ -190,9 +251,9 @@
 }
 .rp-composer .rp-notice { margin-inline: var(--space-3); }
 
-.rp-qsteer { display: flex; gap: var(--space-3); overflow-x: auto; margin-block-end: var(--space-3); scrollbar-width: none; }
-.rp-qsteer::-webkit-scrollbar { display: none; }
 .rp-qsteer:empty { display: none; }
+.rp-qsteer__row { display: flex; gap: var(--space-3); overflow-x: auto; margin-block-end: var(--space-3); scrollbar-width: none; }
+.rp-qsteer__row::-webkit-scrollbar { display: none; }
 .rp-qsteer__chip {
   flex: none;
   min-block-size: 36px;
@@ -218,18 +279,15 @@
   min-block-size: 54px;
   padding: var(--space-2);
   border: 1px solid var(--border-default);
-  border-radius: 27px;
+  border-radius: var(--radius-lg);
   background: var(--surface-input-background);
 }
 .rp-field[hidden] { display: none; }
 .rp-field:focus-within { border-color: var(--border-focus); }
 .rp-field .inv-text-field { flex: 1; min-inline-size: 0; margin: 0; }
 .rp-field .inv-text-field-control {
-  display: block;
-  inline-size: 100%;
   min-block-size: 44px;
   max-block-size: 144px;
-  margin: 0;
   padding: 11px var(--space-3);
   border: 0;
   border-radius: 0;
@@ -241,9 +299,42 @@
   overflow-y: auto;
   appearance: none;
   -webkit-appearance: none;
+  /* The box around the field shows the focus. */
+  outline: none;
 }
 .rp-field .inv-text-field-control::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.rp-field .inv-text-field-control:focus-visible { border: 0; }
+
+/* The chat's message box: the text across the top, its tools in a row under it. */
+.rp-box { flex-direction: column; align-items: stretch; gap: 0; border-radius: calc(var(--radius-lg) * 1.6); }
+.rp-box .inv-text-field { flex: none; }
+.rp-box .inv-text-field-control { padding-inline: var(--space-5); }
+.rp-tools { display: flex; align-items: center; gap: var(--space-1); min-inline-size: 0; }
+.rp-grow { flex: 1; min-inline-size: 0; }
+.rp-tool {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  margin: 0;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--font-size-caption);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.rp-tool[data-on="true"] { color: var(--accent-amber); }
+/* The one tool that gives way: a long model name is cut short and Send stays on the screen. */
+.rp-chipbtn { flex: 0 1 auto; display: inline-flex; align-items: center; min-inline-size: 44px; min-block-size: 44px; margin: 0; padding: 0; border: 0; background: none; color: var(--text-primary); font: inherit; cursor: pointer; }
+.rp-chipbtn__t { flex: 1; min-inline-size: 0; padding: var(--space-3) var(--space-4); border-radius: var(--radius-pill); background: var(--bg-surface-2); font-size: var(--font-size-footnote); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rp-tool:active:not(:disabled), .rp-chipbtn:active:not(:disabled) { opacity: 0.6; }
+.rp-tool:disabled, .rp-chipbtn:disabled { opacity: 0.36; cursor: default; }
 
 .rp-round {
   flex: none;
@@ -255,7 +346,7 @@
   align-items: center;
   justify-content: center;
   border: 0;
-  border-radius: 50%;
+  border-radius: var(--radius-base);
   background: var(--bg-surface-2);
   color: var(--text-secondary);
   font: inherit;
@@ -263,9 +354,30 @@
   cursor: pointer;
 }
 .rp-round[hidden] { display: none; }
-.rp-round--go { background: var(--accent-primary); color: var(--widget-button-primary-color); font-weight: 700; }
-.rp-round--stop { background: var(--bg-surface-2); color: var(--text-primary); border: 1px solid var(--border-strong); }
+/* Send and Stop: the desktop's rounded square in the desktop's colours (styles/chat-composer.css). */
+.rp-round--go { background: var(--widget-send-bg); border: 1px solid var(--widget-send-border); color: var(--widget-send-color); font-weight: 700; }
+.rp-round--stop { background: color-mix(in srgb, var(--widget-stop-bg) 16%, transparent); border: 1px solid var(--widget-stop-bg); color: var(--widget-stop-color); }
 .rp-round:disabled { opacity: 0.36; cursor: default; }
+.rp-box .rp-round { border-radius: 50%; }
+.rp-box .rp-round:not(.rp-round--go, .rp-round--stop) { background: none; }
+
+/* ---- Waiting: a small ring on the control or chip that is busy ---- */
+.rp-round[aria-busy="true"] { position: relative; }
+.rp-round[aria-busy="true"]:disabled { opacity: 0.72; }
+.rp-chip__ring,
+.rp-round[aria-busy="true"]::after {
+  content: "";
+  flex: none;
+  inline-size: 14px;
+  block-size: 14px;
+  border: 2px solid transparent;
+  border-block-start-color: currentColor;
+  border-inline-end-color: currentColor;
+  border-radius: 50%;
+  animation: rp-spin var(--motion-duration-spin) linear infinite;
+}
+.rp-round[aria-busy="true"]::after { position: absolute; inset: 6px; inline-size: auto; block-size: auto; }
+@keyframes rp-spin { to { transform: rotate(360deg); } }
 
 .rp-chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin-block-end: var(--space-3); }
 .rp-chips:empty { display: none; }
@@ -291,21 +403,9 @@
 .rp-recbar__bar { flex: 1; min-inline-size: 3px; border-radius: var(--radius-pill); background: var(--accent-primary); opacity: 0.85; transition: block-size 120ms ease; }
 .rp-recbar__time { flex: none; font-size: var(--font-size-caption); font-weight: 600; color: var(--text-primary); font-variant-numeric: tabular-nums; }
 
-/* ---- Team stop & room parity ---- */
-.rp-titlebtn { display: inline-flex; align-items: center; gap: var(--space-2); max-inline-size: 100%; min-block-size: 44px; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
-.rp-titlebtn__caret { color: var(--text-muted); font-size: var(--font-size-footnote); }
-.rp-row .rp-count { flex: none; }
-.rp-tmsg { margin: 0 0 var(--space-6); font-size: var(--rp-prose-size); line-height: var(--rp-prose-leading); color: var(--rp-prose-color); overflow-wrap: anywhere; }
-.rp-tmsg__head { display: flex; align-items: center; gap: var(--space-3); margin-block-end: var(--space-2); }
-.rp-avatar { inline-size: 24px; block-size: 24px; border-radius: 50%; background: var(--bg-surface-2); color: var(--text-secondary); font-size: var(--font-size-caption); font-weight: 700; display: inline-flex; align-items: center; justify-content: center; flex: none; }
-.rp-avatar--jenny { background: color-mix(in srgb, var(--accent-primary) 22%, var(--bg-surface-2)); color: var(--accent-primary); }
-.rp-tmsg__who { margin: 0; color: var(--text-primary); font-size: var(--font-size-footnote); font-weight: 600; }
-.rp-tmsg__how { margin: 0 0 var(--space-2); }
-.rp-tmsg__text { margin: 0; white-space: pre-wrap; }
-.rp-threadlink { display: inline-flex; align-items: center; gap: var(--space-2); min-block-size: 44px; padding: 0; border: 0; background: none; color: var(--text-link); font: inherit; font-size: var(--font-size-footnote); text-align: start; cursor: pointer; }
-.rp-team__work { display: flex; align-items: center; gap: var(--space-3); }
-.rp-team__approval { margin-inline: 0; padding: var(--space-5); }
-.rp-team__approval .rp-tray__acts { padding: var(--space-3) 0 0; }
-.rp-team__readnote { padding-block: var(--space-4) max(var(--space-4), env(safe-area-inset-bottom)); }
-/* The host-visibility line above a direct message's field stays whatever is typed. */
-.rp-team__dmnote { margin-block: 0 var(--space-3); }
+/* ---- Jenny on this PC (row 277): the line over the message box, and the live picture ---- */
+.rp-pcline { display: flex; align-items: center; gap: var(--space-4); margin: 0 var(--space-3) var(--space-3); min-block-size: 44px; color: var(--text-secondary); font-size: var(--font-size-footnote); }
+.rp-pcline[hidden] { display: none; }
+.rp-pcline .btn { min-block-size: 44px; }
+.rp-pcshot { display: block; inline-size: 100%; block-size: auto; border-radius: var(--radius-md); }
+.rp-pcshot[hidden] { display: none; }

@@ -153,7 +153,20 @@ test('approval path: a refused folder ends the call before any card, with the re
   assert.equal(emitted.some((event) => event.type === 'tool_approval_needed'), false, 'no card');
   const result = emitted.find((event) => event.type === 'tool_result');
   assert.equal(JSON.parse(result.content).reason, 'credential_folder');
-  assert.ok(messages.some((row) => row.kind === 'tool_result' && row.tool_result?.metadata?.app_refused === true));
+  const stored = messages.find((row) => row.kind === 'tool_result')?.tool_result?.metadata;
+  assert.deepEqual([stored?.app_refused, stored?.effects, stored?.failure_class], [true, 'none', 'precondition_unmet'],
+    'a later turn does not read it as the user\'s Deny either');
+});
+
+test('approval path: a folder that has a project is refused with the project to use instead', async () => {
+  const { waitForToolApproval } = require('../services/backend/chat-stream-tool-handling');
+  const { service } = approvalService(() => ({ ok: false, reason: 'exists', project_id: 'project_1', project_name: 'Side' }));
+  const { feedback } = await waitForToolApproval(service, 'stream-9', 'sess_primary', 'req-9', {
+    tool_name: 'project_create', tool_call_id: 'call-9', tool_input: GOOD,
+  }, new AbortController());
+  const refusal = JSON.parse(feedback);
+  assert.deepEqual([refusal.reason, refusal.project_id, refusal.project_name], ['exists', 'project_1', 'Side']);
+  assert.match(refusal.message, /already has this project.*Use it/u);
 });
 
 test('approval path: a prepared request shows the card over the exact folder and name, one-off only', async () => {

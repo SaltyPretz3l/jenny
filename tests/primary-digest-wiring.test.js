@@ -8,6 +8,8 @@ const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 
 const { attachPrimaryDigests } = require('../services/main/primary-digest-wiring');
+const { normalizeSessionMail } = require('../services/backend/session-coordination-records');
+const { makeInbox } = require('./helpers/session-mail-fixtures');
 
 const PRIMARY = 'sess_primary';
 
@@ -103,6 +105,36 @@ test('factsSince keeps the real title of a chat past the directory page', () => 
   const work = facts.items.find((item) => item.session_id === 'sess_far');
   assert.ok(work, 'the work fact is present');
   assert.equal(work.title, 'Nightly build');
+});
+
+test('factsSince leaves out work and mail of a chat Jenny may not see, and still names a deleted one (JB-437)', () => {
+  const at = '2026-11-02T10:00:00.000Z';
+  const chats = {
+    locked: { id: 'locked', title: 'Secret plan', lockdown: true },
+    private: { id: 'private', title: 'Private', context_preferences: { memory_opt_out: true } },
+    helper: { id: 'helper', title: 'Child task', session_type: 'helper' },
+    open: { id: 'open', title: 'Nightly build' },
+  };
+  const make = () => {
+    const { handle, backendService } = harness();
+    const ids = [...Object.keys(chats), 'gone'];
+    backendService.runtimeApplicationService.getSnapshot = () => ({ ok: true, work: ids.map((id) => ({
+      work_id: `w_${id}`, session_id: id, status: 'completed', finished_at: at, updated_at: at })) });
+    const inbox = ids.map((id, index) => makeInbox(index + 1, { delivered_at: at }, { source: { session_id: id } }));
+    const primary = { id: PRIMARY, session_role: 'primary', session_mail: { ...normalizeSessionMail(null), inbox } };
+    Object.assign(backendService.sessionStore, {
+      getSessionSummary: (id) => chats[id] || null, peekSession: (id) => (id === PRIMARY ? primary : null),
+      getSession: (id) => (id === PRIMARY ? primary : null),
+    });
+    const facts = () => handle.factsSince({ since: '2026-11-02T06:00:00.000Z', until: '2026-11-02T12:00:00.000Z' })
+      .items.filter((item) => item.session_id).map((item) => `${item.kind}:${item.session_id}:${item.title}`).sort();
+    return { facts, backendService };
+  };
+  assert.deepEqual(make().facts(), ['mail_received:gone:Chat deleted', 'mail_received:open:Nightly build',
+    'work_completed:gone:Chat deleted', 'work_completed:open:Nightly build']);
+  const broken = make();
+  broken.backendService.sessionRuntime = { store: { listSummaries() {}, get() {}, getStatus() { throw new Error('unreadable'); } } };
+  assert.deepEqual(broken.facts(), ['mail_received:gone:Chat deleted', 'work_completed:gone:Chat deleted'], 'an unreadable child list hides every chat');
 });
 
 test('factsSince composes from the runtime snapshot, the directory and the control history', () => {

@@ -351,6 +351,11 @@
   padding-inline-start: var(--tl-indent);
 }
 
+/* A note before the heading is outside it: on the turn's edge. */
+.turn-row-list > .chat-row[data-ledger-pin][data-ledger-lead] {
+  padding-inline-start: 0;
+}
+
 /* C15: under a closed heading the steps between two notes read as one run
    line (the Answers summary row, stamped a member like the rest), and an
    opened run lists its steps one indent in. The run line sits on the turn's
@@ -375,8 +380,7 @@
   margin-block-start: var(--tl-cluster-gap);
 }
 
-/* 2026-12-14/15: non-ledger machinery rows (now_line, job receipt) keep --tl-row-gap and --tl-row-h;
-   row-directed so align-items centers vertically instead of horizontally inside .chat-row's column flex. */
+/* A job receipt keeps --tl-row-h; row-directed so it centers vertically. */
 .turn-row-list .chat-row[data-row-kind="system_notice"]:has(.chat-job-receipt) {
   display: flex;
   flex-direction: row;
@@ -387,15 +391,13 @@
 
 /* Row 206 C2 / 2026-12-11 F4: under a closed heading one left edge for the heading, notes, run
    lines, standalone finished thoughts, a step on its own and the answer; a step on its own has a
-   run line's height, so the last line only changes its words when a second step joins it. */
-.chat-timeline[data-transcript-view="thinking"] .chat-row[data-row-kind="work_ledger"][data-ledger-expanded="false"] ~ .chat-row[data-ledger-pin="true"]:not([data-ledger-nested="true"]),
-.chat-timeline[data-transcript-view="thinking"] .chat-row[data-row-kind="work_ledger"][data-ledger-expanded="false"] ~ .chat-row[data-row-kind="tool_run"],
-.chat-timeline[data-transcript-view="thinking"] .chat-row[data-row-kind="work_ledger"][data-ledger-expanded="false"] ~ .chat-row[data-row-kind="reasoning"]:not([data-run-member]),
-.chat-timeline[data-transcript-view="thinking"] .chat-row[data-row-kind="work_ledger"][data-ledger-expanded="false"] ~ .chat-row[data-row-kind="tool_call"][data-ledger-member="step"]:not([data-run-member]) {
+   run line's height, so the last line only changes its words when a second step joins it.
+   The rows carry data-ledger-edge themselves (tool-run-utils.js workLedgerShow). */
+.chat-timeline[data-transcript-view="thinking"] .chat-row[data-ledger-member][data-ledger-edge="true"] {
   padding-inline-start: 0;
 }
 
-.chat-timeline[data-transcript-view="thinking"] .chat-row[data-row-kind="work_ledger"][data-ledger-expanded="false"] ~ .chat-row[data-row-kind="tool_call"][data-ledger-member="step"]:not([data-run-member]) .tool-call-row[data-expanded="false"] {
+.chat-timeline[data-transcript-view="thinking"] .chat-row[data-ledger-edge="true"][data-row-kind="tool_call"][data-ledger-member="step"]:not([data-run-member]) .tool-call-row[data-expanded="false"] {
   gap: 0;
 }
 

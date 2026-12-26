@@ -31,14 +31,18 @@ REPLACEMENT = chr(0xFFFD)  # what the "replace" decoder emits
 class FakeStore:
     def __init__(self, fail: bool = False) -> None:
         self.writes: list[tuple[str, dict[str, Any], int]] = []
+        self.durable_flags: list[bool] = []
         self.fail = fail
 
     def child(self, ref: object, name: str) -> str:
         return f"{ref}/{name}"
 
-    def write_json_atomic(self, ref: str, body: dict[str, Any], *, max_bytes: int) -> None:
+    def write_json_atomic(
+        self, ref: str, body: dict[str, Any], *, max_bytes: int, durable: bool = True
+    ) -> None:
         if self.fail:
             raise OSError("disk full")
+        self.durable_flags.append(durable)
         self.writes.append((ref, body, max_bytes))
 
     @property
@@ -115,6 +119,7 @@ def test_first_chunk_writes_the_schema_and_small_output_is_not_truncated() -> No
     assert max_bytes == LIVE_OUTPUT_FILE_MAX_BYTES
     assert set(body) == {"schema_version", "job_id", "text", "truncated", "updated_at_ms"}
     assert (body["schema_version"], body["job_id"], body["text"]) == (1, JOB_ID, "building\n")
+    assert store.durable_flags == [False]  # a display tail: no fsync per rewrite (SSD wear)
     assert body["truncated"] is False
     assert isinstance(body["updated_at_ms"], int)
 

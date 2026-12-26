@@ -32,6 +32,14 @@ _MEMORY_POLICY_KEYS = frozenset(
     {"enabled", "project_id", "capture", "recall", "policy_epoch", "recent_chats"}
 )
 _APPROVED_PLAN_KEYS = frozenset({"plan_id", "title", "summary", "steps", "notes", "verification"})
+_RUNTIME_HELPER_KEYS = frozenset({
+    "schema_version", "parent_request_id", "parent_session_id", "tool_call_id",
+    "ordinal", "count", "title",
+})
+_RUNTIME_HELPER_WRITE_KEYS = frozenset({"schema_version", "kind", "branch", "parent_dirty"})
+_RUNTIME_HELPER_ID_CHARS = 256
+_RUNTIME_HELPER_TITLE_CHARS = 80
+_RUNTIME_HELPER_MAX_COUNT = 3
 
 
 def normalize_messages(messages: Any) -> list[dict[str, object]]:
@@ -375,9 +383,13 @@ CONTEXT_BLOCK_KINDS = frozenset(
         # invoked /insight (services/backend/session-evidence-summary.js). Per-turn:
         # trailing turn context on local engines, never compaction input.
         "session_evidence",
+        # Row 244: notes from the project's own session_start hooks, only on a chat's
+        # first request (services/backend/project-hook-events.js). Per-turn: trailing
+        # turn context on local engines, never compaction input.
+        "project_hooks",
     }
 )
-MAX_CONTEXT_BLOCKS = 11
+MAX_CONTEXT_BLOCKS = 12
 # Generous by design: Electron already trims these blocks to the model's
 # MEASURED effective window (context-budget-trimmer.js), so these ceilings are a
 # transport-integrity backstop against a runaway block, not a context policy. A
@@ -491,25 +503,130 @@ def inference_budget_from_params(params, execution_context, config, streaming) -
     return required
 
 
-def runtime_children_from_params(params, execution_context, continuation_context, budget_required):
-    """Accept only the trusted admitted request capability, never preferences."""
-    enabled = params.get("runtime_children_enabled", False)
+def runtime_child_read_only_from_params(params, execution_context, budget_required):
+    """Accept only the trusted admitted request flag, never preferences."""
     read_only = params.get("runtime_child_read_only", False)
-    if not isinstance(enabled, bool) or not isinstance(read_only, bool):
-        raise ValueError("runtime child flags must be booleans")
-    if enabled and (execution_context is None or continuation_context is None
-                    or not budget_required):
-        raise ValueError("runtime children require admitted continuation and budget authority")
+    if not isinstance(read_only, bool):
+        raise ValueError("runtime_child_read_only must be a boolean")
     if read_only and (execution_context is None or not budget_required):
         raise ValueError("runtime child read-only requires execution and budget authority")
-    return enabled, read_only
+    return read_only
 
 
-def runtime_policy_flags_from_params(params, execution, continuation, config, streaming):
+def _runtime_helper_text(value: Any) -> str:
+    if not isinstance(value, str) or not value or len(value) > _RUNTIME_HELPER_ID_CHARS:
+        raise ValueError("runtime_helper identity is malformed")
+    return value
+
+
+def _runtime_helper_write(raw: Any, execution_context: Any) -> Any:
+    """Row 257 Wave 4: ``runtime_helper_write``, where this helper writes; None reads only."""
+    from sidecar.runtime.chat_models import RuntimeHelperWrite
+
+    if raw is None:
+        return None
+    if (
+        not isinstance(raw, dict) or set(raw) != _RUNTIME_HELPER_WRITE_KEYS
+        or type(raw["schema_version"]) is not int or raw["schema_version"] != 1
+        or raw["kind"] not in ("worktree", "shared")
+        or not isinstance(raw["branch"], str) or len(raw["branch"]) > _RUNTIME_HELPER_ID_CHARS
+        or bool(raw["branch"]) != (raw["kind"] == "worktree")
+        or not isinstance(raw["parent_dirty"], bool)
+    ):
+        raise ValueError("runtime_helper_write fields are malformed")
+    if getattr(execution_context, "root_path", None) is None:
+        raise ValueError("a writing runtime helper requires a project folder")
+    return RuntimeHelperWrite(
+        kind=raw["kind"], branch=raw["branch"], parent_dirty=raw["parent_dirty"],
+    )
+
+
+# Row 257 Wave 6: true-or-absent marks of a helper: a copied chat, and messages within its run.
+_RUNTIME_HELPER_MARKS = ("fork", "peers")
+
+
+def runtime_helpers_from_params(params, execution_context):
+    """Accept the trusted helper flags: ``runtime_helpers_enabled`` and ``runtime_helper``.
+
+    The first only says Electron offers ``helper_batch`` to this turn; the second marks
+    this request as one helper's own run. Both need an execution context and never meet: no
+    helper starts another.
+    """
+    from sidecar.runtime.chat_models import RuntimeHelper
+    from sidecar.runtime.helper_specialist import runtime_helper_specialist
+
+    enabled = params.get("runtime_helpers_enabled", False)
+    raw = params.get("runtime_helper")
+    if not isinstance(enabled, bool):
+        raise ValueError("runtime_helpers_enabled must be a boolean")
+    if enabled and execution_context is None:
+        raise ValueError("runtime helpers require execution authority")
+    if raw is None:
+        for name in ("write", "specialist", *_RUNTIME_HELPER_MARKS):
+            if params.get(f"runtime_helper_{name}") is not None:
+                raise ValueError(f"runtime_helper_{name} requires runtime_helper")
+        return enabled, None
+    if execution_context is None:
+        raise ValueError("runtime helper requires execution authority")
+    if enabled:
+        raise ValueError("runtime_helpers_enabled and runtime_helper cannot both be set")
+    if not isinstance(raw, dict) or set(raw) != _RUNTIME_HELPER_KEYS:
+        raise ValueError("runtime_helper keys are malformed")
+    ordinal, count, title = raw["ordinal"], raw["count"], raw["title"]
+    if (
+        type(raw["schema_version"]) is not int or raw["schema_version"] != 1
+        or type(ordinal) is not int or type(count) is not int
+        or not 1 <= ordinal <= count <= _RUNTIME_HELPER_MAX_COUNT
+        or (title is not None and (
+            not isinstance(title, str) or len(title) > _RUNTIME_HELPER_TITLE_CHARS))
+    ):
+        raise ValueError("runtime_helper fields are malformed")
+    for name in _RUNTIME_HELPER_MARKS:
+        if params.get(f"runtime_helper_{name}", True) is not True:
+            raise ValueError(f"runtime_helper_{name} must be true or absent")
+    return False, RuntimeHelper(
+        parent_request_id=_runtime_helper_text(raw["parent_request_id"]),
+        parent_session_id=_runtime_helper_text(raw["parent_session_id"]),
+        tool_call_id=_runtime_helper_text(raw["tool_call_id"]),
+        ordinal=ordinal, count=count, title=title,
+        write=_runtime_helper_write(params.get("runtime_helper_write"), execution_context),
+        specialist=runtime_helper_specialist(params.get("runtime_helper_specialist")),
+        **{name: f"runtime_helper_{name}" in params for name in _RUNTIME_HELPER_MARKS},
+    )
+
+
+def _runtime_helpers_flag(params, name, helpers_enabled):
+    """Accept one of the ``runtime_helpers_*`` booleans, which need ``runtime_helpers_enabled``."""
+    value = params.get(name, False)
+    if not isinstance(value, bool):
+        raise ValueError(f"{name} must be a boolean")
+    if value and not helpers_enabled:
+        raise ValueError(f"{name} requires runtime_helpers_enabled")
+    return value
+
+
+def runtime_helpers_background_from_params(params, helpers_enabled):
+    return _runtime_helpers_flag(params, "runtime_helpers_background", helpers_enabled)
+
+
+def runtime_helpers_resume_from_params(params, helpers_enabled):
+    return _runtime_helpers_flag(params, "runtime_helpers_resume", helpers_enabled)
+
+
+def runtime_helpers_write_from_params(params, helpers_enabled):
+    return _runtime_helpers_flag(params, "runtime_helpers_write", helpers_enabled)
+
+
+def runtime_helpers_fork_from_params(params, helpers_enabled):
+    return _runtime_helpers_flag(params, "runtime_helpers_fork", helpers_enabled)
+
+
+def runtime_policy_flags_from_params(params, execution, config, streaming):
     """Validate request-only runtime flags together; none mutate shared config."""
     budget = inference_budget_from_params(params, execution, config, streaming)
-    children, read_only = runtime_children_from_params(params, execution, continuation, budget)
+    read_only = runtime_child_read_only_from_params(params, execution, budget)
     offline = params.get("session_offline_lockdown", False)
     if not isinstance(offline, bool):
         raise ValueError("session_offline_lockdown must be a boolean")
-    return budget, children, read_only, offline
+    helpers_enabled, helper = runtime_helpers_from_params(params, execution)
+    return budget, read_only, offline, helpers_enabled, helper

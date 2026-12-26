@@ -366,7 +366,7 @@ test('runs and limits render translated strings in pseudo, RTL and CJK locales',
     assert.equal(host.querySelector('.runs-row-title').textContent, '会話 العربية');
     const limitsHost = dom.window.document.getElementById('limits');
     context.rendererRuntimeLimitsView.createLimitsView(limitsHost).update(model);
-    assert.equal(limitsHost.querySelectorAll('input[type="number"]').length, 11);
+    assert.equal(limitsHost.querySelectorAll('input[type="number"]').length, 9);
     assert.equal(limitsHost.textContent.includes('{'), false, `${tag}: no raw placeholders in limits`);
     dom.window.close();
   }

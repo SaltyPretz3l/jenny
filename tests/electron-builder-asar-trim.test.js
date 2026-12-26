@@ -92,11 +92,11 @@ test('asar trim: every vendor file the app references at runtime stays packaged'
     assert.ok(files.length > 0, dir);
     assert.deepEqual(files.filter((file) => !isPackaged(file, globs)), [], dir);
   }
-  // Both locale forms are live: main reads <tag>.json, the renderer <tag>.catalog.js.
-  assert.match(readRepoFile('services/i18n-main.js'), /`\$\{activeLocale\}\.json`/);
-  assert.match(readRepoFile('renderer/shared/i18n-bootstrap.js'), /\.catalog\.js/);
+  // One locale form (row 263): main reads <tag>.json for itself and for each window's boot.
+  assert.match(readRepoFile('services/i18n-main.js'), /`\$\{tag\}\.json`/);
+  assert.doesNotMatch(readRepoFile('renderer/shared/i18n-bootstrap.js'), /\.catalog\.js|document\.write|doc\.write/);
   assert.equal(isPackaged('locales/en.json', globs), true);
-  assert.equal(isPackaged('locales/en.catalog.js', globs), true);
+  assert.deepEqual(fs.readdirSync(path.join(ROOT, 'locales')).filter((name) => !name.endsWith('.json')), []);
 });
 
 test('asar trim: source maps and unused vendor builds are excluded', () => {

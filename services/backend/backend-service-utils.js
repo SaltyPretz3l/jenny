@@ -79,7 +79,8 @@ function assertLocalDefaultModel(patch) {
   if (require('./team-engine-models').isTeamModelId(requested.trim())) {
     throw Object.assign(new Error('The default model must be a model on this PC, not a team model.'), { code: invalid, reason: 'team_model_not_local' });
   }
-  if (!require('../model-size-class').CLOUD_ENGINE_TYPES.has(inferEngineTypeFromModel(requested))) return;
+  const { CLOUD_ENGINE_TYPES, isCloudModelName } = require('../model-size-class');
+  if (!CLOUD_ENGINE_TYPES.has(inferEngineTypeFromModel(requested)) && !isCloudModelName(requested)) return;
   throw Object.assign(new Error('The default model must be a model on this PC.'), { code: invalid });
 }
 
@@ -289,7 +290,7 @@ function summarizeToolPayload(toolName, toolInput) {
     glob_files: 'Glob',
     grep_search: 'Grep',
     write_file: 'Write',
-    run_command: 'Bash',
+    run_command: 'Run',
     run_temp_script: 'Temp script',
     create_artifact: 'CreateArtifact',
   })[name] || name;

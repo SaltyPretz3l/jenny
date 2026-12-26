@@ -23,10 +23,6 @@
   border-radius: var(--radius-md);
 }
 
-.attachment-chip-audio {
-  padding-inline-start: var(--space-4);
-}
-
 .attachment-chip-preview {
   width: 40px;
   height: 40px;
@@ -34,20 +30,6 @@
   object-fit: cover;
   border: 1px solid var(--border-subtle);
   background: color-mix(in srgb, var(--bg-base) 18%, transparent);
-}
-
-.attachment-chip-audio-glyph {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 36px;
-  height: 36px;
-  padding: 0 var(--space-3);
-  border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--accent-cyan) 14%, transparent);
-  color: var(--accent-cyan);
-  font-size: var(--font-size-caption);
-  font-weight: 500;
 }
 
 .attachment-chip-copy {
@@ -84,11 +66,6 @@
   background: var(--widget-action-hover-bg);
 }
 
-.attachment-chip-clear {
-  border-style: dashed;
-  color: var(--widget-attachment-clear-color);
-}
-
 /* A column of the marks line and the files row (chat-attachments-v2.css), both on the bubble's right edge; the
  * children carry the spacing. An assistant row's attachments (a spoken reply) start on the left, as its text does. */
 .message-attachments {
@@ -123,7 +100,7 @@
   min-width: 292px;
   max-width: min(340px, calc(100vw - 24px));
   padding: calc(var(--space-5) + 2px);
-  border-radius: calc(var(--radius-md) + 8px);
+  border-radius: var(--radius-md);
   /* The popover surface token (gate N2, as the slash menu, 2026-09-26): the
      old color-mix() over --mat-ephemeral-bg, a gradient in most palettes, was
      invalid, so the menu drew no background and the blur below showed

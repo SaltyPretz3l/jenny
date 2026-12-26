@@ -95,6 +95,37 @@ describe('runGit — options & env wiring (injected exec)', () => {
   });
 });
 
+describe('runGit — live output and extra env (row 269)', () => {
+  test('onOutput sees each chunk before exit; the result is still complete and a throw is harmless', async () => {
+    const child = fakeSpawnChild();
+    let finish;
+    const seen = [];
+    const running = runGit('/tmp/work', ['commit'], {
+      execFileImpl: (file, args, options, callback) => { finish = callback; return child; },
+      onOutput: (text, stream) => { seen.push([stream, text]); throw new Error('listener bug'); },
+    });
+    child.stderr.emit('data', 'RUN [1/2] a\n');
+    child.stdout.emit('data', 'done\n');
+    assert.deepEqual(seen, [['stderr', 'RUN [1/2] a\n'], ['stdout', 'done\n']]);
+    finish(null, 'done\n', 'RUN [1/2] a\n');
+    const result = await running;
+    assert.deepEqual([result.success, result.stdout, result.stderr], [true, 'done\n', 'RUN [1/2] a\n']);
+  });
+
+  test('extraEnv sets and removes values after the scrub', async () => {
+    const { impl, calls } = fakeExec();
+    process.env.SSH_ASKPASS = 'ask.exe';
+    try {
+      await runGit('/tmp/work', ['push'], { scrubEnv: true, extraEnv: { GIT_TERMINAL_PROMPT: '0', SSH_ASKPASS: null }, execFileImpl: impl });
+    } finally {
+      delete process.env.SSH_ASKPASS;
+    }
+    const { env } = calls[0].options;
+    assert.equal(env.GIT_TERMINAL_PROMPT, '0');
+    assert.equal('SSH_ASKPASS' in env, false);
+  });
+});
+
 describe('runGit — result classification (injected exec)', () => {
   test('git failure → structured git_failed with single-line clipped message', async () => {
     const { impl } = fakeExec({
@@ -185,6 +216,21 @@ describe('runGit — result classification (injected exec)', () => {
       },
     }]);
   });
+});
+
+test('JB-352: output past the limit ends git with everything it started', async () => {
+  const { EventEmitter } = require('node:events');
+  const child = Object.assign(new EventEmitter(), { pid: 4321, exitCode: null, signalCode: null, stdout: new EventEmitter(), stderr: new EventEmitter() });
+  const killed = [];
+  const pending = runGit('/tmp', ['fetch'], {
+    maxBuffer: 10, endTreeOnOverflow: true, platform: 'linux', execFileImpl: () => child,
+    killProcessTreeImpl: async (pid) => { killed.push(pid); return { terminated: true }; },
+  });
+  child.stderr.emit('data', '12345');
+  assert.deepEqual(killed, []);
+  child.stderr.emit('data', '678901');
+  const result = await pending;
+  assert.deepEqual([killed, result.success, result.reason], [[4321], false, 'git_failed']);
 });
 
 describe('runGit — real git subprocess', () => {

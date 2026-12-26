@@ -13,15 +13,14 @@
 const crypto = require('node:crypto');
 const path = require('node:path');
 const { FileJsonStore } = require('./backend/file-json-store');
+const { LOGGED_SETTING_IDS } = require('./settings-change-log-ids');
 
 const SETTINGS_CHANGE_LOG_FILENAME = 'settings-change-log.json';
 const SETTINGS_CHANGE_LOG_SCHEMA_VERSION = 1;
 const MAX_ENTRIES = 200;
 const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
-const MAX_ID_CHARS = 128;
 const MAX_ENTRY_ID_CHARS = 96;
 const MAX_STRING_VALUE_CHARS = 20000;
-const SETTING_ID_RE = /^[A-Za-z0-9._-]+$/;
 const ENTRY_ID_RE = /^[A-Za-z0-9._:-]+$/;
 const VALID_WHO = Object.freeze(['you', 'jenny', 'reset', 'put_back']);
 const VALID_WHO_SET = new Set(VALID_WHO);
@@ -73,7 +72,7 @@ function normalizeScalar(value) {
 function normalizeEntry(raw, fallbackIso, makeId) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const settingId = typeof raw.settingId === 'string' ? raw.settingId.trim() : '';
-  if (!settingId || settingId.length > MAX_ID_CHARS || !SETTING_ID_RE.test(settingId)) return null;
+  if (!LOGGED_SETTING_IDS.has(settingId)) return null;
   const who = typeof raw.who === 'string' ? raw.who.trim() : '';
   if (!VALID_WHO_SET.has(who)) return null;
   const before = normalizeScalar(raw.before);
@@ -142,6 +141,9 @@ function projectPrimaryHistory(history, cutoffMs, clearedBeforeMs) {
   }
   return out;
 }
+
+// A code only: a write error's message names the profile folder.
+const writeFailure = (error) => (/^[A-Z][A-Z0-9_]{1,39}$/.test(String(error?.code || '')) ? error.code : 'write_failed');
 
 function createSettingsChangeLogStore({
   userDataPath,
@@ -228,7 +230,7 @@ function createSettingsChangeLogStore({
       storedEntries = nextEntries;
       return { ok: true, recorded: accepted.length };
     } catch (error) {
-      return { ok: false, recorded: 0, reason: String(error?.message || error) };
+      return { ok: false, recorded: 0, reason: writeFailure(error) };
     }
   }
 
@@ -242,7 +244,7 @@ function createSettingsChangeLogStore({
       clearedBefore = nextClearedBefore;
       return { ok: true };
     } catch (error) {
-      return { ok: false, reason: String(error?.message || error) };
+      return { ok: false, reason: writeFailure(error) };
     }
   }
 

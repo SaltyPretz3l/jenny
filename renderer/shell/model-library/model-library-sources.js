@@ -116,6 +116,8 @@
       // Stopped with its identity kept for an exact relaunch: only the chat GPU
       // handoff parks it this way, while an image render holds the GPU.
       identityRetained: source.identityRetained === true,
+      // Row 262 E: launched without its vision projector for this one load.
+      textOnly: source.textOnly === true,
     };
   }
 
@@ -329,16 +331,18 @@
       });
     }
 
-    function requireBridgeMethod(owner, method, label) {
+    function requireBridgeMethod(owner, method, label, argument) {
       if (!owner || typeof owner[method] !== 'function') {
         throw new Error(label + ' bridge unavailable.');
       }
-      return owner[method]();
+      return argument === undefined ? owner[method]() : owner[method](argument);
     }
 
     function load(options) {
       var withLlamaServer = Boolean(options && options.llamaServer === true);
-      var inFlightKey = withLlamaServer ? 'withLlamaServer' : 'withoutLlamaServer';
+      // startOllama false: list what is known and leave a stopped Ollama stopped. It shares no flight with a read that starts it.
+      var startOllama = !(options && options.startOllama === false);
+      var inFlightKey = (withLlamaServer ? 'withLlamaServer' : 'withoutLlamaServer') + (startOllama ? '' : 'Quiet');
       // A refresh that answers a user action or follows a mutation must NOT join a
       // fan-out that started before it: that resolves with a pre-mutation snapshot,
       // and during a backend stall it makes the Refresh button a silent no-op.
@@ -361,13 +365,13 @@
           return requireBridgeMethod(models, 'list', jt('models.library.sources.installedModels', 'Installed models'));
         }, null),
         isolate('ollamaTags', function () {
-          return requireBridgeMethod(models, 'listOllamaTags', jt('models.library.sources.ollamaTags', 'Ollama tags'));
+          return requireBridgeMethod(models, 'listOllamaTags', jt('models.library.sources.ollamaTags', 'Ollama tags'), startOllama ? undefined : { start: false });
         }, null),
         isolate('diagnostics', function () {
           return requireBridgeMethod(offline, 'getDiagnostics', jt('models.library.sources.hardwareDiagnostics', 'Hardware diagnostics'));
         }, null),
         withLlamaServer ? isolate('localGgufs', function () {
-          return requireBridgeMethod(llamaServer, 'listLocalGgufs', jt('models.library.sources.localGgufFiles', 'Local GGUF files'));
+          return requireBridgeMethod(llamaServer, 'listLocalGgufs', jt('models.library.sources.localGgufFiles', 'Local GGUF files'), startOllama ? undefined : { startOllama: false });
         }, null) : Promise.resolve(null),
         withLlamaServer ? isolate('llamaServer', function () {
           return requireBridgeMethod(llamaServer, 'getStatus', jt('models.library.sources.llamaServerStatus', 'llama-server status'));

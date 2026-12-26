@@ -84,7 +84,7 @@ function setup(t, overrides = {}) {
   const host = createPairHost({
     enabled: overrides.enabled ?? true, invites, ownerMemberId: () => OWNER,
     mainAddresses: overrides.mainAddresses || (() => ['172.22.80.1:59230', `${HOST_IP}:59230`, '[fe80::1]:59230', '8.8.8.8:59230']),
-    isInviteLive: (id) => live.has(id), ...(overrides.inviteUsed ? { inviteUsed: overrides.inviteUsed } : {}), audit: (entry) => { calls.audit.push(entry); return true; },
+    isInviteLive: (id) => live.has(id), ...(overrides.inviteUsed ? { inviteUsed: overrides.inviteUsed } : {}), audit: (entry) => { calls.audit.push(entry); return entry.kind !== overrides.failAudit; },
     send: (m) => calls.sent.push(m), markerDir: dir,
     networks: async () => (overrides.noNetwork ? [] : [{ name: 'eth', address: HOST_IP }]),
     derive, createBridge, createListener, randomInt: () => 12_345_678_901,
@@ -121,6 +121,7 @@ test('open makes a version 1 invite with private hints and a twelve-minute life,
   assert.equal(bridge.options.relay, null);
   assert.equal(bridge.options.internet, null);
   assert.deepEqual(bridge.options.limits, PAIR_LIMITS);
+  assert.ok(PAIR_LIMITS.maxHandshakesPerSource < PAIR_LIMITS.maxHandshakes);
   assert.equal(bridge.options.loopbackPort, 50123);
   assert.ok(seeds().hostSeed.every((b) => b === 0) && seeds().joinerSeed.every((b) => b === 0), 'seeds zeroed after the start line');
   assert.ok(bridge.secretSeen.every((b) => b === 1), 'the bridge got the host-side seed');
@@ -218,7 +219,7 @@ test('ending: redeemed after the hand-over is used, audited with the invite id, 
   await new Promise((r) => setImmediate(r));
   assert.deepEqual(stateOf(calls), ['open', 'handed_over', 'used']);
   assert.equal(calls.revoked.length, 0);
-  assert.deepEqual(calls.audit.map((a) => a.kind), ['pair_opened', 'pair_used']);
+  assert.deepEqual(calls.audit.map((a) => a.kind), ['pair_opened', 'pair_handed_over', 'pair_used']);
   assert.match(calls.audit[1].detail, /^pair_id=pair_[0-9a-f]{16},invite_id=invite_pair1$/u);
   assert.equal(fs.existsSync(marker), false);
   assert.equal(calls.bridges[0].stopped, 1);
@@ -239,7 +240,7 @@ test('ending: an invite that stops being live without a redeem is cancelled, not
   ft.advance(2000);
   await new Promise((r) => setImmediate(r));
   assert.deepEqual(stateOf(calls), ['open', 'handed_over', 'cancelled']);
-  assert.deepEqual(calls.audit.map((a) => a.kind), ['pair_opened']);
+  assert.deepEqual(calls.audit.map((a) => a.kind), ['pair_opened', 'pair_handed_over']);
 });
 
 test('ending: nobody redeems within two minutes of the hand-over, so it expires and the invite is revoked', async (t) => {
@@ -330,7 +331,12 @@ test('review fixes: a stream that drops before its request gives the claim back;
   const onSocket = calls.listeners[0].options.onSocket;
   const dropped = socketWith(JOINER_KEY);
   onSocket(dropped);
-  assert.equal(calls.bridges[0].options.admit(JOINER_KEY), null, 'claimed while the stream lives');
+  // JB-256: still admitted while the claim is held, so the bridge never cools the joiner's key; the claim
+  // refuses the second stream instead.
+  assert.equal(calls.bridges[0].options.admit(JOINER_KEY), 'device', 'admitted while the stream lives');
+  const second = socketWith(JOINER_KEY);
+  onSocket(second);
+  assert.equal(second.destroyed, true, 'a second stream gets nothing while the claim is held');
   dropped.emit('close');
   assert.equal(calls.bridges[0].options.admit(JOINER_KEY), 'device', 'given back');
   const retry = socketWith(JOINER_KEY);
@@ -339,6 +345,7 @@ test('review fixes: a stream that drops before its request gives the claim back;
   assert.equal(retry.written, '{"v":1,"invite":"jteam1_EXAMPLE"}\n');
   retry.emit('close');
   assert.equal(calls.bridges[0].options.admit(JOINER_KEY), null, 'kept after the hand-over');
+  assert.equal(calls.audit.some((entry) => entry.kind === 'pair_refused'), false, 'the joiner was never counted refused');
 });
 
 test('review fixes: no private address to put in the invite refuses the open before an invite is made', async (t) => {
@@ -363,4 +370,15 @@ test('review fixes: a pairing ended while its bridge starts is still torn down',
   assert.equal(opened.ok, false);
   assert.equal(calls.bridges[0].stopped, 1);
   assert.equal(calls.listeners[0].closed, 1);
+});
+
+test('a failed handover audit withholds and revokes the invite', async (t) => {
+  const { host, calls } = setup(t, { failAudit: 'pair_handed_over' });
+  await host.open({ role: 'member' });
+  const socket = socketWith(JOINER_KEY);
+  calls.listeners[0].options.onSocket(socket);
+  socket.emit('data', Buffer.from('pair 1\n'));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(socket.destroyed, true);
+  assert.equal(calls.revoked.length, 1);
 });

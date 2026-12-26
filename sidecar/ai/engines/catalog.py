@@ -236,7 +236,7 @@ def discover_ollama_models(
             base_url=base_url,
             daemon_version=None,
         )
-        if cached_catalog is not None:
+        if cached_catalog is not None and not is_idle_local_server(base_url, last_error):
             daemon_version = _read_daemon_version_within(
                 base_url=base_url,
                 timeout_seconds=timeout_seconds,

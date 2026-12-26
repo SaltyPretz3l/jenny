@@ -88,6 +88,8 @@
    * @param {string} opts.name - Radio group name
    * @param {string} opts.value
    * @param {boolean} [opts.checked]
+   * @param {boolean} [opts.disabled]
+   * @param {string} [opts.describedBy]
    * @param {string} [opts.className]
    * @returns {string} HTML string
    */
@@ -97,7 +99,7 @@
     return '<input type="radio"'
       + (extraClassName ? ' class="' + escapeHtml(extraClassName) + '"' : '')
       + ' name="' + escapeHtml(o.name || '') + '" value="' + escapeHtml(o.value || '') + '"'
-      + (o.checked ? ' checked' : '') + '>';
+      + (o.checked ? ' checked' : '') + (o.disabled ? ' disabled' : '') + (o.describedBy ? ' aria-describedby="' + escapeHtml(o.describedBy) + '"' : '') + '>';
   }
 
   function setChecked(inputEl, value) {

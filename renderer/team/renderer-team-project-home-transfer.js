@@ -2,7 +2,7 @@
  * the import preview, the line for the folder the project is linked to, the update preview and the transfer's progress and
  * outcome line. Markup only; every click is Home's (`data-project-action`). Host text is untrusted: every name is escaped.
  *
- * `createTransferMarkup({ projectId, live, ctx, state, project, writes, filesWhy, downloadWhy, note, number })` -> { leftAlone(u), planSpec(), linkHtml(),
+ * `createTransferMarkup({ projectId, live, ctx, state, project, writes, filesWhy, downloadWhy, note, number })` -> { importChoice(plan), togglePlan(target), leftAlone(u), planSpec(), linkHtml(),
  * updateSpec(), previewSpec(), transferLine(transfer) }. `createPreviewModal` mounts the active import/update spec in the
  * shared wide `inv-step-modal` host (`renderer-team-modal.js`). It is built inside `createHome` and reads that home's `live` state at draw time:
  * `live.link` (this PC's record of the folder), `live.status` (the last quick check of folder against team) and `live.statusReading`. */
@@ -37,7 +37,7 @@
   const teamModal = () => globalThis.rendererTeamModal || (typeof module === 'object' && module.exports ? require('./renderer-team-modal') : null);
   const mb = (bytes) => (Number(bytes || 0) / (1024 * 1024)).toLocaleString(globalThis.jennyI18n?.tag?.() || undefined, { maximumFractionDigits: 0 });
 
-  function createTransferMarkup({ projectId, live, ctx, state, project, writes, filesWhy, downloadWhy, note, number }) {
+  function createTransferMarkup({ projectId, live, people = () => 0, ctx, state, project, writes, filesWhy, downloadWhy, note, number }) {
     // The sensitive names an upload left out (.git, .env and the like, as spelled in the member's folder), as a sentence.
     // An import's done line also counts the files .gitignore named (`ignored`, the preview's number).
     function leftOut(transfer, ignored = 0) {
@@ -48,39 +48,83 @@
       return names ? jt('team.projects.leftOut', 'Left out: {names}. These are never copied to a team.', { names }) : '';
     }
 
-    // Row 225 / C3: the import preview as a wide modal spec: the choice, the counts for it, and why it cannot go.
+    // Row 225 / C3, redone in row 273: the import preview as a wide modal spec. What is copied, folder by folder with a tick
+    // each; what is left out in one sentence that opens; the button says how much goes.
+    const CAPS = { files: 10000, bytes: 2 * 1024 * 1024 * 1024 }; // the host's standard preset, for a host that does not say
+    const capsOf = (plan) => (plan.caps && Number.isSafeInteger(plan.caps.files) ? plan.caps : CAPS);
+    const partsOf = (plan) => (plan.leaveOut ? plan.on : plan.off).parts;
+    // What the ticks add up to, and whether it can go (main works it out again).
+    function importChoice(plan) {
+      const read = plan.leaveOut ? plan.on : plan.off;
+      const left = read.parts.filter((part) => !plan.skip.has(part.name));
+      const sum = (key) => left.reduce((total, part) => total + part[key], read.more ? read.more[key] : 0);
+      const [files, bytes, caps] = [sum('files'), sum('bytes'), capsOf(plan)];
+      const part = left.find((one) => one.reason) || null;
+      const reason = read.truncated ? 'unread' : files > caps.files ? 'team_import_file_limit' : bytes > caps.bytes ? 'team_import_size_limit'
+        : files === 0 ? 'none' : part ? part.reason : (left.length === read.parts.length && !read.ok ? read.reason : '');
+      return { files, bytes, reason, part, ok: !reason };
+    }
+    // The switch of the plan a press on `target` names: a folder's tick, the ignored files, or what "Show them" opens.
+    function togglePlan(target) {
+      const plan = live.plan;
+      const act = target.dataset.projectAction;
+      if (act === 'import-shown') { plan.shown = !plan.shown; return; }
+      if (act === 'import-leave') { plan.leaveOut = !plan.leaveOut; return; }
+      const part = partsOf(plan)[Number(target.dataset.part)];
+      if (part && !plan.skip.delete(part.name)) plan.skip.add(part.name);
+    }
+    const tick = (id, checked, label, dataset) => (inv().checkbox || require('../inventory/checkbox').checkbox)({ id, checked, label, dataset });
+    const filesText = (n) => jtn('team.import.nFiles', n, { n: number(n) }, '{n} file', '{n} files');
+    const partText = (part) => (part.name === '' ? jtn('team.import.topFiles', part.files, { n: number(part.files) }, '{n} file at the top', '{n} files at the top') : column.clean(part.name));
+    // The sentence of what is left out, and behind "Show them" the names and the tick that copies the ignored files too.
+    function leftHtml(plan) {
+      const names = (Array.isArray(plan.left_out) ? plan.left_out : []).slice(0, 8).map((n) => column.clean(n)).filter(Boolean).join(', ');
+      const n = Math.max(0, plan.off.files - plan.on.files);
+      const ignored = !plan.leaveOut || !n ? '' : plan.git ? jtn('team.import.outIgnored', n, { n: number(n) }, '{n} file your project ignores, such as builds and downloads', '{n} files your project ignores, such as builds and downloads')
+        : jtn('team.import.outBuilds', n, { n: number(n) }, '{n} file in folders such as node_modules and build', '{n} files in folders such as node_modules and build');
+      const secret = names ? jt('team.import.outPrivate', 'private files ({names})', { names }) : '';
+      const what = secret && ignored ? jt('team.import.outBoth', '{a} and {b}', { a: secret, b: ignored }) : secret || ignored;
+      if (!what && !n) return '';
+      const kept = new Map(plan.on.parts.map((part) => [part.name, part.files]));
+      const gone = plan.off.parts.map((part) => ({ ...part, files: part.files - (kept.get(part.name) || 0) })).filter((part) => part.files > 0);
+      const list = gone.slice(0, 20).map((part) => '<li dir="auto">' + escapeHtml(part.name === '' ? partText(part) : jt('team.import.partFiles', '{name}: {files}', { name: partText(part), files: filesText(part.files) })) + '</li>').join('')
+        + (gone.length > 20 ? '<li>' + escapeHtml(jt('team.update.more', 'and {n} more', { n: number(gone.length - 20) })) + '</li>' : '');
+      const more = (names ? '<p class="team-set-note">' + escapeHtml(jt('team.import.never', '{names}: never copied to a team.', { names })) + '</p>' : '')
+        + (list ? '<ul>' + list + '</ul>' + tick(LEAVE_ID, !plan.leaveOut, jt('team.import.copyIgnored', 'Copy these too'), { 'project-action': 'import-leave' }) : '');
+      return '<div class="team-import__left"><p class="team-set-note"><span dir="auto">' + escapeHtml(what ? jt('team.import.out', 'Left out for you: {what}.', { what }) : jt('team.import.outNone', 'Files your project ignores are copied too.')) + '</span> '
+        + inv().actionButton({ plain: true, className: 'team-thread-link', label: plan.shown ? jt('team.import.hide', 'Hide them') : jt('team.import.show', 'Show them'), ariaExpanded: plan.shown, domId: 'teamImportShown', dataset: { 'project-action': 'import-shown' } })
+        + '</p>' + (plan.shown ? more : '') + '</div>';
+    }
     function planSpec() {
       const plan = live.plan;
       if (!plan) return null;
       const folder = column.clean(plan.folder || '');
-      const choice = plan.leaveOut ? plan.on : plan.off;
-      const names = (Array.isArray(plan.left_out) ? plan.left_out : []).slice(0, 8).map((n) => column.clean(n)).filter(Boolean);
-      const rows = [[number(choice.files), jt('team.import.files', 'files, {size}', { size: activityModule.sizeText(choice.bytes) })]];
-      if (plan.leaveOut && plan.off.files > plan.on.files) {
-        rows.push([number(plan.off.files - plan.on.files), plan.git ? jt('team.import.ignored', 'left out: what .gitignore ignores')
-          : jt('team.import.ignoredNames', 'left out by name: folders such as node_modules, .venv, dist and build (this folder is not a Git project)')]);
-      }
-      if (names.length) rows.push([number(names.length), jt('team.import.always', 'always left out: {names}', { names: names.join(', ') })]);
-      const caps = plan.caps && Number.isSafeInteger(plan.caps.files) ? plan.caps : { files: 10000, bytes: 2 * 1024 * 1024 * 1024 };
-      const why = choice.ok ? '' : choice.reason === 'team_import_file_limit'
-        ? jt('team.import.tooMany', '{folder} has {n} files with this choice. A project on this team holds {cap}. The team’s owner can change Project storage in Settings > Team, or pick a smaller folder.', { folder, n: number(choice.files), cap: number(caps.files) })
-        : choice.reason === 'team_import_size_limit'
-          ? jt('team.import.tooBig', '{folder} is {size} with this choice. A project on this team holds {cap}. The team’s owner can change Project storage in Settings > Team, or pick a smaller folder.', { folder, size: activityModule.sizeText(choice.bytes), cap: activityModule.sizeText(caps.bytes) })
-          : ctx().errorText({ reason: choice.reason });
-      const toggle = inv().toggleSwitch({ id: LEAVE_ID, domId: LEAVE_ID, checked: plan.leaveOut, label: jt('team.import.leaveOut', 'Leave out what .gitignore ignores, and dependency and build folders'),
-        description: jt('team.import.leaveOutHelp', '.git, .github, .vscode, .env and .jenny are always left out.') })
-        .replace('data-inv-toggle="' + LEAVE_ID + '"', 'data-inv-toggle="' + LEAVE_ID + '" data-project-action="import-leave"');
-      const counts = '<dl class="team-import__counts">' + rows.map(([n, text]) => '<dt>' + escapeHtml(n) + '</dt><dd>' + escapeHtml(text) + '</dd>').join('') + '</dl>';
+      const choice = importChoice(plan);
+      const read = plan.leaveOut ? plan.on : plan.off;
+      const caps = capsOf(plan);
+      const why = choice.ok ? '' : choice.reason === 'none' ? jt('team.import.pickOne', 'Tick at least one folder to copy.')
+        : choice.reason === 'unread' ? jt('team.import.unread', '{folder} holds more files than one import can read. Pick a smaller folder inside it.', { folder })
+        : choice.reason === 'team_import_file_limit'
+          ? jt('team.import.overFiles', 'That is {n} files, and a project on this team holds {cap}. Untick a folder, or ask the team’s owner to raise Project storage in Settings > Team.', { n: number(choice.files), cap: number(caps.files) })
+          : choice.reason === 'team_import_size_limit'
+            ? jt('team.import.overSize', 'That is {size}, and a project on this team holds {cap}. Untick a folder, or ask the team’s owner to raise Project storage in Settings > Team.', { size: activityModule.sizeText(choice.bytes), cap: activityModule.sizeText(caps.bytes) })
+            : choice.part ? jt('team.import.untick', 'Untick {name} to copy the rest.', { name: partText(choice.part) }) : ctx().errorText({ reason: choice.reason });
+      const rows = read.parts.map((part, i) => '<li>' + tick('teamImportPart-' + i, !plan.skip.has(part.name), partText(part), { 'project-action': 'import-part', part: String(i) })
+        + '<span class="team-import__size">' + escapeHtml((part.name === '' ? '' : filesText(part.files) + ' · ') + activityModule.sizeText(part.bytes)) + '</span>'
+        + (part.reason && !plan.skip.has(part.name) ? '<span class="team-import__why">' + escapeHtml(ctx().errorText({ reason: part.reason })) + '</span>' : '') + '</li>').join('')
+        + (read.more ? '<li>' + escapeHtml(jt('team.import.moreParts', 'and {n} more folders: {files}, {size}', { n: number(read.more.parts), files: filesText(read.more.files), size: activityModule.sizeText(read.more.bytes) })) + '</li>' : '');
+      const n = people();
+      const see = n > 0 ? jtn('team.import.see', n, { project: project(), n: number(n) }, 'Everyone in {project} can open it ({n} person).', 'Everyone in {project} can open it ({n} people).') : jt('team.import.seePlain', 'Everyone in {project} can open it.', { project: project() });
       const busy = live.busy.has('upload');
       return {
         key: 'import:' + plan.token,
         wide: true,
         title: jt('team.import.heading', 'Import a folder'),
-        summary: jt('team.import.lede', 'Import {folder} into {project} as a new folder. Your own folder is only read.', { folder, project: project() }),
-        bodyHtml: '<div class="team-import">' + toggle + counts + note(why) + '</div>',
+        summary: jt('team.import.say', 'A copy of {folder} goes into {project}. {see} The folder on your PC stays as it is.', { folder, project: project(), see }),
+        bodyHtml: '<div class="team-import"><ul class="team-import__parts" aria-label="' + escapeHtml(jt('team.import.parts', 'What is copied')) + '">' + rows + '</ul>' + leftHtml(plan) + note(why) + '</div>',
         actions: [
           { id: 'cancel', label: jt('team.projects.cancel', 'Cancel'), disabled: busy },
-          { id: 'import-start', label: jt('team.import.start', 'Import'), variant: 'primary', disabled: !choice.ok || busy },
+          { id: 'import-start', label: choice.files && choice.reason !== 'unread' ? jt('team.import.copy', 'Copy {files} · {size}', { files: filesText(choice.files), size: activityModule.sizeText(choice.bytes) }) : jt('team.import.copyNone', 'Copy'), variant: 'primary', disabled: !choice.ok || busy },
         ],
         trigger: 'upload-menu',
       };
@@ -212,6 +256,8 @@
       const later = u.later > 0 ? note(jtn('team.update.later', u.later, { n: number(u.later) }, '{n} more changed file waits for the next update.', '{n} more changed files wait for the next update.')) : '';
       const both = u.conflict > 0 ? '<p class="team-set-note" role="status">' + escapeHtml(jtn('team.update.bothLeft', u.conflict, { n: number(u.conflict) },
         '{n} file changed on both sides is left alone.', '{n} files changed on both sides are left alone.')) + ' ' + downloadButton() + '</p>' : '';
+      const names = (Array.isArray(u.skip) ? u.skip : []).slice(0, 8).map((n) => (n === '' ? jt('team.import.topAny', 'the files at the top') : column.clean(n))).join(', ');
+      const skipped = names ? note(jt('team.update.skipped', 'Still not copied, as you chose when you imported it: {names}.', { names })) : '';
       const sends = u.add + u.replace;
       const fullPath = column.plain(u.path, 1024);
       const busy = live.busy.has('upload');
@@ -221,7 +267,7 @@
         title: jt('team.link.update', 'Update from my folder'),
         summary: jt('team.update.ledeFolder', 'Update {project} from {folder}. Nothing on this PC is changed, and nothing on the team is deleted.', { project: project(), folder: column.clean(u.folder || '') || fullPath }),
         summaryTitle: fullPath,
-        bodyHtml: '<div class="team-import">' + counts + room + guarded + later + both + '</div>',
+        bodyHtml: '<div class="team-import">' + counts + room + guarded + later + both + skipped + '</div>',
         actions: [
           { id: 'cancel', label: jt('team.projects.cancel', 'Cancel'), disabled: busy },
           { id: 'update-start', label: jtn('team.update.start', sends, { n: number(sends) }, 'Update {n} file', 'Update {n} files'), variant: 'primary', disabled: busy },
@@ -272,16 +318,16 @@
         const skipped = transfer.skipped > 0 ? ' ' + jtn('team.projects.linksSkipped', transfer.skipped, {}, '{count} link was skipped.', '{count} links were skipped.') : '';
         return note(saved + skipped);
       }
-      if (updated && transfer.state === 'cancelled') return note(jt('team.update.cancelled', 'The update was stopped. What had already arrived stays on the team.'));
-      if (updated && transfer.state === 'failed') return note(ctx().errorText({ reason: transfer.reason || 'team_transfer_failed' }) + ' ' + jt('team.import.failedKept', 'What had already arrived stays on the team.'));
-      if (imported && transfer.state === 'cancelled') return note(jt('team.import.cancelled', 'The import was stopped. What had already arrived stays on the team.'));
-      if (imported && transfer.state === 'failed') return note(ctx().errorText({ reason: transfer.reason || 'team_transfer_failed' }) + ' ' + jt('team.import.failedKept', 'What had already arrived stays on the team.'));
+      const kept = transfer.arrived !== false; // the PC that sent it says whether any of it is on the team
+      if (updated && transfer.state === 'cancelled') return note(kept ? jt('team.update.cancelled', 'The update was stopped. What had already arrived stays on the team.') : jt('team.update.cancelledNothing', 'The update was stopped. Nothing had arrived.'));
+      if (imported && transfer.state === 'cancelled') return note(kept ? jt('team.import.cancelled', 'The import was stopped. What had already arrived stays on the team.') : jt('team.import.cancelledNothing', 'The import was stopped. Nothing had arrived.'));
+      if ((updated || imported) && transfer.state === 'failed') return note(ctx().errorText({ reason: transfer.reason || 'team_transfer_failed' }) + ' ' + (kept ? jt('team.import.failedKept', 'What had already arrived stays on the team.') : jt('team.import.failedNothing', 'Nothing had arrived.')));
       if (transfer.state === 'cancelled') return note(up ? jt('team.projects.uploadCancelled', 'The upload was stopped. Nothing of it was kept.') : jt('team.projects.downloadCancelled', 'The download was stopped. Nothing partly saved was kept.'));
       if (transfer.state === 'failed') return note(ctx().errorText({ reason: transfer.reason || 'team_transfer_failed' }));
       return '';
     }
 
-    return { leftAlone, planSpec, linkHtml, updateSpec, previewSpec, transferLine };
+    return { importChoice, leftAlone, planSpec, togglePlan, linkHtml, updateSpec, previewSpec, transferLine };
   }
 
   function focusTrigger(doc, action) {

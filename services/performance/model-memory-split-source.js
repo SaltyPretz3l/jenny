@@ -9,7 +9,9 @@
  * context_bytes, basis.context_tokens and the rest, or available: false with reason and missing_key), other_bytes }.
  * total_bytes is the engine process's measured dedicated memory from the latest fresh or partial GPU sample (null
  * when the sample is stale or has no row for it); other_bytes = max(0, total - weights - context), null when either
- * side is unknown. A reading that cannot be worked out is "not available", never 0. Reasons beyond the estimate's
+ * side is unknown. A draft or vision model loaded beside the model has its own draft_bytes / vision_bytes (its file's
+ * size; their working space stays in other_bytes), and is absent, never 0, when there is none or its file cannot be
+ * read. A reading that cannot be worked out is "not available", never 0. Reasons beyond the estimate's
  * own: placement_unknown (a reused server, a spill plan or a hand placement: the card's share is unknown).
  *
  * The estimate needs the model file's header, its size (every shard of a split GGUF) and the launch layout (the
@@ -19,11 +21,13 @@
 
 const fs = require('fs');
 const path = require('path');
-const { readGgufHeader } = require('../gguf-header');
+const { readGgufHeader, GENERAL_ONLY } = require('../gguf-header');
 const { estimateModelMemorySplit } = require('../model-memory-split');
 const { cacheTypeBytes } = require('../backend/llama-server-launch-layout');
 
 const RETRY_READ_MS = 30_000;
+// The model's own keys come before the tokenizer's, whose lists alone are bigger than any sensible read of a real model.
+const HEADER_READ = Object.freeze({ [GENERAL_ONLY]: true, maxBytes: 1024 * 1024 });
 const SHARD = /-(\d{5})-of-(\d{5})\.gguf$/i;
 const notAvailable = (reason) => ({ available: false, reason, missing_key: null });
 const knownBytes = (value) => (Number.isFinite(value) && value >= 0 ? value : null);
@@ -50,6 +54,15 @@ function measuredBytes(gpu, pid) {
   return row ? knownBytes(row.dedicated_bytes) : null;
 }
 
+// The files' sizes are known and the total is measured; the context figure is the one upper bound (a model that attends
+// over a sliding window keeps less). Over the total, it gives way, so the rows add up; with no room left it is unknown.
+function fitContext(estimate, total) {
+  if (total === null) return { context: estimate.context_bytes, other: null };
+  const room = total - estimate.weights_bytes - (estimate.draft_bytes || 0) - (estimate.vision_bytes || 0);
+  if (room >= estimate.context_bytes) return { context: estimate.context_bytes, other: room - estimate.context_bytes };
+  return { context: room > 0 ? room : null, other: 0 };
+}
+
 function createModelMemorySplitSource({
   getLlamaServerStatus = () => null, getNinferStatus = () => null,
   readHeader = readGgufHeader, statFile = (filePath) => fs.statSync(filePath), now = Date.now,
@@ -67,7 +80,7 @@ function createModelMemorySplitSource({
     let fileBytes;
     try {
       fileBytes = modelFileBytes(modelPath, statFile);
-      header = readHeader(modelPath);
+      header = readHeader(modelPath, HEADER_READ);
     } catch (_error) {
       return { ...notAvailable('bad_input'), readFailed: true };
     }
@@ -77,19 +90,35 @@ function createModelMemorySplitSource({
     });
   }
 
+  // The files loaded beside the model, by size: { draft_bytes?, vision_bytes? }.
+  function companionBytes(status) {
+    const layout = status.memoryLayout || {};
+    const vision = !layout.projectorOffGpu && /\.gguf$/i.test(String(status.mmproj || '')) ? status.mmproj : '';
+    const bytes = {};
+    for (const [key, filePath] of [['draft_bytes', layout.draftPath], ['vision_bytes', vision]]) {
+      if (!filePath) continue;
+      try {
+        const size = modelFileBytes(filePath, statFile);
+        if (Number.isSafeInteger(size) && size > 0) bytes[key] = size;
+      } catch (_error) { /* unread: its share stays in "Other" */ }
+    }
+    return bytes;
+  }
+
   function llamaEntry(status, gpu) {
     const pid = readyPid(status);
     if (!pid) return null;
-    const key = JSON.stringify([pid, status.modelPath, status.servedContextSize, status.memoryLayout]);
+    const key = JSON.stringify([pid, status.modelPath, status.servedContextSize, status.memoryLayout, status.mmproj]);
     if (cached.key !== key || (cached.retryAt && now() >= cached.retryAt)) {
-      const { readFailed, ...estimate } = estimateFor(status);
+      const { readFailed, ...split } = estimateFor(status);
+      const estimate = split.available ? { ...split, ...companionBytes(status) } : split;
       cached = { key, estimate, retryAt: readFailed ? now() + RETRY_READ_MS : 0 };
     }
     const total = measuredBytes(gpu, pid);
     const estimate = cached.estimate;
-    const other = estimate.available && total !== null ? Math.max(0, total - estimate.weights_bytes - estimate.context_bytes) : null;
+    const { context, other } = estimate.available ? fitContext(estimate, total) : { context: null, other: null };
     const name = String(status.alias || '').trim() || path.win32.basename(String(status.modelPath || '')).replace(/\.gguf$/i, '');
-    return { model_name: name, engine: 'llama-server', pid, total_bytes: total, ...estimate, other_bytes: other };
+    return { model_name: name, engine: 'llama-server', pid, total_bytes: total, ...estimate, ...(estimate.available ? { context_bytes: context } : {}), other_bytes: other };
   }
 
   function ninferEntry(status, gpu) {

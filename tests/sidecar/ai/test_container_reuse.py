@@ -20,6 +20,7 @@ import pytest
 
 import sidecar.ai.container as container_mod
 from sidecar.ai.container import BrainContainer
+from sidecar.ai.container_slots import SECOND_SLOT, StackSlotError, bind_slot
 from sidecar.ai.engines.load_cancel import bind_load_cancel_handle
 from sidecar.ai.mcp import client_reuse
 from sidecar.runtime.multiplexer import TerminalChatStateError, TurnCancellationHandle
@@ -378,3 +379,128 @@ def test_is_reusable_rejects_a_terminated_transport() -> None:
     assert client_reuse.is_reusable(client, (server,)) is False  # type: ignore[arg-type]
     client._transports = {"notes": SimpleNamespace(is_terminated=False)}
     assert client_reuse.is_reusable(client, ()) is False  # type: ignore[arg-type]
+
+
+# -- the second stack slot (row 212) -------------------------------------------------------------
+
+
+def _with_second(**overrides: Any) -> tuple[BrainContainer, Any, Any]:
+    container = BrainContainer()
+    primary = container.configure(_config(**overrides))
+    with bind_slot(SECOND_SLOT):
+        second = container.configure(_config(model="model-b", **overrides))
+    return container, primary, second
+
+
+def test_each_bound_request_reads_its_own_stack_and_they_share_the_session_resources(
+    fakes: SimpleNamespace,
+) -> None:
+    container, primary, second = _with_second()
+
+    assert container.stack is primary
+    with bind_slot(SECOND_SLOT):
+        assert container.stack is second
+        with container.stack_lease() as leased:
+            assert leased is second and container.stack is second
+    assert container.stack is primary
+    for name in ("memory_store", "mcp_client", "monitor_manager"):
+        assert getattr(second, name) is getattr(primary, name)
+    fakes.engines[0].close.assert_not_called()  # loading beside it left the first model alone
+
+
+def test_a_cloud_stack_shares_the_tool_servers_of_the_local_one_and_survives_its_reload(
+    fakes: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sidecar.ai.engines.factory import EngineSelection
+
+    def create_engine(config: Any, **_kwargs: Any) -> Any:
+        engine = MagicMock()
+        fakes.engines.append(engine)
+        return EngineSelection(engine=engine, engine_type=config.engine_type, model=config.model)
+
+    monkeypatch.setattr(container_mod, "create_engine", create_engine)
+    container = BrainContainer()
+    primary = container.configure(_config(engine_type="ollama"))
+    with bind_slot(SECOND_SLOT):
+        second = container.configure(_config(engine_type="chatgpt", model="cloud"))
+    assert second.mcp_client is primary.mcp_client and len(_Client.instances) == 1
+
+    container.configure(_config(engine_type="openai-compatible", model="other-local"))
+    with bind_slot(SECOND_SLOT):
+        assert container.stack is second, "another local model leaves the cloud chat's in place"
+    assert len(_Client.instances) == 1
+
+    container.configure(_config(engine_type="ollama", mcp_servers=[_USER_SERVER]))
+    with bind_slot(SECOND_SLOT), pytest.raises(StackSlotError):
+        _ = container.stack  # other tools: the next cloud turn loads it with them
+
+
+def test_an_empty_second_slot_is_refused_and_never_reads_the_first(fakes: SimpleNamespace) -> None:
+    container = BrainContainer()
+    with bind_slot(SECOND_SLOT), pytest.raises(StackSlotError) as missing:
+        container.configure(_config())
+    assert missing.value.reason == "stack_slot_primary_missing"
+    container.configure(_config())
+    calls = fakes.calls
+    with bind_slot(SECOND_SLOT):
+        with pytest.raises(StackSlotError) as read:
+            _ = container.stack
+        with pytest.raises(StackSlotError) as leased, container.stack_lease():
+            pass
+    assert read.value.reason == leased.value.reason == "stack_slot_not_ready"
+    assert fakes.calls == calls, "a read never builds a default stack"
+
+
+def test_releasing_the_second_slot_waits_for_its_turn_and_keeps_shared_resources(
+    fakes: SimpleNamespace,
+) -> None:
+    container, primary, second = _with_second()
+    with bind_slot(SECOND_SLOT), container.stack_lease():
+        container._second_generations.retire_all()
+        fakes.engines[1].close.assert_not_called()
+        assert container.stack is second
+    fakes.engines[1].close.assert_called_once()
+    assert (_Store.instances[0].close_calls, _Client.instances[0].close_calls) == (0, 0)
+    assert container.stack is primary
+    container.close()
+    assert (_Store.instances[0].close_calls, _Client.instances[0].close_calls) == (1, 1)
+
+
+def test_the_second_stack_must_share_the_policy_and_workspace(
+    fakes: SimpleNamespace, tmp_path: Any
+) -> None:
+    container = BrainContainer()
+    container.configure(_config(tools_workspace_root=str(tmp_path / "one")))
+    calls = fakes.calls
+    for other in ({"tools_workspace_root": str(tmp_path / "two")}, {
+        "tools_workspace_root": str(tmp_path / "one"), "desktop_execution_policy_version": 1,
+    }):
+        with bind_slot(SECOND_SLOT), pytest.raises(StackSlotError) as refused:
+            container.configure(_config(**other))
+        assert refused.value.reason == "stack_slot_policy_mismatch"
+    assert fakes.calls == calls, "refused before a model was loaded"
+    assert container.desktop_execution_policy_enforced is False
+
+
+def test_a_new_first_stack_keeps_a_matching_second_and_retires_a_stale_one(
+    fakes: SimpleNamespace, tmp_path: Any
+) -> None:
+    container, _primary, second = _with_second(tools_workspace_root=str(tmp_path / "one"))
+    container.configure(_config(model="model-c", tools_workspace_root=str(tmp_path / "one")))
+    with bind_slot(SECOND_SLOT):
+        assert container.stack is second
+    container.configure(_config(tools_workspace_root=str(tmp_path / "two")))
+    with bind_slot(SECOND_SLOT), pytest.raises(StackSlotError):
+        _ = container.stack
+    fakes.engines[1].close.assert_called_once()
+
+
+def test_a_failed_second_load_leaves_both_slots_as_they_were(fakes: SimpleNamespace) -> None:
+    container, primary, second = _with_second()
+    fakes.fail_engine_on = {3}
+    with bind_slot(SECOND_SLOT), pytest.raises(RuntimeError):
+        container.configure(_config(model="model-c"))
+    assert container.stack is primary
+    with bind_slot(SECOND_SLOT):
+        assert container.stack is second
+    assert _Client.instances[0].close_calls == 0

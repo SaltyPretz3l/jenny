@@ -87,3 +87,22 @@ test('the transition marker nests, ends once, and never goes below zero', () => 
   outer();
   assert.equal(service._modelTransitionDepth, 0);
 });
+
+// Row 262 D: the managed llama-server's bounded facts ride on the failure for Copy details.
+test('a build that could not read the model carries its bounded detail into the failure', () => {
+  const service = { _modelLifecycle: { state: 'unloaded' } };
+  applyPatch(service, managedLoadPatch(service, { state: 'starting', alias: 'glimmer', changedAt: STARTED_AT }, 'llama-server'));
+  const patch = managedLoadPatch(service, {
+    state: 'stopped', alias: 'glimmer', lastError: 'llama_server_model_unsupported:bundled:projector',
+    failureDetail: { runtimeSource: 'bundled', runtimeBuild: 10749, projectorType: 'muse-glimmer-1.5', exitCode: 1, path: 'C:\\x' },
+  }, 'llama-server');
+  assert.deepEqual(patch.failure.detail, { runtime_source: 'bundled', runtime_build: 10749, projector_type: 'muse-glimmer-1.5', exit_code: 1 });
+  assert.equal(JSON.stringify(patch.failure).includes('C:'), false);
+});
+
+test('a start that was called off leaves no failure behind', () => {
+  const service = {};
+  service._modelLifecycle = managedLoadPatch(service, { state: 'starting', alias: 'glimmer' });
+  const patch = managedLoadPatch(service, { state: 'stopped', alias: 'glimmer', lastError: 'readiness_aborted' });
+  assert.deepEqual(patch, { state: 'unloaded', status: '', percent: 0 });
+});

@@ -3,12 +3,13 @@
 // The phone's Markdown renderer (row 229, phone C6 + v1.1 polish). Model text is untrusted: it goes through the
 // shared safe-markdown renderer (shared/safe-markdown.js) with raw HTML shown as text, only http/https links
 // surviving, and remote images rendered as alt text. Completed blocks wrap tables in a scrollable container and
-// fenced code blocks in a header with a 1-tap Copy button.
+// give fenced code blocks the desktop's header (language dot and name, styles/markdown.css) with a 1-tap Copy button.
 const markedModule = require('marked');
 const createDOMPurify = require('dompurify');
 const { createSafeMarkdownRenderer, splitSettledMarkdownBlocks } = require('../../shared/safe-markdown');
 const { el, button } = require('./remote-dom');
 const { icon } = require('./remote-icons');
+const { getLanguageId, getLanguageDot } = require('../chat/renderer-code-highlight');
 
 const LANG_RE = /^language-([a-z0-9_+-]{1,24})$/i;
 
@@ -54,6 +55,30 @@ async function copyText(doc, value) {
   return false;
 }
 
+const copyTimers = new WeakMap();
+
+function swapGlyph(doc, control, name) {
+  const glyph = control.querySelector('[data-rp-icon]');
+  if (glyph) glyph.replaceWith(icon(doc, name, name === 'check' ? 'rp-ico--sm' : ''));
+}
+
+// A copy button says it worked, with a check in place of the copy icon, and then goes back.
+function flashCopied(doc, control, label, { done, idle }) {
+  clearTimeout(copyTimers.get(control));
+  control.setAttribute('data-copied', 'true');
+  control.setAttribute('data-copy-status', 'copied');
+  swapGlyph(doc, control, 'check');
+  label.textContent = done;
+  const timer = setTimeout(() => {
+    control.removeAttribute('data-copied');
+    control.removeAttribute('data-copy-status');
+    swapGlyph(doc, control, 'copy');
+    label.textContent = idle;
+  }, 1200);
+  if (timer && typeof timer.unref === 'function') timer.unref();
+  copyTimers.set(control, timer);
+}
+
 function languageOf(codeNode) {
   const cls = String((codeNode && codeNode.getAttribute && codeNode.getAttribute('class')) || '');
   for (const token of cls.split(/\s+/)) {
@@ -77,38 +102,35 @@ function enhanceFragment(doc, fragment, { jt: translate } = {}) {
     const copy = button(doc, {
       id: 'copy-code',
       plain: true,
-      className: 'rp-copybtn',
+      className: 'inv-codeblock-copy',
       ariaLabel: jt('remote.pwa.md.copyCode', 'Copy code'),
       children: [icon(doc, 'copy'), label],
     });
     copy.addEventListener('click', () => {
       void copyText(doc, (code || pre).textContent || '').then((ok) => {
-        if (!ok) return;
-        copy.setAttribute('data-copied', 'true');
-        label.textContent = jt('remote.pwa.md.copied', 'Copied');
-        const resetTimer = setTimeout(() => {
-          copy.removeAttribute('data-copied');
-          label.textContent = jt('remote.pwa.md.copy', 'Copy');
-        }, 1200);
-        if (resetTimer && typeof resetTimer.unref === 'function') resetTimer.unref();
+        if (ok) flashCopied(doc, copy, label, { done: jt('remote.pwa.md.copied', 'Copied'), idle: jt('remote.pwa.md.copy', 'Copy') });
       });
     });
-    const wrap = el(doc, 'div', { className: 'rp-codewrap' }, [
-      el(doc, 'div', { className: 'rp-codehead' }, [el(doc, 'span', { text: lang }), copy]),
+    const language = el(doc, 'span', { className: 'markdown-code-language inv-codeblock-language', text: lang });
+    language.style.setProperty('--lang-dot', getLanguageDot(getLanguageId(lang)));
+    const block = el(doc, 'div', { className: 'markdown-code-block inv-codeblock-wrap' }, [
+      el(doc, 'div', { className: 'rp-codehead markdown-code-header inv-codeblock-toolbar' }, [language, copy]),
     ]);
+    // The outer box carries the desktop's Markdown scope, which its code tokens and language dot are written under.
+    const wrap = el(doc, 'div', { className: 'rp-codewrap chat-bubble-markdown' }, [block]);
     pre.parentNode.insertBefore(wrap, pre);
-    wrap.appendChild(pre);
+    block.appendChild(pre);
   }
 }
 
 // Returns a fragment of sanitised nodes for `text`. Anything that cannot be rendered is shown as plain text.
 function renderMarkdown(doc, text, options = {}) {
   const source = typeof text === 'string' ? text : '';
-  const fragment = safeRenderer.render(source, { document: doc });
+  const fragment = safeRenderer.render(source, { document: doc, breaks: true });
   if (!fragment) return textFragment(doc, source);
   const adopted = fragment.ownerDocument === doc ? fragment : doc.adoptNode(fragment);
   if (options.enhance !== false) enhanceFragment(doc, adopted, options);
   return adopted;
 }
 
-module.exports = { renderMarkdown, splitSettledMarkdownBlocks, copyText };
+module.exports = { renderMarkdown, splitSettledMarkdownBlocks, copyText, flashCopied };

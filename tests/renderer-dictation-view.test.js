@@ -167,3 +167,11 @@ test('a generic field gets the live line above itself and the first-use popover 
   assert.ok(doc.querySelector('.team-composer > .composer-dictation-popover'), 'anchored on the nearest ancestor that holds the field');
   view.closeSetup();
 });
+
+test('first-use popover says Local only refused the download', () => {
+  const { doc, button } = composer();
+  view.openSetup(button, { getState: () => ({ state: 'failed', error: { reason: 'local_only' } }), api: {} });
+  const pop = doc.querySelector('.composer-dictation-popover');
+  assert.match(pop.textContent, /Local only is on, so Jenny downloads nothing\./);
+  doc.dispatchEvent(new doc.defaultView.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+});

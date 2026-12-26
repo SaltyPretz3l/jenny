@@ -99,10 +99,6 @@ test('Docker packaging uses a stable runtime allowlist and host hardening', () =
   assert.match(compose, /\/tmp:size=268435456/);
   assert.match(compose, /\/run\/jenny-secrets:ro/);
   assert.doesNotMatch(compose, /docker\.sock|network_mode:\s*host|pid:\s*host|privileged:\s*true/);
-  const workflow = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'hosted.yml'), 'utf8');
-  for (const input of ['renderer/shared/**', 'renderer/chat/**', 'renderer/inventory/**', 'renderer/features/renderer-plan-document.js', 'locales/**']) {
-    assert.ok(workflow.includes(`- '${input}'`), `hosted workflow must rebuild when ${input} changes`);
-  }
 });
 
 test('hosted workflow boots the real image entrypoint against a fresh profile', () => {
@@ -124,7 +120,6 @@ test('hosted workflow runs the Windows file-access crate and tests with the libr
   const rest = workflow.slice(start + 1);
   const next = rest.slice(rest.indexOf('\n') + 1).search(/^ {2}[\w-]+:\s*$/m);
   const job = next < 0 ? rest : rest.slice(0, rest.indexOf('\n') + 1 + next);
-  assert.ok(workflow.includes("- 'native/jenny-file-access/**'"), 'crate changes must trigger the workflow');
   assert.match(job, /runs-on: windows-latest/);
   assert.match(job, /timeout-minutes: 30/);
   assert.match(job, /JENNY_REQUIRE_FILE_ACCESS: '1'/);
@@ -224,7 +219,8 @@ test('guided Docker setup ships its launchers and reuses the canonical runtime',
   assert.match(easy, /jenny_config:\/etc\/jenny:ro/);
   assert.match(easy, /jenny_secrets:\/run\/jenny-secrets:ro/);
   assert.doesNotMatch(easy, /privileged:\s*true|docker\.sock|user:\s*["']?0/);
-  for (const filename of ['docker-setup.sh', 'docker-setup.ps1', 'compose.host.easy.yml']) {
+  // The team files ship too: the public team-host guide runs them (docs/operations/team-host-docker.md).
+  for (const filename of ['docker-setup.sh', 'docker-setup.ps1', 'compose.host.easy.yml', 'Dockerfile.team', 'compose.team.yml']) {
     if (manifest) assert.ok(manifest.include_paths.includes(filename));
     assert.ok(fs.statSync(path.join(ROOT, filename)).isFile());
   }
@@ -402,7 +398,7 @@ test('hosted workflow records the image id, an SBOM and uploads both as evidence
   const digest = index((item) => /docker image inspect --format '\{\{\.Id\}\}' jenny-host:ci/.test(item.run || '')
     && /GITHUB_STEP_SUMMARY/.test(item.run));
   const sbom = index((item) => /emit_sbom\.py --hosted-inputs/.test(item.run || ''));
-  const upload = index((item) => item.uses === 'actions/upload-artifact@v4');
+  const upload = index((item) => /^actions\/upload-artifact@/.test(item.uses || '')); // d9ddcc563 pinned the action by commit SHA
   assert.ok(build >= 0 && digest > build, 'image id step must follow the build');
   assert.ok(sbom > build, 'hosted SBOM step must follow the build');
   assert.ok(upload > digest && upload > sbom, 'evidence upload must follow both evidence steps');

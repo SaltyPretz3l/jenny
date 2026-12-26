@@ -13,6 +13,35 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
+  /* An open Artifacts pane follows the chat (owner, 2026-12-23): it closes on the way to a chat that has none and comes
+   * back with the next chat that has some, unless another view is open by then. One the user opened in an empty chat
+   * stays, and with two panes on screen a click between them never moves the layout.
+   * d = { count(sessionId) -> number | null (not loaded yet), isShown(), isDetailOpen(), isSplit(), close(), open() } */
+  function createArtifactsFollow(d) {
+    let waiting = null; // the chat just shown, until its messages are counted
+    let fromEmpty = false;
+    let putAway = false;
+    function settle() {
+      if (waiting === null) return;
+      const count = d.count(waiting);
+      if (count === null) return;
+      waiting = null;
+      if (d.isSplit()) return;
+      if (count === 0) {
+        if (!d.isShown() || fromEmpty) return;
+        putAway = true;
+        d.close();
+      } else if (putAway) {
+        putAway = false;
+        if (!d.isDetailOpen()) d.open();
+      }
+    }
+    return {
+      chatChanged(from, to) { fromEmpty = d.count(from) === 0; waiting = to; settle(); },
+      counted(sessionId) { if (sessionId === waiting) settle(); },
+    };
+  }
+
   /* o = { state, windowRef, documentRef, getArtifactBridge() -> shell artifact bridge, applyViewChrome(),
    *       appendClientLog(), registerCleanup() } */
   function composeChatWorkbench(o) {
@@ -226,9 +255,24 @@
     // badges are read again for that chat (a closed drawer has nothing else to repaint them).
     // Another chat: a maximized detail pane goes back to its column first (row 206: Maximize ends on a chat switch).
     let focusedSession = currentSession();
+    const follow = createArtifactsFollow({
+      count: (id) => o.getArtifactBridge()?.countSessionArtifacts?.(id) ?? null,
+      isShown: () => controller?.isViewVisible?.('artifacts') === true,
+      isDetailOpen: () => controller?.getDrawerState?.()?.open === true,
+      isSplit: () => doc.querySelectorAll('#chatView > .chat-pane').length > 1,
+      close: () => controller.collapseDrawer(),
+      open: () => controller.openView('artifacts', { overlay: false }),
+    });
+    const onArtifactsCounted = (event) => { if (controller?.isMounted()) follow.counted(String(event?.detail?.sessionId || '')); };
+    win.addEventListener?.('jenny:artifacts-counted', onArtifactsCounted);
     const onFocusedChat = () => {
       if (!controller?.isMounted()) return;
-      if (focusedSession !== currentSession()) { focusedSession = currentSession(); controller.restoreDetail?.(); }
+      if (focusedSession !== currentSession()) {
+        const from = focusedSession;
+        focusedSession = currentSession();
+        controller.restoreDetail?.();
+        follow.chatChanged(from, focusedSession);
+      }
       win.rendererSessionRail?.syncHosts?.();
       syncSessionOwner();
       onSignals();
@@ -263,6 +307,7 @@
       win.removeEventListener?.('jenny:focused-chat-changed', onFocusedChat);
       win.removeEventListener?.('jenny:side-signals-changed', onSignals);
       win.removeEventListener?.('jenny:artifacts-arrived', onArtifactsArrived);
+      win.removeEventListener?.('jenny:artifacts-counted', onArtifactsCounted);
       win.removeEventListener?.('focus', onWindowFocus);
       stopChangesWatch?.();
       try { stopPendingEvents?.(); } catch (_error) { /* best-effort */ }
@@ -276,5 +321,5 @@
     return { mount, getController: () => controller };
   }
 
-  return { composeChatWorkbench };
+  return { composeChatWorkbench, createArtifactsFollow };
 });

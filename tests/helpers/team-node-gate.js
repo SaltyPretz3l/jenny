@@ -14,8 +14,21 @@ const { model } = require('../server/helpers/team-engine-fixture');
 const { chatTurn, gatewayChat, message, startTwoProcess, until } = require('./team-node-two-process');
 
 const SECOND = 1000;
-const MINUTE = 60 * SECOND;
-const SESSION = 'session_general_1';
+const PROJECT = 'project_gate';
+
+// A project conversation the owner, the agent's member and the node host may all read: a conversation's turn is
+// served only by a node whose member may read it (JB-234).
+async function sharedConversation(h) {
+  const owner = h.seats.owner.member_id;
+  assert.equal((await h.m.store.createProject({ actorMemberId: owner, projectId: PROJECT })).ok, true);
+  for (const memberId of [h.seats.member.member_id, h.m.nodeHostId()]) {
+    assert.equal((await h.m.store.addProjectMember({ actorMemberId: owner, projectId: PROJECT, memberId, role: 'writer' })).ok, true);
+  }
+  const sessionStore = h.m.fx.backends[0].backend.sessionStore;
+  const id = sessionStore.createSession({ title: 'Gate' }).id;
+  assert.ok(sessionStore.updateSession(id, { project_id: PROJECT }));
+  return id;
+}
 
 // The host, the member's node online, and a turn whose answer has two chunks at the gateway: the engine
 // sends `first`, then `reply`, and holds the answer open.
@@ -27,14 +40,15 @@ async function twoChunks(t, { prompt, reply }) {
   await until(() => h.m.scheduler.listNodes().some((node) => node.online), 'the agent\'s node is online');
   const [node] = h.m.scheduler.listNodes();
   assert.equal(node.node_id, nodeIdFor(h.seats.member.device_id), 'the node id is the fixed function of its device');
-  const turn = await h.m.pool.turnRoute.acquire(chatTurn(h.seats.owner, SESSION));
+  const session = await sharedConversation(h);
+  const turn = await h.m.pool.turnRoute.acquire(chatTurn(h.seats.owner, session));
   const chat = gatewayChat(h.m, turn.token, message(prompt));
   await until(() => chat.state.text.includes('first'), 'the first chunk reaches the gateway');
   await h.agent.send('write', { text: reply });
   await until(() => chat.state.text.includes(reply), 'the second chunk reaches the gateway');
   const [lease] = h.m.scheduler.listLeases();
   assert.equal(h.m.scheduler.listJobs()[0].state, 'streaming');
-  return { h, clock, events, node: node.node_id, turn, chat, leaseId: lease.lease_id };
+  return { h, clock, events, node: node.node_id, turn, chat, leaseId: lease.lease_id, session };
 }
 
 const sweep = (g) => g.h.m.scheduler.sweep(g.clock());
@@ -44,7 +58,7 @@ const sweep = (g) => g.h.m.scheduler.sweep(g.clock());
 // send goes to another node, nothing was replayed, and no prompt, reply, token or key reached a log
 // line, a usage row or a pool event.
 async function assertFailedAndRetriedElsewhere(g, { reason, prompt, reply }) {
-  const { h, clock } = g;
+  const { h } = g;
   const scheduler = h.m.scheduler;
   await until(() => g.chat.state.closed, 'the gateway answer ends');
   const lease = scheduler.getLease(g.leaseId);
@@ -62,11 +76,12 @@ async function assertFailedAndRetriedElsewhere(g, { reason, prompt, reply }) {
       slots: 1, models: [model('alpha')] });
     assert.equal(back.node_id, g.node);
   }
-  await assert.rejects(h.m.pool.turnRoute.acquire(chatTurn(h.seats.owner, SESSION)), { reason: 'no_eligible_node' });
+  await assert.rejects(h.m.pool.turnRoute.acquire({ ...chatTurn(h.seats.owner, g.session), wait: false }), { reason: 'no_eligible_node' },
+    'an automatic ask does not try it again');
 
   // Another node: the new send goes there and completes.
   const other = h.m.node({ models: [model('alpha')] });
-  const retry = await h.m.pool.turnRoute.acquire(chatTurn(h.seats.owner, SESSION));
+  const retry = await h.m.pool.turnRoute.acquire(chatTurn(h.seats.owner, g.session));
   const retryLease = scheduler.listLeases().find((entry) => entry.state === 'active');
   assert.equal(retryLease.node_id, other.nodeId, 'the new send goes to the other node');
   const chat = gatewayChat(h.m, retry.token, message(prompt));
@@ -77,12 +92,9 @@ async function assertFailedAndRetriedElsewhere(g, { reason, prompt, reply }) {
   assert.ok(chat.state.text.includes('[DONE]'));
   assert.equal(scheduler.listJobs().filter((entry) => entry.lease_id === g.leaseId).length, 1, 'still one job for the failed turn');
 
-  // Ten minutes on, the exclusion is over: with the other node paused, the failed node serves the conversation.
-  clock.advance(10 * MINUTE);
-  for (const node of scheduler.listNodes()) scheduler.touchNode(node.node_id);
-  sweep(g);
+  // Still excluded, but the only one left: a person's next ask is the retry.
   scheduler.setNodePaused(other.nodeId, { on: true });
-  const later = await h.m.pool.turnRoute.acquire(chatTurn(h.seats.owner, SESSION));
+  const later = await h.m.pool.turnRoute.acquire(chatTurn(h.seats.owner, g.session));
   assert.equal(scheduler.listLeases().find((entry) => entry.state === 'active').node_id, g.node);
   later.release({ ok: false });
 
@@ -94,4 +106,4 @@ async function assertFailedAndRetriedElsewhere(g, { reason, prompt, reply }) {
   return { reason };
 }
 
-module.exports = { SECOND, assertFailedAndRetriedElsewhere, sweep, twoChunks };
+module.exports = { sharedConversation, SECOND, assertFailedAndRetriedElsewhere, sweep, twoChunks };

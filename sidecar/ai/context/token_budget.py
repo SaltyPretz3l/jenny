@@ -526,6 +526,11 @@ class BudgetTracker:
                 return "diminishing_returns"
         return None
 
+    def restart_progress_window(self) -> None:
+        """Judge progress afresh, once the loop has spent its one safe recovery step."""
+        self._progress_tokens = []
+        self._made_tool_progress = []
+
     def check_should_continue(self) -> bool:
         return self.stop_reason() is None
 

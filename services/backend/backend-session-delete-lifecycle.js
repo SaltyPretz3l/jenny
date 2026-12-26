@@ -1,6 +1,8 @@
 const { deleteSession } = require('./backend-sessions');
 const { purgeSessionMemories } = require('./backend-memory');
 const { purgeConversationIndex } = require('./conversation-index-pump');
+const { helpersOf } = require('./helper-session-list');
+const { turnRootsEnabled } = require('../session-runtime/helper-root');
 const {
   CANCEL_REASON_SESSION_DELETE,
   createCancellationError,
@@ -33,10 +35,36 @@ async function closeBrowserPage(service, sessionId) {
   try { await service.toolExecutor?.computerUse?.forgetChat?.(sessionId); } catch (_error) { /* as above */ }
 }
 
+// Row 257 section 8.3: a deleted chat takes its unpromoted helper sessions with it. Their work
+// was cancelled with the parent's subtree and their lineage retired with it; a helper that
+// still cannot be deleted stays a hidden helper and is logged, never promoted to a chat.
+async function deleteHelperSessionsOf(service, parentSessionId, options) {
+  let helpers;
+  try { helpers = helpersOf(service.sessionStore, parentSessionId); } catch (_error) { return; }
+  for (const helper of helpers) {
+    let result;
+    try { result = await deleteSessionWithQuiescence(service, helper.id, options); }
+    catch (error) { result = { deleted: false, reason: error?.message || 'delete_failed' }; }
+    if (result?.deleted === false) {
+      service._emitServiceLog?.('WARN', 'lifecycle.helper_session_delete_refused',
+        { sessionId: helper.id, parentSessionId, reason: result.reason || 'delete_refused' });
+    }
+  }
+}
+
+// Row 257 Wave 4: `helperWorktrees` says what happens to the edits of writing helpers that wait in worktrees: 'ask'
+// (the owner's own delete) refuses and lists them, 'discard' drops them, and 'keep' (any other caller, the default)
+// leaves them on disk as ordinary worktrees. An unchanged worktree is always removed.
 async function deleteSessionWithQuiescence(service, sessionId, options = {}) {
   const normalizedSessionId = String(sessionId || '').trim();
   const onlyIfIdle = options?.onlyIfIdle === true;
   const refused = (reason) => ({ object: 'session', id: normalizedSessionId, deleted: false, reason });
+  const worktreeChoice = ['ask', 'discard'].includes(options?.helperWorktrees) ? options.helperWorktrees : 'keep';
+  if (worktreeChoice === 'ask') {
+    const waiting = service.helperWorktrees?.waitingFor(normalizedSessionId) || [];
+    if (waiting.length) return { ...refused('helper_worktrees'), helper_worktrees: waiting };
+  }
+  const settleWorktree = service.helperWorktrees?.beforeDelete(normalizedSessionId, worktreeChoice) || null;
   if (onlyIfIdle) {
     const session = service.sessionStore.getSession(normalizedSessionId);
     if (!session) return refused('not_found');
@@ -68,6 +96,7 @@ async function deleteSessionWithQuiescence(service, sessionId, options = {}) {
       runtimeWait = typeof service.sessionRuntime.cancelSessionAndWait === 'function'
         ? service.sessionRuntime.cancelSessionAndWait(normalizedSessionId, {
           reason: 'session_deleted', timeoutMs: 5_000, deletionHandle: deletion,
+          ...(turnRootsEnabled(service) ? { cascade: true } : {}),
         })
         : Promise.resolve({ ok: false, reason: 'runtime_cancellation_unavailable' });
     }
@@ -124,6 +153,8 @@ async function deleteSessionWithQuiescence(service, sessionId, options = {}) {
       void purgeConversationIndex(service, normalizedSessionId);
       void closeBrowserPage(service, normalizedSessionId);
       service.subagentControl?.invalidateSession?.(normalizedSessionId, 'session_deleted');
+      await settleWorktree?.();
+      await deleteHelperSessionsOf(service, normalizedSessionId, { helperWorktrees: worktreeChoice });
     }
     return committed.result;
   } catch (error) {

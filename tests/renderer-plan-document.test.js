@@ -169,7 +169,7 @@ test('plan document controller mounts decisions, focuses Build it, and submits b
   assert.equal(host.querySelector('[data-plan-decision="approved_auto"]').textContent.trim(), 'Build it, auto mode');
   assert.equal(require('../locales/en.json')['chat.planDocument.buildWithoutAsking'], 'Build it, auto mode');
   assert.equal(dom.window.document.activeElement.dataset.planDecision, 'approved');
-  assert.equal(host.querySelector('[data-plan-drag-handle]').title, 'Drag to reorder step');
+  assert.deepEqual([host.querySelector('[data-plan-drag-handle]').title, host.querySelectorAll('[data-plan-drag-handle] svg circle').length], ['Drag to reorder step', 6]); // a grip, not an arrow
   assert.equal(host.querySelector('[data-plan-remove-step]').title, 'Remove this step');
 
   host.querySelector('[data-plan-decision="feedback"]').click();

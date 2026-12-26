@@ -16,7 +16,7 @@ const MINUTE = 60_000;
 // The conversation module alone over a fake project store whose every call must pass main's own check, with names
 // cleaned as the tab's own context does. `restore` is registered with t.after so a failed assertion still puts the
 // globals back.
-function mount(t, { role = 'writer', teamRole = 'member', answers = {}, open = { ok: true, snapshot: snapshot() }, projectName = 'jenny-site', hold = false, teamState = 'online', gpus, clipboard, board, keepSide = false } = {}) {
+function mount(t, { role = 'writer', teamRole = 'member', answers = {}, open = { ok: true, snapshot: snapshot() }, projectName = 'jenny-site', hold = false, teamState = 'online', gpus, clipboard, board, keepSide = false, keepView = false } = {}) {
   const dom = new JSDOM('<!doctype html><body><div id="root"></div></body>', { pretendToBeVisual: true });
   const saved = ['window', 'document', 'inventory', 'inventoryTextField', 'markdownUtils'].map((k) => [k, globalThis[k]]);
   globalThis.window = dom.window;
@@ -27,7 +27,8 @@ function mount(t, { role = 'writer', teamRole = 'member', answers = {}, open = {
   dom.window.markdownUtils = require('../../renderer/shared/markdown-utils');
   globalThis.markdownUtils = dom.window.markdownUtils;
   // `keepSide`: the column module stays loaded, so the tab it remembers per conversation carries over (row 223 Phase 2).
-  for (const name of ['exec-live', 'stream-markdown', 'project-box', 'project-conversation', 'project-conversation-parts', 'project-approvals', 'project-column', 'project-timeline', ...(keepSide ? [] : ['project-side', 'project-thread'])]) delete require.cache[require.resolve(`../../renderer/team/renderer-team-${name}`)];
+  // `keepView`: the conversation module stays loaded too, so a chat left and opened again keeps what is on its way.
+  for (const name of ['exec-live', 'stream-markdown', 'project-box', ...(keepView ? [] : ['project-conversation']), 'project-conversation-parts', 'project-approvals', 'project-column', 'project-timeline', ...(keepSide ? [] : ['project-side', 'project-thread'])]) delete require.cache[require.resolve(`../../renderer/team/renderer-team-${name}`)];
   const { createConversation } = require('../../renderer/team/renderer-team-project-conversation');
   const { clean } = require('../../renderer/team/renderer-team-project-column');
   // The team's GPU list as the store reads it: absent (not read yet) unless the case gives one.

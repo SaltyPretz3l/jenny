@@ -164,7 +164,7 @@ describe('project slots', () => {
     assert.equal(h.calls.readProjectText.length, 0);
   });
 
-  test('Open in IDE for a project slot re-enters the open-file event with its project id and never the OS app', async (t) => {
+  test('Open in Workspace for a project slot re-enters the open-file event with its project id and never the OS app', async (t) => {
     const h = makeHarness(t);
     await h.controller.openFilePreviewTarget({ projectId: 'p-notes', path: 'a.md', line: 3 });
     h.host.querySelector('[data-file-preview-open-ide]').dispatchEvent(new h.dom.window.MouseEvent('click', { bubbles: true, cancelable: true }));

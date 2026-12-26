@@ -190,7 +190,35 @@ async function resolveContainedCwd(root, rel, { fs = nodeFs.promises, pathImpl =
   return { ok: true, cwd: real };
 }
 
+// On Windows node-pty creates the shell process after spawn() has returned, from a worker event, so a folder Windows
+// refuses (one over 260 characters) would end the whole app as an uncaught exception. Resolves null once the process
+// exists, else its error with the dead terminal closed. null (no promise) when the shell already runs.
+function watchLateStart(pty) {
+  const agent = pty?._agent;
+  const connect = agent?._completePtyConnection;
+  if (typeof connect !== 'function' || !agent._pendingPtyInfo) return null;
+  return new Promise((resolve) => {
+    agent._completePtyConnection = () => {
+      try {
+        connect.call(agent);
+        resolve(null);
+      } catch (error) {
+        closeUnstarted(pty);
+        resolve(error);
+      }
+    };
+  });
+}
+
+// pty.kill() waits for a first output that never comes from a shell that did not start; the agent's own kill closes it
+// now and drops a start still waiting.
+function closeUnstarted(pty) {
+  try { pty._agent.kill(); } catch (_error) { /* nothing was started */ }
+}
+
 module.exports = {
+  closeUnstarted,
+  watchLateStart,
   detectProfiles,
   defaultProfileId,
   spawnCandidates,

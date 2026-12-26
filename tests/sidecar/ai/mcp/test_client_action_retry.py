@@ -59,6 +59,31 @@ def test_read_action_is_replayed_after_reconnect(monkeypatch: pytest.MonkeyPatch
     assert result.metadata["mcp_retry_count"] == 1
 
 
+@pytest.mark.parametrize(("action", "calls"), [("delete", 1), ("list", 2)])
+def test_an_error_the_server_answered_never_restarts_it(
+    monkeypatch: pytest.MonkeyPatch, action: str, calls: int,
+) -> None:
+    # The local tools server owns the background jobs: a refused fourth job restarted it
+    # and killed the three that were running (live gates 2026-12-22).
+    refused = MCPError(
+        code=CMP_MCP_SERVER_FAILED,
+        message="background process capacity is limited to 3",
+        retryable=True,
+        response_received=True,
+    )
+    first = _FakeTransport("docs", _actioned_tools(), failures=[refused, refused])
+    second = _FakeTransport("docs", _actioned_tools())
+    client = _configured_client(monkeypatch, [first, second])
+
+    with pytest.raises(MCPError) as raised:
+        client.execute_tool("mcp__docs__worktree", {"action": action})
+
+    assert raised.value is refused
+    assert first.closed is False
+    assert len(first.calls) == calls
+    assert second.calls == []
+
+
 def test_write_action_is_never_replayed(monkeypatch: pytest.MonkeyPatch) -> None:
     first, second = _transport_pair("mcp server 'docs' response timed out")
     client = _configured_client(monkeypatch, [first, second])

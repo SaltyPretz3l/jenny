@@ -1,0 +1,189 @@
+/* Team tab: the Live tab (row 271, docs/plans/TEAM_LIVE_VIEW_AND_MOTION_SPEC_2026-12-22.md): the bar, the stage's layers
+ * and states, the footer and the wide column. The only motion is a new version fading in over the old one, on the motion
+ * tokens, which are zero under reduced motion. */
+.team-live {
+  min-inline-size: 0;
+}
+
+.team-live__bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  border-block-end: 1px solid var(--line);
+}
+
+.team-live__file {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-inline-size: 0;
+  font-weight: 500;
+}
+
+.team-live__name,
+.team-live__kind {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* The name keeps its room: the kind takes only what is left, and when its word does not fit it wraps out of sight
+   (the empty item holds the first line). */
+.team-live__kind {
+  display: flex;
+  flex: 1000 1 0;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  min-inline-size: 0;
+  max-inline-size: max-content;
+  max-block-size: 1lh;
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
+}
+
+.team-live__kind::before {
+  content: "";
+  inline-size: 0;
+  block-size: 1lh;
+}
+
+.team-live__bar > .btn[aria-pressed="true"] {
+  color: var(--text-primary);
+  background: var(--bg-surface-2);
+}
+
+.team-live__bar > .btn[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.team-live__gap {
+  flex: 1;
+}
+
+.team-live__bar > .status-dot,
+.team-live__bar > .btn:not(.team-live__file) {
+  flex: none;
+}
+
+/* The display on the classes above must not undo `hidden`. */
+.team-live__bar > [hidden],
+.team-live__foot > [hidden],
+.team-live__foot[hidden],
+.team-live__state[hidden] {
+  display: none;
+}
+
+.team-live__stage {
+  position: relative;
+  flex: 1;
+  min-block-size: 0;
+  overflow: hidden;
+  background: var(--bg-base);
+}
+
+.team-live__layers {
+  position: absolute;
+  inset: 0;
+}
+
+.team-live__layer {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  inline-size: 100%;
+  block-size: 100%;
+  border: 0;
+  background: var(--bg-base);
+}
+
+/* The incoming version loads hidden, over the old one, until it is ready. */
+.team-live__layer--pending {
+  visibility: hidden;
+}
+
+.team-live__layer--in {
+  animation: team-live-in var(--motion-duration-emphasis) var(--motion-ease-emphasis) both;
+}
+
+@keyframes team-live-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* A page with no background of its own is drawn on the browser's page colour, as it would be in a browser. */
+.team-live__page {
+  color-scheme: light;
+  background: Canvas;
+}
+
+.team-live__layers[data-pointing] .team-live__image,
+.team-live__layers[data-pointing] .team-live__model canvas {
+  cursor: crosshair;
+}
+
+.team-live__image {
+  padding: var(--space-4);
+  object-fit: contain;
+}
+
+.team-live__model canvas {
+  cursor: grab;
+  touch-action: none;
+}
+
+.team-live__model canvas:active {
+  cursor: grabbing;
+}
+
+.team-live__state {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: var(--space-6);
+  overflow: auto;
+}
+
+.team-live__state > .team-preview__state {
+  margin: auto;
+}
+
+.team-live__foot {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  font-size: var(--font-size-footnote);
+  color: var(--text-secondary);
+  border-block-start: 1px solid var(--line);
+}
+
+.team-live__text {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.team-live__notloaded:empty,
+.team-live__version:empty {
+  display: none;
+}
+
+/* The file menu holds up to 60 files. */
+.team-live-menu {
+  max-block-size: 60vh;
+  overflow-y: auto;
+}
+
+/* Make wider: the chat keeps a readable column and the view takes the rest. */
+.team-conv--channel[data-work][data-live-wide="true"] {
+  --team-side: 62%;
+}

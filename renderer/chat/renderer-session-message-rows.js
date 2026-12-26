@@ -13,8 +13,9 @@
   // turn's user anchor when a turn admitted the message) and the discard receipt (kind
   // session_message_receipt). Both project to ONE row kind, `session_message`, whose payload
   // carries the disposition. The body, the source title and the project name are untrusted:
-  // every string goes through escapeHtml, the body is plain text (newlines kept by CSS),
-  // never markdown. Pending arrivals (queued / waiting / excluded) are NOT timeline rows;
+  // every string goes through escapeHtml, the body is plain text (newlines kept by CSS).
+  // The one exception is a helper's report body, which goes through the same sanitizing
+  // markdown renderer as an answer. Pending arrivals (queued / waiting / excluded) are NOT timeline rows;
   // they live in the composer backlog and its Review dialog.
   const KIND_INCLUDED = 'session_message';
   const KIND_RECEIPT = 'session_message_receipt';
@@ -120,6 +121,8 @@
       getSessions: pick('getSessions') || (() => []),
       getProjectName: pick('getProjectName') || (() => ''),
       formatTime: pick('formatTime') || defaultFormatTime,
+      renderMarkdown: typeof given.renderMarkdown === 'function' ? given.renderMarkdown
+        : (globalThis.markdownUtils || requireOptional('../shared/markdown-utils'))?.renderMarkdown,
       actionButton: typeof given.actionButton === 'function' ? given.actionButton
         : (globalThis.inventoryActionButton || requireOptional('../inventory/action-button')),
     };
@@ -141,7 +144,10 @@
       ? jt('projects.switcher.generalName', 'General')
       : str(deps.getProjectName(projectId));
     if (!session || replaced) {
-      return { available: false, sessionId: '', title: jt('chat.sessionMessage.deletedChat', 'Deleted chat'), projectName };
+      // A helper is never in the chat list, so its absence does not mean it was deleted.
+      const title = !replaced && sessionId.startsWith('sess_child_') ? jt('chat.sessionMessage.helper', 'a helper')
+        : jt('chat.sessionMessage.deletedChat', 'Deleted chat');
+      return { available: false, sessionId: '', title, projectName };
     }
     return {
       available: true,
@@ -255,7 +261,7 @@
       + `${statusMarkup(deps, row)}</section>`;
   }
 
-  /** The report card (cp5b-1): "Report from {child}", the outcome word, the plain answer, the clipped marker
+  /** The report card (cp5b-1): "Report from {child}", the outcome word, the answer, the clipped marker
    *  and an Open chat link while the child exists. The persisted row and its state line are the message's own. */
   function buildReportMarkup(row, payload, envelope, deps) {
     const { escapeHtml } = deps;
@@ -274,7 +280,7 @@
     const sentAt = deps.formatTime(envelope.created_at);
     const meta = [source.projectName, sentAt].filter(Boolean).map((part) => `· ${part}`).join(' ');
     const outcomeMarkup = outcome.word
-      ? `<span class="session-message-outcome" data-tone="${escapeHtml(outcome.tone)}">${escapeHtml(`· ${outcome.word}`)}</span>` : '';
+      ? `<span class="session-message-outcome" data-tone="${escapeHtml(outcome.tone)}">${escapeHtml(outcome.word)}</span>` : '';
     const clipped = wording && wording.isReportClipped(envelope)
       ? `<div class="session-message-clipped">${escapeHtml(wording.reportClippedText())}</div>` : '';
     const openChat = source.available && wording
@@ -288,7 +294,9 @@
       + ` data-report-outcome="${escapeHtml(outcome.outcome)}"`
       + ` aria-label="${escapeHtml(wording ? wording.reportCardAria(source.title) : source.title)}">`
       + `<div class="session-message-header">${chip}${outcomeMarkup}${meta ? `<span class="session-message-meta">${escapeHtml(meta)}</span>` : ''}</div>`
-      + `<div class="session-message-body" dir="auto">${escapeHtml(payload.content)}</div>${clipped}`
+      + (deps.renderMarkdown
+        ? `<div class="session-message-body chat-bubble-markdown" dir="auto">${deps.renderMarkdown(payload.content, { breaks: true })}</div>`
+        : `<div class="session-message-body" dir="auto">${escapeHtml(payload.content)}</div>`) + clipped
       + `${statusMarkup(deps, row, openChat)}</section>`;
   }
 

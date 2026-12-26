@@ -86,7 +86,8 @@ function skipReasonFor(fileName, filePath, fsImpl) {
   return '';
 }
 
-function scanExternalModelLocations({
+// Asynchronous (JB-324): up to 4,000 entries and 5 s of disk must not hold the main process.
+async function scanExternalModelLocations({
   locations = null,
   homedir = '',
   env = process.env,
@@ -102,9 +103,7 @@ function scanExternalModelLocations({
   const roots = Array.isArray(locations)
     ? locations
     : defaultExternalLocations({ homedir, env, platform });
-  const realpathFn = fsImpl.realpathSync && fsImpl.realpathSync.native
-    ? fsImpl.realpathSync.native
-    : fsImpl.realpathSync;
+  const fsp = fsImpl.promises;
 
   const candidates = [];
   const skipped = [];
@@ -124,9 +123,9 @@ function scanExternalModelLocations({
     let rootStat;
     let rootReal;
     try {
-      rootStat = fsImpl.lstatSync(loc.dir);
+      rootStat = await fsp.lstat(loc.dir);
       if (!rootStat.isDirectory()) continue;
-      rootReal = realpathFn(loc.dir);
+      rootReal = await fsp.realpath(loc.dir);
       if (!isLocalAbsolutePath(rootReal, { platform })) continue;
     } catch (_error) {
       continue;
@@ -144,7 +143,7 @@ function scanExternalModelLocations({
       const { dir, depth } = queue.shift();
       let dirEntries;
       try {
-        dirEntries = fsImpl.readdirSync(dir, { withFileTypes: true });
+        dirEntries = await fsp.readdir(dir, { withFileTypes: true });
       } catch (_error) {
         continue;
       }
@@ -163,7 +162,7 @@ function scanExternalModelLocations({
         const fullPath = path.join(dir, name);
         let lstat;
         try {
-          lstat = fsImpl.lstatSync(fullPath);
+          lstat = await fsp.lstat(fullPath);
         } catch (_error) {
           continue;
         }
@@ -171,7 +170,7 @@ function scanExternalModelLocations({
         if (lstat.isDirectory()) {
           if (depth < maxDepth) {
             try {
-              const dirReal = realpathFn(fullPath);
+              const dirReal = await fsp.realpath(fullPath);
               const dirKey = normalizePathKey(dirReal, platform);
               if (isWithinRoot(dirReal, rootReal, platform) && !visitedDirs.has(dirKey)) {
                 visitedDirs.add(dirKey);
@@ -194,12 +193,12 @@ function scanExternalModelLocations({
         let targetReal;
         let targetStat;
         try {
-          targetReal = realpathFn(fullPath);
+          targetReal = await fsp.realpath(fullPath);
           if (!isLocalAbsolutePath(targetReal, { platform }) || !isWithinRoot(targetReal, rootReal, platform)) {
             pushSkipped(name, loc.source, 'unsafe_link_outside_root');
             continue;
           }
-          targetStat = fsImpl.statSync(targetReal);
+          targetStat = await fsp.stat(targetReal);
           if (!targetStat.isFile() || targetStat.size <= 0) {
             pushSkipped(name, loc.source, 'unreadable_or_empty');
             continue;
@@ -250,12 +249,12 @@ function scanExternalModelLocations({
             const shardName = `${prefix}-${String(part).padStart(5, '0')}-of-${totalStr}.gguf`;
             const shardPath = path.join(dir, shardName);
             try {
-              const shardReal = realpathFn(shardPath);
+              const shardReal = await fsp.realpath(shardPath);
               if (!isLocalAbsolutePath(shardReal, { platform }) || !isWithinRoot(shardReal, rootReal, platform)) {
                 shardUnsafe = true;
                 break;
               }
-              const shardStat = fsImpl.statSync(shardReal);
+              const shardStat = await fsp.stat(shardReal);
               if (!shardStat.isFile() || shardStat.size <= 0) {
                 missingShard = true;
                 break;
@@ -319,5 +318,6 @@ module.exports = {
   MAX_RESULTS,
   MAX_TIME_MS,
   defaultExternalLocations,
+  normalizePathKey,
   scanExternalModelLocations,
 };

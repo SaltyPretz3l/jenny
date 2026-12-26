@@ -321,18 +321,23 @@ function createDepPrepare({
 
   async function settle(job) {
     let outcome;
+    let close = null; // the host's record of this build: told whether its container is confirmed gone (JB-499)
+    let gone = true;
     try {
+      close = job.track?.() ?? null;
       const result = await builder({
         launcher: job.launcher, imageId: job.imageId, manifestsDirectory: job.stage, depsId: job.depsId,
         signal: job.controller.signal, timeoutMs: LIMITS.DEP_PREPARE_MAX_SECONDS * 1000,
       });
       outcome = result?.status === 'ready' ? { ok: true } : { ok: false, reason: 'team_dep_failed', touched: true };
     } catch (error) {
+      gone = error?.cleanupUnconfirmed !== true;
       const cause = typeof error?.reason === 'string' ? logCode(error.reason) : 'error_uncoded';
       const reason = REASON_SET.has(error?.reason) ? error.reason : 'team_dep_failed';
       log('WARN', 'team_dep_prepare.failed', { project_id: job.projectId, reason, cause });
       outcome = { ok: false, reason, touched: error?.depsTouched !== false };
     }
+    try { close?.(gone); } catch { log('WARN', 'team_dep_prepare.receipt_failed', { project_id: job.projectId }); }
     try { await removeStage(job.stage); } catch (error) {
       log('WARN', 'team_dep_prepare.stage_remove_failed', { project_id: job.projectId, reason: logCode(error?.depReason ?? error) });
     }
@@ -385,7 +390,7 @@ function createDepPrepare({
         await finishAudit(job, false);
         return release(hostFailure('unavailable', 'team_execution_unavailable'));
       }
-      Object.assign(job, { depsId, digest: read.digest, manifests: read.files.length, earlier: inVolume(readState(projectId)) });
+      Object.assign(job, { track: again.track, depsId, digest: read.digest, manifests: read.files.length, earlier: inVolume(readState(projectId)) });
       try {
         job.stage = writeStage(read.files);
       } catch (error) {

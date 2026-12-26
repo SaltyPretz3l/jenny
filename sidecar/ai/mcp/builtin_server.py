@@ -25,7 +25,9 @@ from sidecar.ai.host_policy import (
 )
 from sidecar.ai.mcp import builtin_server_arguments as _call_arguments
 from sidecar.ai.mcp.builtin_request_scope import (
-    TRUSTED_EXECUTION_CONTEXT_KEY, builtin_request_scope, split_call_overlay,
+    TRUSTED_EXECUTION_CONTEXT_KEY,
+    builtin_request_scope,
+    split_call_overlay,
 )
 from sidecar.ai.mcp.builtin_server_cli import (
     build_argument_parser,
@@ -41,6 +43,7 @@ from sidecar.ai.mcp.builtin_server_hosted import (
 from sidecar.ai.mcp.builtin_server_io import (
     CANCEL_NOTIFICATION_METHOD,  # noqa: F401 - stable public re-export.
     MutationQueue,
+    _is_readonly_run_command,
     configure_stdio,
     install_termination_handler,
     start_stdin_pump,
@@ -62,21 +65,22 @@ from sidecar.ai.mcp.builtin_server_protocol import (
     _error_response,
     _make_output_chunk_writer,
     _redact_error_message,  # noqa: F401 - stable public re-export.
+    _report_wait,
     _result_response,
     _safe_json_dumps,  # noqa: F401 - stable public re-export.
     _write_response,
     _write_tool_started,
 )
 from sidecar.ai.mcp.builtin_server_responses import (
-    ToolCallState, failure_response, queued_cancelled_response,
-    success_response, unexpected_failure_response,
+    ToolCallState,
+    failure_response,
+    queued_cancelled_response,
+    success_response,
+    unexpected_failure_response,
 )
 from sidecar.ai.mcp.builtin_server_startup import _build_workspace_guard, _configure_logging
 from sidecar.ai.mcp.circuit_breaker import raise_if_breaker_open
-from sidecar.ai.mcp.exceptions import (
-    CMP_MCP_PROTOCOL_FAILED,
-    CMP_MCP_TOOL_NOT_FOUND,
-)
+from sidecar.ai.mcp.exceptions import CMP_MCP_PROTOCOL_FAILED, CMP_MCP_TOOL_NOT_FOUND
 from sidecar.ai.semantic.reader import configure_catalog_reader_from_cli
 from sidecar.ai.semantic.vectors import configure_vector_matrix_cache
 from sidecar.ai.tools.assembly import (
@@ -353,31 +357,29 @@ def _execute_handler(
 ) -> object:
     """Run the handler with its abort event and output-chunk writer bound to this call."""
     trace, workspace, validated_arguments = state.trace, state.workspace, state.validated_arguments
-    # The reader thread flips this call's abort event when it sees a
-    # notifications/cancelled for message_id; long-running handlers
-    # (run_command) poll it via cancellation.current_abort_event().
+    # Long-running handlers poll the abort event set by notifications/cancelled.
     cancellation.begin_tool_call(message_id)
-    # W2-1: streaming-capable handlers (run_command) fetch this writer to
-    # emit live tool/output_chunk notifications tagged with message_id.
+    # Bind live tool/output_chunk notifications to this call.
     output_chunk_slot.begin_tool_call(_make_output_chunk_writer(message_id))
     try:
-        abort = cancellation.current_abort_event()
-        with workspace_mutation_scope(tool, workspace, side_effecting, abort, arguments=validated_arguments):
+        abort, args = cancellation.current_abort_event(), validated_arguments
+        with workspace_mutation_scope(tool, workspace, side_effecting, abort, arguments=args):
             _write_tool_started(message_id, state.operation_id or "")
             with trace.phase("execute"), observe_owned_process_invocation(
                 tool.name
             ) as process_observation:
                 state.process_observation = process_observation
-                output = run_with_change_observation(
-                    side_effecting=tool.side_effecting,
-                    tool_name=tool.name,
-                    arguments=validated_arguments,
-                    workspace=workspace,
-                    handler=lambda: tool.handler(validated_arguments, workspace),
-                    logger=logger,
-                )
+                readonly = tool.name == "run_command" and _is_readonly_run_command(args)
+                if readonly:
+                    output = tool.handler(validated_arguments, workspace)
+                else:
+                    output = run_with_change_observation(
+                        side_effecting=tool.side_effecting, tool_name=tool.name,
+                        arguments=args, workspace=workspace,
+                        handler=lambda: tool.handler(args, workspace), logger=logger,
+                    )
                 workspace.observe_mutation_tool_result(
-                    tool.name, validated_arguments, _workspace_changed_evidence(output)
+                    tool.name, args, False if readonly else _workspace_changed_evidence(output)
                 )
                 output = _call_arguments._postprocess_call_output(
                     tool_name=tool.name, scope=scope, arguments=validated_arguments, output=output,
@@ -471,18 +473,18 @@ def _dispatch_message(
     return _error_response(message_id, CMP_MCP_PROTOCOL_FAILED, f"unknown method: {method}")
 
 
+def _cancel_queued_request(request_id: Any) -> None:
+    _write_response(queued_cancelled_response(request_id, code=CMP_TOOL_COMMAND_ABORTED))
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     configure_stdio()
-    # Source-mode launches skip sidecar.__main__; frozen ones already ran this (no-op).
-    activate_optional_sites()
+    activate_optional_sites()  # Source-mode skips __main__; frozen ones already ran (no-op).
     parser = build_argument_parser()
+    levels = ("debug", "info", "warn", "warning", "error")
+    parser.add_argument("--diagnostics-log-level", choices=levels, default="info")
     parser.add_argument(
-        "--diagnostics-log-level", choices=("debug", "info", "warn", "warning", "error"),
-        default="info",
-    )
-    parser.add_argument(
-        "--diagnostics-capture-mode", choices=("redacted", "sanitized_snippets"),
-        default="redacted",
+        "--diagnostics-capture-mode", choices=("redacted", "sanitized_snippets"), default="redacted"
     )
     args = parser.parse_args(list(argv) if argv is not None else None)
     try:
@@ -555,10 +557,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         _write_response(response)
 
     executor = ThreadPoolExecutor(max_workers=16, thread_name_prefix="builtin-tool-call")
-    mutations = MutationQueue(
-        executor, _dispatch_and_write,
-        on_cancelled=lambda i: _write_response(queued_cancelled_response(i, code=CMP_TOOL_COMMAND_ABORTED)),
-    )
+    mutations = MutationQueue(executor, _dispatch_and_write, on_cancelled=_cancel_queued_request,
+                              on_waiting=_report_wait)
     clean_eof = False
     try:
         inbox = start_stdin_pump(on_cancel=mutations.cancel_request)

@@ -5,6 +5,7 @@ const RESUMABLE_STOPS = new Set([
   'max_iterations',
   'uncertain_progress', 'diminishing_returns',
   'context_budget',
+  'output_length', // a visible reply cut off at the model's output limit
 ]);
 
 function normalizeResumableStop(value) {

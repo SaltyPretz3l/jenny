@@ -35,11 +35,12 @@ test('quota progress preserves original charges and permits exactly a demonstrat
 
 test('the quota policy validates at the raised ceilings and refuses one past the session cap', () => {
   const atCeiling = quotaState(calls);
-  atCeiling.policy = { web_per_turn: 500, code_per_turn: 500, session_calls: 100000, cooldown_ms: 30000 };
+  // The web per-turn ceiling was raised to 1000 (4dd5852c5, row 261); code stays at 500.
+  atCeiling.policy = { web_per_turn: 1000, code_per_turn: 500, session_calls: 100000, cooldown_ms: 30000 };
   assert.doesNotThrow(() => normalizeQuotaState(atCeiling));
   for (const mutate of [
     state => { state.policy.session_calls = 100001; },
-    state => { state.policy.web_per_turn = 501; },
+    state => { state.policy.web_per_turn = 1001; },
     state => { state.policy.code_per_turn = 501; },
   ]) {
     const invalid = structuredClone(atCeiling); mutate(invalid);

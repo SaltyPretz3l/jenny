@@ -7,6 +7,7 @@
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
+const { expandHome } = require('../tools/file-access-target');
 
 // `head`: a HEAD file beside objects/ and refs/ makes any folder a repository git honours, config and
 // hooks included, so no command may write one back.
@@ -60,7 +61,7 @@ function normalizeList(values) {
 }
 
 // hooks: the core.hooksPath folder; includes: in-root git config include files; gitDirs: in-root git
-// directories named by a gitfile (`gitdir: .bare`). All are root-relative POSIX paths.
+// directories named by a gitfile (`gitdir: .bare`) or by its `commondir`. All are root-relative POSIX paths.
 function protectionPolicy({ hooks = [], includes = [], gitDirs = [] } = {}) {
   return { hooks: normalizeList(hooks), includes: normalizeList(includes), gitDirs: normalizeList(gitDirs) };
 }
@@ -98,56 +99,103 @@ async function readSmallRegular(file, limit) {
   } catch { return null; }
 }
 
-function unquote(value) {
-  const trimmed = value.replace(/\s[;#].*$/u, '').trim();
-  return trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2 ? trimmed.slice(1, -1) : trimmed;
+const SECTION_LINE = /^\[\s*([A-Za-z0-9.-]+)(?:\s+"(?:[^"\\]|\\.)*")?\s*\]\s*(.*)$/u;
+const PAIR_LINE = /^([A-Za-z][A-Za-z0-9-]*)\s*=\s*(.*)$/u;
+
+// One value as git reads it, from `text` on line `at`: quotes open anywhere, `;` or `#` outside them ends it, a
+// backslash escapes the next character and, at the end of a line, carries the value onto the next one.
+function readValue(lines, at, text) {
+  let value = '';
+  let quoted = false;
+  let line = at;
+  let rest = text;
+  for (let index = 0; index < rest.length; index += 1) {
+    const char = rest[index];
+    if (char === '\\') {
+      if (index + 1 < rest.length) {
+        index += 1;
+        value += rest[index];
+      } else if (line + 1 < lines.length) {
+        line += 1;
+        rest = lines[line];
+        index = -1;
+      }
+    } else if (char === '"') quoted = !quoted;
+    else if ((char === ';' || char === '#') && !quoted) break;
+    else value += char;
+  }
+  return { value: value.trim(), line };
 }
 
 // A deliberately small reader for the three keys that matter here; git's own parser is never run.
 function configPaths(text) {
   const result = { hooks: [], includes: [] };
+  const lines = text.replace(/^\uFEFF/u, '').split(/\r?\n/u);
   let section = '';
-  for (const raw of text.split(/\r?\n/u)) {
-    const line = raw.trim();
-    if (!line || line.startsWith('#') || line.startsWith(';')) continue;
-    const header = /^\[\s*([A-Za-z0-9.-]+)(?:\s+"[^"]*")?\s*\]$/u.exec(line);
-    if (header) { section = header[1].toLowerCase(); continue; }
-    const pair = /^([A-Za-z][A-Za-z0-9-]*)\s*=\s*(.*)$/u.exec(line);
+  for (let at = 0; at < lines.length; at += 1) {
+    let line = lines[at].trim();
+    const header = SECTION_LINE.exec(line);
+    // git also reads a pair that follows the section's name on the same line.
+    if (header) { section = header[1].toLowerCase(); line = header[2]; }
+    const pair = PAIR_LINE.exec(line);
     if (!pair) continue;
     const key = pair[1].toLowerCase();
-    if (section === 'core' && key === 'hookspath') result.hooks.push(unquote(pair[2]));
-    if ((section === 'include' || section === 'includeif') && key === 'path') result.includes.push(unquote(pair[2]));
+    const read = readValue(lines, at, pair[2]);
+    at = read.line;
+    if (!read.value) continue;
+    if (section === 'core' && key === 'hookspath') result.hooks.push(read.value);
+    if ((section === 'include' || section === 'includeif') && key === 'path') result.includes.push(read.value);
   }
   return result;
 }
 
-function resolveInRoot(root, base, value) {
-  if (!value || value.startsWith('~')) return null;
-  return insideRelative(root, path.resolve(base, value));
+// The path with links and junctions resolved; a tail that is not there yet stays as written.
+async function realPath(target) {
+  try { return await fs.realpath(target); } catch {
+    const parent = path.dirname(target);
+    return parent === target ? target : path.join(await realPath(parent), path.basename(target));
+  }
 }
 
-// The checkout's own git dir (null outside a repository) and the common dir a linked worktree shares.
-async function checkoutGitDirs(root, gitDirs) {
-  const dotGit = path.join(root, '.git');
-  const info = await fs.lstat(dotGit).catch(() => null);
-  if (info?.isDirectory() && !info.isSymbolicLink()) return [dotGit, dotGit];
-  if (!info?.isFile()) return [null, null];
-  const pointer = /^gitdir:\s*(.+?)\s*$/mu.exec(await readSmallRegular(dotGit, 4096) || '')?.[1];
-  if (!pointer) return [null, null];
-  const gitDir = path.resolve(root, pointer);
-  const relative = insideRelative(root, gitDir);
-  if (relative) gitDirs.push(relative);
-  const common = (await readSmallRegular(path.join(gitDir, 'commondir'), 4096) || '').trim();
-  return [gitDir, common ? path.resolve(gitDir, common) : gitDir];
+const isUnc = (file) => /^[\\/]{2}/u.test(file);
+
+// The root-relative spellings of `target`: as written and with links resolved. A network path is not resolved for a
+// local folder, which would sign in to another computer.
+async function placesInRoot(root, target) {
+  const spellings = [target];
+  if (!isUnc(target) || isUnc(root)) spellings.push(await realPath(target));
+  return spellings.map((spelling) => insideRelative(root, spelling)).filter(Boolean);
+}
+
+// The checkout holding `root` (null outside a repository): its top folder, its git dir and the common dir a linked
+// worktree shares. As git does, it is looked for in the root and then in each folder above it.
+async function findCheckout(root) {
+  for (let top = root; ; top = path.dirname(top)) {
+    const dotGit = path.join(top, '.git');
+    const info = await fs.stat(dotGit).catch(() => null);
+    if (info?.isDirectory()) return { top, gitDir: dotGit, commonDir: dotGit };
+    const pointer = info?.isFile() ? /^gitdir:\s*(.+?)\s*$/mu.exec(await readSmallRegular(dotGit, 4096) || '')?.[1] : null;
+    if (pointer) {
+      const gitDir = path.resolve(top, pointer);
+      const common = (await readSmallRegular(path.join(gitDir, 'commondir'), 4096) || '').trim();
+      return { top, gitDir, commonDir: common ? path.resolve(gitDir, common) : gitDir };
+    }
+    if (path.dirname(top) === top) return null;
+  }
 }
 
 // Every config file git reads for this checkout: the user's global files, the shared config and the
 // worktree's own, then their include files (relative includes resolve against the including file).
-async function discoverProtectionPolicy(root) {
-  root = path.resolve(root);
+async function discoverProtectionPolicy(folder) {
+  const root = await realPath(path.resolve(folder));
+  const checkout = await findCheckout(root);
+  if (!checkout) return protectionPolicy();
+  const { top, gitDir, commonDir } = checkout;
   const gitDirs = [];
-  const [gitDir, commonDir] = await checkoutGitDirs(root, gitDirs);
-  if (!gitDir) return protectionPolicy({ gitDirs });
+  for (const directory of [gitDir, commonDir]) {
+    // `.git` itself is protected by its name.
+    gitDirs.push(...(await placesInRoot(root, directory)).filter((place) => place !== '.git'));
+  }
   const home = os.homedir();
   const xdg = process.env.XDG_CONFIG_HOME || path.join(home, '.config');
   const queue = [path.join(xdg, 'git', 'config'), path.join(home, '.gitconfig'), path.join(commonDir, 'config'),
@@ -162,14 +210,11 @@ async function discoverProtectionPolicy(root) {
     const text = await readSmallRegular(file, CONFIG_LIMIT);
     if (!text) continue;
     const found = configPaths(text);
-    for (const value of found.hooks) {
-      const relative = resolveInRoot(root, root, value);
-      if (relative) hooks.push(relative);
-    }
+    // git resolves a relative hooks folder against the top of the checkout, not the folder opened.
+    for (const value of found.hooks) hooks.push(...await placesInRoot(root, path.resolve(top, expandHome(value, home))));
     for (const value of found.includes) {
-      const target = value.startsWith('~/') ? path.join(home, value.slice(2)) : path.resolve(path.dirname(file), value);
-      const relative = insideRelative(root, target);
-      if (relative) includes.push(relative);
+      const target = path.resolve(path.dirname(file), expandHome(value, home));
+      includes.push(...await placesInRoot(root, target));
       queue.push(target);
     }
   }

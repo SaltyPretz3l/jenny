@@ -249,6 +249,13 @@ test('malformed current session scope remains inspectable and cannot authorize G
   );
 });
 
+// The index a test sets, seen by every reader of it (the snapshot and the by-key summary peek alike).
+function injectIndex(t, backend, snapshot) {
+  const original = backend._cachedIndex;
+  backend._cachedIndex = { ...original, sessions: snapshot.sessions };
+  t.after(() => { backend._cachedIndex = original; });
+}
+
 test('summary identity stays bound to the index key before linked recall', async (t) => {
   const { service } = createService();
   t.after(() => service.dispose());
@@ -260,7 +267,7 @@ test('summary identity stays bound to the index key before linked recall', async
     ...snapshot.sessions[alpha.session.id], linked_session_ids: [linked.data.id],
   };
   snapshot.sessions[linked.data.id] = { ...snapshot.sessions[linked.data.id], id: beta.session.id };
-  t.mock.method(service.sessionStore._backend, 'getIndexSnapshot', () => snapshot);
+  injectIndex(t, service.sessionStore._backend, snapshot);
   const reads = [];
   t.mock.method(service.sessionStore, 'getSessionMessages', (id) => {
     reads.push(id);
@@ -275,7 +282,7 @@ test('inherited or malformed index entries never identify a session', (t) => {
   const { service } = createService();
   t.after(() => service.dispose());
   const snapshot = { sessions: { bad_array: [], bad_text: 'invalid' } };
-  t.mock.method(service.sessionStore._backend, 'getIndexSnapshot', () => snapshot);
+  injectIndex(t, service.sessionStore._backend, snapshot);
   for (const id of ['__proto__', 'constructor', 'bad_array', 'bad_text']) {
     assert.equal(service.sessionStore.getSessionSummary(id), null);
     assert.throws(() => service.projectAuthority.captureSession(id),

@@ -144,7 +144,7 @@
   padding-top: 7px;
   font-variant-numeric: tabular-nums;
 }
-.runtime-queue__content { min-width: 0; }
+.runtime-queue__content { grid-column: 2; min-width: 0; }
 .runtime-queue__preview {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -154,9 +154,10 @@
   font-size: var(--font-size-body);
 }
 .runtime-queue__status { color: var(--text-secondary); font-size: var(--font-size-caption); padding: 0 0 4px; }
-.runtime-queue__row--paused .runtime-queue__status { color: var(--status-warning, #ffd08a); }
+.runtime-queue__row--paused .runtime-queue__status { color: var(--state-warning); }
 /* HB-009: a send held by unconfirmed cleanup waits on the person; any other wait is calm. */
-.runtime-queue__row--stuck .runtime-queue__status { color: var(--status-warning, #ffd08a); }
+.runtime-queue__row--stuck .runtime-queue__status { color: var(--state-warning); }
+.runtime-queue__list :focus-visible { outline-offset: -2px; }
 .runtime-queue .runtime-queue__action {
   min-height: 32px;
   padding: 4px 8px;
@@ -180,7 +181,7 @@
 .runtime-queue .runtime-queue__action--resume,
 .runtime-queue .runtime-queue__action--restart,
 .runtime-queue .runtime-queue__action--open { color: var(--text-primary); }
-/* No entrance/height animation: queue changes must not animate the timeline viewport. */
+/* No animation, as above. */
 
 /* Option C (2026-10-20): a queued send stays where it was typed, its bubble
    greyed until it starts, with one quiet line of state and actions under it. */
@@ -203,7 +204,7 @@
 }
 .queued-send-meta__label { padding-inline-end: 4px; }
 .chat-entry[data-queued-send="stuck"] .queued-send-meta__label,
-.chat-entry[data-queued-send="paused"] .queued-send-meta__label { color: var(--status-warning, #ffd08a); }
+.chat-entry[data-queued-send="paused"] .queued-send-meta__label { color: var(--state-warning); }
 .queued-send-meta .queued-send-meta__action {
   min-height: 28px;
   padding: 2px 8px;

@@ -17,6 +17,8 @@ const CHANNEL = 'chan_project_aaaaaaaaaaaa';
 const SESSION = 'sess_' + 'a'.repeat(32);
 const NAMES = { [MAYA]: 'Maya', [DOT]: 'Dot' };
 const refusal = (reason) => ({ ok: false, error: { code: 'CMP-HOST-0001', reason } });
+// The part's lines as the page draws them open: each body, or why there is none.
+const rowsHtml = (rows) => Object.entries(rows).map(([id, row]) => (row ? '<div data-row="' + id + '"><span data-now>' + row.now + '</span>' + (row.body || '') + '</div>' : '')).join('');
 const flush = async () => { for (let i = 0; i < 12; i += 1) await settle(); };
 
 const briefIn = (rev, over = {}) => ({ text: 'jenny-site is **Jenny’s** public website.', updated_by: MAYA, updated_at: '2026-12-05T10:00:00.000Z', rev, include_jenny_md: true, ...over });
@@ -52,8 +54,8 @@ function open(t, { admin = true, write = true, answers = {}, name = 'jenny-site'
   const brain = brainModule.createBrain({ teamId: TEAM, projectId: PROJECT, call, isAdmin: () => admin, canWrite: () => admin || write, projectName: () => name,
     nameOf: (id) => NAMES[id] || 'Former member', conversationTitle: (id) => (id === SESSION ? 'Release checklist' : ''), timeText: (ms) => new Date(ms).toISOString().slice(0, 10),
     errorText: (error) => words.errorText(error), ...(stubNames ? { channelName: (id) => (id === CHANNEL ? 'jenny-site' : '') } : {}), open: (intent) => opened.push(intent),
-    onChange: () => { root.innerHTML = brain.html(); } });
-  root.innerHTML = brain.html();
+    onChange: () => { root.innerHTML = rowsHtml(brain.rows()); } });
+  root.innerHTML = rowsHtml(brain.rows());
   root.addEventListener('click', (event) => brain.onClick(event));
   root.addEventListener('input', (event) => brain.onInput(event.target));
   root.addEventListener('keydown', (event) => brain.onKeydown(event));
@@ -69,4 +71,4 @@ function open(t, { admin = true, write = true, answers = {}, name = 'jenny-site'
   return { brain, root, q, qa, act, type, key, calls, sentOf, answer, opened, win, rows };
 }
 
-module.exports = { TEAM, PROJECT, MAYA, DOT, CHANNEL, SESSION, NAMES, refusal, flush, briefIn, briefAnswer, dec, FOUR, listAnswer, written, open };
+module.exports = { rowsHtml, TEAM, PROJECT, MAYA, DOT, CHANNEL, SESSION, NAMES, refusal, flush, briefIn, briefAnswer, dec, FOUR, listAnswer, written, open };

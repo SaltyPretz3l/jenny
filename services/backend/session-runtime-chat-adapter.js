@@ -21,8 +21,10 @@ const { buildAdmittedContinuationContext } = require('../session-runtime/continu
 const { hydrateRuntimeContinuation, pausedOutcome } = require('./runtime-continuation-resume');
 const { getManagedRuntimeController } = require('./chat-lifecycle-contracts');
 const { managedServerKindForModel } = require('./ninfer-load-path');
+const { isReservedTeamModelId } = require('./team-engine-models');
 const { resolveDefaultChatModel } = require('./backend-chat-model-resolution');
 const { maybeGenerateSessionTitle } = require('./session-auto-title');
+const { SECOND_SLOT, chooseStackSlot } = require('./turn-stack-slot');
 
 const TERMINAL_STATUSES = new Set(['completed', 'failed', 'cancelled']);
 
@@ -32,6 +34,15 @@ function cloneJson(value) {
 
 function sameAuthority(left, right) {
   return JSON.stringify(left) === JSON.stringify(right);
+}
+
+// What admission is told of a turn: its own model (JB-537), and for a helper's child work the helper it is for, the
+// one caller that may run a turn in a helper session (row 257).
+function admissionOf(request, work = null) {
+  return {
+    model: String(request?.runtimePreferredModel || request?.normalizedPreferences?.preferred_model || ''),
+    ...(work?.input?.kind === 'child_chat' ? { helperWorkId: work.work_id } : {}),
+  };
 }
 
 function sameAttempt(left, right) {
@@ -50,13 +61,17 @@ function selectedEngine(service, request) {
   if (managedKind) return 'openai-compatible';
   const current = String(service.currentEngineType || '').trim().toLowerCase();
   const inferred = inferEngineTypeFromModel(model);
+  // A server Jenny runs serves only its own models, so another local model is not on it. Ollama is asleep
+  // until it is needed, so its models may have no hint yet (gate 2026-12-23: the first send failed).
+  if (model && !hinted && current === 'openai-compatible' && !isReservedTeamModelId(service, model)
+    && managedServerKindForModel(service, service.currentModel, { routing: true })) return inferred;
   // Cloud IDs identify their provider even while startup is on a fallback.
   // Ambiguous local model names retain the selected runtime and catalog hints.
   return hinted || (['chatgpt', 'codex-cli', 'api-provider'].includes(inferred) ? inferred : current);
 }
 
-// One sidecar stack serves one model: a turn on another engine or model
-// re-initializes it (backend-chat-model-resolution.js lazy load) under a live
+// One sidecar stack serves one model: a turn on another engine or model in the same slot
+// (turn-stack-slot.js) re-initializes it (backend-chat-model-resolution.js lazy load) under a live
 // stream, whose reply then comes from the wrong model under the right label.
 function turnModelKey(service, context) {
   const request = context?.request || {};
@@ -101,6 +116,9 @@ class SessionRuntimeChatAdapter {
     this.checkpointStore = checkpointStore;
     this.conversationStore = conversationStore;
     this.contexts = new Map();
+    // Row 257 1F: the local model the last admitted turn used, and how many admitted helper turns changed it.
+    this.lastLocalModelKey = '';
+    this.helperModelReloads = 0;
   }
 
   async prepareImmediate(request, options, { workId, turnId } = {}) {
@@ -147,7 +165,7 @@ class SessionRuntimeChatAdapter {
     const chatUi = this.service.configService?.getChatUiState?.();
     if (chatUi) copy.safetyPolicy = { safety_mode: chatUi.safetyMode, auto_approve_streak_cap: chatUi.autoApproveStreakCap };
     const cancellation = options?.cancellation || null;
-    const executionOptions = executionOptionsFor(copy, cancellation);
+    const executionOptions = executionOptionsFor(copy, cancellation, this.service);
     const binding = this.service.sessionExecutionAuthority.captureSession(sessionId,
       { requestId: workId, ...executionOptions });
     const trusted = getTrustedExecutionBinding(binding);
@@ -228,7 +246,7 @@ class SessionRuntimeChatAdapter {
     if (this.service.commandSandbox?.transition) throw new Error('command_sandbox_transition');
     assertSessionRuntimeProviderRouteCurrent(this.service, prepared.route);
     prepared.trusted.assertCurrent();
-    assertChatTurnAdmissible(this.service, prepared.sessionId, prepared.route);
+    assertChatTurnAdmissible(this.service, prepared.sessionId, prepared.route, admissionOf(prepared.request));
     if (prepared.cancellation?.signal?.aborted) throw new Error('chat_start_cancelled');
     return true;
   }
@@ -255,7 +273,7 @@ class SessionRuntimeChatAdapter {
     // A resume validates existing root state; it never creates a replacement budget.
     const route = restoreSessionRuntimeProviderRoute(this.service, input.route, request?.runtimePreferredModel);
     assertSessionRuntimeProviderRouteCurrent(this.service, route);
-    assertChatTurnAdmissible(this.service, work.session_id, route);
+    assertChatTurnAdmissible(this.service, work.session_id, route, admissionOf(request, work));
     const copy = cloneJson(request);
     copy.sessionId = work.session_id;
     copy.runtimePreferredEngineType = route.engine_type;
@@ -263,7 +281,7 @@ class SessionRuntimeChatAdapter {
     copy.editedMessageId = '';
     copy.failureRetry = false;
     const cancellation = options.cancellation || null;
-    const executionOptions = executionOptionsFor(copy, cancellation);
+    const executionOptions = executionOptionsFor(copy, cancellation, this.service);
     const binding = this.service.sessionExecutionAuthority.captureSession(work.session_id,
       { requestId: work.work_id, ...executionOptions });
     const trusted = getTrustedExecutionBinding(binding);
@@ -344,6 +362,9 @@ class SessionRuntimeChatAdapter {
     // settled by mutation-preparation recovery, which reads cancelled work.
     const restartPausedWithoutCheckpoint = Boolean(work && work.status === 'paused' && !work.checkpoint_ref
       && work.recovery?.kind === 'restart_paused');
+    const intact = () => this.checkpointStore?.validate?.(work, work.checkpoint_ref) === true;
+    const replaced = () => this._turnLeftChat(work)
+      && this.checkpointStore?.validateReplaced?.(work, work.checkpoint_ref) === true;
     const assertCleanup = () => {
       const actors = this.service.sessionTurnActors;
       const actorCleanupProven = deletionHandle
@@ -351,15 +372,22 @@ class SessionRuntimeChatAdapter {
         : actors?.hasActiveLifecycle?.(work?.session_id) === false;
       const checkpointProven = restartPausedWithoutCheckpoint
         || (sameAttempt(work?.attempt, work?.checkpoint_ref?.source_attempt)
-          && this.checkpointStore?.validate?.(work, work.checkpoint_ref) === true);
+          && (intact() || replaced()));
       return Boolean(work && ['pending', 'paused'].includes(work.status) && work.attempt
         && checkpointProven && actorCleanupProven && !this.service.sessionStore.getActiveTurn(work.session_id));
     };
     if (!assertCleanup()) return false;
     if (restartPausedWithoutCheckpoint) return true;
-    const checkpoint = this.checkpointStore.read(work.checkpoint_ref, work);
+    const checkpoint = intact() ? this.checkpointStore.read(work.checkpoint_ref, work)
+      : this.checkpointStore.readReplaced(work.checkpoint_ref, work);
     return checkpoint.mutation_ref
       ? releaseRuntimeMutation(this.service, work, checkpoint, assertCleanup) : true;
+  }
+
+  // Regenerate or an edit replaced this turn: its chat is still there and none of its messages are.
+  _turnLeftChat(work) {
+    const messages = this.service.sessionStore.getSession?.(work?.session_id)?.messages;
+    return Array.isArray(messages) && !messages.some(message => message.turn_id === work.turn_id);
   }
 
   waitForStart(prepared) {
@@ -394,7 +422,7 @@ class SessionRuntimeChatAdapter {
     this.assertSubmissionSession(work.session_id);
     assertSessionRuntimeProviderRouteCurrent(this.service, route);
     context.trusted.assertCurrent();
-    assertChatTurnAdmissible(this.service, work.session_id, route);
+    assertChatTurnAdmissible(this.service, work.session_id, route, admissionOf(context.request || work.input?.request, work));
     if (context.cancellation?.signal?.aborted) {
       const error = new Error('chat_start_cancelled');
       error.code = 'chat_start_cancelled';
@@ -408,7 +436,8 @@ class SessionRuntimeChatAdapter {
     if (!context) throw new Error('session_runtime_context_unavailable');
     if (context.kind !== 'checkpoint_resume') {
       const reserved = this.lanes.tryAcquireInference({ ownerId: work.work_id, route,
-        sessionId: work.session_id, signal: context.cancellation?.signal });
+        sessionId: work.session_id, signal: context.cancellation?.signal,
+        background: this.service.sessionRuntime?.backgroundClass?.(work) || null });
       if (reserved.status !== 'granted') throw Object.assign(new Error(reserved.reason), {
         code: reserved.reason, retryable: reserved.status === 'waiting', // F20: name the chat holding the model
         blocking_session_id: reserved.blockers?.find(b => b.session_id && b.quarantined_at === null)?.session_id,
@@ -431,12 +460,12 @@ class SessionRuntimeChatAdapter {
       && this.service.sessionStore.getSessionSummary(work.session_id)?.plan_mode === false) {
       context.request.normalizedPreferences.plan_mode = false;
       context.request.approvalMode = 'prompt';
-      context.executionOptions = executionOptionsFor(context.request, context.cancellation);
+      context.executionOptions = executionOptionsFor(context.request, context.cancellation, this.service);
     } else if (resumeHydration.resumesSavedCard && context.request.approvalMode === 'auto_run') {
       // Row 186 L1: an Auto turn paused at a card (the idle guard flips only the live stream to Ask) resumes
       // asking, or Python finds no card to restore and ends the turn with decision_approval_changed.
       context.request.approvalMode = 'prompt';
-      context.executionOptions = executionOptionsFor(context.request, context.cancellation);
+      context.executionOptions = executionOptionsFor(context.request, context.cancellation, this.service);
     }
     const checkpointResume = resumeHydration.reserveIdentity(work);
     context.resumeHydration = resumeHydration;
@@ -444,18 +473,41 @@ class SessionRuntimeChatAdapter {
     return true;
   }
 
-  // A turn on a different engine or model than an admitted turn waits; that
-  // turn's settlement pumps the scheduler again (notifyLaneAvailability).
+  // A turn on a different engine or model than an admitted turn in its slot waits; that
+  // turn's settlement pumps the scheduler again (notifyLaneAvailability). The slot is settled
+  // here: a waiting turn chooses again each time it is checked, an admitted one keeps its own.
   assertModelAdmission(work, context) {
     const own = turnModelKey(this.service, context);
-    for (const [workId, other] of this.contexts) {
-      if (workId === work.work_id || !isAdmittedContext(other)) continue;
+    const admitted = [...this.contexts].filter(([workId, other]) => workId !== work.work_id && isAdmittedContext(other))
+      .map(([, other]) => other);
+    const request = context.request || {};
+    context.stackSlot = chooseStackSlot(this.service, {
+      engineType: context.route?.engine_type,
+      model: request.runtimePreferredModel || request.normalizedPreferences?.preferred_model,
+      primaryBusy: admitted.some(other => other.stackSlot !== SECOND_SLOT && turnModelKey(this.service, other) !== own),
+    });
+    for (const other of admitted) {
+      if ((other.stackSlot === SECOND_SLOT) !== (context.stackSlot === SECOND_SLOT)) continue;
       if (turnModelKey(this.service, other) !== own) {
         throw Object.assign(new Error('runtime_model_switch_busy'), {
           code: 'runtime_model_switch_busy', retryable: true, blocking_session_id: other.sessionId,
         });
       }
     }
+  }
+
+  // Row 257 1F: a local engine holds one model, so a turn claimed on another model reloads it. A helper's turn
+  // that does so is counted (Section 12.2: target 0 while helpers use their chat's model) and logged by id.
+  // Called once a turn holds its lease, never at validation (a validated turn may still wait).
+  noteLocalModel(work, context) {
+    if (context?.route?.requires_gpu !== true) return;
+    const key = turnModelKey(this.service, context);
+    const changed = Boolean(this.lastLocalModelKey) && this.lastLocalModelKey !== key;
+    this.lastLocalModelKey = key;
+    if (!changed || !context.request?.runtimeHelper) return;
+    this.helperModelReloads += 1;
+    this.service._emitServiceLog?.('INFO', 'session_runtime.helper_model_reload',
+      { work_id: work.work_id, session_id: work.session_id, count: this.helperModelReloads });
   }
 
   releaseInitialInference(context) {
@@ -491,6 +543,7 @@ class SessionRuntimeChatAdapter {
         interactiveResponse: context.request.normalizedInteractiveResponse,
         editedMessageId: context.request.editedMessageId,
         deferEditValidation: false,
+        callerMemberId: context.request.author?.member_id ?? null,
         prompt: typeof context.request.visiblePrompt === 'string'
           ? context.request.visiblePrompt : context.request.prompt,
         path: 'managed',
@@ -517,6 +570,7 @@ class SessionRuntimeChatAdapter {
       throw error;
     }
     context.lease = lease;
+    this.noteLocalModel(work, context);
     context.cancellation?.bindStream?.(lease.identity.streamId);
     const rollbackBeforeStart = () => {
       this.releaseInitialInference(context);
@@ -629,6 +683,7 @@ class SessionRuntimeChatAdapter {
         runtimeExecutionAuthority: context.binding,
         runtimeOperationGateway: gateway,
         runtimeRoute: route,
+        runtimeStackSlot: context.stackSlot,
         runtimeAssertCurrent: assertCurrent,
         runtimeOnInferenceSettlement: confirmLateIfReady,
         ...(runtimeContinuation ? { runtimeContinuation } : {}),
@@ -654,14 +709,16 @@ class SessionRuntimeChatAdapter {
       gateway.close({ producerSettled: providerSettled });
       // Row 112: after the close, which gives back the inference slot the naming call needs.
       if (managed.status === 'completed' && providerSettled) void maybeGenerateSessionTitle(this.service, work.session_id);
-      // Row 197: a completed turn that changed the project restarts a running Live program; row 196: any turn's end lets go of the mouse. Fire and forget.
-      void Promise.resolve().then(() => { void Promise.resolve(this.service.toolExecutor?.computerUse?.onTurnEnd?.(work.session_id)).catch(() => {}); return this.service.runView?.onTurnEnd?.({ sessionId: work.session_id, projectId: work.project_id, status: managed.status }); }).catch(() => {});
+      // Row 197: a completed turn that changed the project restarts a running Live program; row 196: any turn's end lets go of the mouse; row 244: turn_end hooks. Fire and forget.
+      void Promise.resolve().then(() => { void Promise.resolve(this.service.toolExecutor?.computerUse?.onTurnEnd?.(work.session_id)).catch(() => {}); void this.service.projectHookEvents?.turnEnd({ sessionId: work.session_id, status: managed.status }); return this.service.runView?.onTurnEnd?.({ sessionId: work.session_id, projectId: work.project_id, status: managed.status }); }).catch(() => {});
       // Row 150: a completed turn sent from a board has its reply read once for `board` blocks; any other turn is inert there.
       // Its additions apply at once only under Full auto, judged on this turn's captured authority while it is still open.
       // The module (and the board model behind it) is loaded here, never at startup, and only while boards are on.
       if (managed.status === 'completed' && (this.service.featureFlags?.project_boards === true || this.service.boardTurnsEnabled === true)) {
-        void require('../boards/board-proposal-turn').readBoardReply(this.service, { sessionId: work.session_id, streamId: started.streamId, executionAuthority: context.binding });
+        void require('../boards/board-proposal-turn').readBoardReply(this.service, { sessionId: work.session_id, streamId: started.streamId, executionAuthority: context.binding, author: context.request?.author ?? null });
       }
+      // Row 272: a team host's completed reply is read once for a `tickets` block (server/team/tickets/ticket-host.js); no one else sets the port.
+      if (managed.status === 'completed') void this.service.ticketReplies?.completed({ sessionId: work.session_id, author: context.request?.author ?? null }).catch(() => {});
       if (toolCleanupPending) {
         turnSettledWithToolCleanupPending = true;
         this.service._emitServiceLog?.('WARN', 'session_runtime.tool_cleanup_pending', {

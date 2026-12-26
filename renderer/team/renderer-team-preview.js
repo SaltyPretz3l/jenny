@@ -366,6 +366,15 @@
 
     // ------------------------------------------------------------- a project's files (row 175 round 2)
 
+    // Row 271: the column slides in only where no column was open (renderer-team-motion.js).
+    function reveal() {
+      const opening = el.hidden && !covered;
+      el.hidden = false;
+      shell.dataset.preview = 'side';
+      const motion = opening ? lazy('rendererTeamMotion', './renderer-team-motion') : null;
+      if (motion) motion.mark(el);
+    }
+
     // The thread this column covers: the open one, hidden (never closed) while the column shows.
     function cover() {
       const covers = thread();
@@ -394,10 +403,9 @@
       const projectName = String(detail.projectName || '').slice(0, 200);
       token += 1;
       shown = { project: { projectId: detail.projectId, pane: null }, opener, withBack: Boolean(covered) };
-      el.hidden = false;
-      shell.dataset.preview = 'side';
+      reveal();
       el.setAttribute('aria-label', jt('team.projectFiles.label', 'Files in {project}', { project: projectName || jt('team.projects.unnamed', 'A project') }));
-      el.innerHTML = '';
+      el.replaceChildren();
       copiedEl = null;
       shown.project.pane = files.createPane({ el, teamId, projectId: detail.projectId, projectName, call, mode: 'column', path, line: detail.line, onClose: requestClose,
         writes: projectWrites(teamId, detail.projectId, () => Boolean(ctx().online)) });
@@ -431,8 +439,7 @@
         cover();
         shown = { detail: { ...detail, attachment: { id: a.id, name: String(a.name || ''), mime: String(a.mime || ''), size_bytes: Number(a.size_bytes) || 0 } },
           opener, state: 'loading', view: 'rendered', entry: null, error: null, withBack: Boolean(covered) };
-        el.hidden = false;
-        shell.dataset.preview = 'side';
+        reveal();
         el.setAttribute('aria-label', jt('team.preview.label', 'Preview of {name}', { name: filesModule.shownName(a.name) }));
         el.innerHTML = headHtml();
         copiedEl = null;
@@ -452,7 +459,7 @@
         if (copiedTimer) clearTimeout(copiedTimer);
         copiedTimer = 0;
         copiedEl = null;
-        if (el) { el.hidden = true; el.innerHTML = ''; }
+        if (el) { el.hidden = true; el.replaceChildren(); }
         delete shell.dataset.preview;
         if (covered) covered.hidden = false;
         covered = null;

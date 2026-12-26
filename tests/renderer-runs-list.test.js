@@ -126,7 +126,7 @@ test('Runs: openRun(id) opens the tab on that run, and open() with focusTaskId l
   assert.equal(h.$('[data-bgt-open="job:bbbbbbbbbbbb"]').getAttribute('aria-expanded'), 'true', 'a command opens in its row');
   assert.ok(h.$('[data-bgt-task="job:bbbbbbbbbbbb"] [data-bgt-output]'));
   assert.equal(h.$('[data-bgt-detail]'), null, 'no separate page');
-  assert.match(h.panel.titleHtml(), /Background tasks/, 'the header stays the panes own header');
+  assert.match(h.panel.titleHtml(), />Runs</, 'the header stays the panes own header');
   await h.panel.open({ sessionId: 's1' });
   h.$('[data-value="servers"]').click();
   await h.panel.open({ sessionId: 's1', focusTaskId: 'job:bbbbbbbbbbbb' });

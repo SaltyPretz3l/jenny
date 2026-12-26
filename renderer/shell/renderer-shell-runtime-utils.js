@@ -87,7 +87,7 @@
       chatPathOpenUtils.createChatPathOpenController({
         windowRef,
         chatTimeline: windowRef.document?.getElementById?.('chatTimeline') || null,
-        pathRoots: [windowRef.document?.getElementById?.('subagentInspector')].filter(Boolean),
+        pathRoots: ['subagentInspector', 'artifactReviewPanel'].map((id) => windowRef.document?.getElementById?.(id)).filter(Boolean),
         paneHost: windowRef.document || null, // split view: another pane's timeline/inspector, found per event
         state,
         setActiveView: (...a) => setActiveView(...a),
@@ -228,7 +228,7 @@
     const newChatEntry = newChatEntryUtils?.createNewChatEntry?.({
       state,
       windowRef,
-      callbacks: { appendClientLog, handleCreateSession, activateWorkspaceSession, renderWorkspaceChrome, renderSessions, focusComposer },
+      callbacks: { appendClientLog, handleCreateSession, activateWorkspaceSession, renderAll, renderWorkspaceChrome, renderSessions, focusComposer },
     }) || null;
     async function handleCreateSessionWithWorkspace() {
       if (newChatEntry) return newChatEntry.handleCreateSessionWithWorkspace(...arguments);

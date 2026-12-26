@@ -19,6 +19,7 @@
   const escapeHtml = stringUtils.escapeHtml;
   const button = (options) => (actionButton || globalThis.inventoryActionButton)(options);
   const FILTERS = Object.freeze(['all', 'servers', 'commands', 'tests']);
+  const REPLIES_SHOWN = 5;
   const CLOCK = '\u0001'; // stands in for the ticking clock inside a translated sentence
   const BACK_GLYPH = '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M10 3.5 5.5 8l4.5 4.5"></path></svg>';
   const DOT_CLASS = Object.freeze({ active: 'status-dot--active', pending: 'status-dot--pending', error: 'status-dot--error', warn: 'status-dot--warn' });
@@ -55,7 +56,7 @@
       id: `job:${job.jobId}`, kind: 'command', jobId: String(job.jobId), state, serving: servingOf(job, live),
       text: String(job.command || '') || jt('chat.backgroundJobs.backgroundJob', 'background job'),
       live, stopping: state === 'killing' && !job.stopRetryable, failed: state === 'failed',
-      stopped: job.stopRequested === true, exitCode: Number.isInteger(job.exitCode) ? job.exitCode : null,
+      stopped: job.stopRequested === true, interrupted: job.interrupted === true, commandCut: job.commandCut === true, exitCode: Number.isInteger(job.exitCode) ? job.exitCode : null,
       startedAtMs: num(job.startedAtMs), endedAtMs: num(job.endedAtMs),
       percent: Number.isFinite(percent) && job.progress?.percent !== null ? Math.floor(Math.min(100, Math.max(0, percent))) : null,
     };
@@ -67,6 +68,7 @@
       id: `chat:${String(item.session_id).trim()}`, kind: 'chat', sessionId: String(item.session_id).trim(), phase,
       text: String(item.title || '').trim() || jt('chat.sessionRail.tasks.sourceLinkedChat', 'Linked chat'),
       live: phase !== 'finished' && phase !== 'failed', running: phase === 'running',
+      stopped: ['cancelled', 'canceled', 'stopped'].includes(String(item.state || '').toLowerCase()),
       startedAtMs: time(item.started_at), endedAtMs: time(item.finished_at),
     };
   }
@@ -139,13 +141,16 @@
     return `<span class="status-dot ${DOT_CLASS[dot.tone]}${dot.pulse ? ' session-rail-dot-pulse' : ''}" aria-hidden="true"></span>`;
   }
 
+  const phaseWord = (task) => (task.stopped ? jt('chat.sessionRail.tasks.stopped', 'Stopped') : railModel.taskPhaseLabel(task.phase, jt));
+
   /* A list row's one fact (markup: a live command's clock is a span the tick fills). */
   function factHtml(task) {
-    if (task.kind === 'chat' || task.kind === 'test') return escapeHtml(railModel.taskPhaseLabel(task.phase, jt));
+    if (task.kind === 'chat' || task.kind === 'test') return escapeHtml(phaseWord(task));
     if (task.kind === 'live') return escapeHtml(liveWord(task));
     if (task.kind === 'helper') return escapeHtml(task.statusLabel);
     if (task.stopping) return escapeHtml(jt('backgroundTasks.stopping', 'Stopping'));
     if (task.live) return task.percent != null ? `${task.percent}%` : clockSpan(task);
+    if (task.interrupted) return escapeHtml(jt('runs.stoppedWithJenny', 'Stopped when Jenny closed'));
     if (task.stopped) return escapeHtml(jt('chat.sessionRail.tasks.stopped', 'Stopped'));
     if (task.exitCode != null) return escapeHtml(jt('backgroundTasks.exitDuration', 'Exit {code} · {duration}', { code: task.exitCode, duration: duration(task) }));
     return escapeHtml(task.failed ? railModel.taskPhaseLabel('failed', jt) : duration(task));
@@ -153,7 +158,7 @@
 
   /* A linked chat's page: its phase, with the clock while it runs. */
   function statusHtml(task) {
-    const word = railModel.taskPhaseLabel(task.phase, jt);
+    const word = phaseWord(task);
     if (!task.startedAtMs) return escapeHtml(word);
     return task.live ? sentence(jt('backgroundTasks.status.chatLive', '{phase} · {elapsed}', { phase: word, elapsed: CLOCK }), task)
       : escapeHtml(jt('backgroundTasks.status.chatDone', '{phase} · {duration}', { phase: word, duration: duration(task) }));
@@ -178,28 +183,42 @@
     });
   }
 
+  /* A run that stopped when Jenny closed: asks Jenny, in this chat, to start the same command again. */
+  function startAgainHtml(task) {
+    return button({
+      plain: true, className: 'background-tasks-link', label: jt('runs.startAgain', 'Start again'), disabled: task.commandCut,
+      ariaLabel: jt('runs.startAgainAria', 'Start again: {command}', { command: task.text }), dataset: { 'bgt-start-again': task.id },
+      title: task.commandCut ? jt('runs.startAgainCut', 'This command is too long to repeat from here. Ask Jenny in the chat.')
+        : jt('runs.startAgainTitle', 'Asks Jenny in this chat to start it again, as a message from you. In Auto it runs without asking.'),
+    });
+  }
+  /* The message Start again sends. The fence is longer than any run of backticks in the command. */
+  function startAgainMessage(task) {
+    const fence = '`'.repeat(Math.max(3, ...(task.text.match(/`+/g) || []).map((run) => run.length + 1)));
+    return `${jt('runs.startAgainMessage', 'Start this command in the background again. It stopped when Jenny closed.')}\n\n${fence}\n${task.text}\n${fence}`;
+  }
+
   /* A row's name: a serving job's address, else the command, title or helper line (the Session tab reads these too). */
   const addressOf = (task) => (task.serving ? railModel.bareAddress(task.serving.url) : '');
-  const detailOf = (task) => (task.kind === 'helper' ? task.statusLabel : task.kind === 'chat' || task.kind === 'test' ? railModel.taskPhaseLabel(task.phase, jt)
+  const detailOf = (task) => (task.kind === 'helper' ? task.statusLabel : task.kind === 'chat' || task.kind === 'test' ? phaseWord(task)
     : task.kind === 'live' ? liveWord(task) : task.serving ? task.text : task.percent != null ? `${task.percent}%` : '');
 
   function rowHtml(task, openId) {
     const expandable = task.kind === 'command'; // a command or server opens in its row
     const open = expandable && task.id === openId;
     const address = task.serving ? railModel.bareAddress(task.serving.url) : ''; // a serving job's row shows its address, in mono, like the rail
-    const helper = task.kind === 'helper' ? jt('runs.helperRow', 'Helper: {name}', { name: task.text }) : '';
-    const name = helper ? `<span class="session-rail-ellip">${escapeHtml(helper)}</span>` : address ? `<span class="session-rail-ellip session-rail-ellip--addr">${escapeHtml(address)}</span>`
+    const name = address ? `<span class="session-rail-ellip session-rail-ellip--addr">${escapeHtml(address)}</span>`
       : `<span class="session-rail-ellip${task.kind === 'command' ? ' background-tasks-command-name' : ''}">${escapeHtml(task.text)}</span>`;
     const title = task.kind === 'test' ? jt('runs.testRowTitle', 'Its output is in Workspace.')
       : task.kind === 'live' ? jt('runs.liveRowTitle', 'Opens the Live tab.')
-      : address ? jt('chat.sessionRail.servers.jobTitle', '{command} on {address}', { command: task.text, address }) : helper || task.text;
-    return `<div class="session-rail-job" data-job-state="${task.kind === 'command' && task.live ? 'running' : 'done'}"${open ? ' data-bgt-expanded' : ''} data-bgt-task="${escapeHtml(task.id)}">`
+      : address ? jt('chat.sessionRail.servers.jobTitle', '{command} on {address}', { command: task.text, address }) : task.text;
+    return `<div class="session-rail-job" data-job-state="${task.kind === 'command' && task.live ? 'running' : task.interrupted ? 'interrupted' : 'done'}"${open ? ' data-bgt-expanded' : ''} data-bgt-task="${escapeHtml(task.id)}">`
       + button({
         plain: true, className: 'session-rail-fact session-rail-row', title, dataset: { 'bgt-open': task.id }, disabled: task.kind === 'test',
         ariaExpanded: expandable ? open : undefined,
-        trustedHtml: `<span class="session-rail-icon">${dotHtml(task)}</span>${name}<span class="session-rail-meta">${factHtml(task)}</span>`,
+        trustedHtml: `<span class="session-rail-icon">${dotHtml(task)}</span>${name}${task.interrupted ? '' : `<span class="session-rail-meta">${factHtml(task)}</span>`}`,
       })
-      + (task.kind === 'command' && task.live ? stopHtml(task) : '') + (open ? openAreaHtml(task) : '') + '</div>';
+      + (task.kind === 'command' && task.live ? stopHtml(task) : task.interrupted ? startAgainHtml(task) : '') + (open ? openAreaHtml(task) : '') + '</div>';
   }
 
   /* Linked chats show under All only; Tests only exists while the data holds a test run. */
@@ -221,7 +240,22 @@
     return listBodyHtml(options) + undoHtml(options?.undoCount) + '<span class="sr-only" role="status" aria-live="polite" data-bgt-announce></span>';
   }
 
-  function listBodyHtml({ tasks, filter, foldOpen, clearable, openId }) {
+  const groupHtml = (label) => `<div class="background-tasks-group"><span class="session-rail-divider-text">${escapeHtml(label)}</span><span class="session-rail-divider-rule" aria-hidden="true"></span></div>`;
+
+  /* Row 270: the chat's long replies, newest first, each a row that opens its timeline page; five until Show more. */
+  function repliesHtml(replies, showAll) {
+    if (!replies.length) return '';
+    const shown = showAll ? replies : replies.slice(0, REPLIES_SHOWN);
+    const more = replies.length - shown.length;
+    return groupHtml(jt('runs.replies', 'Replies'))
+      + shown.map((reply) => `<div class="session-rail-job" data-job-state="done">${button({
+        plain: true, className: 'session-rail-fact session-rail-row', title: reply.name, dataset: { 'bgt-open': reply.id },
+        trustedHtml: `<span class="session-rail-icon"></span><span class="session-rail-ellip" dir="auto">${escapeHtml(reply.name)}</span><span class="session-rail-meta">${escapeHtml(reply.duration)}</span>`,
+      })}</div>`).join('')
+      + (more ? link(jt('runs.moreReplies', 'Show {count} more', { count: more }), { 'bgt-more-replies': '' }, 'background-tasks-more') : '');
+  }
+
+  function listBodyHtml({ tasks, filter, foldOpen, clearable, openId, replies, allReplies }) {
     const all = Array.isArray(tasks) ? tasks : [];
     const current = availableFilter(filter, all);
     const toolbar = `<div class="background-tasks-toolbar">${segmentedControl({
@@ -234,22 +268,30 @@
       ].concat(all.some((task) => task.kind === 'test') ? [{ value: 'tests', label: jt('runs.filter.tests', 'Tests') }] : []),
     })}</div>`;
     const shown = all.filter(matchesFilter(current));
-    if (!shown.length) {
+    const repliesGroup = replies && current === 'all' ? repliesHtml(replies, allReplies) : ''; // `replies` is null with the flag off
+    if (!shown.length && !repliesGroup) {
       const empty = current === 'servers' ? jt('runs.empty.servers', 'No servers are running. A server Jenny starts, such as a dev server, shows up here.')
         : current === 'commands' ? jt('runs.empty.commands', 'No background commands yet. A command Jenny runs in the background shows up here.')
+          : replies ? jt('runs.empty.withReplies', 'Nothing here yet. Servers, commands and replies that take over a minute show up here.')
           : jt('runs.empty.allRuns', 'Nothing has run in this chat yet. Servers and commands Jenny starts show up here.');
       return `${toolbar}<p class="background-tasks-empty">${escapeHtml(empty)}</p>`;
     }
     const running = shown.filter((task) => task.live);
-    const done = shown.filter((task) => !task.live);
+    const interrupted = shown.filter((task) => task.interrupted);
+    const done = shown.filter((task) => !task.live && !task.interrupted);
     const row = (task) => rowHtml(task, openId);
-    const heading = running.length ? `<div class="background-tasks-group"><span class="session-rail-divider-text">${escapeHtml(jt('backgroundTasks.groupRunning', 'Running'))}</span><span class="session-rail-divider-rule" aria-hidden="true"></span></div>` : '';
-    let html = `${toolbar}<div class="background-tasks-list">${heading}${running.map(row).join('')}`;
+    const heading = running.length ? groupHtml(jt('backgroundTasks.groupRunning', 'Running')) : '';
+    let html = `${toolbar}<div class="background-tasks-list">${heading}${running.map(row).join('')}${repliesGroup}`;
+    // One Clear for everything that is over, on the first heading that has some of it.
+    let clear = clearable && interrupted.concat(done).some((task) => task.kind === 'command')
+      ? button({ plain: true, className: 'background-tasks-link', label: jt('backgroundTasks.clear', 'Clear'),
+        ariaLabel: jt('backgroundTasks.clearAria', 'Clear finished commands'), dataset: { 'bgt-clear': '' },
+        title: jt('runs.clearTitle', 'Clear finished runs from this list. You can undo it.') }) : '';
+    if (interrupted.length) {
+      html += `<div class="background-tasks-fold">${groupHtml(jt('runs.stoppedWithJenny', 'Stopped when Jenny closed'))}${clear}</div>${interrupted.map(row).join('')}`;
+      clear = '';
+    }
     if (done.length) {
-      const clear = clearable && done.some((task) => task.kind === 'command')
-        ? button({ plain: true, className: 'background-tasks-link', label: jt('backgroundTasks.clear', 'Clear'),
-          ariaLabel: jt('backgroundTasks.clearAria', 'Clear finished commands'), dataset: { 'bgt-clear': '' },
-          title: jt('runs.clearTitle', 'Clear finished runs from this list. You can undo it.') }) : '';
       html += `<div class="background-tasks-fold">${button({
         plain: true, className: 'session-rail-divider', ariaExpanded: foldOpen !== false, dataset: { 'bgt-fold': '' },
         trustedHtml: `${railRender.CHEVRON}<span class="session-rail-divider-text">${escapeHtml(jt('backgroundTasks.groupFinished', 'Finished'))}</span><span class="background-tasks-group-count">${done.length}</span><span class="session-rail-divider-rule" aria-hidden="true"></span>`,
@@ -309,9 +351,9 @@
   }
 
   /* The list page's header: the pane's name and, while something runs, a muted "N running". */
-  function headerHtml(running) {
+  function headerHtml(running, asRuns) {
     const n = Math.floor(Number(running));
-    return `<span class="background-tasks-title">${escapeHtml(jt('backgroundTasks.title', 'Background tasks'))}</span>`
+    return `<span class="background-tasks-title">${escapeHtml(asRuns ? jt('runs.back', 'Runs') : jt('backgroundTasks.title', 'Background tasks'))}</span>`
       + (n > 0 ? `<span class="background-tasks-running">${escapeHtml(jt('backgroundTasks.runningCount', '{count} running', { count: n }))}</span>` : '');
   }
 
@@ -324,5 +366,5 @@
     }) + (name ? `<span class="background-tasks-title" dir="auto" title="${escapeHtml(name)}">${escapeHtml(name)}</span>` : '');
   }
 
-  return { FILTERS, formatClock, buildTasks, factHtml, matchesFilter, addressOf, detailOf, listHtml, statusLineHtml, stopHtml, factsHtml, footHtml, outputText, statusHtml, titleHtml, headerHtml, loopbackUrl };
+  return { FILTERS, REPLIES_SHOWN, formatClock, buildTasks, factHtml, startAgainMessage, matchesFilter, addressOf, detailOf, listHtml, statusLineHtml, stopHtml, factsHtml, footHtml, outputText, statusHtml, titleHtml, headerHtml, loopbackUrl };
 });

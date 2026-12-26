@@ -98,6 +98,7 @@ const { isCursor } = require('./chat-answers');
 const { brainTables } = require('./ipc-methods-brain'); // row 223 Phase 4: the project brain and Catch me up
 const { changesTables } = require('./ipc-methods-changes'); // row 223 Phase 6: the Changes list, Revert and an inline file write
 const { approvalTables } = require('./ipc-methods-approvals'); // row 223 Phase 5: guidance, ask note, Resume now, review settings
+const { ticketTables } = require('./ipc-methods-tickets'); // row 272: project tickets
 const { cleanShareSet } = require('./node/sharing-file');
 const { ATTACHMENT_METHODS, UPLOAD_ID, isAttachmentIds, isByteContainer } = require('./chat-attachments');
 const { PRESENCE_REPORTS } = require('./chat-live');
@@ -241,6 +242,7 @@ const pairId = (value) => typeof value === 'string' && /^pair_[0-9a-f]{16}$/u.te
 const pairRole = (value) => value === 'member' || value === 'read_only';
 
 const BRAIN = brainTables({ PROJECT, CHANNEL, COUNT });
+const TICKETS = ticketTables({ TEAM, PROJECT, COUNT, POSITIVE, isChannelId });
 const { projectPath, ...IMPORT } = require('./ipc-methods-import').importTables({ PROJECT }); // row 225; `projectPath`: the host's own upload path rules
 const CHANGES = changesTables({ PROJECT, COUNT, projectPath, isByteContainer });
 const HUB = require('./ipc-methods-hub').hubTables({ ROOM, TEAM, PROJECT, boolean, integer, searchQuery, fileName }); // row 223 Phase 7: chat status, unified search, attachment reads
@@ -420,7 +422,7 @@ const METHODS = Object.freeze({
   downloadCancel: { fields: { ...TEAM } },
   // Row 175 wave 5: the reader view (a page of a project's files, one file as text).
   projectFiles: { fields: { ...PROJECT, cursor: COUNT, dir: projectPath }, optional: ['cursor', 'dir'] },
-  projectFileRead: { fields: { ...PROJECT, path: projectPath } },
+  projectFileRead: { fields: { ...PROJECT, path: projectPath, raw: (value) => value === true }, optional: ['raw'] }, // row 271: `raw`, the whole file
   // Row 175 item 6, F13, F18 (server/command-router-redo.js): the latest turn redone, a branch, a teammate asked.
   projectRegenerate: { fields: { ...PROJECT, session_id: isSessionId, message_id: messageRef } },
   projectEditResend: { fields: { ...PROJECT, session_id: isSessionId, message_id: messageRef, prompt } },
@@ -435,6 +437,7 @@ const METHODS = Object.freeze({
   ...CHANGES.methods,
   ...HUB.methods,
   ...APPROVALS.methods,
+  ...TICKETS.methods,
   // Slice 3-10: "Always allowed" (team.project.rules.*).
   projectRules: { fields: { ...PROJECT } },
   projectRuleAdd: { fields: { ...PROJECT, tool_name: ruleTool, folder: ruleFolder } },
@@ -465,7 +468,7 @@ const RECONNECT_METHODS = Object.freeze(['teamReconnectCode', 'hostReconnectCode
 const SHARE_METHODS = Object.freeze(['shareStatus', 'shareSet', 'sharePause', 'shareStop', 'shareOllamaModels']);
 const PROJECT_DRAFT_METHODS = Object.freeze(['projectDraftGet', 'projectDraftSet']); // row 175 F6: local, no host operation
 const POOL_OPERATIONS = Object.freeze({ gpuList: 'team.node.list', gpuUse: 'team.pool.usage', teamModelSet: 'team.pool.model.set' });
-const PROJECT_OPERATIONS = projectOperations({ IMPORT, BRAIN, CHANGES, HUB, APPROVALS });
+const PROJECT_OPERATIONS = projectOperations({ IMPORT, BRAIN, CHANGES, HUB, APPROVALS, TICKETS });
 /** { ok: true, value } with exactly the allowed fields, or { ok: false }. */
 function validatePayload(method, payload) {
   if (!Object.hasOwn(METHODS, method)) return { ok: false };

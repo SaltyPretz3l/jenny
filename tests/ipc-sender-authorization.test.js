@@ -17,6 +17,16 @@ const { registerGuidanceIpcHandlers } = require('../services/main/ipc-handler-re
 const EXPECTED_DOCUMENT = path.resolve(__dirname, '..', 'index.html');
 const EXPECTED_URL = pathToFileURL(EXPECTED_DOCUMENT).href;
 
+test('missing and malformed authorizers never dispatch a privileged invocation', () => {
+  for (const authorization of [undefined, {}, { authorize: true }]) {
+    let invoke;
+    registerIpcInvokeHandlers({ handle: (_, fn) => { invoke = fn; } }, {
+      'workspaceFs.delete': () => assert.fail('unexpected dispatch'),
+    }, authorization);
+    assert.equal(invoke({}).code, 'ipc_sender_unauthorized');
+  }
+});
+
 function harness({ url = EXPECTED_URL, frameUrl = url } = {}) {
   const session = {};
   const mainFrame = { url: frameUrl };

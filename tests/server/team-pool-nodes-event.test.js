@@ -146,10 +146,12 @@ test('through the real host: every active member gets the event live and after a
   assert.equal(removed.ok, true);
   await waitUntil(() => streams.second.closed, { attempts: 100 });
   h.m.node({ models: [poolModel('alpha')] });
+  // The revocation above may announce the (still empty) list first; wait for the one that carries the node.
+  const listsNode = (name) => eventsOf(streams[name]).some((entry) => entry.nodes.length === 1);
   for (const name of ['owner', 'member', 'readOnly']) {
-    assert.ok(await waitUntil(() => eventsOf(streams[name]).length >= 1, { attempts: 150 }), `${name} got the event`);
+    assert.ok(await waitUntil(() => listsNode(name), { attempts: 150 }), `${name} got the event`);
   }
-  const [event] = eventsOf(streams.member);
+  const event = eventsOf(streams.member).at(-1);
   assert.equal(event.nodes.length, 1);
   assert.equal(event.automatic_model, 'alpha');
   assert.equal(eventsOf(streams.second).length, 0, 'a removed member gets nothing');

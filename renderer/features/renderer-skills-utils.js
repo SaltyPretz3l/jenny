@@ -168,6 +168,16 @@
         + folderControlsMarkup(projectScope, 'skillsProjectToggle') + '</div></div>';
     }
 
+    // The rows are rebuilt from markup on every change: a keyboard user's place is found again by the control's own switch name or action.
+    function focusedControl() {
+      const active = skillsSettingsSection.ownerDocument?.activeElement;
+      if (!active || !skillsSettingsSection.contains(active)) return '';
+      const quoted = (value) => '"' + String(value).replace(/["\\]/g, '\\$&') + '"';
+      const { invToggle, skillsAction, skillsScope } = active.dataset || {};
+      if (invToggle || active.id) return invToggle ? '[data-inv-toggle=' + quoted(invToggle) + ']' : '[id=' + quoted(active.id) + ']';
+      return skillsAction ? '[data-skills-action=' + quoted(skillsAction) + ']' + (skillsScope ? '[data-skills-scope=' + quoted(skillsScope) + ']' : '') : '';
+    }
+
     function renderSkillsManager() {
       if (!skillsSettingsSection) return;
       const rowsHost = skillsSettingsSection.querySelector('#skillsRowsHost');
@@ -178,18 +188,20 @@
       const skillsState = state.skills || normalizeSkillsState({});
       if (!skillsState.featureEnabled) {
         rowsHost.innerHTML = descriptorRowMarkup('skillsUserToggle', false, { managedBy: jt('skills.settings.managedReason', 'Skills are switched off for this PC by a start-up setting. Remove it and restart Jenny to use skills.') });
-        foldersHost.innerHTML = '';
+        foldersHost.replaceChildren();
         return;
       }
       const scopeOrder = new Map([['bundled', 0], ['user', 1], ['project', 2]]);
       const enabledScopes = skillsState.scopes.filter((scope) => scope.enabled)
         .sort((left, right) => (scopeOrder.get(left.scope) ?? 99) - (scopeOrder.get(right.scope) ?? 99));
+      const focus = focusedControl();
       const entries = enabledScopes.length
         ? enabledScopes.flatMap((scope) => scope.entries)
         : skillsState.entries;
       rowsHost.innerHTML = entries.map(skillRowMarkup).join('')
         + warningMarkup(skillsState, enabledScopes) + descriptorRowMarkup('skillsAutoIndexToggle', skillsState.settings.autoIndex);
       foldersHost.innerHTML = foldersMarkup(skillsState);
+      if (focus) skillsSettingsSection.querySelector(focus)?.focus?.({ preventScroll: true });
     }
 
     async function updateSettings(patch) {

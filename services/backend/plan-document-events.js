@@ -77,7 +77,7 @@ function stateMap(service) {
   return service._planDocumentsByStream;
 }
 
-function notePlanEvent({ turnEventCollector, streamId, callId, planId, state, plan, feedback, filesRead,
+function notePlanEvent({ turnEventCollector, streamId, callId, approvalId, planId, state, plan, feedback, filesRead,
   planEdited = false }) {
   if (!turnEventCollector?.noteEvent) return null;
   return turnEventCollector.noteEvent({
@@ -91,6 +91,7 @@ function notePlanEvent({ turnEventCollector, streamId, callId, planId, state, pl
     payload: {
       plan_id: planId,
       tool_call_id: callId,
+      ...(approvalId ? { approval_id: approvalId } : {}),
       transition: state,
       title: plan.title,
       summary: plan.summary,
@@ -115,6 +116,7 @@ function appendTranscriptMessage(service, sessionId, entry) {
     plan_document: {
       plan_id: entry.planId,
       tool_call_id: entry.callId,
+      ...(entry.approvalId ? { approval_id: entry.approvalId } : {}),
       state: entry.state,
       ...entry.plan,
       feedback: entry.feedback,
@@ -138,6 +140,7 @@ function updateTranscriptMessage(service, sessionId, entry) {
     content: serializePlanTranscript(entry.plan, entry.state, entry.feedback),
     plan_document: {
       plan_id: entry.planId, tool_call_id: entry.callId, state: entry.state,
+      ...(entry.approvalId ? { approval_id: entry.approvalId } : {}),
       ...entry.plan, feedback: entry.feedback, files_read: entry.filesRead,
       parent_stream_id: entry.streamId,
       plan_edited: entry.planEdited === true,
@@ -149,14 +152,14 @@ function updateTranscriptMessage(service, sessionId, entry) {
   }
 }
 
-function recordPendingPlanDocument({ service, sessionId, streamId, callId, input, turnEventCollector }) {
+function recordPendingPlanDocument({ service, sessionId, streamId, callId, input, approvalId = '', turnEventCollector }) {
   const plan = normalizePlan(input);
   if (!plan) return null;
   const map = stateMap(service);
   const previous = map.get(streamId);
   if (previous?.state === 'rejected') {
     previous.state = 'superseded';
-    notePlanEvent({ turnEventCollector, streamId, callId: previous.callId, planId: previous.planId,
+    notePlanEvent({ turnEventCollector, streamId, callId: previous.callId, approvalId: previous.approvalId, planId: previous.planId,
       state: previous.state, plan: previous.plan, feedback: previous.feedback, filesRead: previous.filesRead,
       planEdited: previous.planEdited });
     updateTranscriptMessage(service, sessionId, previous);
@@ -167,14 +170,14 @@ function recordPendingPlanDocument({ service, sessionId, streamId, callId, input
   const messages = preferredStore?.getSessionMessages?.(sessionId) || [];
   const entry = {
     turnId: turnEventCollector?.turnId || streamId,
-    planId: deterministicPlanId(streamId, callId), callId, streamId, plan, state: 'pending', feedback: '',
+    planId: deterministicPlanId(streamId, callId), callId, approvalId, streamId, plan, state: 'pending', feedback: '',
     planEdited: false,
     filesRead: deriveFilesRead(messages, streamId),
   };
   map.set(streamId, entry);
   while (map.size > 128) map.delete(map.keys().next().value);
   appendTranscriptMessage(service, sessionId, entry);
-  notePlanEvent({ turnEventCollector, streamId, callId, planId: entry.planId,
+  notePlanEvent({ turnEventCollector, streamId, callId, approvalId, planId: entry.planId,
     state: entry.state, plan, feedback: '', filesRead: entry.filesRead });
   return entry;
 }
@@ -190,7 +193,7 @@ function recordPlanDocumentOutcome({ service, sessionId, streamId, callId, resul
   entry.state = result.isError ? 'abandoned' : (TERMINAL_STATES.has(decision) ? decision : 'abandoned');
   entry.feedback = String(result.metadata.plan_feedback || '').trim().slice(0, 800);
   updateTranscriptMessage(service, sessionId, entry);
-  notePlanEvent({ turnEventCollector, streamId, callId, planId: entry.planId,
+  notePlanEvent({ turnEventCollector, streamId, callId, approvalId: entry.approvalId, planId: entry.planId,
     state: entry.state, plan: entry.plan, feedback: entry.feedback, filesRead: entry.filesRead,
     planEdited: entry.planEdited });
   return entry;
@@ -203,7 +206,7 @@ function preparePlanApproval({
   const previous = stateMap(service).get(streamId);
   const duplicate = ACTIVE_STATES.has(String(previous?.state || ''));
   const entry = duplicate ? null : recordPendingPlanDocument({
-    service, sessionId, streamId, callId, input, turnEventCollector,
+    service, sessionId, streamId, callId, input, approvalId, turnEventCollector,
   });
   // Size overruns already clamp. A missing non-duplicate entry is structurally
   // unrenderable; the approval flow owns terminal-result persistence either way.
@@ -303,7 +306,7 @@ function markAcceptedPlanApproved({ service, sessionId, planId }) {
   if (!plan) return { ok: false, reason: 'unrenderable' };
   if (typeof store.appendTurnEvents !== 'function') return { ok: false, reason: 'unavailable' };
   const entry = {
-    planId: pid, callId: latest.tool_call_id, streamId: String(latest.parent_stream_id || ''), plan,
+    planId: pid, callId: latest.tool_call_id, approvalId: String(latest.approval_id || ''), streamId: String(latest.parent_stream_id || ''), plan,
     state: 'approved', feedback: String(latest.feedback || ''),
     filesRead: Array.isArray(latest.files_read) ? latest.files_read : [], planEdited: latest.plan_edited === true,
   };
@@ -326,7 +329,7 @@ function markAcceptedPlanApproved({ service, sessionId, planId }) {
     // an approved event, built exactly as a live transition would build it.
     const turnId = String(latestMessage.turn_id || entry.streamId || '');
     notePlanEvent({ turnEventCollector: { turnId, noteEvent: (event) => { approvedEvent = event; } },
-      streamId: entry.streamId || turnId, callId: entry.callId, planId: pid, state: 'approved', plan,
+      streamId: entry.streamId || turnId, callId: entry.callId, approvalId: entry.approvalId, planId: pid, state: 'approved', plan,
       feedback: entry.feedback, filesRead: entry.filesRead, planEdited: entry.planEdited });
   }
   const commit = store.appendTurnEvents(sid, [approvedEvent], { durable: true });

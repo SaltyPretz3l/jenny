@@ -349,7 +349,7 @@ test('17. with the real team service: the release restarts the host without --te
   const shutdown = [];
   const backend = Object.assign(new (require('node:events').EventEmitter)(), { featureFlags: { team: true }, options: {},
     getBackendStatus: () => ({ phase: 'ready' }) });
-  const registered = registerTeam({ handle: (channel, fn) => handlers.set(channel, fn) }, {
+  const registered = registerTeam({ handle: (channel, fn) => handlers.set(channel, fn) }, { authorization: { authorize: () => true },
     featureFlags: { team: true }, backendService: backend, userDataPath: dir, getSecureStore: () => secureStore,
     getMainLifecycle: () => ({ registerShutdownTask: (task) => shutdown.push(task) }), readOfflineMode: () => state.mode,
     subscribeConfig: (fn) => { config.on('changed', fn); return () => config.off('changed', fn); },

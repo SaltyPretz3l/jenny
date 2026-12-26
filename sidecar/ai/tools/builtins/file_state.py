@@ -407,11 +407,21 @@ def is_reserved_internal_path(path: str) -> bool:
     )
 
 
-def refuse_reserved_internal_path(path: str, *, action: str) -> None:
+def refuse_reserved_internal_path(path: str, *, action: str, root: Path | None = None) -> None:
     if is_reserved_internal_path(path):
         raise ToolExecutionFailure(
             code=CMP_TOOL_INVALID_PATH,
             message=f"Ordinary file tools cannot {action} reserved .jenny internal state.",
+            retryable=False,
+        )
+    # Loaded on the first file change, not at server startup (startup budget).
+    from sidecar.ai.tools.builtins.git_protected_paths import git_protected_place
+
+    place = git_protected_place(path, root)
+    if place:
+        raise ToolExecutionFailure(
+            code=CMP_TOOL_INVALID_PATH,
+            message=f"File tools cannot {action} files {place}. Use a command instead.",
             retryable=False,
         )
 

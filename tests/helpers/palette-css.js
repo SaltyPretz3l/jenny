@@ -125,6 +125,34 @@ function readSolid(table, token) {
 // than having that stop skipped.
 const UNREADABLE_FILL = /var\(|color-mix\(|hsla?\(|okl(?:ch|ab)\(|rgba?\([^,)]*\)|\btransparent\b/;
 
+// oklch(from <colour> min|max(l, N) c|calc(c * K) h): a colour's lightness clamped, its hue kept.
+function clampLightness(color, bound, limit, chromaScale) {
+  const [r, g, b] = [color.r, color.g, color.b].map(channelToLinear);
+  const lms = [
+    0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b,
+    0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b,
+    0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b,
+  ].map(Math.cbrt);
+  const lightness = Math[bound](0.2104542553 * lms[0] + 0.793617785 * lms[1] - 0.0040720468 * lms[2], limit);
+  const A = chromaScale * (1.9779984951 * lms[0] - 2.428592205 * lms[1] + 0.4505937099 * lms[2]);
+  const B = chromaScale * (0.0259040371 * lms[0] + 0.7827717662 * lms[1] - 0.808675766 * lms[2]);
+  const [l, m, s] = [
+    lightness + 0.3963377774 * A + 0.2158037573 * B,
+    lightness - 0.1055613458 * A - 0.0638541728 * B,
+    lightness - 0.0894841775 * A - 1.291485548 * B,
+  ].map((value) => value ** 3);
+  const channel = (linear) => {
+    const v = Math.min(1, Math.max(0, linear));
+    return Math.round(255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055));
+  };
+  return {
+    r: channel(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s),
+    g: channel(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s),
+    b: channel(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s),
+    a: color.a,
+  };
+}
+
 // Resolve a CSS colour expression including var() aliases and nested
 // color-mix(in srgb, ...) expressions to one { r, g, b, a } value, or null.
 function resolveColorExpr(table, expr, depth = 0) {
@@ -132,6 +160,11 @@ function resolveColorExpr(table, expr, depth = 0) {
   const trimmed = String(expr).trim();
   const alias = trimmed.match(/^var\(\s*(--[a-z0-9-]+)\s*\)$/);
   if (alias) return resolveColorExpr(table, table.get(alias[1]), depth + 1);
+  const clamp = trimmed.match(/^oklch\(from (var\([^)]+\)) (min|max)\(l, ([0-9.]+)\) (?:c|calc\(c \* ([0-9.]+)\)) h\)$/);
+  if (clamp) {
+    const source = resolveColorExpr(table, clamp[1], depth + 1);
+    return source && clampLightness(source, clamp[2], Number(clamp[3]), Number(clamp[4] || 1));
+  }
   const mix = trimmed.match(/^color-mix\(\s*in\s+srgb\s*,\s*(.+?)\s+([0-9.]+)%\s*,\s*(.+?)(?:\s+([0-9.]+)%)?\s*\)$/);
   if (mix) {
     const first = resolveColorExpr(table, mix[1], depth + 1);
@@ -173,6 +206,13 @@ function readFillStops(table, token) {
   return readColors(value).map((color) => (color.a === 1 ? color : composite(color, backdrop)));
 }
 
+// The [name, value] pairs of the --tok-* code colours one rule of code-syntax-tokens.css sets.
+function readCodeTokens(selector) {
+  const css = fs.readFileSync(path.join(ROOT, 'styles', 'code-syntax-tokens.css'), 'utf8');
+  const body = css.slice(css.indexOf(`${selector} {`)).split('}')[0].replace(/\/\*[\s\S]*?\*\//g, '');
+  return [...body.matchAll(/(--tok-[a-z]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]);
+}
+
 function readTeamAvatarsCss() {
   return fs.readFileSync(path.join(ROOT, 'styles', 'team-avatars.css'), 'utf8');
 }
@@ -182,6 +222,7 @@ module.exports = {
   composite,
   contrastRatio,
   flattenOn,
+  readCodeTokens,
   readColors,
   readFillStops,
   readFoundationTokens,

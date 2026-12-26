@@ -133,3 +133,35 @@ test('completed approval uses application order across independent producer sequ
     buildDecisionPrefix(unmutated.events, unmutated.completedRefs),
   );
 });
+
+// Row 186's ghost card (row 257 Wave 4): a call the owner refused was never provable, so the turn's next card could
+// not wait. The app's own result event for it now carries the proof.
+function refusedCallFixture() {
+  const f = fixture();
+  const input = { path: '.' };
+  Object.assign(f.events[0], { event_id: 'stream:approval:refused:done' });
+  Object.assign(f.events[0].payload, { approval_state: 'denied', tool_input: input });
+  const event = (kind, seq, payload) => ({ event_id: `stream:approval:${kind}:done`, turn_id: 'turn', kind: `approval_${kind}`,
+    tool_call_id: 'done', payload: { canonical_seq: seq, tool_name: 'list_dir', ...payload } });
+  f.events.unshift(event('requested', 1, { approval_state: 'pending' }),
+    { event_id: 'turn:tool_use:0:stream', turn_id: 'turn', kind: 'tool_use', status: 'pending_approval', tool_call_id: 'done',
+      payload: { tool_name: 'list_dir', input, parent_stream_id: 'stream', approval_id: 'approval_session_stream_done' } },
+    event('resolved', 1, { approved: false, approval_state: 'denied' }));
+  return f;
+}
+test('a refused call the turn went on after proves the turn\'s next wait', () => {
+  assert.deepEqual(proveDecisionPrefix(refusedCallFixture()), { valid: true, emittedCount: 0 });
+});
+for (const mutation of ['allowed', 'started', 'input', 'success', 'not_the_app', 'unasked']) {
+  test(`a refused call is not proven when ${mutation}`, () => {
+    const f = refusedCallFixture();
+    const [requested, projection, resolved, result] = f.events;
+    if (mutation === 'allowed') resolved.payload.approved = true;
+    if (mutation === 'started') f.events.push({ ...resolved, event_id: 'stream:canonical:9', kind: 'tool_executing' });
+    if (mutation === 'input') projection.payload.input = { path: 'other' };
+    if (mutation === 'success') { result.payload.success = true; f.completedRefs[0].success = true; }
+    if (mutation === 'not_the_app') result.event_id = 'stream:canonical:7';
+    if (mutation === 'unasked') f.events.splice(f.events.indexOf(requested), 1);
+    assert.throws(() => proveDecisionPrefix(f));
+  });
+}

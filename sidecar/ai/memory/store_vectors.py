@@ -55,6 +55,25 @@ class StoredVector(NamedTuple):
     norm: float
 
 
+def pack_vectors(
+    vectors: Sequence[tuple[VectorTarget, list[float]]],
+) -> list[tuple[VectorTarget, bytes, int, float]]:
+    """Encoded embeddings; an unusable or zero vector is left out."""
+
+    # The vector codec loads with the first embed step, off the startup path.
+    from sidecar.ai.semantic.vectors import pack_vector, validate_vector
+
+    packed: list[tuple[VectorTarget, bytes, int, float]] = []
+    for target, values in vectors:
+        try:
+            blob, dim, norm = pack_vector(validate_vector(values))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if norm > 0.0:
+            packed.append((target, blob, dim, norm))
+    return packed
+
+
 def _stale_predicate() -> str:
     """Active non-recap rows with no vector for (model key, dim, fingerprint)."""
 
@@ -121,17 +140,7 @@ class _MemoryVectorsMixin(_MemoryWriteSupportMixin):
         whose row changed (or left ``active``) since it was read is dropped.
         """
 
-        # The vector codec loads with the first embed step, off the startup path.
-        from sidecar.ai.semantic.vectors import pack_vector, validate_vector
-
-        packed: list[tuple[VectorTarget, bytes, int, float]] = []
-        for target, values in vectors:
-            try:
-                blob, dim, norm = pack_vector(validate_vector(values))
-            except (TypeError, ValueError, OverflowError):
-                continue
-            if norm > 0.0:
-                packed.append((target, blob, dim, norm))
+        packed = pack_vectors(vectors)
         stored = 0
         with self._guarded_write():
             self._connection.execute(
@@ -231,5 +240,6 @@ __all__ = [
     "StoredVector",
     "VectorTarget",
     "_MemoryVectorsMixin",
+    "pack_vectors",
     "vector_scan_rows",
 ]

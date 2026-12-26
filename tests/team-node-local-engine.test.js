@@ -11,7 +11,7 @@ const test = require('node:test');
 
 const { DEFAULT_READERS, ownInferenceUsesLocalEngine, readModelCapabilities, resolveLocalEngine } = require('../services/team/node/local-engine');
 const { readModels } = require('../services/team/node/engine-forward');
-const { isCloudModelName } = require('../services/cli-host/local-only-providers');
+const { isCloudModelName } = require('../services/model-size-class');
 const { createManualTimers } = require('./helpers/team-node-agent-fixture');
 
 const LOOPBACK = 'http://127.0.0.1:8081/v1';

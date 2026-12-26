@@ -34,6 +34,8 @@
   var MORE_SELECTOR = '.project-group__more';
 
   var FOLDER_SVG = '<svg class="project-header__folder" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 1.5h4.5A1.5 1.5 0 0 1 14 6v5.5A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5z" /></svg>';
+  // Three stacked rows under a short head: the group-by control's icon in a narrow panel (its words hide there).
+  var GROUP_SVG = '<svg class="chats-group-by-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M2.5 4h6M5.5 8h8M5.5 12h8" /></svg>';
   var PLUS_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" /></svg>';
   var DOTS_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.25" cy="8" r="1.25" /><circle cx="8" cy="8" r="1.25" /><circle cx="12.75" cy="8" r="1.25" /></svg>';
 
@@ -133,7 +135,7 @@
   function isPrefId(id) {
     return typeof id === 'string' && id.length > 0 && id.length <= MAX_PREF_TEXT && id !== '__proto__';
   }
-  function pickCollapsed(value) { return value === true ? true : undefined; }
+  function pickCollapsed(value) { return typeof value === 'boolean' ? value : undefined; }
   function pickName(value) { return (typeof value === 'string' && value.trim().slice(0, MAX_PREF_TEXT)) || undefined; }
 
   /** Own, safe ids only; at most MAX_PREF_IDS, keeping the newest (last inserted). */
@@ -205,10 +207,8 @@
     return updatePrefs(storage, function (draft) {
       var changed = false;
       Array.from(projectIds || []).forEach(function (id) {
-        var has = Object.prototype.hasOwnProperty.call(draft.collapsed, id);
-        if (!isPrefId(id) || has === Boolean(collapsed)) return;
-        if (collapsed) draft.collapsed[id] = true;
-        else delete draft.collapsed[id];
+        if (!isPrefId(id) || draft.collapsed[id] === Boolean(collapsed)) return;
+        draft.collapsed[id] = Boolean(collapsed); // "opened" is stored too, so it beats a new profile's closed default
         changed = true;
       });
       return changed;
@@ -281,6 +281,7 @@
     var entries = new WeakMap(); // section -> { section, header, list, more, group, headerSig, moreSig }
     var limits = new Map(); // project id -> root limit (session-only)
     var labelById = new Map(); // project id -> the label its header shows (disambiguated)
+    var currentProjectId = '';
     var lastModel = null;
     // A show-more control appeared, went or changed since the panel last asked (it shifts the rows below).
     var layoutChanged = false;
@@ -299,14 +300,12 @@
       deps.appendClientLog && deps.appendClientLog('WARN', 'sessions.project_group_action_failed', { action: action, message: message });
     }
 
-    function fallbackName(id) {
-      return prefs().names[id] || modelUi.defaultProjectName(id);
-    }
+    function fallbackName(id) { return prefs().names[id] || modelUi.defaultProjectName(id); }
+    function isFreshProfile() { return Boolean(deps.state && deps.state.freshProfile === true); }
+    function isCollapsed(id) { return modelUi.isProjectCollapsed(prefs().collapsed, id, isFreshProfile(), currentProjectId); }
 
     /** The disambiguated label a project's header shows; '' until the project list has loaded. */
-    function labelOf(id) {
-      return labelById.get(id) || '';
-    }
+    function labelOf(id) { return labelById.get(id) || ''; }
 
     /** The switcher's ordered projects with disambiguated labels; empty until the list has loaded. */
     function projectInputs(mode) {
@@ -334,9 +333,11 @@
     function modelOptions() {
       var current = prefs();
       var inputs = projectInputs(current.mode);
+      currentProjectId = inputs.currentProjectId;
       return {
         groupMode: current.mode,
         collapsedProjects: current.collapsed,
+        freshProfile: isFreshProfile(),
         projectLimits: limits,
         projects: inputs.projects,
         currentProjectId: inputs.currentProjectId,
@@ -399,9 +400,7 @@
     }
 
     /** After each structural render: remember the model (menus and runtime repaints read it). */
-    function afterModel(model) {
-      lastModel = model;
-    }
+    function afterModel(model) { lastModel = model; }
 
     /** Runtime state changed: repaint a collapsed project's dot (and its spoken state), no structural render. */
     function patchTones(runtimeState) {
@@ -418,7 +417,7 @@
 
     /** Opens a project far enough to show `roots` of its chats; true when that changed anything. */
     function reveal(projectId, roots) {
-      var changed = prefs().collapsed[projectId] === true;
+      var changed = isCollapsed(projectId);
       if (changed) setProjectCollapsed(storage(), projectId, false);
       if (roots > (limits.get(projectId) || PROJECT_PAGE)) {
         limits.set(projectId, roots);
@@ -440,8 +439,7 @@
 
     function collapseAllItem() {
       var ids = projectGroups().map(function (group) { return group.projectId; });
-      var collapsed = prefs().collapsed;
-      var all = ids.length > 0 && ids.every(function (id) { return collapsed[id] === true; });
+      var all = ids.length > 0 && ids.every(isCollapsed);
       return {
         label: all ? jt('sidebar.chats.projects.expandAll', 'Expand all projects') : jt('sidebar.chats.projects.collapseAll', 'Collapse all projects'),
         action: function () { setProjectsCollapsed(storage(), ids, !all); render(); },
@@ -513,15 +511,15 @@
         className: 'chats-project-filter chats-group-by',
         ariaHaspopup: 'menu',
         ariaLabel: label + ': ' + modeLabel, // the visible words are part of the accessible name
-        title: label,
+        title: label + ': ' + modeLabel,
         dataset: { 'chats-group-by': mode },
-        trustedHtml: '<span class="chats-project-filter-name">' + escapeHtml(modeLabel) + '</span>' + CARET_SVG,
+        trustedHtml: GROUP_SVG + '<span class="chats-project-filter-name">' + escapeHtml(modeLabel) + '</span>' + CARET_SVG,
       });
     }
 
     function toggleProject(projectId) {
       if (lastModel && lastModel.query) return; // search forces every section open; there is nothing to flip
-      setProjectCollapsed(storage(), projectId, prefs().collapsed[projectId] !== true);
+      setProjectCollapsed(storage(), projectId, !isCollapsed(projectId));
       render();
     }
 

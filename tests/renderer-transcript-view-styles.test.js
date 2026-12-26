@@ -401,9 +401,9 @@ test('thinking: no dot on a settled step or on any thought (failed rows line up 
 });
 
 test('thinking: a pinned step nested in an opened run keeps its indent under a closed heading', () => {
-  const selector = railRule('[data-ledger-pin="true"]', 'padding-inline-start: 0');
+  const selector = railRule('[data-ledger-edge="true"]', 'padding-inline-start: 0');
   const row = (attrs) => `<div class="chat-row" data-row-kind="tool_call" data-ledger-member="step" data-ledger-pin="true" ${attrs}></div>`;
   const document = timelineDocument('thinking', '<div class="chat-row" data-row-kind="work_ledger" data-ledger-expanded="false"></div>'
-    + `${row('data-case="flat"')}${row('data-run-member data-ledger-nested="true" data-case="nested"')}`);
+    + `${row('data-ledger-edge="true" data-case="flat"')}${row('data-run-member data-ledger-nested="true" data-case="nested"')}`);
   assert.deepEqual([...document.querySelectorAll(selector)].map((node) => node.getAttribute('data-case')), ['flat'], 'the nested row is not pulled flush left');
 });

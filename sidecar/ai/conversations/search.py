@@ -4,7 +4,9 @@ Lexical search ORs up to 16 quoted query words and orders by ``bm25``. With an
 embedder, the query is embedded once (bounded deadline) and ranked by cosine
 over the stored message vectors of the same model; both lists are fused by
 reciprocal rank. An embedder failure falls back to the lexical list and says
-so in ``reason``. Nothing here logs a query, a snippet or a message.
+so in ``reason``. ``as_typed`` is for a query still being typed: words only (no
+embedding), and the last word also matches as a prefix. Nothing here logs a
+query, a snippet or a message.
 """
 
 from __future__ import annotations
@@ -30,6 +32,7 @@ LEXICAL_SCAN_ROWS = 1_000
 FUSION_CANDIDATES = 50
 MAX_SIMILARITY_SCAN_ROWS = 20_000
 COSINE_FLOOR = 0.30
+MIN_PREFIX_CHARS = 2
 RRF_K = 60
 QUERY_EMBED_TIMEOUT_SECONDS = 1.0
 # One embed request may outlast the step budget (a CPU embedder answers only
@@ -37,6 +40,7 @@ QUERY_EMBED_TIMEOUT_SECONDS = 1.0
 EMBED_REQUEST_TIMEOUT_SECONDS = 30.0
 _SCORE_DECIMALS = 6
 _TOKEN_RE = re.compile(r"(?u)[^\W_]{2,}")
+_WORD_RE = re.compile(r"(?u)[^\W_]+")
 _STOPWORDS = frozenset({
     "an", "as", "at", "be", "by", "if", "in", "is", "it", "me", "my", "of", "on", "or",
     "to", "up", "we", "the", "and", "for", "with", "that", "this", "from", "have", "what",
@@ -68,8 +72,30 @@ def query_tokens(query: str) -> list[str]:
     return tokens
 
 
-def fts_match(tokens: Sequence[str]) -> str:
-    return " OR ".join('"' + token.replace('"', '""') + '"' for token in tokens)
+def typed_prefix(query: str, tokens: Sequence[str]) -> str | None:
+    """The last word of a query still being typed, when it can be searched as a prefix.
+
+    It needs 2+ characters. A stopword counts only when no other word does: then
+    it is the start of a longer word ("the" for "theory"), not noise.
+    """
+    words = _WORD_RE.findall(query.lower())
+    last = words[-1] if words else ""
+    if len(last) < MIN_PREFIX_CHARS or (last in _STOPWORDS and tokens):
+        return None
+    return last
+
+
+def _quoted(token: str) -> str:
+    """One word as an FTS5 string, so nothing in it is read as query syntax."""
+    return '"' + token.replace('"', '""') + '"'
+
+
+def fts_match(tokens: Sequence[str], prefix: str | None = None) -> str:
+    """The words ORed; ``prefix`` joins them as a prefix term, within the word cap."""
+    if prefix is None:
+        return " OR ".join(_quoted(token) for token in tokens)
+    whole = [_quoted(token) for token in tokens if token != prefix][: MAX_QUERY_TOKENS - 1]
+    return " OR ".join([*whole, _quoted(prefix) + "*"])
 
 
 def _snippet(text: str) -> str:
@@ -133,11 +159,13 @@ def _cached_scores(
 
 
 def _lexical(store: ConversationStore, query: str, project_id: str | None,
-             exclude: Sequence[str]) -> list[tuple[MessageRow, str, float]]:
+             exclude: Sequence[str], as_typed: bool) -> list[tuple[MessageRow, str, float]]:
     tokens = query_tokens(query)
-    if not tokens:
+    prefix = typed_prefix(query, tokens) if as_typed else None
+    if not tokens and prefix is None:
         return []
-    rows = store.lexical_rows(fts_match(tokens), project_id, exclude, cap=LEXICAL_SCAN_ROWS)
+    rows = store.lexical_rows(fts_match(tokens, prefix), project_id, exclude,
+                              cap=LEXICAL_SCAN_ROWS)
     sessions = {row.rowid: row.session_id for row, _snippet_text, _score in rows}
     kept = set(_per_session_capped((row.rowid for row, _s, _b in rows), sessions.__getitem__,
                                    FUSION_CANDIDATES))
@@ -179,16 +207,18 @@ def search_conversations(  # noqa: PLR0913 - the RPC's explicit keyword surface.
     exclude_session_ids: Sequence[str],
     limit: int,
     embedder: Embedder | None,
+    as_typed: bool = False,
 ) -> dict[str, Any]:
     """Scoped hits, at most ``MAX_HITS_PER_SESSION`` per session and ``limit`` in all.
 
     ``project_id=None`` searches every project (the primary chat's scope).
+    ``as_typed`` ignores ``embedder``.
     """
     exclude = list(dict.fromkeys(exclude_session_ids))
     query_vector: list[float] | None = None
     reason: str | None = None
     model_key = ""
-    if embedder is not None:
+    if embedder is not None and not as_typed:
         model_key = embedder.model_key
         text = render_template(embedder.query_template, text=query, title="")
         try:
@@ -196,7 +226,7 @@ def search_conversations(  # noqa: PLR0913 - the RPC's explicit keyword surface.
                 [text], timeout_seconds=QUERY_EMBED_TIMEOUT_SECONDS)[0]
         except Exception:  # noqa: BLE001 - search falls back to the words.
             reason = "embedder_unavailable"
-    lexical = _lexical(store, query, project_id, exclude)
+    lexical = _lexical(store, query, project_id, exclude, as_typed)
     if query_vector is None:
         result: dict[str, Any] = {"ok": True, "mode": "lexical",
                                   "hits": _lexical_hits(lexical, limit)}

@@ -1,7 +1,7 @@
 /* renderer/shell/renderer-global-shortcuts.js – app-level keyboard shortcuts (UMD)
    Ctrl+1..5 (view tabs, order = VIEW_TAB_ORDER), Ctrl+6/7 (the Team/Board tab,
-   only while it exists), Ctrl+N (new chat), Ctrl+B (toggle the active view's
-   panel), Ctrl+Alt+B (the Board's chat column), Ctrl+Shift+\ (split view W1-4c: open the
+   only while it exists), Ctrl+N (new chat), Ctrl+B (first move a focused eligible
+   foreground helper to the background, else toggle the active view's panel), Ctrl+Alt+B (the Board's chat column), Ctrl+Shift+\ (split view W1-4c: open the
    most recent other tab beside, or close the non-focused pane), Ctrl+Alt+W
    (row 92: Wide transcript on/off), Ctrl+\ (row 115: close the open side panel,
    else hide the focused pane's docked Session rail, else nothing).
@@ -110,6 +110,7 @@
       togglePaneSplit,
       toggleChatWidth,
       closeFocusedPanel,
+      promoteHelper,
       appendClientLog,
     } = deps.callbacks || {};
     const isOverlayOpen = typeof deps.isOverlayOpen === 'function'
@@ -201,11 +202,11 @@
         appendClientLog?.('INFO', 'shortcuts.terminal_toggle', { key: 'Ctrl+`' });
         return;
       }
-      // Ctrl+Alt+B on the Board: its chat column; in Chat (row 190): the right stack. Elsewhere the key is untouched
-      // (the Workspace keymap keeps it).
+      // Ctrl+Alt+B on the Board: its chat column; in Chat (row 190): the right stack; in the Workspace: the chat's stack,
+      // when focus sits outside the page (on its top tab, say). Inside it the Workspace keymap keeps the key.
       if (isCtrlAltKey(event, 'b')) {
         const view = documentRef?.documentElement?.dataset?.activeView;
-        if (isInsideWorkspaceView(event) || isForeignTextEditingSurfaceFocused(documentRef) || (view !== 'board' && view !== 'chat')) return;
+        if (isInsideWorkspaceView(event) || isForeignTextEditingSurfaceFocused(documentRef) || (view !== 'board' && view !== 'chat' && view !== 'ide')) return;
         // A held chord auto-repeats keydown; toggle on the first press only.
         if (event.repeat) { event.preventDefault(); return; }
         if (view === 'chat') {
@@ -213,6 +214,14 @@
           if (chat?.toggle?.('right') === true) {
             event.preventDefault();
             appendClientLog?.('INFO', 'shortcuts.chat_right_toggle', { key: 'Ctrl+Alt+B' });
+          }
+          return;
+        }
+        if (view === 'ide') {
+          const wiring = (windowRef && windowRef.rendererIdeWorkbenchWiring) || rootRef.rendererIdeWorkbenchWiring;
+          if (wiring?.getActive?.()?.toggleSecondarySide?.() === true) {
+            event.preventDefault();
+            appendClientLog?.('INFO', 'shortcuts.ide_chat_toggle', { key: 'Ctrl+Alt+B' });
           }
           return;
         }
@@ -280,6 +289,8 @@
       if (lower === 'b') {
         event.preventDefault();
         if (event.repeat) return;
+        // Row 257 (2E): a focused eligible foreground helper takes the key before the panel toggle.
+        if (promoteHelper?.() === true) { appendClientLog?.('INFO', 'shortcuts.helper_background', {}); return; }
         const toggled = togglePanel?.();
         appendClientLog?.('INFO', 'shortcuts.panel_toggle', { toggled: toggled === true });
       }

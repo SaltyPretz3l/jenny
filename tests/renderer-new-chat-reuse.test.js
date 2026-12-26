@@ -38,6 +38,7 @@ function setup({ sessions = [], openSessionIds = null, currentSessionId = '', wo
   const activations = [];
   const logs = [];
   const composer = { focused: 0 };
+  const drawn = [];
   const listCalls = [];
   let nextId = 1;
   const windowRef = {
@@ -49,6 +50,7 @@ function setup({ sessions = [], openSessionIds = null, currentSessionId = '', wo
     callbacks: {
       appendClientLog: (level, event, details) => logs.push({ level, event, details }),
       focusComposer: () => { composer.focused += 1; },
+      renderAll: () => { drawn.push(state.currentSessionId); },
       handleCreateSession: async (...args) => {
         createCalls.push(args);
         const id = `sess_created_${nextId++}`;
@@ -65,7 +67,7 @@ function setup({ sessions = [], openSessionIds = null, currentSessionId = '', wo
       },
     },
   });
-  return { state, controller, createCalls, activations, logs, composer, listCalls };
+  return { state, controller, createCalls, activations, logs, composer, listCalls, drawn };
 }
 
 test('two bare New chat clicks create one chat: the second reuses the untouched first', async () => {
@@ -81,13 +83,14 @@ test('two bare New chat clicks create one chat: the second reuses the untouched 
 });
 
 test('reuse activates the existing empty chat, focuses the composer and returns its id', async () => {
-  const { controller, createCalls, activations, composer, logs } = setup({
+  const { controller, createCalls, activations, composer, logs, drawn } = setup({
     sessions: [emptyChat('sess_empty'), { ...emptyChat('sess_busy'), title: 'Real work', message_count: 4 }],
     currentSessionId: 'sess_busy',
   });
   assert.equal(await controller.handleCreateSessionWithWorkspace(), 'sess_empty');
   assert.equal(createCalls.length, 0);
   assert.deepEqual(activations.map((entry) => entry.id), ['sess_empty']);
+  assert.deepEqual(drawn, ['sess_empty'], 'the page no longer shows the chat that was left');
   assert.equal(composer.focused, 1);
   assert.ok(logs.some((entry) => entry.event === 'sessions.new_chat_reused'));
 });

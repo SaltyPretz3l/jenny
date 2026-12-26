@@ -83,6 +83,12 @@ test('a bad weights or context field reads "not available" on its own row, never
   assert.deepEqual(values, ['not available', 'not available', '0.9 GB']);
 });
 
+test('a draft or a vision model on the card has a row of its own; without one there is no row', () => {
+  const labels = (split) => [...body(html(build({ model_memory_split: [availableSplit(split)] }))).querySelectorAll('.session-rail-perf-split-value')].map((n) => n.textContent);
+  assert.deepEqual(labels({ draft_bytes: 1.5 * GiB, vision_bytes: 1.1 * GiB }), ['21.2 GB', '6.0 GB', '1.5 GB', '1.1 GB', '0.9 GB']);
+  assert.deepEqual(labels({}), ['21.2 GB', '6.0 GB', '0.9 GB']);
+});
+
 test('a null total_bytes reads "not available" in the summary', () => {
   const root = body(html(build({ model_memory_split: [availableSplit({ total_bytes: null })] })));
   assert.equal(root.querySelector('summary .session-rail-perf-model-total').textContent, 'not available');

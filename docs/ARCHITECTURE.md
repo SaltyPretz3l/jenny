@@ -79,7 +79,7 @@ Dependency direction is `sidecar/server.py` → `sidecar/ai/container.py` →
 | Process and wire | `sidecar/runtime/request_dispatch.py`, `multiplexer.py`, `chat.py` | Framed dispatch, bounded workers, cancellation, reverse requests, terminal notifications |
 | Engines | `sidecar/ai/engines/factory.py`, `provider_registry.py`, `catalog.py` | Lazy engine selection, model discovery, normalized provider streaming, fail-closed fallback |
 | Routing | `sidecar/ai/routing/router.py`, `tool_loop.py`, `loop_runtime.py` | Request context, bounded generation/tool execution, quotas, cancellation/deadlines |
-| Context | `sidecar/ai/context/builder.py`, `messages.py`, `token_budget.py`, `compaction.py`, `turn_context.py` | Trusted prompt assembly, history admission, budgets/compaction, prefix-stable local turn context |
+| Context | `sidecar/ai/context/builder.py`, `messages.py`, `token_budget.py`, `compaction.py`, `turn_context.py`, `retained_rows.py` | Trusted prompt assembly, history admission, budgets/compaction, prefix-stable local turn context |
 | Tools and MCP | `sidecar/ai/tools/catalog.py`, `registry.py`, `policy.py`, `sidecar/ai/mcp/` | Manifest-derived schemas, lazy builtins, approval policy, sanitization, bounded MCP transports |
 | Memory | `sidecar/ai/memory/`, `sidecar/runtime/memory.py` | Versioned SQLite memory (schema v10), bounded recall, reflection notes and management |
 | Diagnostics | `sidecar/runtime/diagnostics.py`, `turn_diagnostics.py`, `resource_monitor.py` | Redacted logs, bounded request/provider evidence and resource supervision |
@@ -104,9 +104,8 @@ performs internal application admission and settlement, never a model tool.
 Actual IO rechecks captured authority and physical path containment. Tool results
 are bounded and sanitized before model-visible admission.
 
-`delegate` provides synchronous bounded read-only research. Approved durable
-runs may expose `session_spawn`, `session_wait`, and `session_result` through the
-application-owned child-work contract. Both preserve parent authority and budget;
+`delegate` is the one tool that starts helpers. A helper runs as a durable child session or
+inside the parent turn, and keeps the parent's authority and budget;
 see Sub-Agent Runtime Design and
 [Session runtime operations](operations/session-runtime.md).
 

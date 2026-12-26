@@ -126,6 +126,7 @@
       const isLatest = kind === 'latest';
       const working = isLatest && isSessionStreaming(getPaneSessionId());
       const text = !isLatest ? String(model.label || '')
+        : working && hasPendingToolApprovalForSession(getPaneSessionId()) ? jt('chat.jump.latestWaiting', 'Latest · Waiting for you')
         : working ? jt('chat.jump.latestWorking', 'Latest · Jenny is working') : jt('chat.jump.latest', 'Latest');
       syncJumpLabel(button, text);
       const name = isLatest && !working ? jt('chat.wayfinder.returnToLatest', 'Return to latest') : text;
@@ -150,12 +151,25 @@
       return visibleProbe.has;
     }
 
+    // True when the last thing drawn in the transcript ends inside the thread's view.
+    function isReplyEndInView() {
+      let last = chatTimeline?.lastElementChild;
+      while (last && !(last.getBoundingClientRect().height > 0)) last = last.previousElementSibling;
+      const scroller = chatTimeline?.closest?.('.chat-thread-scroll');
+      if (!last || !scroller) return false;
+      const view = scroller.getBoundingClientRect();
+      const end = last.getBoundingClientRect().bottom;
+      return end > view.top && end <= view.bottom;
+    }
+
     function renderComposerJumpControls() {
       const hasMessages = hasVisibleSessionMessages(getPaneSessionId());
       const anyJumpButton = jumpToTopButton || jumpToBottomButton;
       const jumpTools = anyJumpButton?.closest('.composer-jump-tools') || null;
       const awayFromLatest = hasMessages && !isFollowingLatest();
-      const jumpModel = awayFromLatest ? getWayfinderPick() || LATEST_JUMP : null;
+      let jumpModel = awayFromLatest ? getWayfinderPick() || LATEST_JUMP : null;
+      // Not while a reply runs: it grows past the view with no scroll to bring the pill back.
+      if (jumpModel === LATEST_JUMP && !isSessionStreaming(getPaneSessionId()) && isReplyEndInView()) jumpModel = null;
       const showJumpTools = jumpModel === LATEST_JUMP;
 
       if (jumpTools) {
@@ -197,11 +211,7 @@
       }
       timer.removeAttribute('data-turn-elapsed');
       timer.removeAttribute('data-elapsed-started-at');
-      if (entry && entry.endedAt != null) {
-        timer.dataset.turnTimerState = 'done';
-        timer.textContent = formatElapsedLabel(entry.endedAt - entry.startedAt);
-        return;
-      }
+      // Only a running turn has a timer; the reply's own footer says how long it took.
       timer.dataset.turnTimerState = 'idle';
       timer.textContent = '';
     }
@@ -211,11 +221,11 @@
     let runtimeQueueActions = null;
     function getRuntimeQueueActions() {
       runtimeQueueActions = runtimeQueueActions || {
-        withdraw: (row) => state.runtimeSendController?.withdraw?.(row.key),
+        withdraw: (row, onLate) => state.runtimeSendController?.withdraw?.(row.key, onLate),
         resume: (row) => state.runtimeSendController?.resume?.(row.key),
         restartEngine: (row) => state.runtimeSendController?.restartEngine?.(row.key),
         openChat: (row) => state.runtimeSendController?.openChat?.(row.wait?.blockingSessionId),
-        putDraft: (texts) => globalRef.rendererRuntimeQueueView?.putBackInComposer?.(chatInput, texts),
+        putDraft: (texts, sessionId) => globalRef.rendererComposerSessionStateController?.returnDraft?.(sessionId, texts, chatInput),
       };
       return runtimeQueueActions;
     }
@@ -379,7 +389,7 @@
             : [modelLoadingLine, ''])); // the load is app-wide; the hero's words only where the hero shows
       setDatasetIfChanged(sendButton, 'modelLoading', modelLoadingLine ? 'true' : 'false');
       const visionGate = (globalThis.rendererComposerVisionGate || {}).syncComposerVisionGate?.({
-        state, runtimePreferences, sendButton,
+        state, runtimePreferences, sendButton, sessionId: currentSessionId,
         reasonNode: documentRef?.getElementById?.('composerSendDisabledReason'),
         syncDisabledReason, setComposerStatusNotice, clearComposerStatusNotice,
       }) || null;
@@ -407,6 +417,7 @@
       sendButton.classList.toggle('composer-send-queue--icon', queueState);
       sendButton.classList.toggle('composer-stop', false);
       chatInput.classList.toggle('hidden', interactiveBatchActive);
+      globalRef.rendererPromptEnhanceLive?.sync(chatInput);
       sendButton.classList.toggle('hidden', interactiveBatchActive && !sendBusy);
       const currentSendLifecycle = resolveChatSendLifecycle(currentSessionId);
       const showStopButton = ownsActiveStream || isSendLifecycleInflight(currentSendLifecycle);
@@ -523,13 +534,7 @@
         closing: runtimeSessionState?.closing === true,
       });
       // F20: a send held behind another chat says so where its reply will appear.
-      globalRef.rendererAdmissionWaitLine?.syncAdmissionWaitLine?.({
-        timeline: chatTimeline,
-        state,
-        rows: durablePending,
-        onOpenChat: (sessionId) => state.runtimeSendController?.openChat?.(sessionId),
-        onStopChat: (sessionId) => state.runtimeSendController?.stopChat?.(sessionId),
-      });
+      globalRef.rendererAdmissionWaitLine?.syncPaneWaitLine?.({ timeline: chatTimeline, state, rows: durablePending });
       syncComposerAccessoryVisibility();
       renderComposerEnhancements?.();
       if ((pluginSessionReadOnly || !state.auth.authenticated) && state.ui.composerPopoverOpen) {

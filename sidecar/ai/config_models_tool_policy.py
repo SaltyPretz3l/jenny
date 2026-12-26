@@ -25,6 +25,10 @@ class ToolPolicyRuleMatch:
     # or one exact command; see sidecar/ai/tools/command_prefix.py.
     command_prefix: str | None = None
     command_exact: str | None = None
+    # Row 252, rules made in Settings: one command and anything typed after it (deny and ask only;
+    # sidecar/ai/tools/command_start.py), and the one folder a command_exact rule applies in.
+    command_start: str | None = None
+    command_cwd: str | None = None
 
 
 @dataclass(frozen=True)
@@ -35,6 +39,8 @@ class ToolPolicyRule:
     decision: str  # 'auto' | 'ask' | 'deny'
     reason: str
     match: ToolPolicyRuleMatch
+    # An ask that outranks every allow and that only a person's answer to the call settles.
+    fresh_approval: bool = False
 
 
 @dataclass(frozen=True)

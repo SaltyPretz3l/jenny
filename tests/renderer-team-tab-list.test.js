@@ -293,7 +293,9 @@ test('channelRow with meta is a Jump to row: the word after the name, no pill, n
   assert.match(view.channelRow(vm, channel), /team-count/, 'without meta it is the ordinary row');
   const rows = view.peopleRows({ ...vm, lastSeen: () => 'seen' });
   assert.equal(rows.length, 5);
-  assert.equal(rows.some((row) => /<button/.test(row.html)), false);
+  // 0a2ecddff / cc4a1561b: only the viewing member's own row carries a button, Change icon; no other row is a control.
+  assert.deepEqual(rows.filter((row) => /<button/.test(row.html)).map((row) => row.key), [DOT]);
+  assert.match(rows.find((row) => row.key === DOT).html, /data-team-action="ov-avatar"/);
   assert.match(rows[0].html, /data-ov-key="member_me"/);
 });
 
@@ -378,4 +380,37 @@ test('search: a name the list holds is under Jump to at once, as the list\'s own
   await flush();
   assert.equal(h.sent('chatDmOpen').length, 1, 'the tab took the click on the row');
   assert.equal(headName(h).textContent, 'Maya');
+});
+
+test('a lost connection claims no presence: a plain number of people, unknown dots, "status unknown" in the column, the Overview and a direct row; it returns', async (t) => {
+  const h = await openList({ channels: [chatChannel(), dmRow(DM_OLIVE, [DOT, ME])] });
+  t.after(h.restore);
+  const fact = () => h.view.q('.team-people .team-panel__fact').textContent;
+  const dots = (selector) => h.view.qa(selector + ' .team-dot').map((el) => el.dataset.p);
+  const names = () => h.view.qa('[data-team-people-list] .team-row__name').map((el) => el.textContent);
+  const state = async (value) => { await pushed(() => h.listeners.state({ teams: [memberTeam({ state: value, since: 1 })] })); await flush(); };
+  assert.equal(fact(), '3 online');
+  const before = names();
+  await state('offline');
+  assert.equal(fact(), '5', 'the number of people, no "online" claim');
+  assert.deepEqual(dots('[data-team-people-list]'), ['unknown', 'unknown', 'unknown', 'unknown', 'unknown']);
+  assert.deepEqual(dots('.team-dm-row'), ['unknown']);
+  assert.equal(h.view.q('.team-dm-row .team-dot').title, 'status unknown');
+  assert.match(personButton(h, ME).getAttribute('aria-label'), /status unknown$/);
+  assert.equal(h.view.qa('[data-team-people-list] [data-off]').length, 0, 'nobody is drawn as offline either');
+  assert.equal(h.view.qa('[data-team-people-list] .team-row__meta').some((el) => el.textContent === 'away'), false);
+  const offlineOrder = names();
+  assert.deepEqual([...offlineOrder].sort(), [...before].sort(), 'everyone stays listed');
+  await state('offline');
+  assert.deepEqual(names(), offlineOrder, 'in a stable order');
+  h.view.click('[data-team-tab-action="overview"]');
+  await flush();
+  const rows = h.view.qa('.team-ov-people .team-row');
+  assert.equal(rows.length, 5);
+  assert.deepEqual(dots('.team-ov-people'), ['unknown', 'unknown', 'unknown', 'unknown', 'unknown']);
+  assert.ok(rows.every((row) => row.querySelector('.sr-only').textContent === ', status unknown'));
+  await state('online');
+  assert.equal(fact(), '3 online');
+  assert.deepEqual(names(), before);
+  assert.equal(dots('[data-team-people-list]').includes('unknown'), false);
 });

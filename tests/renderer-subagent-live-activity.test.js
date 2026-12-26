@@ -30,7 +30,7 @@ test('wire snapshot reaches running detail, rejects replay, and yields to termin
   assert.equal(steps[0].childActivity.sequence, 2);
   let vm = model.buildMonitorViewModel({ steps });
   let parts = view.renderMonitor(vm, { page: 'detail' });
-  assert.match(parts.body, /Live response/);
+  assert.match(parts.body, />Now<[\s\S]*Checking the files/);
   assert.match(parts.body, /subagent-monitor-dot--pending/);
   assert.doesNotMatch(parts.body, /<script>/);
   assert.match(parts.footer, /110 tokens/);
@@ -46,7 +46,7 @@ test('wire snapshot reaches running detail, rejects replay, and yields to termin
   vm = model.buildMonitorViewModel({ steps, terminal: model.extractTerminalReport(report) });
   parts = view.renderMonitor(vm, { page: 'detail' });
   assert.match(parts.body, /Final answer/);
-  assert.doesNotMatch(parts.body, /Live response|Checking the files/);
+  assert.doesNotMatch(parts.body, />Now<|Checking the files/);
   assert.doesNotMatch(parts.footer, /visible-output/);
 });
 

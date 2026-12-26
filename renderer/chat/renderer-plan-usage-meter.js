@@ -445,7 +445,7 @@
   function beginLeave(slotEl) {
     cancelPendingLeave();
     if (prefersReducedMotion(slotEl)) {
-      slotEl.innerHTML = '';
+      slotEl.replaceChildren();
       return;
     }
     var animated = typeof slotEl.querySelector === 'function' ? slotEl.querySelector('.inv-plan-usage') : null;
@@ -458,7 +458,7 @@
       // opacity transition ends the leave; the timer path passes no event.
       if (event && (event.target !== animated || (event.propertyName && event.propertyName !== 'opacity'))) return;
       cancelPendingLeave(slotEl);
-      slotEl.innerHTML = '';
+      slotEl.replaceChildren();
     };
     slotEl.classList.add('is-leaving');
     slotEl.addEventListener('transitionend', pendingLeaveHandler);
@@ -563,7 +563,7 @@
     cancelPendingLeave();
     // A leave in flight at dispose time would otherwise keep the old account's
     // chip standing, un-faded, until something happens to render again.
-    if (leavingSlot) leavingSlot.innerHTML = '';
+    if (leavingSlot) leavingSlot.replaceChildren();
     clear();
     // null, not '': the next render() must repaint even when it produces ''
     // (the slot still holds the previous session's chip otherwise).

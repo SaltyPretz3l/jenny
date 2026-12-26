@@ -27,7 +27,7 @@
 }
 
 .data-lifecycle-eyebrow {
-  color: var(--settings-shell-accent);
+  color: var(--text-secondary);
   font-size: var(--font-size-caption);
   font-weight: 500;
 }
@@ -80,7 +80,7 @@
 }
 
 .data-lifecycle-summary-item span {
-  color: var(--text-muted);
+  color: var(--text-secondary);
   font-size: var(--font-size-xs);
 }
 
@@ -169,7 +169,7 @@
 
 .data-lifecycle-lane dt,
 .data-lifecycle-result dt {
-  color: var(--text-muted);
+  color: var(--text-secondary);
   font-size: var(--font-size-xs);
 }
 

@@ -16,52 +16,13 @@ const assert = require('node:assert/strict');
 
 const { createRuntimeChooser } = require('../services/main/llama-server-runtime-choice');
 const { createLlamaServerManager } = require('../services/main/llama-server-manager');
-const { createRuntimePickRegistry } = require('../services/main/llama-server-runtime');
-const { registerLlamaServerRuntimeIpcHandlers } = require('../services/main/llama-server-runtime-ipc-handlers');
-const { getBridgeChannel } = require('../services/ipc-contract');
-const { cleanupTrackedResources, trackDirectory } = require('./helpers/resource-cleanup');
+const { cleanupTrackedResources } = require('./helpers/resource-cleanup');
+const { EXE, KEY, TAG, ipcHarness, makeTree } = require('./helpers/llama-runtime-tree');
 
 test.afterEach(async () => {
   await cleanupTrackedResources();
 });
 
-const EXE = process.platform === 'win32' ? 'llama-server.exe' : 'llama-server';
-const TAG = 'lfm3-omni-2b-uncensored.f16';
-const KEY = 'lfm3-omni-2b-uncensored-f16';
-
-// A folder tree of fake builds. `reads` names the architectures each build's
-// library "carries"; the injected arch answer reads it, so the tests do not
-// depend on the Windows-only 'no' of the real library scan.
-function makeTree() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-runtime-choice-'));
-  trackDirectory(root);
-  const reads = new Map();
-  const builds = new Map();
-  const make = (rel, build, archs) => {
-    const file = path.join(root, rel, EXE);
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, '');
-    reads.set(file.toLowerCase(), archs);
-    builds.set(file.toLowerCase(), build);
-    return file;
-  };
-  const model = path.join(root, 'models', 'LFM3-Omni-2B-Uncensored.f16.gguf');
-  fs.mkdirSync(path.dirname(model), { recursive: true });
-  fs.writeFileSync(model, '');
-  const archSupportImpl = (binaryPath, architecture) => {
-    const archs = reads.get(String(binaryPath).toLowerCase());
-    if (!archs || !architecture) return 'unknown';
-    if (archs === 'unknown') return 'unknown';
-    return archs.includes(architecture) ? 'yes' : 'no';
-  };
-  const validateCalls = [];
-  const validateImpl = async (candidate) => {
-    validateCalls.push(candidate);
-    const build = builds.get(String(candidate).toLowerCase());
-    return build ? { ok: true, build } : { ok: false, reason: 'runtime_probe_failed' };
-  };
-  return { root, make, model, archSupportImpl, validateImpl, validateCalls, builds };
-}
 
 function chooserFor(tree, { managed = {}, bundled = '', enabled = true, userDataPath = '', architecture = 'lfm3', minBuildFor } = {}) {
   const state = { managed, enabled };
@@ -217,7 +178,7 @@ test('options name builds by id, never by path, and skip the current build and b
   const { chooser } = chooserFor(tree, { bundled, managed: { runtimeRoots: [path.join(tree.root, 'runtimes')] } });
   await chooser.prepare();
   const options = chooser.optionsFor({ modelPath: tree.model });
-  assert.deepEqual(options.current, { source: 'auto', build: 12098, label: 'b12098' });
+  assert.deepEqual(options.current, { source: 'auto', build: 12098, label: 'b12098', reason: 'architecture' });
   assert.deepEqual(options.candidates.map((item) => [item.label, item.reads]),
     [['b11950', 'yes'], ['b11900', 'yes'], ['b12000', 'unknown']]);
   assert.equal(JSON.stringify(options).includes(tree.root), false);
@@ -367,49 +328,6 @@ test('with the flag off the manager launches exactly as before', async () => {
 
 // ---- IPC ----
 
-const TRUSTED = { sender: 'main-window' };
-const allowMainWindow = {
-  authorize: (event) => event === TRUSTED,
-  unauthorizedResult: () => ({ ok: false, authorized: false, code: 'ipc_sender_unauthorized' }),
-};
-
-function ipcHarness({
-  tree, managed, bundled, dialogResult = { canceled: true, filePaths: [] }, authorization = allowMainWindow, flagOn = true,
-  runtimeDownload = null,
-}) {
-  const handlers = new Map();
-  const state = { managed };
-  const shellConfigService = {
-    getState: () => ({ featureOverrides: {} }),
-    getLocalEngines: () => ({ openaiCompatible: { managed: state.managed } }),
-    updateManagedLlamaServer(patch) {
-      state.managed = { ...state.managed, perModel: { ...state.managed.perModel, ...patch.perModel } };
-    },
-  };
-  // The chooser reads the live settings, as the manager's does.
-  const runtimeChooser = createRuntimeChooser({
-    getManaged: () => state.managed, resolveBundledPath: () => bundled, isEnabled: () => true,
-    readArchitecture: () => 'lfm3', validateImpl: tree.validateImpl, archSupportImpl: tree.archSupportImpl,
-    catalog: { minBuildFor: () => 0, refresh: async () => { state.catalogRefreshes = (state.catalogRefreshes || 0) + 1; } },
-  });
-  const manager = {
-    runtimeChooser, runtimeFolderPicks: createRuntimePickRegistry(), getStatus: () => ({ lastError: state.lastError || '' }),
-  };
-  const dialogCalls = [];
-  registerLlamaServerRuntimeIpcHandlers({ handle: (channel, handler) => handlers.set(channel, handler) }, {
-    getManager: () => manager,
-    shellConfigService,
-    getMainWindow: () => 'main-window',
-    dialogImpl: { showOpenDialog: async (win, options) => { dialogCalls.push(options); return dialogResult; } },
-    authorization,
-    env: { JENNY_ENABLE_AUTO_RUNTIME_PICK: flagOn ? '1' : '0' },
-    validateImpl: tree.validateImpl,
-    runtimeDownload,
-  });
-  const call = (method, payload, event = TRUSTED) => handlers.get(getBridgeChannel(method, 'invoke'))(event, payload);
-  return { call, manager, state, dialogCalls };
-}
-
 test('the runtime folder dialog records a local pick, refuses links and network paths, and trusts only main', async () => {
   const tree = makeTree();
   const folder = path.join(tree.root, 'runtimes');
@@ -454,7 +372,7 @@ test('runtimeOptions and useRuntimeBuild: ids in, a saved build out, stale ids r
   assert.deepEqual(await h.call('llamaServer.runtimeOptions', { modelTag: 'nope' }), { ok: false, reason: 'unknown_model' });
   const options = await h.call('llamaServer.runtimeOptions', { modelTag: TAG });
   assert.deepEqual([options.ok, h.state.catalogRefreshes], [true, 1], 'asking for options takes a newer catalog first');
-  assert.deepEqual(options.current, { source: 'auto', build: 12098, label: 'b12098' });
+  assert.deepEqual(options.current, { source: 'auto', build: 12098, label: 'b12098', reason: 'architecture' });
   assert.equal(options.architecture, 'lfm3');
   assert.equal(JSON.stringify(options).includes(tree.root), false);
   const pick = options.candidates.find((item) => item.label === 'b11950');
@@ -569,6 +487,12 @@ test('runtimeOptions carries the download offer; the download channels and folde
   await h.call('llamaServer.runtimeDownloadStart', { architecture: 'lfm3', modelTag: TAG, afterFailedLoad: true });
   assert.deepEqual(asked.at(-1), { start: { architecture: 'lfm3', afterFailedBuild: 11513 } });
   await h.call('llamaServer.runtimeDownloadStart', { architecture: 'lfm3', modelTag: 'nope', afterFailedLoad: true });
+  assert.deepEqual(asked.at(-1), { start: { architecture: 'lfm3' } });
+  // Row 262: a projector the build could not read is no evidence for a newer catalog build.
+  h.state.lastError = 'llama_server_model_unsupported:bundled:projector';
+  await h.call('llamaServer.runtimeOptions', { modelTag: TAG, afterFailedLoad: true });
+  assert.deepEqual(asked.at(-1), { architecture: 'lfm3' });
+  await h.call('llamaServer.runtimeDownloadStart', { architecture: 'lfm3', modelTag: TAG, afterFailedLoad: true });
   assert.deepEqual(asked.at(-1), { start: { architecture: 'lfm3' } });
   assert.deepEqual(await h.call('llamaServer.runtimeFolderSummary', {}), { ok: true, folders: [{ path: runtimes, builds: 1, newest: 11900 }] });
   assert.deepEqual(await h.call('llamaServer.runtimeDownloadStart', { architecture: 'lfm3', path: 'C:\\evil' }), { ok: true, build: 12098 });

@@ -78,6 +78,7 @@
                 : jt('mcp.servers.install.fail.uninstall_generic', 'The rea uninstall failed.');
       }
       switch (code) {
+      case 'local_only': return jt('models.library.runtime.localOnly', 'Local only is on, so Jenny downloads nothing.');
       case 'download_failed': return jt('mcp.servers.install.fail.download_failed', 'The download failed.');
       case 'integrity_mismatch': return jt('mcp.servers.install.fail.integrity_mismatch', 'The download did not match its fingerprint; nothing was installed.');
       case 'npm_failed': return jt('mcp.servers.install.fail.npm_failed', 'npm could not install rea-agents.');

@@ -1,23 +1,24 @@
 /* Settings > Remote Control (row 229): the page's state, events and lifecycle. The markup is renderer-settings-remote-view.js,
- * the sentences are renderer-settings-remote-strings.js, the pairing tray is renderer-settings-remote-pairing.js. This file
- * is loaded on the first open of the section (renderer-settings-utils.js `syncRemoteSettingsSection`); nothing here runs
+ * the sentences are renderer-settings-remote-strings.js, the pairing tray is renderer-settings-remote-pairing.js, Full control's
+ * rows and countdown are renderer-settings-remote-full.js. This file is loaded on the first open of the section (renderer-settings-utils.js `syncRemoteSettingsSection`); nothing here runs
  * before then. Opening reads `remote.getState({ detail: true })` once and subscribes `remote.onState`; leaving (or the
  * renderer's disposal) unsubscribes, stops the countdown and drops any code on screen. Every call that fails puts one
  * plain sentence in its row. A redraw keeps the focused control and any text typed but not saved. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('./renderer-settings-remote-strings'), require('./renderer-settings-remote-view'), require('./renderer-settings-remote-pairing'));
+    module.exports = factory(require('./renderer-settings-remote-strings'), require('./renderer-settings-remote-view'), require('./renderer-settings-remote-pairing'),
+      require('./renderer-settings-remote-full'));
     return;
   }
-  root.rendererSettingsRemoteSection = factory(root.rendererSettingsRemoteStrings, root.rendererSettingsRemoteView, root.rendererSettingsRemotePairing);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (words, view, pairing) {
+  root.rendererSettingsRemoteSection = factory(root.rendererSettingsRemoteStrings, root.rendererSettingsRemoteView, root.rendererSettingsRemotePairing, root.rendererSettingsRemoteFull);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (words, view, pairing, full) {
   'use strict';
 
   const COPIED_MS = 1500;
   // A switch: the settings key it writes and the row whose sentence a failure goes to.
   const TOGGLES = {
     remoteMaster: ['enabled', 'master'], remoteWifi: ['allow_lan', 'wifi'], remoteTray: ['keep_in_tray', 'tray'],
-    remoteAlerts: ['push_enabled', 'alerts'], remoteWebhookOn: ['webhook_enabled', 'hook'],
+    remoteAlerts: ['push_enabled', 'alerts'], remoteWebhookOn: ['webhook_enabled', 'hook'], remoteFiles: ['files_enabled', 'files'],
   };
 
   function freshLive() {
@@ -34,6 +35,7 @@
   let loaded = false;
   let lastHtml = null;
   let tray = null;
+  let countdown = null;
   let unsubscribe = null;
   let copyTimer = null;
   const removeListeners = [];
@@ -65,6 +67,7 @@
       refocus();
     }
     if (tray) tray.after();
+    if (countdown) countdown.after();
     ensureNetworks();
   }
 
@@ -142,10 +145,10 @@
   async function saveHook() {
     const url = fieldValue('remoteWebhookUrl').trim();
     const token = fieldValue('remoteWebhookToken');
-    const saved = snap && snap.settings ? snap.settings.webhook_url || '' : '';
     const done = (answer) => answer !== null;
     let ok = true;
-    if (url !== saved) ok = done(await run('hook-save', 'hook', () => bridge.updateSettings({ webhook_url: url })));
+    // The saved address never reaches this page, so a blank field means "keep it"; Remove address clears it.
+    if (url) ok = done(await run('hook-save', 'hook', () => bridge.updateSettings({ webhook_url: url })));
     if (ok && token) ok = done(await run('hook-save', 'hook', () => bridge.setWebhookToken({ token })));
     if (!ok) return;
     delete live.drafts.hookUrl;
@@ -232,6 +235,37 @@
     if (button && !button.disabled) button.focus({ preventScroll: true });
   }
 
+  // ---------------------------------------------------------- Full control
+
+  const setFull = (key, deviceId, step, code) => run(key, 'full:' + deviceId,
+    () => bridge.setFullControl({ device_id: deviceId, step, ...(code ? { code } : {}) }));
+  const phoneOf = (deviceId) => view.normalize(snap).devices.find((d) => d.device_id === deviceId) || {};
+
+  // A tray's own button goes with the tray; the keyboard lands back on that phone's switch.
+  function focusSwitch(deviceId) {
+    const doc = mount && mount.ownerDocument;
+    if (!doc || (doc.activeElement && doc.activeElement !== doc.body)) return;
+    const el = q('#' + full.SWITCH + deviceId);
+    if (el && !el.disabled) el.focus({ preventScroll: true });
+  }
+
+  function flipFull(deviceId) {
+    const setup = full.openSetup(snap, now());
+    const step = phoneOf(deviceId).full_control ? 'remove' : setup && setup.device_id === deviceId ? 'cancel' : 'open';
+    return setFull(full.SWITCH + deviceId, deviceId, step);
+  }
+
+  async function cancelFull(deviceId) {
+    if (await setFull('full-cancel' + deviceId, deviceId, 'cancel')) focusSwitch(deviceId);
+  }
+
+  async function confirmFull(deviceId, code) {
+    if (!await setFull('full-confirm' + deviceId, deviceId, 'confirm', code)) return;
+    live.notes['full:' + deviceId] = words.fullOn(phoneOf(deviceId).label || '');
+    render();
+    focusSwitch(deviceId);
+  }
+
   // ---------------------------------------------------------------- events
 
   const ACTIONS = {
@@ -252,6 +286,10 @@
     },
     'hook-save': saveHook,
     'port-save': savePort,
+    'hook-clear-url': async () => {
+      const answer = await run('hook-clear-url', 'hook', () => bridge.updateSettings({ webhook_url: '' }));
+      if (answer) { delete live.drafts.hookUrl; live.notes.hook = words.hookAddressRemoved(); render(true); }
+    },
     'hook-clear': async () => {
       const answer = await run('hook-clear', 'hook', () => bridge.setWebhookToken({ token: null }));
       if (answer) { live.notes.hook = words.hookTokenRemoved(); render(); }
@@ -263,8 +301,9 @@
     if (!target || typeof target.closest !== 'function' || !bridge || off) return;
     const track = target.closest('[data-inv-toggle]');
     if (track) {
-      if (!track.disabled && TOGGLES[track.getAttribute('data-inv-toggle')]) {
-        void flip(track.getAttribute('data-inv-toggle'));
+      const id = track.getAttribute('data-inv-toggle') || '';
+      if (!track.disabled && (TOGGLES[id] || id.startsWith(full.SWITCH))) {
+        void (TOGGLES[id] ? flip(id) : flipFull(id.slice(full.SWITCH.length)));
         render(true); // the shared switch handler flips the node it was given; the page draws the state
       }
       return;
@@ -281,6 +320,8 @@
     else if (name === 'device-rename-save') void saveRename(deviceId);
     else if (name === 'device-rename-cancel') stopRename(deviceId);
     else if (name === 'pair-another') void tray.another(deviceId);
+    else if (name === 'full-cancel') void cancelFull(deviceId);
+    else if (name === 'full-confirm') void confirmFull(deviceId, button.getAttribute('data-remote-code'));
     else if (ACTIONS[name]) void ACTIONS[name]();
   }
 
@@ -293,13 +334,17 @@
   }
 
   function onChange(event) {
-    if (!bridge || off || !event.target || event.target.id !== 'remoteLanInterface') return;
-    void setSetting('lan', 'lan_interface', 'wifi', event.target.value || null);
+    if (!bridge || off || !event.target) return;
+    const { id, value } = event.target;
+    if (id === 'remoteLanInterface') void setSetting('lan', 'lan_interface', 'wifi', value || null);
+    else if (id === 'remoteKeepAwake') void setSetting(id, 'keep_awake', 'awake', value);
   }
 
   function onKeydown(event) {
     if (event.key === 'Escape') {
       if (event.target && event.target.id === 'remoteRenameInput' && live.editing) { event.stopPropagation(); stopRename(live.editing); return; }
+      const set = event.target && event.target.closest && event.target.closest('[data-remote-full-tray]');
+      if (set) { event.stopPropagation(); void cancelFull(set.getAttribute('data-remote-full-tray')); return; }
       if (tray && tray.isOpen()) { event.stopPropagation(); void tray.cancel(); } else if (live.confirmAll) { event.stopPropagation(); askForgetAll(false); }
       return;
     }
@@ -362,6 +407,11 @@
       call: (method, payload) => (bridge && typeof bridge[method] === 'function' ? bridge[method](payload) : Promise.resolve(null)),
       note: (key, text) => { s.notes[key] = text; },
     });
+    countdown = full.createCountdown({
+      now, clock: pairing.clock, body: () => mount,
+      timers: deps.timers || { setInterval: (fn, ms) => win.setInterval(fn, ms), clearInterval: (id) => win.clearInterval(id) },
+      expired: (deviceId) => { s.notes['full:' + deviceId] = words.fullClosed(); render(); },
+    });
     for (const [type, handler, capture] of [['click', onClick], ['input', onInput], ['change', onChange], ['keydown', onKeydown], ['toggle', onToggle, true]]) {
       container.addEventListener(type, handler, capture === true);
       removeListeners.push(() => next.removeEventListener(type, handler, capture === true));
@@ -380,12 +430,14 @@
     if (!container) return; // called on every Settings pass that is not this page
     if (tray) tray.dispose();
     tray = null;
+    if (countdown) countdown.stop();
+    countdown = null;
     if (unsubscribe) { try { unsubscribe(); } catch (_error) { /* best effort */ } }
     unsubscribe = null;
     removeListeners.splice(0).forEach((fn) => fn());
     clearTimeout(copyTimer);
     copyTimer = null;
-    if (mount) mount.innerHTML = '';
+    if (mount) mount.replaceChildren();
     live = freshLive();
     container = null;
     mount = null;

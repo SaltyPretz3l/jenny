@@ -4,7 +4,7 @@
 // the Remote event bus (row 229), for chats a paired device may see. The
 // forwarder only reads: it never changes a chat and never lets an error reach
 // the backend that emitted the event.
-const { projectStreamEvent } = require('./remote-snapshot-projector');
+const { answersPending, projectStreamEvent } = require('./remote-snapshot-projector');
 
 // A backstop only: every Desktop change that can hide a chat (below) re-checks it at once.
 const VISIBILITY_TTL_MS = 1000;
@@ -95,6 +95,12 @@ function createStreamForwarder({ backendService, sessionAccess, eventBus, now = 
     backendService[name] = wrapper;
   }
 
+  // The same around a change that is not one of these methods (a delete that waits for its Undo).
+  function around(sessionId, change) {
+    beginChange(sessionId);
+    try { change(); } finally { endChange(sessionId); }
+  }
+
   function restoreChange(name) {
     const change = changes.get(name);
     changes.delete(name);
@@ -120,6 +126,8 @@ function createStreamForwarder({ backendService, sessionAccess, eventBus, now = 
       }
       eventBus.flushDeltas(projected.streamId);
       publish(projected.type, projected.payload, projected.sessionId);
+      // The phone drops the card at once; `answered` keeps this from raising an alert (remote-alerts.js).
+      if (answersPending(event)) publish('pending_changed', { stream_id: projected.streamId, answered: true }, projected.sessionId);
     } catch {
       // A forwarding failure must never reach the backend; the event is dropped.
     }
@@ -204,7 +212,7 @@ function createStreamForwarder({ backendService, sessionAccess, eventBus, now = 
     changing.clear();
   }
 
-  return Object.freeze({ start, stop, isRunning: () => running });
+  return Object.freeze({ start, stop, around, isRunning: () => running });
 }
 
 module.exports = { createStreamForwarder };

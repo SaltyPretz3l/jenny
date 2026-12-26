@@ -60,6 +60,8 @@ class ConversationTransferService {
     direction(source, destination);
     identity(source, sourceId);
     this.receiptStore.assertWritable();
+    this.adapters[destination].assertAvailable?.();
+    this.adapters[source].assertMayLeave?.(sourceId);
     const pending = this.receiptStore.records.findLast((row) => row.source === source && row.sourceId === sourceId
       && row.destination === destination && row.state !== 'completed');
     if (copyAgain && pending) fail('unfinished_transfer', 'Resolve the unfinished copy before copying again.');
@@ -101,6 +103,8 @@ class ConversationTransferService {
     const preview = this.previews.get(token);
     if (!preview || preview.expiresAt < this.now()) fail('preview_expired', 'Preview this conversation again before copying.');
     const { source, sourceId, destination, snapshot, snapshotHash } = preview;
+    this.adapters[destination].assertAvailable?.();
+    this.adapters[source].assertMayLeave?.(sourceId); // also for a saved snapshot: it may have been locked since
     let record = preview.pendingId ? this.receiptStore.get(preview.pendingId)
       : !preview.copyAgain && this.receiptStore.find(source, sourceId, destination, snapshotHash);
     if (record?.state === 'completed') {

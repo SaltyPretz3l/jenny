@@ -355,3 +355,34 @@ function onLine(m) {
   assert.ok(lines.debug.length >= 2);
   assert.ok(lines.debug.every((m) => m.length <= 600));
 });
+
+// JB-444: the helper answers one request at a time, so a run.start the host gave up on can still start a program.
+const LATE_START_BODY = `
+function onLine(m) {
+  if (m.op === 'hello') return hello(m.id);
+  if (m.op === 'run.start') {
+    const ok = m.run_id !== 'refused';
+    return void setTimeout(() => send(ok ? { id: m.id, ok: true, result: { run_id: m.run_id, pid: 77 } }
+      : { id: m.id, ok: false, error: { code: 'start_failed', message: 'no' } }), 250);
+  }
+  send({ event: 'log', level: 'info', message: JSON.stringify(m) });
+  send({ id: m.id, ok: true, result: { run_id: m.run_id } });
+}`;
+
+test('a run.start that answers after its timeout is stopped at once; a late failure is not', async () => {
+  const warnings = [];
+  const host = scriptHost('late-start', LATE_START_BODY, {
+    logger: { debug() {}, info() {}, warn: (m) => warnings.push(String(m)), error() {} },
+  });
+  const sent = [];
+  host.on('event', (name, fields) => { if (name === 'log') sent.push(JSON.parse(fields.message)); });
+  const start = (runId) => host.request('run.start',
+    { run_id: runId, program: path.resolve('x.exe'), args: [], cwd: path.resolve('.'), env: {} }, { timeoutMs: 60 });
+  await assert.rejects(start('refused'), { code: 'timeout' });
+  await assert.rejects(start('late1'), { code: 'timeout' });
+  await until(() => sent.length >= 1, 'the late run to be stopped');
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.deepEqual(sent.map((m) => [m.op, m.run_id, m.close_timeout_ms]), [['run.stop', 'late1', 0]]);
+  assert.equal(warnings.filter((m) => m.includes('late1')).length, 1);
+  assert.deepEqual(host.activeRunIds(), []);
+});

@@ -226,8 +226,8 @@ test('Start captures orchestration limits once; settings changes cannot expand a
   const initial = await h.bridge.sessionRuntime.start(h.payload());
   const root = h.runtime.store.get(initial.work_id).input.root_run;
   assert.equal(root.schema_version, 2);
-  assert.deepEqual(root.orchestration_limits, { descendants: 8, descendant_depth: 2 });
-  h.runtime.lanes.setLimits({ local: { descendants: 32, descendant_depth: 5 } });
+  assert.deepEqual(root.orchestration_limits, { descendants: 8, descendant_depth: 1 });
+  h.runtime.lanes.setLimits({ local: { descendants: 32 } });
   const repeated = await h.bridge.sessionRuntime.start(h.payload());
   assert.equal(repeated.created, false);
   assert.deepEqual(h.runtime.store.get(initial.work_id).input.root_run, root);

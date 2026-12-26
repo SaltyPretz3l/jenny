@@ -153,7 +153,8 @@ test('propose-mode-only tools carry the proposeModeOnly flag (Plan Plus)', () =>
     const registry = createDefaultRegistry({ toolsImageGenerateEnabled: true });
     const tool = findTool(registry, 'image_generate');
     assert.ok(tool, 'image_generate is registered when the flag is on');
-    assert.equal(tool.workspaceRequired, true);
+    // The render lands in a session artifact, so General and folderless chats run it too.
+    assert.equal(tool.workspaceRequired, false);
     assert.equal(tool.sideEffecting, true);
     assert.equal(tool.readOnly, false);
     assert.equal(tool.toolFamily, 'workspace');

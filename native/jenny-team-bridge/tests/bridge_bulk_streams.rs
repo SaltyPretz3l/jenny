@@ -352,12 +352,15 @@ async fn bulk_streams_have_their_own_cap_of_six() {
     assert!(over.is_none(), "still six at most");
 }
 
+/// JB-257: both ports share the preamble cap, and a socket past it evicts the one that has
+/// waited longest instead of being dropped, so silent local sockets held open cannot keep
+/// Jenny's own sockets (which send their preamble at once) from the host.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn both_ports_share_the_preamble_cap() {
+async fn both_ports_share_the_preamble_cap_and_evict_the_oldest() {
     let mut limits = member_limits();
     limits["max_preamble_sockets"] = json!(3);
     let mut pair = pair_with(host_limits(), limits).await;
-    // Three sockets that have not sent their preamble yet, across the two ports.
+    // Three sockets that have not sent their preamble yet, across the two ports, in order.
     let mut waiting = Vec::new();
     for port in [pair.port, pair.bulk_port, pair.port] {
         waiting.push(
@@ -365,32 +368,37 @@ async fn both_ports_share_the_preamble_cap() {
                 .await
                 .expect("connect"),
         );
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    // One past the cap on either port is dropped at once, well inside the 3 s window.
-    for port in [pair.bulk_port, pair.port] {
-        let mut over = TcpStream::connect(("127.0.0.1", port))
-            .await
-            .expect("connect");
-        assert!(
-            ends_within(&mut over, Duration::from_millis(1500)).await,
-            "port {port} is capped"
-        );
-    }
-    // The three at the cap were admitted: each still becomes a stream.
-    for socket in &mut waiting {
-        socket
-            .write_all(&encode_member(&pair.launch)[..])
-            .await
-            .expect("preamble");
-        socket.write_all(b"a").await.expect("write");
-        pair.http.next_socket().await;
-    }
-    assert_eq!(pair.http.count(), 3);
-    // Their preamble slots are free again.
-    let mut next = client(pair.bulk_port, &pair.launch).await;
-    next.write_all(b"a").await.expect("write");
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    // A socket of Jenny's own on the bulk port gets in and evicts the oldest silent one.
+    let mut own = client(pair.bulk_port, &pair.launch).await;
+    own.write_all(b"a").await.expect("write");
     pair.http.next_socket().await;
+    assert!(
+        ends_within(&mut waiting[0], Duration::from_millis(1500)).await,
+        "the oldest silent socket is evicted, well inside the 3 s window"
+    );
+    // Back at the cap with a new silent socket; the ordinary port evicts the next oldest.
+    let _late = TcpStream::connect(("127.0.0.1", pair.bulk_port))
+        .await
+        .expect("connect");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let mut own = client(pair.port, &pair.launch).await;
+    own.write_all(b"a").await.expect("write");
+    pair.http.next_socket().await;
+    assert!(
+        ends_within(&mut waiting[1], Duration::from_millis(1500)).await,
+        "the ordinary port evicts too"
+    );
+    // The one still waiting was not evicted: it still becomes a stream.
+    waiting[2]
+        .write_all(&encode_member(&pair.launch)[..])
+        .await
+        .expect("preamble");
+    waiting[2].write_all(b"a").await.expect("write");
+    pair.http.next_socket().await;
+    assert_eq!(pair.http.count(), 3);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

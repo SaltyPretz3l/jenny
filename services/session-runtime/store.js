@@ -319,7 +319,7 @@ class RuntimeStore {
 
   compactTerminalDetail(options) { return compactTerminalDetail(this, options); }
   pruneTerminalTombstones(options) { return pruneTerminalTombstones(this, options); }
-  pruneWorkIds(workIds) { return pruneWorkIds(this, workIds); }
+  pruneWorkIds(workIds, options) { return pruneWorkIds(this, workIds, options); }
 
   listReadyCandidates({ limit = 256 } = {}) {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 256) {

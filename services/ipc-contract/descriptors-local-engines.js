@@ -56,6 +56,8 @@ module.exports = Object.freeze({
   'llamaServer.chooseRuntimeFolder': invokeMethod('llama-server:choose-runtime-folder'),
   'llamaServer.runtimeOptions': invokeMethod('llama-server:runtime-options'),
   'llamaServer.useRuntimeBuild': invokeMethod('llama-server:use-runtime-build'),
+  // Row 262 E: arm the next load of a model whose build could not read its projector to run text only, once.
+  'llamaServer.loadTextOnce': invokeMethod('llama-server:load-text-once'),
   // Row 142 S3: Get a build (services/llama-server-runtime-download.js) and the
   // per-folder build counts for the runtime folders list.
   'llamaServer.runtimeDownloadStart': invokeMethod('llama-server:runtime-download-start'),

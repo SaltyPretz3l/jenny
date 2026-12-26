@@ -23,7 +23,7 @@ const DESTROY_POLL_MS = 50;
 const ARM_HOLD_MS = 16;
 const KICK_CAP_MS = 250;
 const ALL_URLS = Object.freeze({ urls: ['<all_urls>'] });
-const REQUEST_HOOKS = Object.freeze(['onBeforeRequest', 'onCompleted', 'onBeforeRedirect']);
+const ADDRESS_HOOKS = Object.freeze(['onResponseStarted', 'onCompleted', 'onBeforeRedirect']);
 const JPEG_QUALITY = 70;
 const FALLBACK_CHROME_MAJOR = 130;
 // A load that was replaced or stopped, or that the request filter refused, is not a page that could not be reached.
@@ -39,6 +39,9 @@ const PDF_VIEWER_RESOURCES = 'chrome://resources/';
 const NETWORK_REFUSALS = new Set([
   'private_address', 'internal_name', 'resolves_to_private_address', 'landed_on_private_address',
 ]);
+
+// Nobody answers to the name, which is a page that could not be reached rather than one that was refused.
+const UNRESOLVED = new Set(['unresolved_host', 'resolver_unavailable']);
 
 const USER_AGENT_PLATFORMS = Object.freeze({
   win32: 'Windows NT 10.0; Win64; x64',
@@ -103,7 +106,7 @@ function isPdfViewerRequest(details) {
 function createPageHost({
   createView, sessionFromPartition, getMainWindow, randomToken = defaultToken, urlGuard, consent,
   isUserHolding = () => false, isModelActing = () => false, onUserInput, onActivity, onCrash, onChanged, forwardChord,
-  onBrowserChord, onContextMenu, logger, adBlocker = null, isAppMuted = () => false, keptSettings = null,
+  onBrowserChord, onContextMenu, onDownload, logger, adBlocker = null, isAppMuted = () => false, keptSettings = null,
   now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, disposeCapMs = DISPOSE_CAP_MS,
 }) {
   const window = getMainWindow?.();
@@ -122,6 +125,7 @@ function createPageHost({
   const attached = [];
   let generation = 1;
   let blankedGeneration = 0;
+  let navigations = 0; // started, not only committed
   let disposing = false;
   let disposal = null;
   let failedUrl = '';
@@ -180,11 +184,12 @@ function createPageHost({
   function handleDownload(event, item) {
     if (!isUserHolding() || saving) {
       event.preventDefault();
-      if (isModelActing()) consent.noteBlockedDownload(hostOf(attempt(() => item.getURL())));
+      if (isModelActing()) consent.noteBlockedNavigation(hostOf(attempt(() => item.getURL())), 'download');
       if (!saving) setNote({ kind: 'download_off', host: '' });
       return;
     }
     saving = true;
+    attempt(() => onDownload?.(item));
     item.once('done', (_event, state) => {
       saving = false;
       if (state !== 'completed' || disposing) return;
@@ -197,7 +202,10 @@ function createPageHost({
   function requestPermission(permission) {
     // Fullscreen covers the whole Jenny window (chat + approval dock), so only allow it
     // while the user is actively holding control and the model is not acting (JB-113).
-    if (permission === 'fullscreen') return !parked && !disposing && isUserHolding() && !isModelActing();
+    if (permission === 'fullscreen') {
+      fullScreen.beforeRequest();
+      return !parked && !disposing && isUserHolding() && !isModelActing();
+    }
     if (isUserHolding() && BY_HAND_PERMISSIONS.has(permission)) return true;
     if (Object.hasOwn(NOTED_PERMISSIONS, permission)) setNote({ kind: 'permission', what: NOTED_PERMISSIONS[permission] });
     return false;
@@ -257,6 +265,35 @@ function createPageHost({
 
   const pageIsLoopback = () => attempt(() => urlGuard.classify(webContents.getURL()).isLoopback) === true;
 
+  // Another port of this machine is another application, so a page may call its own port and what the user or this
+  // chat's own servers allow (JB-492). A public page never asks, so it never may. A boolean, or a promise of one.
+  function mayReachLocal(verdict) {
+    const page = urlGuard.classify(webContents.getURL());
+    if (page.allowed !== true || !page.isLoopback) return false;
+    return page.port === verdict.port || consent.allowsLocalRequest(verdict);
+  }
+
+  // Only the navigation that is still under way may say why it stopped.
+  function noteRefusedRequest(url, verdict, startedAt) {
+    if (disposing || startedAt !== navigations) return;
+    if (!isUserHolding()) consent.noteBlockedNavigation(verdict.host, verdict.reason);
+    if (UNRESOLVED.has(verdict.reason)) {
+      failedUrl = url;
+      changed();
+    } else setNote(refusalNote(verdict.reason, verdict.host));
+  }
+
+  // A public name can answer with a private address, so the name is looked up before the request leaves (JB-431).
+  async function passesLookup(url, kind) {
+    const startedAt = navigations;
+    try {
+      const verdict = await urlGuard.check(url, { kind });
+      if (verdict.allowed === true) return !disposing;
+      if (kind === 'navigation') noteRefusedRequest(url, verdict, startedAt);
+    } catch (_error) { /* fail closed */ }
+    return false;
+  }
+
   function installSession() {
     browserSession.setUserAgent(chromeUserAgent());
     browserSession.setPermissionRequestHandler((_contents, permission, callback) => callback(requestPermission(permission)));
@@ -266,19 +303,24 @@ function createPageHost({
     browserSession.on('will-download', onDownload);
     attached.push(['session:will-download', onDownload]);
     browserSession.webRequest.onBeforeRequest(ALL_URLS, (details, callback) => {
-      let allowed = false;
+      const kind = details?.resourceType === 'mainFrame' ? 'navigation' : 'subresource';
+      const answer = (passes) => { attempt(() => callback(passes ? {} : { cancel: true })); };
+      let allowed;
+      let needsDns = false;
       try {
-        const kind = details?.resourceType === 'mainFrame' ? 'navigation' : 'subresource';
         const verdict = urlGuard.classify(details?.url, { kind });
-        // Only a localhost page the user allowed may talk to this machine. A public page never asks, so it never may.
-        allowed = (verdict.allowed === true && (kind === 'navigation' || !verdict.isLoopback || pageIsLoopback()))
+        needsDns = verdict.needsDns === true;
+        allowed = (verdict.allowed === true && (kind === 'navigation' || !verdict.isLoopback || mayReachLocal(verdict)))
           || (kind === 'subresource' && isPdfViewerRequest(details));
         if (allowed && extras.blocksAd(details)) allowed = false;
-      } catch (_error) { /* fail closed */ }
-      callback(allowed ? {} : { cancel: true });
+      } catch (_error) {
+        allowed = false;
+      }
+      if (allowed && needsDns) void passesLookup(details.url, kind).then(answer);
+      else if (typeof allowed?.then === 'function') void allowed.then((owned) => answer(owned === true && !disposing), () => answer(false));
+      else answer(allowed);
     });
-    browserSession.webRequest.onCompleted(ALL_URLS, observeAddress);
-    browserSession.webRequest.onBeforeRedirect(ALL_URLS, observeAddress);
+    for (const hook of ADDRESS_HOOKS) browserSession.webRequest[hook](ALL_URLS, observeAddress);
   }
 
   function installContents() {
@@ -319,6 +361,7 @@ function createPageHost({
     });
     listen('did-start-navigation', (event, ...rest) => {
       if ((event?.isMainFrame ?? rest[2]) === false || (event?.isSameDocument ?? rest[1]) === true) return;
+      navigations += 1;
       failedUrl = '';
       note = null;
       findResult = null;
@@ -359,7 +402,7 @@ function createPageHost({
   }
 
   const fullScreen = createPageFullScreen({
-    window, attempt, isActive: () => !disposing && !parked, setBounds, getHomeRect: () => homeRect,
+    window, attempt, isActive: () => !disposing && !parked, setBounds, getHomeRect: () => homeRect, now,
   });
 
   const extras = createPageExtras({
@@ -433,7 +476,9 @@ function createPageHost({
   function detach() {
     fullScreen.leave(true);
     attempt(() => extras.dispose());
-    for (const hook of REQUEST_HOOKS) attempt(() => browserSession.webRequest[hook](null));
+    // A page sends its last requests as it unloads. Without a filter they would leave unjudged (JB-504).
+    attempt(() => browserSession.webRequest.onBeforeRequest(ALL_URLS, (_details, callback) => callback({ cancel: true })));
+    for (const hook of ADDRESS_HOOKS) attempt(() => browserSession.webRequest[hook](null));
     attempt(() => browserSession.setPermissionRequestHandler(null));
     attempt(() => browserSession.setPermissionCheckHandler(null));
     attempt(() => browserSession.setDevicePermissionHandler(null));
@@ -451,6 +496,7 @@ function createPageHost({
     if (!window.isDestroyed?.()) attempt(() => window.contentView.removeChildView(view));
     attempt(() => webContents.close({ waitForBeforeUnload: false }));
     const destroyedProven = await waitForDestruction();
+    if (destroyedProven) attempt(() => browserSession.webRequest.onBeforeRequest(null));
     try {
       await browserSession.clearStorageData();
     } catch (_error) { /* an in-memory partition leaves nothing behind either way */ }

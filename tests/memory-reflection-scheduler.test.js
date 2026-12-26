@@ -18,8 +18,10 @@ const { bumpMemoryPolicyEpoch, memoryPolicyEpoch } = require('../services/backen
 const {
   reflectionGloballyEnabled,
   sessionIneligibility,
+  visibleChatPredicate,
 } = require('../services/backend/memory-reflection-eligibility');
 const { MemoryReflectionScheduler } = require('../services/backend/memory-reflection-scheduler');
+const { prepareReflection } = require('../services/backend/memory-reflection-run');
 const { buildMemoryReflectionFacet } = require('../services/backend/memory-reflection-status');
 const { windowFingerprint } = require('../services/backend/memory-reflection-window');
 const { applyMemorySettingsPatch } = require('../services/shell-config-normalizers');
@@ -527,4 +529,21 @@ test('notes off, four turns, notes on: no run for those turns; the next turn run
   assert.deepEqual(params.new_user_ids, [fresh]);
   assert.deepEqual(params.messages.map(message => message.content), ['I prefer tea.', 'Noted.']);
   assert.equal(JSON.stringify(params).includes('Secret'), false);
+});
+
+test('row 257: a helper session is never reflected on and is hidden from other chats; its policy captures nothing', async t => {
+  const h = harness(t);
+  const id = h.chat();
+  h.say(id, 'user', 'I prefer tea.');
+  const ordinary = h.store.getSession(id);
+  const helper = { ...ordinary, session_type: 'helper' };
+  assert.equal(sessionIneligibility(h.service, helper), 'helper_session');
+  assert.equal(sessionIneligibility(h.service, ordinary), null, 'the ordinary chat stays eligible');
+  assert.equal(visibleChatPredicate(h.service)(helper), false);
+  assert.equal(visibleChatPredicate(h.service)(ordinary), true);
+  // Defence in depth: even a helper reaching the run path reads a capture-off policy.
+  assert.equal((await prepareReflection(h.service, id, { engineType: 'mock' })).status, 'ready');
+  const real = h.store.getSession.bind(h.store);
+  h.store.getSession = sessionId => (sessionId === id ? { ...real(sessionId), session_type: 'helper' } : real(sessionId));
+  assert.deepEqual(await prepareReflection(h.service, id, { engineType: 'mock' }), { status: 'skipped', reason: 'capture_off' });
 });

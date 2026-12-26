@@ -5,10 +5,12 @@ const {
   captureRuntimeRoute,
   isRuntimeRoute,
 } = require('../session-runtime/lanes');
+const { chatgptTokenHeld } = require('./chatgpt-models-enabled');
 const { apiProviderCredentialState, apiProviderRouteIdentity } = require('./api-provider-runtime');
 
 const ENGINE_TOKEN = /^[a-z0-9][a-z0-9._-]{0,127}$/u;
 const REVISION_TOKEN = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,255}$/u;
+const OWN_GATEWAY_RE = /^http:\/\/127\.0\.0\.1:\d{1,5}\/v1$/u;
 const TRUSTED_STATE_KEYS = ['credential', 'route'];
 const CREDENTIAL_KEYS = ['available', 'required', 'revision'];
 
@@ -71,10 +73,13 @@ function safeConfigIdentity(service, engineType, model = null) {
         api_url: local.apiUrl ?? local.api_url ?? null,
         managed_enabled: local.managed?.enabled === true,
       } : null,
+      // The team pool's gateway belongs to this process and takes a new port at every start: the same provider
+      // after a restart, so a turn that waited for an approval may go on (gate P5-1, 2026-12-08). Only that
+      // gateway's own address earns it; anywhere else the address counts (JB-393).
       hosted_endpoint: hosted ? {
         engine: String(hosted.engine || ''),
         model: String(hosted.model || ''),
-        api_url: String(hosted.apiUrl || ''),
+        api_url: hosted.pool === true && OWN_GATEWAY_RE.test(hosted.apiUrl) ? 'team_pool' : String(hosted.apiUrl || ''),
       } : null,
     };
   }
@@ -134,10 +139,13 @@ function builtinCredentialState(service, engineType, model = null) {
     const authEpoch = auth?.getCredentialEpoch?.();
     const runtimeEpoch = service?._chatgptRuntimeCredentialEpoch;
     const validEpochs = Number.isSafeInteger(authEpoch) && Number.isSafeInteger(runtimeEpoch);
+    // Row 212: with another engine loaded nothing holds a token yet; the load this turn makes sends the current one.
+    const fresh = chatgptTokenHeld(service) ? validEpochs && authEpoch === runtimeEpoch : Number.isSafeInteger(authEpoch);
     return Object.freeze({
       required: true,
-      available: Boolean(auth?.hasCredential?.()) && validEpochs && authEpoch === runtimeEpoch,
-      revision: validEpochs ? `${authEpoch}:${runtimeEpoch}` : 'unavailable',
+      available: Boolean(auth?.hasCredential?.()) && fresh,
+      // One revision for one credential, whichever stack ends up holding it.
+      revision: fresh ? `${authEpoch}:${authEpoch}` : validEpochs ? `${authEpoch}:${runtimeEpoch}` : 'unavailable',
     });
   }
   if (engineType === 'codex-cli') {
@@ -257,6 +265,11 @@ function captureSessionRuntimeProviderRoute(service, options = {}) {
   return bindProviderState(resolveProviderState(service, engineType, model), engineType, model);
 }
 
+// The model an api-provider route was captured for; null for every other engine.
+function capturedRouteModel(route) {
+  return capturedRoutes.get(route)?.model || null;
+}
+
 function restoreSessionRuntimeProviderRoute(service, persistedRoute, requestModel = null) {
   if (!exactKeys(
     persistedRoute,
@@ -300,6 +313,7 @@ function assertSessionRuntimeProviderRouteCurrent(service, route) {
 }
 
 module.exports = {
+  capturedRouteModel,
   captureSessionRuntimeProviderSelection,
   assertSessionRuntimeProviderRouteCurrent,
   captureSessionRuntimeProviderRoute,

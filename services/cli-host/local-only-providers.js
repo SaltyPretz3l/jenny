@@ -3,6 +3,7 @@
 const { CLI_ERROR_CODES } = require('../backend/error-codes');
 const { isLocalEngine } = require('../backend/session-lockdown-gate');
 const { CLOUD_ENGINE_TYPES } = require('../backend/managed-sidecar-chat-helpers');
+const { isCloudModelName } = require('../model-size-class');
 
 function cliError(ErrorType, code, reason, message) {
   return Object.assign(new ErrorType(message || reason), { code, reason });
@@ -53,16 +54,6 @@ function assertLocalOnlyEngine(engineType, { apiUrl = '' } = {}) {
   return normalized;
 }
 
-// Ollama routes a model tagged `-cloud` (or `:cloud`) to its hosted service
-// with the same local API, so the engine type alone cannot vouch for it.
-const OLLAMA_CLOUD_MODEL_RE = /(?:-|:)cloud$/iu;
-
-// True for a model name Ollama would send to its hosted service. Shared with the GPU a member shares
-// with a team (services/team/node/engine-forward.js), which applies it on every engine kind.
-function isCloudModelName(model) {
-  return OLLAMA_CLOUD_MODEL_RE.test(String(model || '').trim());
-}
-
 function assertLocalOnlyModel(engineType, model) {
   const name = String(model || '').trim();
   if (String(engineType || '').toLowerCase() === 'ollama' && isCloudModelName(name)) {
@@ -79,5 +70,4 @@ module.exports = {
   cliError,
   createInertCodexHooks,
   createRefusingSafeStorage,
-  isCloudModelName,
 };

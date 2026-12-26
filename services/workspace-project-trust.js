@@ -16,6 +16,8 @@
 //   - `dev_container`: a `devcontainer.json`, by content hash.
 //   VS Code `tasks.json` / `launch.json` entries run only from an explicit pick and
 //   have no stored grant.
+// - `hooks`: what the owner confirmed and switched off per project hook id (row 244).
+//   The entries belong to `workspace-project-hooks.js`; this module only keeps them.
 // Reading a `.env` runs nothing and needs no grant. This module runs nothing itself:
 // it reads a file to hash it, after checking the real path stays inside the root.
 
@@ -32,6 +34,12 @@ const MAX_PROJECTS = 200;
 const MAX_PATH_CHARS = 1024;
 const MAX_ARGS = 16;
 const MAX_ARG_CHARS = 256;
+// Twice the hooks one file may define, so removed ones can await the owner's review.
+const MAX_HOOK_ENTRIES = 32;
+// Row 257 Wave 5: specialists approved for this folder (a folder holds at most 64 files, and an entry outlives its file).
+const MAX_SPECIALIST_ENTRIES = 128;
+// Maps of owner decisions kept beside the trust classes; Forget trust clears every one.
+const SECTIONS = Object.freeze({ hooks: MAX_HOOK_ENTRIES, specialists: MAX_SPECIALIST_ENTRIES });
 // A setup script or a devcontainer.json is a few KiB; the helper has the same cap.
 const MAX_HASHED_BYTES = 256 * 1024;
 const ENVIRONMENT_KINDS = Object.freeze(['none', 'dotenv', 'script']);
@@ -83,6 +91,12 @@ function normalizeEnvironment(setting) {
 function sameArgs(left, right) {
   return Array.isArray(left) && Array.isArray(right)
     && left.length === right.length && left.every((arg, index) => arg === right[index]);
+}
+
+// A private copy of a stored section map; anything that is not one reads as empty.
+function copySection(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  return JSON.parse(JSON.stringify(value));
 }
 
 function emptyState() {
@@ -142,7 +156,9 @@ function createProjectTrustStore({
   }
 
   // The folder as the store knows it: real path, key and identity. Null when the
-  // root is not an existing folder.
+  // root is not an existing folder. `born` (JB-351): Linux file systems give a deleted
+  // folder's inode to the next one, so a fresh clone at the same path is told apart by its
+  // creation time. A file system that keeps none reports zero or the change time: left out.
   function resolveRoot(root) {
     if (typeof root !== 'string' || root.trim() === '') return null;
     try {
@@ -152,7 +168,8 @@ function createProjectTrustStore({
       return {
         real,
         key: rootKey(real, platform),
-        identity: { device_id: String(stat.dev), inode: String(stat.ino) },
+        identity: { device_id: String(stat.dev), inode: String(stat.ino),
+          ...(stat.birthtimeNs > 0n && stat.birthtimeNs !== stat.ctimeNs ? { born: String(stat.birthtimeNs) } : {}) },
       };
     } catch (_error) {
       return null;
@@ -166,6 +183,8 @@ function createProjectTrustStore({
     if (!record || typeof record !== 'object') return null;
     const identity = record.identity || {};
     if (identity.device_id !== resolved.identity.device_id || identity.inode !== resolved.identity.inode) return null;
+    // A record saved before `born` was kept has none, and gets it at its next change.
+    if (identity.born && resolved.identity.born && identity.born !== resolved.identity.born) return null;
     return record;
   }
 
@@ -189,6 +208,10 @@ function createProjectTrustStore({
       trust: { ...grantsOf(existing) },
       updated_at: now(),
     };
+    for (const name of Object.keys(SECTIONS)) {
+      const section = copySection(existing?.[name]);
+      if (Object.keys(section).length > 0) record[name] = section;
+    }
     change(record);
     readState().projects[resolved.key] = record;
     writeState();
@@ -198,23 +221,28 @@ function createProjectTrustStore({
   // sha256 (and line count, for the prompt that shows the file) of a file whose real path
   // stays inside the root (symlinks and junctions resolved first), or the code that says
   // why it cannot be read.
-  async function hashContained(resolved, relativePath) {
+  function containedIn(realRoot, realFile) {
+    const impl = platform === 'win32' ? path.win32 : path.posix;
+    const relative = impl.relative(realRoot, realFile);
+    return Boolean(relative) && !relative.startsWith('..') && !impl.isAbsolute(relative);
+  }
+
+  async function hashContained(resolved, relativePath, withBytes = false) {
     let realFile;
     try {
       realFile = await fsImpl.promises.realpath(path.resolve(resolved.real, relativePath));
     } catch (error) {
       return { ok: false, code: error?.code === 'ENOENT' ? 'not_found' : 'unreadable' };
     }
-    const impl = platform === 'win32' ? path.win32 : path.posix;
-    const relative = impl.relative(resolved.real, realFile);
-    if (!relative || relative.startsWith('..') || impl.isAbsolute(relative)) return { ok: false, code: 'outside_root' };
+    if (!containedIn(resolved.real, realFile)) return { ok: false, code: 'outside_root' };
     try {
       const stat = await fsImpl.promises.stat(realFile);
       if (!stat.isFile()) return { ok: false, code: 'not_a_file' };
       if (stat.size > MAX_HASHED_BYTES) return { ok: false, code: 'too_large' };
       const bytes = await fsImpl.promises.readFile(realFile);
       if (bytes.length > MAX_HASHED_BYTES) return { ok: false, code: 'too_large' };
-      return { ok: true, sha256: crypto.createHash('sha256').update(bytes).digest('hex'), lines: countLines(bytes) };
+      const hashed = { ok: true, sha256: crypto.createHash('sha256').update(bytes).digest('hex'), lines: countLines(bytes) };
+      return withBytes ? { ...hashed, bytes } : hashed;
     } catch (_error) {
       return { ok: false, code: 'unreadable' };
     }
@@ -328,12 +356,61 @@ function createProjectTrustStore({
     return { ok: true };
   }
 
+  /** A copy of one of the folder's sections (`hooks`, `specialists`); `{}` when it is empty. */
+  function readSection(root, name) {
+    if (!Object.hasOwn(SECTIONS, name)) throw new TypeError(`Unknown trust section: ${String(name)}`);
+    if (Object.keys(readState().projects).length === 0) return {};
+    const resolved = resolveRoot(root);
+    return resolved ? copySection(recordFor(resolved)?.[name]) : {};
+  }
+
+  /** Applies `change(map)` to one section and saves. */
+  function updateSection(root, name, change) {
+    if (!Object.hasOwn(SECTIONS, name)) throw new TypeError(`Unknown trust section: ${String(name)}`);
+    const resolved = resolveRoot(root);
+    if (!resolved) return { ok: false, code: 'no_root' };
+    const section = copySection(recordFor(resolved)?.[name]);
+    change(section);
+    // Refused rather than trimmed: dropping an entry would forget a guard.
+    if (Object.keys(section).length > SECTIONS[name]) return { ok: false, code: 'too_many' };
+    mutate(resolved, (record) => {
+      if (Object.keys(section).length > 0) record[name] = section;
+      else delete record[name];
+    });
+    return { ok: true };
+  }
+
+  /** The contained hash of one root-relative file; `withBytes` adds the bytes that were hashed. */
+  async function hashFile(root, relativePath, { withBytes = false } = {}) {
+    const resolved = resolveRoot(root);
+    if (!resolved) return { ok: false, code: 'no_root' };
+    const relative = normalizeRelativePath(relativePath);
+    return relative ? hashContained(resolved, relative, withBytes) : { ok: false, code: 'bad_path' };
+  }
+
+  /** `hashFile` for a caller that cannot wait (a specialist's status, row 257 Wave 6): the same rules, no bytes. */
+  function hashFileSync(root, relativePath) {
+    const resolved = resolveRoot(root);
+    const relative = resolved && normalizeRelativePath(relativePath);
+    if (!relative) return { ok: false, code: resolved ? 'bad_path' : 'no_root' };
+    try {
+      const realFile = (fsImpl.realpathSync.native || fsImpl.realpathSync)(path.resolve(resolved.real, relative));
+      if (!containedIn(resolved.real, realFile)) return { ok: false, code: 'outside_root' };
+      const stat = fsImpl.statSync(realFile);
+      if (!stat.isFile()) return { ok: false, code: 'not_a_file' };
+      const bytes = stat.size > MAX_HASHED_BYTES ? null : fsImpl.readFileSync(realFile);
+      if (!bytes || bytes.length > MAX_HASHED_BYTES) return { ok: false, code: 'too_large' };
+      return { ok: true, sha256: crypto.createHash('sha256').update(bytes).digest('hex') };
+    } catch (error) { return { ok: false, code: error?.code === 'ENOENT' ? 'not_found' : 'unreadable' }; }
+  }
+
   /** Forgets every confirmation for the project; the environment setting stays. */
   function forgetTrust(root) {
     const resolved = resolveRoot(root);
     if (!resolved) return { ok: false, code: 'no_root' };
-    if (Object.keys(grantsOf(recordFor(resolved))).length > 0) {
-      mutate(resolved, (record) => { record.trust = {}; });
+    const record = recordFor(resolved);
+    if (Object.keys(grantsOf(record)).length > 0 || Object.keys(SECTIONS).some((name) => record?.[name] !== undefined)) {
+      mutate(resolved, (next) => { next.trust = {}; for (const name of Object.keys(SECTIONS)) delete next[name]; });
       log('INFO', 'workspace_project_trust.forgotten', {});
     }
     return { ok: true };
@@ -353,7 +430,11 @@ function createProjectTrustStore({
     return { environment: environmentOf(record), trust };
   }
 
-  return Object.freeze({ getEnvironment, setEnvironment, check, confirm, revoke, forgetTrust, describe });
+  return Object.freeze({
+    getEnvironment, setEnvironment, check, confirm, revoke, forgetTrust, describe,
+    readHooks: (root) => readSection(root, 'hooks'), updateHooks: (root, change) => updateSection(root, 'hooks', change),
+    readSection, updateSection, hashFile, hashFileSync,
+  });
 }
 
 module.exports = {

@@ -330,4 +330,5 @@ async function resolveModel(service, preferredModel = '', preferredEngineType = 
   throw new Error('No model is available for chat.');
 }
 
-module.exports = { defaultChatLocalFallback, modelInstallState, pickInstalledDefaultModel, resolveDefaultChatModel, resolveModel };
+module.exports = {
+  awaitWithTurnSignal, defaultChatLocalFallback, modelInstallState, pickInstalledDefaultModel, resolveDefaultChatModel, resolveModel };

@@ -34,6 +34,12 @@
       + button(vm, 'rename', jt('settings.team.rename.save', 'Save'), { ids }) + '</div>', 'teamTeamName') + note(vm.errors.rename);
   }
 
+  // A team owned here whose server runs elsewhere gets the same groups, named after it, with its own error places.
+  const groupId = (id, hosted) => (hosted.remote ? id + '-' + hosted.team.team_id : id);
+  const errorAt = (vm, id, hosted) => vm.errors[hosted.remote ? id + ':' + hosted.team.team_id : id];
+  const named = (hosted) => ({ team: words.teamName(hosted.team) });
+  const teamIds = (hosted, ids = {}) => (hosted.remote ? { ...ids, teamId: hosted.team.team_id } : ids);
+
   function inviteGroup(vm, hosted) {
     const ttlLabels = {
       3600000: jt('settings.team.invite.hour', 'Expires in 1 hour'),
@@ -42,23 +48,24 @@
     };
     // Row 218: the role first, alone, for both ways; then one row for someone on this network (a code) and one for someone elsewhere.
     const role = '<div class="team-set-inline">'
-      + segmented()({ id: 'teamInviteRole', ariaLabel: jt('settings.team.invite.role', 'Role for the new person'), value: vm.drafts.inviteRole, options: roleOptions() }) + '</div>';
-    const elsewhere = view.fieldRow('teamElsewhereRow', jt('settings.team.invite.elsewhere', 'Someone elsewhere'),
-      [jt('settings.team.invite.elsewhereHelp', 'Send an invite as text or as a picture.'), vm.inviteLine].filter(Boolean).join(' '),
-      '<div class="team-set-inline">' + inv().selectField({ id: 'teamInviteExpiry', ariaLabel: jt('settings.team.invite.expiry', 'When the invite expires'), value: String(vm.drafts.inviteTtl),
+      + segmented()({ id: groupId('teamInviteRole', hosted), ariaLabel: jt('settings.team.invite.role', 'Role for the new person'), value: vm.drafts.inviteRole, options: roleOptions() }) + '</div>';
+    const elsewhere = view.fieldRow(groupId('teamElsewhereRow', hosted), jt('settings.team.invite.elsewhere', 'Someone elsewhere'),
+      [jt('settings.team.invite.elsewhereHelp', 'Send an invite as text or as a picture.'), hosted.remote ? '' : vm.inviteLine].filter(Boolean).join(' '),
+      '<div class="team-set-inline">' + inv().selectField({ id: groupId('teamInviteExpiry', hosted), ariaLabel: jt('settings.team.invite.expiry', 'When the invite expires'), value: String(vm.drafts.inviteTtl),
         options: TTL_OPTIONS.map((ms) => ({ value: String(ms), label: ttlLabels[ms] })) })
-      + button(vm, 'invite-create', jt('settings.team.invite.create', 'Create invite'), { variant: 'primary' }) + '</div>');
+      + button(vm, 'invite-create', jt('settings.team.invite.create', 'Create invite'), { variant: 'primary', ids: teamIds(hosted) }) + '</div>');
     const invites = (hosted.invites || []).filter((invite) => invite.kind === 'new_member');
     const list = invites.length
       ? '<ul class="team-set-list team-set-list--follow">' + invites.map((invite) => row(
         invite.role === 'read_only' ? jt('settings.team.invite.readOnlyInvite', 'Read-only invite') : jt('settings.team.invite.memberInvite', 'Member invite'),
         jt('settings.team.invite.unused', 'not used · expires {time}', { time: words.formatTime(invite.expires_at) }),
-        button(vm, 'invite-revoke', jt('settings.team.invite.revoke', 'Revoke'), { ids: { inviteId: invite.invite_id }, busyKey: 'invite-revoke:' + invite.invite_id }),
+        button(vm, 'invite-revoke', jt('settings.team.invite.revoke', 'Revoke'), { ids: teamIds(hosted, { inviteId: invite.invite_id }), busyKey: 'invite-revoke:' + invite.invite_id }),
       )).join('') + '</ul>'
       : '';
-    return group('invite', jt('settings.team.invite.heading', 'Invite someone'), {
+    const heading = hosted.remote ? jt('settings.team.invite.headingFor', 'Invite someone to {team}', named(hosted)) : jt('settings.team.invite.heading', 'Invite someone');
+    return group(groupId('invite', hosted), heading, {
       copy: jt('settings.team.invite.copy', 'Each way lets one person ask to join. Nobody gets in until you admit them.'),
-      body: role + vm.pair.pairRows(vm, hosted.team) + elsewhere + list + note(vm.errors.invite),
+      body: role + (hosted.remote ? '' : vm.pair.pairRows(vm, hosted.team)) + elsewhere + list + note(errorAt(vm, 'invite', hosted)),
     });
   }
 
@@ -67,11 +74,11 @@
     return latest ? jt('settings.team.people.lastSeen', 'last seen {time}', { time: words.formatTime(latest) }) : '';
   }
 
-  function pendingRow(vm, member) {
+  function pendingRow(vm, member, teamId) {
     const device = (member.devices || [])[0] || {};
     const fact = words.keyed(jt('settings.team.people.pendingFact', 'wants to join as {role} · {label} · {key}', {
       role: words.roleText(member.role), label: device.label || '', key: words.KEY_MARK }), words.keyOf(device.fingerprint));
-    const ids = { memberId: member.member_id };
+    const ids = { memberId: member.member_id, teamId };
     return row(member.display_name, '',
       button(vm, 'admit', jt('settings.team.people.admit', 'Admit'), { variant: 'primary', ids, busyKey: 'admit:' + member.member_id })
       + button(vm, 'decline', jt('settings.team.people.decline', 'Decline'), { ids, busyKey: 'decline:' + member.member_id }),
@@ -84,10 +91,10 @@
     const fact = [words.deviceCount((member.devices || []).length), lastSeen(member.devices)].filter(Boolean).join(' · ');
     if (!hosted.owner) return row(name, words.roleText(member.role), '');
     if (member.role === 'owner') return row(name, fact, '<span class="team-set-person__fact">' + escapeHtml(words.roleText('owner')) + '</span>');
-    const ids = { memberId: member.member_id };
+    const ids = teamIds(hosted, { memberId: member.member_id });
     const moreLabel = jt('settings.team.people.more', 'More for {name}', { name: member.display_name });
     const acts = inv().selectField({ id: 'teamRole-' + member.member_id, ariaLabel: jt('settings.team.people.role', 'Role for {name}', { name: member.display_name }),
-      value: member.role, options: roleOptions(), dataset: { 'member-id': member.member_id }, disabled: vm.isBusy('role:' + member.member_id) })
+      value: member.role, options: roleOptions(), dataset: { 'member-id': member.member_id, ...(hosted.remote ? { 'team-id': hosted.team.team_id } : {}) }, disabled: vm.isBusy('role:' + member.member_id) })
       + button(vm, 'more', '⋯', { variant: 'ghost', ids, ariaLabel: moreLabel, title: moreLabel, busyKey: 'more:' + member.member_id });
     return row(name, fact, acts);
   }
@@ -100,12 +107,24 @@
     const extra = jt('settings.team.people.count', '{count} of {max}', { count: members.length, max: vm.maxMembers })
       + (pending.length ? ' · ' + jt('settings.team.people.waiting', '{count} waiting', { count: pending.length }) : '');
     const solo = active.length <= 1 && !pending.length && hosted.owner;
-    return group('people', jt('settings.team.people.heading', 'People'), {
+    const heading = hosted.remote ? jt('settings.team.people.headingFor', 'People in {team}', named(hosted)) : jt('settings.team.people.heading', 'People');
+    return group(groupId('people', hosted), heading, {
       extra: hosted.roster ? extra : '',
       copy: solo ? jt('settings.team.people.solo', 'Only you so far. Create an invite to bring someone in.') : '',
-      body: '<ul class="team-set-list" data-team-people>' + pending.map((member) => pendingRow(vm, member)).join('')
-        + active.map((member) => memberRow(vm, hosted, member)).join('') + '</ul>' + note(vm.errors.people),
+      body: '<ul class="team-set-list" data-team-people>' + pending.map((member) => pendingRow(vm, member, teamIds(hosted).teamId)).join('')
+        + active.map((member) => memberRow(vm, hosted, member)).join('') + '</ul>' + note(errorAt(vm, 'people', hosted)),
     });
+  }
+
+  // The member row's "More" menu; `ask(kind)` opens the confirm (`owner` or `remove`).
+  function openMore(anchor, member, ask) {
+    const menu = inv().contextMenu || globalThis.inventoryContextMenu;
+    if (!menu || typeof menu.show !== 'function') return;
+    menu.show({ anchorEl: anchor, rootEl: anchor, ariaLabel: jt('settings.team.people.more', 'More for {name}', { name: member.display_name }),
+      items: [
+        { label: jt('settings.team.people.makeOwner', 'Make {name} the owner…', { name: member.display_name }), action: () => ask('owner') },
+        { label: jt('settings.team.people.remove', 'Remove from team…'), danger: true, action: () => ask('remove') },
+      ] });
   }
 
   function devicesGroup(vm, team, devices) {
@@ -134,17 +153,19 @@
       if (id === hosted.team.member_id) return jt('settings.team.activity.you', 'You');
       return (hosted.roster || []).find((member) => member.member_id === id)?.display_name || '';
     };
-    const all = vm.activity.expanded;
+    const all = vm.activity.expanded && (vm.activity.teamId ? vm.activity.teamId === hosted.team.team_id : !hosted.remote);
     const entries = all ? vm.activity.pages : (hosted.audit || []).slice(-ACTIVITY_PREVIEW).reverse();
     const list = entries.length
       ? '<ul class="team-set-log" data-team-activity>' + activityList(entries, nameOf) + '</ul>'
       : inv().emptyNote({ text: jt('settings.team.activity.empty', 'Nothing has happened yet.') });
+    const opts = { variant: 'ghost', busyKey: 'activity', ids: teamIds(hosted) };
     const more = all
-      ? (vm.activity.nextCursor !== null ? button(vm, 'activity-more', jt('settings.team.activity.more', 'Show more'), { variant: 'ghost', busyKey: 'activity' }) : '')
-        + button(vm, 'activity-less', jt('settings.team.activity.less', 'Show less'), { variant: 'ghost', busyKey: 'activity' })
-      : button(vm, 'activity-all', jt('settings.team.activity.all', 'Show all activity'), { variant: 'ghost', busyKey: 'activity' });
-    return group('activity', jt('settings.team.activity.heading', 'Activity'), {
-      body: list + '<div class="team-set-after">' + more + '</div>' + note(vm.errors.activity),
+      ? (vm.activity.nextCursor !== null ? button(vm, 'activity-more', jt('settings.team.activity.more', 'Show more'), opts) : '')
+        + button(vm, 'activity-less', jt('settings.team.activity.less', 'Show less'), opts)
+      : button(vm, 'activity-all', jt('settings.team.activity.all', 'Show all activity'), opts);
+    const heading = hosted.remote ? jt('settings.team.activity.headingFor', 'Activity in {team}', named(hosted)) : jt('settings.team.activity.heading', 'Activity');
+    return group(groupId('activity', hosted), heading, {
+      body: list + '<div class="team-set-after">' + more + '</div>' + note(errorAt(vm, 'activity', hosted)),
     });
   }
 
@@ -198,6 +219,12 @@
     return html;
   }
 
+  // The owner's groups for each team run elsewhere (C3): invite, people and activity, no server control.
+  function remoteGroups(vm, fold) {
+    return (vm.remoteOwned || []).map((hosted) => inviteGroup(vm, hosted) + peopleGroup(vm, hosted)
+      + fold(groupId('activity', hosted), activityGroup(vm, hosted))).join('');
+  }
+
   // `pendingRow` is shared with the Team tab's "Wants to join" (slice 1g-2).
-  return { hostedGroups, ownershipGroup, pendingRow, summaryFacts };
+  return { openMore, remoteGroups, hostedGroups, ownershipGroup, pendingRow, summaryFacts };
 });

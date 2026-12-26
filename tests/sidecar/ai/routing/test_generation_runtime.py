@@ -2543,7 +2543,7 @@ def test_stream_reader_capacity_failure_closes_provider_and_returns_resource_err
     monkeypatch.setattr(
         generation_runtime_stream,
         "_spawn_stream_reader",
-        lambda _stream: (_ for _ in ()).throw(
+        lambda _stream, **_options: (_ for _ in ()).throw(
             generation_runtime_stream._StreamReaderCapacityExceeded("capacity exhausted")
         ),
     )

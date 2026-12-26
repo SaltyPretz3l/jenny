@@ -269,3 +269,13 @@ test('a FIFO secret fails promptly without a writer', {
   require('node:child_process').execFileSync('mkfifo', [path.join(directory, 'model-api-key')]);
   assert.throws(() => new FileSecretStore({ directory }).get('openai_compatible_api_key'), /secret_unavailable/);
 });
+
+test('POSIX mounted secrets must be owned and protected against other writers', () => {
+  const { secretFileUnsafe } = require('../../server/file-secret-store');
+  const unsafe = (uid, mode) => secretFileUnsafe({ uid, mode }, { platform: 'linux', uid: 10 });
+  assert.equal(unsafe(10, 0o600), false);
+  assert.equal(unsafe(11, 0o600), true);
+  assert.equal(unsafe(10, 0o644), true);
+  assert.equal(unsafe(0, 0o444), false);
+  assert.equal(unsafe(0, 0o664), true);
+});

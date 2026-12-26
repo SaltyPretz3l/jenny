@@ -38,6 +38,7 @@ const { pipeline } = require('node:stream/promises');
 
 const DEFAULT_MANIFEST = require('../config/pdf-addon-manifest.json');
 const { downloadPinnedFile } = require('./pinned-download');
+const { readLocalOnly, stopInstallOnLocalOnly } = require('./ollama-local-only-gate');
 const { extractWheel } = require('./pdf-addon-wheel');
 const { removeTree } = require('./fs-remove-no-follow');
 const {
@@ -154,11 +155,12 @@ class PdfAddonService extends EventEmitter {
     applyPollMs = APPLY_POLL_MS,
     responseStartTimeoutMs = RESPONSE_START_TIMEOUT_MS,
     downloadInactivityMs = DOWNLOAD_INACTIVITY_MS,
+    isLocalOnly = () => false,
   }) {
     super();
     Object.assign(this, {
       manifest, fetchImpl, getBackend, showOpenDialog, runProbe, logger,
-      applyPollMs, responseStartTimeoutMs, downloadInactivityMs,
+      applyPollMs, responseStartTimeoutMs, downloadInactivityMs, isLocalOnly,
     });
     this.isPackaged = isPackaged === true;
     this.root = path.join(userDataPath, 'addons', 'pdf');
@@ -250,6 +252,7 @@ class PdfAddonService extends EventEmitter {
 
   install(payload) {
     this._assertCanInstall(payload);
+    if (readLocalOnly(this.isLocalOnly)) throw addonError('local_only');
     const op = this._claim({ cancellable: true });
     this._startTask(this._runInstall(op, 'downloading', async (stagingDir) => {
       const wheelPath = path.join(stagingDir, this.pin.filename);
@@ -263,7 +266,10 @@ class PdfAddonService extends EventEmitter {
         inactivityMs: this.downloadInactivityMs,
         fetchOptions: { redirect: 'error' },
         isCancelled: () => op.cancelled,
-        onProgress: (progress) => this._setProgress(progress),
+        onProgress: (progress) => {
+          stopInstallOnLocalOnly(this.isLocalOnly, op);
+          this._setProgress(progress);
+        },
       });
       this._setPhase('verifying');
       if (digest !== this.pin.sha256) throw addonError('fingerprint');
@@ -414,12 +420,12 @@ class PdfAddonService extends EventEmitter {
       await this._apply('installed');
       this._setPhase(this.installed.probe === 'failed' ? 'load_failed' : 'ready');
     } catch (error) {
-      if (op.cancelled && !op.published) {
+      if (op.cancelled && !op.published && !op.localOnly) {
         this.reason = '';
         this._setPhase('not_installed');
       } else {
-        this.reason = this._failureReason(error);
-        this._log('WARN', 'pdf_addon.install_failed', {
+        this.reason = op.localOnly && !op.published ? 'local_only' : this._failureReason(error);
+        this._log(op.localOnly ? 'INFO' : 'WARN', 'pdf_addon.install_failed', {
           reason: this.reason,
           code: String(error?.code || ''),
           message: String(error?.message || error).slice(0, 200),

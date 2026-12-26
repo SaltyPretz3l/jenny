@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -19,6 +20,7 @@ from sidecar.ai.error_codes import (
     CMP_TOOL_POLICY_DENIED,
 )
 from sidecar.ai.tools.builtins.filesystem import read_file_tool, write_file_tool
+from sidecar.ai.tools.builtins.filesystem_external import LEFT_OUT_NOTE
 from sidecar.ai.tools.builtins.filesystem_listing import list_dir_tool
 from sidecar.ai.tools.builtins.glob_files import glob_files_tool
 from sidecar.ai.tools.builtins.grep_search import grep_search_tool
@@ -165,7 +167,7 @@ def test_grant_binding_and_envelope_split() -> None:
         # A file grant is never a folder grant.
         assert granted_external_folder(granted) is None
     assert granted_external_path(granted) is None
-    wire = {"version": 1, "kind": "file", "path": granted}
+    wire = {"version": 2, "kind": "file", "path": granted, "excluded": []}
     envelope = {"schema_version": 1, "external_read": wire}
     assert split_external_read(envelope, hosted=False) == (
         {"schema_version": 1}, ExternalReadGrant("file", granted),
@@ -174,7 +176,9 @@ def test_grant_binding_and_envelope_split() -> None:
         split_external_read(envelope, hosted=True)
     for malformed in (
         {**wire, "path": "rel.md"}, {**wire, "kind": "drive"},
-        {"version": 1, "path": granted},  # checkpoint 1's shape names no kind
+        {"version": 1, "kind": "file", "path": granted},  # the shape before exclusions
+        {**wire, "excluded": ["rel.md"]}, {**wire, "excluded": None},
+        {**wire, "excluded": [granted]},  # only a folder leaves anything out
     ):
         with pytest.raises(ValueError, match="malformed"):
             split_external_read({"external_read": malformed}, hosted=False)
@@ -449,3 +453,136 @@ def test_jb190_jenny_profile_markers_block_external_and_walk_reads(
     assert "portable-profile" not in listed.output
     found = _in_folder(tmp_path, grep_search_tool, {"path": str(tmp_path), "pattern": "sensitive-session"}, workspace)
     assert "sensitive-session-history" not in found.output
+
+
+# --- Items left out of an allowed folder (owner, 2026-12-23) -----------------------------
+
+
+def _leaving_out(ref: Path, excluded: Path, tool, arguments: dict[str, object], workspace):
+    grant = ExternalReadGrant("folder", str(ref), (str(excluded),))
+    with scoped_external_read(grant):
+        return tool(arguments, workspace)
+
+
+@pytest.mark.parametrize("excluded_name", ["notes", "NOTES", "notes/deep.md"])
+def test_a_left_out_item_is_refused_by_name_whether_or_not_it_exists(
+    folder_layout: tuple[WorkspaceGuard, Path], excluded_name: str,
+) -> None:
+    workspace, ref = folder_layout
+    excluded = ref / excluded_name
+    targets = [ref / "notes" / "deep.md"]
+    if excluded.suffix != ".md":
+        targets.append(ref / "notes" / "never-existed.md")
+    for target in targets:
+        with pytest.raises(ToolExecutionFailure) as caught:
+            _leaving_out(ref, excluded, read_file_tool, {"path": str(target)}, workspace)
+        assert caught.value.code == CMP_TOOL_OUTSIDE_PROJECT_FILE
+        assert caught.value.message == OUTSIDE_PROJECT_MESSAGE
+
+
+def test_listing_and_searches_drop_left_out_items_without_naming_or_counting_them(
+    folder_layout: tuple[WorkspaceGuard, Path],
+) -> None:
+    workspace, ref = folder_layout
+    (ref / "other").mkdir()
+    (ref / "other" / "plain.md").write_text("marker-folder\n", encoding="utf-8")
+    calls = (
+        (list_dir_tool, {"path": str(ref)}, "guide.md"),
+        (glob_files_tool, {"path": str(ref), "pattern": "**/*.md"}, "guide.md"),
+        (grep_search_tool, {"path": str(ref), "pattern": "marker-folder"}, "guide.md"),
+        # The same general line in a subfolder that holds nothing left out: it points nowhere.
+        (list_dir_tool, {"path": str(ref / "other")}, "plain.md"),
+        # And in an empty result.
+        (glob_files_tool, {"path": str(ref), "pattern": "*.nothing"}, "path:"),
+    )
+    for tool, arguments, kept in calls:
+        plain = _in_folder(ref, tool, arguments, workspace)
+        assert LEFT_OUT_NOTE not in plain.output
+        result = _leaving_out(ref, ref / "notes", tool, arguments, workspace)
+        assert kept in result.output
+        assert "notes" not in result.output and "deep" not in result.output
+        assert result.output.count(LEFT_OUT_NOTE) == 1
+        assert result.metadata.get("skipped_sensitive_files", 0) == plain.metadata.get(
+            "skipped_sensitive_files", 0
+        )
+    for tool, arguments in (
+        (list_dir_tool, {"path": str(ref / "notes")}),
+        (grep_search_tool, {"path": str(ref / "notes"), "pattern": "marker"}),
+        (glob_files_tool, {"path": str(ref / "notes"), "pattern": "*.md"}),
+    ):
+        with pytest.raises(ToolExecutionFailure) as caught:
+            _leaving_out(ref, ref / "notes", tool, arguments, workspace)
+        assert caught.value.message == OUTSIDE_PROJECT_MESSAGE
+
+
+@pytest.mark.skipif(os.name != "nt", reason="junctions are a Windows feature")
+def test_a_junction_to_a_left_out_folder_opens_nothing(
+    folder_layout: tuple[WorkspaceGuard, Path],
+) -> None:
+    import _winapi
+
+    workspace, ref = folder_layout
+    _winapi.CreateJunction(str(ref / "notes"), str(ref / "shortcut"))
+    for name in ("deep.md", "never-existed.md"):  # one answer: it never shows which exist
+        with pytest.raises(ToolExecutionFailure) as caught:
+            _leaving_out(
+                ref, ref / "notes", read_file_tool, {"path": str(ref / "shortcut" / name)}, workspace,
+            )
+        assert caught.value.message == OUTSIDE_PROJECT_MESSAGE
+    found = _leaving_out(
+        ref, ref / "notes", grep_search_tool, {"path": str(ref), "pattern": "marker-folder"}, workspace,
+    )
+    assert "deep.md" not in found.output
+    with pytest.raises(ToolExecutionFailure) as caught:  # a glob's literal start, by real path
+        _leaving_out(
+            ref, ref / "notes", glob_files_tool, {"path": str(ref), "pattern": "shortcut/*"}, workspace,
+        )
+    assert caught.value.message == OUTSIDE_PROJECT_MESSAGE
+
+
+def test_a_glob_pattern_into_a_left_out_folder_answers_like_an_outside_path(
+    folder_layout: tuple[WorkspaceGuard, Path],
+) -> None:
+    workspace, ref = folder_layout
+    grant = ExternalReadGrant("folder", str(ref), (str(ref / "notes"), str(ref / "never")))
+    for pattern in (
+        "../Reference/*", "notes/*", "NOTES/sub/*.md", "never/*", "guide.md, notes/*",
+    ):
+        with scoped_external_read(grant), pytest.raises(ToolExecutionFailure) as caught:
+            glob_files_tool({"path": str(ref), "pattern": pattern}, workspace)
+        assert (caught.value.code, caught.value.message) == (
+            CMP_TOOL_OUTSIDE_PROJECT_FILE, OUTSIDE_PROJECT_MESSAGE,
+        ), pattern
+
+
+def test_searches_never_walk_or_count_what_was_left_out(
+    folder_layout: tuple[WorkspaceGuard, Path], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace, ref = folder_layout
+    (ref / "notes" / "sub").mkdir()
+    (ref / "notes" / "sub" / "more.md").write_text("marker-folder\n", encoding="utf-8")
+    (ref / "private.md").write_text("marker-folder\n", encoding="utf-8")
+    grant = ExternalReadGrant("folder", str(ref), (str(ref / "notes"), str(ref / "private.md")))
+    walked: list[str] = []
+    real_scandir = os.scandir
+
+    def spy(path: object = ".") -> object:
+        walked.append(str(path))
+        return real_scandir(path)  # type: ignore[call-overload]
+
+    def counts() -> list[dict[str, object]]:
+        calls = (
+            (glob_files_tool, {"pattern": "**/*"}),
+            (grep_search_tool, {"pattern": "marker-folder"}),
+            (grep_search_tool, {"pattern": "marker-folder", "include_glob": "notes/*"}),
+        )
+        with scoped_external_read(grant):
+            return [tool({"path": str(ref), **extra}, workspace).metadata for tool, extra in calls]
+
+    monkeypatch.setattr(os, "scandir", spy)
+    with_items = counts()
+    assert not [path for path in walked if "notes" in Path(path).parts]
+    monkeypatch.setattr(os, "scandir", real_scandir)
+    shutil.rmtree(ref / "notes")
+    (ref / "private.md").unlink()
+    assert counts() == with_items

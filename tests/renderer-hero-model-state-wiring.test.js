@@ -96,6 +96,28 @@ test('hero delegation dispatches download, browse, cancel and every recovery; cl
   assert.equal(calls.length, count);
 });
 
+// JB-259: with an Ollama pull and a Hugging Face download both running the hero shows the pull, so its Cancel stops
+// the pull, not the download it does not show.
+test('hero Cancel stops the download the hero shows', async (t) => {
+  const page = new JSDOM('<body></body>');
+  t.after(() => page.window.close());
+  const calls = [];
+  page.window.jennyShell = { llamaServer: { cancelHfGgufDownload: async () => { calls.push(['hf']); } } };
+  const state = { modelPulls: { r1: { status: 'running', tag: 'qwen3:4b' } }, hfDownload: { state: 'running', repo: 'org/gguf' } };
+  bindHeroActions({ documentRef: page.window.document, windowRef: page.window, state, reader, registerCleanup() {},
+    cancelPull: async (tag) => { calls.push(['pull', tag]); } });
+  const click = async () => {
+    page.window.document.body.innerHTML = '<button data-hero-action="cancel-download" data-hero-model="qwen3:4b">Cancel</button>';
+    page.window.document.querySelector('button').click();
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  await click();
+  assert.deepEqual(calls, [['pull', 'qwen3:4b']]);
+  state.modelPulls = {};
+  await click();
+  assert.deepEqual(calls.at(-1), ['hf'], 'with no Ollama pull the shown download is the Hugging Face one');
+});
+
 test('the hero Stop asks the Live tab program to close and does not retry the load (row 197)', async (t) => {
   const page = new JSDOM('<body></body>');
   t.after(() => page.window.close());

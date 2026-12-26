@@ -532,6 +532,7 @@ button.session-rail-fact:hover {
 .session-context-rule { margin-block: var(--space-3); margin-inline: var(--space-6); border-block-start: 1px solid var(--line); }
 .session-context-foot { padding-block-start: var(--space-3); }
 /* Row 230: past the point a new turn compacts, one line in the ring's warning colour (no new token). */
+.session-context-point { inline-size: fit-content; cursor: help; }
 .session-context-over { color: var(--widget-context-ring-warning); }
 /* This chat's spend and the credit left, under the table: the ring popover's block, in the column's inset. */
 .session-context-spend { display: flex; flex-direction: column; gap: var(--space-1); margin-block-start: var(--space-3); margin-inline: var(--space-6); padding-block-start: var(--space-2); border-block-start: 1px solid var(--border-subtle); font-size: var(--font-size-caption); }

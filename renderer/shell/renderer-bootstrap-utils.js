@@ -90,6 +90,11 @@
       auth: { authenticated: false, user: null },
       uiLanguage: 'en',
       use24HourTime: false,
+      helpersWakeJenny: true,
+      helpersModelResume: true,
+      helpersWrite: true,
+      helpersMessage: true,
+      specialistMemoryReview: false,
       transcriptViewDefault: 'thinking',
       drawingInstructions: 'short',
       safetyMode: 'normal',
@@ -218,8 +223,8 @@
         featureEnabled: false,
         settings: {
           bundledEnabled: true,
-          userEnabled: true,
-          projectEnabled: true,
+          userEnabled: false,
+          projectEnabled: false,
         },
         scopes: [],
         counts: {

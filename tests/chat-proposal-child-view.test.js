@@ -54,6 +54,8 @@ test('a budget stop reads running while a resume is pending, then stopped with t
   assert.equal(stopped.resume_count, 5);
   assert.equal(stopped.resume_max, 5);
   assert.equal(stopped.reply_turn_id, 'wake_turn');
+  assert.equal(stopped.cut_off, undefined);
+  assert.equal(deriveChildView({ ...base, rows: [user('t1'), reply('t1', { resumable_stop: 'output_length' })] }).cut_off, true);
 });
 
 test('archived and deleted children; the key changes with what the card shows', () => {

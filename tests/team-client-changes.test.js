@@ -172,6 +172,11 @@ test('team_project_changes_changed is pushed as kind changes_changed with its pr
     { kind: 'changes_changed', project_id: PROJECT, session_id: SESSION });
   assert.deepEqual(checkedRuleEvent('team_project_changes_changed', { project_id: PROJECT, session_id: null }),
     { kind: 'changes_changed', project_id: PROJECT, session_id: null });
+  // Row 271: the paths that changed, bounded; one bad path refuses the event.
+  assert.deepEqual(checkedRuleEvent('team_project_changes_changed', { project_id: PROJECT, session_id: null, paths: ['site/a.html'] }).paths, ['site/a.html']);
+  for (const paths of ['a', [''], ['a\u0000b'], Array(17).fill('a')]) {
+    assert.equal(checkedRuleEvent('team_project_changes_changed', { project_id: PROJECT, session_id: null, paths }), null, JSON.stringify(paths).slice(0, 40));
+  }
   for (const bad of [{ project_id: 'nope', session_id: null }, { project_id: PROJECT }, { project_id: PROJECT, session_id: 'nope' }, null, 'x']) {
     assert.equal(checkedRuleEvent('team_project_changes_changed', bad), null, JSON.stringify(bad));
   }

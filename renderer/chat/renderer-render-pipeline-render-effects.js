@@ -9,6 +9,7 @@
   }
   root.rendererRenderPipelineRenderEffectsUtils = factory();
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  const runTimeline = globalThis.rendererTurnElapsedClock || (typeof require === 'function' ? require('./renderer-turn-elapsed-clock') : null);
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   // Threshold for when an assistant turn is "substantial enough" to deserve
   // the Follow up action. Tuned to skip greetings and
@@ -202,17 +203,15 @@
       // `renderOptions` (optional) passes through to buildMessageArticleMarkup
       // (the active-turn-root lane hands each article its row-segment sink).
       return (message, renderOptions) => {
-        const regenerateRequest =
-          String(message?.id || '') === latestReplyAssistantMessageId
-            ? latestRegenerateRequest
-            : null;
+        // Always handed on: a turn's block hangs on its first message while its action row acts on its last reply,
+        // and that row checks for the latest reply itself.
         return buildMessageArticleMarkup(
           message,
           messages,
           latestAssistantMessageId,
           latestReplyAssistantMessageId,
           followUpDisabledReason,
-          regenerateRequest,
+          latestRegenerateRequest,
           projectionContext,
           renderOptions
         );
@@ -435,6 +434,7 @@
         selectionModeActive,
         sessionGlobals,
         messageFingerprintById,
+        resolveRunLineText: (messageId) => runTimeline?.buildRunLineMarkup(state, paneSessionId, projectionContext?.turnIdByMessageId?.get?.(messageId), String) || '',
       });
       pruneMapOldestFirst(uiRuntime.threadRootMarkupCache, LONG_THREAD_BUDGETS.rootMarkupEntries, {
         isPinned(rootId) {
@@ -512,7 +512,7 @@
       if (pendingVirtualizerRebuildFrame !== null) pendingVirtualizerRebuildFrame = frameId;
     }
 
-    function tryPatchActiveTurnRoot(messages, threadTree, forcedOpenIds, latestAssistantMessageId, latestReplyAssistantMessageId, followUpDisabledReason, latestRegenerateRequest, structureSignature, projectionContext, timelineDividerByMessageId) {
+    function tryPatchActiveTurnRoot(messages, threadTree, forcedOpenIds, latestAssistantMessageId, latestReplyAssistantMessageId, followUpDisabledReason, latestRegenerateRequest, structureSignature, projectionContext, timelineDividerByMessageId, buildOptions = null) {
       // Why the fast path declined, charged to the full render that follows
       // (message-renderer); '' when there is no live turn root to patch.
       const decline = (reason) => { uiRuntime.activeTurnRootDecline = reason; return false; };
@@ -533,7 +533,7 @@
         + escapeSelectorValue(activeRootId)
         + '"]';
       const previousRootEl = chatTimeline?.querySelector?.(activeRootSelector) || null;
-      const buildArticle = makeBuildArticle({
+      const buildTurnArticle = makeBuildArticle({
         messages,
         latestAssistantMessageId,
         latestReplyAssistantMessageId,
@@ -541,6 +541,8 @@
         latestRegenerateRequest,
         projectionContext,
       });
+      const buildArticle = buildOptions
+        ? (message, renderOptions) => buildTurnArticle(message, { ...renderOptions, ...buildOptions }) : buildTurnArticle;
       // timeline-perf 2026-10-04: every tool-gap event repaints this root, and
       // morphing every node of every settled row made a long turn quadratic.
       const rowListCapture = captureRowListSegments(buildArticle, () => true);

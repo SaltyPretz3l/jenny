@@ -1,0 +1,104 @@
+# Team host on a headless Linux machine (slice 3-11). Guide:
+# docs/operations/team-host-docker.md. Build the bridge first (npm run
+# build:team-bridge on Linux x64), then: docker compose -f compose.team.yml build
+#
+# Nothing listens on TCP outside the container: the application listener is
+# loopback inside it and needs the per-run boot secret. Members reach the host
+# through the bridge on the one UDP port (`direct_port` in team-host.json).
+# No environment variable carries a key, a token or a secret.
+services:
+  team:
+    build:
+      context: .
+      dockerfile: Dockerfile.team
+      platforms:
+        - linux/amd64
+    image: jenny-team-host:local
+    restart: unless-stopped
+    # The ready marker in the profile names this run's process; the check makes
+    # no network request. Docker does not restart a merely unhealthy container.
+    healthcheck:
+      test: ["CMD", "node", "server/healthcheck.js", "--config", "/etc/jenny/team-host.json", "--ready"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 30s
+    stop_grace_period: 30s
+    user: "10001:10001"
+    read_only: true
+    command: ["--config", "/etc/jenny/team-host.json"]
+    ports:
+      # The bridge's direct port, UDP only; keep it equal to team.direct_port.
+      - "41700:41700/udp"
+    volumes:
+      - jenny_team_profile:/data
+      # The data volume's root holds projects/ and trash/ (one filesystem: the trash is a rename).
+      - jenny_team_data:/srv/jenny-team
+      - jenny_team_secrets:/run/jenny-secrets:ro
+      - ./team-config:/etc/jenny:ro
+    tmpfs:
+      - /tmp:size=268435456,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    privileged: false
+    pids_limit: 256
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2G
+          pids: 256
+    labels:
+      com.jenny.host.mode: "team"
+      com.jenny.host.docker_socket: "absent"
+
+  # One-off setup with the team service stopped: team-keygen, then team-init.
+  #   docker compose -f compose.team.yml --profile setup run --rm -it setup \
+  #     node server/cli.js team-keygen --config /etc/jenny/team-host.json
+  # The invite team-init prints appears once on that terminal and nowhere else:
+  # this service writes no logs, so `docker logs` never holds it.
+  # The same service runs team-copy-in, team-export, team-restore and
+  # team-delete with the team service stopped (guide: "Maintenance").
+  # Create ./team-import and ./team-exchange first, owned by 10001:10001
+  # with mode 0700; Docker would otherwise make them owned by root.
+  setup:
+    profiles: ["setup"]
+    image: jenny-team-host:local
+    user: "10001:10001"
+    read_only: true
+    # An explicit entrypoint, so the run command is the whole program line.
+    entrypoint: ["/usr/bin/env"]
+    command: ["node", "server/cli.js", "--help"]
+    network_mode: none
+    volumes:
+      - jenny_team_profile:/data
+      - jenny_team_data:/srv/jenny-team
+      # Writable here only: team-keygen creates the host key file once.
+      - jenny_team_secrets:/run/jenny-secrets
+      - ./team-config:/etc/jenny:ro
+      # Setup only: team-copy-in reads folders here (read only); team-export
+      # writes its file and team-restore reads one in the exchange folder.
+      - ./team-import:/mnt/jenny-import:ro
+      - ./team-exchange:/mnt/jenny-exchange
+    tmpfs:
+      - /tmp:size=67108864,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    privileged: false
+    pids_limit: 64
+    logging:
+      driver: "none"
+
+volumes:
+  jenny_team_profile:
+  jenny_team_data:
+  jenny_team_secrets:

@@ -29,6 +29,8 @@ function writeTempFile(dir, name, content) {
   return filePath;
 }
 
+const { linkDirectory } = require('./helpers/platform-skips');
+
 test('prepareAttachmentEntries accepts readable files and rejects unsupported extensions', () => {
   const tempDir = createTrackedTempDir('jenny-shell-attachments-');
   const textFile = writeTempFile(tempDir, 'notes.txt', 'hello world');
@@ -119,6 +121,20 @@ test('prepareAttachmentEntries rejects images under sensitive paths outside the 
 
   assert.equal(payload.accepted.length, 0);
   assert.equal(payload.rejected.length, 1);
+  assert.match(payload.rejected[0].reason, /sensitive/i);
+});
+
+test('JB-368: a picture reached through a link into a credential folder is refused', () => {
+  const tempDir = createTrackedTempDir('jenny-shell-attachments-linked-image-');
+  const secrets = path.join(tempDir, '.ssh');
+  fs.mkdirSync(secrets);
+  writeTempFile(secrets, 'capture.png', 'x');
+  linkDirectory(secrets, path.join(tempDir, 'photos'));
+  let stored = 0;
+  const payload = prepareAttachmentEntries([path.join(tempDir, 'photos', 'capture.png')], {
+    cwd: tempDir, assetStore: { saveImportedImage() { stored += 1; return { id: 'image_1' }; } },
+  });
+  assert.deepEqual([payload.accepted.length, stored], [0, 0]);
   assert.match(payload.rejected[0].reason, /sensitive/i);
 });
 

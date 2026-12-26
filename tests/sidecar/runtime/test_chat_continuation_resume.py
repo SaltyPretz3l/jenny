@@ -965,6 +965,7 @@ def test_resume_admission_enables_continuation_when_context_present(
             continuation_context=object() if has_context else None,
             execution_context=None,
             inference_budget_required=False,
+            tool_hooks=("pre",),
         ),
     )
 

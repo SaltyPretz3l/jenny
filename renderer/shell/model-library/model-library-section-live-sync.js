@@ -132,6 +132,8 @@
       syncWatch();
     }
 
+    function isWatching() { return watching; }
+
     function dispose() {
       if (parkedRecheckTimer) windowRef.clearTimeout(parkedRecheckTimer);
       parkedRecheckTimer = null;
@@ -139,7 +141,7 @@
       if (watching) syncWatch();
     }
 
-    return { syncFromState: syncFromState, noteLoad: noteLoad, bindWatch: bindWatch, dispose: dispose };
+    return { syncFromState: syncFromState, syncLlamaServerStatus: syncLlamaServerStatus, noteLoad: noteLoad, bindWatch: bindWatch, isWatching: isWatching, dispose: dispose };
   }
 
   return { createModelLibrarySectionLiveSync: createModelLibrarySectionLiveSync };

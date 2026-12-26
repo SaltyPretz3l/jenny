@@ -68,8 +68,19 @@
     };
   }
 
+  // The id main gave the question (services/tools/builtin/ask-user-tool.js uniqueQuestionId): the answers are stored under
+  // it, and a saved question can be the model's own input, which often has no id.
+  function questionId(value, number, seen) {
+    const base = boundedText(value, LIMITS.id) || `q${number}`;
+    let id = base;
+    for (let n = 2; seen.has(id); n += 1) id = `${base.slice(0, LIMITS.id - `_${n}`.length)}_${n}`;
+    seen.add(id);
+    return id;
+  }
+
   function normalizeQuestions(value) {
     if (!Array.isArray(value)) return [];
+    const seen = new Set();
     return value.slice(0, LIMITS.questions).map((question, index) => {
       const source = question && typeof question === 'object' && !Array.isArray(question) ? question : {};
       const details = Array.isArray(source.option_details) ? source.option_details : [];
@@ -78,7 +89,7 @@
         : [];
       const multiSelect = source.multi_select === true;
       return {
-        id: boundedText(source.id, LIMITS.id) || `question_${index + 1}`,
+        id: questionId(source.id, index + 1, seen),
         prompt: boundedText(source.prompt, LIMITS.prompt) || jt('chat.questions.defaultPrompt', 'Question {number}', { number: index + 1 }),
         header: droppedIfLong(source.header, LIMITS.header),
         optional: source.optional === true,
@@ -413,5 +424,5 @@
     return stampMarkup(toolCallId, lead(true, jt('chat.questions.answeredStamp', 'Answered')), chips, panel, escapeHtml);
   }
 
-  return { LIMITS, renderUserQuestionsBlock, renderUserQuestionsReceipt, syncUserQuestionsState, isQuestionAnswered };
+  return { LIMITS, normalizeQuestions, renderUserQuestionsBlock, renderUserQuestionsReceipt, syncUserQuestionsState, isQuestionAnswered };
 });

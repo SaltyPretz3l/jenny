@@ -60,6 +60,7 @@
   // (huggingface.co) named apart. `resumeFrom` is the partial already on disk.
   function setupFailureMessage(reason, kind, extra) {
     var e = extra || {};
+    if (reason === 'local_only') return jt('models.library.runtime.localOnly', 'Local only is on, so Jenny downloads nothing.');
     if (NETWORK_REASONS.indexOf(reason) >= 0) {
       return kind === 'model'
         ? jt('models.library.ninfer.failedModelNetwork', 'huggingface.co could not be reached. The download will resume from {done}.', { done: sizeText(e.resumeFrom) })
@@ -204,10 +205,10 @@
       var lastError = String(server.lastError || '');
       if (lastError.indexOf('ninfer_host_memory') === 0) {
         // C9: the pinned host memory the runtime could not reserve.
-        return { tone: 'warning', message: jt('models.library.ninfer.hostMemory', 'NInfer couldn\'t reserve {gb} GB of system memory. Close other apps or wait a minute, then press Use again.', { gb: Number(server.hostMemoryGb) || 0 }) };
+        return { tone: 'warning', message: jt('models.library.ninfer.hostMemory', 'NInfer couldn\'t reserve {gb} GB of system memory. Close other apps or wait a minute, then press Load again.', { gb: Number(server.hostMemoryGb) || 0 }) };
       }
       if (lastError === 'stop_unconfirmed') return { tone: 'warning', message: jt('models.library.ninfer.stopUnconfirmed', 'The last stop could not be confirmed. Restart Jenny if NInfer stays stuck.') };
-      if (lastError === 'vram_in_use') return { tone: 'warning', message: jt('models.library.ninfer.vramInUse', 'Other programs are using the GPU memory NInfer needs. Close them, then press Use again.') };
+      if (lastError === 'vram_in_use') return { tone: 'warning', message: jt('models.library.ninfer.vramInUse', 'Other programs are using the GPU memory NInfer needs. Close them, then press Load again.') };
       if (lastError) return { tone: 'warning', message: jt('models.library.ninfer.couldNotStart', 'NInfer could not start · {reason}', { reason: lastError.slice(0, 80) }) };
       if (settings().suggestionDismissed !== true) {
         // C6, shown once: Not now persists the dismissal.
@@ -332,7 +333,7 @@
       var target = host();
       if (!target) return;
       // Hidden (chosen): an ineligible card, the kill switch, or no answer yet.
-      if (!isEnabled() || !eligible()) { target.innerHTML = ''; return; }
+      if (!isEnabled() || !eligible()) { target.replaceChildren(); return; }
       var active = documentRef && documentRef.activeElement;
       var key = active && target.contains(active) ? focusKeyOf(active) : '';
       if (key) lastFocusKey = key;

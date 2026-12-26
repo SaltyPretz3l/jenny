@@ -8,7 +8,7 @@
  * - `createTyping`: who else is typing (`team_conv_typing`, shown for 6 s as #team's typing line, with #team's words) and this
  *   member's own typing, sent at most once every 3 s.
  * - `createStaged`: files for Jenny (#team's file dialog `chatAttachPick`, then `conversationAttach`), drawn as #team's chips
- *   with their names only, kept by #team's attach module (renderer-team-attach.js `createHeld`: the same states, upload queue and
+ *   (a picture with its thumbnail), kept by #team's attach module (renderer-team-attach.js `createHeld`: the same states, upload queue and
  *   hour's expiry) outside the view, per team and chat (row 223 L74): closing the view keeps them, sent, removed, a deleted chat
  *   or a team let go ends them. A staged file is bound to this device and goes only with the next ask (`attachment_ids`). Only PNG,
  *   JPEG, WebP and plain text are taken; anything else is refused on its chip before an upload. Composer spec C3: `intake` takes
@@ -187,7 +187,7 @@
   // ------------------------------------------------------------ reactions
 
   function lazy(global, file) { if (globalThis[global]) return globalThis[global]; try { return require(file); } catch (_error) { return null; } }
-  const NO_MARKS = { parts: () => ({ chips: '', facts: '', note: '', sig: '' }), smileyHtml: () => '', react() {}, openPicker: () => false, dispose() {} };
+  const NO_MARKS = { parts: () => ({ chips: '', pin: '', note: '', sig: '' }), smileyHtml: () => '', react() {}, openPicker: () => false, dispose() {} };
   // #team's reaction chips, smiley and picker (renderer-team-marks.js, renderer-team-pop.js) on a teammate's message; without
   // them it shows none. `o`: { root, host (the picker's), teamId, sessionId, ctx() (marks' { me, canWrite, online, nameOf }),
   // seq() (the snapshot count, a record's `rev`: a press is dropped from the overlay once the snapshot after it lands),

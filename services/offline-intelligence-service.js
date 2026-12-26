@@ -4,6 +4,9 @@ const { normalizeString } = require('./backend/path-utils');
 const { assertLocalDefaultModel } = require('./backend/backend-service-utils');
 const { managedModelKey } = require('./shell-config-engines');
 const { t } = require('./i18n-main');
+const { releaseSecondStack } = require('./backend/second-model-stack');
+const { cancelCloudReplies } = require('./backend/turn-stack-slot');
+const { forceLocalDeniedTools, remoteMcpToolNames } = require('./backend/session-lockdown-gate');
 const { buildModelFitEstimates } = require('./model-fit-diagnostics');
 
 const DIAGNOSTICS_CACHE_TTL_MS = 5000;
@@ -276,6 +279,28 @@ function cloneOfflineState(state = {}) {
         ? { ...source.engineFallback }
         : null,
   };
+}
+
+// A local reply that is still running may not search the web from here on; later turns are never offered it.
+function disableToolsInRunningTurns(service) {
+  const denied = forceLocalDeniedTools(service);
+  service?.sessionExecutionAuthority?.disableToolsInRunningTurns?.(denied);
+  for (const [approvalId, pending] of service?.pendingToolApprovals || []) {
+    // A card can be for a tool that has already left the tool list, so its own name is judged (JB-503).
+    if (denied.includes(pending.toolName) || remoteMcpToolNames(service, [String(pending.toolName || '')]).length) service.denyToolCall(approvalId);
+  }
+}
+
+// What may still be talking to the internet when Force local goes on: browser pages (JB-504) and a Test of a remote server.
+function stopNetworkUse(service) {
+  for (const stop of [
+    () => service?.toolExecutor?.browserUse?.closeAll?.(),
+    () => service?.mcpDiscoveryService?.cancelRemoteInspections?.(),
+  ]) {
+    try {
+      Promise.resolve(stop()).catch(() => null);
+    } catch (_error) { /* one that fails must not keep the rest running */ }
+  }
 }
 
 class OfflineIntelligenceService {
@@ -583,7 +608,20 @@ class OfflineIntelligenceService {
   async updateSettings(patch = {}) {
     if (!this.configService || typeof this.configService.updateOfflineIntelligence !== 'function') return this.getState();
     assertLocalDefaultModel(patch); // row 194: a cloud id is refused, not stored
+    const previousMode = this.getMode();
     this.configService.updateOfflineIntelligence(patch);
+    // Row 212: with Force local on, nothing keeps a cloud model's credential loaded.
+    // A reply already running on one would go on sending what its tools read (JB-385).
+    if (this.getMode() === 'local_only') {
+      cancelCloudReplies(this.backendService);
+      releaseSecondStack(this.backendService, { reason: 'force_local' });
+      stopNetworkUse(this.backendService);
+      disableToolsInRunningTurns(this.backendService);
+    }
+    // The running sidecar holds the credential, the web tools and the remote MCP servers it was started with.
+    if (this.getMode() !== previousMode) {
+      require('./backend/local-subagent-engine').followForceLocal(this.backendService);
+    }
     return this.getState();
   }
 }

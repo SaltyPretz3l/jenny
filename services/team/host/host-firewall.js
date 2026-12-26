@@ -17,6 +17,10 @@ const UFW_CONF = '/etc/ufw/ufw.conf';
 const PROBE_TIMEOUT_MS = 2_000;
 const UFW_ON = /^\s*ENABLED\s*=\s*yes\s*$/imu;
 
+// The home and office ranges: the pairing port answers on this PC's local address only, for under ten minutes, but a
+// Linux rule stays, so it lets in what Windows' LocalSubnet would and not the internet (JB-585).
+const LOCAL_NETS = '10.0.0.0/8 172.16.0.0/12 192.168.0.0/16';
+
 /** The command text for one tool, with the host's own direct port and the pairing port. */
 function commandText(tool, port) {
   if (tool === 'windows') {
@@ -24,8 +28,11 @@ function commandText(tool, port) {
     return `New-NetFirewallRule -DisplayName "Jenny team" -Direction Inbound -Protocol UDP -LocalPort ${port} -Action Allow; `
       + `New-NetFirewallRule -DisplayName "Jenny team pairing" -Direction Inbound -Protocol UDP -LocalPort ${PAIR_PORT} -RemoteAddress LocalSubnet -Action Allow`;
   }
-  if (tool === 'ufw') return `sudo ufw allow ${port}/udp && sudo ufw allow ${PAIR_PORT}/udp`;
-  return `sudo firewall-cmd --permanent --add-port=${port}/udp --add-port=${PAIR_PORT}/udp && sudo firewall-cmd --reload`;
+  if (tool === 'ufw') {
+    return `sudo ufw allow ${port}/udp; for net in ${LOCAL_NETS}; do sudo ufw allow from $net to any port ${PAIR_PORT} proto udp; done`;
+  }
+  return `sudo firewall-cmd --permanent --add-port=${port}/udp; for net in ${LOCAL_NETS}; do sudo firewall-cmd --permanent `
+    + `--add-rich-rule="rule family=ipv4 source address=$net port port=${PAIR_PORT} protocol=udp accept"; done; sudo firewall-cmd --reload`;
 }
 
 // 'on' | 'off' | 'unreadable' for ufw: a missing config means ufw is not installed (off); any other failure cannot be read.

@@ -35,6 +35,7 @@ import pytest
 from sidecar.ai.memory import store_migrations
 from sidecar.ai.memory.contracts import build_text_digest, recap_text_digest
 from sidecar.ai.memory.store import SCHEMA_VERSION, MemoryStore
+from sidecar.ai.memory.store_specialist import SpecialistRows
 
 FIXTURES_ROOT = Path(__file__).resolve().parent / "fixtures"
 
@@ -257,7 +258,7 @@ def test_memory_compat_v8_maps_kinds_collapses_duplicates_and_drops_legacy_state
 
     store = MemoryStore(db_path)
     try:
-        assert _read_user_version(db_path) == SCHEMA_VERSION == 10  # noqa: PLR2004
+        assert _read_user_version(db_path) == SCHEMA_VERSION
         connection = store._connection
         rows = connection.execute(
             "SELECT id, lesson_kind, origin, status, content_fingerprint "
@@ -415,7 +416,7 @@ def test_memory_compat_v9_adds_vectors_keeps_rows_and_salts_the_recap(tmp_path: 
     captured_at = datetime(2026, 10, 14, 12, tzinfo=UTC)
     store = MemoryStore(db_path, clock=lambda: captured_at)
     try:
-        assert _read_user_version(db_path) == SCHEMA_VERSION == 10  # noqa: PLR2004
+        assert _read_user_version(db_path) == SCHEMA_VERSION
         connection = store._connection
         rows = connection.execute(
             "SELECT id, status, provenance, content_fingerprint, lesson_text "
@@ -458,6 +459,69 @@ def test_memory_compat_v9_adds_vectors_keeps_rows_and_salts_the_recap(tmp_path: 
         assert _read_user_version(db_path) == SCHEMA_VERSION
     finally:
         reopened.close()
+
+
+def _v10_rows(path: Path) -> dict[str, list[tuple[object, ...]]]:
+    """Every row of every v10 table, as stored."""
+    connection = sqlite3.connect(str(path))
+    try:
+        tables = [
+            row[0] for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table' "
+                "AND name NOT LIKE 'memory_fts%' AND name NOT LIKE 'specialist_%' ORDER BY name"
+            )
+        ]
+        return {
+            table: sorted(connection.execute(f"SELECT * FROM {table}").fetchall(), key=repr)
+            for table in tables if table != "sqlite_sequence"
+        }
+    finally:
+        connection.close()
+
+
+def test_memory_compat_v10_adds_specialist_tables_and_changes_nothing_else(
+    tmp_path: Path,
+) -> None:
+    """v10 -> v11 on a copy of a store the v10 build wrote, vectors included."""
+    db_path = tmp_path / "memory.db"
+    _materialize_db("memory-v10", db_path)
+    before = _v10_rows(db_path)
+    assert _read_user_version(db_path) == 10  # noqa: PLR2004
+    assert len(before["memories"]) == 6 and len(before["memory_vectors"]) == 4  # noqa: PLR2004
+
+    captured_at = datetime(2026, 10, 14, 12, tzinfo=UTC)
+    store = MemoryStore(db_path, clock=lambda: captured_at)
+    try:
+        assert _read_user_version(db_path) == SCHEMA_VERSION == 11  # noqa: PLR2004
+        assert _v10_rows(db_path) == before
+        assert {"specialist_memories", "specialist_memory_vectors"} <= _names(db_path, "table")
+        assert SpecialistRows(store).specialist_list() == []
+        recalled = store.recall_memories(
+            "staging cluster", limit=3, project_id="project_alpha", scope_session_id="chat-v9"
+        )
+        assert [memory.id for memory in recalled] == [3]
+    finally:
+        store.close()
+
+
+def test_v11_migration_fault_rolls_back_to_intact_v10(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path = tmp_path / "memory.db"
+    _materialize_db("memory-v10", db_path)
+    before = _v10_rows(db_path)
+
+    def _fail(stage: str) -> None:
+        if stage == "v11_schema_created":
+            raise RuntimeError("injected v11 failure")
+
+    monkeypatch.setattr(store_migrations, "_migration_checkpoint", _fail)
+    with pytest.raises(RuntimeError, match="injected v11 failure"):
+        MemoryStore(db_path)
+
+    assert _read_user_version(db_path) == 10  # noqa: PLR2004
+    assert _v10_rows(db_path) == before
+    assert "specialist_memories" not in _names(db_path, "table")
 
 
 @pytest.mark.parametrize("stage", ["v10_recaps_salted", "v10_schema_created"])

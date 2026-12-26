@@ -14,6 +14,7 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const { createAdapterHarness, waitFor } = require('./helpers/session-runtime-chat-adapter-harness');
+const { resolveRequestTimeoutMs } = require('../services/backend/sidecar-request-timeouts');
 const { SessionRuntimeScheduler } = require('../services/session-runtime/scheduler');
 const { SessionRuntimeService } = require('../services/session-runtime/service');
 const { RuntimeStore } = require('../services/session-runtime/store');
@@ -192,9 +193,11 @@ test('happy path: one sidecar call, one outcome event, the Electron-authored com
   assert.deepEqual(params.input, { command: COMMAND, cwd: '.', timeout_seconds: 30, expected_exit_codes: [0], purpose: 'Show the greeting' });
   assert.equal(params.execution_context.root_revision, 0);
   assert.equal(h.client.requests[0].options.signal.aborted, false);
-  // The turn's working-time budget plus settle grace and the cancel drain, as chat.send does,
-  // so a Docker approval wait is bounded by the watchdog rather than the 360 s method default.
-  assert.equal(Number.isSafeInteger(h.client.requests[0].options.timeoutMs) && h.client.requests[0].options.timeoutMs > 360_000, true);
+  // The turn's working-time budget plus settle grace and the cancel drain, as chat.send does, never
+  // the 360 s method default. At the unlimited default there is no budget, so no transport deadline.
+  const proposalTimeout = h.client.requests[0].options.timeoutMs;
+  assert.equal(proposalTimeout, Infinity);
+  assert.equal(resolveRequestTimeoutMs('command.execute_proposal', { timeoutMs: proposalTimeout }), null);
   // The synthetic cloud-class lane held the session; no local lane, no inference lease.
   assert.deepEqual(lanesSeen[0].map((lane) => [lane.lane, lane.turns, lane.inference_requests]), [['cloud:jenny-command', 1, 0]]);
   assert.deepEqual(h.outcomes(), [{ schema_version: 1, session_id: h.sessionId, proposal_id: proposal().proposal_id,

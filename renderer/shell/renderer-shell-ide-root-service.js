@@ -280,6 +280,7 @@
           noteScrollProgrammaticWrite: (...args) => callbacks.noteScrollProgrammaticWrite?.(...args),
           showToastMessage: (...args) => callbacks.showToastMessage?.(...args),
           showShellErrorToast: (...args) => callbacks.showShellErrorToast?.(...args),
+          dismissToast: (...args) => callbacks.dismissToast?.(...args),
           toErrorMessage: callbacks.toErrorMessage,
           setActiveView: (...args) => callbacks.setActiveView?.(...args),
           openSettingsSection: (...args) => callbacks.openSettingsSection?.(...args),

@@ -100,6 +100,26 @@ test('a rejected call, a missing method and an answer with no ok all read as CMP
   assert.deepEqual(await h.store.call('members', { team_id: TEAM }), FAILED);
 });
 
+// Owner picks 2026-12-25 (C3): the owner manages a team from any PC that is online in it.
+test('an online owner sees who waits in every owned team, with no server on this PC', async (t) => {
+  const h = harness({ show: false, teams: [snapshot(), snapshot({ team_id: OTHER, team_name: 'Dot lab' })] });
+  t.after(h.restore);
+  t.after(h.store.use({ rosters: 'hosted', ownerLists: true }));
+  await h.store.refreshAll();
+  assert.deepEqual(h.store.waitingOf(TEAM).map((member) => member.display_name), ['Maya Okafor']);
+  assert.equal(h.store.waitingCount(), 2, 'both owned teams count');
+  assert.equal(h.sent('inviteList').length, 2);
+});
+
+test('a member on a PC with no server asks for no owner list and counts nobody', async (t) => {
+  const h = harness({ show: false, teams: [memberTeam()] });
+  t.after(h.restore);
+  t.after(h.store.use({ rosters: 'hosted', ownerLists: true }));
+  await h.store.refreshAll();
+  assert.equal(h.store.waitingCount(), 0);
+  assert.equal(h.sent('members').length + h.sent('inviteList').length + h.sent('auditRead').length, 0);
+});
+
 // --------------------------------------------------------- answers and pushes
 
 test('an older status or host answer does not overwrite a newer push', async (t) => {
@@ -331,7 +351,7 @@ test('timer: a team hosted elsewhere is re-read every 20 s while the view shows 
   assert.deepEqual(h.sent('members').slice(before).map((call) => call.payload), [{ team_id: OTHER }]);
   t.after(h.store.use({}));
   h.tab.hideTeamTab();
-  assert.equal(h.store._timerMs(), 0, 'the background read is for the owned hosted team only');
+  assert.equal(h.store._timerMs(), 0, 'the background read is for owned teams only');
   await tick(180_000);
   assert.equal(h.sent('members').length, before + 1);
 });
@@ -411,9 +431,8 @@ test('timer: never while the document is hidden', async (t) => {
 
 for (const [name, options] of [
   ['a member of someone else\'s team', { teams: [memberTeam()] }],
-  ['an owner whose team is hosted elsewhere', { teams: [snapshot({ team_id: OTHER })] }],
   ['a team hosted here where you are a member', { host: hostState(), teams: [snapshot({ role: 'member' })] }],
-  ['the owner while the server is stopped', { host: hostState({ state: 'stopped' }), teams: [snapshot({ state: 'offline' })] }],
+  ['an owner who is not connected', { host: hostState({ state: 'stopped' }), teams: [snapshot({ state: 'offline' })] }],
 ]) {
   test(`timer: no background read for ${name}`, async (t) => {
     const { h, tick } = timed(t, options);

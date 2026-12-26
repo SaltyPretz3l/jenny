@@ -30,7 +30,7 @@ test('the method list is the project methods, each with its mapped operation; th
   // Row 175 round 2b: regenerate, edit and resend, branch, ask a teammate. Row 223: no control or hand-driver method.
   assert.deepEqual(Object.keys(PROJECT_OPERATIONS).sort(), [...PROJECT_METHODS, 'projectFiles', 'projectFileRead',
     'projectRegenerate', 'projectEditResend', 'projectBranch', 'projectAskTeammate', 'projectSettingsGet', 'projectSettingsSet', 'projectBriefGet', // row 223 Phase 4
-    'projectDecisionsList', 'projectBriefSet', 'projectDecisionAdd', 'projectDecisionUpdate', 'projectDecisionArchive', 'projectDecisionDelete', 'projectDecisionRestore', 'projectCatchUp', 'projectCatchUpCancel', 'conversationResume', 'projectChangesList', 'projectChangeRevert', 'projectFileWrite', 'projectFileUpload', 'conversationStatus', 'search', 'conversationAttachmentImage', 'conversationAttachmentText'].sort()); // Phase 6, Phase 7, L73/L74.2
+    'projectDecisionsList', 'projectBriefSet', 'projectDecisionAdd', 'projectDecisionUpdate', 'projectDecisionArchive', 'projectDecisionDelete', 'projectDecisionRestore', 'projectCatchUp', 'projectCatchUpCancel', 'conversationResume', 'projectChangesList', 'projectChangeRevert', 'projectFileWrite', 'projectFileUpload', 'conversationStatus', 'search', 'conversationAttachmentImage', 'conversationAttachmentText', 'ticketsList', 'ticketGet', 'ticketActivity', 'ticketSeen', 'ticketFollow', 'ticketComment', 'ticketCommentEdit', 'ticketCommentDelete', 'ticketCreate', 'ticketUpdate', 'ticketDelete', 'ticketRestore', 'ticketsTrash', 'ticketsMine', 'ticketWork', 'ticketSources', 'ticketSuggestion'].sort()); // Phase 6, Phase 7, L73/L74.2, row 272
   for (const gone of ['conversationControl', 'projectHandDriver']) assert.equal(PROJECT_METHODS.includes(gone) || Object.hasOwn(PROJECT_OPERATIONS, gone), false, gone);
   for (const added of ROOM_ADDED) assert.equal(PROJECT_METHODS.includes(added) && Object.hasOwn(PROJECT_OPERATIONS, added), true, added);
   assert.equal(PROJECT_OPERATIONS.conversationPreferences, 'sessions.preferences', 'row 172');
@@ -66,11 +66,13 @@ test('row 175 wave 5: projectFiles and projectFileRead reach the host as their o
   assert.deepEqual(sentOps(read.sent), [['team.project.files.read', { project_id: projectId, path: 'docs/a.md' }]]);
   assert.deepEqual(read.answer, { ok: true, path: 'docs/a.md', size: 7, text: '# Atlas', truncated: false, binary: false });
   assert.equal((await outsider.call('projectFileRead', { ...ids, path: 'docs/a.md' })).error.reason, 'team_not_found');
+  const whole = await reader.call('projectFileRead', { ...ids, path: 'docs/a.md', raw: true });
+  assert.equal(Buffer.from(whole.raw.data_base64, 'base64').toString(), '# Atlas');
   const before = seen.length;
   for (const [method, payload] of [
     ['projectFileRead', { ...ids, path: '../outside.txt' }], ['projectFileRead', { ...ids, path: '/etc/passwd' }],
     ['projectFileRead', { ...ids, path: 'docs\\a.md' }], ['projectFileRead', { ...ids, path: '.env' }],
-    ['projectFileRead', { ...ids, path: 'C:/Windows/win.ini' }], ['projectFileRead', { ...ids }],
+    ['projectFileRead', { ...ids, path: 'C:/Windows/win.ini' }], ['projectFileRead', { ...ids }], ['projectFileRead', { ...ids, path: 'docs/a.md', raw: 1 }],
     ['projectFileRead', { ...ids, path: 'docs/a.md', cursor: 0 }], ['projectFiles', { ...ids, dir: 'docs/..' }],
     ['projectFiles', { ...ids, cursor: -1 }], ['projectFiles', { ...ids, path: 'docs/a.md' }]]) {
     assert.equal((await reader.call(method, payload)).ok, false, `${method} ${JSON.stringify(payload)}`);
@@ -255,7 +257,7 @@ test('a bad payload is refused in main with zero host requests', async (t) => {
     ['conversationDecide', { team_id: teamId, session_id: s, stream_id: 'stream_1', approval_id: 'a', decision_revision: 'r', approved: 'yes' }],
     ['conversationAnswer', { team_id: teamId, session_id: s, stream_id: 'stream_1', question_ref: 'q', answers: [1] }],
     ['uploadFolder', { team_id: teamId, project_id: projectId, path: 'C:\\x' }],
-    ['downloadProject', { team_id: teamId, project_id: projectId, folder: '/tmp' }], ...['importPlan', 'projectLink', 'projectLinkStatus', 'updatePlan'].map((method) => [method, { team_id: teamId, project_id: projectId, path: 'C:\\x' }]), ['importStart', { team_id: teamId, project_id: projectId, token: 'not-a-token', leave_out: true }], ['projectUnlink', { team_id: teamId, project_id: 'nope' }], ['updateStart', { team_id: teamId, project_id: projectId, token: 'not-a-token' }], // row 225
+    ['downloadProject', { team_id: teamId, project_id: projectId, folder: '/tmp' }], ...['importPlan', 'projectLink', 'projectLinkStatus', 'updatePlan'].map((method) => [method, { team_id: teamId, project_id: projectId, path: 'C:\\x' }]), ['importStart', { team_id: teamId, project_id: projectId, token: 'not-a-token', leave_out: true, skip: [] }], ['projectUnlink', { team_id: teamId, project_id: 'nope' }], ['updateStart', { team_id: teamId, project_id: projectId, token: 'not-a-token' }], // row 225
     ['uploadCancel', { team_id: teamId, project_id: projectId }],
     ['projectMembers', { team_id: teamId, project_id: 'project_bad id' }],
     ['projectRemoveMember', { team_id: teamId, project_id: projectId, member_id: 'device_x' }],

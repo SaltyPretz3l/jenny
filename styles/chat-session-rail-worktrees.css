@@ -1,7 +1,5 @@
-/* ── Session rail: per-chat Git worktree switcher (Row 237 Slice 3; owner picks D1 A, D2 B, D3 A) ──
-   Imported right after styles/chat-session-rail.css. Logical properties only; existing tokens only;
-   no side highlight bars or nested boxes. The branch button places the caret immediately after the
-   branch name and aligns the "worktree" / "Switch" tag to the trailing edge inside the same button. */
+/* Session rail: per-chat Git worktree switcher (row 237 slice 3). The branch button holds its caret right after the name,
+   and the "worktree" / "Switch" tag at its trailing edge. */
 
 .session-hub-row--branch {
   grid-template-columns: 16px minmax(0, 1fr);
@@ -78,6 +76,10 @@
   min-inline-size: 248px;
   max-inline-size: min(316px, calc(100vw - 24px));
 }
+
+/* A copy a helper left behind has its own delete button. */
+.worktree-menu-line { display: flex; align-items: center; }
+.worktree-menu-line > .project-menu-row { flex: 1; min-width: 0; }
 
 .worktree-menu-empty {
   padding: var(--space-2) var(--space-3);

@@ -73,13 +73,14 @@ function fakeFetch({ data = BYTES, location = CDN_URL, rangeMode = 'honour', onC
     gets: () => requests.filter((r) => r.redirect !== 'manual'), cancelledProbes: () => probeBodiesCancelled };
 }
 
-function setup(t, { artifacts = [pinFor(BYTES)], fetch = fakeFetch(), statfsImpl, platform } = {}) {
+function setup(t, { artifacts = [pinFor(BYTES)], fetch = fakeFetch(), statfsImpl, platform, isLocalOnly } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ninfer-artifact-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   let clock = 0;
   const service = new NinferArtifactDownloadService({ userDataPath: dir, artifacts, fetchImpl: fetch.fetchImpl,
     statfsImpl: statfsImpl || (async () => ({ bavail: 1e9, bsize: 4096 })), now: () => (clock += 100),
-    responseStartTimeoutMs: 5_000, inactivityMs: 5_000, ...(platform ? { platform } : {}) });
+    responseStartTimeoutMs: 5_000, inactivityMs: 5_000, ...(platform ? { platform } : {}),
+    ...(isLocalOnly ? { isLocalOnly } : {}) });
   t.after(() => service.dispose());
   const states = [];
   service.on('changed', (state) => states.push(state));
@@ -87,6 +88,14 @@ function setup(t, { artifacts = [pinFor(BYTES)], fetch = fakeFetch(), statfsImpl
   const finalPath = path.join(models, 'test_model.ninfer');
   return { dir, service, fetch, states, models, finalPath, partialPath: `${finalPath}.part` };
 }
+
+test('hasPublishedFile: nothing there, or a file of another size, is not downloaded', (t) => {
+  const ctx = setup(t);
+  assert.equal(ctx.service.hasPublishedFile('test-model'), false);
+  fs.mkdirSync(ctx.models, { recursive: true });
+  fs.writeFileSync(ctx.finalPath, BYTES.subarray(1));
+  assert.equal(ctx.service.hasPublishedFile('test-model'), false);
+});
 
 test('a full download verifies, publishes and removes the partial', async (t) => {
   const ctx = setup(t);
@@ -104,6 +113,8 @@ test('a full download verifies, publishes and removes the partial', async (t) =>
   assert.equal(get.headers.Range, undefined);
   assert.ok(get.signal instanceof AbortSignal);
   assert.equal(ctx.service.getState().status, 'idle');
+  assert.equal(ctx.service.hasPublishedFile('test-model'), true);
+  assert.equal(ctx.service.hasPublishedFile('no-such-model'), false);
   assert.deepEqual(await ctx.service.download({ id: 'test-model', confirmed: true }), { ok: true, already: true });
   assert.equal(ctx.fetch.requests.length, 2);
 });
@@ -334,4 +345,26 @@ test('discover skips a UNC library root on win32', async (t) => {
   assert.deepEqual(entries, []);
   assert.equal(logs.filter((entry) => entry.event === 'ninfer_artifact.discover_root_skipped').length, 2);
   assert.equal(JSON.stringify(logs).includes('host'), false);
+});
+
+test('Local only refuses a download without a request and stops one in flight', async (t) => {
+  let local = true;
+  const fetch = fakeFetch({ onChunk: (offset) => { if (offset >= CHUNK * 3) local = true; } });
+  const ctx = setup(t, { fetch, isLocalOnly: () => local });
+  const download = () => ctx.service.download({ id: 'test-model', confirmed: true });
+  assert.deepEqual(await download(), { ok: false, reason: 'local_only' });
+  assert.equal(fetch.requests.length, 0);
+  assert.equal(ctx.service.getState().last_error, null);
+  assert.equal(fs.existsSync(ctx.models), false);
+
+  local = false;
+  assert.deepEqual(await download(), { ok: false, reason: 'local_only' });
+  assert.equal(ctx.service.getState().last_error, 'local_only');
+  assert.equal(fs.statSync(ctx.partialPath).size, CHUNK * 3, 'the partial is kept as on cancel');
+  assert.equal(fs.existsSync(ctx.finalPath), false);
+
+  fs.writeFileSync(ctx.partialPath, BYTES);
+  local = true;
+  assert.deepEqual(await download(), { ok: true }, 'a finished partial needs no network');
+  assert.deepEqual(await download(), { ok: true, already: true });
 });

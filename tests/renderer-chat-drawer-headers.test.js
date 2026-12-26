@@ -164,6 +164,9 @@ test('the panel\'s own Close and Live\'s Wide are not shown in the drawer, and s
 test('Live\'s title in the drawer is not capped by the side panel\'s glyph allowance (gate 2026-12-12: it read "L.")', () => {
   const { assertDeclares, loadCascade } = require('./helpers/css-cascade');
   assertDeclares(loadCascade(), '.chat-right-drawer[data-own-header="true"] .artifact-review-panel[data-artifact-review-mode="live"] .artifact-panel-title', { 'max-width': 'none' });
+  // Helpers keeps the side panel's row in the page, hidden: "From <chat>" is still the first row on screen.
+  assertDeclares(loadCascade(), '.chat-right-drawer[data-own-header="true"] .artifact-review-panel[data-artifact-review-mode="subagents"] > .side-panel-owner-line',
+    { 'padding-inline-end': 'calc(var(--chat-drawer-controls-inline-size, 0px) + var(--space-2))' });
 });
 
 test('every panel row is 36px and leaves the drawer controls their room', () => {
@@ -197,7 +200,7 @@ test('Activity: its head is the row; its own Close gives way to the drawer\'s Cl
   assert.notEqual(rig.display(own), 'none', 'home again, its own Close shows');
 });
 
-test('the side panel row: Open in IDE, Copy, Wrap, Full screen, one More, then the panel\'s Close', () => {
+test('the side panel row: Open in Workspace, Copy, Wrap, Full screen, one More, then the panel\'s Close', () => {
   const dom = new JSDOM('<!doctype html><body>' + chromeRender.buildPanelHtml() + '</body>');
   const actions = Array.from(dom.window.document.querySelectorAll('.artifact-panel-header-actions > button'));
   const names = actions.map((b) => ('artifactPanelOpenIde' in b.dataset ? 'open-ide' : 'artifactPanelV2Copy' in b.dataset ? 'copy'

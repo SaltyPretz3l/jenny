@@ -24,6 +24,7 @@ const { t } = require('../i18n-main');
 const { API_VERSION } = require('./sidecar-client');
 const { CANCEL_DRAIN_MS, commandExecuteProposal } = require('./sidecar-client-command-proposal');
 const { waitForToolApproval, handleToolNotification } = require('./chat-stream-tool-handling');
+const { handleToolHook } = require('./project-tool-hooks');
 const { createLiveWorkspaceRoot } = require('./chat-stream-background-jobs');
 const { createManagedChatStreamRuntime } = require('./chat-stream-managed-runtime');
 const { CanonicalTurnEventCollector } = require('./canonical-turn-event-collector');
@@ -259,6 +260,7 @@ async function startCommandProposalTurn(service, { work, proposal, turnLease, ru
       };
       const params = buildRequestParams({ service, proposal, work, turnLease, requestId, traceId: streamId, executionContext,
         approvalMode });
+      Object.assign(params, await service.projectHookEvents?.tools?.sendFields(sessionId)); // row 244
       const onCommandApproval = (...args) => {
         if (String(args[4]?.tool_call_id || '') === proposal.tool_call_id) events.progress('pending_approval');
         return waitForToolApproval(...args);
@@ -268,7 +270,15 @@ async function startCommandProposalTurn(service, { work, proposal, turnLease, ru
           && String(notification.params?.tool_call_id || '') === proposal.tool_call_id) events.progress('running');
         return handleToolNotification(svc, context, notification, options);
       };
+      const suspend = () => {
+        const resumeTransport = client.suspendRequestTimeout?.(requestId);
+        const resumeWatchdog = watchdog.pauseForApproval();
+        return () => { resumeTransport?.(); resumeWatchdog(); };
+      };
       const runtimeOperationHandler = (operation) => {
+        if (operation?.kind === 'tool_hook') {
+          return handleToolHook(service, operation, { sessionId, requestId, signal: controller.signal, suspend });
+        }
         const result = ['inference', 'tool'].includes(operation?.kind) && runtimeOperationGateway
           ? runtimeOperationGateway.handle(operation)
           : service.sessionExecutionAuthority.checkRuntimeOperation(executionAuthority, operation);

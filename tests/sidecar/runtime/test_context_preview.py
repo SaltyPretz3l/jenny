@@ -85,6 +85,8 @@ def test_history_and_modes_use_canonical_counters(preview):
     assert result["breakdown"]["messages"] == estimate_messages_tokens(
         messages, kernel._tokenizer_backend()
     )
+    padded = run(messages=[{"role": " USER ", "content": "Hello world"}])["result"]
+    assert padded["breakdown"]["messages"] == result["breakdown"]["messages"]
     plan = run(run_mode="plan", messages=messages)["result"]
     assert plan["used_tokens"] > result["used_tokens"]
     assert plan["used_tokens"] == sum(plan["breakdown"].values())

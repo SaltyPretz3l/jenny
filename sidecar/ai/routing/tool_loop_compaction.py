@@ -230,8 +230,10 @@ def _resolve_compaction_budget(
     preview_tokens = loop.runtime._preview_context_tokens(loop.working_messages)
     budget = base_budget.with_reserved_tokens(preview_tokens) if preview_tokens else base_budget
     threshold = budget.auto_compact_threshold(num_tools)
-    measured = None if force else _measured_context(loop, tokens_before, num_tools, threshold)
-    current, over, scale = measured or (tokens_before, force or tokens_before > threshold, 1.0)
+    measured = _measured_context(loop, tokens_before, num_tools, threshold)
+    current, over, scale = measured or (tokens_before, tokens_before > threshold, 1.0)
+    if force:
+        current, over = tokens_before, True
     release = getattr(loop.runtime, "_release_preview_headroom", None)
     if over and not force and preview_tokens > 0 and callable(release):
         released = release(
@@ -257,6 +259,13 @@ def _reset_compaction_cache_baseline(loop: Any, *, reason: str) -> None:
         reset_prefix(cache_source_key, reason=reason)
     if loop.cache_break_detector is not None:
         loop.cache_break_detector.reset_baseline(cache_source_key, reason=reason)
+
+
+def _forced_pass_scale(budget: Any, num_tools: int, tokens_before: int, scale: float) -> float:
+    """The provider refused this prompt though the estimate may sit under its trigger, so a
+    forced pass aims below what is there now (JB-534)."""
+    threshold = budget.auto_compact_threshold(num_tools)
+    return min(scale, max(0, tokens_before - 1) / threshold) if threshold > 0 else scale
 
 
 def compact_tool_loop_context(
@@ -292,7 +301,8 @@ def compact_tool_loop_context(
     )
     if not should_compact:
         return current_tokens
-    if getattr(loop, "compaction_stalled", False):
+    # A forced pass answers a full prompt, so an earlier empty one does not stop it.
+    if getattr(loop, "compaction_stalled", False) and not force:
         if current_tokens < budget.error_threshold(num_tools) or getattr(
             loop, "compaction_last_ditch_used", False
         ):
@@ -337,7 +347,11 @@ def compact_tool_loop_context(
         policy=compaction_policy(getattr(loop.kernel._config, "feature_flags", None)),
         # The provider's count is over the line even if the padded estimate is not.
         force=force_pass,
-        threshold_scale=threshold_scale,
+        threshold_scale=(
+            _forced_pass_scale(budget, num_tools, tokens_before, threshold_scale)
+            if force
+            else threshold_scale
+        ),
         mode="mid_turn",
         task_content=str(getattr(loop, "latest_user_content", "") or "") or None,
         plan_approved_in_turn=bool(

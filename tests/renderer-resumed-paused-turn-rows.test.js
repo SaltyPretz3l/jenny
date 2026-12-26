@@ -109,3 +109,41 @@ test('a resumed paused turn keeps the paused leg\'s first Thought after the repl
   const hoverMeta = [...doc.querySelectorAll('#chatTimeline .chat-hover-meta')].at(-1);
   assert.match(hoverMeta?.getAttribute('title') || '', /^Completed /, 'the settled turn still reads Completed');
 });
+
+async function reopened(t, messages, turnEvents) {
+  const app = await loadRendererApp({ shell: {
+    features: { state: { featureFlags: buildFeatureFlagDefaults() } },
+    sessions: [{ id: SESSION_ID, title: 'A4', conversation_mode: 'chat', preferred_model: 'gpt-test', linked_session_ids: [],
+      updated_at: new Date().toISOString(), context_preferences: { history_scope: 'session' } }],
+    workspaceState: { activeSessionId: SESSION_ID, openSessionIds: [SESSION_ID] },
+    sessionMessagePayloads: { [SESSION_ID]: { data: messages, turn_events: turnEvents,
+      turn_event_log_version: fixture.turn_event_log_version, active_turn: null } },
+  } });
+  t.after(() => app.dispose());
+  await waitForUi(app.window, 200);
+  return app;
+}
+
+// Fifth look, 2026-12-25: the resumed stream's live rows replaced the stored ones, so what came before the card was gone.
+test('a paused turn resumed in a reopened chat keeps what came before its card while the card waits', async (t) => {
+  const { window, shell } = await reopened(t, fixture.messages.slice(0, 3), fixture.turn_events.slice(0, 4));
+  const timeline = window.document.getElementById('chatTimeline');
+  assert.ok(timeline.textContent.includes(FIRST_THOUGHT));
+  const emit = async (payload) => {
+    await shell.__emitChat({ sessionId: SESSION_ID, turnId: TURN_ID, streamId: B, ...payload });
+    await waitForUi(window, 40);
+  };
+  await emit({ type: 'started' });
+  await emit({ type: 'tool_use', callId: CALL_ID, toolName: 'write_file', summary: 'Write a4-twelve.txt', input: INPUT, status: 'pending_approval' });
+  await emit({ type: 'tool_approval_needed', callId: CALL_ID, approvalId: 'approval-b', toolName: 'write_file', input: INPUT });
+  const thoughts = [...timeline.querySelectorAll('.reasoning-row-block')].filter((row) => row.textContent.includes(FIRST_THOUGHT));
+  assert.equal(thoughts.length, 1, 'the thought before the card is still there, once');
+  assert.equal(timeline.querySelectorAll('.approval-gap-row').length, 1);
+});
+
+// The turn's block hangs on its first message; its action row acts on the last reply.
+test('Regenerate is offered on the latest reply of a turn that used a tool', async (t) => {
+  const { window } = await reopened(t, fixture.messages, fixture.turn_events);
+  const buttons = [...window.document.querySelectorAll('#chatTimeline [data-message-action="regenerate"]')];
+  assert.deepEqual(buttons.map((button) => [button.disabled, button.title]), [[false, 'Regenerate this response']]);
+});

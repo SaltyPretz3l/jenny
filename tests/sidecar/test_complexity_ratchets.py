@@ -38,6 +38,7 @@ def _write_baselines(module: ModuleType, repo: Path, metrics: dict[str, int]) ->
     payload = {
         metric: {"baseline": value, "note": f"Fixture baseline for {metric}."}
         for metric, value in metrics.items()
+        if metric not in module.REPORTED_METRIC_NAMES
     }
     path = repo / module.BASELINES_RELATIVE_PATH
     path.write_text(json.dumps(payload), encoding="utf-8")
@@ -197,6 +198,157 @@ def test_stylesheet_text_ratchet_excludes_gitignored_tests(tmp_path, monkeypatch
     monkeypatch.setattr(module, "ROOT", repo)
 
     assert module.measure_metrics()["test_files_reading_stylesheet_text"] == 1
+
+
+# Built by concatenation so this file's own source holds no escape comment.
+NOQA = "# no" + "qa"
+
+
+def test_complexity_escapes_count_ignores_and_comments(tmp_path, monkeypatch) -> None:
+    module = _load_script_module()
+    repo = _make_repo(tmp_path)
+    (repo / "pyproject.toml").write_text(
+        "[tool.ruff.lint.per-file-ignores]\n"
+        '"pkg/a.py" = ["C901", "PLR0912", "E501"]\n'
+        '"pkg/b.py" = ["PLR0913"]\n',
+        encoding="utf-8",
+    )
+    pkg = repo / "pkg"
+    pkg.mkdir()
+    (pkg / "a.py").write_text(
+        f"# ruff: noqa: PLR0915, E501\n"
+        f"def f():  {NOQA}: C901, PLR0912\n    pass\n"
+        f"def g():  {NOQA}: BLE001\n    pass\n",
+        encoding="utf-8",
+    )
+    (pkg / "b.py").write_text(f'TEXT = "{NOQA}: C901"\n', encoding="utf-8")
+    monkeypatch.setattr(module, "ROOT", repo)
+
+    # 2 per-file entries + 1 file-level directive + 2 inline codes; the string does not count.
+    assert module.measure_metrics()["python_complexity_escapes"] == 5
+
+
+def test_prefix_and_bare_escapes_are_counted(tmp_path, monkeypatch) -> None:
+    # JB-272: prefix codes, bare noqa on a def line and a bare file-level directive.
+    module = _load_script_module()
+    repo = _make_repo(tmp_path)
+    (repo / "pyproject.toml").write_text(
+        "[tool.ruff.lint.per-file-ignores]\n"
+        '"pkg/a.py" = ["PLR09"]\n'
+        '"pkg/b.py" = ["ALL"]\n'
+        '"pkg/c.py" = ["PLR2004"]\n',
+        encoding="utf-8",
+    )
+    pkg = repo / "pkg"
+    pkg.mkdir()
+    (pkg / "a.py").write_text(
+        f"def f():  {NOQA}\n    pass\n"
+        f"x = 1  {NOQA}\n"
+        f"def g():  {NOQA}: C90\n    pass\n",
+        encoding="utf-8",
+    )
+    (pkg / "b.py").write_text("# ruff: no" + "qa\nx = 1\n", encoding="utf-8")
+    monkeypatch.setattr(module, "ROOT", repo)
+
+    # per-file PLR09 2 + ALL 3; bare def-line noqa 3 (the plain line 0); C90 1; file-level 3.
+    assert module.measure_metrics()["python_complexity_escapes"] == 12
+
+
+def test_noqa_codes_match_any_case_and_spacing(tmp_path, monkeypatch) -> None:
+    # JB-299: an upper-case or lower-case code, with or without a space, is still an escape.
+    module = _load_script_module()
+    repo = _make_repo(tmp_path)
+    (repo / "a.py").write_text(
+        f"def f():  {NOQA.upper()}: C901\n    pass\n"
+        f"def g():  {NOQA}:c901\n    pass\n"
+        f"def h():  {NOQA}:   plr0912,  E501\n    pass\n"
+        f"def i():  {NOQA}: E501\n    pass\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(module, "ROOT", repo)
+
+    assert module.measure_metrics()["python_complexity_escapes"] == 3
+
+
+def test_extend_per_file_ignores_are_counted(tmp_path, monkeypatch) -> None:
+    module = _load_script_module()
+    repo = _make_repo(tmp_path)
+    (repo / "pyproject.toml").write_text(
+        "[tool.ruff.lint]\n"
+        'per-file-ignores = { "pkg/a.py" = ["C901"] }\n'
+        'extend-per-file-ignores = { "pkg/a.py" = ["C901", "PLR0915"], "pkg/b.py" = ["E501"] }\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(module, "ROOT", repo)
+
+    # pkg/a.py C901 is declared twice and counts once; PLR0915 adds one.
+    assert module.measure_metrics()["python_complexity_escapes"] == 2
+
+
+def test_ruff_toml_files_are_counted_with_paths_relative_to_each(tmp_path, monkeypatch) -> None:
+    module = _load_script_module()
+    repo = _make_repo(tmp_path)
+    (repo / "pyproject.toml").write_text(
+        '[tool.ruff.lint.per-file-ignores]\n"a.py" = ["C901"]\n', encoding="utf-8"
+    )
+    (repo / "ruff.toml").write_text(
+        '[lint.extend-per-file-ignores]\n"b.py" = ["PLR0912"]\n', encoding="utf-8"
+    )
+    pkg = repo / "pkg"
+    pkg.mkdir()
+    # Nested config: `a.py` here is pkg/a.py, not the root a.py.
+    (pkg / ".ruff.toml").write_text(
+        '[lint.per-file-ignores]\n"a.py" = ["C901"]\n', encoding="utf-8"
+    )
+    inner = pkg / "inner"
+    inner.mkdir()
+    # Legacy top-level keys, and the same file as the nested pkg/inner/c.py declared once.
+    (inner / "ruff.toml").write_text(
+        'per-file-ignores = { "c.py" = ["C901"] }\n'
+        'extend-per-file-ignores = { "c.py" = ["C901"] }\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(module, "ROOT", repo)
+
+    assert module.measure_metrics()["python_complexity_escapes"] == 4
+
+
+def test_added_noqa_fails_the_escape_ratchet(tmp_path, monkeypatch, capsys) -> None:
+    module = _load_script_module()
+    repo = _make_repo(tmp_path)
+    monkeypatch.setattr(module, "ROOT", repo)
+    _write_baselines(module, repo, module.measure_metrics())
+    (repo / "fixture.py").write_text(f"def f():  {NOQA}: C901\n    pass\n", encoding="utf-8")
+
+    assert module.main() == 1
+    output = capsys.readouterr().out
+    assert "python_complexity_escapes: current 1, baseline 0" in output
+
+
+def test_files_over_600_are_reported_not_failed(tmp_path, monkeypatch, capsys) -> None:
+    module = _load_script_module()
+    repo = _make_repo(tmp_path)
+    monkeypatch.setattr(module, "ROOT", repo)
+    _write_baselines(module, repo, module.measure_metrics())
+    (repo / "renderer" / "mid.js").write_text("x;\n" * 700, encoding="utf-8")
+
+    assert module.main() == 0
+    output = capsys.readouterr().out
+    assert "REPORT: production_files_over_600: 1 (reported, not a ratchet)" in output
+
+
+def test_retired_600_baseline_key_is_rejected(tmp_path, monkeypatch, capsys) -> None:
+    module = _load_script_module()
+    repo = _make_repo(tmp_path)
+    monkeypatch.setattr(module, "ROOT", repo)
+    _write_baselines(module, repo, module.measure_metrics())
+    path = repo / module.BASELINES_RELATIVE_PATH
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["production_files_over_600"] = {"baseline": 0, "note": "Retired."}
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    assert module.main() == 1
+    assert "unexpected metric key(s): production_files_over_600" in capsys.readouterr().out
 
 
 def test_real_repo_matches_committed_baselines(capsys) -> None:

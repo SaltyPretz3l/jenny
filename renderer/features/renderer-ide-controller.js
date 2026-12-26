@@ -33,7 +33,7 @@
       escapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml,
       appendClientLog = noop,
       showToastMessage = noop,
-      showShellErrorToast = noop,
+      showShellErrorToast = noop, dismissToast = noop,
       toErrorMessage = (error, fallback) => String(error?.message || error || fallback || ''),
       // Same canonical turn view-models the chat code-review rail reads;
       // threaded in from the lifecycle composition via the service registry.
@@ -388,7 +388,7 @@
 
     // Row 224 C2/C3: language servers in the editor (sync, providers, edits across files, the status item).
     const lspWiring = lspWiringUtils.createIdeLspWiring?.({
-      editorHost, windowRef, getDom, escapeHtml, jt, statusBar, showToastMessage,
+      editorHost, windowRef, getDom, escapeHtml, jt, statusBar, showToastMessage, dismissToast,
       openAt: handleSearchResultOpen, // go to definition into a file with no model opens it here
       getFileOperations: () => fileLifecycle?.fileOperations, getConfirmDialog: () => confirmDialog,
       actionButton: typeof actionButton === 'function' ? actionButton : null,
@@ -461,11 +461,12 @@
       showDiffTab, openFile,
       windowRef, getDom, getIde, editorHost, getWorkspaceFsApi, getFileLifecycle: () => fileLifecycle, onDeleteUntracked: (path) => tree?.deleteEntry(path, 'file'), confirmDialog, escapeHtml,
       appendClientLog, showShellErrorToast, showToastMessage, renderTabs, schedulePersist, requestRender: renderIde, showPanel,
-      onChange: () => { tree?.applyGitDecorations(); statusBar?.render(); gutterDecorations?.refreshActive(); },
+      onChange: () => { tree?.applyGitDecorations(); statusBar?.render(); gutterDecorations?.refreshActive(); if (state.ui?.activeView === 'ide') workbenchWiring?.render(); }, // the Git tab's count
       // F8 (row 40 W6): rows Jenny changed carry a marker that opens her turn in Changes.
       getJennyChange: (path) => gitLinks?.jennyChangeFor(path) || null,
       onOpenJennyChange: ({ turnId, fileKey }) => ideChatDock?.openChanges?.({ turnId, fileKey }),
       getBranchSwitcher: () => branchSwitcher, // built just below; read lazily by the panel header
+      openTerminal: () => bottomPanel?.open('terminal'),
       // Single Source Control view; its host + active-gate follow the panel's
       // location like the other panels.
       ...panelDeps('source-control'),
@@ -609,7 +610,7 @@
     const outsideFiles = outsideFilesUtils.createIdeOutsideFiles?.({
       getIde: () => getIde(), ideStateUtils, editorHost, windowRef, renderTabs: () => renderTabs(),
       onActivated: () => qol?.stageSurface?.noteEditorActivation(),
-      showToastMessage, showShellErrorToast, appendClientLog, mergePreparedAttachments: callbacks.mergePreparedAttachments,
+      showToastMessage, showShellErrorToast, dismissToast, appendClientLog, mergePreparedAttachments: callbacks.mergePreparedAttachments,
     }) || null;
     registerCleanup(() => outsideFiles?.dispose());
 
@@ -641,7 +642,7 @@
         onEditorDocumentActivated: () => qol?.stageSurface?.noteEditorActivation(),
         activateMapStage: () => qol?.mapController?.openFileMap(),
         schedulePersist: () => schedulePersist(), requestRender: () => renderIde(),
-        showShellErrorToast,
+        showShellErrorToast, dismissToast,
         showToastMessage,
         toErrorMessage, appendClientLog, outsideFiles,
       }) || null;
@@ -742,7 +743,7 @@
       },
       revealInExplorer: (path, options) => { revealInExplorer(path, options); return true; }, // Chat folder chips (row 95): the explorer tree reveal; true once requested.
       showActivityOutput: output => activityView?.showOutput(output),
-      openFileAtLine: (path, line, column, origin) => handleSearchResultOpen(path, line, column, origin), // Chat timeline path chips and cite links use the same open-then-revealPosition seam as search; resolves true only when the file actually opened.
+      openFileAtLine: async (...args) => { await lifecycle.whenActivated().catch(noop); return handleSearchResultOpen(...args); }, // after the first restore: a failure inside it is quiet. // Chat timeline path chips and cite links use the same open-then-revealPosition seam as search; resolves true only when the file actually opened.
       saveActiveFile, openGitView: () => showPanel('source-control'), // The Changes panel's "Open in Git" (row 59 checkpoint 2).
       // Surfaced for the command palette + the global "?" router (shell bindings).
       // both halves stay empty off the IDE view so other surfaces stay uncluttered.

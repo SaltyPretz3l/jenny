@@ -106,13 +106,24 @@
       return { id, slot, img, note, edit: null, brk: null, title: '' };
     }
 
+    // "Edit source" and "Break apart" share one row on the card.
+    function toolsOf(record) {
+      let tools = record.slot.querySelector('.board-diagram__tools');
+      if (!tools) {
+        tools = doc.createElement('div');
+        tools.className = 'board-diagram__tools';
+        record.slot.appendChild(tools);
+      }
+      return tools;
+    }
+
     function ensureEditButton(record, editable) {
       if (!editable) {
         if (record.edit) { record.edit.remove(); record.edit = null; }
         return;
       }
       if (record.edit) return;
-      record.slot.insertAdjacentHTML('beforeend', ctx.actionButton({
+      toolsOf(record).insertAdjacentHTML('afterbegin', ctx.actionButton({
         variant: 'ghost', size: 'sm', className: 'board-diagram__edit', label: jt('board.diagram.editSource', 'Edit source'),
         title: jt('board.diagram.editSourceTitle', 'Edit the source of this drawing'), dataset: { 'board-diagram-edit': '' },
       }));
@@ -140,7 +151,7 @@
     function ensureBreakButton(record, editable, hasScene) {
       if (!record.brk) {
         if (typeof ctx.actionButton !== 'function') return;
-        record.slot.insertAdjacentHTML('beforeend', ctx.actionButton({
+        toolsOf(record).insertAdjacentHTML('beforeend', ctx.actionButton({
           variant: 'ghost', size: 'sm', className: 'board-diagram__break', label: jt('board.diagram.break', 'Break apart'),
           title: jt('board.diagram.breakTitle', 'Turn this drawing into separate notes and arrows'), dataset: { 'board-diagram-break': '' },
         }));

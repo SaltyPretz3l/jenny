@@ -37,7 +37,7 @@ All cloud routes are optional and live under Settings > Jenny > Models > Engines
 - Sign in with ChatGPT: Jenny's own browser sign-in flow. Once signed in, the toggle Show ChatGPT models in Composer controls whether those models appear; turning it off keeps you signed in. Tokens stay only in the secure store.
 - Codex CLI: uses the installed codex command and its own login. Jenny never reads that login. If it is not set up, run codex login in a terminal and use Check again.
 
-These send request content to the provider. Settings > Jenny > Models > Local use has Force local inference. Turning it on blocks all cloud models, stops model and runtime downloads, and pauses Team and Remote Control until you turn it off.
+These send request content to the provider. Settings > Jenny > Models > Local use has Force local inference. Turning it on blocks all cloud models, stops a cloud reply that is still running, turns off web search, page fetch, the browser tool and remote MCP servers, stops model and runtime downloads, stops loading model lists from providers that are not on this computer, stops fetching link titles on boards, and pauses Team and Remote Control until you turn it off. A queued or paused chat that was sent to a cloud model waits as paused. Commands, Python and local MCP servers keep working under your usual approvals and can still reach the network, and so can sign-in and update checks you start.
 
 ## The model library
 

@@ -19,6 +19,7 @@ function createFakeIpcMain() {
 async function listEntries(root, extra = {}) {
   const ipc = createFakeIpcMain();
   registerLlamaServerIpcHandlers(ipc, {
+    authorization: { authorize: () => true },
     getManager: () => null,
     userDataPath: path.join(root, 'user-data'),
     repoRoot: path.join(root, 'repo'),
@@ -96,4 +97,25 @@ test('an ordinary dot-folder that is not .jenny- keeps today\'s behaviour', asyn
   fs.writeFileSync(path.join(libraryRoot, '.hidden-model', 'hidden.gguf'), 'model');
   const entries = await listEntries(root, { getLibraryRoots: () => [libraryRoot] });
   assert.deepEqual(entries.map((entry) => entry.tag).sort(), ['.hidden-model', 'qwen3-8b']);
+});
+
+test('the hidden library read lists files on disk and asks Ollama nothing; the next full read does', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-llama-quiet-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const userDataPath = path.join(root, 'user-data');
+  fs.mkdirSync(path.join(userDataPath, 'models', 'gemma4-12b'), { recursive: true });
+  fs.writeFileSync(path.join(userDataPath, 'models', 'gemma4-12b', 'gemma.gguf'), 'root');
+  const asked = [];
+  const ipc = createFakeIpcMain();
+  registerLlamaServerIpcHandlers(ipc, {
+    authorization: { authorize: () => true }, getManager: () => null, userDataPath, repoRoot: path.join(root, 'repo'),
+    getOllamaTags: async () => { asked.push('tags'); return ['qwen:7b']; },
+    getOllamaBlob: async (tag) => { asked.push(tag); return null; },
+  });
+  const list = ipc.invoke.get(getBridgeChannel('llamaServer.listLocalGgufs', 'invoke'));
+  const quiet = await list(null, { startOllama: false });
+  assert.deepEqual(quiet.entries.map((entry) => entry.tag), ['gemma4-12b']);
+  assert.deepEqual(asked, []);
+  await list(null, undefined);
+  assert.deepEqual(asked, ['tags', 'qwen:7b']);
 });

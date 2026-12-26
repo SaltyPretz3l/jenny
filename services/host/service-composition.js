@@ -70,6 +70,7 @@ function normalizeModelEndpoint(value) {
     engine,
     model,
     ...(apiUrl ? { apiUrl } : {}),
+    ...(value.pool === true ? { pool: true } : {}),
   };
 }
 
@@ -242,7 +243,6 @@ function createHostedBackend(options = {}) {
 
   const attachmentAssetStore = new AttachmentAssetStore({
     rootDir: path.join(userDataPath, 'attachments'),
-    nativeImage: null,
   });
   let backend;
   // The permission store reports a read-only (deny-all) fallback while it is

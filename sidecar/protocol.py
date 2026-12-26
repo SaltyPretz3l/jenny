@@ -121,6 +121,9 @@ MEMORY_APPLY_METHOD = "memory.apply"
 MEMORY_ERASE_METHOD = "memory.erase"
 MEMORY_OPERATIONS_METHOD = "memory.operations"
 MEMORY_EMBED_STEP_METHOD = "memory.embed_step"
+# Row 257 Wave 5: the owner's list, delete, approve, clear, keep, relink and purge
+# of what specialists remembered. One method, one closed `action`; desktop only.
+MEMORY_SPECIALIST_METHOD = "memory.specialist"
 # Semantic catalog (row 41): Electron pumps index_step while the chat model is
 # idle; search/status/purge serve the knowledge tools and Settings. Desktop only.
 CATALOG_INDEX_STEP_METHOD = "catalog.index_step"
@@ -138,6 +141,7 @@ SUGGESTIONS_GENERATE_METHOD = "suggestions.generate"
 COMMIT_GENERATE_MESSAGE_METHOD = "commit.generate_message"
 # Row 112: one-shot, off-transcript model-written chat name.
 SESSION_GENERATE_TITLE_METHOD = "session.generate_title"
+PROMPT_ENHANCE_METHOD = "prompt.enhance"
 # Row 60 W4: one-shot, off-transcript note that seeds a new chat (/handoff).
 HANDOFF_GENERATE_NOTE_METHOD = "handoff.generate_note"
 HARDWARE_PROFILE_METHOD = "hardware.profile"
@@ -219,6 +223,7 @@ INBOUND_VERSIONED_REQUEST_METHODS: frozenset[str] = frozenset(
         MEMORY_ERASE_METHOD,
         MEMORY_OPERATIONS_METHOD,
         MEMORY_EMBED_STEP_METHOD,
+        MEMORY_SPECIALIST_METHOD,
         CATALOG_INDEX_STEP_METHOD,
         CATALOG_SEARCH_METHOD,
         CATALOG_STATUS_METHOD,
@@ -231,6 +236,7 @@ INBOUND_VERSIONED_REQUEST_METHODS: frozenset[str] = frozenset(
         SUGGESTIONS_GENERATE_METHOD,
         COMMIT_GENERATE_MESSAGE_METHOD,
         SESSION_GENERATE_TITLE_METHOD,
+        PROMPT_ENHANCE_METHOD,
         HANDOFF_GENERATE_NOTE_METHOD,
         HARDWARE_PROFILE_METHOD,
         HARDWARE_VRAM_USAGE_METHOD,
@@ -265,7 +271,7 @@ INBOUND_VERSIONED_REQUEST_METHODS: frozenset[str] = frozenset(
 # Owner decision D3 additive optional fields on the same CHAT_SEND_METHOD
 # request, following the WO-26 precedent (no new method, no notification):
 # ``params.safety_mode`` (``"normal"|"strict"|"paranoid"``) and
-# ``params.auto_approve_streak_cap`` (non-negative integer, clamped to 500).
+# ``params.auto_approve_streak_cap`` (non-negative integer, clamped to 10,000).
 # Electron fills both from the live chatUi state at send time and OMITS them
 # (never ``null``) when that state is unavailable. The sidecar validates them
 # per request; a missing or invalid value falls back to the initialized
@@ -280,6 +286,14 @@ INBOUND_VERSIONED_REQUEST_METHODS: frozenset[str] = frozenset(
 # Desktop advertises inference_performance_version: 1; hosted strips it.
 # Terminal capture is always on; notifications are ephemeral, outside history.
 INFERENCE_PERFORMANCE_METHOD = "inference.performance"
+# Row 212 additive optional field on ``initialize``, ``chat.send``, ``models.unload`` and every
+# other request that reads the runtime stack: ``params.stack_slot`` = "primary" | "second".
+# Absent means "primary", so an older client changes nothing. Refused, never redirected: an
+# unknown value (``stack_slot_unknown``) and a slot holding no stack (``stack_slot_not_ready``).
+# A compaction, handoff or other text-sending request whose stack was replaced after it arrived is
+# refused too (``stack_slot_replaced``).
+# See sidecar/ai/container_slots.py.
+STACK_SLOT_PARAM = "stack_slot"
 # Additive optional chat.send field, following WO-26 / D3 (no new method, no
 # notification): ``params.route_token``, an opaque per-request routing token
 # for a local gateway: exactly 43 base64url characters (32 random bytes).
@@ -307,7 +321,7 @@ CHAT_TOKEN_METHOD = "chat.token"
 # This is a physical transport concern and must NOT be reused for phase
 # signalling. ``tool_continuation`` is the only conditionally preserving reason
 # (``propose_nudge`` is the same reset for prose no tool boundary has saved yet);
-# ``provider_retry``, ``nudge_retry``, ``reflexive_retry``,
+# ``provider_retry``, ``nudge_retry``, ``checklist_update``, ``reflexive_retry``,
 # ``post_tool_restart``, and ``deterministic_replacement`` are discard-only.
 # Empty or unknown reasons fail safe as discard-only.
 CHAT_STREAM_RESET_METHOD = "chat.stream_reset"
@@ -340,7 +354,8 @@ CHAT_QUESTION_BATCH_METHOD = "chat.question_batch"
 # snapshot also travels mid-turn on CHAT_PLAN_USAGE_METHOD below.
 # ``chat.done.params.resumable_stop`` is an additive optional scalar naming a
 # resumable budget stop: ``uncertain_progress``, ``tool_cap``, ``diminishing_returns``,
-# ``context_budget``, or ``max_iterations``. The key is omitted when absent;
+# ``context_budget``, or ``max_iterations``; or ``output_length``, a visible reply cut
+# off at the model's output limit. The key is omitted when absent;
 # this is not a new notification method and needs no allowlist change.
 # ``chat.done.params.completion_reason`` + ``proposal_id`` are an additive optional
 # pair (both or neither) naming an end-of-turn session-proposal boundary:
@@ -370,6 +385,12 @@ RUNTIME_OPERATION_READ_ONLY_COMMAND_GRANT = "read_only_command"
 # Row 184 W3: the ``kind`` of a runtime.operation that issues or settles a writing
 # helper's worktree (actions ``create`` and ``settle``); Electron owns the worktree.
 RUNTIME_OPERATION_HELPER_WORKTREE_KIND = "helper_worktree"
+# Row 257 1B: the ``kind`` of a runtime.operation that spawns, awaits or cancels the
+# durable helper sessions behind one ``delegate`` call (actions ``spawn``, ``wait``, ``cancel``).
+RUNTIME_OPERATION_HELPER_BATCH_KIND = "helper_batch"
+# Row 244 S4: the ``kind`` of a runtime.operation that runs the owner's project hooks for one
+# tool call (phases ``pre``, ``start``, ``post``); Electron owns the hooks and their trust.
+RUNTIME_OPERATION_TOOL_HOOK_KIND = "tool_hook"
 MONITOR_EVENT_METHOD = "monitor.event"
 # delegate child frames additionally carry reasoning_effort and child_activity:
 # cumulative sequence, <=40 sanitized steps, <=4000 visible-text characters,

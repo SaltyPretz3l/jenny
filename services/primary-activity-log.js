@@ -240,7 +240,7 @@ function createPrimaryActivityLog({
       out.push(entry({
         id: `prop:${record.proposal_id}`, kind: 'proposal', at: isoOf(record.created_at),
         status: `${record.decision_state}/${record.action_state}`, title: clip(record.normalized_input?.title),
-        detail: clip(record.decision?.choice), session_id: record.child_session_id ?? null,
+        session_id: record.child_session_id ?? null,
         project: ctx.project(record.options?.destination_project_id), authorization, permission_id: permissionId,
       }));
     }

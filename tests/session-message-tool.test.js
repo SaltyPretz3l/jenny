@@ -123,6 +123,13 @@ test('a prepared live grant sends once without authorization', async () => {
     authorization: { kind: 'grant', grant_id: 'grant' } }]);
 });
 
+test('row 257 1D: a send to the chat\'s own live helper needs no card and names the own-helper authorization', async () => {
+  const { context, calls, prepared } = harness({ authorize: () => assert.fail('must not ask') });
+  prepared.own_helper = true;
+  assert.equal(output(await tool.execute(sendInput('focus on tests'), context)).ok, true);
+  assert.deepEqual(calls.send.map(call => call.authorization), [{ kind: 'own_helper' }]);
+});
+
 test('Auto still authorizes exact content once, and sends with the approval decision id', async () => {
   const body = 'full body\n'.repeat(1000);
   const approvals = [];

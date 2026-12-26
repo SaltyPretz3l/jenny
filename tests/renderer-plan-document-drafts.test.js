@@ -111,3 +111,34 @@ test('row 250: every plan disclosure shows exactly one shared chevron, leading o
   const sections = new JSDOM(`<body>${markups.pending}</body>`).window.document.querySelectorAll('details.plan-document__section.inv-disclosure');
   assert.equal(sections.length, 2, 'Notes and How it gets checked both opt in');
 });
+
+// Live gates 2026-12-22: the text before a waiting plan stayed marked as live, so its mockup showed as raw HTML.
+test('the text before a plan is drawn finished while the plan waits, and live otherwise', () => {
+  const { createTurnRowListUtils } = require('../renderer/chat/renderer-turn-row-list-utils');
+  const rowList = createTurnRowListUtils({ isStreamingRow: (row) => row.kind === 'assistant_text',
+    buildRowBodyMarkup: (row, _messages, options) => `<p>${row.kind} ${options.isStreaming ? 'live' : 'finished'}</p>` });
+  const text = { row_id: 'text', turn_id: 't', kind: 'assistant_text', payload: { text: 'Here is the page.' } };
+  const plan = (state) => ({ row_id: 'plan', turn_id: 't', kind: 'plan_document', payload: { plan_id: 'p', state } });
+  const markup = (rows) => rowList.buildTurnRowListMarkup(rows, [], { turnRows: rows });
+  assert.match(markup([text]), /data-streaming-row="true"[\s\S]*assistant_text live/);
+  const waiting = markup([text, plan('pending')]);
+  assert.match(waiting, /assistant_text finished/);
+  assert.doesNotMatch(waiting, /data-streaming-row/);
+  assert.match(markup([text, plan('approved')]), /assistant_text live/);
+});
+
+test('a repaint that keeps the card but empties its buttons gets them back, with the edits', async () => {
+  const plan = { tool_call_id: 'reload', title: 'T', steps: ['A', 'B'], state: 'pending' };
+  const { dom, controller, host } = mountPlan(plan);
+  editFirstStep(dom, host, 'A edited').dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  const painted = new JSDOM(documentUi.fullDocumentMarkup(plan)).window.document.querySelector('[data-plan-document]');
+  host.innerHTML = painted.innerHTML;
+  await new Promise((resolve) => dom.window.setTimeout(resolve, 0));
+  assert.equal(host.querySelectorAll('[data-plan-actions] [data-plan-decision]').length, 4);
+  assert.equal(host.querySelector('[data-plan-step-text]').dataset.planStepRaw, 'A edited');
+  host.querySelector('[data-plan-actions]').replaceChildren();
+  await new Promise((resolve) => dom.window.setTimeout(resolve, 0));
+  assert.equal(host.querySelectorAll('[data-plan-actions] [data-plan-decision]').length, 4);
+  controller.dispose();
+  dom.window.close();
+});

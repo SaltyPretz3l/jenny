@@ -8,9 +8,10 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 
 const { createRemoteTeamProxy, ALLOWED_TEAM_METHODS } = require('../../services/remote/remote-team-proxy');
+const { displayDigestOf } = require('../../services/remote/remote-team-projection');
 const { createRemoteCommandRouter } = require('../../services/remote/remote-command-router');
 const { createDeviceActor } = require('../../services/remote/remote-policy');
-const { OPERATION_SCHEMAS } = require('../../services/remote/remote-contracts');
+const { TEAM_OPERATION_SCHEMAS } = require('../../services/remote/remote-contracts-team');
 const {
   TEAM, ME, ANA, PROJECT, READ_PROJECT, SESSION, SESSION_TWO, MSG1, MSG2, QUEUE, CHAN,
   createFakeTeamService, assertNoHostile, statusRow, projectList, snapshot, overview, member,
@@ -21,6 +22,12 @@ const PHONE_B = createDeviceActor({ deviceId: 'rdev_BBBBBBBBBBBBBBBB', transport
 const APPROVAL = {
   team_id: TEAM, session_id: SESSION, stream_id: 'stream_1', approval_id: 'appr_1', decision_revision: 'drev_1',
 };
+// JB-240: the digest of the text a phone is shown for an approval row, as the host snapshot holds it.
+const digestIn = ({ snapshot: s }, id) => {
+  const live = s.pending_approvals.find((entry) => entry.approval_id === id);
+  return displayDigestOf(live || s.parked_approvals.find((entry) => entry.approval_id === id), !live);
+};
+const DIGEST = digestIn(snapshot(), 'appr_1');
 
 function setup(answers = {}, options = {}) {
   const service = createFakeTeamService(answers);
@@ -88,7 +95,7 @@ test('every allowed operation reaches exactly its Desktop methods with exactly t
       [['conversationThreadRead', { team_id: TEAM, project_id: PROJECT, session_id: SESSION, root_id: 'm1' }]]],
     ['team.project.thread.post', { team_id: TEAM, project_id: PROJECT, session_id: SESSION, root_id: 'm1', root_kind: 'message', text: 'reply' },
       [['conversationThreadPost', { team_id: TEAM, project_id: PROJECT, session_id: SESSION, root_id: 'm1', root_kind: 'message', text: 'reply' }]]],
-    ['team.project.approval.resolve', { ...APPROVAL, decision: 'approve_once' },
+    ['team.project.approval.resolve', { ...APPROVAL, decision: 'approve_once', display_digest: DIGEST },
       [['conversationOpen', { team_id: TEAM, session_id: SESSION }], ['conversationDecide', { ...APPROVAL, approved: true }]]],
     ['team.project.conversation.close', { team_id: TEAM, session_id: SESSION }, [['conversationClose', { team_id: TEAM, session_id: SESSION }]]],
   ];
@@ -227,7 +234,7 @@ test('approval mapping: allow once never sends always, a guided deny sends trimm
   const t = setup();
   const decide = (extra) => t.run('team.project.approval.resolve', { ...APPROVAL, ...extra });
   const last = () => t.service.calls.filter((call) => call.method === 'conversationDecide').at(-1).payload;
-  assert.deepEqual(await decide({ decision: 'approve_once' }), { resolved: true, decision: 'approve_once' });
+  assert.deepEqual(await decide({ decision: 'approve_once', display_digest: DIGEST }), { resolved: true, decision: 'approve_once' });
   assert.deepEqual(last(), { ...APPROVAL, approved: true });
   assert.equal('always' in last(), false);
   await decide({ decision: 'deny' });
@@ -238,7 +245,7 @@ test('approval mapping: allow once never sends always, a guided deny sends trimm
   for (const decision of ['always_allow', 'allow_rule']) {
     assert.equal(await t.refusal(decide({ decision })), 'desktop_only/always_allow', decision);
   }
-  assert.equal(await t.refusal(decide({ decision: 'approve_once', guidance: 'x' })), 'invalid_request/guidance_unexpected');
+  assert.equal(await t.refusal(decide({ decision: 'approve_once', display_digest: DIGEST, guidance: 'x' })), 'invalid_request/guidance_unexpected');
   assert.equal(await t.refusal(decide({ decision: 'deny_guided' })), 'invalid_request/guidance_required');
   assert.equal(await t.refusal(decide({ decision: 'deny_guided', guidance: 'x'.repeat(801) })), 'invalid_request/guidance_too_long');
   assert.equal(t.service.calls.length, decisions);
@@ -250,13 +257,14 @@ test('R5.2 review: Allow once is checked against the host row: a cut text or a f
   const decided = () => t.service.calls.filter((call) => call.method === 'conversationDecide').length;
   const PARKED = { stream_id: 'stream_0', approval_id: 'appr_p', decision_revision: 'parked_1' };
   // The fixture's parked edit_file carries no exact text: deny only.
-  assert.equal(await t.refusal(decide({ ...PARKED, decision: 'approve_once' })), 'invalid_request/cannot_allow');
-  assert.equal(await t.refusal(decide({ approval_id: 'appr_gone', decision: 'approve_once' })), 'stale_approval/null');
+  assert.equal(await t.refusal(decide({ ...PARKED, decision: 'approve_once', display_digest: digestIn(snapshot(), 'appr_p') })), 'invalid_request/cannot_allow');
+  assert.equal(await t.refusal(decide({ approval_id: 'appr_gone', decision: 'approve_once', display_digest: DIGEST })), 'stale_approval/null');
   const pending = snapshot().snapshot.pending_approvals[0];
-  t.service.set('conversationOpen', () => snapshot({ pending_approvals: [{
+  const cutSnap = snapshot({ pending_approvals: [{
     ...pending, exact_approval: { ...pending.exact_approval, fields: [{ name: 'path', text: 'notes.md' }, { name: 'content', text: 'a\u0007b' }] },
-  }] }));
-  assert.equal(await t.refusal(decide({ decision: 'approve_once' })), 'invalid_request/cannot_allow');
+  }] });
+  t.service.set('conversationOpen', () => cutSnap);
+  assert.equal(await t.refusal(decide({ decision: 'approve_once', display_digest: digestIn(cutSnap, 'appr_1') })), 'invalid_request/cannot_allow');
   assert.equal(decided(), 0);
   await decide({ ...PARKED, decision: 'deny' });
   assert.equal(decided(), 1);
@@ -305,7 +313,7 @@ test('a reader may read but never write: refused early with no team call', async
     ['team.project.ask_jenny', { ...room, prompt: 'hi' }],
     ['team.project.queue.remove', { ...room, queue_id: QUEUE }],
     ['team.project.thread.post', { ...room, root_id: 'm1', root_kind: 'message', text: 'hi' }],
-    ['team.channel.post', { team_id: TEAM, channel_id: `chan_project_${READ_PROJECT}`, text: 'hi' }],
+    ['team.channel.post', { team_id: TEAM, channel_id: `chan_${READ_PROJECT}`, text: 'hi' }],
   ];
   for (const [operation, params] of writes) assert.equal(await p.refusal(p.run(operation, params)), 'desktop_only/team_read_only', operation);
   assert.deepEqual(p.service.calls, []);
@@ -353,7 +361,7 @@ test('team failures map onto the existing reasons and the raw error never reache
   ];
   for (const [answer, expected] of table) {
     const t = setup({ conversationDecide: answer });
-    const reason = await t.refusal(t.run('team.project.approval.resolve', { ...APPROVAL, decision: 'approve_once' }));
+    const reason = await t.refusal(t.run('team.project.approval.resolve', { ...APPROVAL, decision: 'approve_once', display_digest: DIGEST }));
     assert.equal(reason, expected, `${answer.error.code} ${answer.error.reason}`);
   }
   const t = setup({ conversationDecide: () => { throw new Error('HOSTILE_HOST_SECRET'); } });
@@ -378,7 +386,7 @@ test('no team: every operation answers team_unavailable, Remote Force local answ
     'team.project.thread.post': { team_id: TEAM, project_id: PROJECT, session_id: SESSION, root_id: 'm1', root_kind: 'message', text: 'x' },
     'team.project.approval.resolve': { ...APPROVAL, decision: 'deny' },
   };
-  const teamOperations = Object.keys(OPERATION_SCHEMAS).filter((name) => name.startsWith('team.'));
+  const teamOperations = Object.keys(TEAM_OPERATION_SCHEMAS);
   assert.deepEqual(teamOperations.sort(), Object.keys(params).sort());
   for (const operation of teamOperations) {
     assert.equal(await t.refusal(t.run(operation, params[operation])), 'team_unavailable/null', operation);
@@ -542,14 +550,15 @@ test('M7.3: Allow once is refused for a desktop-only tool and for a parked appro
   await t.warm();
   const decide = (extra) => t.run('team.project.approval.resolve', { ...APPROVAL, ...extra });
   const decided = () => t.service.calls.filter((call) => call.method === 'conversationDecide').length;
-  assert.equal(await t.refusal(decide({ decision: 'approve_once' })), 'desktop_only/tool');
-  assert.equal(await t.refusal(decide({ approval_id: 'appr_desk', decision_revision: 'parked_4', decision: 'approve_once' })), 'desktop_only/tool');
-  assert.equal(await t.refusal(decide({ approval_id: 'appr_gpu', decision_revision: 'parked_2', decision: 'approve_once' })), 'stale_approval/null');
-  assert.equal(await t.refusal(decide({ approval_id: 'appr_done', decision_revision: 'parked_3', decision: 'approve_once' })), 'stale_approval/null');
+  const allowOf = (id, revision) => ({ approval_id: id, decision_revision: revision, decision: 'approve_once', display_digest: digestIn(own, id) });
+  assert.equal(await t.refusal(decide({ decision: 'approve_once', display_digest: digestIn(own, 'appr_1') })), 'desktop_only/tool');
+  assert.equal(await t.refusal(decide(allowOf('appr_desk', 'parked_4'))), 'desktop_only/tool');
+  assert.equal(await t.refusal(decide(allowOf('appr_gpu', 'parked_2'))), 'stale_approval/null');
+  assert.equal(await t.refusal(decide(allowOf('appr_done', 'parked_3'))), 'stale_approval/null');
   assert.equal(decided(), 0);
   // Deny is still answerable for a desktop-only tool, and a parked tool with a plain summary may be allowed once.
   await decide({ decision: 'deny' });
-  await decide({ approval_id: 'appr_live', decision_revision: 'parked_1', decision: 'approve_once' });
+  await decide(allowOf('appr_live', 'parked_1'));
   assert.equal(decided(), 2);
 });
 
@@ -564,7 +573,7 @@ test('JB-026: a look opened or closed while Allow once checks the host row keeps
     return handle(method, ...rest);
   };
   const pause = () => { let release; const promise = new Promise((resolve) => { release = resolve; }); gate = { promise }; return release; };
-  const allow = () => t.run('team.project.approval.resolve', { ...APPROVAL, decision: 'approve_once' });
+  const allow = () => t.run('team.project.approval.resolve', { ...APPROVAL, decision: 'approve_once', display_digest: DIGEST });
 
   // Opened during the check: the phone's view keeps its slot and the host conversation stays open.
   let release = pause();

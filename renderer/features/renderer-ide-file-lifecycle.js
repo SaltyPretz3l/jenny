@@ -85,7 +85,7 @@
       // stage instead of creating the old synthetic tab. Both optional.
       onEditorDocumentActivated = noop,
       activateMapStage = noop,
-      showShellErrorToast = noop,
+      showShellErrorToast = noop, dismissToast = noop,
       showToastMessage = noop,
       toErrorMessage = (error, fallback) => String(error?.message || error || fallback || ''),
       appendClientLog = noop,
@@ -562,6 +562,7 @@
         || !editorHost.hasDocument(path)
         || !fileOperations.isDocumentCurrent(initialToken);
       const markSavedClean = () => {
+        dismissToast(`ide:save:${path}`); // an earlier save of this file that failed
         ideStateUtils.setTabStale?.(ide, path, false);
         gitFeature?.requestRefresh();
         renderTabs();

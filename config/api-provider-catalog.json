@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-10-25",
+ "generated_at": "2026-12-25",
  "license": "MIT (config/models-dev-LICENSE.txt)",
  "providers": {
   "anthropic-api": [
@@ -26,6 +26,20 @@
      "output": 50.0
     },
     "id": "claude-fable-5-1",
+    "max_output_tokens": 128000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1000000,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.2,
+     "cache_write": 10.0,
+     "input": 8.0,
+     "output": 40.0
+    },
+    "id": "claude-fable-5-2",
     "max_output_tokens": 128000,
     "reasoning": true,
     "tools": true,
@@ -172,29 +186,15 @@
     "vision": true
    },
    {
-    "context_length": 200000,
+    "context_length": 1000000,
     "cost_per_mtok_usd": {
-     "cache_read": 0.3,
-     "cache_write": 3.75,
-     "input": 3.0,
-     "output": 15.0
+     "cache_read": 0.2,
+     "cache_write": 5.0,
+     "input": 4.0,
+     "output": 20.0
     },
-    "id": "claude-sonnet-4-5",
-    "max_output_tokens": 64000,
-    "reasoning": true,
-    "tools": true,
-    "vision": true
-   },
-   {
-    "context_length": 200000,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.3,
-     "cache_write": 3.75,
-     "input": 3.0,
-     "output": 15.0
-    },
-    "id": "claude-sonnet-4-5-20250929",
-    "max_output_tokens": 64000,
+    "id": "claude-opus-5-6",
+    "max_output_tokens": 128000,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -236,6 +236,20 @@
      "output": 10.0
     },
     "id": "claude-sonnet-5-5",
+    "max_output_tokens": 128000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1000000,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.1,
+     "cache_write": 2.5,
+     "input": 2.0,
+     "output": 10.0
+    },
+    "id": "claude-sonnet-5-6",
     "max_output_tokens": 128000,
     "reasoning": true,
     "tools": true,
@@ -298,7 +312,7 @@
   ],
   "fireworks": [
    {
-    "context_length": 1000000,
+    "context_length": 1048576,
     "cost_per_mtok_usd": {
      "cache_read": 0.006,
      "input": 0.3,
@@ -311,13 +325,26 @@
     "vision": true
    },
    {
-    "context_length": 1000000,
+    "context_length": 1048576,
     "cost_per_mtok_usd": {
      "cache_read": 0.006,
      "input": 0.3,
      "output": 1.2
     },
     "id": "accounts/fireworks/models/deepseek-v4p1-flash-1017",
+    "max_output_tokens": 384000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.003,
+     "input": 0.15,
+     "output": 0.6
+    },
+    "id": "accounts/fireworks/models/deepseek-v4p1-flash-1214",
     "max_output_tokens": 384000,
     "reasoning": true,
     "tools": true,
@@ -363,27 +390,66 @@
     "vision": true
    },
    {
-    "context_length": 131072,
+    "context_length": 1048573,
     "cost_per_mtok_usd": {
-     "cache_read": 0.015,
-     "input": 0.15,
-     "output": 0.6
+     "cache_read": 0.26,
+     "input": 1.4,
+     "output": 4.4
     },
-    "id": "accounts/fireworks/models/gpt-oss-120b",
-    "max_output_tokens": 32768,
+    "id": "accounts/fireworks/models/glm-5p4",
+    "max_output_tokens": 131072,
     "reasoning": true,
     "tools": true,
-    "vision": false
+    "vision": true
+   },
+   {
+    "context_length": 524288,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.003,
+     "input": 0.07,
+     "output": 0.281
+    },
+    "id": "accounts/fireworks/models/hy4-flash",
+    "max_output_tokens": 65536,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 524283,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.003,
+     "input": 0.07,
+     "output": 0.281
+    },
+    "id": "accounts/fireworks/models/hy4p1-flash",
+    "max_output_tokens": 65536,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
    },
    {
     "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "cache_read": 0.17,
-     "input": 1.0,
-     "output": 4.05
+     "cache_read": 0.015,
+     "input": 0.15,
+     "output": 0.5
     },
-    "id": "accounts/fireworks/models/inkling",
-    "max_output_tokens": 1048576,
+    "id": "accounts/fireworks/models/inkling-2-mini",
+    "max_output_tokens": 65536,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.03,
+     "input": 0.3,
+     "output": 1.0
+    },
+    "id": "accounts/fireworks/models/inkling-2-small",
+    "max_output_tokens": 262144,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -396,7 +462,20 @@
      "output": 15.0
     },
     "id": "accounts/fireworks/models/kimi-k3",
-    "max_output_tokens": 131072,
+    "max_output_tokens": 1048576,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.2,
+     "input": 2.0,
+     "output": 10.0
+    },
+    "id": "accounts/fireworks/models/kimi-k3p1-pro",
+    "max_output_tokens": 1048576,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -412,17 +491,30 @@
     "max_output_tokens": 512000,
     "reasoning": true,
     "tools": true,
-    "vision": false
+    "vision": true
    },
    {
-    "context_length": 1000000,
+    "context_length": 1048576,
     "cost_per_mtok_usd": {
      "cache_read": 0.015,
      "input": 0.15,
      "output": 0.6
     },
     "id": "accounts/fireworks/models/minimax-m3p1-flash",
-    "max_output_tokens": 512000,
+    "max_output_tokens": 524288,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.05,
+     "input": 0.8,
+     "output": 3.1
+    },
+    "id": "accounts/fireworks/models/minimax-m4",
+    "max_output_tokens": 262144,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -493,7 +585,46 @@
     "vision": true
    },
    {
-    "context_length": 1000000,
+    "context_length": 1048573,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.075,
+     "input": 1.5,
+     "output": 4.5
+    },
+    "id": "accounts/fireworks/models/qwen4-max",
+    "max_output_tokens": 262144,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.03,
+     "input": 0.15,
+     "output": 0.5
+    },
+    "id": "accounts/fireworks/models/ultramarine-1-flash",
+    "max_output_tokens": 131072,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.03,
+     "input": 0.15,
+     "output": 0.5
+    },
+    "id": "accounts/fireworks/models/ultramarine-1-flash-us",
+    "max_output_tokens": 131072,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
     "cost_per_mtok_usd": {
      "cache_read": 0.006,
      "input": 0.3,
@@ -506,11 +637,37 @@
     "vision": true
    },
    {
-    "context_length": 1000000,
+    "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "cache_read": 0.0042,
-     "input": 0.21,
-     "output": 0.84
+     "cache_read": 0.003,
+     "input": 0.15,
+     "output": 0.6
+    },
+    "id": "accounts/fireworks/routers/deepseek-v4p1-flash-1017-flex",
+    "max_output_tokens": 384000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.0015,
+     "input": 0.075,
+     "output": 0.3
+    },
+    "id": "accounts/fireworks/routers/deepseek-v4p1-flash-1017-flex-spot",
+    "max_output_tokens": 384000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.003,
+     "input": 0.15,
+     "output": 0.6
     },
     "id": "accounts/fireworks/routers/deepseek-v4p1-flash-1017-spot",
     "max_output_tokens": 384000,
@@ -519,14 +676,170 @@
     "vision": true
    },
    {
-    "context_length": 1000000,
+    "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "cache_read": 0.0042,
-     "input": 0.21,
-     "output": 0.84
+     "cache_read": 0.024,
+     "input": 1.2,
+     "output": 4.8
+    },
+    "id": "accounts/fireworks/routers/deepseek-v4p1-flash-1017-ultrafast",
+    "max_output_tokens": 384000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.009,
+     "input": 0.45,
+     "output": 1.8
+    },
+    "id": "accounts/fireworks/routers/deepseek-v4p1-flash-1017-us",
+    "max_output_tokens": 384000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.0045,
+     "input": 0.225,
+     "output": 0.9
+    },
+    "id": "accounts/fireworks/routers/deepseek-v4p1-flash-1017-us-spot",
+    "max_output_tokens": 384000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.0,
+     "input": 0.075,
+     "output": 0.6
+    },
+    "id": "accounts/fireworks/routers/deepseek-v4p1-flash-1214-flex",
+    "max_output_tokens": 384000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.0,
+     "input": 0.0375,
+     "output": 0.3
+    },
+    "id": "accounts/fireworks/routers/deepseek-v4p1-flash-1214-flex-spot",
+    "max_output_tokens": 384000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.0015,
+     "input": 0.075,
+     "output": 0.3
+    },
+    "id": "accounts/fireworks/routers/deepseek-v4p1-flash-1214-spot",
+    "max_output_tokens": 384000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.0075,
+     "input": 0.375,
+     "output": 1.5
+    },
+    "id": "accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast",
+    "max_output_tokens": 384000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.00375,
+     "input": 0.1875,
+     "output": 0.75
+    },
+    "id": "accounts/fireworks/routers/deepseek-v4p1-flash-1214-us",
+    "max_output_tokens": 384000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.001875,
+     "input": 0.09375,
+     "output": 0.375
+    },
+    "id": "accounts/fireworks/routers/deepseek-v4p1-flash-1214-us-spot",
+    "max_output_tokens": 384000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.003,
+     "input": 0.15,
+     "output": 0.6
     },
     "id": "accounts/fireworks/routers/deepseek-v4p1-flash-spot",
     "max_output_tokens": 384000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.009,
+     "input": 0.45,
+     "output": 1.8
+    },
+    "id": "accounts/fireworks/routers/deepseek-v4p1-flash-us",
+    "max_output_tokens": 384000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.0045,
+     "input": 0.225,
+     "output": 0.9
+    },
+    "id": "accounts/fireworks/routers/deepseek-v4p1-flash-us-spot",
+    "max_output_tokens": 384000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.15,
+     "input": 1.5,
+     "output": 7.5
+    },
+    "id": "accounts/fireworks/routers/ember-1-spot",
+    "max_output_tokens": 131072,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -547,11 +860,141 @@
    {
     "context_length": 1048573,
     "cost_per_mtok_usd": {
-     "cache_read": 0.182,
-     "input": 0.98,
-     "output": 3.08
+     "cache_read": 0.015,
+     "input": 0.075,
+     "output": 0.25
+    },
+    "id": "accounts/fireworks/routers/glm-5p3-flash-flex",
+    "max_output_tokens": 131072,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048573,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.0075,
+     "input": 0.0375,
+     "output": 0.125
+    },
+    "id": "accounts/fireworks/routers/glm-5p3-flash-flex-spot",
+    "max_output_tokens": 131072,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048573,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.015,
+     "input": 0.075,
+     "output": 0.25
+    },
+    "id": "accounts/fireworks/routers/glm-5p3-flash-spot",
+    "max_output_tokens": 131072,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.075,
+     "input": 0.375,
+     "output": 1.25
+    },
+    "id": "accounts/fireworks/routers/glm-5p3-flash-ultrafast",
+    "max_output_tokens": 131072,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048573,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.045,
+     "input": 0.225,
+     "output": 0.75
+    },
+    "id": "accounts/fireworks/routers/glm-5p3-flash-us",
+    "max_output_tokens": 131072,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048573,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.0225,
+     "input": 0.1125,
+     "output": 0.375
+    },
+    "id": "accounts/fireworks/routers/glm-5p3-flash-us-spot",
+    "max_output_tokens": 131072,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048573,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.13,
+     "input": 0.7,
+     "output": 2.2
+    },
+    "id": "accounts/fireworks/routers/glm-5p3-flex",
+    "max_output_tokens": 262144,
+    "reasoning": true,
+    "tools": true,
+    "vision": false
+   },
+   {
+    "context_length": 1048573,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.065,
+     "input": 0.35,
+     "output": 1.1
+    },
+    "id": "accounts/fireworks/routers/glm-5p3-flex-spot",
+    "max_output_tokens": 262144,
+    "reasoning": true,
+    "tools": true,
+    "vision": false
+   },
+   {
+    "context_length": 1048573,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.13,
+     "input": 0.7,
+     "output": 2.2
     },
     "id": "accounts/fireworks/routers/glm-5p3-spot",
+    "max_output_tokens": 262144,
+    "reasoning": true,
+    "tools": true,
+    "vision": false
+   },
+   {
+    "context_length": 1048573,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.39,
+     "input": 2.1,
+     "output": 6.6
+    },
+    "id": "accounts/fireworks/routers/glm-5p3-us",
+    "max_output_tokens": 262144,
+    "reasoning": true,
+    "tools": true,
+    "vision": false
+   },
+   {
+    "context_length": 1048573,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.195,
+     "input": 1.05,
+     "output": 3.3
+    },
+    "id": "accounts/fireworks/routers/glm-5p3-us-spot",
     "max_output_tokens": 262144,
     "reasoning": true,
     "tools": true,
@@ -597,6 +1040,32 @@
     "vision": false
    },
    {
+    "context_length": 524288,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.0015,
+     "input": 0.035,
+     "output": 0.1405
+    },
+    "id": "accounts/fireworks/routers/hy4-flash-spot",
+    "max_output_tokens": 65536,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.0075,
+     "input": 0.075,
+     "output": 0.25
+    },
+    "id": "accounts/fireworks/routers/inkling-2-mini-spot",
+    "max_output_tokens": 65536,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
     "context_length": 1048576,
     "cost_per_mtok_usd": {
      "cache_read": 0.45,
@@ -604,7 +1073,7 @@
      "output": 22.5
     },
     "id": "accounts/fireworks/routers/kimi-fast-latest",
-    "max_output_tokens": 131072,
+    "max_output_tokens": 1048576,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -617,7 +1086,7 @@
      "output": 22.5
     },
     "id": "accounts/fireworks/routers/kimi-k3-fast",
-    "max_output_tokens": 131072,
+    "max_output_tokens": 1048576,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -625,12 +1094,12 @@
    {
     "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "cache_read": 0.21,
-     "input": 2.1,
-     "output": 10.5
+     "cache_read": 0.15,
+     "input": 1.5,
+     "output": 7.5
     },
     "id": "accounts/fireworks/routers/kimi-k3-spot",
-    "max_output_tokens": 131072,
+    "max_output_tokens": 1048576,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -638,12 +1107,90 @@
    {
     "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "cache_read": 0.3,
-     "input": 3.0,
-     "output": 15.0
+     "cache_read": 0.45,
+     "input": 4.5,
+     "output": 22.5
+    },
+    "id": "accounts/fireworks/routers/kimi-k3-us",
+    "max_output_tokens": 1048576,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.225,
+     "input": 2.25,
+     "output": 11.25
+    },
+    "id": "accounts/fireworks/routers/kimi-k3-us-spot",
+    "max_output_tokens": 1048576,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.1,
+     "input": 1.0,
+     "output": 5.0
+    },
+    "id": "accounts/fireworks/routers/kimi-k3p1-pro-spot",
+    "max_output_tokens": 1048576,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.5,
+     "input": 5.0,
+     "output": 25.0
+    },
+    "id": "accounts/fireworks/routers/kimi-k3p1-pro-ultrafast",
+    "max_output_tokens": 1048576,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.25,
+     "input": 2.5,
+     "output": 12.5
+    },
+    "id": "accounts/fireworks/routers/kimi-k3p1-pro-us",
+    "max_output_tokens": 1048576,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.125,
+     "input": 1.25,
+     "output": 6.25
+    },
+    "id": "accounts/fireworks/routers/kimi-k3p1-pro-us-spot",
+    "max_output_tokens": 1048576,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.2,
+     "input": 2.0,
+     "output": 10.0
     },
     "id": "accounts/fireworks/routers/kimi-latest",
-    "max_output_tokens": 131072,
+    "max_output_tokens": 1048576,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -657,6 +1204,58 @@
     },
     "id": "accounts/fireworks/routers/minimax-latest",
     "max_output_tokens": 512000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.0075,
+     "input": 0.075,
+     "output": 0.3
+    },
+    "id": "accounts/fireworks/routers/minimax-m3p1-flash-spot",
+    "max_output_tokens": 524288,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.075,
+     "input": 0.625,
+     "output": 2.125
+    },
+    "id": "accounts/fireworks/routers/muse-spark-open-spot",
+    "max_output_tokens": 131072,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 262144,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.06,
+     "input": 0.3,
+     "output": 1.2
+    },
+    "id": "accounts/fireworks/routers/nemotron-3-ultra-nvfp4-spot",
+    "max_output_tokens": 128000,
+    "reasoning": true,
+    "tools": true,
+    "vision": false
+   },
+   {
+    "context_length": 262144,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.005,
+     "input": 0.025,
+     "output": 0.1
+    },
+    "id": "accounts/fireworks/routers/nemotron-lightning-3p5-30b-a3b-spot",
+    "max_output_tokens": 262144,
     "reasoning": true,
     "tools": true,
     "vision": false
@@ -673,11 +1272,24 @@
     "reasoning": true,
     "tools": true,
     "vision": true
+   },
+   {
+    "context_length": 1048573,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.0375,
+     "input": 0.75,
+     "output": 2.25
+    },
+    "id": "accounts/fireworks/routers/qwen4-max-spot",
+    "max_output_tokens": 262144,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
    }
   ],
   "gemini-openai": [
    {
-    "context_length": 131072,
+    "context_length": 1048576,
     "cost_per_mtok_usd": {
      "cache_read": 0.2,
      "input": 2.0,
@@ -690,7 +1302,7 @@
     "vision": true
    },
    {
-    "context_length": 131072,
+    "context_length": 1048576,
     "cost_per_mtok_usd": {
      "cache_read": 0.2,
      "input": 2.0,
@@ -698,18 +1310,6 @@
     },
     "id": "deep-research-preview-04-2026",
     "max_output_tokens": 65536,
-    "reasoning": true,
-    "tools": true,
-    "vision": true
-   },
-   {
-    "context_length": 128000,
-    "cost_per_mtok_usd": {
-     "input": 1.25,
-     "output": 10.0
-    },
-    "id": "gemini-2.5-computer-use-preview-10-2025",
-    "max_output_tokens": 64000,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -728,11 +1328,10 @@
     "vision": true
    },
    {
-    "context_length": 32768,
+    "context_length": 65536,
     "cost_per_mtok_usd": {
-     "cache_read": 0.075,
      "input": 0.3,
-     "output": 30.0
+     "output": 2.5
     },
     "id": "gemini-2.5-flash-image",
     "max_output_tokens": 32768,
@@ -756,9 +1355,9 @@
    {
     "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "cache_read": 0.125,
-     "input": 1.25,
-     "output": 10.0
+     "cache_read": 0.15,
+     "input": 1.5,
+     "output": 7.5
     },
     "id": "gemini-2.5-pro",
     "max_output_tokens": 65536,
@@ -783,7 +1382,7 @@
     "context_length": 65536,
     "cost_per_mtok_usd": {
      "input": 2.0,
-     "output": 120.0
+     "output": 12.0
     },
     "id": "gemini-3-pro-image",
     "max_output_tokens": 32768,
@@ -794,35 +1393,11 @@
    {
     "context_length": 131072,
     "cost_per_mtok_usd": {
-     "input": 2.0,
-     "output": 120.0
-    },
-    "id": "gemini-3-pro-image-preview",
-    "max_output_tokens": 32768,
-    "reasoning": true,
-    "tools": false,
-    "vision": true
-   },
-   {
-    "context_length": 131072,
-    "cost_per_mtok_usd": {
      "input": 0.5,
-     "output": 60.0
+     "output": 3.0
     },
     "id": "gemini-3.1-flash-image",
     "max_output_tokens": 32768,
-    "reasoning": true,
-    "tools": false,
-    "vision": true
-   },
-   {
-    "context_length": 65536,
-    "cost_per_mtok_usd": {
-     "input": 0.5,
-     "output": 60.0
-    },
-    "id": "gemini-3.1-flash-image-preview",
-    "max_output_tokens": 65536,
     "reasoning": true,
     "tools": false,
     "vision": true
@@ -844,25 +1419,12 @@
     "context_length": 65536,
     "cost_per_mtok_usd": {
      "input": 0.25,
-     "output": 30.0
+     "output": 1.5
     },
     "id": "gemini-3.1-flash-lite-image",
     "max_output_tokens": 4096,
     "reasoning": true,
-    "tools": true,
-    "vision": true
-   },
-   {
-    "context_length": 1048576,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.025,
-     "input": 0.25,
-     "output": 1.5
-    },
-    "id": "gemini-3.1-flash-lite-preview",
-    "max_output_tokens": 65536,
-    "reasoning": true,
-    "tools": true,
+    "tools": false,
     "vision": true
    },
    {
@@ -908,7 +1470,7 @@
     "cost_per_mtok_usd": {
      "cache_read": 0.15,
      "input": 1.5,
-     "output": 9.0
+     "output": 7.5
     },
     "id": "gemini-3.5-flash",
     "max_output_tokens": 65536,
@@ -944,9 +1506,9 @@
    {
     "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "cache_read": 0.075,
-     "input": 0.75,
-     "output": 3.75
+     "cache_read": 0.15,
+     "input": 1.5,
+     "output": 7.5
     },
     "id": "gemini-3.6-flash",
     "max_output_tokens": 65536,
@@ -957,9 +1519,9 @@
    {
     "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "cache_read": 0.075,
-     "input": 0.75,
-     "output": 3.75
+     "cache_read": 0.15,
+     "input": 1.5,
+     "output": 7.5
     },
     "id": "gemini-3.7-flash",
     "max_output_tokens": 65536,
@@ -970,9 +1532,9 @@
    {
     "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "cache_read": 0.075,
-     "input": 0.75,
-     "output": 3.75
+     "cache_read": 0.15,
+     "input": 1.5,
+     "output": 7.5
     },
     "id": "gemini-3.8-flash",
     "max_output_tokens": 65536,
@@ -983,12 +1545,51 @@
    {
     "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "cache_read": 0.1,
-     "input": 2.0,
-     "output": 10.0
+     "cache_read": 0.2,
+     "input": 4.0,
+     "output": 20.0
     },
     "id": "gemini-4-argon",
-    "max_output_tokens": 32768,
+    "max_output_tokens": 65536,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.2,
+     "input": 4.0,
+     "output": 20.0
+    },
+    "id": "gemini-4-carbon",
+    "max_output_tokens": 65536,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.075,
+     "input": 1.5,
+     "output": 7.5
+    },
+    "id": "gemini-4-hydrogen",
+    "max_output_tokens": 65536,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.15,
+     "input": 3.0,
+     "output": 15.0
+    },
+    "id": "gemini-4-neon",
+    "max_output_tokens": 65536,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -1020,9 +1621,9 @@
    {
     "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "cache_read": 0.075,
-     "input": 0.75,
-     "output": 3.75
+     "cache_read": 0.15,
+     "input": 1.5,
+     "output": 7.5
     },
     "id": "gemini-flash-latest",
     "max_output_tokens": 65536,
@@ -1046,6 +1647,19 @@
    {
     "context_length": 1048576,
     "cost_per_mtok_usd": {
+     "cache_read": 0.075,
+     "input": 1.5,
+     "output": 7.5
+    },
+    "id": "gemini-helium",
+    "max_output_tokens": 65536,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
      "cache_read": 0.2,
      "input": 2.0,
      "output": 12.0
@@ -1058,6 +1672,10 @@
    },
    {
     "context_length": 262144,
+    "cost_per_mtok_usd": {
+     "input": 0.0,
+     "output": 0.0
+    },
     "id": "gemma-4-26b-a4b-it",
     "max_output_tokens": 32768,
     "reasoning": true,
@@ -1066,6 +1684,10 @@
    },
    {
     "context_length": 262144,
+    "cost_per_mtok_usd": {
+     "input": 0.0,
+     "output": 0.0
+    },
     "id": "gemma-4-31b-it",
     "max_output_tokens": 32768,
     "reasoning": true,
@@ -1073,11 +1695,7 @@
     "vision": true
    },
    {
-    "context_length": 1048576,
-    "cost_per_mtok_usd": {
-     "input": 0.0,
-     "output": 0.0
-    },
+    "context_length": 131072,
     "id": "lyria-3-clip-preview",
     "max_output_tokens": 65536,
     "reasoning": false,
@@ -1085,11 +1703,7 @@
     "vision": true
    },
    {
-    "context_length": 1048576,
-    "cost_per_mtok_usd": {
-     "input": 0.0,
-     "output": 0.0
-    },
+    "context_length": 131072,
     "id": "lyria-3-pro-preview",
     "max_output_tokens": 65536,
     "reasoning": false,
@@ -1108,30 +1722,6 @@
     "max_output_tokens": 4096,
     "reasoning": false,
     "tools": false,
-    "vision": false
-   },
-   {
-    "context_length": 131072,
-    "cost_per_mtok_usd": {
-     "input": 0.05,
-     "output": 0.08
-    },
-    "id": "llama-3.1-8b-instant",
-    "max_output_tokens": 131072,
-    "reasoning": false,
-    "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 131072,
-    "cost_per_mtok_usd": {
-     "input": 0.59,
-     "output": 0.79
-    },
-    "id": "llama-3.3-70b-versatile",
-    "max_output_tokens": 32768,
-    "reasoning": false,
-    "tools": true,
     "vision": false
    },
    {
@@ -1161,9 +1751,9 @@
    {
     "context_length": 131072,
     "cost_per_mtok_usd": {
-     "cache_read": 0.075,
-     "input": 0.15,
-     "output": 0.6
+     "cache_read": 0.17,
+     "input": 0.33,
+     "output": 0.71
     },
     "id": "openai/gpt-oss-120b",
     "max_output_tokens": 65536,
@@ -1174,9 +1764,9 @@
    {
     "context_length": 131072,
     "cost_per_mtok_usd": {
-     "cache_read": 0.0375,
-     "input": 0.075,
-     "output": 0.3
+     "cache_read": 0.09,
+     "input": 0.17,
+     "output": 0.36
     },
     "id": "openai/gpt-oss-20b",
     "max_output_tokens": 65536,
@@ -1187,28 +1777,15 @@
    {
     "context_length": 131072,
     "cost_per_mtok_usd": {
-     "cache_read": 0.0375,
-     "input": 0.075,
-     "output": 0.3
+     "cache_read": 0.09,
+     "input": 0.17,
+     "output": 0.36
     },
     "id": "openai/gpt-oss-safeguard-20b",
     "max_output_tokens": 65536,
     "reasoning": true,
     "tools": true,
     "vision": false
-   },
-   {
-    "context_length": 131072,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.3,
-     "input": 0.6,
-     "output": 3.0
-    },
-    "id": "qwen/qwen3.6-27b",
-    "max_output_tokens": 16384,
-    "reasoning": true,
-    "tools": true,
-    "vision": true
    },
    {
     "context_length": 131072,
@@ -1267,73 +1844,13 @@
     "vision": false
    },
    {
-    "context_length": 262144,
-    "cost_per_mtok_usd": {
-     "input": 0.4,
-     "output": 2.0
-    },
-    "id": "devstral-2512",
-    "max_output_tokens": 262144,
-    "reasoning": false,
-    "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 262144,
-    "cost_per_mtok_usd": {
-     "input": 0.4,
-     "output": 2.0
-    },
-    "id": "devstral-latest",
-    "max_output_tokens": 262144,
-    "reasoning": false,
-    "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 262144,
-    "cost_per_mtok_usd": {
-     "input": 0.4,
-     "output": 2.0
-    },
-    "id": "devstral-medium-latest",
-    "max_output_tokens": 262144,
-    "reasoning": false,
-    "tools": true,
-    "vision": false
-   },
-   {
     "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "cache_read": 0.14,
-     "input": 1.4,
-     "output": 4.4
+     "cache_read": 0.007,
+     "input": 0.3,
+     "output": 1.2
     },
-    "id": "glm-5-2",
-    "max_output_tokens": 131072,
-    "reasoning": true,
-    "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 256000,
-    "cost_per_mtok_usd": {
-     "input": 0.0,
-     "output": 0.0
-    },
-    "id": "labs-devstral-small-2512",
-    "max_output_tokens": 256000,
-    "reasoning": false,
-    "tools": true,
-    "vision": true
-   },
-   {
-    "context_length": 262144,
-    "cost_per_mtok_usd": {
-     "input": 0.0,
-     "output": 0.0
-    },
-    "id": "labs-leanstral-1-5-1",
+    "id": "deepseek-v4-1-flash-1017",
     "max_output_tokens": 128000,
     "reasoning": true,
     "tools": true,
@@ -1342,11 +1859,12 @@
    {
     "context_length": 262144,
     "cost_per_mtok_usd": {
-     "input": 2.0,
-     "output": 5.0
+     "cache_read": 0.15,
+     "input": 1.5,
+     "output": 7.5
     },
     "id": "magistral-medium-latest",
-    "max_output_tokens": 16384,
+    "max_output_tokens": 262144,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -1359,6 +1877,19 @@
      "output": 0.2
     },
     "id": "ministral-14b-2512",
+    "max_output_tokens": 262144,
+    "reasoning": false,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 262144,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.02,
+     "input": 0.2,
+     "output": 0.2
+    },
+    "id": "ministral-14b-latest",
     "max_output_tokens": 262144,
     "reasoning": false,
     "tools": true,
@@ -1385,7 +1916,7 @@
      "output": 0.1
     },
     "id": "ministral-3b-latest",
-    "max_output_tokens": 128000,
+    "max_output_tokens": 131072,
     "reasoning": false,
     "tools": true,
     "vision": true
@@ -1411,14 +1942,41 @@
      "output": 0.15
     },
     "id": "ministral-8b-latest",
-    "max_output_tokens": 128000,
+    "max_output_tokens": 262144,
     "reasoning": false,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.025,
+     "input": 0.21,
+     "output": 0.6
+    },
+    "id": "mistral-5-flash",
+    "max_output_tokens": 256000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.0125,
+     "input": 0.105,
+     "output": 0.3
+    },
+    "id": "mistral-5-nano",
+    "max_output_tokens": 256000,
+    "reasoning": true,
     "tools": true,
     "vision": true
    },
    {
     "context_length": 8000,
     "cost_per_mtok_usd": {
+     "cache_read": 0.01,
      "input": 0.1,
      "output": 0.0
     },
@@ -1444,9 +2002,9 @@
    {
     "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "cache_read": 0.14,
-     "input": 1.36,
-     "output": 4.18
+     "cache_read": 0.07,
+     "input": 0.7,
+     "output": 2.1
     },
     "id": "mistral-large-4",
     "max_output_tokens": 262144,
@@ -1455,39 +2013,15 @@
     "vision": true
    },
    {
-    "context_length": 262144,
+    "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "cache_read": 0.05,
-     "input": 0.5,
-     "output": 1.5
+     "cache_read": 0.07,
+     "input": 0.7,
+     "output": 2.1
     },
     "id": "mistral-large-latest",
     "max_output_tokens": 262144,
-    "reasoning": false,
-    "tools": true,
-    "vision": true
-   },
-   {
-    "context_length": 131072,
-    "cost_per_mtok_usd": {
-     "input": 0.4,
-     "output": 2.0
-    },
-    "id": "mistral-medium-2505",
-    "max_output_tokens": 131072,
-    "reasoning": false,
-    "tools": true,
-    "vision": true
-   },
-   {
-    "context_length": 262144,
-    "cost_per_mtok_usd": {
-     "input": 0.4,
-     "output": 2.0
-    },
-    "id": "mistral-medium-2508",
-    "max_output_tokens": 262144,
-    "reasoning": false,
+    "reasoning": true,
     "tools": true,
     "vision": true
    },
@@ -1518,18 +2052,6 @@
     "vision": true
    },
    {
-    "context_length": 128000,
-    "cost_per_mtok_usd": {
-     "input": 0.1,
-     "output": 0.3
-    },
-    "id": "mistral-small-2506",
-    "max_output_tokens": 16384,
-    "reasoning": false,
-    "tools": true,
-    "vision": true
-   },
-   {
     "context_length": 262144,
     "cost_per_mtok_usd": {
      "cache_read": 0.015,
@@ -1556,34 +2078,11 @@
     "vision": true
    },
    {
-    "context_length": 128000,
-    "cost_per_mtok_usd": {
-     "input": 0.15,
-     "output": 0.15
-    },
-    "id": "open-mistral-nemo",
-    "max_output_tokens": 128000,
-    "reasoning": false,
-    "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 128000,
-    "cost_per_mtok_usd": {
-     "input": 0.15,
-     "output": 0.15
-    },
-    "id": "pixtral-12b",
-    "max_output_tokens": 128000,
-    "reasoning": false,
-    "tools": true,
-    "vision": true
-   },
-   {
     "context_length": 32768,
     "cost_per_mtok_usd": {
+     "cache_read": 0.01,
      "input": 0.1,
-     "output": 0.4
+     "output": 0.3
     },
     "id": "voxtral-small-2507",
     "max_output_tokens": 32000,
@@ -1594,25 +2093,13 @@
    {
     "context_length": 32768,
     "cost_per_mtok_usd": {
+     "cache_read": 0.01,
      "input": 0.1,
-     "output": 0.4
+     "output": 0.3
     },
     "id": "voxtral-small-latest",
     "max_output_tokens": 32000,
     "reasoning": false,
-    "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 1048576,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.14,
-     "input": 1.4,
-     "output": 4.4
-    },
-    "id": "zai-glm-5-2",
-    "max_output_tokens": 131072,
-    "reasoning": true,
     "tools": true,
     "vision": false
    },
@@ -1641,46 +2128,22 @@
     "reasoning": true,
     "tools": true,
     "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.18,
+     "input": 1.4,
+     "output": 4.4
+    },
+    "id": "zai-glm-5-4",
+    "max_output_tokens": 128000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
    }
   ],
   "openai-api": [
-   {
-    "context_length": 16385,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.0,
-     "input": 0.5,
-     "output": 1.5
-    },
-    "id": "gpt-3.5-turbo",
-    "max_output_tokens": 4096,
-    "reasoning": false,
-    "tools": false,
-    "vision": false
-   },
-   {
-    "context_length": 8192,
-    "cost_per_mtok_usd": {
-     "input": 30.0,
-     "output": 60.0
-    },
-    "id": "gpt-4",
-    "max_output_tokens": 8192,
-    "reasoning": false,
-    "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 128000,
-    "cost_per_mtok_usd": {
-     "input": 10.0,
-     "output": 30.0
-    },
-    "id": "gpt-4-turbo",
-    "max_output_tokens": 4096,
-    "reasoning": false,
-    "tools": true,
-    "vision": true
-   },
    {
     "context_length": 1047576,
     "cost_per_mtok_usd": {
@@ -1708,19 +2171,6 @@
     "vision": true
    },
    {
-    "context_length": 1047576,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.025,
-     "input": 0.1,
-     "output": 0.4
-    },
-    "id": "gpt-4.1-nano",
-    "max_output_tokens": 32768,
-    "reasoning": false,
-    "tools": true,
-    "vision": true
-   },
-   {
     "context_length": 128000,
     "cost_per_mtok_usd": {
      "cache_read": 1.25,
@@ -1729,18 +2179,6 @@
     },
     "id": "gpt-4o",
     "max_output_tokens": 16384,
-    "reasoning": false,
-    "tools": true,
-    "vision": true
-   },
-   {
-    "context_length": 128000,
-    "cost_per_mtok_usd": {
-     "input": 5.0,
-     "output": 15.0
-    },
-    "id": "gpt-4o-2024-05-13",
-    "max_output_tokens": 4096,
     "reasoning": false,
     "tools": true,
     "vision": true
@@ -1791,57 +2229,6 @@
      "input": 1.25,
      "output": 10.0
     },
-    "id": "gpt-5",
-    "max_output_tokens": 128000,
-    "reasoning": true,
-    "tools": true,
-    "vision": true
-   },
-   {
-    "context_length": 400000,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.025,
-     "input": 0.25,
-     "output": 2.0
-    },
-    "id": "gpt-5-mini",
-    "max_output_tokens": 128000,
-    "reasoning": true,
-    "tools": true,
-    "vision": true
-   },
-   {
-    "context_length": 400000,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.005,
-     "input": 0.05,
-     "output": 0.4
-    },
-    "id": "gpt-5-nano",
-    "max_output_tokens": 128000,
-    "reasoning": true,
-    "tools": true,
-    "vision": true
-   },
-   {
-    "context_length": 400000,
-    "cost_per_mtok_usd": {
-     "input": 15.0,
-     "output": 120.0
-    },
-    "id": "gpt-5-pro",
-    "max_output_tokens": 272000,
-    "reasoning": true,
-    "tools": true,
-    "vision": true
-   },
-   {
-    "context_length": 400000,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.125,
-     "input": 1.25,
-     "output": 10.0
-    },
     "id": "gpt-5.1",
     "max_output_tokens": 128000,
     "reasoning": true,
@@ -1882,19 +2269,6 @@
     },
     "id": "gpt-5.3-codex",
     "max_output_tokens": 128000,
-    "reasoning": true,
-    "tools": true,
-    "vision": true
-   },
-   {
-    "context_length": 128000,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.175,
-     "input": 1.75,
-     "output": 14.0
-    },
-    "id": "gpt-5.3-codex-spark",
-    "max_output_tokens": 32000,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -1978,10 +2352,10 @@
    {
     "context_length": 1050000,
     "cost_per_mtok_usd": {
-     "cache_read": 0.4,
-     "cache_write": 5.0,
-     "input": 4.0,
-     "output": 20.0
+     "cache_read": 0.5,
+     "cache_write": 6.25,
+     "input": 5.0,
+     "output": 30.0
     },
     "id": "gpt-5.6",
     "max_output_tokens": 128000,
@@ -2006,10 +2380,10 @@
    {
     "context_length": 1050000,
     "cost_per_mtok_usd": {
-     "cache_read": 0.4,
-     "cache_write": 5.0,
-     "input": 4.0,
-     "output": 20.0
+     "cache_read": 0.5,
+     "cache_write": 6.25,
+     "input": 5.0,
+     "output": 30.0
     },
     "id": "gpt-5.6-sol",
     "max_output_tokens": 128000,
@@ -2048,12 +2422,39 @@
    {
     "context_length": 1050000,
     "cost_per_mtok_usd": {
+     "cache_read": 1.0,
+     "input": 10.0,
+     "output": 50.0
+    },
+    "id": "gpt-6-astra-healthcare",
+    "max_output_tokens": 128000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1050000,
+    "cost_per_mtok_usd": {
      "cache_read": 0.01,
      "cache_write": 0.125,
      "input": 0.1,
      "output": 0.5
     },
     "id": "gpt-6-luna",
+    "max_output_tokens": 128000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1050000,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.01,
+     "cache_write": 0.125,
+     "input": 0.1,
+     "output": 0.5
+    },
+    "id": "gpt-6-luna-healthcare",
     "max_output_tokens": 128000,
     "reasoning": true,
     "tools": true,
@@ -2090,10 +2491,135 @@
    {
     "context_length": 1050000,
     "cost_per_mtok_usd": {
+     "cache_read": 0.1,
+     "input": 2.0,
+     "output": 10.0
+    },
+    "id": "gpt-6.1-sol-healthcare",
+    "max_output_tokens": 128000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1050000,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.05,
+     "cache_write": 1.25,
+     "input": 1.0,
+     "output": 5.0
+    },
+    "id": "gpt-6.1-terra",
+    "max_output_tokens": 128000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1050000,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.05,
+     "cache_write": 1.25,
+     "input": 1.0,
+     "output": 5.0
+    },
+    "id": "gpt-6.1-terra-healthcare",
+    "max_output_tokens": 128000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1050000,
+    "cost_per_mtok_usd": {
      "cache_read": 0.4,
-     "cache_write": 5.0,
-     "input": 4.0,
-     "output": 20.0
+     "cache_write": 10.0,
+     "input": 8.0,
+     "output": 40.0
+    },
+    "id": "gpt-6.2-astra",
+    "max_output_tokens": 128000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1050000,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.4,
+     "cache_write": 10.0,
+     "input": 8.0,
+     "output": 40.0
+    },
+    "id": "gpt-6.2-astra-healthcare",
+    "max_output_tokens": 128000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1050000,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.1,
+     "cache_write": 2.5,
+     "input": 2.0,
+     "output": 10.0
+    },
+    "id": "gpt-6.2-sol",
+    "max_output_tokens": 128000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1050000,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.1,
+     "cache_write": 2.5,
+     "input": 2.0,
+     "output": 10.0
+    },
+    "id": "gpt-6.2-sol-healthcare",
+    "max_output_tokens": 128000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1050000,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.4,
+     "cache_write": 10.0,
+     "input": 8.0,
+     "output": 40.0
+    },
+    "id": "gpt-6.3-astra",
+    "max_output_tokens": 128000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1050000,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.4,
+     "cache_write": 10.0,
+     "input": 8.0,
+     "output": 40.0
+    },
+    "id": "gpt-6.3-astra-healthcare",
+    "max_output_tokens": 128000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1050000,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.5,
+     "cache_write": 6.25,
+     "input": 5.0,
+     "output": 30.0
     },
     "id": "gpt-daybreak-blue-latest",
     "max_output_tokens": 128000,
@@ -2111,95 +2637,6 @@
     },
     "id": "gpt-daybreak-red-latest",
     "max_output_tokens": 128000,
-    "reasoning": true,
-    "tools": true,
-    "vision": true
-   },
-   {
-    "context_length": 128000,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.4,
-     "input": 4.0,
-     "output": 24.0
-    },
-    "id": "gpt-realtime-2.1",
-    "max_output_tokens": 32000,
-    "reasoning": true,
-    "tools": true,
-    "vision": true
-   },
-   {
-    "context_length": 200000,
-    "cost_per_mtok_usd": {
-     "cache_read": 7.5,
-     "input": 15.0,
-     "output": 60.0
-    },
-    "id": "o1",
-    "max_output_tokens": 100000,
-    "reasoning": true,
-    "tools": true,
-    "vision": true
-   },
-   {
-    "context_length": 200000,
-    "cost_per_mtok_usd": {
-     "input": 150.0,
-     "output": 600.0
-    },
-    "id": "o1-pro",
-    "max_output_tokens": 100000,
-    "reasoning": true,
-    "tools": true,
-    "vision": true
-   },
-   {
-    "context_length": 200000,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.5,
-     "input": 2.0,
-     "output": 8.0
-    },
-    "id": "o3",
-    "max_output_tokens": 100000,
-    "reasoning": true,
-    "tools": true,
-    "vision": true
-   },
-   {
-    "context_length": 200000,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.55,
-     "input": 1.1,
-     "output": 4.4
-    },
-    "id": "o3-mini",
-    "max_output_tokens": 100000,
-    "reasoning": true,
-    "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 200000,
-    "cost_per_mtok_usd": {
-     "input": 20.0,
-     "output": 80.0
-    },
-    "id": "o3-pro",
-    "max_output_tokens": 100000,
-    "reasoning": true,
-    "tools": true,
-    "vision": true
-   },
-   {
-    "context_length": 200000,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.275,
-     "input": 1.1,
-     "output": 4.4
-    },
-    "id": "o4-mini",
-    "max_output_tokens": 100000,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -2320,10 +2757,36 @@
     "vision": false
    },
    {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.03,
+     "input": 1.0,
+     "output": 3.0
+    },
+    "id": "amazon/ergo-1.0",
+    "max_output_tokens": 131072,
+    "reasoning": true,
+    "tools": true,
+    "vision": false
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.028475,
+     "input": 0.85,
+     "output": 2.65
+    },
+    "id": "amazon/ergo-1.0:tee",
+    "max_output_tokens": 131072,
+    "reasoning": true,
+    "tools": true,
+    "vision": false
+   },
+   {
     "context_length": 1000000,
     "cost_per_mtok_usd": {
-     "input": 0.3,
-     "output": 2.5
+     "input": 0.33,
+     "output": 2.75
     },
     "id": "amazon/nova-2-lite-v1",
     "max_output_tokens": 65535,
@@ -2356,19 +2819,6 @@
     "vision": false
    },
    {
-    "context_length": 1000000,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.625,
-     "input": 2.5,
-     "output": 12.5
-    },
-    "id": "amazon/nova-premier-v1",
-    "max_output_tokens": 32000,
-    "reasoning": false,
-    "tools": true,
-    "vision": true
-   },
-   {
     "context_length": 300000,
     "cost_per_mtok_usd": {
      "input": 0.8,
@@ -2379,18 +2829,6 @@
     "reasoning": false,
     "tools": true,
     "vision": true
-   },
-   {
-    "context_length": 32768,
-    "cost_per_mtok_usd": {
-     "input": 2.5,
-     "output": 5.0
-    },
-    "id": "anthracite-org/magnum-v4-72b",
-    "max_output_tokens": 4096,
-    "reasoning": false,
-    "tools": false,
-    "vision": false
    },
    {
     "context_length": 1000000,
@@ -2415,6 +2853,20 @@
      "output": 50.0
     },
     "id": "anthropic/claude-fable-5.1",
+    "max_output_tokens": 128000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1000000,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.2,
+     "cache_write": 10.0,
+     "input": 8.0,
+     "output": 40.0
+    },
+    "id": "anthropic/claude-fable-5.2",
     "max_output_tokens": 128000,
     "reasoning": true,
     "tools": true,
@@ -2549,6 +3001,20 @@
    {
     "context_length": 1000000,
     "cost_per_mtok_usd": {
+     "cache_read": 0.2,
+     "cache_write": 5.0,
+     "input": 4.0,
+     "output": 20.0
+    },
+    "id": "anthropic/claude-opus-5.6",
+    "max_output_tokens": 128000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1000000,
+    "cost_per_mtok_usd": {
      "cache_read": 0.3,
      "cache_write": 3.75,
      "input": 3.0,
@@ -2603,41 +3069,44 @@
     "vision": true
    },
    {
-    "context_length": 262144,
+    "context_length": 1000000,
     "cost_per_mtok_usd": {
-     "cache_read": 0.06,
-     "input": 0.25,
-     "output": 0.8
+     "cache_read": 0.1,
+     "cache_write": 2.5,
+     "input": 2.0,
+     "output": 10.0
     },
-    "id": "arcee-ai/trinity-large-thinking",
-    "max_output_tokens": 80000,
+    "id": "anthropic/claude-sonnet-5.6",
+    "max_output_tokens": 128000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1024000,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.028,
+     "input": 0.28,
+     "output": 1.13
+    },
+    "id": "baidu/ernie-5.5-flash-preview",
+    "max_output_tokens": 921600,
     "reasoning": true,
     "tools": true,
     "vision": false
    },
    {
-    "context_length": 262144,
+    "context_length": 1024000,
     "cost_per_mtok_usd": {
-     "input": 0.25,
-     "output": 2.0
+     "cache_read": 0.113,
+     "input": 1.13,
+     "output": 3.94
     },
-    "id": "bytedance-seed/seed-1.6",
-    "max_output_tokens": 32768,
+    "id": "baidu/ernie-light-dt-1.0-intl",
+    "max_output_tokens": 131072,
     "reasoning": true,
     "tools": true,
-    "vision": true
-   },
-   {
-    "context_length": 262144,
-    "cost_per_mtok_usd": {
-     "input": 0.075,
-     "output": 0.3
-    },
-    "id": "bytedance-seed/seed-1.6-flash",
-    "max_output_tokens": 32768,
-    "reasoning": true,
-    "tools": true,
-    "vision": true
+    "vision": false
    },
    {
     "context_length": 262144,
@@ -2646,19 +3115,7 @@
      "output": 2.5
     },
     "id": "bytedance-seed/seed-2-1-turbo",
-    "max_output_tokens": 235929,
-    "reasoning": true,
-    "tools": true,
-    "vision": true
-   },
-   {
-    "context_length": 262144,
-    "cost_per_mtok_usd": {
-     "input": 0.5,
-     "output": 3.0
-    },
-    "id": "bytedance-seed/seed-2.0-code",
-    "max_output_tokens": 131072,
+    "max_output_tokens": 262144,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -2703,8 +3160,8 @@
    {
     "context_length": 128000,
     "cost_per_mtok_usd": {
-     "input": 0.2,
-     "output": 0.9
+     "input": 0.1,
+     "output": 0.45
     },
     "id": "cognitivecomputations/dolphin-mistral-24b-venice-edition",
     "max_output_tokens": 8192,
@@ -2721,7 +3178,7 @@
     "id": "cohere/command-a",
     "max_output_tokens": 8192,
     "reasoning": false,
-    "tools": false,
+    "tools": true,
     "vision": false
    },
    {
@@ -2770,18 +3227,6 @@
     "id": "cohere/command-r7b-12-2024",
     "max_output_tokens": 4000,
     "reasoning": false,
-    "tools": false,
-    "vision": false
-   },
-   {
-    "context_length": 256000,
-    "cost_per_mtok_usd": {
-     "input": 0.0,
-     "output": 0.0
-    },
-    "id": "cohere/north-mini-code:free",
-    "max_output_tokens": 64000,
-    "reasoning": true,
     "tools": true,
     "vision": false
    },
@@ -2800,12 +3245,11 @@
    {
     "context_length": 163840,
     "cost_per_mtok_usd": {
-     "cache_read": 0.11,
-     "input": 0.29,
-     "output": 1.14
+     "input": 0.25,
+     "output": 1.0
     },
     "id": "deepseek/deepseek-chat-v3-0324",
-    "max_output_tokens": 115200,
+    "max_output_tokens": 147456,
     "reasoning": false,
     "tools": true,
     "vision": false
@@ -2843,7 +3287,7 @@
      "output": 1.0
     },
     "id": "deepseek/deepseek-v3.1-terminus",
-    "max_output_tokens": 147456,
+    "max_output_tokens": 163840,
     "reasoning": true,
     "tools": true,
     "vision": false
@@ -2851,12 +3295,12 @@
    {
     "context_length": 163840,
     "cost_per_mtok_usd": {
-     "cache_read": 0.028,
-     "input": 0.28,
-     "output": 0.42
+     "cache_read": 0.13,
+     "input": 0.26,
+     "output": 0.38
     },
     "id": "deepseek/deepseek-v3.2",
-    "max_output_tokens": 65536,
+    "max_output_tokens": 64000,
     "reasoning": true,
     "tools": true,
     "vision": false
@@ -2868,7 +3312,7 @@
      "output": 0.41
     },
     "id": "deepseek/deepseek-v3.2-exp",
-    "max_output_tokens": 147456,
+    "max_output_tokens": 163840,
     "reasoning": true,
     "tools": true,
     "vision": false
@@ -2876,12 +3320,12 @@
    {
     "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "cache_read": 0.0182,
-     "input": 0.091,
-     "output": 0.182
+     "cache_read": 0.018,
+     "input": 0.09,
+     "output": 0.18
     },
     "id": "deepseek/deepseek-v4-flash",
-    "max_output_tokens": 943717,
+    "max_output_tokens": 393216,
     "reasoning": true,
     "tools": true,
     "vision": false
@@ -2889,12 +3333,12 @@
    {
     "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "cache_read": 0.001414,
-     "input": 0.04444,
-     "output": 0.13332
+     "cache_read": 0.015,
+     "input": 0.06,
+     "output": 0.18
     },
     "id": "deepseek/deepseek-v4-flash-0731",
-    "max_output_tokens": 131072,
+    "max_output_tokens": 384000,
     "reasoning": true,
     "tools": true,
     "vision": false
@@ -2902,7 +3346,7 @@
    {
     "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "cache_read": 0.00686,
+     "cache_read": 0.0069,
      "input": 0.2156,
      "output": 0.6468
     },
@@ -2915,12 +3359,12 @@
    {
     "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "cache_read": 0.0174,
-     "input": 0.2088,
-     "output": 0.4176
+     "cache_read": 0.2,
+     "input": 0.89,
+     "output": 1.5069
     },
     "id": "deepseek/deepseek-v4-pro",
-    "max_output_tokens": 384000,
+    "max_output_tokens": 393216,
     "reasoning": true,
     "tools": true,
     "vision": false
@@ -2928,9 +3372,9 @@
    {
     "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "cache_read": 0.022,
-     "input": 0.66,
-     "output": 1.98
+     "cache_read": 0.044,
+     "input": 1.32,
+     "output": 3.96
     },
     "id": "deepseek/deepseek-v4-pro-0813",
     "max_output_tokens": 393216,
@@ -2941,12 +3385,12 @@
    {
     "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "cache_read": 0.015,
-     "input": 0.02,
-     "output": 1.0
+     "cache_read": 0.018,
+     "input": 0.05,
+     "output": 0.24
     },
     "id": "deepseek/deepseek-v4.1-flash",
-    "max_output_tokens": 943718,
+    "max_output_tokens": 384000,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -2954,24 +3398,51 @@
    {
     "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "cache_read": 0.003,
-     "input": 0.15,
-     "output": 0.6
+     "cache_read": 0.0111,
+     "input": 0.04,
+     "output": 0.3
     },
     "id": "deepseek/deepseek-v4.1-flash-1017",
-    "max_output_tokens": 393216,
+    "max_output_tokens": 384000,
     "reasoning": true,
     "tools": true,
     "vision": true
    },
    {
-    "context_length": 512000,
+    "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "input": 0.0,
-     "output": 0.0
+     "cache_read": 0.0021,
+     "input": 0.21,
+     "output": 1.1
     },
-    "id": "dots-studio/dots-3-note-preview:free",
-    "max_output_tokens": 460800,
+    "id": "deepseek/deepseek-v4.1-flash-1017:tee",
+    "max_output_tokens": 65536,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.018,
+     "input": 0.02,
+     "output": 0.1
+    },
+    "id": "deepseek/deepseek-v4.1-flash-1214",
+    "max_output_tokens": 384000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.0021,
+     "input": 0.21,
+     "output": 1.1
+    },
+    "id": "deepseek/deepseek-v4.1-flash-1214:tee",
+    "max_output_tokens": 65536,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -2997,21 +3468,7 @@
      "output": 15.0
     },
     "id": "fireworks/ember-1",
-    "max_output_tokens": 943718,
-    "reasoning": true,
-    "tools": true,
-    "vision": true
-   },
-   {
-    "context_length": 1048576,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.03,
-     "cache_write": 0.083333,
-     "input": 0.3,
-     "output": 2.5
-    },
-    "id": "google/gemini-2.5-flash",
-    "max_output_tokens": 65535,
+    "max_output_tokens": 131072,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -3040,20 +3497,6 @@
     },
     "id": "google/gemini-2.5-flash-lite",
     "max_output_tokens": 65535,
-    "reasoning": true,
-    "tools": true,
-    "vision": true
-   },
-   {
-    "context_length": 1048576,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.125,
-     "cache_write": 0.375,
-     "input": 1.25,
-     "output": 10.0
-    },
-    "id": "google/gemini-2.5-pro",
-    "max_output_tokens": 65536,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -3133,7 +3576,7 @@
      "output": 3.0
     },
     "id": "google/gemini-3.1-flash-image-preview",
-    "max_output_tokens": 58982,
+    "max_output_tokens": 65536,
     "reasoning": true,
     "tools": false,
     "vision": true
@@ -3159,7 +3602,7 @@
      "output": 1.5
     },
     "id": "google/gemini-3.1-flash-lite-image",
-    "max_output_tokens": 58982,
+    "max_output_tokens": 4096,
     "reasoning": true,
     "tools": false,
     "vision": true
@@ -3265,10 +3708,10 @@
    {
     "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "cache_read": 0.0825,
+     "cache_read": 0.075,
      "cache_write": 0.041667,
-     "input": 0.825,
-     "output": 4.125
+     "input": 0.75,
+     "output": 3.75
     },
     "id": "google/gemini-3.8-flash",
     "max_output_tokens": 65536,
@@ -3279,13 +3722,64 @@
    {
     "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "cache_read": 0.1,
-     "cache_write": 0.1875,
-     "input": 2.0,
-     "output": 10.0
+     "cache_read": 0.2,
+     "input": 4.0,
+     "output": 20.0
     },
     "id": "google/gemini-4-argon",
-    "max_output_tokens": 943718,
+    "max_output_tokens": 65536,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.2,
+     "input": 4.0,
+     "output": 20.0
+    },
+    "id": "google/gemini-4-carbon",
+    "max_output_tokens": 65536,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.075,
+     "input": 1.5,
+     "output": 7.5
+    },
+    "id": "google/gemini-4-hydrogen",
+    "max_output_tokens": 65536,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.15,
+     "input": 3.0,
+     "output": 15.0
+    },
+    "id": "google/gemini-4-neon",
+    "max_output_tokens": 65536,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.075,
+     "input": 1.5,
+     "output": 7.5
+    },
+    "id": "google/gemini-helium",
+    "max_output_tokens": 65536,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -3297,9 +3791,45 @@
      "output": 7.5
     },
     "id": "google/gemini-nano-banana-2.1",
-    "max_output_tokens": 58982,
+    "max_output_tokens": 32768,
     "reasoning": true,
     "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 131072,
+    "cost_per_mtok_usd": {
+     "input": 1.5,
+     "output": 7.5
+    },
+    "id": "google/gemini-nano-banana-3",
+    "max_output_tokens": 65536,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 131072,
+    "cost_per_mtok_usd": {
+     "input": 1.5,
+     "output": 9.0
+    },
+    "id": "google/gemini-omni-1.1-flash",
+    "max_output_tokens": 65536,
+    "reasoning": true,
+    "tools": false,
+    "vision": true
+   },
+   {
+    "context_length": 131072,
+    "cost_per_mtok_usd": {
+     "input": 1.5,
+     "output": 9.0
+    },
+    "id": "google/gemini-omni-1.2-flash",
+    "max_output_tokens": 65536,
+    "reasoning": true,
+    "tools": false,
     "vision": true
    },
    {
@@ -3329,12 +3859,11 @@
    {
     "context_length": 131072,
     "cost_per_mtok_usd": {
-     "cache_read": 0.04,
      "input": 0.08,
-     "output": 0.35
+     "output": 0.16
     },
     "id": "google/gemma-3-27b-it",
-    "max_output_tokens": 117964,
+    "max_output_tokens": 16384,
     "reasoning": false,
     "tools": true,
     "vision": true
@@ -3342,12 +3871,11 @@
    {
     "context_length": 131072,
     "cost_per_mtok_usd": {
-     "cache_read": 0.02,
-     "input": 0.04,
-     "output": 0.05
+     "input": 0.05,
+     "output": 0.1
     },
     "id": "google/gemma-3-4b-it",
-    "max_output_tokens": 117964,
+    "max_output_tokens": 16384,
     "reasoning": false,
     "tools": false,
     "vision": true
@@ -3356,11 +3884,11 @@
     "context_length": 262144,
     "cost_per_mtok_usd": {
      "cache_read": 0.0375,
-     "input": 0.0675,
+     "input": 0.075,
      "output": 0.225
     },
     "id": "google/gemma-4-26b-a4b-it",
-    "max_output_tokens": 235929,
+    "max_output_tokens": 32768,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -3380,8 +3908,22 @@
    {
     "context_length": 262144,
     "cost_per_mtok_usd": {
-     "input": 0.2,
-     "output": 0.4
+     "cache_read": 0.00864,
+     "input": 0.032,
+     "output": 0.117
+    },
+    "id": "google/gemma-4-26b-a4b-it:tee",
+    "max_output_tokens": 32768,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 262144,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.034,
+     "input": 0.069,
+     "output": 0.115
     },
     "id": "google/gemma-4-31b-it",
     "max_output_tokens": 16384,
@@ -3396,6 +3938,19 @@
      "output": 0.0
     },
     "id": "google/gemma-4-31b-it:free",
+    "max_output_tokens": 32768,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 262144,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.05664,
+     "input": 0.096,
+     "output": 0.296
+    },
+    "id": "google/gemma-4-31b-it:tee",
     "max_output_tokens": 32768,
     "reasoning": true,
     "tools": true,
@@ -3426,25 +3981,25 @@
     "vision": true
    },
    {
-    "context_length": 8192,
+    "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "input": 0.08,
-     "output": 0.11
+     "input": 0.0,
+     "output": 0.0
     },
-    "id": "gryphe/mythomax-l2-13b",
-    "max_output_tokens": 3686,
+    "id": "google/lyria-4",
+    "max_output_tokens": 65536,
     "reasoning": false,
     "tools": false,
     "vision": false
    },
    {
-    "context_length": 131000,
+    "context_length": 4096,
     "cost_per_mtok_usd": {
-     "input": 0.017,
-     "output": 0.112
+     "input": 0.08,
+     "output": 0.11
     },
-    "id": "ibm-granite/granite-4.0-h-micro",
-    "max_output_tokens": 117900,
+    "id": "gryphe/mythomax-l2-13b",
+    "max_output_tokens": 3200,
     "reasoning": false,
     "tools": false,
     "vision": false
@@ -3454,7 +4009,7 @@
     "cost_per_mtok_usd": {
      "cache_read": 0.015,
      "input": 0.06,
-     "output": 0.25
+     "output": 0.15
     },
     "id": "ibm-granite/granite-4.2-8b",
     "max_output_tokens": 117964,
@@ -3463,40 +4018,14 @@
     "vision": false
    },
    {
-    "context_length": 128000,
+    "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "cache_read": 0.025,
-     "input": 0.25,
-     "output": 0.75
+     "cache_read": 0.015,
+     "input": 0.075,
+     "output": 0.225
     },
-    "id": "inception/mercury-2",
-    "max_output_tokens": 50000,
-    "reasoning": true,
-    "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 260000,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.004,
-     "input": 0.04,
-     "output": 0.15
-    },
-    "id": "inception/mercury-2.5",
-    "max_output_tokens": 65536,
-    "reasoning": true,
-    "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 1000000,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.01,
-     "input": 0.1,
-     "output": 0.35
-    },
-    "id": "inception/mercury-3",
-    "max_output_tokens": 131072,
+    "id": "inclusionai/ling-3.1-flash",
+    "max_output_tokens": 262144,
     "reasoning": true,
     "tools": true,
     "vision": false
@@ -3504,24 +4033,11 @@
    {
     "context_length": 262144,
     "cost_per_mtok_usd": {
-     "cache_read": 0.0042,
-     "input": 0.021,
-     "output": 0.063
+     "cache_read": 0.05,
+     "input": 0.5,
+     "output": 1.0
     },
-    "id": "inclusionai/ling-3.0-flash",
-    "max_output_tokens": 32768,
-    "reasoning": true,
-    "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 131072,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.012,
-     "input": 0.06,
-     "output": 0.18
-    },
-    "id": "inclusionai/ling-3.0-flash-vl",
+    "id": "inclusionai/ling-3.2-air",
     "max_output_tokens": 32768,
     "reasoning": true,
     "tools": true,
@@ -3530,15 +4046,28 @@
    {
     "context_length": 262144,
     "cost_per_mtok_usd": {
-     "cache_read": 0.015,
-     "input": 0.075,
-     "output": 0.225
+     "cache_read": 0.06,
+     "input": 0.3,
+     "output": 0.9
     },
-    "id": "inclusionai/ling-3.1-flash",
-    "max_output_tokens": 235929,
+    "id": "inclusionai/ling-3.2-flash",
+    "max_output_tokens": 32768,
     "reasoning": true,
     "tools": true,
-    "vision": false
+    "vision": true
+   },
+   {
+    "context_length": 131072,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.024,
+     "input": 0.12,
+     "output": 0.36
+    },
+    "id": "inclusionai/lingsante-3.1-air-vl",
+    "max_output_tokens": 32768,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
    },
    {
     "context_length": 128000,
@@ -3548,7 +4077,7 @@
      "output": 0.23
     },
     "id": "inference-net/schematron-v2-small",
-    "max_output_tokens": 4096,
+    "max_output_tokens": 8192,
     "reasoning": false,
     "tools": false,
     "vision": false
@@ -3567,26 +4096,26 @@
     "vision": false
    },
    {
-    "context_length": 128000,
+    "context_length": 32000,
     "cost_per_mtok_usd": {
-     "cache_read": 0.04,
-     "input": 0.35,
-     "output": 0.5
+     "input": 4.0,
+     "output": 22.0
     },
-    "id": "liquid/lfm-2.5-2.6b",
-    "max_output_tokens": 8192,
-    "reasoning": true,
-    "tools": true,
-    "vision": false
+    "id": "juice/juice-1",
+    "max_output_tokens": 32000,
+    "reasoning": false,
+    "tools": false,
+    "vision": true
    },
    {
-    "context_length": 65536,
+    "context_length": 261795,
     "cost_per_mtok_usd": {
-     "input": 0.0,
-     "output": 0.0
+     "cache_read": 0.04,
+     "input": 0.2,
+     "output": 0.8
     },
-    "id": "liquid/lfm-2.5-2.6b:free",
-    "max_output_tokens": 8192,
+    "id": "kt/midm-k-3.0-pro",
+    "max_output_tokens": 235615,
     "reasoning": true,
     "tools": true,
     "vision": false
@@ -3605,26 +4134,26 @@
     "vision": false
    },
    {
-    "context_length": 8000,
+    "context_length": 262144,
     "cost_per_mtok_usd": {
-     "input": 0.4,
-     "output": 0.75
+     "cache_read": 0.02,
+     "input": 0.08,
+     "output": 0.2
     },
-    "id": "mancer/weaver",
-    "max_output_tokens": 6000,
-    "reasoning": false,
-    "tools": false,
+    "id": "liquid/lfm-3-1.7b",
+    "max_output_tokens": 8192,
+    "reasoning": true,
+    "tools": true,
     "vision": false
    },
    {
-    "context_length": 1048756,
+    "context_length": 262144,
     "cost_per_mtok_usd": {
-     "cache_read": 0.006,
-     "input": 0.3,
-     "output": 1.2
+     "input": 0.0,
+     "output": 0.0
     },
-    "id": "meituan/longcat-2.0",
-    "max_output_tokens": 262144,
+    "id": "liquid/lfm-3-1.7b:free",
+    "max_output_tokens": 8192,
     "reasoning": true,
     "tools": true,
     "vision": false
@@ -3632,11 +4161,11 @@
    {
     "context_length": 131072,
     "cost_per_mtok_usd": {
-     "input": 0.4,
-     "output": 0.4
+     "input": 0.72,
+     "output": 0.72
     },
     "id": "meta-llama/llama-3.1-70b-instruct",
-    "max_output_tokens": 16384,
+    "max_output_tokens": 8192,
     "reasoning": false,
     "tools": true,
     "vision": false
@@ -3644,26 +4173,13 @@
    {
     "context_length": 131072,
     "cost_per_mtok_usd": {
-     "cache_read": 0.025,
-     "input": 0.05,
-     "output": 0.08
+     "input": 0.02,
+     "output": 0.04
     },
     "id": "meta-llama/llama-3.1-8b-instruct",
-    "max_output_tokens": 117964,
+    "max_output_tokens": 16384,
     "reasoning": false,
     "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 60000,
-    "cost_per_mtok_usd": {
-     "input": 0.027,
-     "output": 0.201
-    },
-    "id": "meta-llama/llama-3.2-1b-instruct",
-    "max_output_tokens": 54000,
-    "reasoning": false,
-    "tools": false,
     "vision": false
    },
    {
@@ -3673,7 +4189,7 @@
      "output": 0.33
     },
     "id": "meta-llama/llama-3.2-3b-instruct",
-    "max_output_tokens": 117964,
+    "max_output_tokens": 131072,
     "reasoning": false,
     "tools": false,
     "vision": false
@@ -3681,11 +4197,12 @@
    {
     "context_length": 131072,
     "cost_per_mtok_usd": {
-     "input": 0.1,
-     "output": 0.32
+     "cache_read": 0.295,
+     "input": 0.59,
+     "output": 0.79
     },
     "id": "meta-llama/llama-3.3-70b-instruct",
-    "max_output_tokens": 16384,
+    "max_output_tokens": 32768,
     "reasoning": false,
     "tools": true,
     "vision": false
@@ -3693,18 +4210,18 @@
    {
     "context_length": 524288,
     "cost_per_mtok_usd": {
-     "cache_read": 0.05,
-     "input": 0.1875,
-     "output": 0.6525
+     "cache_read": 0.17,
+     "input": 0.35,
+     "output": 1.0
     },
     "id": "meta-llama/llama-4-maverick",
-    "max_output_tokens": 16384,
+    "max_output_tokens": 32768,
     "reasoning": false,
     "tools": true,
     "vision": true
    },
    {
-    "context_length": 1310720,
+    "context_length": 327680,
     "cost_per_mtok_usd": {
      "input": 0.1,
      "output": 0.3
@@ -3728,6 +4245,45 @@
     "vision": true
    },
    {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.004,
+     "input": 0.1,
+     "output": 0.5
+    },
+    "id": "meta/muse-ember",
+    "max_output_tokens": 524288,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.002,
+     "input": 0.07,
+     "output": 0.35
+    },
+    "id": "meta/muse-ember-1.1",
+    "max_output_tokens": 524288,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.04,
+     "input": 0.3,
+     "output": 1.2
+    },
+    "id": "meta/muse-glimmer-1.5",
+    "max_output_tokens": 1048576,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
     "context_length": 131072,
     "cost_per_mtok_usd": {
      "cache_read": 0.04,
@@ -3748,7 +4304,7 @@
      "output": 4.25
     },
     "id": "meta/muse-spark-1.1",
-    "max_output_tokens": 943718,
+    "max_output_tokens": 131072,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -3761,20 +4317,7 @@
      "output": 4.25
     },
     "id": "meta/muse-spark-1.2",
-    "max_output_tokens": 943718,
-    "reasoning": true,
-    "tools": true,
-    "vision": true
-   },
-   {
-    "context_length": 1048576,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.002,
-     "input": 0.1,
-     "output": 0.2
-    },
-    "id": "meta/muse-spark-1.2-contributor",
-    "max_output_tokens": 943718,
+    "max_output_tokens": 131072,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -3787,20 +4330,7 @@
      "output": 4.25
     },
     "id": "meta/muse-spark-1.3",
-    "max_output_tokens": 943718,
-    "reasoning": true,
-    "tools": true,
-    "vision": true
-   },
-   {
-    "context_length": 1048576,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.002,
-     "input": 0.1,
-     "output": 0.2
-    },
-    "id": "meta/muse-spark-1.3-contributor",
-    "max_output_tokens": 943718,
+    "max_output_tokens": 131072,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -3813,7 +4343,7 @@
      "output": 4.25
     },
     "id": "meta/muse-spark-open",
-    "max_output_tokens": 943718,
+    "max_output_tokens": 262144,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -3826,7 +4356,7 @@
      "output": 20.0
     },
     "id": "meta/muse-wonder",
-    "max_output_tokens": 943718,
+    "max_output_tokens": 131072,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -3838,92 +4368,29 @@
      "output": 0.14
     },
     "id": "microsoft/phi-4",
-    "max_output_tokens": 14745,
+    "max_output_tokens": 16384,
     "reasoning": false,
     "tools": false,
-    "vision": false
-   },
-   {
-    "context_length": 1000192,
-    "cost_per_mtok_usd": {
-     "input": 0.2,
-     "output": 1.1
-    },
-    "id": "minimax/minimax-01",
-    "max_output_tokens": 40000,
-    "reasoning": false,
-    "tools": false,
-    "vision": true
-   },
-   {
-    "context_length": 1000000,
-    "cost_per_mtok_usd": {
-     "input": 0.55,
-     "output": 2.2
-    },
-    "id": "minimax/minimax-m1",
-    "max_output_tokens": 40000,
-    "reasoning": true,
-    "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 204800,
-    "cost_per_mtok_usd": {
-     "input": 0.255,
-     "output": 1.02
-    },
-    "id": "minimax/minimax-m2",
-    "max_output_tokens": 131072,
-    "reasoning": true,
-    "tools": true,
     "vision": false
    },
    {
     "context_length": 65536,
     "cost_per_mtok_usd": {
-     "cache_read": 0.03,
-     "input": 0.3,
-     "output": 1.2
-    },
-    "id": "minimax/minimax-m2-her",
-    "max_output_tokens": 2048,
-    "reasoning": false,
-    "tools": false,
-    "vision": false
-   },
-   {
-    "context_length": 204800,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.03,
-     "input": 0.3,
-     "output": 1.2
-    },
-    "id": "minimax/minimax-m2.1",
-    "max_output_tokens": 131072,
-    "reasoning": true,
-    "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 204800,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.03,
+     "cache_read": 0.06,
      "input": 0.3,
      "output": 1.2
     },
     "id": "minimax/minimax-m2.5",
-    "max_output_tokens": 131072,
+    "max_output_tokens": 65536,
     "reasoning": true,
     "tools": true,
     "vision": false
    },
    {
-    "context_length": 204800,
+    "context_length": 196608,
     "cost_per_mtok_usd": {
-     "cache_read": 0.06,
-     "input": 0.3,
-     "output": 1.2
+     "input": 0.6,
+     "output": 1.8
     },
     "id": "minimax/minimax-m2.7",
     "max_output_tokens": 131072,
@@ -3947,11 +4414,24 @@
    {
     "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "cache_read": 0.015,
-     "input": 0.15,
-     "output": 0.6
+     "cache_read": 0.0075,
+     "input": 0.075,
+     "output": 0.3
     },
     "id": "minimax/minimax-m3.1-flash",
+    "max_output_tokens": 524288,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.05,
+     "input": 0.8,
+     "output": 3.1
+    },
+    "id": "minimax/minimax-m4",
     "max_output_tokens": 524288,
     "reasoning": true,
     "tools": true,
@@ -3966,19 +4446,6 @@
     },
     "id": "mistralai/codestral-2508",
     "max_output_tokens": 204800,
-    "reasoning": false,
-    "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 262144,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.04,
-     "input": 0.4,
-     "output": 2.0
-    },
-    "id": "mistralai/devstral-2512",
-    "max_output_tokens": 209715,
     "reasoning": false,
     "tools": true,
     "vision": false
@@ -4023,30 +4490,30 @@
     "vision": true
    },
    {
-    "context_length": 128000,
+    "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "cache_read": 0.2,
-     "input": 2.0,
-     "output": 6.0
+     "cache_read": 0.01,
+     "input": 0.084,
+     "output": 0.24
     },
-    "id": "mistralai/mistral-large",
-    "max_output_tokens": 102400,
-    "reasoning": false,
+    "id": "mistralai/mistral-5-flash",
+    "max_output_tokens": 262144,
+    "reasoning": true,
     "tools": true,
-    "vision": false
+    "vision": true
    },
    {
-    "context_length": 131072,
+    "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "cache_read": 0.2,
-     "input": 2.0,
-     "output": 6.0
+     "cache_read": 0.005,
+     "input": 0.042,
+     "output": 0.12
     },
-    "id": "mistralai/mistral-large-2407",
-    "max_output_tokens": 104857,
-    "reasoning": false,
+    "id": "mistralai/mistral-5-nano",
+    "max_output_tokens": 262144,
+    "reasoning": true,
     "tools": true,
-    "vision": false
+    "vision": true
    },
    {
     "context_length": 262144,
@@ -4064,26 +4531,13 @@
    {
     "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "cache_read": 0.14,
-     "input": 1.36,
-     "output": 4.18
+     "cache_read": 0.07,
+     "input": 0.7,
+     "output": 2.1
     },
     "id": "mistralai/mistral-large-4-0",
     "max_output_tokens": 262144,
     "reasoning": true,
-    "tools": true,
-    "vision": true
-   },
-   {
-    "context_length": 131072,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.04,
-     "input": 0.4,
-     "output": 2.0
-    },
-    "id": "mistralai/mistral-medium-3",
-    "max_output_tokens": 104857,
-    "reasoning": false,
     "tools": true,
     "vision": true
    },
@@ -4102,37 +4556,11 @@
    {
     "context_length": 131072,
     "cost_per_mtok_usd": {
-     "cache_read": 0.04,
-     "input": 0.4,
-     "output": 2.0
-    },
-    "id": "mistralai/mistral-medium-3.1",
-    "max_output_tokens": 104857,
-    "reasoning": false,
-    "tools": true,
-    "vision": true
-   },
-   {
-    "context_length": 131072,
-    "cost_per_mtok_usd": {
      "input": 0.029,
      "output": 0.03
     },
     "id": "mistralai/mistral-nemo",
     "max_output_tokens": 16384,
-    "reasoning": false,
-    "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 32768,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.02,
-     "input": 0.2,
-     "output": 0.6
-    },
-    "id": "mistralai/mistral-saba",
-    "max_output_tokens": 26214,
     "reasoning": false,
     "tools": true,
     "vision": false
@@ -4175,7 +4603,7 @@
     "vision": true
    },
    {
-    "context_length": 256000,
+    "context_length": 131072,
     "cost_per_mtok_usd": {
      "input": 0.075,
      "output": 0.2
@@ -4187,17 +4615,16 @@
     "vision": true
    },
    {
-    "context_length": 65536,
+    "context_length": 128000,
     "cost_per_mtok_usd": {
-     "cache_read": 0.2,
      "input": 2.0,
      "output": 6.0
     },
-    "id": "mistralai/mixtral-8x22b-instruct",
-    "max_output_tokens": 52428,
+    "id": "mistralai/pixtral-large-2502",
+    "max_output_tokens": 102400,
     "reasoning": false,
-    "tools": true,
-    "vision": false
+    "tools": false,
+    "vision": true
    },
    {
     "context_length": 32768,
@@ -4213,75 +4640,14 @@
     "vision": false
    },
    {
-    "context_length": 32000,
-    "cost_per_mtok_usd": {
-     "input": 0.3,
-     "output": 2.5
-    },
-    "id": "moondream/moondream3-preview",
-    "max_output_tokens": 4096,
-    "reasoning": true,
-    "tools": false,
-    "vision": true
-   },
-   {
-    "context_length": 32000,
-    "cost_per_mtok_usd": {
-     "input": 0.3,
-     "output": 2.5
-    },
-    "id": "moondream/moondream3.1-9b-a2b",
-    "max_output_tokens": 4096,
-    "reasoning": true,
-    "tools": false,
-    "vision": true
-   },
-   {
-    "context_length": 131072,
-    "cost_per_mtok_usd": {
-     "input": 0.57,
-     "output": 2.3
-    },
-    "id": "moonshotai/kimi-k2",
-    "max_output_tokens": 98304,
-    "reasoning": false,
-    "tools": true,
-    "vision": false
-   },
-   {
     "context_length": 262144,
     "cost_per_mtok_usd": {
+     "cache_read": 0.1,
      "input": 0.6,
-     "output": 2.5
-    },
-    "id": "moonshotai/kimi-k2-0905",
-    "max_output_tokens": 98304,
-    "reasoning": false,
-    "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 262144,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.15,
-     "input": 0.6,
-     "output": 2.5
-    },
-    "id": "moonshotai/kimi-k2-thinking",
-    "max_output_tokens": 98304,
-    "reasoning": true,
-    "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 262144,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.15,
-     "input": 0.5,
-     "output": 2.5
+     "output": 3.0
     },
     "id": "moonshotai/kimi-k2.5",
-    "max_output_tokens": 235929,
+    "max_output_tokens": 262144,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -4294,7 +4660,7 @@
      "output": 3.41
     },
     "id": "moonshotai/kimi-k2.6",
-    "max_output_tokens": 235929,
+    "max_output_tokens": 262144,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -4303,11 +4669,11 @@
     "context_length": 262144,
     "cost_per_mtok_usd": {
      "cache_read": 0.15,
-     "input": 0.6712,
-     "output": 3.35
+     "input": 0.63,
+     "output": 3.5
     },
     "id": "moonshotai/kimi-k2.7-code",
-    "max_output_tokens": 235929,
+    "max_output_tokens": 262144,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -4315,12 +4681,12 @@
    {
     "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "cache_read": 0.21,
-     "input": 0.239,
-     "output": 10.8
+     "cache_read": 0.182,
+     "input": 0.192,
+     "output": 15.9
     },
     "id": "moonshotai/kimi-k3",
-    "max_output_tokens": 943718,
+    "max_output_tokens": 1048576,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -4328,12 +4694,51 @@
    {
     "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "cache_read": 0.2,
-     "input": 2.0,
-     "output": 10.0
+     "cache_read": 0.15,
+     "input": 0.3,
+     "output": 8.0
     },
     "id": "moonshotai/kimi-k3.1-pro",
-    "max_output_tokens": 943718,
+    "max_output_tokens": 1048576,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.4,
+     "input": 4.0,
+     "output": 20.0
+    },
+    "id": "moonshotai/kimi-k3.1-pro:tee",
+    "max_output_tokens": 1048576,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.006,
+     "input": 0.3,
+     "output": 1.2
+    },
+    "id": "moonshotai/kimi-k3.2-flash",
+    "max_output_tokens": 1048576,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.17411,
+     "input": 2.3,
+     "output": 12.0
+    },
+    "id": "moonshotai/kimi-k3:tee",
+    "max_output_tokens": 65535,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -4365,76 +4770,28 @@
    {
     "context_length": 262144,
     "cost_per_mtok_usd": {
-     "cache_read": 0.0025,
-     "input": 0.025,
-     "output": 0.1
+     "cache_read": 0.06,
+     "input": 0.3,
+     "output": 1.2
     },
-    "id": "nex-agi/nex-n2.5-mini",
-    "max_output_tokens": 235929,
-    "reasoning": true,
-    "tools": false,
-    "vision": true
-   },
-   {
-    "context_length": 262144,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.015,
-     "input": 0.075,
-     "output": 0.25
-    },
-    "id": "nex-agi/nex-n2.5-pro",
+    "id": "motif-technologies/motif-3",
     "max_output_tokens": 235929,
     "reasoning": true,
     "tools": true,
-    "vision": true
-   },
-   {
-    "context_length": 131072,
-    "cost_per_mtok_usd": {
-     "input": 1.0,
-     "output": 1.0
-    },
-    "id": "nousresearch/hermes-3-llama-3.1-405b",
-    "max_output_tokens": 16384,
-    "reasoning": false,
-    "tools": false,
-    "vision": false
-   },
-   {
-    "context_length": 131072,
-    "cost_per_mtok_usd": {
-     "input": 0.7,
-     "output": 0.7
-    },
-    "id": "nousresearch/hermes-3-llama-3.1-70b",
-    "max_output_tokens": 16384,
-    "reasoning": false,
-    "tools": false,
-    "vision": false
-   },
-   {
-    "context_length": 131072,
-    "cost_per_mtok_usd": {
-     "input": 1.0,
-     "output": 3.0
-    },
-    "id": "nousresearch/hermes-4-405b",
-    "max_output_tokens": 117964,
-    "reasoning": true,
-    "tools": false,
     "vision": false
    },
    {
     "context_length": 262144,
     "cost_per_mtok_usd": {
-     "input": 0.06,
-     "output": 0.24
+     "cache_read": 0.012,
+     "input": 0.6,
+     "output": 2.4
     },
-    "id": "nvidia/nemotron-3-nano-30b-a3b",
+    "id": "nex-agi/nex-ic",
     "max_output_tokens": 235929,
     "reasoning": true,
     "tools": true,
-    "vision": false
+    "vision": true
    },
    {
     "context_length": 256000,
@@ -4451,12 +4808,11 @@
    {
     "context_length": 262144,
     "cost_per_mtok_usd": {
-     "cache_read": 0.15,
-     "input": 0.3,
-     "output": 2.4
+     "input": 0.075,
+     "output": 0.4
     },
     "id": "nvidia/nemotron-3-super-120b-a12b",
-    "max_output_tokens": 235929,
+    "max_output_tokens": 16384,
     "reasoning": true,
     "tools": true,
     "vision": false
@@ -4464,24 +4820,12 @@
    {
     "context_length": 262144,
     "cost_per_mtok_usd": {
-     "input": 0.0,
-     "output": 0.0
-    },
-    "id": "nvidia/nemotron-3-super-120b-a12b:free",
-    "max_output_tokens": 235929,
-    "reasoning": true,
-    "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 262144,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.12,
-     "input": 0.6,
-     "output": 2.4
+     "cache_read": 0.06,
+     "input": 0.3,
+     "output": 1.2
     },
     "id": "nvidia/nemotron-3-ultra-550b-a55b",
-    "max_output_tokens": 182520,
+    "max_output_tokens": 128000,
     "reasoning": true,
     "tools": true,
     "vision": false
@@ -4499,38 +4843,14 @@
     "vision": false
    },
    {
-    "context_length": 131072,
-    "cost_per_mtok_usd": {
-     "input": 0.2,
-     "output": 0.2
-    },
-    "id": "nvidia/nemotron-3.5-content-safety",
-    "max_output_tokens": 117964,
-    "reasoning": true,
-    "tools": false,
-    "vision": true
-   },
-   {
-    "context_length": 128000,
-    "cost_per_mtok_usd": {
-     "input": 0.0,
-     "output": 0.0
-    },
-    "id": "nvidia/nemotron-3.5-content-safety:free",
-    "max_output_tokens": 8192,
-    "reasoning": true,
-    "tools": false,
-    "vision": true
-   },
-   {
     "context_length": 262144,
     "cost_per_mtok_usd": {
-     "cache_read": 0.04,
-     "input": 0.07,
-     "output": 0.2
+     "cache_read": 0.005,
+     "input": 0.025,
+     "output": 0.1
     },
     "id": "nvidia/nemotron-3.5-lightning",
-    "max_output_tokens": 235929,
+    "max_output_tokens": 262144,
     "reasoning": true,
     "tools": true,
     "vision": false
@@ -4552,10 +4872,10 @@
     "cost_per_mtok_usd": {
      "cache_read": 0.02,
      "input": 0.15,
-     "output": 0.5
+     "output": 0.47
     },
     "id": "nvidia/nemotron-3.5-super-vl",
-    "max_output_tokens": 235929,
+    "max_output_tokens": 8192,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -4569,54 +4889,6 @@
     "id": "nvidia/nemotron-3.5-super-vl:free",
     "max_output_tokens": 131072,
     "reasoning": true,
-    "tools": true,
-    "vision": true
-   },
-   {
-    "context_length": 4095,
-    "cost_per_mtok_usd": {
-     "input": 1.0,
-     "output": 2.0
-    },
-    "id": "openai/gpt-3.5-turbo-0613",
-    "max_output_tokens": 3685,
-    "reasoning": false,
-    "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 16385,
-    "cost_per_mtok_usd": {
-     "input": 3.0,
-     "output": 4.0
-    },
-    "id": "openai/gpt-3.5-turbo-16k",
-    "max_output_tokens": 4096,
-    "reasoning": false,
-    "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 8191,
-    "cost_per_mtok_usd": {
-     "input": 30.0,
-     "output": 60.0
-    },
-    "id": "openai/gpt-4",
-    "max_output_tokens": 4096,
-    "reasoning": false,
-    "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 128000,
-    "cost_per_mtok_usd": {
-     "input": 10.0,
-     "output": 30.0
-    },
-    "id": "openai/gpt-4-turbo",
-    "max_output_tokens": 4096,
-    "reasoning": false,
     "tools": true,
     "vision": true
    },
@@ -4649,7 +4921,7 @@
    {
     "context_length": 1047576,
     "cost_per_mtok_usd": {
-     "cache_read": 0.025,
+     "cache_read": 0.03,
      "input": 0.1,
      "output": 0.4
     },
@@ -4752,33 +5024,7 @@
    {
     "context_length": 400000,
     "cost_per_mtok_usd": {
-     "cache_read": 1.25,
-     "input": 10.0,
-     "output": 10.0
-    },
-    "id": "openai/gpt-5-image",
-    "max_output_tokens": 128000,
-    "reasoning": true,
-    "tools": false,
-    "vision": true
-   },
-   {
-    "context_length": 400000,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.25,
-     "input": 2.5,
-     "output": 2.0
-    },
-    "id": "openai/gpt-5-image-mini",
-    "max_output_tokens": 128000,
-    "reasoning": true,
-    "tools": false,
-    "vision": true
-   },
-   {
-    "context_length": 400000,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.025,
+     "cache_read": 0.03,
      "input": 0.25,
      "output": 2.0
     },
@@ -4791,23 +5037,11 @@
    {
     "context_length": 400000,
     "cost_per_mtok_usd": {
-     "cache_read": 0.005,
+     "cache_read": 0.01,
      "input": 0.05,
      "output": 0.4
     },
     "id": "openai/gpt-5-nano",
-    "max_output_tokens": 128000,
-    "reasoning": true,
-    "tools": true,
-    "vision": true
-   },
-   {
-    "context_length": 400000,
-    "cost_per_mtok_usd": {
-     "input": 15.0,
-     "output": 120.0
-    },
-    "id": "openai/gpt-5-pro",
     "max_output_tokens": 128000,
     "reasoning": true,
     "tools": true,
@@ -4875,19 +5109,6 @@
     "id": "openai/gpt-5.2",
     "max_output_tokens": 128000,
     "reasoning": true,
-    "tools": true,
-    "vision": true
-   },
-   {
-    "context_length": 128000,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.175,
-     "input": 1.75,
-     "output": 14.0
-    },
-    "id": "openai/gpt-5.2-chat",
-    "max_output_tokens": 32000,
-    "reasoning": false,
     "tools": true,
     "vision": true
    },
@@ -5049,10 +5270,10 @@
    {
     "context_length": 1050000,
     "cost_per_mtok_usd": {
-     "cache_read": 0.4,
-     "cache_write": 5.0,
-     "input": 4.0,
-     "output": 20.0
+     "cache_read": 0.5,
+     "cache_write": 6.25,
+     "input": 5.0,
+     "output": 30.0
     },
     "id": "openai/gpt-5.6-sol",
     "max_output_tokens": 128000,
@@ -5063,10 +5284,10 @@
    {
     "context_length": 1050000,
     "cost_per_mtok_usd": {
-     "cache_read": 0.4,
-     "cache_write": 5.0,
-     "input": 4.0,
-     "output": 20.0
+     "cache_read": 0.5,
+     "cache_write": 6.25,
+     "input": 5.0,
+     "output": 30.0
     },
     "id": "openai/gpt-5.6-sol-pro",
     "max_output_tokens": 128000,
@@ -5215,6 +5436,104 @@
     "vision": true
    },
    {
+    "context_length": 1050000,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.05,
+     "cache_write": 1.25,
+     "input": 1.0,
+     "output": 5.0
+    },
+    "id": "openai/gpt-6.1-terra",
+    "max_output_tokens": 128000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1050000,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.05,
+     "cache_write": 1.25,
+     "input": 1.0,
+     "output": 5.0
+    },
+    "id": "openai/gpt-6.1-terra-pro",
+    "max_output_tokens": 128000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1050000,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.4,
+     "cache_write": 10.0,
+     "input": 8.0,
+     "output": 40.0
+    },
+    "id": "openai/gpt-6.2-astra",
+    "max_output_tokens": 128000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1050000,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.4,
+     "cache_write": 10.0,
+     "input": 8.0,
+     "output": 40.0
+    },
+    "id": "openai/gpt-6.2-astra-pro",
+    "max_output_tokens": 128000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1050000,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.1,
+     "cache_write": 2.5,
+     "input": 2.0,
+     "output": 10.0
+    },
+    "id": "openai/gpt-6.2-sol",
+    "max_output_tokens": 128000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1050000,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.1,
+     "cache_write": 2.5,
+     "input": 2.0,
+     "output": 10.0
+    },
+    "id": "openai/gpt-6.2-sol-pro",
+    "max_output_tokens": 128000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1050000,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.4,
+     "cache_write": 10.0,
+     "input": 8.0,
+     "output": 40.0
+    },
+    "id": "openai/gpt-6.3-astra",
+    "max_output_tokens": 128000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
     "context_length": 128000,
     "cost_per_mtok_usd": {
      "input": 2.5,
@@ -5254,12 +5573,11 @@
    {
     "context_length": 131072,
     "cost_per_mtok_usd": {
-     "cache_read": 0.075,
-     "input": 0.15,
-     "output": 0.6
+     "input": 0.09,
+     "output": 0.36
     },
     "id": "openai/gpt-oss-120b",
-    "max_output_tokens": 65536,
+    "max_output_tokens": 131072,
     "reasoning": true,
     "tools": true,
     "vision": false
@@ -5267,12 +5585,12 @@
    {
     "context_length": 131072,
     "cost_per_mtok_usd": {
-     "cache_read": 0.009,
-     "input": 0.018,
-     "output": 0.09
+     "cache_read": 0.03,
+     "input": 0.03,
+     "output": 0.13
     },
     "id": "openai/gpt-oss-20b",
-    "max_output_tokens": 32768,
+    "max_output_tokens": 131072,
     "reasoning": true,
     "tools": true,
     "vision": false
@@ -5280,9 +5598,9 @@
    {
     "context_length": 131072,
     "cost_per_mtok_usd": {
-     "cache_read": 0.0375,
-     "input": 0.075,
-     "output": 0.3
+     "cache_read": 0.09,
+     "input": 0.17,
+     "output": 0.36
     },
     "id": "openai/gpt-oss-safeguard-20b",
     "max_output_tokens": 65536,
@@ -5291,122 +5609,12 @@
     "vision": false
    },
    {
-    "context_length": 200000,
-    "cost_per_mtok_usd": {
-     "cache_read": 7.5,
-     "input": 15.0,
-     "output": 60.0
-    },
-    "id": "openai/o1",
-    "max_output_tokens": 100000,
-    "reasoning": true,
-    "tools": true,
-    "vision": true
-   },
-   {
-    "context_length": 200000,
-    "cost_per_mtok_usd": {
-     "input": 150.0,
-     "output": 600.0
-    },
-    "id": "openai/o1-pro",
-    "max_output_tokens": 100000,
-    "reasoning": true,
-    "tools": false,
-    "vision": true
-   },
-   {
-    "context_length": 200000,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.5,
-     "input": 2.0,
-     "output": 8.0
-    },
-    "id": "openai/o3",
-    "max_output_tokens": 100000,
-    "reasoning": true,
-    "tools": true,
-    "vision": true
-   },
-   {
-    "context_length": 200000,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.55,
-     "input": 1.1,
-     "output": 4.4
-    },
-    "id": "openai/o3-mini",
-    "max_output_tokens": 100000,
-    "reasoning": true,
-    "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 200000,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.55,
-     "input": 1.1,
-     "output": 4.4
-    },
-    "id": "openai/o3-mini-high",
-    "max_output_tokens": 100000,
-    "reasoning": true,
-    "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 200000,
-    "cost_per_mtok_usd": {
-     "input": 20.0,
-     "output": 80.0
-    },
-    "id": "openai/o3-pro",
-    "max_output_tokens": 100000,
-    "reasoning": true,
-    "tools": true,
-    "vision": true
-   },
-   {
-    "context_length": 200000,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.275,
-     "input": 1.1,
-     "output": 4.4
-    },
-    "id": "openai/o4-mini",
-    "max_output_tokens": 100000,
-    "reasoning": true,
-    "tools": true,
-    "vision": true
-   },
-   {
-    "context_length": 200000,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.275,
-     "input": 1.1,
-     "output": 4.4
-    },
-    "id": "openai/o4-mini-high",
-    "max_output_tokens": 100000,
-    "reasoning": true,
-    "tools": true,
-    "vision": true
-   },
-   {
     "context_length": 2000000,
     "id": "openrouter/auto",
     "max_output_tokens": 2000000,
     "reasoning": true,
     "tools": true,
     "vision": true
-   },
-   {
-    "context_length": 128000,
-    "id": "openrouter/bodybuilder",
-    "max_output_tokens": 128000,
-    "reasoning": false,
-    "tools": false,
-    "vision": false
    },
    {
     "context_length": 200000,
@@ -5432,9 +5640,34 @@
     "context_length": 2000000,
     "id": "openrouter/pareto-code",
     "max_output_tokens": 200000,
-    "reasoning": false,
-    "tools": false,
+    "reasoning": true,
+    "tools": true,
     "vision": false
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.03,
+     "input": 0.07,
+     "output": 0.5
+    },
+    "id": "particle-ai/particle-1",
+    "max_output_tokens": 131072,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "input": 0.0,
+     "output": 0.0
+    },
+    "id": "particle-ai/particle-1:free",
+    "max_output_tokens": 131072,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
    },
    {
     "context_length": 32768,
@@ -5523,49 +5756,24 @@
    {
     "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "cache_read": 0.009,
-     "input": 0.09,
-     "output": 0.18
+     "cache_read": 0.01,
+     "input": 0.1,
+     "output": 0.4
     },
-    "id": "poolside/laguna-s-2.1",
+    "id": "prime-intellect/intellect-4",
     "max_output_tokens": 131072,
     "reasoning": true,
     "tools": true,
     "vision": false
    },
    {
-    "context_length": 262144,
+    "context_length": 1048576,
     "cost_per_mtok_usd": {
      "input": 0.0,
      "output": 0.0
     },
-    "id": "poolside/laguna-s-2.1:free",
-    "max_output_tokens": 32768,
-    "reasoning": true,
-    "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 262144,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.03,
-     "input": 0.06,
-     "output": 0.12
-    },
-    "id": "poolside/laguna-xs-2.1",
-    "max_output_tokens": 32768,
-    "reasoning": true,
-    "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 262144,
-    "cost_per_mtok_usd": {
-     "input": 0.0,
-     "output": 0.0
-    },
-    "id": "poolside/laguna-xs-2.1:free",
-    "max_output_tokens": 32768,
+    "id": "prime-intellect/intellect-4:free",
+    "max_output_tokens": 131072,
     "reasoning": true,
     "tools": true,
     "vision": false
@@ -5579,6 +5787,19 @@
     },
     "id": "prism-ml/ternary-bonsai-2-27b",
     "max_output_tokens": 32768,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 262144,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.04,
+     "input": 0.08,
+     "output": 0.13
+    },
+    "id": "prism-ml/ternary-bonsai-2-9b",
+    "max_output_tokens": 65536,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -5598,23 +5819,11 @@
    {
     "context_length": 32768,
     "cost_per_mtok_usd": {
-     "input": 0.1,
-     "output": 0.2
-    },
-    "id": "qwen/qwen-2.5-7b-instruct",
-    "max_output_tokens": 29491,
-    "reasoning": false,
-    "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 32768,
-    "cost_per_mtok_usd": {
      "input": 0.66,
      "output": 1.0
     },
     "id": "qwen/qwen-2.5-coder-32b-instruct",
-    "max_output_tokens": 29491,
+    "max_output_tokens": 8192,
     "reasoning": false,
     "tools": false,
     "vision": false
@@ -5641,7 +5850,7 @@
      "output": 1.0
     },
     "id": "qwen/qwen2.5-vl-72b-instruct",
-    "max_output_tokens": 115200,
+    "max_output_tokens": 8192,
     "reasoning": false,
     "tools": false,
     "vision": true
@@ -5661,24 +5870,13 @@
    {
     "context_length": 262144,
     "cost_per_mtok_usd": {
-     "input": 0.09,
-     "output": 0.55
+     "cache_read": 0.05,
+     "input": 0.14,
+     "output": 0.8
     },
     "id": "qwen/qwen3-235b-a22b-2507",
     "max_output_tokens": 16384,
     "reasoning": false,
-    "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 128000,
-    "cost_per_mtok_usd": {
-     "input": 0.45,
-     "output": 3.5
-    },
-    "id": "qwen/qwen3-235b-a22b-thinking-2507",
-    "max_output_tokens": 16384,
-    "reasoning": true,
     "tools": true,
     "vision": false
    },
@@ -5701,7 +5899,7 @@
      "output": 0.3
     },
     "id": "qwen/qwen3-30b-a3b-instruct-2507",
-    "max_output_tokens": 235929,
+    "max_output_tokens": 16384,
     "reasoning": false,
     "tools": true,
     "vision": false
@@ -5734,11 +5932,11 @@
    {
     "context_length": 262144,
     "cost_per_mtok_usd": {
-     "input": 0.07,
-     "output": 0.28
+     "input": 0.15,
+     "output": 0.6
     },
     "id": "qwen/qwen3-coder-30b-a3b-instruct",
-    "max_output_tokens": 235929,
+    "max_output_tokens": 65536,
     "reasoning": false,
     "tools": true,
     "vision": false
@@ -5765,7 +5963,7 @@
      "output": 0.8
     },
     "id": "qwen/qwen3-coder-next",
-    "max_output_tokens": 235929,
+    "max_output_tokens": 65536,
     "reasoning": false,
     "tools": true,
     "vision": false
@@ -5779,18 +5977,6 @@
     "id": "qwen/qwen3-next-80b-a3b-instruct",
     "max_output_tokens": 16384,
     "reasoning": false,
-    "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 262144,
-    "cost_per_mtok_usd": {
-     "input": 0.15,
-     "output": 1.2
-    },
-    "id": "qwen/qwen3-next-80b-a3b-thinking",
-    "max_output_tokens": 235929,
-    "reasoning": true,
     "tools": true,
     "vision": false
    },
@@ -5822,24 +6008,12 @@
    {
     "context_length": 262144,
     "cost_per_mtok_usd": {
-     "input": 0.29,
-     "output": 1.0
-    },
-    "id": "qwen/qwen3-vl-30b-a3b-thinking",
-    "max_output_tokens": 235929,
-    "reasoning": true,
-    "tools": true,
-    "vision": true
-   },
-   {
-    "context_length": 262144,
-    "cost_per_mtok_usd": {
      "cache_read": 0.12,
      "input": 0.25,
      "output": 0.75
     },
     "id": "qwen/qwen3-vl-8b-instruct",
-    "max_output_tokens": 235929,
+    "max_output_tokens": 32768,
     "reasoning": false,
     "tools": true,
     "vision": true
@@ -5847,8 +6021,8 @@
    {
     "context_length": 262144,
     "cost_per_mtok_usd": {
-     "input": 0.4,
-     "output": 3.2
+     "input": 0.26,
+     "output": 2.08
     },
     "id": "qwen/qwen3.5-122b-a10b",
     "max_output_tokens": 65536,
@@ -5859,11 +6033,23 @@
    {
     "context_length": 262144,
     "cost_per_mtok_usd": {
-     "cache_read": 0.27,
-     "input": 0.27,
-     "output": 2.16
+     "input": 0.26,
+     "output": 2.6
     },
     "id": "qwen/qwen3.5-27b",
+    "max_output_tokens": 81920,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 262144,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.05625,
+     "input": 0.225,
+     "output": 1.88
+    },
+    "id": "qwen/qwen3.5-27b:tee",
     "max_output_tokens": 65536,
     "reasoning": true,
     "tools": true,
@@ -5885,12 +6071,12 @@
    {
     "context_length": 262144,
     "cost_per_mtok_usd": {
-     "cache_read": 0.3,
-     "input": 0.5,
-     "output": 3.6
+     "cache_read": 0.22,
+     "input": 0.45,
+     "output": 3.0
     },
     "id": "qwen/qwen3.5-397b-a17b",
-    "max_output_tokens": 235929,
+    "max_output_tokens": 81920,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -5898,11 +6084,12 @@
    {
     "context_length": 262144,
     "cost_per_mtok_usd": {
-     "input": 0.17,
-     "output": 0.25
+     "cache_read": 0.0765,
+     "input": 0.085,
+     "output": 0.125
     },
     "id": "qwen/qwen3.5-9b",
-    "max_output_tokens": 235929,
+    "max_output_tokens": 40960,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -5934,6 +6121,7 @@
    {
     "context_length": 1000000,
     "cost_per_mtok_usd": {
+     "cache_read": 0.03,
      "cache_write": 0.375,
      "input": 0.3,
      "output": 1.8
@@ -5947,11 +6135,12 @@
    {
     "context_length": 262144,
     "cost_per_mtok_usd": {
-     "input": 0.32,
+     "cache_read": 0.1,
+     "input": 0.45,
      "output": 3.2
     },
     "id": "qwen/qwen3.6-27b",
-    "max_output_tokens": 81920,
+    "max_output_tokens": 32768,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -5959,12 +6148,25 @@
    {
     "context_length": 262144,
     "cost_per_mtok_usd": {
-     "cache_read": 0.05,
-     "input": 0.1,
-     "output": 0.95
+     "cache_read": 0.1178,
+     "input": 0.31,
+     "output": 3.04
+    },
+    "id": "qwen/qwen3.6-27b:tee",
+    "max_output_tokens": 65536,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 262144,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.108,
+     "input": 0.12,
+     "output": 0.9
     },
     "id": "qwen/qwen3.6-35b-a3b",
-    "max_output_tokens": 235929,
+    "max_output_tokens": 65536,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -5972,6 +6174,7 @@
    {
     "context_length": 1000000,
     "cost_per_mtok_usd": {
+     "cache_read": 0.01875,
      "cache_write": 0.234375,
      "input": 0.1875,
      "output": 1.125
@@ -5985,6 +6188,7 @@
    {
     "context_length": 1000000,
     "cost_per_mtok_usd": {
+     "cache_read": 0.0325,
      "cache_write": 0.40625,
      "input": 0.325,
      "output": 1.95
@@ -6004,7 +6208,7 @@
      "output": 0.13
     },
     "id": "qwen/qwen3.7-flash",
-    "max_output_tokens": 65536,
+    "max_output_tokens": 131072,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -6038,27 +6242,40 @@
     "vision": true
    },
    {
-    "context_length": 1048576,
+    "context_length": 1000000,
     "cost_per_mtok_usd": {
      "cache_read": 0.25,
      "input": 2.0,
      "output": 6.0
     },
     "id": "qwen/qwen3.8-2.4t-a95b",
-    "max_output_tokens": 909000,
+    "max_output_tokens": 131072,
     "reasoning": true,
     "tools": true,
     "vision": false
    },
    {
-    "context_length": 1000000,
+    "context_length": 1024000,
     "cost_per_mtok_usd": {
-     "cache_read": 0.09,
-     "input": 0.2,
-     "output": 2.5
+     "cache_read": 0.059,
+     "input": 0.06,
+     "output": 1.96
     },
     "id": "qwen/qwen3.8-27b",
-    "max_output_tokens": 235929,
+    "max_output_tokens": 131072,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 262144,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.01632,
+     "input": 0.04,
+     "output": 1.25
+    },
+    "id": "qwen/qwen3.8-27b:tee",
+    "max_output_tokens": 131072,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -6067,6 +6284,7 @@
     "context_length": 1000000,
     "cost_per_mtok_usd": {
      "cache_read": 0.016,
+     "cache_write": 0.2,
      "input": 0.15,
      "output": 0.47
     },
@@ -6080,6 +6298,7 @@
     "context_length": 1000000,
     "cost_per_mtok_usd": {
      "cache_read": 0.25,
+     "cache_write": 2.5,
      "input": 2.0,
      "output": 6.0
     },
@@ -6116,12 +6335,64 @@
     "vision": true
    },
    {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "input": 0.02,
+     "output": 0.15
+    },
+    "id": "qwen/qwen4-35b-a3b",
+    "max_output_tokens": 65536,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.00145,
+     "input": 0.029,
+     "output": 0.175
+    },
+    "id": "qwen/qwen4-35b-a3b:tee",
+    "max_output_tokens": 262144,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1000000,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.07125,
+     "cache_write": 1.78125,
+     "input": 1.425,
+     "output": 4.275
+    },
+    "id": "qwen/qwen4-max",
+    "max_output_tokens": 131072,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 262144,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.05,
+     "input": 0.2,
+     "output": 2.5
+    },
+    "id": "radixark/daisyrose-27b",
+    "max_output_tokens": 262144,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
     "context_length": 262144,
     "cost_per_mtok_usd": {
      "input": 0.0,
      "output": 0.0
     },
-    "id": "recursive/flint-v1.0:free",
+    "id": "recursive/flint-v1.1:free",
     "max_output_tokens": 235929,
     "reasoning": true,
     "tools": true,
@@ -6130,9 +6401,9 @@
    {
     "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "cache_read": 0.05,
-     "input": 0.25,
-     "output": 1.0
+     "cache_read": 0.015,
+     "input": 0.125,
+     "output": 0.4
     },
     "id": "reflection/beam-1.0-501b-a23b",
     "max_output_tokens": 131072,
@@ -6189,6 +6460,19 @@
     "vision": false
    },
    {
+    "context_length": 131072,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.02,
+     "input": 0.2,
+     "output": 0.6
+    },
+    "id": "ricursiveai/ripple-65b-preview",
+    "max_output_tokens": 131072,
+    "reasoning": true,
+    "tools": false,
+    "vision": false
+   },
+   {
     "context_length": 1000000,
     "cost_per_mtok_usd": {
      "cache_read": 0.25,
@@ -6230,9 +6514,9 @@
    {
     "context_length": 262144,
     "cost_per_mtok_usd": {
-     "cache_read": 0.15,
-     "input": 0.95,
-     "output": 4.0
+     "cache_read": 0.3,
+     "input": 1.9,
+     "output": 6.0
     },
     "id": "sakana/sakana-namazu",
     "max_output_tokens": 65536,
@@ -6248,18 +6532,6 @@
     },
     "id": "sao10k/l3-lunaris-8b",
     "max_output_tokens": 7372,
-    "reasoning": false,
-    "tools": false,
-    "vision": false
-   },
-   {
-    "context_length": 131072,
-    "cost_per_mtok_usd": {
-     "input": 0.85,
-     "output": 0.85
-    },
-    "id": "sao10k/l3.1-euryale-70b",
-    "max_output_tokens": 16384,
     "reasoning": false,
     "tools": false,
     "vision": false
@@ -6289,26 +6561,38 @@
     "vision": true
    },
    {
-    "context_length": 262144,
+    "context_length": 100000,
     "cost_per_mtok_usd": {
-     "input": 0.1,
-     "output": 0.3
+     "input": 0.04,
+     "output": 0.0
     },
-    "id": "stepfun/step-3.5-flash",
-    "max_output_tokens": 65536,
-    "reasoning": true,
+    "id": "scaledown/toolcall-fast",
+    "max_output_tokens": 90000,
+    "reasoning": false,
     "tools": true,
     "vision": false
    },
    {
-    "context_length": 262144,
+    "context_length": 1000000,
+    "cost_per_mtok_usd": {
+     "input": 0.0,
+     "output": 0.0
+    },
+    "id": "scaledown/toolcall:free",
+    "max_output_tokens": 900000,
+    "reasoning": false,
+    "tools": true,
+    "vision": false
+   },
+   {
+    "context_length": 256000,
     "cost_per_mtok_usd": {
      "cache_read": 0.04,
      "input": 0.2,
      "output": 1.15
     },
     "id": "stepfun/step-3.7-flash",
-    "max_output_tokens": 230400,
+    "max_output_tokens": 256000,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -6320,23 +6604,24 @@
      "input": 1.0,
      "output": 2.7
     },
-    "id": "stepfun/step-5-preview",
+    "id": "stepfun/step-5",
     "max_output_tokens": 64000,
     "reasoning": true,
     "tools": true,
     "vision": true
    },
    {
-    "context_length": 131072,
+    "context_length": 4194304,
     "cost_per_mtok_usd": {
-     "input": 0.14,
-     "output": 0.57
+     "cache_read": 0.005,
+     "input": 0.05,
+     "output": 0.25
     },
-    "id": "tencent/hunyuan-a13b-instruct",
-    "max_output_tokens": 117964,
+    "id": "subquadratic/subq-savant-1.5",
+    "max_output_tokens": 32768,
     "reasoning": true,
-    "tools": false,
-    "vision": false
+    "tools": true,
+    "vision": true
    },
    {
     "context_length": 8192,
@@ -6375,43 +6660,43 @@
     "vision": false
    },
    {
-    "context_length": 262144,
+    "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "cache_read": 0.020625,
-     "input": 0.0825,
-     "output": 0.33
+     "cache_read": 0.021,
+     "input": 0.417,
+     "output": 1.2505
     },
-    "id": "tencent/hy3",
-    "max_output_tokens": 128000,
+    "id": "tencent/hy4",
+    "max_output_tokens": 65536,
     "reasoning": true,
     "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 262144,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.06,
-     "input": 0.18,
-     "output": 0.6
-    },
-    "id": "tencent/hy3-preview",
-    "max_output_tokens": 235929,
-    "reasoning": true,
-    "tools": true,
-    "vision": false
+    "vision": true
    },
    {
     "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "cache_read": 0.0378,
-     "input": 0.7506,
-     "output": 2.2509
+     "cache_read": 0.0015,
+     "input": 0.035,
+     "output": 0.1405
     },
-    "id": "tencent/hy4-preview",
-    "max_output_tokens": 64000,
+    "id": "tencent/hy4-flash",
+    "max_output_tokens": 65536,
     "reasoning": true,
     "tools": true,
-    "vision": false
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.0015,
+     "input": 0.035,
+     "output": 0.1405
+    },
+    "id": "tencent/hy4.1-flash",
+    "max_output_tokens": 65536,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
    },
    {
     "context_length": 131072,
@@ -6452,26 +6737,13 @@
     "vision": false
    },
    {
-    "context_length": 524288,
+    "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "cache_read": 0.17,
-     "input": 1.0,
-     "output": 4.05
+     "cache_read": 0.27,
+     "input": 1.2,
+     "output": 5.0
     },
     "id": "thinkingmachines/inkling",
-    "max_output_tokens": 471859,
-    "reasoning": true,
-    "tools": true,
-    "vision": true
-   },
-   {
-    "context_length": 524288,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.1,
-     "input": 0.45,
-     "output": 1.2
-    },
-    "id": "thinkingmachines/inkling-small",
     "max_output_tokens": 262144,
     "reasoning": true,
     "tools": true,
@@ -6480,23 +6752,25 @@
    {
     "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "input": 0.0,
-     "output": 0.0
+     "cache_read": 0.01176,
+     "input": 0.02475,
+     "output": 0.099
     },
-    "id": "thinkingmachines/inkling-small:free",
-    "max_output_tokens": 262144,
+    "id": "thinkingmachines/inkling-2-mini",
+    "max_output_tokens": 65536,
     "reasoning": true,
     "tools": true,
     "vision": true
    },
    {
-    "context_length": 1048576,
+    "context_length": 262144,
     "cost_per_mtok_usd": {
-     "input": 0.0,
-     "output": 0.0
+     "cache_read": 0.02838,
+     "input": 0.06,
+     "output": 0.24
     },
-    "id": "thinkingmachines/inkling:free",
-    "max_output_tokens": 262144,
+    "id": "thinkingmachines/inkling-2-mini:tee",
+    "max_output_tokens": 65536,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -6505,62 +6779,63 @@
     "context_length": 1048576,
     "cost_per_mtok_usd": {
      "cache_read": 0.03,
-     "input": 0.8,
-     "output": 3.2
+     "input": 0.15,
+     "output": 0.5
     },
-    "id": "unbiased/pareto-26.10",
-    "max_output_tokens": 131072,
-    "reasoning": false,
+    "id": "thinkingmachines/inkling-2-small",
+    "max_output_tokens": 262144,
+    "reasoning": true,
     "tools": true,
     "vision": true
    },
    {
-    "context_length": 262144,
+    "context_length": 524288,
     "cost_per_mtok_usd": {
-     "cache_read": 0.25,
-     "input": 2.5,
-     "output": 7.5
+     "cache_read": 0.03,
+     "input": 0.3,
+     "output": 1.0
     },
-    "id": "unbiased/pareto-26.9",
-    "max_output_tokens": 131072,
-    "reasoning": false,
+    "id": "thinkingmachines/inkling-2-small:tee",
+    "max_output_tokens": 262144,
+    "reasoning": true,
     "tools": true,
     "vision": true
    },
    {
-    "context_length": 6144,
+    "context_length": 131072,
     "cost_per_mtok_usd": {
-     "input": 0.35,
-     "output": 0.65
+     "cache_read": 0.02,
+     "input": 1.0,
+     "output": 2.625
     },
-    "id": "undi95/remm-slerp-l2-13b",
-    "max_output_tokens": 5529,
-    "reasoning": false,
+    "id": "tngtech/deepseek-r1t2-chimera",
+    "max_output_tokens": 32768,
+    "reasoning": true,
     "tools": false,
     "vision": false
    },
    {
     "context_length": 524288,
     "cost_per_mtok_usd": {
-     "cache_read": 0.005,
-     "input": 0.05,
-     "output": 0.2
+     "cache_read": 0.003,
+     "input": 0.03,
+     "output": 0.12
     },
-    "id": "upstage/solar-mini4",
+    "id": "upstage/solar-mini-4-5",
     "max_output_tokens": 131072,
     "reasoning": true,
     "tools": true,
     "vision": false
    },
    {
-    "context_length": 131072,
+    "context_length": 524288,
     "cost_per_mtok_usd": {
-     "cache_read": 0.015,
-     "input": 0.15,
-     "output": 0.6
+     "cache_read": 0.018,
+     "input": 0.09,
+     "output": 0.36
     },
-    "id": "upstage/solar-pro-3",
-    "max_output_tokens": 117964,
+    "id": "upstage/solar-pro-4-contributor",
+    "max_output_tokens": 131072,
     "reasoning": true,
     "tools": true,
     "vision": false
@@ -6611,7 +6886,7 @@
      "output": 2.5
     },
     "id": "x-ai/grok-4.20-multi-agent",
-    "max_output_tokens": 1800000,
+    "max_output_tokens": 30000,
     "reasoning": true,
     "tools": false,
     "vision": true
@@ -6624,7 +6899,7 @@
      "output": 2.5
     },
     "id": "x-ai/grok-4.3",
-    "max_output_tokens": 900000,
+    "max_output_tokens": 30000,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -6637,7 +6912,7 @@
      "output": 6.0
     },
     "id": "x-ai/grok-4.5",
-    "max_output_tokens": 450000,
+    "max_output_tokens": 500000,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -6650,7 +6925,7 @@
      "output": 6.0
     },
     "id": "x-ai/grok-4.6",
-    "max_output_tokens": 450000,
+    "max_output_tokens": 500000,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -6663,52 +6938,13 @@
      "output": 6.0
     },
     "id": "x-ai/grok-4.7",
-    "max_output_tokens": 450000,
+    "max_output_tokens": 500000,
     "reasoning": true,
     "tools": true,
     "vision": true
    },
    {
-    "context_length": 256000,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.2,
-     "input": 1.0,
-     "output": 2.0
-    },
-    "id": "x-ai/grok-build-0.1",
-    "max_output_tokens": 230400,
-    "reasoning": true,
-    "tools": true,
-    "vision": true
-   },
-   {
-    "context_length": 1050000,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.00255,
-     "input": 0.119,
-     "output": 0.238
-    },
-    "id": "xiaomi/mimo-v2.5",
-    "max_output_tokens": 945000,
-    "reasoning": true,
-    "tools": true,
-    "vision": true
-   },
-   {
-    "context_length": 1050000,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.0028,
-     "input": 0.3045,
-     "output": 0.609
-    },
-    "id": "xiaomi/mimo-v2.5-pro",
-    "max_output_tokens": 945000,
-    "reasoning": true,
-    "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 1050000,
+    "context_length": 1048576,
     "cost_per_mtok_usd": {
      "cache_read": 0.0028,
      "input": 0.14,
@@ -6721,7 +6957,20 @@
     "vision": true
    },
    {
-    "context_length": 1050000,
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.05,
+     "input": 0.5,
+     "output": 1.0
+    },
+    "id": "xiaomi/mimo-v2.6-flash-mopd",
+    "max_output_tokens": 32768,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
     "cost_per_mtok_usd": {
      "cache_read": 0.0036,
      "input": 0.435,
@@ -6747,36 +6996,11 @@
     "vision": true
    },
    {
-    "context_length": 262144,
-    "cost_per_mtok_usd": {
-     "input": 0.0,
-     "output": 0.0
-    },
-    "id": "xingchen-agi/xing4.0-29b-a4b:free",
-    "max_output_tokens": 235929,
-    "reasoning": true,
-    "tools": true,
-    "vision": false
-   },
-   {
     "context_length": 131072,
     "cost_per_mtok_usd": {
-     "cache_read": 0.11,
-     "input": 0.6,
-     "output": 2.2
-    },
-    "id": "z-ai/glm-4.5",
-    "max_output_tokens": 98304,
-    "reasoning": true,
-    "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 131072,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.025,
-     "input": 0.13,
-     "output": 0.85
+     "cache_read": 0.03,
+     "input": 0.2,
+     "output": 1.1
     },
     "id": "z-ai/glm-4.5-air",
     "max_output_tokens": 98304,
@@ -6785,24 +7009,11 @@
     "vision": false
    },
    {
-    "context_length": 65536,
+    "context_length": 202752,
     "cost_per_mtok_usd": {
-     "cache_read": 0.11,
-     "input": 0.6,
-     "output": 1.8
-    },
-    "id": "z-ai/glm-4.5v",
-    "max_output_tokens": 16384,
-    "reasoning": true,
-    "tools": true,
-    "vision": true
-   },
-   {
-    "context_length": 204800,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.11,
-     "input": 0.55,
-     "output": 2.2
+     "cache_read": 0.1,
+     "input": 0.5,
+     "output": 2.0
     },
     "id": "z-ai/glm-4.6",
     "max_output_tokens": 131072,
@@ -6824,11 +7035,11 @@
     "vision": true
    },
    {
-    "context_length": 204800,
+    "context_length": 202752,
     "cost_per_mtok_usd": {
-     "cache_read": 0.099,
-     "input": 0.54,
-     "output": 1.98
+     "cache_read": 0.08,
+     "input": 0.4,
+     "output": 1.75
     },
     "id": "z-ai/glm-4.7",
     "max_output_tokens": 131072,
@@ -6837,13 +7048,13 @@
     "vision": false
    },
    {
-    "context_length": 200000,
+    "context_length": 131072,
     "cost_per_mtok_usd": {
      "input": 0.0605,
      "output": 0.4
     },
     "id": "z-ai/glm-4.7-flash",
-    "max_output_tokens": 117964,
+    "max_output_tokens": 131072,
     "reasoning": true,
     "tools": true,
     "vision": false
@@ -6851,12 +7062,25 @@
    {
     "context_length": 204800,
     "cost_per_mtok_usd": {
-     "cache_read": 0.2,
-     "input": 1.0,
-     "output": 3.2
+     "cache_read": 0.12,
+     "input": 0.6,
+     "output": 1.92
     },
     "id": "z-ai/glm-5",
-    "max_output_tokens": 131072,
+    "max_output_tokens": 128000,
+    "reasoning": true,
+    "tools": true,
+    "vision": false
+   },
+   {
+    "context_length": 204800,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.1794,
+     "input": 0.966,
+     "output": 3.036
+    },
+    "id": "z-ai/glm-5.1",
+    "max_output_tokens": 128000,
     "reasoning": true,
     "tools": true,
     "vision": false
@@ -6864,25 +7088,12 @@
    {
     "context_length": 202752,
     "cost_per_mtok_usd": {
-     "cache_read": 0.24,
-     "input": 1.2,
+     "cache_read": 0.2,
+     "input": 1.25,
      "output": 4.0
     },
-    "id": "z-ai/glm-5-turbo",
-    "max_output_tokens": 131072,
-    "reasoning": true,
-    "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 204800,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.26,
-     "input": 1.4,
-     "output": 4.4
-    },
-    "id": "z-ai/glm-5.1",
-    "max_output_tokens": 131072,
+    "id": "z-ai/glm-5.1:tee",
+    "max_output_tokens": 65535,
     "reasoning": true,
     "tools": true,
     "vision": false
@@ -6890,12 +7101,12 @@
    {
     "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "cache_read": 0.033,
-     "input": 0.0341,
-     "output": 7.0
+     "cache_read": 0.14,
+     "input": 0.62,
+     "output": 2.42
     },
     "id": "z-ai/glm-5.2",
-    "max_output_tokens": 943718,
+    "max_output_tokens": 131072,
     "reasoning": true,
     "tools": true,
     "vision": false
@@ -6903,12 +7114,12 @@
    {
     "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "cache_read": 0.078,
-     "input": 0.079,
-     "output": 1.4
+     "cache_read": 0.0,
+     "input": 0.45,
+     "output": 2.0
     },
     "id": "z-ai/glm-5.3",
-    "max_output_tokens": 943718,
+    "max_output_tokens": 131072,
     "reasoning": true,
     "tools": true,
     "vision": false
@@ -6916,12 +7127,12 @@
    {
     "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "cache_read": 0.03,
-     "input": 0.15,
-     "output": 0.5
+     "cache_read": 0.015,
+     "input": 0.075,
+     "output": 0.25
     },
     "id": "z-ai/glm-5.3-flash",
-    "max_output_tokens": 943717,
+    "max_output_tokens": 131072,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -6929,7 +7140,20 @@
    {
     "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "cache_read": 0.09,
+     "cache_read": 0.012,
+     "input": 0.08,
+     "output": 0.5
+    },
+    "id": "z-ai/glm-5.3-flash:tee",
+    "max_output_tokens": 131072,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.075,
      "input": 0.37,
      "output": 1.25
     },
@@ -6940,17 +7164,68 @@
     "vision": true
    },
    {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.075,
+     "input": 0.37,
+     "output": 1.25
+    },
+    "id": "z-ai/glm-5.3-flashx-legal",
+    "max_output_tokens": 131072,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
     "context_length": 1000000,
     "cost_per_mtok_usd": {
-     "cache_read": 0.56,
-     "input": 2.8,
-     "output": 8.8
+     "cache_read": 0.336,
+     "input": 1.68,
+     "output": 5.28
     },
     "id": "z-ai/glm-5.3-prime",
     "max_output_tokens": 131072,
     "reasoning": true,
     "tools": true,
     "vision": false
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "input": 0.0,
+     "output": 0.0
+    },
+    "id": "z-ai/glm-5.3:free",
+    "max_output_tokens": 131072,
+    "reasoning": true,
+    "tools": true,
+    "vision": false
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.45,
+     "input": 1.8,
+     "output": 5.75
+    },
+    "id": "z-ai/glm-5.3:tee",
+    "max_output_tokens": 131072,
+    "reasoning": true,
+    "tools": true,
+    "vision": false
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.26,
+     "input": 1.4,
+     "output": 4.4
+    },
+    "id": "z-ai/glm-5.4",
+    "max_output_tokens": 131072,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
    },
    {
     "context_length": 202752,
@@ -6968,113 +7243,14 @@
   ],
   "together": [
    {
-    "context_length": 32768,
+    "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "input": 0.03,
-     "output": 0.12
-    },
-    "id": "LiquidAI/LFM2-24B-A2B",
-    "max_output_tokens": 32768,
-    "reasoning": false,
-    "tools": false,
-    "vision": false
-   },
-   {
-    "context_length": 204800,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.06,
-     "input": 0.3,
-     "output": 1.2
-    },
-    "id": "MiniMaxAI/MiniMax-M2.5",
-    "max_output_tokens": 131072,
-    "reasoning": true,
-    "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 196608,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.06,
-     "input": 0.3,
-     "output": 1.2
-    },
-    "id": "MiniMaxAI/MiniMax-M2.7",
-    "max_output_tokens": 131072,
-    "reasoning": true,
-    "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 524288,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.06,
-     "input": 0.3,
-     "output": 1.2
-    },
-    "id": "MiniMaxAI/MiniMax-M3",
-    "max_output_tokens": 524288,
-    "reasoning": true,
-    "tools": true,
-    "vision": true
-   },
-   {
-    "context_length": 32768,
-    "cost_per_mtok_usd": {
-     "input": 0.3,
-     "output": 0.3
-    },
-    "id": "Qwen/Qwen2.5-7B-Instruct-Turbo",
-    "max_output_tokens": 32768,
-    "reasoning": false,
-    "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 262144,
-    "cost_per_mtok_usd": {
-     "input": 0.2,
+     "cache_read": 0.015,
+     "input": 0.15,
      "output": 0.6
     },
-    "id": "Qwen/Qwen3-235B-A22B-Instruct-2507-tput",
-    "max_output_tokens": 262144,
-    "reasoning": false,
-    "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 262144,
-    "cost_per_mtok_usd": {
-     "input": 2.0,
-     "output": 2.0
-    },
-    "id": "Qwen/Qwen3-Coder-480B-A35B-Instruct-FP8",
-    "max_output_tokens": 262144,
-    "reasoning": false,
-    "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 262144,
-    "cost_per_mtok_usd": {
-     "input": 0.5,
-     "output": 1.2
-    },
-    "id": "Qwen/Qwen3-Coder-Next-FP8",
-    "max_output_tokens": 262144,
-    "reasoning": false,
-    "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 262144,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.35,
-     "input": 0.6,
-     "output": 3.6
-    },
-    "id": "Qwen/Qwen3.5-397B-A17B",
-    "max_output_tokens": 130000,
+    "id": "MiniMaxAI/MiniMax-M3.1-Flash",
+    "max_output_tokens": 524288,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -7092,93 +7268,6 @@
     "vision": true
    },
    {
-    "context_length": 1000000,
-    "cost_per_mtok_usd": {
-     "input": 0.5,
-     "output": 3.0
-    },
-    "id": "Qwen/Qwen3.6-Plus",
-    "max_output_tokens": 65536,
-    "reasoning": true,
-    "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 1000000,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.5,
-     "input": 2.5,
-     "output": 7.5
-    },
-    "id": "Qwen/Qwen3.7-Max",
-    "max_output_tokens": 131072,
-    "reasoning": true,
-    "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 163839,
-    "cost_per_mtok_usd": {
-     "input": 3.0,
-     "output": 7.0
-    },
-    "id": "deepseek-ai/DeepSeek-R1",
-    "max_output_tokens": 163839,
-    "reasoning": true,
-    "tools": false,
-    "vision": false
-   },
-   {
-    "context_length": 131072,
-    "cost_per_mtok_usd": {
-     "input": 1.25,
-     "output": 1.25
-    },
-    "id": "deepseek-ai/DeepSeek-V3",
-    "max_output_tokens": 131072,
-    "reasoning": false,
-    "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 131072,
-    "cost_per_mtok_usd": {
-     "input": 0.6,
-     "output": 1.7
-    },
-    "id": "deepseek-ai/DeepSeek-V3-1",
-    "max_output_tokens": 131072,
-    "reasoning": true,
-    "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 1048576,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.03,
-     "input": 0.14,
-     "output": 0.28
-    },
-    "id": "deepseek-ai/DeepSeek-V4-Flash-0731",
-    "max_output_tokens": 384000,
-    "reasoning": true,
-    "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 1048576,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.13,
-     "input": 1.32,
-     "output": 3.96
-    },
-    "id": "deepseek-ai/DeepSeek-V4-Pro-0813",
-    "max_output_tokens": 384000,
-    "reasoning": true,
-    "tools": true,
-    "vision": false
-   },
-   {
     "context_length": 1048576,
     "cost_per_mtok_usd": {
      "cache_read": 0.006,
@@ -7192,28 +7281,108 @@
     "vision": true
    },
    {
-    "context_length": 32768,
+    "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "input": 0.15,
-     "output": 0.15
+     "cache_read": 0.006,
+     "input": 0.3,
+     "output": 1.2
     },
-    "id": "essentialai/Rnj-1-Instruct",
-    "max_output_tokens": 32768,
-    "reasoning": false,
+    "id": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+    "max_output_tokens": 384000,
+    "reasoning": true,
     "tools": true,
-    "vision": false
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.012,
+     "input": 0.6,
+     "output": 2.4
+    },
+    "id": "deepseek-ai/DeepSeek-V4.1-Flash-1017-fast",
+    "max_output_tokens": 384000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.004,
+     "input": 0.2,
+     "output": 0.8
+    },
+    "id": "deepseek-ai/DeepSeek-V4.1-Flash-1017-spot",
+    "max_output_tokens": 384000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.0048,
+     "input": 0.24,
+     "output": 0.96
+    },
+    "id": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+    "max_output_tokens": 384000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.0096,
+     "input": 0.48,
+     "output": 1.92
+    },
+    "id": "deepseek-ai/DeepSeek-V4.1-Flash-1214-fast",
+    "max_output_tokens": 384000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.0012,
+     "input": 0.06,
+     "output": 0.24
+    },
+    "id": "deepseek-ai/DeepSeek-V4.1-Flash-1214-spot",
+    "max_output_tokens": 384000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 262144,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.06,
+     "input": 0.6,
+     "output": 3.0
+    },
+    "id": "elorian-labs/glimpse-1.0",
+    "max_output_tokens": 256000,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
    },
    {
     "context_length": 131072,
     "cost_per_mtok_usd": {
-     "input": 1.04,
-     "output": 1.04
+     "cache_read": 0.04,
+     "input": 0.35,
+     "output": 1.5
     },
-    "id": "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+    "id": "meta-models/Muse-Glimmer-30B",
     "max_output_tokens": 131072,
-    "reasoning": false,
+    "reasoning": true,
     "tools": true,
-    "vision": false
+    "vision": true
    },
    {
     "context_length": 1048576,
@@ -7236,7 +7405,20 @@
      "output": 15.0
     },
     "id": "moonshotai/Kimi-K3",
-    "max_output_tokens": 131072,
+    "max_output_tokens": 1048576,
+    "reasoning": true,
+    "tools": true,
+    "vision": true
+   },
+   {
+    "context_length": 1048576,
+    "cost_per_mtok_usd": {
+     "cache_read": 0.2,
+     "input": 2.0,
+     "output": 10.0
+    },
+    "id": "moonshotai/Kimi-K3.1-Pro",
+    "max_output_tokens": 1048576,
     "reasoning": true,
     "tools": true,
     "vision": true
@@ -7255,25 +7437,13 @@
     "vision": true
    },
    {
-    "context_length": 512300,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.2,
-     "input": 0.6,
-     "output": 3.6
-    },
-    "id": "nvidia/nemotron-3-ultra-550b-a55b",
-    "max_output_tokens": 512300,
-    "reasoning": true,
-    "tools": true,
-    "vision": false
-   },
-   {
     "context_length": 131072,
     "cost_per_mtok_usd": {
-     "input": 0.15,
+     "cache_read": 0.02,
+     "input": 0.2,
      "output": 0.6
     },
-    "id": "openai/gpt-oss-120b",
+    "id": "ricursive-ai/Ripple-65B-Preview",
     "max_output_tokens": 131072,
     "reasoning": true,
     "tools": true,
@@ -7282,53 +7452,41 @@
    {
     "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "cache_read": 0.04,
-     "input": 0.4,
-     "output": 1.2
-    },
-    "id": "reflection/Beam-1.0-501B-A23B",
-    "max_output_tokens": 131072,
-    "reasoning": true,
-    "tools": true,
-    "vision": false
-   },
-   {
-    "context_length": 524288,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.17,
+     "cache_read": 0.1,
      "input": 1.0,
-     "output": 4.05
+     "output": 2.7
     },
-    "id": "thinkingmachines/Inkling",
-    "max_output_tokens": 131072,
+    "id": "stepfun-ai/Step-5",
+    "max_output_tokens": 65536,
     "reasoning": true,
     "tools": true,
     "vision": true
    },
    {
-    "context_length": 202752,
+    "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "input": 1.0,
-     "output": 3.2
+     "cache_read": 0.042,
+     "input": 0.834,
+     "output": 2.501
     },
-    "id": "zai-org/GLM-5",
-    "max_output_tokens": 131072,
+    "id": "tencent/Hy4",
+    "max_output_tokens": 65536,
     "reasoning": true,
     "tools": true,
-    "vision": false
+    "vision": true
    },
    {
-    "context_length": 202752,
+    "context_length": 1048576,
     "cost_per_mtok_usd": {
-     "cache_read": 0.26,
-     "input": 1.4,
-     "output": 4.4
+     "cache_read": 0.03,
+     "input": 0.3,
+     "output": 1.0
     },
-    "id": "zai-org/GLM-5.1",
-    "max_output_tokens": 131072,
+    "id": "thinkingmachines/Inkling-2-Small",
+    "max_output_tokens": 262144,
     "reasoning": true,
     "tools": true,
-    "vision": false
+    "vision": true
    },
    {
     "context_length": 1048575,
@@ -7346,9 +7504,9 @@
    {
     "context_length": 1048575,
     "cost_per_mtok_usd": {
-     "cache_read": 0.26,
-     "input": 1.4,
-     "output": 4.4
+     "cache_read": 0.234,
+     "input": 1.26,
+     "output": 3.96
     },
     "id": "zai-org/GLM-5.3",
     "max_output_tokens": 262144,
@@ -7458,19 +7616,6 @@
     },
     "id": "grok-4.7",
     "max_output_tokens": 500000,
-    "reasoning": true,
-    "tools": true,
-    "vision": true
-   },
-   {
-    "context_length": 256000,
-    "cost_per_mtok_usd": {
-     "cache_read": 0.2,
-     "input": 1.0,
-     "output": 2.0
-    },
-    "id": "grok-build-0.1",
-    "max_output_tokens": 256000,
     "reasoning": true,
     "tools": true,
     "vision": true

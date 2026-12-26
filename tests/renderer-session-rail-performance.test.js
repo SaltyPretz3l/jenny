@@ -487,3 +487,25 @@ test('metric updates patch grid cells in place without tearing down the grid or 
   assert.equal(writingCell.querySelector('.session-rail-perf-number').textContent, '72 tok/s');
   assert.equal(m.host.querySelector('[data-rail-perf-value]').textContent, '72 tok/s avg');
 });
+
+test('the cached share keeps the last value this chat had when a settled turn stops reporting it', async (t) => {
+  const bridge = fx.createPerformanceBridge({ inference: fx.inference({ cache_fraction: fx.metric(0.99) }) });
+  const f = await docked({ performance: bridge });
+  t.after(() => f.api.dispose());
+  const cached = () => f.section('performance').querySelector('[data-row-key="cache"] .session-rail-perf-value').textContent;
+  const unreported = () => fx.snapshot({ inference: fx.inference({ cache_fraction: fx.metric(null, 'unavailable', null) }) });
+  const refetch = async () => { bridge.emit({ session_id: 'sess_a', terminal: true, scope: 'inference' }); await flush(); };
+  await refetch();
+  assert.equal(cached(), '99%');
+  bridge.current = unreported();
+  await refetch();
+  assert.equal(cached(), '99%');
+
+  bridge.respondSnapshot = () => unreported();
+  f.changeSession('sess_b');
+  await flush();
+  assert.match(cached(), /^not reported by /, 'another chat never borrows it');
+  f.changeSession('sess_a');
+  await flush();
+  assert.equal(cached(), '99%');
+});

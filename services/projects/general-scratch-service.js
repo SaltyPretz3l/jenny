@@ -24,9 +24,13 @@ const { removeTree } = require('../fs-remove-no-follow');
 const { t } = require('../i18n-main');
 
 const SCRATCH_PARENT_DIR = 'general-scratch';
-const PROMOTION_JOURNAL = '.jenny-promotion.json';
+// JB-321: the promotion journal lives beside the chat folders, where a chat's file tools cannot write it.
+const PROMOTION_JOURNAL_DIR = '.promotion';
+// Written inside the chat's folder by earlier versions; never read, copied or exported.
+const LEGACY_PROMOTION_JOURNAL = '.jenny-promotion.json';
 const SAFE_SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{1,127}$/;
 const HASH_CHUNK_BYTES = 64 * 1024;
+const WALK_ENTRIES_PER_TURN = 64;
 // Typed file tools permitted inside an isolated per-chat General scratch directory.
 const SCRATCH_FILE_TOOLS = Object.freeze(new Set([
   'read_file',
@@ -66,29 +70,23 @@ function validateSessionId(sessionId) {
   return id;
 }
 
-function sha256FileSync(filePath, fsImpl = fs) {
+// JB-324: hashing and copying never hold the main process (a scratch file has no size cap).
+async function sha256File(filePath, fsImpl = fs) {
   const hash = crypto.createHash('sha256');
-  if (typeof fsImpl.openSync === 'function' && typeof fsImpl.readSync === 'function' && typeof fsImpl.closeSync === 'function') {
-    const fd = fsImpl.openSync(filePath, 'r');
-    let sizeBytes = 0;
-    try {
-      const buf = Buffer.allocUnsafe(HASH_CHUNK_BYTES);
-      for (;;) {
-        const read = fsImpl.readSync(fd, buf, 0, buf.length, null);
-        if (!read) break;
-        hash.update(read === buf.length ? buf : buf.subarray(0, read));
-        sizeBytes += read;
-      }
-    } finally {
-      fsImpl.closeSync(fd);
+  const handle = await fsImpl.promises.open(filePath, 'r');
+  let sizeBytes = 0;
+  try {
+    const buf = Buffer.allocUnsafe(HASH_CHUNK_BYTES);
+    for (;;) {
+      const { bytesRead } = await handle.read(buf, 0, buf.length, null);
+      if (!bytesRead) break;
+      hash.update(bytesRead === buf.length ? buf : buf.subarray(0, bytesRead));
+      sizeBytes += bytesRead;
     }
-    return { sha256: hash.digest('hex'), sizeBytes };
+  } finally {
+    await handle.close();
   }
-  const data = fsImpl.readFileSync(filePath);
-  return {
-    sha256: hash.update(data).digest('hex'),
-    sizeBytes: data.length,
-  };
+  return { sha256: hash.digest('hex'), sizeBytes };
 }
 
 function checkNoLinkAncestors(targetPath, { fsImpl = fs, platform = process.platform } = {}) {
@@ -110,18 +108,20 @@ function checkNoLinkAncestors(targetPath, { fsImpl = fs, platform = process.plat
   }
 }
 
-function walkRegularFiles(rootDir, { fsImpl = fs, platform = process.platform } = {}) {
+// One step per entry, so a caller may drain it at once or give the event loop turns in between.
+function* walkSteps(rootDir, { fsImpl = fs, platform = process.platform } = {}) {
   const realpathFn = fsImpl.realpathSync.native || fsImpl.realpathSync;
   const realRoot = path.resolve(realpathFn(rootDir));
   const files = [];
   const skipped = [];
 
-  function visit(dir, relPrefix) {
+  function* visit(dir, relPrefix) {
     const entries = fsImpl.readdirSync(dir, { withFileTypes: true });
     entries.sort((a, b) => String(a.name).localeCompare(String(b.name)));
     for (const entry of entries) {
+      yield;
       const name = String(entry.name || '');
-      if (!name || name === '.' || name === '..' || name === PROMOTION_JOURNAL) continue;
+      if (!name || name === '.' || name === '..' || (!relPrefix && name === LEGACY_PROMOTION_JOURNAL)) continue;
       const fullPath = path.join(dir, name);
       const relPath = relPrefix ? path.join(relPrefix, name) : name;
       let lstat;
@@ -141,7 +141,7 @@ function walkRegularFiles(rootDir, { fsImpl = fs, platform = process.platform } 
         continue;
       }
       if (lstat.isDirectory()) {
-        visit(fullPath, relPath);
+        yield* visit(fullPath, relPath);
       } else if (lstat.isFile()) {
         files.push({ relPath, fullPath, sizeBytes: lstat.size, mtimeMs: lstat.mtimeMs });
       } else {
@@ -150,8 +150,25 @@ function walkRegularFiles(rootDir, { fsImpl = fs, platform = process.platform } 
     }
   }
 
-  visit(rootDir, '');
+  yield* visit(rootDir, '');
   return { files, skipped };
+}
+
+function walkRegularFiles(rootDir, options) {
+  const steps = walkSteps(rootDir, options);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+}
+
+async function walkRegularFilesAsync(rootDir, options) {
+  const steps = walkSteps(rootDir, options);
+  let step = steps.next();
+  for (let count = 1; !step.done; count += 1) {
+    if (count % WALK_ENTRIES_PER_TURN === 0) await new Promise((resolve) => setImmediate(resolve));
+    step = steps.next();
+  }
+  return step.value;
 }
 
 class GeneralScratchService {
@@ -177,7 +194,7 @@ class GeneralScratchService {
     this._fs = fsImpl;
     this._platform = platform;
     this._logger = typeof logger === 'function' ? logger : () => {};
-    this._writeLocks = new Set();
+    this._writeLocks = new Map(); // chat id -> a promise that settles when its copy ends
   }
 
   getScratchRootPath() {
@@ -240,6 +257,24 @@ class GeneralScratchService {
 
   _scratchDirFor(safeId) {
     return path.join(this._scratchRoot, safeId);
+  }
+
+  _lock(safeId) {
+    let settle;
+    this._writeLocks.set(safeId, new Promise((resolve) => { settle = resolve; }));
+    return () => { this._writeLocks.delete(safeId); settle(); };
+  }
+
+  _journalPathFor(safeId) {
+    const dir = path.join(this._scratchRoot, PROMOTION_JOURNAL_DIR);
+    if (!checkNoLinkAncestors(dir, { fsImpl: this._fs, platform: this._platform })) {
+      throw scratchError('scratch_root_redirected', 'General scratch root cannot sit behind a symlink or junction.');
+    }
+    return path.join(dir, `${safeId}.json`);
+  }
+
+  _dropJournal(safeId) {
+    try { this._fs.unlinkSync(this._journalPathFor(safeId)); } catch (_error) { /* none, or best effort */ }
   }
 
   plannedScratchDir(sessionId) {
@@ -310,14 +345,15 @@ class GeneralScratchService {
     return candidate;
   }
 
-  listScratchFiles(sessionId) {
+  async listScratchFiles(sessionId) {
     const safeId = validateSessionId(sessionId);
     const dir = this._scratchDirFor(safeId);
     if (!this._fs.existsSync(dir)) {
       return { exists: false, sessionId: safeId, files: [], skipped: [], totalBytes: 0 };
     }
     const realDir = this._assertScratchDirContained(safeId, dir);
-    const { files, skipped } = walkRegularFiles(realDir, { fsImpl: this._fs, platform: this._platform });
+    const { files: found, skipped } = await walkRegularFilesAsync(realDir, { fsImpl: this._fs, platform: this._platform });
+    const files = found.filter((file) => file.relPath.split(/[\\/]/u)[0] !== '.jenny'); // Jenny's own edit backups are not the user's files
     const totalBytes = files.reduce((sum, f) => sum + f.sizeBytes, 0);
     return {
       exists: true,
@@ -377,10 +413,10 @@ class GeneralScratchService {
       return { ok: false, reason: error.code || 'invalid_destination', message: error.message };
     }
 
-    this._writeLocks.add(safeId);
+    const unlock = this._lock(safeId);
     try {
       // Check existing promotion journal for restartable recovery
-      const journalPath = realSrcDir ? path.join(realSrcDir, PROMOTION_JOURNAL) : '';
+      const journalPath = realSrcDir ? this._journalPathFor(safeId) : '';
       let journal = null;
       if (journalPath && this._fs.existsSync(journalPath)) {
         try { journal = JSON.parse(this._fs.readFileSync(journalPath, 'utf8')); } catch (_e) { journal = null; }
@@ -403,19 +439,16 @@ class GeneralScratchService {
 
       // Persist journal BEFORE copying so a crash or disk-full mid-copy is restartable
       if (journalPath) {
-        this._fs.writeFileSync(journalPath, JSON.stringify({
-          projectId: journal?.projectId || null,
-          destinationPath: destDir,
-          startedAt: journal?.startedAt || new Date().toISOString(),
-          state: journal?.projectId ? 'bound' : 'copying',
-        }), 'utf8');
+        this._fs.mkdirSync(path.dirname(journalPath), { recursive: true });
+        this._fs.writeFileSync(journalPath, JSON.stringify({ destinationPath: destDir }), 'utf8');
       }
 
       // Copy & verify every regular file in scratch
       const copied = [];
+      const created = []; // destination files this run wrote
       const keptFiles = [];
       if (realSrcDir) {
-        const walked = walkRegularFiles(realSrcDir, { fsImpl: this._fs, platform: this._platform });
+        const walked = await walkRegularFilesAsync(realSrcDir, { fsImpl: this._fs, platform: this._platform });
         for (const item of walked.skipped) {
           keptFiles.push({ relPath: item.relPath, reason: item.reason });
         }
@@ -426,54 +459,55 @@ class GeneralScratchService {
             continue;
           }
           this._fs.mkdirSync(path.dirname(destFile), { recursive: true });
-          const srcHash = sha256FileSync(file.fullPath, this._fs);
+          const srcHash = await sha256File(file.fullPath, this._fs);
           // On resume, skip already-identical files; copy via temp sibling + rename so crashes never leave partials.
           if (this._fs.existsSync(destFile)) {
-            if (sha256FileSync(destFile, this._fs).sha256 !== srcHash.sha256) {
+            if ((await sha256File(destFile, this._fs)).sha256 !== srcHash.sha256) {
               return { ok: false, reason: 'destination_conflict', file: file.relPath };
             }
           } else {
             const tmpDest = `${destFile}.jenny-tmp`;
             try { this._fs.unlinkSync(tmpDest); } catch (_e) { /* best effort */ }
-            this._fs.copyFileSync(file.fullPath, tmpDest);
-            const tmpHash = sha256FileSync(tmpDest, this._fs);
+            await this._fs.promises.copyFile(file.fullPath, tmpDest);
+            const tmpHash = await sha256File(tmpDest, this._fs);
             if (tmpHash.sha256 !== srcHash.sha256 || tmpHash.sizeBytes !== srcHash.sizeBytes) {
               try { this._fs.unlinkSync(tmpDest); } catch (_e) { /* best effort */ }
               return { ok: false, reason: 'verification_failed', file: file.relPath };
             }
             this._fs.renameSync(tmpDest, destFile);
+            created.push(destFile);
           }
-          const destHash = sha256FileSync(destFile, this._fs);
+          const destHash = await sha256File(destFile, this._fs);
           if (destHash.sha256 !== srcHash.sha256 || destHash.sizeBytes !== srcHash.sizeBytes) {
             return { ok: false, reason: 'verification_failed', file: file.relPath };
           }
           copied.push({ relPath: file.relPath, fullPath: file.fullPath, sha256: srcHash.sha256, sizeBytes: srcHash.sizeBytes });
         }
+        // The copy yields, so a message may have started a turn meanwhile. Nothing is bound yet: take this run's
+        // copies back, so that a later try starts from the chat's newest files.
+        const stamp = (files) => files.map((file) => `${file.relPath}|${file.sizeBytes}|${file.mtimeMs}`).join('\n');
+        const now = await walkRegularFilesAsync(realSrcDir, { fsImpl: this._fs, platform: this._platform });
+        if (!this._isSessionIdle(safeId) || stamp(now.files) !== stamp(walked.files)) {
+          for (const file of created) { try { this._fs.unlinkSync(file); } catch (_e) { /* best effort */ } }
+          return { ok: false, reason: 'session_busy' };
+        }
       }
 
-      // Create or reuse project (idempotent on restartable resume!)
+      // Create or reuse project (idempotent on restartable resume!). The bound folder is the only identity:
+      // a project named by a journal could be any project, and the chat would inherit its rules.
       const existingProjects = typeof this._projectService.list === 'function' ? this._projectService.list() : [];
-      let project = (journal && journal.projectId && existingProjects.find((p) => p.id === journal.projectId))
-        || existingProjects.find((p) => p.root_path && normKey(p.root_path, this._platform) === normKey(destDir, this._platform))
-        || null;
+      let project = existingProjects.find((p) => p.root_path && normKey(p.root_path, this._platform) === normKey(destDir, this._platform)) || null;
 
       if (!project) {
         const name = normalizeProjectName(projectName) || normalizeProjectName(path.basename(destDir)) || 'Project';
         const created = this._projectService.create({ name });
         if (!created?.ok) return { ok: false, reason: created?.reason || 'project_create_failed' };
         const bound = this._projectService.bindRoot(created.project.id, destDir, { expectedRevision: 0 });
-        if (!bound?.ok) return { ok: false, reason: bound?.reason || 'project_bind_failed' };
+        if (!bound?.ok) {
+          this._projectService.remove?.(created.project.id); // a retry makes its own; leave no empty project behind
+          return { ok: false, reason: bound?.reason || 'project_bind_failed' };
+        }
         project = bound.project;
-      }
-
-      // Persist journal before binding & cleanup so interruption is safely restartable
-      if (journalPath) {
-        this._fs.writeFileSync(journalPath, JSON.stringify({
-          projectId: project.id,
-          destinationPath: destDir,
-          startedAt: journal?.startedAt || new Date().toISOString(),
-          state: 'bound',
-        }), 'utf8');
       }
 
       // Persist new session->project binding BEFORE any scratch cleanup
@@ -491,8 +525,12 @@ class GeneralScratchService {
       if (realSrcDir) {
         for (const item of copied) {
           try {
-            const currentHash = sha256FileSync(item.fullPath, this._fs);
-            if (currentHash.sha256 === item.sha256 && currentHash.sizeBytes === item.sizeBytes) {
+            // Hashing yields, so the file must also be untouched since the read began when it is removed.
+            const before = this._fs.statSync(item.fullPath);
+            const currentHash = await sha256File(item.fullPath, this._fs);
+            const after = this._fs.statSync(item.fullPath);
+            if (currentHash.sha256 === item.sha256 && currentHash.sizeBytes === item.sizeBytes
+              && before.mtimeMs === after.mtimeMs && before.size === after.size) {
               this._fs.unlinkSync(item.fullPath);
               removedFiles.push(item.relPath);
             } else {
@@ -502,7 +540,8 @@ class GeneralScratchService {
             keptFiles.push({ relPath: item.relPath, reason: 'cleanup_unverified' });
           }
         }
-        // Check for any extra files created concurrently during promotion
+        // Check for any extra files created concurrently during promotion. This walk must not yield: a file
+        // written between it and the removal below would be deleted unseen.
         const remaining = walkRegularFiles(realSrcDir, { fsImpl: this._fs, platform: this._platform });
         for (const extra of remaining.files) {
           if (!keptFiles.some((k) => k.relPath === extra.relPath)) {
@@ -511,9 +550,8 @@ class GeneralScratchService {
         }
         if (keptFiles.length === 0 && remaining.files.length === 0 && remaining.skipped.length === 0) {
           await removeTree(realSrcDir, { fsImpl: this._fs });
-        } else if (journalPath && this._fs.existsSync(journalPath)) {
-          try { this._fs.unlinkSync(journalPath); } catch (_e) { /* ignore */ }
         }
+        this._dropJournal(safeId);
       }
 
       this._logger('INFO', 'general_scratch.promoted', {
@@ -536,22 +574,24 @@ class GeneralScratchService {
     } catch (error) {
       return { ok: false, reason: error?.code || 'promotion_failed', message: String(error?.message || error) };
     } finally {
-      this._writeLocks.delete(safeId);
+      unlock();
     }
   }
 
-  exportScratchFiles(sessionId, exportDir) {
+  async exportScratchFiles(sessionId, exportDir) {
     const safeId = validateSessionId(sessionId);
+    if (this._writeLocks.has(safeId)) return { ok: false, reason: 'scratch_busy' };
     const srcDir = this._scratchDirFor(safeId);
     if (!this._fs.existsSync(srcDir)) {
       return { ok: true, exportedCount: 0, exportDir: '' };
     }
     const realSrcDir = this._assertScratchDirContained(safeId, srcDir);
+    const unlock = this._lock(safeId); // a delete or a promotion waits for the copy
     try {
       const dest = this._validateDestination(exportDir, realSrcDir);
       this._fs.mkdirSync(dest, { recursive: true });
       if (this._fs.readdirSync(dest).length) throw scratchError('destination_not_empty', 'Choose an empty folder.');
-      const { files, skipped } = walkRegularFiles(realSrcDir, { fsImpl: this._fs, platform: this._platform });
+      const { files, skipped } = await walkRegularFilesAsync(realSrcDir, { fsImpl: this._fs, platform: this._platform });
       if (skipped.length) throw scratchError('unsafe_source', 'Some scratch entries cannot be exported safely.');
       for (const file of files) {
         const target = path.resolve(dest, file.relPath);
@@ -559,11 +599,13 @@ class GeneralScratchService {
         if (!isStrictlyInside(target, dest, this._platform) || !safe()) throw scratchError('unsafe_target', 'Unsafe export path.');
         this._fs.mkdirSync(path.dirname(target), { recursive: true });
         if (!safe()) throw scratchError('unsafe_target', 'Unsafe export path.');
-        this._fs.copyFileSync(file.fullPath, target, fs.constants.COPYFILE_EXCL);
+        await this._fs.promises.copyFile(file.fullPath, target, fs.constants.COPYFILE_EXCL);
       }
       return { ok: true, exportedCount: files.length, exportDir: dest };
     } catch (error) {
       return { ok: false, reason: error?.code || 'export_failed', message: String(error?.message || error) };
+    } finally {
+      unlock();
     }
   }
 
@@ -571,6 +613,8 @@ class GeneralScratchService {
   // Never touches ordinary project files.
   async deleteScratchForSession(sessionId, { afterCommit = false } = {}) {
     const safeId = validateSessionId(sessionId);
+    // The chat is already gone and nothing comes back for its files later, so its cleanup waits for a running copy.
+    while (afterCommit && this._writeLocks.has(safeId)) await this._writeLocks.get(safeId);
     if (this._writeLocks.has(safeId)) {
       return { ok: false, reason: 'scratch_busy', message: t('projects.generalScratch.busy', 'Scratch operation is already in progress.') };
     }
@@ -579,6 +623,7 @@ class GeneralScratchService {
     if (afterCommit ? !this._getSession || this._getSession(safeId) : !this._isSessionIdle(safeId)) {
       return { ok: false, reason: 'session_busy', message: t('projects.generalScratch.sessionBusy', 'Wait for the chat to finish before deleting scratch files.') };
     }
+    this._dropJournal(safeId);
     const dir = this._scratchDirFor(safeId);
     if (!this._fs.existsSync(dir)) return { ok: true, deleted: false };
     const realDir = this._assertScratchDirContained(safeId, dir);
@@ -590,7 +635,8 @@ class GeneralScratchService {
 
 module.exports = {
   GeneralScratchService,
-  PROMOTION_JOURNAL,
+  SAFE_SESSION_ID_RE,
+  PROMOTION_JOURNAL_DIR,
   SCRATCH_FILE_TOOLS,
   SCRATCH_PARENT_DIR,
   scratchError,

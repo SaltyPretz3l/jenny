@@ -107,7 +107,7 @@ test('busy running entry projects elapsed attributes and an immediate label', (t
   assert.equal(calls.clockSync, 1);
 });
 
-test('settled entry freezes its exact formatted total and strips ticker attributes', (t) => {
+test('a settled turn shows no timer and strips the ticker attributes', (t) => {
   const startedAt = 1_000;
   const endedAt = 63_000;
   const { document, pipeline } = createHarness(t, {
@@ -119,8 +119,8 @@ test('settled entry freezes its exact formatted total and strips ticker attribut
   const timer = document.getElementById('composerTurnTimer');
   assert.equal(timer.hasAttribute('data-turn-elapsed'), false);
   assert.equal(timer.hasAttribute('data-elapsed-started-at'), false);
-  assert.equal(timer.dataset.turnTimerState, 'done');
-  assert.equal(timer.textContent, formatElapsedLabel(endedAt - startedAt));
+  assert.equal(timer.dataset.turnTimerState, 'idle');
+  assert.equal(timer.textContent, '', 'the reply footer says how long it took');
 });
 
 test('session switches re-derive timer state without cross-session bleed', (t) => {
@@ -155,8 +155,8 @@ test('a running entry derives its terminal stamp when send-busy is already false
   assert.equal(Number.isFinite(entry.endedAt), true);
   assert.equal(state.turnClockBySession.get('session-a'), entry);
   const timer = document.getElementById('composerTurnTimer');
-  assert.equal(timer.dataset.turnTimerState, 'done');
-  assert.equal(timer.textContent, formatElapsedLabel(entry.endedAt - entry.startedAt));
+  assert.equal(timer.dataset.turnTimerState, 'idle');
+  assert.equal(timer.textContent, '');
 });
 
 function createFakeTimerNode(startedAt) {

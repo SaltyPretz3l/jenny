@@ -183,6 +183,7 @@ test('model library source normalizes installed entries and diagnostics fields',
     accelerationMode: 'mtp',
     reused: true,
     identityRetained: false,
+    textOnly: false,
   });
 });
 

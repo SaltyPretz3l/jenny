@@ -225,3 +225,44 @@ test('idleOnly: only an online, unpaused PC running nothing serves, and a busy p
   busyAgain.release({ ok: true });
   assert.equal(pool.resources().waiters, 0);
 });
+
+// JB-234 (owner decision): a conversation's turn is leased only to a PC whose member can read it, whether or not
+// project file tools are on. The pool host passes the read check alone.
+test('a conversation turn goes only to a PC whose member can read it, with project file tools off', async (t) => {
+  const readers = new Set([OWNER_B]);
+  const { pool, scheduler } = compose(t, { mayReadConversation: (memberId) => readers.has(memberId) });
+  await pool.start();
+  addNode(scheduler, { deviceId: 'device_c', memberId: 'member_carl', slots: 2 });
+  assert.equal(ask(pool), false, 'only a non-reader shares a GPU');
+  await assert.rejects(pool.turnRoute.acquire(turn()), { reason: 'file_tools_no_reader_node' });
+  const nodeB = addNode(scheduler, { deviceId: 'device_b', memberId: OWNER_B });
+  assert.equal(ask(pool), true);
+  const handle = await pool.turnRoute.acquire(turn());
+  assert.equal(scheduler.listLeases().at(-1).node_id, nodeB, 'the reader\'s PC serves it, never the free outsider');
+  handle.release({ ok: true });
+  const engine = await pool.engineRoute.acquire({ memberId: MEMBER, model: 'alpha', wantsVision: false });
+  assert.equal(engine.lease.state, 'active', 'the team engine carries no conversation and keeps any PC');
+  engine.release({ ok: true });
+});
+
+test('a PC that failed a conversation is passed over while another can serve it, and tried again when none can', async (t) => {
+  const { pool, scheduler } = compose(t);
+  await pool.start();
+  const serves = async () => {
+    const handle = await pool.turnRoute.acquire(turn());
+    return { handle, lease: scheduler.listLeases().at(-1) };
+  };
+  const only = addNode(scheduler);
+  const { lease } = await serves();
+  const { job } = scheduler.createJob(lease.lease_id, { requestBytes: Buffer.from('{}') });
+  scheduler.claim(only, 1);
+  assert.equal(scheduler.failJob(job.job_id, only, 'engine_error').ok, true);
+  const other = addNode(scheduler, { deviceId: 'device_two', memberId: 'member_carl' });
+  const passed = await serves();
+  assert.equal(passed.lease.node_id, other);
+  passed.handle.release({ ok: true });
+  scheduler.setNodePaused(other, { on: true });
+  const again = await serves();
+  assert.equal(again.lease.node_id, only, 'the only PC left serves the next ask');
+  again.handle.release({ ok: true });
+});

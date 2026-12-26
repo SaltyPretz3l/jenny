@@ -272,6 +272,35 @@ test('C8: a managed load the pre-stop check refuses stops neither the running se
   assert.equal(isModelTransitionActive(service), false);
 });
 
+test('a model that cannot start is refused before the running one is stopped', async () => {
+  const service = makeManagedLlamaLoadService();
+  service.options.getLlamaServerManager().launchBlocker = async (target) => {
+    assert.deepEqual(target, { modelTag: 'ornith:9b', modelPath: 'G:\\models\\ornith.gguf' });
+    return 'llama_server_binary_not_found';
+  };
+  await assert.rejects(loadModel(service, { model: 'ornith:9b', engine_type: 'openai-compatible' }), /llama_server_binary_not_found/);
+  assert.deepEqual(service.calls, [], 'nothing was unloaded, stopped or started');
+  assert.equal(service.currentModel, 'old:latest');
+});
+
+test('a model that cannot start leaves the load in flight running', async () => {
+  const service = makeManagedLlamaLoadService({ managerState: 'stopped', lastUsedTag: '' });
+  const manager = service.options.getLlamaServerManager();
+  const entered = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  manager.launchBlocker = async ({ modelTag }) => (modelTag === 'ornith:9b' ? '' : 'llama_server_binary_not_found');
+  manager.ensureRunning = async () => { entered.resolve(); await finish.promise; return { state: 'ready', lastError: '' }; };
+  manager.stop = async () => { service.calls.push(['stop']); return { state: 'stopped', lastError: '' }; };
+  const managed = service.configService.getLocalEngines().openaiCompatible.managed;
+  managed.perModel['gone-1b'] = { ...managed.perModel['ornith-9b'] };
+  const load = loadModel(service, { model: 'ornith:9b', engine_type: 'openai-compatible' });
+  await entered.promise;
+  await assert.rejects(loadModel(service, { model: 'gone:1b', engine_type: 'openai-compatible' }), /llama_server_binary_not_found/);
+  assert.equal(service.calls.some(([name]) => name === 'stop'), false);
+  finish.resolve();
+  await load;
+});
+
 test('a load replaced while its server starts stops that server and ends superseded', async () => {
   const service = makeManagedLlamaLoadService({ managerState: 'stopped', lastUsedTag: '' });
   const manager = service.options.getLlamaServerManager();
@@ -335,6 +364,7 @@ function makeSwitchingService() {
   };
   const controller = createRuntimeShutdownController({
     app: { getPath: () => 'C:/jenny-user-data' },
+    modelFileExists: () => true,
     processRef: { env: {}, resourcesPath: '' },
     rootDir: 'C:/jenny-repo',
     getShellConfigService: () => ({ getLocalEngines: () => service.configService.getLocalEngines(), getState: () => service.configService.getState() }),
@@ -342,6 +372,7 @@ function makeSwitchingService() {
     llamaServerLifecycleImpl: {
       ...llamaLifecycle,
       sweepStaleApiKeyFiles() {},
+      resolveBinaryPath: () => 'C:/llama/llama-server.exe',
       async startLlamaServer(options) {
         calls.push(['launch', options.modelTag]);
         return { pid: 4321, reused: false, apiKey: 'key', baseUrl: `http://127.0.0.1:${options.port}/v1`, async stop() { return { confirmed: true }; }, stopSync() {} };

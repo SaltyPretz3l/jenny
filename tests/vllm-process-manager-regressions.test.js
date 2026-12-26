@@ -158,3 +158,58 @@ test('start reports an early child exit without waiting for readiness timeout', 
     && entry.details.reason === 'early_exit'));
   assert.equal(logs.some((entry) => entry.event === 'vllm.startup_timeout'), false);
 });
+
+// JB-538: a server that never gets ready must not keep the GPU after start() reported that nothing runs.
+function makeSlowManager({ ready = false, exits = true } = {}) {
+  const made = makeLaunchManager(() => {});
+  const kills = [];
+  const spawn = made.manager._spawn;
+  made.manager._spawn = (...args) => {
+    const child = spawn(...args);
+    child.kill = (signal) => { kills.push([child.pid, signal]); if (exits) process.nextTick(() => child.emit('exit', null, signal)); };
+    return child;
+  };
+  made.manager._waitForReady = async () => ready;
+  return { ...made, kills };
+}
+
+test('JB-538: a readiness timeout stops the process this start launched', async () => {
+  const { logs, manager, store, kills } = makeSlowManager();
+  assert.deepEqual(await expectBounded(manager.start()), { started: false, external: false });
+  assert.deepEqual(kills, [[4242, 'SIGTERM']]);
+  assert.equal(store.stored(), null, 'its record goes with it');
+  assert.ok(logs.some((entry) => entry.event === 'vllm.startup_timeout'));
+  await manager.stop();
+  assert.equal(kills.length, 1);
+});
+
+test('JB-538: a timed-out server whose exit is not confirmed keeps its record for the next launch', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { manager, store, kills } = makeSlowManager({ exits: false });
+  const trees = [];
+  manager._killProcessTree = async (pid) => { trees.push(pid); };
+  manager._waitForProcessExit = async () => false;
+  const started = manager.start();
+  await new Promise((resolve) => { setImmediate(resolve); });
+  t.mock.timers.tick(5000); // the grace period
+  assert.deepEqual(await started, { started: false, external: false });
+  assert.deepEqual([kills, trees], [[[4242, 'SIGTERM']], [4242]]);
+  assert.equal(store.stored().pid, 4242);
+});
+
+test('JB-538: a ready server is left running, and so is one a later start launched', async () => {
+  const running = makeSlowManager({ ready: true });
+  assert.deepEqual(await running.manager.start(), { started: true, external: false });
+  assert.deepEqual(running.kills, []);
+  assert.equal(running.store.stored().pid, 4242);
+  const replaced = makeSlowManager();
+  const later = makeFakeProcess(777);
+  let older;
+  replaced.manager._waitForReady = async () => { older = replaced.manager._process; replaced.manager._process = later; return false; };
+  assert.deepEqual(await replaced.manager.start(), { started: false, external: false });
+  assert.deepEqual(replaced.kills, []);
+  assert.equal(replaced.manager._process, later);
+  replaced.manager._ownedPid = 777;
+  older.emit('exit', 0, null);
+  assert.deepEqual([replaced.manager._process, replaced.manager._ownedPid], [later, 777], 'a late exit of the older one');
+});

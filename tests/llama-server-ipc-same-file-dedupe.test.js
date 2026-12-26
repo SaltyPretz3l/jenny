@@ -45,6 +45,7 @@ test('listLocalGgufs lists a library file once when a persisted tag names the sa
 
   const ipc = createFakeIpcMain();
   registerLlamaServerIpcHandlers(ipc, {
+    authorization: { authorize: () => true },
     getManager: () => null,
     userDataPath: path.join(root, 'user-data'),
     repoRoot: path.join(root, 'repo'),

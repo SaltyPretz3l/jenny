@@ -132,6 +132,7 @@ for (const [decision, streamId, callId, expectedPlanId] of [
 ]) {
   test(`managed sidecar records ${decision} plan approval through tool.result`, async (t) => {
     const harness = createPlanHarness(t, { streamId });
+    const approvalId = `approval_${harness.sessionId}_${streamId}_${callId}`;
     const approvalPromise = requestPlanApproval(harness, {
       callId,
       input: { title: ' Build ', steps: [' Write the file '] },
@@ -141,6 +142,7 @@ for (const [decision, streamId, callId, expectedPlanId] of [
     assert.deepEqual(planMessages(harness.service)[0].plan_document, {
       plan_id: expectedPlanId,
       tool_call_id: callId,
+      approval_id: approvalId,
       state: 'pending',
       title: 'Build',
       summary: '',
@@ -156,6 +158,7 @@ for (const [decision, streamId, callId, expectedPlanId] of [
     assert.deepEqual(planEvents(harness.turnEventCollector)[0].payload, {
       plan_id: expectedPlanId,
       tool_call_id: callId,
+      approval_id: approvalId,
       transition: 'pending',
       title: 'Build',
       summary: '',
@@ -173,7 +176,7 @@ for (const [decision, streamId, callId, expectedPlanId] of [
     assert.deepEqual(approvalEvent.payload.planDocument, {
       plan_id: expectedPlanId,
       tool_call_id: callId,
-      approval_id: `approval_${harness.sessionId}_${streamId}_${callId}`,
+      approval_id: approvalId,
       state: 'pending',
       title: 'Build',
       summary: '',
@@ -203,6 +206,7 @@ for (const [decision, streamId, callId, expectedPlanId] of [
     assert.equal(planEvents(harness.turnEventCollector).length, 2);
     assert.equal(planEvents(harness.turnEventCollector)[1].status, decision);
     assert.equal(planEvents(harness.turnEventCollector)[1].payload.transition, decision);
+    assert.equal(planEvents(harness.turnEventCollector)[1].payload.approval_id, approvalId);
     assert.equal(planEvents(harness.turnEventCollector)[1].payload.render_collapsed, true);
     const toolResult = harness.service.sessionMessages.find(
       (message) => message.kind === 'tool_result' && message.tool_result?.call_id === callId

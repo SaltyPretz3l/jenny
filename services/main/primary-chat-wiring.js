@@ -63,7 +63,12 @@ function attachPrimaryChat(backendService, {
     primarySessionId: () => backendService.primaryChatControls?.primarySessionId?.() || '',
     getRunMode: (sessionId) => store()?.getSessionSummary?.(sessionId)?.run_mode ?? '',
     isEnabled: () => backendService.featureFlags?.primary_full_auto !== false && backendService.featureFlags?.primary_chat !== false,
-    onChange: () => emit({ schema_version: 1, session_id: backendService.primaryChatControls?.primarySessionId?.() || '' }),
+    onChange: () => {
+      const sessionId = backendService.primaryChatControls?.primarySessionId?.() || '';
+      emit({ schema_version: 1, session_id: sessionId });
+      // Paired phones hear chat changes only.
+      if (sessionId) backendService.emitSessionsChanged?.({ session_ids: [sessionId] });
+    },
     log,
   });
   backendService.primaryActivityLog = createPrimaryActivityLog({
@@ -91,6 +96,7 @@ function attachPrimaryChat(backendService, {
     isSessionBusy: (sessionId) => require('../projects/application-execution-composition').isSessionBusy(backendService, sessionId),
     resolveEffort: (effort, model) => require('../backend/backend-managed-reasoning').resolveRequestReasoningEffort(backendService, effort, model),
     placement: () => backendService.primaryChatPlacement,
+    visibleChat: () => require('../backend/memory-reflection-eligibility').visibleChatPredicate(backendService),
     log,
   });
   // Row 94 P2: the port behind project_create / projects_list, their card and the Undo of a created project.
@@ -143,6 +149,7 @@ function attachPrimaryChat(backendService, {
     sessionSummary: () => (sessionId) => store()?.getSessionSummary?.(sessionId) ?? null,
     projectService: () => backendService.projectService,
     projectApplicationService: () => backendService.projectApplicationService,
+    projectCommandRule: (...call) => backendService.sessionExecutionAuthority.projectCommandRule(...call), // JB-502
     sendBridgeEvent,
     isRendererAvailable: rendererAvailable,
     log,

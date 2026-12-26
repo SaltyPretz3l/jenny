@@ -126,7 +126,9 @@ def _inspect_pdf_with_fitz(
         # Lazy: keeps pdf_ocr out of the sidecar.server import graph.
         from sidecar.ai.tools.builtins import pdf_ocr
 
-        ocr_session = pdf_ocr.PdfOcrSession()
+        ocr_session = pdf_ocr.PdfOcrSession(
+            allow_tessdata_download=arguments.get("_jenny_downloads_blocked") is not True
+        )
         text_less_pages: list[int] = []
         page_lines: list[list[pdf_text.PdfTextLine]] = []
         page_details: list[dict[str, object]] = []

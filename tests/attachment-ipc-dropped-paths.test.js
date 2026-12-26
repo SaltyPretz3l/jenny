@@ -97,7 +97,7 @@ function wavBuffer() {
 function mediaFixture(t, { enabled = true, owner = null } = {}) {
   const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-media-ipc-'));
   t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
-  const attachmentAssetStore = new AttachmentAssetStore({ rootDir, nativeImage: null });
+  const attachmentAssetStore = new AttachmentAssetStore({ rootDir });
   const decoded = [];
   const worker = {
     decodeAudio: async (file) => { decoded.push(file); return { wav: wavBuffer(), durationMs: 1500 }; },

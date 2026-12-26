@@ -37,6 +37,14 @@ function pause(ms) {
   return new Promise((resolve) => { setTimeout(resolve, ms); });
 }
 
+async function waitFor(check, ms = 2000) {
+  const deadline = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > deadline) throw new assert.AssertionError({ message: `condition not met within ${ms} ms` });
+    await pause(10);
+  }
+}
+
 // The socket closes within `ms`, else the test fails at once naming the guard that should have closed it (a missing
 // guard leaves the socket open; waiting for a close that never comes only ends at the runner's two-minute watchdog).
 function closes(client, guard, ms = 3000) {
@@ -115,18 +123,26 @@ test('a slow preamble that passes the timeout is destroyed even if the rest arri
   assert.deepEqual(listener.stats(), { pending: 0, accepted: 0, refused: 1 }, 'refused by the timeout, never accepted');
 });
 
-test('the seventeenth socket in the preamble phase is destroyed at once', async (t) => {
+// JB-257: silent sockets held open at the cap cannot keep the bridge's own sockets out: the seventeenth evicts the
+// one that has waited longest, and a valid preamble on it is still handed on.
+test('the seventeenth socket in the preamble phase evicts the oldest one', async (t) => {
   const { listener, sockets, connect } = await setup(t, { timeoutMs: 5000, maxPending: 16 });
-  const pending = Array.from({ length: 16 }, () => connect());
-  await Promise.all(pending.map((client) => client.connected));
+  const pending = [];
+  for (let index = 0; index < 16; index += 1) {
+    const client = connect();
+    await client.connected;
+    await pause(5);
+    pending.push(client);
+  }
   await pause(50);
   assert.equal(listener.stats().pending, 16);
-  const extra = connect();
-  await closes(extra, 'the seventeenth pending socket must be destroyed (pending cap)');
-  assert.equal(extra.bytes().length, 0);
-  assert.equal(pending.some((client) => client.closed), false, 'the sixteen earlier sockets are untouched');
-  assert.deepEqual(listener.stats(), { pending: 16, accepted: 0, refused: 1 });
-  assert.equal(sockets.length, 0);
+  const own = connect();
+  await own.connected;
+  await closes(pending[0], 'the oldest pending socket must be evicted (pending cap)');
+  assert.equal(pending.slice(1).some((client) => client.closed), false, 'the fifteen later sockets are untouched');
+  own.socket.write(validPreamble());
+  await waitFor(() => sockets.length === 1);
+  assert.deepEqual(listener.stats(), { pending: 15, accepted: 1, refused: 1 });
 });
 
 // Review Part III transport. Fault: the host listener's default pending cap (16) far under the streams the host bridge

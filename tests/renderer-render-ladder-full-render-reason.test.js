@@ -155,3 +155,9 @@ test('the reason vocabulary stays bounded and carries no transcript content', ()
   }
   assert.ok(seen.size >= 3, `expected the buckets to discriminate, saw ${[...seen].join(', ')}`);
 });
+
+test('every render tells the visibility tracker which chat it shows', () => {
+  const shown = [];
+  createRenderLadder({ state: {}, paneSessionId: 'session-ladder', timelineVisibilityTracker: { noteSessionShown: (id) => shown.push(id) } });
+  assert.deepEqual(shown, ['session-ladder']);
+});

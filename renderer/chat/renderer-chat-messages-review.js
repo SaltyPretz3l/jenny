@@ -84,7 +84,7 @@
     // A child's report (cp5b-1): the outcome word beside the chip, a clipped marker under the answer, Open chat in the status line.
     const outcome = isReport ? copy.reportOutcome(item.envelope) : null;
     const outcomeMarkup = outcome && outcome.word
-      ? `<span class="chat-review__outcome" data-tone="${escapeHtml(outcome.tone)}">${escapeHtml(`· ${outcome.word}`)}</span>` : '';
+      ? `<span class="chat-review__outcome" data-tone="${escapeHtml(outcome.tone)}">${escapeHtml(outcome.word)}</span>` : '';
     const clipped = copy.isReportClipped(item.envelope)
       ? `<p class="chat-review__clipped">${escapeHtml(copy.reportClippedText())}</p>` : '';
     const openChat = isReport && canOpen

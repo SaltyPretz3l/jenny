@@ -3,13 +3,14 @@
 /* services/chat-messaging-recipients.js - the `chatMessages.listRecipients`
  * projection and the shared "current chat reference" projection (row 59
  * checkpoint 4). Pure over injected session summaries: profile-wide, self and
- * plugin chats excluded, archived / non-continuable chats listed but ineligible,
+ * plugin and helper chats excluded, archived / non-continuable chats listed but ineligible,
  * deleted chats never listed. Titles and project names are untrusted and bounded
  * to 512 UTF-8 bytes; no path or transcript content is ever projected.
  */
 
 const { sha256Hex } = require('./backend/chat-proposal-records');
 const { boundText, decodeCursor, encodeCursor } = require('./chat-messaging-contract');
+const { isHelperSession } = require('./backend/session-type');
 
 const PLUGIN_SESSION_TYPE = 'plugin';
 
@@ -57,6 +58,8 @@ function listRecipients({
   for (const summary of summaries || []) {
     const id = String(summary?.id || '');
     if (!id || id === sourceSessionId || String(summary.session_type || '').toLowerCase() === PLUGIN_SESSION_TYPE) continue;
+    // Row 257: a helper is never discoverable here, not even as ineligible (its title and project must not leak).
+    if (isHelperSession(summary)) continue;
     const project = projectLabel(summary, getProjectName);
     const title = boundText(summary.title);
     if (needle && !title.toLowerCase().includes(needle)

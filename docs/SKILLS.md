@@ -92,7 +92,7 @@ Jenny resolves configured skill scopes in this order:
 |---|---|---|---|---|
 | Bundled | The app-shipped `skills/` directory | `skills_bundled_root` | `skills_bundled_enabled` | Skills that ship with Jenny. The repository currently contains eight, including `/review` (code review findings through `report_findings`). |
 | User | `~/.companion/skills` | `skills_user_root` | `skills_user_enabled` | Personal skills available independently of the selected tools workspace. |
-| Project | `<session project root>/.jenny/skills` | `skills_project_root` | `skills_project_enabled` | Instructions specific to the chat's canonical project. A project without a folder has no project skill root. |
+| Project | `<session project root>/.jenny/skills` | `skills_project_root` | `skills_project_enabled` | Instructions specific to the chat's canonical project. A project without a folder has no project skill root. `.jenny` and `.jenny/skills` must be real folders; when either is a link or a junction, the project's skills are not read. |
 
 The sidecar configuration model defaults all three `*_enabled` flags to `true`.
 The desktop application's saved settings default bundled skills on and user and

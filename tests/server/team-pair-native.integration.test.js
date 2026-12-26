@@ -6,6 +6,7 @@
 
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
+const { once } = require('node:events');
 const net = require('node:net');
 const test = require('node:test');
 
@@ -30,6 +31,22 @@ const HOST_IP = '192.168.77.5';
 const RANDOM = 31_415_926_535;
 const alive = (child) => child.exitCode === null && child.signalCode === null;
 
+// The pairing port is fixed and machine-wide, and every run here uses the same code, so two checkouts testing at once
+// would clash or reach each other's host. The file holds TCP 127.0.0.1:PAIR_PORT (the bridges use UDP) while it runs;
+// the system frees it if this process dies.
+const portLock = net.createServer((socket) => socket.destroy());
+test.before(async () => {
+  if (skip) return;
+  for (const deadline = Date.now() + 90_000; ;) {
+    portLock.listen({ port: PAIR_PORT, host: '127.0.0.1', exclusive: true });
+    const error = await once(portLock, 'listening').then(() => null, (reason) => reason);
+    if (!error) return;
+    if (error.code !== 'EADDRINUSE' || Date.now() > deadline) throw error;
+    await new Promise((resolve) => { setTimeout(resolve, 100); });
+  }
+});
+test.after(() => { if (portLock.listening) portLock.close(); });
+
 function harness(t) {
   const children = [];
   const spawnChild = (mode) => {
@@ -37,7 +54,7 @@ function harness(t) {
     children.push(child);
     return child;
   };
-  t.after(() => { for (const child of children) if (alive(child)) child.kill(); });
+  t.after(() => Promise.all(children.filter(alive).map((child) => { const exited = once(child, 'exit'); child.kill(); return exited; })));
   return { spawnChild };
 }
 

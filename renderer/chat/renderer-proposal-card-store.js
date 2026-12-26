@@ -156,7 +156,9 @@
       if (current && proposal.revision < current.revision) return false;
       // F3b: a New session card's child state changes without a record revision; its key repaints it.
       const same = current && current.revision === proposal.revision && entry.status === 'ready'
-        && ((current.child && current.child.key) || '') === ((proposal.child && proposal.child.key) || '');
+        && ((current.child && current.child.key) || '') === ((proposal.child && proposal.child.key) || '')
+        // What the card may do follows the sandbox and the chat's mode, with no revision either.
+        && JSON.stringify(current.actions) === JSON.stringify(proposal.actions);
       entry.proposal = proposal;
       entry.status = 'ready';
       mergeGroupMember(entry.sessionId, proposal);
@@ -369,18 +371,21 @@
     }
 
     // A command card projected while the sandbox was not ready withholds Run; nothing re-projects it
-    // when the sandbox recovers, so a sandbox state change re-reads exactly those cards. Only a mode
-    // switch (row 106) re-reads every sandbox-backed card: busy/ready flips on each run do not.
+    // when the sandbox recovers, so a sandbox state change re-reads exactly those cards. A mode switch (row 106)
+    // or a sandbox that starts or stops being able to run re-reads every sandbox-backed card: busy/ready flips do not. The first
+    // state heard may be that switch, and one read during it can find no sandbox to run in at all.
     let sandboxMode = null;
     function handleSandboxChanged(state) {
       if (disposed) return;
-      const mode = isObject(state) && typeof state.mode === 'string' ? state.mode : sandboxMode;
-      const modeChanged = sandboxMode !== null && mode !== sandboxMode;
+      const can = !isObject(state) || typeof state.state !== 'string' ? '' : ['ready', 'busy'].includes(state.state) ? '+' : '-';
+      const mode = isObject(state) && typeof state.mode === 'string' ? state.mode + can : sandboxMode;
+      const modeChanged = mode !== sandboxMode;
       sandboxMode = mode;
       for (const entry of entries.values()) {
         const proposal = entry.proposal;
-        if (proposal?.actions?.run?.reason === 'sandbox_not_ready'
-          || (modeChanged && proposal?.kind === 'command' && proposal?.display?.backend === 'docker')) void fetchEntry(entry);
+        const docker = proposal?.kind === 'command' && proposal?.display?.backend === 'docker';
+        const reason = proposal?.actions?.run?.reason;
+        if (reason === 'sandbox_not_ready' || (docker && (modeChanged || reason === 'unsupported_capability'))) void fetchEntry(entry);
       }
     }
 

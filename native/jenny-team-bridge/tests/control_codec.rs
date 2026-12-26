@@ -286,11 +286,13 @@ fn bad_starts_are_start_invalid() {
         mutate(&|start| start["limits"]["max_connections"] = too_big.clone()),
         invalid
     );
-    // The three admission limits (I7): required, positive, and never above their defaults.
+    // The three admission limits (I7) and the drop grace (JB-264): required, positive, and
+    // never above their ceilings.
     for (name, default) in [
         ("max_waiting", 16u64),
         ("max_handshakes_per_source", 8),
         ("refused_cooldown_ms", 60_000),
+        ("drop_grace_ms", 5_000),
     ] {
         let missing = mutate(&|start| {
             start["limits"]

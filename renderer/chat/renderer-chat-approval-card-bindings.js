@@ -28,7 +28,9 @@
   const canRequire = typeof require === 'function';
   const dockModule = () => globalThis.rendererApprovalDock || (canRequire ? require('./renderer-approval-dock') : null);
   const cardLayout = () => globalThis.rendererApprovalCardLayout || (canRequire ? require('./renderer-approval-card-layout') : null);
+  const helperCards = () => globalThis.rendererHelperApprovalCard || (canRequire ? require('./renderer-helper-approval-card') : null);
   const dockMakers = new WeakMap(); // pane timeline -> the bindings' ensureDock
+  const dockSyncs = new WeakMap(); // pane timeline -> the bindings' syncHelperCards
 
   // The message box of the pane a timeline belongs to: the nearest one beside one of its ancestors.
   function findComposerWrap(chatTimeline) {
@@ -141,7 +143,7 @@
     function ensureDock() {
       if (dock || disposed) return Boolean(dock);
       const composerWrap = chatTimeline ? findComposerWrap(chatTimeline) : null;
-      dock = (composerWrap && dockModule()?.createApprovalDock?.({ chatTimeline, doc, composerWrap })) || null;
+      dock = (composerWrap && dockModule()?.createApprovalDock?.({ chatTimeline, doc, composerWrap, extraCards: () => helperCards()?.dockCards(state, getSessionId()) || [] })) || null;
       if (!dock) return false;
       dock.element.addEventListener('click', onDockClick);
       dockBatch = approvalBatchUtils.bindApprovalBatchUx?.({
@@ -152,6 +154,16 @@
       return true;
     }
     if (chatTimeline) dockMakers.set(chatTimeline, ensureDock);
+
+    // Row 257 Wave 4: a helper's waiting card is no row of this chat, so the pane's render says when it may have changed.
+    let helperCardKey = '';
+    function syncHelperCards() {
+      const key = (helperCards()?.cardsOf(state, getSessionId()) || []).map((view) => view.parked_id).join(',');
+      if (key === helperCardKey || !ensureDock()) return;
+      helperCardKey = key;
+      dock.sync();
+    }
+    if (chatTimeline) dockSyncs.set(chatTimeline, syncHelperCards);
     // A card in the dock hands the keyboard to the card that takes its place, else to the pane's message box.
     const resolveApprovalFocusFallback = (row) => (dock && dock.contains(row) ? dock.focusFallback(row) : resolveChatFocusFallback(row));
 
@@ -174,7 +186,10 @@
       if (!(state.inactiveApprovalCallIds instanceof Set)) state.inactiveApprovalCallIds = new Set();
       state.inactiveApprovalCallIds.add(String(callId || ''));
       renderAll();
-      showRefusedNotice(title);
+      // The person moved the chat to Plan or Propose under the card: the reply stops with its own calm card, no error.
+      const session = state.sessions?.find?.((entry) => entry.id === String(getSessionId() || '').trim());
+      const mode = String(session?.run_mode || '').toLowerCase();
+      if (session?.plan_mode !== true && mode !== 'plan' && mode !== 'propose') showRefusedNotice(title);
       return true;
     }
 
@@ -187,7 +202,8 @@
     function answerParkedCard(button) {
       const tools = windowRef?.jennyShell?.tools;
       if (!tools || typeof tools.answerParked !== 'function') return;
-      if (button.disabled || button.getAttribute('aria-busy') === 'true') return;
+      // Row 206 C15: as for a live card, a click just after this card took the dock's place was aimed at the last one.
+      if (button.disabled || button.getAttribute('aria-busy') === 'true' || dockModule()?.tookPlaceJustNow?.(button)) return;
       const parkedId = String(button.dataset.parkedId || '').trim();
       if (!parkedId || !approvalClaims.claim(parkedId)) return;
       const deny = button.getAttribute('data-action') === 'deny-parked';
@@ -197,6 +213,8 @@
       const title = deny ? jt('chat.transcript.denyFailedTitle', 'Deny Failed') : jt('chat.transcript.approvalFailedTitle', 'Approval Failed');
       // The inbox controller loads the waiting requests, so it is there whenever a waiting card is.
       const refreshList = () => state.attentionInboxController?.refreshParkedApprovals?.();
+      const heldFocus = Boolean(dock?.contains(button)) && button.contains(doc.activeElement);
+      const focusNext = heldFocus ? dock.focusFallback(button.closest('.approval-gap-row')) : null;
       setApprovalBlockBusy(block, true);
       let request;
       try { request = Promise.resolve(tools.answerParked({ parked_id: parkedId, decision })); } catch (error) { request = Promise.reject(error); }
@@ -211,6 +229,7 @@
         // Deny folds the card; Allow leaves it, answered, until the turn picks the answer up. The controller
         // updates what is held, repaints the chat and asks for the list again.
         state.attentionInboxController?.dropParked?.({ parkedId, callId }, decision);
+        if (heldFocus && !button.isConnected && doc.activeElement === doc.body) focusNext?.focus?.();
       }).catch((error) => {
         setApprovalBlockBusy(block, false);
         appendClientLog('ERROR', 'tool.parked_answer_failed', { parkedId, message: error?.message || String(error) });
@@ -350,7 +369,7 @@
         disposed = true;
         disposeApprovalFocusRestore();
         approvalReconciliation.dispose(); approvalBatch?.dispose();
-        if (chatTimeline) dockMakers.delete(chatTimeline);
+        if (chatTimeline) { dockMakers.delete(chatTimeline); dockSyncs.delete(chatTimeline); }
         dockBatch?.dispose();
         dock?.element.removeEventListener('click', onDockClick);
         dock?.dispose();
@@ -362,5 +381,7 @@
   /** True when this pane's approvals are drawn in its dock (made here on first need). */
   const ensureDockFor = (chatTimeline) => Boolean(chatTimeline && dockMakers.get(chatTimeline)?.());
 
-  return { createApprovalCardBindings, ensureDockFor };
+  const syncDockFor = (chatTimeline) => dockSyncs.get(chatTimeline)?.();
+
+  return { createApprovalCardBindings, ensureDockFor, syncDockFor };
 });

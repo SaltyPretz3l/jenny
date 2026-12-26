@@ -421,7 +421,7 @@
       disposed = true;
       unbindEvents();
       if (hostEl) {
-        hostEl.innerHTML = '';
+        hostEl.replaceChildren();
       }
       questionInputEl = null;
       currentGraph = null;

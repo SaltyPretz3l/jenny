@@ -112,7 +112,7 @@ test('a write that fails after bytes landed puts the original bytes back', async
     ...fs.promises,
     open: async (...args) => {
       const handle = await fs.promises.open(...args);
-      if (args[1] !== 'r+') return handle;
+      if (!(args[1] & fs.constants.O_RDWR)) return handle;
       return {
         stat: () => handle.stat(),
         truncate: (n) => handle.truncate(n),

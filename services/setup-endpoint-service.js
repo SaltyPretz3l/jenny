@@ -111,7 +111,7 @@ function publicFailure(code, message, engineType = '', status = 0) {
       ? SETUP_ERROR_CODES.ENDPOINT_TIMEOUT
       : SETUP_ERROR_CODES.ENDPOINT_INVALID,
     message,
-    retryable: !['unsupported_engine', 'invalid_url', 'non_local_endpoint'].includes(code),
+    retryable: !['unsupported_engine', 'invalid_url', 'non_local_endpoint', 'this_computer_only', 'ollama_address'].includes(code),
   };
 }
 
@@ -259,12 +259,17 @@ class SetupEndpointService {
     const checkedUrl = endpointUrlFor(engineType, payload.apiUrl || payload.api_url);
     if (!checkedUrl) return publicFailure('invalid_url', 'Enter a valid http:// or https:// endpoint URL.', engineType);
     const parsed = new URL(checkedUrl);
-    const allowedHost = engineType === 'openai-compatible'
-      ? isLocalEndpointHost(parsed.hostname)
-      : isLoopbackHost(parsed.hostname);
+    const onThisComputer = isLoopbackHost(parsed.hostname);
+    const allowedHost = onThisComputer || (engineType === 'openai-compatible' && isLocalEndpointHost(parsed.hostname));
     const canonicalOllama = engineType !== 'ollama'
       || (parsed.protocol === 'http:' && Number(parsed.port || 80) === 11434);
-    if (!allowedHost || !canonicalOllama) {
+    if (!allowedHost && isLocalEndpointHost(parsed.hostname)) {
+      return publicFailure('this_computer_only', 'This server type is supported on this computer only.', engineType);
+    }
+    if (allowedHost && !canonicalOllama) {
+      return publicFailure('ollama_address', 'Jenny reaches Ollama at http://127.0.0.1:11434 only.', engineType);
+    }
+    if (!allowedHost) {
       return publicFailure('non_local_endpoint', 'Use the supported loopback or private-network endpoint.', engineType);
     }
     const controller = typeof AbortController === 'function' ? new AbortController() : null;

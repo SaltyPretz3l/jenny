@@ -495,7 +495,7 @@ def _seed_supplied_shots(
     runtime: LoopRuntime,
     keys: list[str],
     *,
-    width: int = 1280,
+    width: int = 920,
     height: int = 720,
     supplied: bool = True,
 ) -> None:
@@ -514,11 +514,11 @@ def test_compact_tool_loop_context_batch_trims_supplied_screenshots_over_budget_
     keys = [f"s{i}" for i in range(6)]
     messages = _screenshot_rows(keys)
     runtime = LoopRuntime(request_id="req-shot-trim", session_id="sess-shot-trim")
-    # 5 supplied + 1 unseen @ 1280x720 = 6 * 1,105 = 6,630 tokens.
+    # 5 supplied + 1 unseen @ 920x720 = 6 * 1,104 = 6,624 tokens.
     _seed_supplied_shots(runtime, keys[:5], supplied=True)
     _seed_supplied_shots(runtime, keys[5:], supplied=False)
 
-    # Small window: auto_compact_threshold = 20,000 -> 25% share = 5,000 tokens (< 6,630).
+    # Small window: auto_compact_threshold = 20,000 -> 25% share = 5,000 tokens (< 6,624).
     small_budget = SimpleNamespace(
         auto_compact_threshold=lambda _n: 20_000,
         with_reserved_tokens=lambda _t: SimpleNamespace(auto_compact_threshold=lambda _n: 20_000),
@@ -536,7 +536,7 @@ def test_compact_tool_loop_context_batch_trims_supplied_screenshots_over_budget_
 
     loop_compaction.compact_tool_loop_context(loop, num_tools=0)
 
-    # Batch-drops s0..s3, retains newest supplied s4 alongside unseen s5 (2,210 <= 5,000).
+    # Batch-drops s0..s3, retains newest supplied s4 alongside unseen s5 (2,208 <= 5,000).
     assert list(runtime.preview_images) == ["s4", "s5"]
     assert loop.request_measurement is None
 
@@ -555,7 +555,7 @@ def test_compact_tool_loop_context_releases_supplied_screenshots_before_full_com
 
     keys = ["s0", "s1", "s2", "s3"]
     messages = _screenshot_rows(keys)
-    # Pad text history so text alone fits base threshold, but text + 4 screenshots (4,420) trips it.
+    # Pad text history so text alone fits base threshold, but text + 4 screenshots (4,416) trips it.
     messages.append({"role": "tool", "name": "read_file", "tool_call_id": "r1", "content": "x" * 24_000})
     text_tokens = estimate_messages_tokens(messages, None)
     # Construct a TokenBudget whose auto_compact_threshold sits between text_tokens and text_tokens + 4420,

@@ -16,6 +16,8 @@
     const stopped = jt('settings.transfer.error.codexStopped', "Codex stopped before the request completed.");
     const messages = {
       source_busy: jt('settings.transfer.error.sourceBusy', "Wait for this conversation to settle before copying."),
+      source_locked: jt('settings.transfer.error.sourceLocked', "This chat is under Offline lockdown, so it cannot be copied to Codex."),
+      force_local: jt('settings.transfer.error.forceLocal', "Force local inference is on, so Codex is not used."),
       source_missing: jt('settings.transfer.error.sourceMissing', "This conversation no longer exists."),
       source_changed: jt('settings.transfer.error.sourceChanged', "The source changed after preview. Preview it again."),
       empty_source: jt('settings.transfer.error.emptySource', "This conversation has no transferable dialogue."),

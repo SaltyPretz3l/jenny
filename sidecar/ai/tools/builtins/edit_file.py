@@ -88,7 +88,7 @@ def edit_file_tool(arguments: dict[str, object], workspace: WorkspaceGuard) -> T
     relative_path = workspace_relative_path(resolved, root)
     normalized_relative = relative_path.replace("\\", "/")
     try:
-        refuse_reserved_internal_path(normalized_relative, action="edit")
+        refuse_reserved_internal_path(normalized_relative, action="edit", root=root)
         workspace.ensure_scratch_dir_safe(normalized_relative)
     except ToolExecutionFailure as error:
         return failure_result(

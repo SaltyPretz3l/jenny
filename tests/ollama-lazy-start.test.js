@@ -271,7 +271,7 @@ test('a chat turn that fails sends Ollama liveness back to the probe', async () 
     canonicalSessionMessages: [], contextPreferences: {}, sessionSummary: {}, requestId: 'r1',
     requestTraceId: 't1', streamId: 's1', resolvedSessionId: 'sess', engineType: 'ollama',
     streamWatchdog: { pauseForApproval: () => () => {}, getCeilings: () => ({ absoluteTimeoutMs: 1000 }), noteActivity() {} },
-    activeTurnLease: { identity: {} },
+    activeTurnLease: { identity: {} }, turnStack: { second: false, view: service, sendFields: {} },
   }), (error) => error === sendError);
 
   assert.equal(isOllamaLive(manager), false);
@@ -304,6 +304,14 @@ test('the Settings tag list answers at once while a start that never settles is 
   assert.deepEqual(listed, { engine: 'ollama', data: [{ id: 'cached:1' }] });
   assert.equal(manager.startCalls.length, 1, 'the start was still kicked in the background');
   assert.deepEqual(manager.startCalls[0], { optional: true });
+});
+
+test('a list read behind a closed library leaves a stopped daemon stopped', async () => {
+  const manager = fakeManager();
+  const service = fakeService(manager, { listModelsForEngine: async () => ({ data: [{ id: 'cached:1' }] }) });
+  assert.deepEqual(await lazyStart.listOllamaTagsWithoutWaiting(service, { start: false }), { data: [{ id: 'cached:1' }] });
+  await tick();
+  assert.equal(manager.startCalls.length, 0);
 });
 
 test('a live daemon is listed without a start, and a failed background start is no rejection', async () => {

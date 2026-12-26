@@ -194,11 +194,17 @@ function registerMainIpcHandlers({
   // switch off (the default) nothing under services/remote/ loads at boot and nothing is bound.
   // R4.1: the team service only once it exists (never created for a phone) and its pushes; nothing subscribes while Remote Control is off.
   const remoteTeam = { getService: () => teamRegistration?.getService?.() ?? null, subscribe: (listener) => teamRegistration?.subscribe?.(listener) ?? (() => {}) };
-  const remoteRegistration = require('./remote-registration').registerRemote(ipcMain, { featureFlags: backendService?.featureFlags, backendService, shellConfigService, team: remoteTeam,
+  // Row 277: what a phone with Full control may run beside the backend service. The appearance relay and the downloads are made further down.
+  const remoteAppServices = { applyFeatureSettingsPatch, offlineIntelligenceService, getAppearanceRelay: () => remoteAppServices.appearanceRelay || null, getCalendar: () => calendarService,
+    getHfDownloads: () => engineHandlers?.hfDownloads || null, protectedPaths: () => backendService?.protectedFolderPaths?.() || [] };
+  const remoteRegistration = require('./remote-registration').registerRemote(ipcMain, { featureFlags: backendService?.featureFlags, backendService, shellConfigService, team: remoteTeam, appServices: remoteAppServices,
     getSecureStore: () => backendService?.secureStore || null, sendBridgeEvent, authorization: workspaceAuthorization, getMainLifecycle, log,
     readOfflineMode: () => offlineIntelligenceService.getMode(), staticDir: require('node:path').join(__dirname, '..', '..', 'build', 'remote'),
-    // Development only: build the phone page when build/remote is missing. The path is built at run time so the packaged require graph never names a script outside the app.
-    serviceOptions: app.isPackaged ? {} : { buildStatic: () => require(require('node:path').join(__dirname, '..', '..', 'scripts', 'build-remote-pwa.js')).buildRemotePwa() },
+    // The theme the main window starts with, and the signal for a later save of it.
+    getAppearance: () => require('./data-lifecycle-startup').readPortableAppearance(app), onAppearanceChanged: require('../data-lifecycle/portable-preferences-store').onAppearanceChanged,
+    // Development only: build the phone page when it is missing or older than its sources. The path is built at run time so the packaged require graph never names a script outside the app.
+    serviceOptions: app.isPackaged ? {} : { buildStatic: () => require(require('node:path').join(__dirname, '..', '..', 'scripts', 'build-remote-pwa.js')).refreshRemotePwa() },
+    actionLogPath: require('node:path').join(app.getPath('userData'), 'remote-action-log.json'), powerSaveBlocker: require('electron').powerSaveBlocker || null,
     powerMonitor: require('electron').powerMonitor || null, getMainWindow, // the window and lock state decide whether a phone alert is needed
     loadTray: (trayOptions) => require('./remote-tray').createElectronRemoteTray({ ...trayOptions, getMainWindow, log, iconPath: require('./main-window-composition')
       .resolveWindowIconPath({ isPackaged: app.isPackaged, platform: processRef.platform, rootDir: require('node:path').join(__dirname, '..', '..'), resourcesPath: processRef.resourcesPath }) }) });
@@ -254,6 +260,7 @@ function registerMainIpcHandlers({
   const windowExitGuard = createWindowExitGuard({ getMainLifecycle, log, hideInsteadOfClose: (win) => remoteRegistration.hideWindow(win) });
   // Row 88: the appearance relay (D8) and the Jenny chat's settings port it feeds.
   const { appearanceRelay } = require('./primary-chat-wiring').attachPrimarySettings(backendService, { configService: () => shellConfigService, applyFeatureSettingsPatch, getMainWindow, log });
+  remoteAppServices.appearanceRelay = appearanceRelay;
 
   // Row 186: approval requests that wait for the owner. The idle guard says whether the owner is away, and a
   // changed list of waiting requests tells the window to list them again.

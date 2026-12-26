@@ -484,8 +484,10 @@
     }
 
     const isLocalDraft = (session) => session?.local_draft === true && session?.optimistic_local === true;
-    async function loadSessionRows(sessionId) {
+    async function loadSessionRows(sessionId, idle = false) {
+      const held = getSessionMessages(sessionId);
       const payload = await jennyShell.sessions.getMessages(sessionId);
+      if (idle && (getSessionMessages(sessionId) !== held || getMultiStreamController()?.isSessionStreaming?.(sessionId))) return;
       const liveStreamId = getMultiStreamController()?.getStreamIdForSession?.(sessionId);
       setSessionMessages(sessionId, keepLiveStreamingMessages(getSessionMessages(sessionId), payload.data || [], liveStreamId), `session_${sessionId}`);
       setSessionTurnEventState(sessionId, {
@@ -496,13 +498,15 @@
     }
     // Row 229: a turn started outside this window stored its prompt row. Re-read a chat whose rows are cached, and nothing else.
     const reloadsInFlight = new Map();
-    function reloadSessionMessages(sessionId) {
+    // `idle` reads after any read under way, and leaves a chat that streams or moved on meanwhile alone.
+    function reloadSessionMessages(sessionId, { idle = false } = {}) {
       const id = String(sessionId || '').trim();
       const summary = (state.sessions || []).find((session) => session?.id === id) || (state.currentSessionId === id ? getActiveSession() : null);
       if (!id || !state.messagesBySession?.has?.(id) || isLocalDraft(summary)) return Promise.resolve(false);
+      if (idle && reloadsInFlight.has(id)) return reloadsInFlight.get(id).then(() => reloadSessionMessages(id, { idle }));
       if (!reloadsInFlight.has(id)) {
         const painted = () => { if (state.currentSessionId === id) renderMessages(); return true; };
-        reloadsInFlight.set(id, loadSessionRows(id).then(painted, () => false).finally(() => { reloadsInFlight.delete(id); }));
+        reloadsInFlight.set(id, loadSessionRows(id, idle).then(painted, () => false).finally(() => { reloadsInFlight.delete(id); }));
       }
       return reloadsInFlight.get(id);
     }

@@ -4,6 +4,8 @@ import base64
 import copy
 import hashlib
 import importlib.util
+import plistlib
+import subprocess
 import sys
 import zipfile
 from pathlib import Path
@@ -206,9 +208,8 @@ def test_upload_checks_survive_job_rename_and_same_step_reordering(job_name, mar
     assert policy._validate_public_release_safety(data)
 
 
-def test_lipo_arch_check_names_the_binary_before_the_operation(tmp_path, monkeypatch):
-    # Xcode 16 lipo rejects `lipo -verify_arch arm64 <file>`; the input file comes first.
-    verifier = load_script('scripts/packaging/verify_macos_release.py')
+def stub_mac_release(verifier, monkeypatch, tmp_path):
+    """Fake every probe and archive check so verify_release only runs its own sequencing."""
     monkeypatch.setattr(verifier.sys, 'platform', 'darwin')
     monkeypatch.setattr(verifier.platform, 'machine', lambda: 'arm64')
     sidecar = tmp_path / 'sidecar'
@@ -221,11 +222,86 @@ def test_lipo_arch_check_names_the_binary_before_the_operation(tmp_path, monkeyp
     monkeypatch.setattr(verifier, 'verify_update_metadata', lambda dist: None)
     calls = []
     monkeypatch.setattr(verifier.subprocess, 'run', lambda argv, **kwargs: calls.append(argv))
+    return sidecar, calls
+
+
+def test_lipo_arch_check_names_the_binary_before_the_operation(tmp_path, monkeypatch):
+    # Xcode 16 lipo rejects `lipo -verify_arch arm64 <file>`; the input file comes first.
+    verifier = load_script('scripts/packaging/verify_macos_release.py')
+    sidecar, calls = stub_mac_release(verifier, monkeypatch, tmp_path)
+    monkeypatch.setattr(verifier, 'verify_electron_integrity', lambda app, resources: None)
     verifier.verify_release(tmp_path)
     app_binary = tmp_path / 'dist/mac-arm64/Jenny.app/Contents/MacOS/Jenny'
     lipo = [argv for argv in calls if argv[0] == 'lipo']
     assert lipo == [['lipo', str(binary), '-verify_arch', 'arm64']
                     for binary in [app_binary, sidecar]]
+
+
+def write_info_plist(app, *, hash_value, algorithm='SHA256', key='Resources/app.asar'):
+    (app / 'Contents').mkdir(parents=True, exist_ok=True)
+    info = {'CFBundleName': 'Jenny',
+            'ElectronAsarIntegrity': {key: {'algorithm': algorithm, 'hash': hash_value}}}
+    with (app / 'Contents' / 'Info.plist').open('wb') as handle:
+        plistlib.dump(info, handle)
+
+
+def test_asar_integrity_plist_must_bind_the_packaged_asar_header_hash(tmp_path):
+    verifier = load_script('scripts/packaging/verify_macos_release.py')
+    app = tmp_path / 'Jenny.app'
+    write_info_plist(app, hash_value='ab' * 32)
+    verifier.verify_asar_integrity_plist(app, 'AB' * 32)
+    with pytest.raises(RuntimeError, match='ASAR integrity hash mismatch'):
+        verifier.verify_asar_integrity_plist(app, 'cd' * 32)
+    write_info_plist(app, hash_value='ab' * 32, algorithm='SHA512')
+    with pytest.raises(RuntimeError, match='algorithm'):
+        verifier.verify_asar_integrity_plist(app, 'ab' * 32)
+    write_info_plist(app, hash_value='ab' * 32, key='Resources/other.asar')
+    with pytest.raises(RuntimeError, match=r'Resources/app\.asar'):
+        verifier.verify_asar_integrity_plist(app, 'ab' * 32)
+    (app / 'Contents' / 'Info.plist').write_bytes(plistlib.dumps({'CFBundleName': 'Jenny'}))
+    with pytest.raises(RuntimeError, match='ElectronAsarIntegrity'):
+        verifier.verify_asar_integrity_plist(app, 'ab' * 32)
+
+
+def test_electron_integrity_checks_mac_fuses_then_the_plist_hash(tmp_path, monkeypatch):
+    verifier = load_script('scripts/packaging/verify_macos_release.py')
+    app = tmp_path / 'Jenny.app'
+    resources = app / 'Contents' / 'Resources'
+    write_info_plist(app, hash_value='ab' * 32)
+    calls = []
+
+    def fake_run(argv, **kwargs):
+        calls.append(argv)
+        stdout = ('ab' * 32 + '\n') if '--asar-hash' in argv else ''
+        return subprocess.CompletedProcess(argv, 0, stdout=stdout, stderr='')
+
+    monkeypatch.setattr(verifier.subprocess, 'run', fake_run)
+    verifier.verify_electron_integrity(app, resources)
+    assert [argv[2:4] for argv in calls] == [['--platform', 'mac'], ['--asar-hash', str(resources / 'app.asar')]]
+    assert calls[0][-2:] == ['--target', str(app)]
+    write_info_plist(app, hash_value='cd' * 32)
+    with pytest.raises(RuntimeError, match='ASAR integrity hash mismatch'):
+        verifier.verify_electron_integrity(app, resources)
+
+
+def test_mac_release_verifies_fuses_and_asar_integrity_before_launching_the_app(tmp_path, monkeypatch):
+    verifier = load_script('scripts/packaging/verify_macos_release.py')
+    stub_mac_release(verifier, monkeypatch, tmp_path)
+    order = []
+    monkeypatch.setattr(verifier, 'verify_electron_integrity',
+                        lambda app, resources: order.append(('integrity', app, resources)))
+    monkeypatch.setattr(verifier.smoke, '_run_packaged_launch_probe',
+                        lambda *a, **k: order.append(('launch',)))
+    verifier.verify_release(tmp_path)
+    app = tmp_path / 'dist/mac-arm64/Jenny.app'
+    assert order == [('integrity', app, app / 'Contents/Resources'), ('launch',)]
+
+    def mismatch(app, resources):
+        raise RuntimeError('Electron fuse RunAsNode mismatch')
+
+    monkeypatch.setattr(verifier, 'verify_electron_integrity', mismatch)
+    with pytest.raises(RuntimeError, match='fuse RunAsNode'):
+        verifier.verify_release(tmp_path)
 
 
 @pytest.mark.parametrize("mutation", ["write", "persist", "missing-dependency", "wrong-artifact", "unguarded"])
@@ -250,7 +326,8 @@ def test_publishing_is_isolated_from_build_dependencies(mutation):
 def test_jb077_and_jb081_workflow_triggers_sha_pins_and_https_proto() -> None:
     hosted = yaml.safe_load((ROOT / ".github/workflows/hosted.yml").read_text(encoding="utf-8"))
     on_block = hosted.get("on", hosted.get(True, {}))
-    assert "push" in on_block and "main" in on_block["push"]["branches"]
+    # Started only by hand (owner, 2026-12-20): hosted qualification never runs on its own on GitHub Actions.
+    assert set(on_block) == {"workflow_dispatch"}
 
     data = copy.deepcopy(workflow())
     data["jobs"]["publish"]["steps"][0]["uses"] = "actions/checkout@v4"

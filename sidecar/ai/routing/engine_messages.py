@@ -8,7 +8,11 @@ from collections.abc import Sequence
 from typing import Any, cast
 
 from sidecar.ai.context.builder import RuntimeToolStatus
-from sidecar.ai.context.context_rows import CONTEXT_ROLE, render_context_entries
+from sidecar.ai.context.context_rows import (
+    CONTEXT_ROLE,
+    is_helper_guidance,
+    render_context_entries,
+)
 from sidecar.ai.engines.base import EngineMessage, EngineToolCall
 from sidecar.ai.routing.vision_turn import (
     VISION_ANCHOR_MESSAGE,
@@ -317,6 +321,12 @@ def _prose_trigger_tool_names(
     return sorted(positions, key=lambda tool_id: (positions[tool_id], tool_id))
 
 
+# End-of-turn markers after visible text: some local models print theirs.
+_TRAILING_END_TOKENS_RE = re.compile(
+    r"(?<=\S)\s*(?:<\|(?:eot|eot_id|im_end|end|endoftext)\|>\s*)+\Z", re.IGNORECASE
+)
+
+
 def should_nudge_tool_use(
     sanitized_text: str,
     raw_text: str,
@@ -340,7 +350,8 @@ def should_nudge_tool_use(
     # Case 1: Raw output contains control tokens.  This is the
     # definitive signal that the model tried to use a tool-calling
     # template but the tokens leaked into content.
-    if raw_text.strip() and has_control_tokens(raw_text):
+    # A finished answer may carry its own end marker, which is not one.
+    if raw_text.strip() and has_control_tokens(_TRAILING_END_TOKENS_RE.sub("", raw_text)):
         return True
 
     # Case 2: Response text mentions available or unavailable tool names in
@@ -547,6 +558,28 @@ def _apply_row_fields(entry: EngineMessage, message: dict[str, object], images: 
         entry["images"] = all_images
 
 
+def _guidance_after_prompt(entries: list[EngineMessage], guidance: set[int]) -> list[EngineMessage]:
+    """Row 257 1D: in a helper's own request, notes its parent sent before the turn began
+    (admitted just ahead of the turn's prompt) follow that prompt, so they amend the task the
+    helper reads rather than precede it. Notes drained mid-run, and other rows, keep their place.
+    """
+    if not guidance:
+        return entries
+    prompts = [i for i, item in enumerate(entries) if item["role"] == "user" and i not in guidance]
+    if not prompts:
+        return entries
+    prompt = start = prompts[-1]
+    while start - 1 in guidance:
+        start -= 1
+    before = entries[start - 1] if start > 0 else None
+    after_tool_step = before is not None and (
+        before["role"] == "tool" or bool(before.get("tool_calls"))
+    )
+    if start == prompt or after_tool_step:  # nothing to move, or drained mid-run after a tool step
+        return entries
+    return [*entries[:start], entries[prompt], *entries[start:prompt], *entries[prompt + 1 :]]
+
+
 def engine_messages(  # noqa: PLR0913 - one keyword per current-turn media kind.
     messages: list[dict[str, object]],
     *,
@@ -565,12 +598,16 @@ def engine_messages(  # noqa: PLR0913 - one keyword per current-turn media kind.
     if has_media and (anchor_index is None or len(messages) != len(pre_demotion_messages)):
         raise VisionAnchorError(VISION_ANCHOR_MESSAGE)
     normalized: list[EngineMessage] = []
+    guidance: set[int] = set()
     skipped_primary_system = False
     for source_index, message in enumerate(messages):
         role = str(message.get("role", "")).strip().lower()
         if role == CONTEXT_ROLE:
             # User-role JSON-quoted data behind a fixed preamble; an invalid row is dropped.
-            normalized.extend(cast(list[EngineMessage], render_context_entries(message)))
+            rendered = cast(list[EngineMessage], render_context_entries(message))
+            if rendered and is_helper_guidance(message):
+                guidance.update(range(len(normalized), len(normalized) + len(rendered)))
+            normalized.extend(rendered)
             continue
         if role not in {"system", "user", "assistant", "tool"}:
             continue
@@ -597,4 +634,4 @@ def engine_messages(  # noqa: PLR0913 - one keyword per current-turn media kind.
         if anchored and vision_images and video_note is not None:
             entry["video_note"] = video_note
         normalized.append(entry)
-    return normalized
+    return _guidance_after_prompt(normalized, guidance)

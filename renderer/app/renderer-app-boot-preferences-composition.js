@@ -61,6 +61,12 @@
   );
   const chatUiNormalizers = ctx.window.rendererSettingsSupport || {};
   ctx.state.use24HourTime = persistedChatZoomState?.use24HourTime === true;
+  ctx.state.freshProfile = persistedChatZoomState?.freshProfile === true; // row 261: layout defaults for a new profile only
+  ctx.state.helpersWakeJenny = persistedChatZoomState?.helpersWakeJenny !== false;
+  ctx.state.helpersModelResume = persistedChatZoomState?.helpersModelResume !== false;
+  ctx.state.helpersWrite = persistedChatZoomState?.helpersWrite !== false;
+  ctx.state.helpersMessage = persistedChatZoomState?.helpersMessage !== false;
+  ctx.state.specialistMemoryReview = persistedChatZoomState?.specialistMemoryReview === true;
   ctx.state.drawingInstructions = persistedChatZoomState?.drawingInstructions === 'full' || persistedChatZoomState?.drawingInstructions === 'mermaid' ? persistedChatZoomState.drawingInstructions : 'short';
   ctx.state.transcriptViewDefault = ctx.globalThis.rendererTranscriptViewUtils?.normalizeTranscriptView?.(persistedChatZoomState?.transcriptViewDefault) || 'thinking';
   ctx.globalThis.jennyI18n?.setTimeFormat?.(ctx.state.use24HourTime);

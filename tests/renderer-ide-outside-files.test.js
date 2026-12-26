@@ -24,7 +24,7 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
 function harness({ reads = {}, tabCapacity = null } = {}) {
   const ide = ideState.createIdeUiState();
   const docs = new Map();
-  const calls = { readText: [], writeText: [], setOpenSet: [], activate: [], toasts: [], errors: [], marked: [], opened: [] };
+  const calls = { readText: [], writeText: [], setOpenSet: [], activate: [], toasts: [], errors: [], dismissed: [], marked: [], opened: [] };
   const files = new Map(); // id -> { content, fileVersion, editable, encoding, eol }
   files.set(ID, { content: 'hello', fileVersion: 'v1', editable: true, encoding: 'utf-8', eol: 'lf', ...reads[ID] });
   files.set(ID2, { content: 'other', fileVersion: 'w1', editable: true, encoding: 'utf-8', eol: 'lf', ...reads[ID2] });
@@ -84,6 +84,7 @@ function harness({ reads = {}, tabCapacity = null } = {}) {
     renderTabs: () => {},
     showToastMessage: (message, options) => calls.toasts.push({ message, options }),
     showShellErrorToast: (message, options) => calls.errors.push({ message, options }),
+    dismissToast: (key) => calls.dismissed.push(key),
     appendClientLog: () => {},
     mergePreparedAttachments: (payload, sessionId) => calls.toasts.push({ attached: payload, sessionId }),
     setTimer: (fn) => { timers.push(fn); return timers.length; },
@@ -167,6 +168,18 @@ test('a read-only document opens read-only with one notice and refuses to save',
   assert.equal(await h.instance.save(KEY, { content: 'x' }), false);
   assert.equal(h.calls.writeText.length, 0);
   assert.equal(h.calls.toasts.length, 2);
+  finish(h);
+});
+
+test('a save that works takes away the failure an earlier one left on screen', async () => {
+  const h = harness();
+  await h.instance.open(item());
+  h.failures.writeText = { ok: false, code: 'CMP-WORKSPACEFS-0099', message: 'disk full' };
+  assert.equal(await h.instance.save(KEY, { content: 'x' }), false);
+  assert.deepEqual(h.calls.dismissed, []);
+  h.failures.writeText = null;
+  assert.equal(await h.instance.save(KEY, { content: 'x' }), true);
+  assert.deepEqual(h.calls.dismissed, [h.calls.errors[0].options.dedupeKey]);
   finish(h);
 });
 

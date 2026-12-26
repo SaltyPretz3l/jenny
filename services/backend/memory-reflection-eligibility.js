@@ -13,7 +13,7 @@ const {
   openAiCompatibleUrlFromService,
 } = require('./session-lockdown-gate');
 const { captureSessionRuntimeProviderRoute } = require('./session-runtime-provider-route');
-const { readSessionType, CHAT_SESSION_TYPE } = require('./session-type');
+const { readSessionType, isHelperSession, isPromotedChat, CHAT_SESSION_TYPE } = require('./session-type');
 const { CHILD_WORK_PURPOSE } = require('./runtime-child-publication');
 
 function reflectionGloballyEnabled(service) {
@@ -28,7 +28,7 @@ function reflectionGloballyEnabled(service) {
 function isOnMachineEngine(service, engineType) {
   const route = captureSessionRuntimeProviderRoute(service, { engineType });
   return route.resource_class === 'local'
-    && isLocalEngine(route.engine_type, openAiCompatibleUrlFromService(service));
+    && isLocalEngine(route.engine_type, openAiCompatibleUrlFromService(service), service?.currentModel);
 }
 
 // The current engine when it is on this machine, else null (cloud, a remote
@@ -124,12 +124,14 @@ function visibleChatPredicate(service) {
     && !isSessionOfflineLockdownActive(service?.featureFlags, session)
     && readSessionType(session) === CHAT_SESSION_TYPE
     && !session.diagnostic_mode
-    && !children.has(session.id);
+    && (!children.has(session.id) || isPromotedChat(session)); // row 257 2F: an opened helper is a chat
 }
 
 // The reason a chat may not be reflected on now, or null when it may.
 function sessionIneligibility(service, session) {
   if (!session || typeof session !== 'object') return 'session_missing';
+  // Row 257: a helper's transcript never feeds general memory (checked before the generic non-chat reason).
+  if (isHelperSession(session)) return 'helper_session';
   if (session.context_preferences?.memory_opt_out === true) return 'memory_opt_out';
   // A stored marker counts with the lockdown feature off, as in visibleChatPredicate.
   if (session.lockdown === true || isSessionOfflineLockdownActive(service?.featureFlags, session)) return 'lockdown';
@@ -137,7 +139,7 @@ function sessionIneligibility(service, session) {
   if (session.diagnostic_mode) return 'diagnostic_session';
   if (session.active_turn) return 'turn_active';
   try {
-    if (isChildSession(service, session.id)) return 'child_session';
+    if (!isPromotedChat(session) && isChildSession(service, session.id)) return 'child_session'; // row 257 2F
   } catch (_error) {
     return 'lineage_unavailable';
   }

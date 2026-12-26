@@ -179,6 +179,7 @@ test('a llama-server to NInfer switch runs one sidecar initialize and no key re-
   });
   const controller = createRuntimeShutdownController({
     app: { getPath: () => 'C:/jenny-user-data' },
+    modelFileExists: () => true,
     processRef: { env: {}, resourcesPath: '' },
     rootDir: 'C:/jenny-repo',
     getShellConfigService: () => ({ getLocalEngines: settings, getState: () => ({ featureOverrides: {}, preferredEngineType: 'openai-compatible' }) }),

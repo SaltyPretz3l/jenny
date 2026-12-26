@@ -375,6 +375,17 @@ test('hovering the viewport pauses every countdown and leaving resumes it', (t) 
 
   app.toastViewport.dispatchEvent(new app.window.FocusEvent('focusin', { bubbles: true }));
   assert.equal(paused, 2, 'tabbing in holds the countdown the same way hovering does');
+
+  // Either one still inside keeps the hold when the other leaves.
+  const inside = new Set([':focus-visible', ':hover']);
+  const realQuery = app.toastViewport.querySelector.bind(app.toastViewport);
+  app.toastViewport.querySelector = (selector) => (selector.startsWith(':') ? inside.has(selector) || null : realQuery(selector));
+  app.toastViewport.dispatchEvent(new app.window.Event('pointerleave'));
+  app.toastViewport.dispatchEvent(new app.window.FocusEvent('focusout', { bubbles: true }));
+  assert.equal(resumed, 1);
+  inside.clear();
+  app.toastViewport.dispatchEvent(new app.window.FocusEvent('focusout', { bubbles: true }));
+  assert.equal(resumed, 2);
 });
 
 test('Escape inside the stack dismisses the focused toast', (t) => {

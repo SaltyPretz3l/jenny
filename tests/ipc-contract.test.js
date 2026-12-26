@@ -170,8 +170,8 @@ test('llamaServer invoke descriptors use the eleven canonical unique channels', 
     'llamaServer.listLocalGgufs': 'llama-server:list-local-ggufs', 'llamaServer.chooseGguf': 'llama-server:choose-gguf',
     'llamaServer.chooseLibraryFolder': 'llama-server:choose-library-folder', 'llamaServer.chooseRuntime': 'llama-server:choose-runtime',
     'llamaServer.chooseRuntimeFolder': 'llama-server:choose-runtime-folder',
-    'llamaServer.runtimeOptions': 'llama-server:runtime-options',
-    'llamaServer.useRuntimeBuild': 'llama-server:use-runtime-build',
+    'llamaServer.runtimeOptions': 'llama-server:runtime-options', 'llamaServer.useRuntimeBuild': 'llama-server:use-runtime-build',
+    'llamaServer.loadTextOnce': 'llama-server:load-text-once',
     'llamaServer.runtimeDownloadStart': 'llama-server:runtime-download-start',
     'llamaServer.runtimeDownloadStatus': 'llama-server:runtime-download-status',
     'llamaServer.runtimeDownloadCancel': 'llama-server:runtime-download-cancel',
@@ -199,7 +199,7 @@ test('registerIpcInvokeHandlers registers only descriptor-backed invoke channels
     'chat.discardUnsavedReply': () => ({ ok: true }),
   };
 
-  const channels = registerIpcInvokeHandlers(ipcMainLike, handlers);
+  const channels = registerIpcInvokeHandlers(ipcMainLike, handlers, { authorize: () => true });
 
   assert.deepEqual(channels, [
     getBridgeChannel('workspace.getState', 'invoke'),

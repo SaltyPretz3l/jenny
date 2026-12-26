@@ -434,6 +434,11 @@
 
     function getActiveLanguageId() { return languageIdOf(getActivePath()); }
     function getFocusedLanguageId() { return languageIdOf(getFocusedPath()); }
+    // What 'prose' wraps by: a diff tab wraps by the file it shows.
+    function getWrapLanguageId() {
+      const doc = getDoc(getFocusedPath());
+      return doc?.kind === 'diff' ? String(doc.language || '') : getFocusedLanguageId();
+    }
     function languageIdOf(path) {
       const doc = getDoc(path);
       if (!doc || doc.kind !== 'file') {
@@ -655,6 +660,7 @@
       getFocusedGroupPath,
       getFocusedCursorInfo,
       getFocusedLanguageId,
+      getWrapLanguageId,
       getAltVersionId,
       getCursorInfo,
       getDocumentBytes,

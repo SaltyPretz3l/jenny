@@ -29,6 +29,7 @@ const { agentOnceAuthorization, bestLiveGrant, modelGrant } = require('./chat-me
 const { projectSessionRef } = require('./chat-messaging-recipients');
 const { PRIMARY_CHAT_LIMITS, isRuleId } = require('./shell-config-primary-chat');
 const { sortedInbox } = require('./chat-messaging-projection');
+const { MAX_PEER_MESSAGE_BYTES } = require('./session-runtime/helper-peers');
 
 const { fail, succeed } = contract;
 const SEND_METHOD = 'session_message.send';
@@ -40,6 +41,9 @@ const hasKeys = (value, keys) => contract.isPlainObject(value) && Object.keys(va
 
 // A one-off consent never uses the rule namespace, so only a rule send can spend (or count toward) a rule.
 function validAuthorization(value) {
+  // Row 257 1D: a turn's own live helper needs no card; acceptSend re-checks that it still is one.
+  // Row 257 Wave 6: so does a helper's message to another of its run.
+  if (hasKeys(value, ['kind'])) return ['own_helper', 'helper_peer'].includes(value.kind);
   if (hasKeys(value, ['kind', 'grant_id'])) return value.kind === 'grant' && contract.validUuid(value.grant_id);
   if (hasKeys(value, ['kind', 'rule_id'])) return value.kind === 'rule' && isRuleId(value.rule_id);
   return hasKeys(value, ['kind', 'consent_event_id']) && value.kind === 'once' && E.isId(value.consent_event_id)
@@ -51,10 +55,20 @@ function createAgentOps({
   createId, notify = () => {}, storeFailure, runDelivery, projectOperation, projectInboxPage = () => [], track = () => {},
   isRuleLive = () => false, // row 87: the Jenny chat's allow rule is still live (fail closed)
   getPrimarySessionId = () => null,
+  // Row 257 1D: (summary, sourceSessionId) -> true for a live helper of that chat; (sourceSessionId) -> its helpers.
+  ownHelper = () => false, listOwnHelpers = () => [],
+  // Row 257 Wave 6: (fromSessionId, toSessionId) -> true for two working helpers of one run; (sessionId) -> the others.
+  helperPeer = () => false, listHelperPeers = () => [],
 }) {
   const continuable = (sessionId) => {
     const summary = getSessionSummary(sessionId);
     try { return Boolean(summary) && isContinuable(summary) !== false; } catch { return false; }
+  };
+  const isOwnHelper = (sessionId, sourceSessionId) => {
+    try { return ownHelper(getSessionSummary(sessionId), sourceSessionId) === true; } catch { return false; }
+  };
+  const isPeer = (sourceSessionId, sessionId) => {
+    try { return helperPeer(sourceSessionId, sessionId) === true; } catch { return false; }
   };
   const destinationView = (sessionId) => {
     const ref = projectSessionRef(sessionId, getSessionSummary(sessionId), getProjectName);
@@ -72,13 +86,17 @@ function createAgentOps({
     return { ok: true, read };
   }
 
-  // The recipient must exist, be unarchived, continuable and addressable. -> {ok:true, read} | failure envelope.
-  function readDestination(destinationSessionId) {
+  // The recipient must exist, be unarchived, continuable and addressable, or be a live helper of the
+  // sending chat (row 257 1D), or another helper of the sending helper's run (`peer`, Wave 6).
+  // -> {ok:true, read} | failure envelope.
+  function readDestination(destinationSessionId, sourceSessionId, peer = false) {
     const read = mail.read(destinationSessionId);
     if (!read.ok) return fail(read.reason === 'not_found' ? 'recipient_deleted' : 'unavailable');
     if (read.frozen || !read.session_incarnation) return fail('unavailable');
     if (read.archived) return fail('recipient_archived');
-    if (!continuable(destinationSessionId)) return fail('recipient_ineligible');
+    const open = peer ? isPeer(sourceSessionId, destinationSessionId)
+      : continuable(destinationSessionId) || isOwnHelper(destinationSessionId, sourceSessionId);
+    if (!open) return fail('recipient_ineligible');
     return { ok: true, read };
   }
 
@@ -120,10 +138,25 @@ function createAgentOps({
     let primaryId = null;
     try { primaryId = getPrimarySessionId() || null; } catch { primaryId = null; }
     if (primaryId && primaryId !== sourceSessionId) addIfOpen(primaryId);
+    // Row 257 1D: this chat's live helpers, verified from the store and the runtime, never from model text.
+    const helpers = new Set();
+    const own = (() => { try { return listOwnHelpers(sourceSessionId) || []; } catch { return []; } })();
+    for (const summary of own) {
+      const id = summary?.id;
+      if (typeof id === 'string' && !entries.has(id) && isOwnHelper(id, sourceSessionId)) { entries.set(id, null); helpers.add(id); }
+    }
     const targets = [...entries].map(([id, grant]) => ({
-      ...destinationView(id), free_form_allowed: grant !== null || id === primaryId, grant: modelGrant(grant),
+      ...destinationView(id), free_form_allowed: grant !== null || id === primaryId || helpers.has(id), grant: modelGrant(grant),
+      ...(helpers.has(id) ? { own_helper: true } : {}),
     })).sort((a, b) => (a.title === b.title ? (a.session_id < b.session_id ? -1 : 1) : (a.title < b.title ? -1 : 1)));
     return succeed({ targets });
+  }
+
+  // Row 257 Wave 6: the other helpers of a helper's run that still work, by title. Only their names and ids.
+  async function listPeerTargets({ sourceSessionId, sourceIncarnation } = {}) {
+    const bound = readSource(sourceSessionId, sourceIncarnation);
+    if (!bound.ok) return bound;
+    try { return succeed({ targets: listHelperPeers(sourceSessionId).map((summary) => destinationView(summary.id)) }); } catch { return fail('unavailable'); }
   }
 
   // ---- prepare ----------------------------------------------------------------------
@@ -142,6 +175,7 @@ function createAgentOps({
       state: record.state,
       grant: modelGrant(grant),
       destination: destinationView(envelope.destination_session_id),
+      own_helper: !continuable(envelope.destination_session_id) && isOwnHelper(envelope.destination_session_id, envelope.source_session_id),
     });
   }
 
@@ -164,8 +198,11 @@ function createAgentOps({
       return same ? prepareResult(existing, read, false, at) : fail('idempotency_conflict', { currentRevision: read.coordination_revision });
     }
     if (sourceSessionId === destinationSessionId) return fail('self_send');
-    if (read.archived || !continuable(sourceSessionId)) return fail('source_ineligible', { currentRevision: read.coordination_revision });
-    const destination = readDestination(destinationSessionId);
+    // `peer` (Wave 6) is set by the helpers' own tool; a helper reaches nothing but its run, by any tool.
+    const peer = args.peer === true;
+    if (peer && Buffer.byteLength(body, 'utf8') > MAX_PEER_MESSAGE_BYTES) return fail('body_too_long');
+    if (read.archived || (!peer && !continuable(sourceSessionId))) return fail('source_ineligible', { currentRevision: read.coordination_revision });
+    const destination = readDestination(destinationSessionId, sourceSessionId, peer);
     if (!destination.ok) return destination;
     const envelope = E.buildAgentEnvelope({
       message_id: createId(),
@@ -273,7 +310,13 @@ function createAgentOps({
     if (session.archived) return { abort: { reason: 'source_ineligible' } };
     let { authorizations } = current;
     let authorizationId = createId();
-    if (authorization.kind === 'grant') {
+    if (authorization.kind === 'own_helper') {
+      if (!isOwnHelper(envelope.destination_session_id, envelope.source_session_id)) return { abort: { reason: 'authorization_required' } };
+      authorizations = [...authorizations, agentOnceAuthorization(op, authorizationId, `own_helper:${envelope.destination_session_id}`, at)];
+    } else if (authorization.kind === 'helper_peer') {
+      if (!isPeer(envelope.source_session_id, envelope.destination_session_id)) return { abort: { reason: 'recipient_ineligible' } };
+      authorizations = [...authorizations, agentOnceAuthorization(op, authorizationId, `helper_peer:${envelope.destination_session_id}`, at)];
+    } else if (authorization.kind === 'grant') {
       const spent = spendGrant(current, authorization.grant_id, envelope, session, at);
       if (spent.reason) return { abort: { reason: spent.reason } };
       ({ authorizations, authorizationId } = spent);
@@ -373,7 +416,7 @@ function createAgentOps({
       truncated: newest.length > limit });
   }
 
-  return { agentCancel, agentListInbox, agentPrepare, agentRead, agentSend, listAgentTargets };
+  return { agentCancel, agentListInbox, agentPrepare, agentRead, agentSend, listAgentTargets, listPeerTargets };
 }
 
 module.exports = { createAgentOps };

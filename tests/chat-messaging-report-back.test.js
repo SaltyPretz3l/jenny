@@ -156,6 +156,52 @@ test('a full outbox skips the reservation without changing the wake', async (t) 
   assert.ok(f.logs.some(([, event, details]) => event === 'chat_messaging.report_back_skipped' && details.reason === 'report_backpressure'));
 });
 
+// ---------- a helper that stopped at its step limit (row 257 1F) ----------
+
+test('a helper report built from a row that stopped at its step limit says so; a chat and a clean helper do not', async (t) => {
+  const { reserveHelperReport } = require('../services/backend/runtime-helper-report');
+  const f = createFixture(t);
+  const parent = f.sessionId('Primary');
+  const helperMeta = { schema_version: 1, helper_id: 'h1', parent_session_id: parent, root_run_id: 'root_1', depth: 1,
+    specialist_ref: null, promoted_from: null };
+  const open = (id, turnId, row) => {
+    f.store.createSessionWithId(id, { title: id, sessionType: 'helper', helperMeta });
+    assert.equal(reserveHelperReport({ chatMessages: f.service, sessionStore: f.store },
+      { sessionId: id, turnId, parentSessionId: parent }).ok, true);
+    f.store.appendMessage(id, { id: `row_${id}`, role: 'assistant', turn_id: turnId, content: 'Half the modules.', ...row });
+  };
+  const convert = (id, turnId, body = 'Half the modules.') => f.service.convertReport({
+    sessionId: id, turnId, outcome: 'completed', body, clipped: false, errorCode: null });
+  open('helper_limit', 'turn_limit', { resumable_stop: 'max_iterations' });
+  open('helper_clean', 'turn_clean', {});
+  open('helper_cut', 'turn_cut', { resumable_stop: 'output_length' });
+  assert.equal((await convert('helper_limit', 'turn_limit')).ok, true);
+  assert.equal((await convert('helper_clean', 'turn_clean')).ok, true);
+  assert.equal((await convert('helper_cut', 'turn_cut')).ok, true);
+  const bodies = f.mail(parent).inbox.filter((record) => record.envelope.kind === 'terminal_report')
+    .map((record) => [record.envelope.source_session_id, record.envelope.report.outcome, record.envelope.body]);
+  assert.deepEqual(bodies.sort(), [
+    ['helper_clean', 'completed', 'Half the modules.'],
+    ['helper_cut', 'completed', 'Stopped at its length limit; this answer may be incomplete.\n\nHalf the modules.'],
+    ['helper_limit', 'completed', 'Stopped at its step limit; this answer may be incomplete.\n\nHalf the modules.'],
+  ]);
+  // A failed turn keeps its own outcome and text, and a plain chat's report never takes the line.
+  open('helper_failed', 'turn_failed', { resumable_stop: 'max_iterations' });
+  await f.service.convertReport({ sessionId: 'helper_failed', turnId: 'turn_failed', outcome: 'failed', body: 'Broke.', clipped: false, errorCode: null });
+  const chat = await startWork(t);
+  chat.f.store.appendMessage(chat.dst, { id: 'chat_row', role: 'assistant', turn_id: 'turn_wake_1', content: 'Reply.', resumable_stop: 'max_iterations' });
+  await chat.f.service.convertReport({ sessionId: chat.dst, turnId: 'turn_wake_1', outcome: 'completed', body: 'Reply.', clipped: false, errorCode: null });
+  const sent = [...f.mail(parent).inbox, ...chat.f.mail(chat.src).inbox].filter((record) => record.envelope.kind === 'terminal_report');
+  assert.ok(sent.some((record) => record.envelope.body === 'Broke.'));
+  // The line never pushes a report past its 8 KiB bound.
+  open('helper_long', 'turn_long', { resumable_stop: 'tool_loop_wind_down' });
+  await convert('helper_long', 'turn_long', 'x'.repeat(8192));
+  const long = f.mail(parent).inbox.find((record) => record.envelope.source_session_id === 'helper_long');
+  assert.ok(Buffer.byteLength(long.envelope.body) <= 8192 && long.envelope.report.clipped === true);
+  assert.ok(long.envelope.body.startsWith('Stopped at its step limit; this answer may be incomplete.\n\nxxx'));
+  assert.ok(sent.some((record) => record.envelope.body === 'Reply.'));
+});
+
 // ---------- the record function ----------
 
 test('reserveReportBack is idempotent per turn, never overrides a linked reporter and skips an already reported turn', async (t) => {

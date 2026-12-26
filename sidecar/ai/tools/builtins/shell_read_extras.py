@@ -119,7 +119,7 @@ def _git_pager_option(argument: str) -> bool:
 
 
 def _git_grep_untracked_option(argument: str) -> bool:
-    """``--no-index`` or ``--untracked`` (or any unique prefix git accepts) in ``git grep`` (JB-112/134)."""
+    """``--no-index`` or ``--untracked`` (or unique prefix) in ``git grep`` (JB-112/134)."""
     lowered = argument.split("=", 1)[0].lower()
     if lowered.startswith("--no-i") and "--no-index".startswith(lowered):
         return True

@@ -23,6 +23,29 @@ test('genuinely fresh profile receives v64 defaults and no adoption prompt', (t)
   assert.equal(state.autoApproveStreakCap, 1000);
   assert.match(state.storage.modelsDownloadDir, /Jenny Models$/);
   assert.equal(svc.getDefaultsAdoptionPreview().available, false);
+  assert.equal(svc.isFreshProfile(), true);
+  assert.equal(new ShellConfigService({ userDataPath: dir, env: {} }).isFreshProfile(), true, 'still true after a restart');
+});
+
+test('the preview names every setting Apply writes, and a blocked save is reported instead of claimed', (t) => {
+  const dir = makeTempDir(t, 'jenny-cp2-honest-');
+  fs.writeFileSync(path.join(dir, 'shell-config.json'), JSON.stringify({
+    version: 63, windowUi: { notifications: { sound: true, onlyWhenUnfocused: false, replyPreview: true } },
+  }));
+  const svc = new ShellConfigService({ userDataPath: dir, env: {} });
+  assert.equal(svc.isFreshProfile(), false);
+  const items = Object.fromEntries(svc.getDefaultsAdoptionPreview().items.map((item) => [item.key, item]));
+  assert.equal(items.unfocusedSilentNotifications.before, 'Shown even while Jenny is in front, with sound, with a reply preview');
+  assert.equal(items.unfocusedSilentNotifications.after, 'Only while you are in another app, silent, without a reply preview');
+  assert.match(items.localUnlimitedBudgets.before, /100 web calls.*10,000 calls/);
+
+  svc._persistState = () => false;
+  const blocked = svc.applyDefaultsAdoption({ keys: ['autoApproveStreakCap'], dismiss: true });
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.reason, 'write_failed');
+  assert.equal(blocked.preview.available, true, 'the choice is still offered');
+  assert.equal(svc.getState().autoApproveStreakCap, 250);
+  assert.throws(() => svc.dismissDefaultsAdoption(), /Could not save/);
 });
 
 test('sparse legacy record, existing profile with sessions.db, and corrupt file preserve old effective values', (t) => {
@@ -102,6 +125,8 @@ test('fresh profiles honor detected system 24h clock when use24HourTime is unset
   const { normalizeState } = require('../services/shell-config-state');
   const fresh24 = normalizeState({}, { isFreshProfile: true, systemUse24Hour: true });
   assert.equal(fresh24.use24HourTime, true);
+  const layout = fresh24.workspaceIde.preferences;
+  assert.deepEqual([layout.wordWrap, layout.chatDockOpen, layout.workbenchLayout ?? null], ['prose', true, null]);
   const freshExplicit = normalizeState({ use24HourTime: false }, { isFreshProfile: true, systemUse24Hour: true });
   assert.equal(freshExplicit.use24HourTime, false);
   const existing = normalizeState({ version: 63 }, { isFreshProfile: false, systemUse24Hour: true });

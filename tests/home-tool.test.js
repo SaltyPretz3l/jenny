@@ -257,6 +257,16 @@ describe('home tool writes', () => {
     });
   });
 
+  test('a new reminder names its id, the only way most chats can change or delete it later', async () => {
+    const service = stubService();
+    const { content, metadata } = await homeTool.execute(
+      { action: 'reminder_upsert', label: 'Stretch', remind_at: '09:30' },
+      context(service)
+    );
+    assert.ok(metadata.reminder_id);
+    assert.ok(content.includes(`Its id is "${metadata.reminder_id}"`), content);
+  });
+
   test('reminder_upsert refuses an unparseable remind_at without writing', async () => {
     const service = stubService();
     const result = await homeTool.execute(

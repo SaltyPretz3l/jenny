@@ -160,9 +160,10 @@ function ensureOllamaStarted(service, { reason = '', optional = false, soft = fa
 /**
  * The Settings > Models tag list. It never waits on a cold start: a down daemon is kicked in the
  * background and the list answers at once from the sidecar's own fallback (manifests, cached catalog).
+ * `start: false` is the hidden library's own read at boot: nobody is looking, so it kicks nothing.
  */
-function listOllamaTagsWithoutWaiting(service) {
-  if (!isOllamaLive(service?.ollamaManager)) {
+function listOllamaTagsWithoutWaiting(service, { start = true } = {}) {
+  if (start && !isOllamaLive(service?.ollamaManager)) {
     ensureOllamaStarted(service, { reason: 'settings_models', optional: true, soft: true }).catch(() => null);
   }
   return service.listModelsForEngine('ollama');

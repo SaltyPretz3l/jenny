@@ -1,9 +1,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { createNoteCommandHandler } = require('../renderer/chat/renderer-slash-note-command.js');
+const { createNoteCommandHandler } = require('../renderer/chat/renderer-slash-memory-commands.js');
 
-const NOTE_COMMAND_PATH = require.resolve('../renderer/chat/renderer-slash-note-command.js');
+const NOTE_COMMAND_PATH = require.resolve('../renderer/chat/renderer-slash-memory-commands.js');
 
 test.afterEach(() => {
   delete globalThis.jennyI18n;

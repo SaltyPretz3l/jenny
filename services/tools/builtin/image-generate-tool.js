@@ -2,6 +2,7 @@
 
 const path = require('node:path');
 const { readEditReference, MAX_BYTES: MAX_PNG_BYTES } = require('../../image-edit-reference');
+const { resolveAttachmentImage } = require('../../chat-image-file-actions');
 const crypto = require('node:crypto');
 const defaultFs = require('node:fs');
 const modelSets = require('../../image-model-sets');
@@ -130,7 +131,9 @@ function renderArguments(family, paths, params, outputPath, previewPattern = '')
   const { prompt, negative, width, height, steps, cfgScale, seed } = params;
   return [family.diffusion_flag, paths.diffusion, family.encoder_flag, paths.text_encoder,
     family.vae_flag, paths.vae, ...(params.referencePath ? [family.vision_flag, paths.vision_projector, '-r', params.referencePath] : []),
-    '-p', params.reference?.region ? 'Edit only the region outlined in magenta in the reference. Remove the magenta guide. Preserve the rest of the image. ' + prompt : prompt, ...(negative ? ['-n', negative] : []),
+    // Row 267: a region edit repaints only the mask; the original is laid back over the rest.
+    ...(params.maskPath ? ['-i', params.referencePath, '--mask', params.maskPath, '--strength', '1'] : []),
+    '-p', params.maskPath ? 'Edit only the masked area of the reference image. Keep everything else unchanged. ' + prompt : prompt, ...(negative ? ['-n', negative] : []),
     '-W', String(width), '-H', String(height), '--steps', String(steps), '--cfg-scale', String(cfgScale),
     '--sampling-method', family.defaults.sampler, '--flow-shift', String(family.defaults.flow_shift),
     '-s', String(seed), ...family.extra_args,
@@ -222,6 +225,8 @@ function createImageGenerateTool({
       if (!structure.ok || structure.width !== params.width || structure.height !== params.height) {
         throw new Error('image_output_invalid');
       }
+      if (params.reference?.mask) content = params.reference.mask.apply(content);
+      if (content.length > MAX_PNG_BYTES) throw new Error('image_output_oversized');
     } catch (_error) {
       return failure('image_output_invalid', t('error.imageGen.outputInvalid',
         'The image engine did not produce a valid PNG image.'), extra);
@@ -244,6 +249,13 @@ function createImageGenerateTool({
       'Generated a {width}x{height} image (seed {seed}, {steps} steps, {total}s).', { ...params, total })];
     const ownLabel = typeof set.label === 'string' ? cleanText(set.label) : '';
     if (recipe) lines.push(...comfyui.adjustmentLines(params, ownLabel || recipe.label));
+    const fitted = params.reference?.fitted;
+    if (fitted) {
+      const sizes = { fromWidth: fitted.from.width, fromHeight: fitted.from.height, width: params.width, height: params.height };
+      lines.push(fitted.letterboxed
+        ? t('imageEdit.fittedLetterboxed', 'The attached {fromWidth}x{fromHeight} image was scaled to fit {width}x{height} for editing, with white bars added to keep its shape; nothing was cropped. The edited image is {width}x{height}.', sizes)
+        : t('imageEdit.fitted', 'The attached {fromWidth}x{fromHeight} image was scaled to {width}x{height} for editing. The edited image is {width}x{height}.', sizes));
+    }
     if (typeof artifact.display_path === 'string' && artifact.display_path.length > 0) {
       lines.push(t('tool.imageGen.savedAs',
         'Saved as {path}. The image is already shown to the user in the chat.', { path: artifact.display_path }));
@@ -273,7 +285,9 @@ function createImageGenerateTool({
           ...(recipe && params.requested !== `${params.width}x${params.height}` ? { requested_size: params.requested } : {}),
           seed: params.seed, width: params.width, height: params.height, steps: params.steps, cfg_scale: params.cfgScale,
           // F29: not `prompt`; the canonical normalizer redacts engine/system prompt keys by that name.
-          ...(params.reference ? { source_artifact_id: params.reference.artifactId, image_edit_region: params.reference.region } : {}),
+          ...(params.reference ? { source_artifact_id: params.reference.artifactId, image_edit_region: params.reference.region,
+            ...(params.reference.mask ? { image_edit_mode: 'masked' } : {}) } : {}),
+          ...(params.reference?.fitted ? { image_edit_fitted_from: `${params.reference.fitted.from.width}x${params.reference.fitted.from.height}` } : {}),
           image_prompt: params.prompt, prompt_source: params.promptSource,
           ...(params.negative ? { image_negative_prompt: params.negative } : {}),
         },
@@ -304,9 +318,18 @@ function createImageGenerateTool({
       if (!handoff || typeof handoff.suspend !== 'function' || typeof handoff.registerRender !== 'function'
         || typeof handoff.restoreAndRelease !== 'function' || typeof imageEngine?.resolveExecutable !== 'function'
         || typeof context.artifactService?.createBinaryArtifact !== 'function' || !context.sessionId
-        || !context.streamId || !context.callId || !context.workingDirectory || !userDataPath) {
+        // No workingDirectory: the render uses profile scratch and saves a session artifact,
+        // so a General chat (no project folder) runs it too.
+        || !context.streamId || !context.callId || !userDataPath) {
         return failure('image_tool_unavailable', t('error.imageGen.unavailable',
           'Image generation is not available in this session.'));
+      }
+      // Refuse before the chat model leaves the GPU: a chat with no project folder and no
+      // scratch folder could render the picture and then not save it.
+      if (typeof context.artifactService.canStoreSessionArtifacts === 'function'
+        && !(await context.artifactService.canStoreSessionArtifacts(context.sessionId))) {
+        return failure('image_artifact_unavailable', t('error.imageGen.noArtifactFolder',
+          'Images can\'t be saved in this chat. Open a project with a folder, or start a new General chat, and ask again.'));
       }
       if (input?.model_set_id !== undefined
         && (typeof input.model_set_id !== 'string' || !MODEL_SET_ID.test(input.model_set_id))) {
@@ -366,9 +389,20 @@ function createImageGenerateTool({
           { failure_class: 'bad_arguments', effects: 'none', remediation: t('imageEdit.configureProjector', 'Choose a compatible projector in Settings > Models > Image engine, then retry the edit.') });
         try {
           reference = await readReference({ artifactService: context.artifactService, sessionId: context.sessionId,
-            artifactId: input.source_artifact_id, region: input.region });
+            artifactId: input.source_artifact_id, region: input.region,
+            // An attached image not already a supported size is fitted to one (row note in image-edit-reference.js).
+            sizes: family.resolutions,
+            preferredSize: input.width !== undefined && input.height !== undefined ? { width: input.width, height: input.height } : null,
+            // An image the user attached in this chat, looked up in this session only.
+            resolveAttachment: (sessionId, id) => resolveAttachmentImage(backend, sessionId, id) });
         } catch (error) {
           if (error.message === 'image_edit_invalid_region') return invalidParameter('region');
+          if (error.message === 'image_edit_source_format') return failure('image_edit_source_format',
+            t('imageEdit.sourceFormat', 'That attached image is not a PNG or JPEG, so it cannot be edited.'),
+            { failure_class: 'bad_arguments', effects: 'none', remediation: t('imageEdit.sourceFormatRemediation', 'Ask the user to attach the picture as a PNG or JPEG, then retry.') });
+          if (error.message === 'image_edit_source_oversized') return failure('image_edit_source_oversized',
+            t('imageEdit.sourceOversized', 'That image is too large to edit: the limit is 4 megapixels and 10 MB.'),
+            { failure_class: 'bad_arguments', effects: 'none', remediation: t('imageEdit.sourceOversizedRemediation', 'Ask the user to attach a smaller picture in one of these sizes: {sizes}.', { sizes: family.resolutions.join(', ') }) });
           return failure('image_edit_source_invalid',
           t('imageEdit.invalidSource', 'The image or selection is unavailable. Open the original image and select it again.'),
           { failure_class: 'bad_arguments', effects: 'none', remediation: t('imageEdit.selectAgain', 'Select an available PNG and a valid region in this chat, then retry.') }); }
@@ -439,6 +473,7 @@ function createImageGenerateTool({
 
       let outputPath;
       let referencePath;
+      let maskPath;
       let opId;
       let startedAt;
       let result;
@@ -469,10 +504,18 @@ function createImageGenerateTool({
           await fs.promises.mkdir(scratchDir, { recursive: true });
           if (reference) {
             const profileRoot = await fs.promises.realpath(userDataPath);
-            referencePath = path.join(scratchDir, `${opId}-reference.png`);
-            require('../../image-engine-runner').assertOutputParent(profileRoot, referencePath, fs);
+            // Each path is recorded before its write, so a failed write is still cleaned up.
+            const scratch = (suffix) => {
+              const file = path.join(scratchDir, `${opId}-${suffix}.png`);
+              require('../../image-engine-runner').assertOutputParent(profileRoot, file, fs);
+              return file;
+            };
+            referencePath = params.referencePath = scratch('reference');
             await fs.promises.writeFile(referencePath, reference.buffer, { flag: 'wx' });
-            params.referencePath = referencePath;
+            if (reference.mask) {
+              maskPath = params.maskPath = scratch('mask');
+              await fs.promises.writeFile(maskPath, reference.mask.png, { flag: 'wx' });
+            }
           }
           handoff.registerRender({ cancel });
           if (handoff.closing) controller.abort();
@@ -532,13 +575,14 @@ function createImageGenerateTool({
         if (result.status === 'ok' && controller?.signal.aborted) result = { ...result, status: 'cancelled', png: null };
         if (result.status !== 'ok') {
           return renderFailure(result, { chat_restore: settled.restored ? 'ok' : 'failed' },
-            [userDataPath, context.workingDirectory, engine?.path, outputPath, referencePath, comfy?.folder,
+            [userDataPath, context.workingDirectory, engine?.path, outputPath, referencePath, maskPath, comfy?.folder,
               comfy?.modelsRoot, server?.runDir, ...Object.values(paths)], Boolean(recipe));
         }
         return await publishImage(outputPath, opId, context, params, set, family, engine, result, settled, startedAt, recipe, server);
       } finally {
-        if (referencePath && result.status !== 'unconfirmed') {
-          try { await fs.promises.unlink(referencePath); } catch (_error) { /* bounded scratch cleanup */ }
+        for (const file of [referencePath, maskPath]) {
+          if (!file || result.status === 'unconfirmed') continue;
+          try { await fs.promises.unlink(file); } catch (_error) { /* bounded scratch cleanup */ }
         }
         if (outputPath && result.status !== 'unconfirmed') {
           try { await fs.promises.unlink(outputPath); } catch (_error) { /* scratch cleanup is best effort */ }

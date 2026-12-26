@@ -26,10 +26,10 @@ const STEPS = Object.freeze({
   },
   [TERMINAL_RUN_TOOL]: {
     reasons: new Set(['invalid_command', 'invalid_input', 'project_not_open', 'start_folder_unavailable', 'sandbox_mode', 'not_allowed', 'disabled', 'unavailable',
-      'not_in_project', 'project_chat_runs_in_project']),
+      'not_in_project', 'project_chat_runs_in_project', 'project_never_allows']),
     extras: [],
-    // A project chat may run too (row 178, owner pick D4), on its own project only: these two carry the tools' shared sentence.
-    messages: ['not_in_project', 'project_chat_runs_in_project'],
+    // A project chat may run too (row 178, owner pick D4), on its own project only: these carry the tools' shared sentence.
+    messages: ['not_in_project', 'project_chat_runs_in_project', 'project_never_allows'],
     // Docker sandbox mode never runs a host terminal (the bridge refuses terminal_run there), so no card asks for one.
     prepare: (service, sessionId, callId, input) => (sandboxEnabled(service) ? { ok: false, reason: 'sandbox_mode' }
       : service?.terminalTools?.prepareRun?.({ session_id: sessionId, tool_call_id: callId, command: input?.command, where: input?.where })),

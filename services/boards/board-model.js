@@ -448,24 +448,57 @@
    */
   function inverseSteps() {
     var ours = {};
-    var idOf = function (op) { return op.op === 'group.assign' ? op.card_id : op.id; };
-    var keyOf = function (op) {
-      var field = isObj(op) && typeof op.op === 'string' && hasOwn.call(REV_FIELD, op.op) ? REV_FIELD[op.op] : null;
-      return field && typeof idOf(op) === 'string' ? idOf(op) + '|' + field : null;
-    };
     return {
       read: function (w, op) {
-        var key = keyOf(op);
+        var key = revKey(op);
         if (!key || ours[key] !== true) return op;
-        var map = op.op.indexOf('connector.') === 0 ? w.connectors : op.op === 'group.assign' || op.op.indexOf('card.') === 0 ? w.cards : w.groups;
-        var item = own(map, idOf(op));
-        if (!item) return op;
-        var copy = Object.assign({}, op);
-        copy[REV_FIELD[op.op]] = item[REV_FIELD[op.op]];
-        return copy;
+        var item = revItem(w, op);
+        return item ? withRev(op, item[REV_FIELD[op.op]]) : op;
       },
-      took: function (op) { var key = keyOf(op); if (key) ours[key] = true; },
+      took: function (op) { var key = revKey(op); if (key) ours[key] = true; },
     };
+  }
+
+  function revId(op) { return op.op === 'group.assign' ? op.card_id : op.id; }
+  function revKey(op) {
+    var field = isObj(op) && typeof op.op === 'string' && hasOwn.call(REV_FIELD, op.op) ? REV_FIELD[op.op] : null;
+    return field && typeof revId(op) === 'string' ? revId(op) + '|' + field : null;
+  }
+  function revItem(board, op) {
+    var map = op.op.indexOf('connector.') === 0 ? board.connectors : op.op === 'group.assign' || op.op.indexOf('card.') === 0 ? board.cards : board.groups;
+    return own(map, revId(op));
+  }
+  function withRev(op, rev) { var copy = Object.assign({}, op); copy[REV_FIELD[op.op]] = rev; return copy; }
+
+  /**
+   * Undoing a step moves its items on to new revisions, so the steps still waiting (`inverses`, the same undo or redo
+   * list) would look as if someone else had changed them. Returns those inverses with their revisions moved by as much.
+   * `taken` is the inverse just applied, `result` what applyInverse answered; an item it skipped is left as it is, and a
+   * gap someone else's change made between two steps stays a gap.
+   */
+  function followInverse(inverses, taken, result) {
+    var skipped = {};
+    result.skipped.forEach(function (item) { skipped[item.op_index] = true; });
+    var before = {};
+    var now = {};
+    taken.ops.forEach(function (op, i) {
+      var key = skipped[i] ? null : revKey(op);
+      var item = key && revItem(result.board, op);
+      if (!item || !isRev(op[REV_FIELD[op.op]])) return;
+      before[key] = Math.min(own(before, key) === undefined ? Infinity : before[key], op[REV_FIELD[op.op]] - 1);
+      now[key] = item[REV_FIELD[op.op]];
+    });
+    return inverses.map(function (inverse) {
+      var moved = false;
+      var ops = inverse.ops.map(function (op) {
+        var key = revKey(op);
+        var rev = key && op[REV_FIELD[op.op]];
+        if (!key || own(now, key) === undefined || !isRev(rev) || rev > before[key]) return op;
+        moved = true;
+        return withRev(op, rev + now[key] - before[key]);
+      });
+      return moved ? Object.assign({}, inverse, { ops: ops }) : inverse;
+    });
   }
 
   /* ------------------------------------------------------------------ assembly */
@@ -500,6 +533,7 @@
     normalizeBoard: normalizeBoard,
     applyBatch: ops.applyBatch,
     applyInverse: ops.applyInverse,
+    followInverse: followInverse,
     placeNewCards: placeNewCards,
     boardToText: boardText.boardToText,
     parseBoardText: boardText.parseBoardText,

@@ -108,6 +108,8 @@ def runs_git_hooks(command: str) -> bool:
         if not words or not names_git(words[0]):
             continue
         found = _skip_git_global_options(words)
-        if found is not None and found[0] in _GIT_HOOK_SUBCOMMANDS:
+        # An option before the subcommand that is not known: any word may be the subcommand.
+        named = [found[0]] if found is not None else [word.lower() for word in words[1:]]
+        if not _GIT_HOOK_SUBCOMMANDS.isdisjoint(named):
             return True
     return False

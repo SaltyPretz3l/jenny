@@ -1,10 +1,11 @@
 'use strict';
 
 // Live approvals, questions, plan decisions and parked approvals for Remote
-// Control (row 229). A phone may give one-off answers only: Allow once, Deny,
+// Control (row 229). A phone gives one-off answers: Allow once, Deny,
 // Deny with guidance, an answer to a question, a plan decision that does not
-// raise the chat to `auto`. It never creates a standing grant, and it never
-// answers Allow on the card of a desktop-only tool (it may still deny one).
+// raise the chat to `auto`. Always allow, a plan built in Auto, and Allow on the
+// card of a tool or chat that drives the PC need Full control and its check (row
+// 277); the router or `authority.demand` has asked for them before anything settles.
 //
 // Every answer is bound to the card the phone was shown: the session, stream,
 // approval id, call id, the hosted adapter's per-card revision and a digest of
@@ -13,22 +14,22 @@
 // adapter (server/decision-adapter.js) owns the revision and the settle step,
 // and the backend's approve/deny return false for a card already settled, so
 // exactly one answer wins a race.
-const crypto = require('node:crypto');
 const { createDecisionAdapter } = require('../../server/decision-adapter');
-const { visibleInputDigest } = require('../backend/parked-approval-gate');
 const { guidedDenyTool } = require('../backend/chat-stream-tool-approval');
 const { REMOTE_LIMITS } = require('./remote-limits');
-const { CONTENT_FIELDS } = require('../tools/sensitive-write-input');
 const { remoteError } = require('./remote-errors');
+const { isDesktopOnlyTool, usesDesktopOnlyFamily } = require('./remote-policy');
+const { NO_AUTHORITY, PC_TOOLS, FULL_TOOL } = require('./remote-authority');
+const { createApprovalText } = require('./remote-approval-text');
 const {
-  isDesktopOnlyTool, assertToolAnswerable, usesDesktopOnlyFamily, assertNoDesktopOnlyFamily, COMMAND_TOOLS: COMMAND_TOOL_NAMES, FILE_TOOLS: FILE_TOOL_NAMES,
-} = require('./remote-policy');
+  ZEROS, CARD_FIELDS_MAX, cutChars, sameDigest, safeInteger, liveDigest, parkedDigest, hiddenCounts, exactFacts, factsFrom, inputExact,
+  shownWhole, fits, fileView, standingRule,
+} = require('./remote-approval-cards');
 
-const ZEROS = '0'.repeat(64);
-const SHA256_HEX = /^[0-9a-f]{64}$/;
 const PLAN_TOOL = 'exit_plan_mode';
 const SUMMARY_MAX = 300;
 const PREVIEW_MAX = 240;
+const REASON_MAX = 500;
 const TITLE_MAX = 200;
 const INBOX_MAX = 100;
 const COUNT_CAP = 99;
@@ -40,13 +41,10 @@ const PLAN_DECISIONS = Object.freeze({
   // The hosted adapter takes a revise as approved:true with the `rejected` plan decision, exactly as
   // Desktop's "Keep planning" button sends it; the plan tool reads it as "not approved, keep planning".
   revise: Object.freeze({ approved: true, planDecision: 'rejected' }),
+  // Full control only: the plan tool itself moves the chat to Auto on this word.
+  approve_auto: Object.freeze({ approved: true, planDecision: 'approved_auto' }),
 });
 const GUIDANCE_LABEL = 'The person denied this tool call from their phone and asked you to do this instead:\n';
-
-function cutChars(value, max) {
-  const chars = Array.from(String(value == null ? '' : value));
-  return chars.length <= max ? chars.join('') : chars.slice(0, max).join('');
-}
 
 function cutBytes(value, maxBytes) {
   let out = '';
@@ -60,95 +58,6 @@ function cutBytes(value, maxBytes) {
   return out;
 }
 
-function sameDigest(left, right) {
-  if (typeof left !== 'string' || typeof right !== 'string' || !SHA256_HEX.test(left) || !SHA256_HEX.test(right)) {
-    return false;
-  }
-  return crypto.timingSafeEqual(Buffer.from(left, 'utf8'), Buffer.from(right, 'utf8'));
-}
-
-function safeInteger(value) {
-  return Number.isSafeInteger(value) ? value : null;
-}
-
-// What the phone binds its answer to: the exact-approval hash the card was built
-// from when the tool has one, else a digest of the visible input. A card whose
-// exact text was too large to show is force-denied by the backend on approve,
-// so it offers no Allow here either.
-function liveDigest(pending) {
-  const exact = pending?.exactApprovalSha256;
-  if (typeof exact === 'string' && SHA256_HEX.test(exact)) return { digest: exact, allowable: true };
-  try {
-    const digest = visibleInputDigest(pending?.toolInput);
-    if (!SHA256_HEX.test(digest)) return { digest: ZEROS, allowable: false };
-    return { digest, allowable: !(pending?.exactApproval && pending.exactApproval.too_large === true) };
-  } catch {
-    return { digest: ZEROS, allowable: false };
-  }
-}
-
-// A command or file card carries the exact text its digest binds, so the phone never allows over a
-// cut summary or a short preview. `complete` is false when any field was cut or the text was too
-// large to bind; then Allow is refused here and on the page, and the person answers on the PC.
-const COMMAND_TOOLS = new Set(COMMAND_TOOL_NAMES);
-const FILE_TOOLS = new Set(FILE_TOOL_NAMES);
-const EXACT_FIELD_MAX = 8 * 1024;
-const EXACT_FIELDS_MAX = 8;
-
-// The counts a hidden change carries: bounded integers by name, nothing else.
-function hiddenCounts(hidden) {
-  const source = hidden && typeof hidden === 'object' ? hidden : {};
-  const counts = { kind: source.kind === 'edit' ? 'edit' : 'write' };
-  for (const name of ['lines', 'edits', 'removed_lines', 'added_lines']) {
-    if (safeInteger(source[name]) !== null) counts[name] = source[name];
-  }
-  return counts;
-}
-
-function exactFacts(toolName, exact) {
-  if (!COMMAND_TOOLS.has(toolName) && !FILE_TOOLS.has(toolName)) return null;
-  if (!exact || exact.too_large === true || !Array.isArray(exact.fields)) return { fields: [], complete: false };
-  // Nothing shown is never whole.
-  let complete = exact.fields.length > 0 && exact.fields.length <= EXACT_FIELDS_MAX;
-  // Row 214 Q7: a credential file's contents are hidden on the card, so they are not sent to a phone either.
-  const sensitive = exact.sensitive === true;
-  const fields = exact.fields.filter((field) => !sensitive || !CONTENT_FIELDS.includes(field?.name))
-    .slice(0, EXACT_FIELDS_MAX).map((field) => {
-      const text = String(field?.text ?? '');
-      const cut = cutChars(text, EXACT_FIELD_MAX);
-      if (cut.length !== text.length) complete = false;
-      return { name: cutChars(String(field?.name || ''), 64), text: cut };
-    });
-  if (!fields.length) complete = false;
-  return { fields, complete, ...(sensitive ? { sensitive: true, hidden: hiddenCounts(exact.hidden) } : {}) };
-}
-
-// R5.2 (security review): what a phone may allow is what it was shown whole. A command needs its
-// whole exact text; a file change needs its whole diff or, without one, its whole exact text; any
-// other tool needs a summary (or parked preview) that was not cut for the phone.
-function shownWhole(toolName, exact, diff, textWhole = true) {
-  if (COMMAND_TOOLS.has(toolName)) return Boolean(exact && exact.complete);
-  if (FILE_TOOLS.has(toolName)) return Boolean((diff && !diff.truncated) || (exact && exact.complete));
-  return textWhole === true;
-}
-
-function fits(value, max) {
-  return Array.from(String(value == null ? '' : value)).length <= max;
-}
-
-// A file card shows one of the two: its diff when whole, else its exact text when whole, else the cut diff.
-function fileView(toolName, diff, exact) {
-  if (!FILE_TOOLS.has(toolName)) return { diff, exact };
-  if (diff && !diff.truncated) return { diff, exact: null };
-  if (exact && exact.complete) return { diff: null, exact };
-  return { diff, exact };
-}
-
-function parkedDigest(row) {
-  const sha = row?.exact_approval?.sha256;
-  return typeof sha === 'string' && SHA256_HEX.test(sha) ? sha : null;
-}
-
 function createRemoteDecisionAdapter({
   backendService,
   sessionAccess,
@@ -159,6 +68,7 @@ function createRemoteDecisionAdapter({
 } = {}) {
   if (!backendService) throw new TypeError('remote decisions need the backend service');
   if (!sessionAccess) throw new TypeError('remote decisions need session access');
+  const texts = createApprovalText();
   const hosted = hostedDecisions || createDecisionAdapter({ backend: backendService, exactApprovals: true });
 
   function pendingMap(name) {
@@ -184,16 +94,35 @@ function createRemoteDecisionAdapter({
     };
   }
 
-  // `deskOnly`: the chat has Computer Use or the browser switched on, so nothing is allowed from a phone.
-  function liveApprovals(sessionId, deskOnly) {
+  // What a live card shows and how an answer to it is bound. A tool with no exact text of its own, and a plan, shows a
+  // phone with Full control its arguments: the one-line summary often names only the tool.
+  function readLive(pending, row, full) {
+    const { toolName, summary } = row;
+    const { digest, allowable } = liveDigest(pending);
+    const { diff, exact } = fileView(toolName, diffFor(toolName, pending.toolInput, pending.exactApproval?.sensitive === true), exactFacts(toolName, pending.exactApproval));
+    const textWhole = fits(pending.summary ?? summary, SUMMARY_MAX) && fits(summary, SUMMARY_MAX);
+    if (full && !exact && !diff) {
+      const source = inputExact(pending);
+      const facts = factsFrom(source, CARD_FIELDS_MAX);
+      return { digest, allowable, diff, exact: facts, whole: facts.complete, source };
+    }
+    return {
+      digest, allowable, diff, exact, whole: shownWhole(toolName, exact, diff, textWhole),
+      source: Array.isArray(pending.exactApproval?.fields) && pending.exactApproval.too_large !== true ? pending.exactApproval : null,
+    };
+  }
+
+  // `deskOnly`: the chat has Computer Use or the browser switched on, so only a phone with Full control allows there.
+  function liveApprovals(sessionId, deskOnly, full = false) {
     const map = pendingMap('pendingToolApprovals');
     if (!map) return [];
     const rows = [];
     for (const row of hosted.listApprovals(sessionId)) {
       const pending = map.get(row.approval_id);
       if (!pending || String(pending.callId || '') !== row.call_id) continue;
-      const { digest, allowable } = liveDigest(pending);
-      const { diff, exact } = fileView(row.tool_name, diffFor(row.tool_name, pending.toolInput, pending.exactApproval?.sensitive === true), exactFacts(row.tool_name, pending.exactApproval));
+      const { digest, allowable, diff, exact, whole, source } = readLive(pending, { toolName: row.tool_name, summary: row.summary }, full);
+      const open = allowable && (full || (!deskOnly && !isDesktopOnlyTool(row.tool_name)));
+      const always = full && open && row.tool_name !== PLAN_TOOL ? standingRule(pending) : null;
       rows.push({
         approval_id: row.approval_id,
         decision_revision: row.decision_revision,
@@ -203,8 +132,10 @@ function createRemoteDecisionAdapter({
         summary: cutChars(row.summary, SUMMARY_MAX),
         input_digest: digest,
         is_plan: row.tool_name === PLAN_TOOL,
-        can_allow: allowable && !deskOnly && !isDesktopOnlyTool(row.tool_name)
-          && shownWhole(row.tool_name, exact, diff, fits(pending.summary ?? row.summary, SUMMARY_MAX) && fits(row.summary, SUMMARY_MAX)),
+        can_allow: open && whole,
+        ...(full && open && !whole && source ? { show_all: true } : {}),
+        ...(always ? { always } : {}),
+        ...(full && pending.reason ? { reason: cutChars(pending.reason, REASON_MAX) } : {}),
         diff,
         ...(exact ? { exact } : {}),
       });
@@ -221,17 +152,20 @@ function createRemoteDecisionAdapter({
     }));
   }
 
-  function parkedView(row, deskOnly) {
+  function parkedView(row, deskOnly, full = false) {
     const sha = parkedDigest(row);
     const toolName = cutChars(row.tool_name, 128);
     const exact = exactFacts(toolName, row.exact_approval);
+    const open = Boolean(sha) && (full || (!deskOnly && !isDesktopOnlyTool(toolName)));
+    const whole = shownWhole(toolName, exact, null, fits(row.preview, PREVIEW_MAX));
     return {
       parked_id: String(row.parked_id),
       call_id: String(row.call_id || ''),
       tool_name: toolName,
       preview: cutChars(row.preview, PREVIEW_MAX),
       input_digest: sha || ZEROS,
-      can_allow: Boolean(sha) && !deskOnly && !isDesktopOnlyTool(toolName) && shownWhole(toolName, exact, null, fits(row.preview, PREVIEW_MAX)),
+      can_allow: open && whole,
+      ...(full && open && !whole ? { show_all: true } : {}),
       parked_at: safeInteger(row.parked_at),
       expires_at: safeInteger(row.expires_at),
       trigger: typeof row.trigger === 'string' ? cutChars(row.trigger, 16) : null,
@@ -251,7 +185,8 @@ function createRemoteDecisionAdapter({
     return listed.parked.filter((row) => row && row.status === 'parked' && typeof row.parked_id === 'string');
   }
 
-  function listPending(sessionId) {
+  // `full`: the phone that asks has Full control, so its cards say what it may answer.
+  function listPending(sessionId, { full = false } = {}) {
     let summary;
     try {
       summary = sessionAccess.requireVisible(sessionId);
@@ -260,10 +195,10 @@ function createRemoteDecisionAdapter({
     }
     const deskOnly = usesDesktopOnlyFamily(summary);
     return {
-      approvals: liveApprovals(sessionId, deskOnly),
+      approvals: liveApprovals(sessionId, deskOnly, full),
       questions: liveQuestions(sessionId),
       parked: waitingParked({ session_id: sessionId })
-        .filter((row) => row.session_id === sessionId).map((row) => parkedView(row, deskOnly)),
+        .filter((row) => row.session_id === sessionId).map((row) => parkedView(row, deskOnly, full)),
     };
   }
 
@@ -305,7 +240,8 @@ function createRemoteDecisionAdapter({
     return counts;
   }
 
-  async function inboxList() {
+  async function inboxList(_actor, _params, { authority = NO_AUTHORITY } = {}) {
+    const full = authority.isFull();
     const visible = sessionAccess.listVisible();
     const titles = new Map(visible.map((summary) => [summary.id, cutChars(summary.title, TITLE_MAX)]));
     const deskOnly = new Set(visible.filter(usesDesktopOnlyFamily).map((summary) => summary.id));
@@ -316,12 +252,12 @@ function createRemoteDecisionAdapter({
       if (items.length >= INBOX_MAX) break;
       if (!live.has(summary.id)) continue;
       const base = { session_id: summary.id, session_title: titles.get(summary.id) };
-      for (const row of liveApprovals(summary.id, deskOnly.has(summary.id))) items.push({ kind: 'approval', ...base, ...row });
+      for (const row of liveApprovals(summary.id, deskOnly.has(summary.id), full)) items.push({ kind: 'approval', ...base, ...row });
       for (const row of liveQuestions(summary.id)) items.push({ kind: 'question', ...base, ...row });
     }
     const parked = waitingParked({})
       .filter((row) => titles.has(row.session_id))
-      .map((row) => ({ kind: 'parked', session_id: row.session_id, session_title: titles.get(row.session_id), ...parkedView(row, deskOnly.has(row.session_id)) }))
+      .map((row) => ({ kind: 'parked', session_id: row.session_id, session_title: titles.get(row.session_id), ...parkedView(row, deskOnly.has(row.session_id), full) }))
       .sort((a, b) => (b.parked_at || 0) - (a.parked_at || 0));
     let team;
     try {
@@ -329,7 +265,9 @@ function createRemoteDecisionAdapter({
     } catch {
       team = [];
     }
-    return { items: [...items, ...parked, ...(Array.isArray(team) ? team : [])].slice(0, INBOX_MAX) };
+    // A chat may have been locked down while the teams were asked.
+    const personal = [...items, ...parked].filter((item) => sessionAccess.isVisible(item.session_id));
+    return { items: [...personal, ...(Array.isArray(team) ? team : [])].slice(0, INBOX_MAX) };
   }
 
   function staleOrInvalid(reason) {
@@ -343,9 +281,16 @@ function createRemoteDecisionAdapter({
     return bounded ? `${GUIDANCE_LABEL}${bounded}` : '';
   }
 
-  async function resolveApproval(actor, params) {
-    const summary = sessionAccess.requireVisible(params.session_id);
-    if (params.decision === 'approve_once' || params.decision === 'deny_guided') assertNoDesktopOnlyFamily(summary);
+  // An answer that moves a turn on in a chat whose turns may drive this PC, or that allows a tool which does: only with
+  // Full control and its check. Any other phone hears what it heard before Full control existed.
+  function demandFor(authority, summary, toolName, decision) {
+    if (decision === 'deny') return;
+    if (usesDesktopOnlyFamily(summary)) authority.demand(PC_TOOLS, summary.id);
+    if (decision !== 'deny_guided' && isDesktopOnlyTool(toolName)) authority.demand(FULL_TOOL);
+  }
+
+  // The live card these ids and this digest name, or a stale refusal.
+  function requireLive(params) {
     const ids = {
       sessionId: params.session_id,
       streamId: params.stream_id,
@@ -353,30 +298,46 @@ function createRemoteDecisionAdapter({
       decisionRevision: params.decision_revision,
     };
     const peek = hosted.peekApproval(ids);
-    if (!peek) throw remoteError('stale_approval');
-    const pending = pendingMap('pendingToolApprovals')?.get(params.approval_id);
-    if (!pending || peek.callId !== params.call_id || String(pending.callId || '') !== params.call_id) {
-      throw remoteError('stale_approval');
-    }
-    const { digest, allowable } = liveDigest(pending);
-    if (!sameDigest(digest, params.input_digest)) throw remoteError('stale_approval');
-    const toolName = peek.toolName;
-    if (toolName === PLAN_TOOL) throw remoteError('invalid_request', 'use_plan_decide');
+    const pending = peek ? pendingMap('pendingToolApprovals')?.get(params.approval_id) : null;
+    if (!pending || peek.callId !== params.call_id || String(pending.callId || '') !== params.call_id
+      || !sameDigest(liveDigest(pending).digest, params.input_digest)) throw remoteError('stale_approval');
+    return { ids, pending, toolName: peek.toolName };
+  }
+
+  function readFor(params, live, authority) {
+    const listed = hosted.listApprovals(params.session_id).find((row) => row.approval_id === params.approval_id);
+    return readLive(live.pending, { toolName: live.toolName, summary: listed?.summary }, authority.isFull());
+  }
+
+  function assertShown(actor, card, shown, authority) {
+    if (shown.whole || (authority.isFull() && texts.wasRead(actor, card, shown.digest))) return;
+    throw remoteError('invalid_request', 'cannot_allow');
+  }
+
+  // Allow once, or with Desktop's own "Always allow" for the same card. Nothing awaits between the checks and the answer.
+  function allowLive(actor, params, live, authority) {
+    const shown = readFor(params, live, authority);
+    if (!shown.allowable) throw remoteError('invalid_request', 'cannot_allow');
+    assertShown(actor, params.approval_id, shown, authority);
+    if (params.decision !== 'always_allow') return hosted.resolveApproval({ ...live.ids, approved: true });
+    if (!standingRule(live.pending)) throw remoteError('invalid_request', 'cannot_always');
+    return { ok: backendService.approveToolCall(params.approval_id, { decision: 'approved', alwaysAllow: true }) === true };
+  }
+
+  async function resolveApproval(actor, params, { authority = NO_AUTHORITY } = {}) {
+    const summary = sessionAccess.requireVisible(params.session_id);
+    const live = requireLive(params);
+    if (live.toolName === PLAN_TOOL) throw remoteError('invalid_request', 'use_plan_decide');
+    demandFor(authority, summary, live.toolName, params.decision);
     let outcome;
-    if (params.decision === 'approve_once') {
-      assertToolAnswerable(toolName);
-      if (!allowable) throw remoteError('invalid_request', 'cannot_allow');
-      const shown = fileView(toolName, diffFor(toolName, pending.toolInput, pending.exactApproval?.sensitive === true), exactFacts(toolName, pending.exactApproval));
-      const listed = hosted.listApprovals(params.session_id).find((row) => row.approval_id === params.approval_id);
-      const textWhole = fits(pending.summary ?? listed?.summary, SUMMARY_MAX) && fits(listed?.summary, SUMMARY_MAX);
-      if (!shownWhole(toolName, shown.exact, shown.diff, textWhole)) throw remoteError('invalid_request', 'cannot_allow');
-      outcome = hosted.resolveApproval({ ...ids, approved: true });
+    if (params.decision === 'approve_once' || (params.decision === 'always_allow' && authority.isFull())) {
+      outcome = allowLive(actor, params, live, authority);
     } else if (params.decision === 'deny') {
-      outcome = hosted.resolveApproval({ ...ids, approved: false });
+      outcome = hosted.resolveApproval({ ...live.ids, approved: false });
     } else if (params.decision === 'deny_guided') {
       // A tool that does not take guidance (a message, a plan, a live page) gets a plain deny.
-      const guidance = guidedDenyTool(toolName) ? guidanceText(params.guidance) : '';
-      outcome = hosted.resolveApproval({ ...ids, approved: false, ...(guidance ? { guidance } : {}) });
+      const guidance = guidedDenyTool(live.toolName) ? guidanceText(params.guidance) : '';
+      outcome = hosted.resolveApproval({ ...live.ids, approved: false, ...(guidance ? { guidance } : {}) });
     } else {
       throw remoteError('desktop_only', 'always_allow');
     }
@@ -384,7 +345,24 @@ function createRemoteDecisionAdapter({
     return { resolved: true, decision: params.decision };
   }
 
-  async function decidePlan(actor, params) {
+  // Show all: one part of a card's whole text. What was sent is noted, so Allow opens after the last part.
+  async function approvalText(actor, params, { authority = NO_AUTHORITY } = {}) {
+    sessionAccess.requireVisible(params.session_id);
+    const live = requireLive(params);
+    const { digest, allowable, source } = readFor(params, live, authority);
+    if (!allowable || !source) throw remoteError('invalid_request', 'cannot_allow');
+    return texts.read(actor, { card: params.approval_id, digest, exact: source, part: params.part });
+  }
+
+  async function parkedText(actor, params) {
+    const row = await requireParked(params);
+    // A request with no bound text, or one too long to bind, has nothing to show (JB-516).
+    const digest = parkedDigest(row);
+    if (!digest || !Array.isArray(row.exact_approval.fields) || row.exact_approval.too_large === true) throw remoteError('invalid_request', 'cannot_allow');
+    return texts.read(actor, { card: row.parked_id, digest, exact: row.exact_approval, part: params.part });
+  }
+
+  async function decidePlan(actor, params, { authority = NO_AUTHORITY } = {}) {
     sessionAccess.requireVisible(params.session_id);
     const ids = {
       sessionId: params.session_id,
@@ -396,7 +374,17 @@ function createRemoteDecisionAdapter({
     if (!peek) throw remoteError('stale_approval');
     if (peek.toolName !== PLAN_TOOL) throw remoteError('invalid_request', 'not_a_plan');
     const mapped = Object.prototype.hasOwnProperty.call(PLAN_DECISIONS, params.decision) ? PLAN_DECISIONS[params.decision] : null;
-    if (!mapped) throw remoteError('desktop_only', 'run_mode');
+    if (!mapped || (params.decision === 'approve_auto' && !authority.isFull())) throw remoteError('desktop_only', 'run_mode');
+    // The hosted adapter serves other hosts, which never raise a chat to Auto, so this one answer goes to the backend itself.
+    if (params.decision === 'approve_auto') {
+      // As for any Allow: only the plan this phone was shown whole.
+      const pending = pendingMap('pendingToolApprovals')?.get(params.approval_id);
+      const shown = readLive(pending, { toolName: PLAN_TOOL, summary: '' }, true);
+      if (!sameDigest(shown.digest, params.input_digest)) throw remoteError('stale_approval');
+      assertShown(actor, params.approval_id, shown, authority);
+      if (backendService.approveToolCall(params.approval_id, { decision: mapped.planDecision }) !== true) throw remoteError('stale_approval');
+      return { resolved: true, decision: params.decision };
+    }
     const feedback = params.decision === 'revise' ? cutChars(String(params.feedback || '').trim(), PLAN_FEEDBACK_MAX_CHARS) : '';
     const decision = { approved: mapped.approved, planDecision: mapped.planDecision, ...(feedback ? { feedback } : {}) };
     if (!hosted.planDecisionValid(peek.toolName, decision)) throw remoteError('invalid_request', 'bad_plan_decision');
@@ -439,7 +427,8 @@ function createRemoteDecisionAdapter({
     return remoteError('not_reachable', 'parked_unavailable');
   }
 
-  async function resolveParked(actor, params) {
+  // The stored request these ids and this digest name, still waiting in a chat this phone may see.
+  async function requireParked(params) {
     if (typeof backendService.listParkedApprovals !== 'function' || typeof backendService.answerParkedApproval !== 'function') {
       throw remoteError('not_reachable', 'parked_unavailable');
     }
@@ -452,28 +441,30 @@ function createRemoteDecisionAdapter({
     if (!listed || listed.ok !== true || !Array.isArray(listed.parked)) throw remoteError('not_reachable', 'parked_unavailable');
     const row = listed.parked.find((entry) => entry && entry.parked_id === params.parked_id);
     if (!row || !sessionAccess.isVisible(row.session_id)) throw remoteError('not_found');
-    if (params.decision === 'approve_once' || params.decision === 'deny_guided') {
-      assertNoDesktopOnlyFamily(sessionAccess.requireVisible(row.session_id));
+    if (row.status !== 'parked' || row.call_id !== params.call_id || !sameDigest(parkedDigest(row) || ZEROS, params.input_digest)) {
+      throw remoteError('stale_approval');
     }
-    if (row.status !== 'parked' || row.call_id !== params.call_id) throw remoteError('stale_approval');
-    const sha = parkedDigest(row);
-    if (!sameDigest(sha || ZEROS, params.input_digest)) throw remoteError('stale_approval');
-    let decision;
+    return row;
+  }
+
+  // As on Desktop, a stored request offers no Always allow.
+  async function resolveParked(actor, params, { authority = NO_AUTHORITY } = {}) {
+    const row = await requireParked(params);
+    demandFor(authority, sessionAccess.requireVisible(row.session_id), row.tool_name, params.decision);
+    let decision = 'deny';
     let guidance = '';
     if (params.decision === 'approve_once') {
-      assertToolAnswerable(row.tool_name);
       // Without the exact text the owner would approve something they were not shown.
-      if (!sha || !shownWhole(row.tool_name, exactFacts(row.tool_name, row.exact_approval), null, fits(row.preview, PREVIEW_MAX))) {
-        throw remoteError('invalid_request', 'cannot_allow');
-      }
+      const whole = shownWhole(row.tool_name, exactFacts(row.tool_name, row.exact_approval), null, fits(row.preview, PREVIEW_MAX));
+      const digest = parkedDigest(row);
+      if (!digest) throw remoteError('invalid_request', 'cannot_allow');
+      assertShown(actor, row.parked_id, { whole, digest }, authority);
       decision = 'approve';
-    } else if (params.decision === 'deny') {
-      decision = 'deny';
     } else if (params.decision === 'deny_guided') {
       // Row 229 R5.3: the turn resumes and is told what to do instead. A tool that takes no guidance gets a plain deny.
-      decision = 'deny';
       guidance = guidedDenyTool(row.tool_name) ? guidanceText(params.guidance) : '';
-    } else {
+    } else if (params.decision !== 'deny') {
+      // Desktop offers no standing rule on a stored request either.
       throw remoteError('desktop_only', 'always_allow');
     }
     let answer;
@@ -489,6 +480,8 @@ function createRemoteDecisionAdapter({
   const handlers = Object.freeze({
     'inbox.list': inboxList,
     'approval.resolve': resolveApproval,
+    'approval.text': approvalText,
+    'parked.text': parkedText,
     'plan.decide': decidePlan,
     'questions.answer': answerQuestions,
     'questions.decline': declineQuestions,

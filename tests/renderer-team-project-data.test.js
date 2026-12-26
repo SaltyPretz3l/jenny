@@ -121,6 +121,7 @@ test('the bounds table is the host’s and text is counted in code points', () =
 // ------------------------------------------------------------------ the brain part over a reader (the page's sections read through one)
 
 const { JSDOM } = require('jsdom');
+const { rowsHtml } = require('./helpers/team-project-brain-harness');
 const brainModule = require('../renderer/team/renderer-team-project-brain');
 
 const MAYA = 'member_maya';
@@ -140,8 +141,8 @@ function brainEnv(t, { call, reader } = {}) {
   const root = dom.window.document.getElementById('root');
   const draws = [];
   const brain = brainModule.createBrain({ teamId: TEAM, projectId: PROJECT, call, reader, isAdmin: () => true, canWrite: () => true, projectName: () => 'jenny-site', nameOf: () => 'Maya',
-    conversationTitle: () => '', timeText: () => 'now', errorText: () => '', onChange: () => { draws.push(1); root.innerHTML = brain.html(); } });
-  root.innerHTML = brain.html();
+    conversationTitle: () => '', timeText: () => 'now', errorText: () => '', onChange: () => { draws.push(1); root.innerHTML = rowsHtml(brain.rows()); } });
+  root.innerHTML = rowsHtml(brain.rows());
   return { brain, root, draws, doc: dom.window.document };
 }
 
@@ -155,10 +156,10 @@ test('the brain reads through the page’s reader: what was read is not read aga
   assert.deepEqual(calls, ['projectBriefGet', 'projectDecisionsList'], 'one read of each, whoever asked');
   assert.match(e.root.textContent, /Node 22 is the floor/);
   const render = t.mock.method(globalThis.markdownUtils, 'renderMarkdown');
-  e.brain.html();
+  e.brain.rows();
   assert.equal(render.mock.callCount(), 1, 'a new renderer renders the brief once');
-  e.brain.html();
-  e.brain.html();
+  e.brain.rows();
+  e.brain.rows();
   assert.equal(render.mock.callCount(), 1, 'the same brief is not rendered again');
   const seen = e.draws.length;
   reader.invalidate(IDS);

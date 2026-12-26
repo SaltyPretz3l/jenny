@@ -51,7 +51,7 @@ function register({ request, gitService = null, ideService = null } = {}) {
   registerWorkspaceRecoveryIpcHandlers({
     ipcMainLike: { handle: (channel, handler) => handlers.set(channel, handler) },
     backendService: { sidecarClient: { request } },
-    ipcAuthorization: {},
+    ipcAuthorization: { authorize: () => true },
     gitService,
     ideService,
   });
@@ -61,6 +61,7 @@ function register({ request, gitService = null, ideService = null } = {}) {
 test('registers the four new workspaceRecovery channels under the existing family', () => {
   const handlers = new Map();
   registerWorkspaceRecoveryIpcHandlers({
+    ipcAuthorization: { authorize: () => true },
     ipcMainLike: { handle: (channel, handler) => handlers.set(channel, handler) },
     backendService: {},
   });

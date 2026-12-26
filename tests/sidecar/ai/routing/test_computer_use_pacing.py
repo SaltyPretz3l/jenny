@@ -13,11 +13,11 @@ from sidecar.ai.routing.computer_use_pacing import (
     strip_repetitive_tail,
 )
 from sidecar.ai.routing.iteration_limits import (
-    _MAX_CHECKPOINTED_TOOL_CALLS,
     BROWSER_USE_TURN_STEPS,
     COMPUTER_USE_TOOL_ID,
     COMPUTER_USE_TURN_HEADROOM_STEPS,
     COMPUTER_USE_TURN_STEPS,
+    MAX_CHECKPOINTED_TOOL_CALLS,
     turn_tool_call_limit,
 )
 from sidecar.ai.routing.router import ToolExecutionOutcome
@@ -98,24 +98,32 @@ def test_effort_pacing_activates_only_after_real_computer_result_and_respects_bo
     assert pacing.resolve_effort(owner_effort="xhigh", engine=engine, config=cfg) == ("xhigh", "owner_selected")
 
 
-def test_one_medium_reassessment_on_unexpected_or_stalled_state_within_owner_ceiling() -> None:
+def test_steady_low_on_prefix_sensitive_local_and_nudge_on_stalled_attempts() -> None:
     engine = _local_engine()
-    cfg = _cfg("openai-compatible")
+    local_cfg = _cfg("openai-compatible")
     pacing = ComputerUsePacingState()
     working: list[dict[str, object]] = []
     click = ToolCallRequest(tool_id="computer", call_id="c1", arguments={"action": "click", "x": 200, "y": 150})
     click2 = ToolCallRequest(tool_id="computer", call_id="c2", arguments={"action": "click", "x": 202, "y": 148})
 
-    # Two equivalent attempts with no screen change inject pacing note and unlock ONE Medium reassessment.
+    # Two equivalent attempts with no screen change inject the append-only pacing note.
     assert pacing.observe_round(outcomes=[_computer_outcome("c1", screen_changed=False)], calls=[click], working_messages=working) is False
     assert not working
     assert pacing.observe_round(outcomes=[_computer_outcome("c2", screen_changed=False)], calls=[click2], working_messages=working) is False
     assert len(working) == 1
     assert "two equivalent computer attempts" in str(working[0]["content"]).lower()
 
-    assert pacing.resolve_effort(owner_effort="xhigh", engine=engine, config=cfg) == ("medium", "computer_reassessment")
-    # Next step without new progress stays at Low (only one Medium reassessment per episode).
-    assert pacing.resolve_effort(owner_effort="xhigh", engine=engine, config=cfg) == ("low", "computer_routine")
+    # On prefix-sensitive local engines (llama-server / openai-compatible), stay steady at Low
+    # instead of bouncing to Medium and invalidating the KV cache.
+    assert pacing.resolve_effort(owner_effort="xhigh", engine=engine, config=local_cfg) == ("low", "computer_routine")
+
+    # Pause, resume, and stopped_by_user never request a mid-turn effort bump either.
+    for status in ("paused_by_user", "resumed", "stopped_by_user"):
+        pacing.reassessment_pending = False
+        pacing.reassessment_used_in_episode = False
+        pacing.observe_round(outcomes=[_computer_outcome("c_ctl", status=status, picture=False)], calls=[click])
+        assert pacing.reassessment_pending is False
+        assert pacing.resolve_effort(owner_effort="xhigh", engine=engine, config=local_cfg) == ("low", "computer_routine")
 
     # Productive repeated actions (e.g. drilling while state changes) reset the streak and inject no nudge.
     working.clear()
@@ -123,6 +131,59 @@ def test_one_medium_reassessment_on_unexpected_or_stalled_state_within_owner_cei
         drill = ToolCallRequest(tool_id="computer", call_id=f"c{idx}", arguments={"action": "click", "x": 200, "y": 150})
         assert pacing.observe_round(outcomes=[_computer_outcome(f"c{idx}", screen_changed=True)], calls=[drill], working_messages=working) is True
     assert not working
+
+
+def test_continuation_turn_seeds_steady_low_only_after_prior_computer_history() -> None:
+    from sidecar.ai.routing.computer_use_pacing import computer_continuation
+    from sidecar.ai.routing.tool_loop import maybe_seed_computer_pacing_state
+
+    computer_tool = [{"type": "function", "function": {"name": "computer"}}]
+    other_tool = [{"type": "function", "function": {"name": "read_file"}}]
+    local_cfg = _cfg("openai-compatible")
+
+    # Offering computer alone with no prior computer history does NOT seed pacing.
+    fresh_msgs = [{"role": "user", "content": "Open Steam"}]
+    assert computer_continuation(fresh_msgs) == ""
+    assert maybe_seed_computer_pacing_state(computer_tool, fresh_msgs, local_cfg) is None
+
+    # After a prior computer turn, a continuation prompt ("go") starts directly at steady Low.
+    cont_msgs = [
+        {"role": "user", "content": "Open Steam"},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "function": {"name": "computer"}}]},
+        {"role": "tool", "name": "computer", "tool_call_id": "c1", "content": "Computer: open Steam done"},
+        {"role": "assistant", "content": "Steam is open."},
+        {"role": "user", "content": "go"},
+    ]
+    assert computer_continuation(cont_msgs) == "continued"
+    seeded = maybe_seed_computer_pacing_state(computer_tool, cont_msgs, local_cfg)
+    assert seeded is not None
+    assert seeded.resolve_effort(owner_effort="medium", engine=_local_engine(), config=local_cfg) == (
+        "low",
+        "computer_routine",
+    )
+
+    # Without the computer tool in payload, or on cloud engines, or after a later non-computer tool: no seed.
+    assert maybe_seed_computer_pacing_state(other_tool, cont_msgs, local_cfg) is None
+    assert maybe_seed_computer_pacing_state(computer_tool, cont_msgs, _cfg("chatgpt")) is None
+    moved_on = [
+        *cont_msgs,
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "r1", "function": {"name": "read_file"}}]},
+        {"role": "tool", "name": "read_file", "tool_call_id": "r1", "content": "file text"},
+        {"role": "assistant", "content": "Read it."},
+        {"role": "user", "content": "next"},
+    ]
+    assert computer_continuation(moved_on) == ""
+    assert maybe_seed_computer_pacing_state(computer_tool, moved_on, local_cfg) is None
+
+    # A tool result row omitting `name` does not shadow the preceding assistant `computer` tool call.
+    nameless_tool_msgs = [
+        {"role": "user", "content": "Open Steam"},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "function": {"name": "computer"}}]},
+        {"role": "tool", "tool_call_id": "c1", "content": "Computer: open Steam done"},
+        {"role": "assistant", "content": "Steam is open."},
+        {"role": "user", "content": "go"},
+    ]
+    assert computer_continuation(nameless_tool_msgs) == "continued"
 
 
 # ---- 2. Action-loop repetition guard & false-stop replay -----------------------------------------
@@ -311,7 +372,7 @@ def test_computer_headroom_is_named_fixed_at_60_and_never_exceeds_checkpoint_bou
     assert COMPUTER_USE_TURN_HEADROOM_STEPS == 60
     assert COMPUTER_USE_TURN_STEPS == 60
     assert BROWSER_USE_TURN_STEPS == 30
-    assert _MAX_CHECKPOINTED_TOOL_CALLS == 100_090
+    assert MAX_CHECKPOINTED_TOOL_CALLS == 1_990
 
     both = SimpleNamespace(executable_descriptor=lambda name: object() if name in ("browser", COMPUTER_USE_TOOL_ID) else None)
     comp_only = SimpleNamespace(executable_descriptor=lambda name: object() if name == COMPUTER_USE_TOOL_ID else None)
@@ -321,8 +382,8 @@ def test_computer_headroom_is_named_fixed_at_60_and_never_exceeds_checkpoint_bou
     assert turn_tool_call_limit(_cfg(max_tools=100), comp_only) == 160
     assert turn_tool_call_limit(_cfg(max_tools=100), both) == 190
     assert turn_tool_call_limit(_cfg(max_tools=1000), both) == 1090
-    assert turn_tool_call_limit(_cfg(max_tools=100_000), both) == 100_090
-    assert turn_tool_call_limit(_cfg(max_tools=100_050), both) == 100_090
+    assert turn_tool_call_limit(_cfg(max_tools=0), both) == 1_990
+    assert turn_tool_call_limit(_cfg(max_tools=100_000), both) == 1_990
 
 
 # ---- 5. Review-hardening regressions ------------------------------------------------------------
@@ -349,7 +410,13 @@ def test_real_local_engine_thinking_control_and_thinking_capability_drive_pacing
         "computer_routine",
     )
     pacing.reassessment_pending = True
+    # Prefix-sensitive local engine holds steady Low even when reassessment_pending is set.
     assert pacing.resolve_effort(owner_effort="xhigh", engine=qwen4_engine, config=_cfg()) == (
+        "low",
+        "computer_routine",
+    )
+    # Non-prefix-sensitive non-cloud engine still allows one reassessment step within owner ceiling.
+    assert pacing.resolve_effort(owner_effort="xhigh", engine=qwen4_engine, config=_cfg("custom-local")) == (
         "high",
         "computer_reassessment",
     )
@@ -532,3 +599,42 @@ def test_jb093_plain_chat_repetition_uses_normal_continuation_ladder_not_compute
     assert loop._final_maybe_checkpoint_thinking_budget(rep, iteration=1) == "normal_continuation"
     assert continued == ["Thinking through refactor..."]
     assert loop.computer_pacing is None
+
+
+def test_pacing_is_seeded_only_for_a_turn_that_continues_computer_work() -> None:
+    # JB-551: an unrelated follow-up gets the chosen effort and no computer heuristics.
+    from sidecar.ai.routing.tool_loop import maybe_seed_computer_pacing_state
+
+    tools = [{"name": "computer"}]
+    cfg = _cfg("openai-compatible")
+    finished = [
+        {"role": "user", "content": "Open Steam"},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "name": "computer"}]},
+        {"role": "tool", "tool_call_id": "c1", "content": "done"},
+        {"role": "assistant", "content": "Steam is open."},
+    ]
+    unrelated = [*finished, {"role": "user", "content": "What is the capital of Peru?"}]
+    assert maybe_seed_computer_pacing_state(tools, unrelated, cfg) is None
+
+    older = [*unrelated, {"role": "assistant", "content": "Lima."},
+             {"role": "user", "content": "continue"}]
+    assert maybe_seed_computer_pacing_state(tools, older, cfg) is None
+
+    said_continue = maybe_seed_computer_pacing_state(
+        tools,
+        [*finished, {"role": "user", "content": "Please continue from where you stopped."}],
+        cfg,
+    )
+    stopped_midway = maybe_seed_computer_pacing_state(
+        tools, [*finished[:3], {"role": "user", "content": "now the library tab"}], cfg
+    )
+    for seeded in (said_continue, stopped_midway):
+        assert seeded is not None
+        # Nothing has run in this turn yet, so the computer-only recovery stays off.
+        assert seeded.has_computer_result is False
+        assert seeded.resolve_effort(
+            owner_effort="medium", engine=_local_engine(), config=cfg
+        ) == ("low", "computer_routine")
+
+    resumed = maybe_seed_computer_pacing_state(tools, finished[:3], cfg)
+    assert resumed is not None and resumed.has_computer_result is True

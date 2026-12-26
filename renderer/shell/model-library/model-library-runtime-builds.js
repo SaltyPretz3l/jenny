@@ -57,7 +57,9 @@
     var candidates = (Array.isArray(answer.candidates) ? answer.candidates : []).filter(function (item) {
       return item && typeof item.id === 'string' && item.id && positive(item.build);
     }).slice(0, 3).map(function (item) {
-      return { id: item.id, build: positive(item.build), label: String(item.label || '') };
+      var candidate = { id: item.id, build: positive(item.build), label: String(item.label || '') };
+      if (item.projector === 'reads' || item.projector === 'unknown') candidate.projector = item.projector;
+      return candidate;
     });
     var offer = answer.download && positive(answer.download.build)
       ? { build: positive(answer.download.build), sizeBytes: positive(answer.download.sizeBytes) } : null;
@@ -67,7 +69,66 @@
       download: offer,
       architecture: typeof answer.architecture === 'string' ? answer.architecture : '',
       current: { source: String(current.source || ''), build: positive(current.build), label: String(current.label || '') },
+      failure: readFailure(answer.failure),
+      override: answer.override === true,
     };
+  }
+
+  // Row 262 D: main's record of the failed launch the buttons recover. The attempt id binds a retry
+  // to it; the projector type is shown only in its bounded shape.
+  function readFailure(value) {
+    if (!value || typeof value !== 'object' || !/^[0-9a-f]{16}$/.test(String(value.attempt || ''))) return null;
+    return {
+      attempt: value.attempt,
+      cause: value.cause === 'projector' || value.cause === 'chat_template' ? value.cause : 'format',
+      source: value.source === 'bundled' ? 'bundled' : 'custom',
+      build: positive(value.build),
+      projectorType: /^[a-z0-9][a-z0-9_.-]{0,39}$/.test(String(value.projectorType || '')) ? value.projectorType : '',
+    };
+  }
+
+  // A build reviewed to read the failed projector, when main named one.
+  function verifiedFor(read) {
+    if (!read.failure || read.failure.cause !== 'projector') return null;
+    return read.candidates.filter(function (item) { return item.projector === 'reads'; })[0] || null;
+  }
+
+  function verifiedText(failure, build) {
+    var params = { projector: failure.projectorType, build: build, failed: failure.build };
+    if (failure.source === 'bundled') {
+      return failure.projectorType
+        ? jt('models.library.runtime.projectorVerifiedBundled', 'Jenny\'s bundled llama-server can\'t read this model\'s vision projector ({projector}). Build {build} supports it and is already installed.', params)
+        : jt('models.library.runtime.projectorVerifiedBundledGeneric', 'Jenny\'s bundled llama-server can\'t read this model\'s vision projector. Build {build} supports it and is already installed.', params);
+    }
+    return failure.projectorType && failure.build
+      ? jt('models.library.runtime.projectorVerifiedBuild', 'Build {failed} can\'t read this model\'s vision projector ({projector}). Build {build} supports it and is already installed.', params)
+      : jt('models.library.runtime.projectorVerifiedBuildGeneric', 'This model\'s llama-server build can\'t read its vision projector. Build {build} supports it and is already installed.', params);
+  }
+
+  function retryBuildText(build) {
+    return jt('models.library.runtime.useBuildRetry', 'Use build {build} and retry', { build: build });
+  }
+
+  function savedForModelText() {
+    return jt('models.library.runtime.savedForModel', 'Jenny saves this build for this model.');
+  }
+
+  function untestedBuildText(candidate) {
+    return candidate.label === 'bundled'
+      ? jt('models.library.runtime.useBundledUntested', 'Use bundled (untested)')
+      : jt('models.library.runtime.useBuildUntested', 'Use build {build} (untested)', { build: candidate.build });
+  }
+
+  function overrideText() {
+    return jt('models.library.runtime.overrideBlocks', 'A llama-server override is set for this session, so a build chosen here would not be used.');
+  }
+
+  function staleFailureText() {
+    return jt('models.library.runtime.staleFailure', 'This failure is out of date. Use the model again to see what to do.');
+  }
+
+  function cleanupPendingText() {
+    return jt('models.library.runtime.cleanupPending', 'Jenny is still closing the failed llama-server. Try again in a moment.');
   }
 
   function useBuildText(candidate) {
@@ -371,6 +432,7 @@
         state = {
           tag: tag, base: base, candidates: read.candidates, offer: read.download,
           architecture: read.architecture || (state && state.architecture) || '', switching: false, adding: false, error: '',
+          failure: read.failure, verified: verifiedFor(read), override: read.override, stale: false,
         };
         changed();
       });
@@ -401,11 +463,21 @@
       if (isRunning(dl)) {
         html = '<span class="model-library-add-sub model-library-add-num" data-runtime-build-progress>' + escapeHtml(progressLine(dl)) + '</span>'
           + button(jt('common.cancel', 'Cancel'), 'cancel-download', { variant: 'ghost' });
+      } else if (state.override || state.stale) {
+        text += ' ' + (state.override ? overrideText() : staleFailureText());
+        html = '';
       } else {
         var canGet = opts.allowDownload === true && state.offer && state.architecture;
-        if (state.candidates.length) {
+        var projectorFailure = state.failure && state.failure.cause === 'projector';
+        if (state.verified) {
+          text = verifiedText(state.failure, state.verified.build) + ' ' + savedForModelText();
+          html = button(retryBuildText(state.verified.build), 'use', { id: state.verified.id, variant: 'primary', disabled: state.switching })
+            + state.candidates.filter(function (item) { return item !== state.verified; }).map(function (item) {
+              return button(untestedBuildText(item), 'use', { id: item.id, disabled: state.switching });
+            }).join('');
+        } else if (state.candidates.length) {
           html = state.candidates.map(function (item) {
-            return button(useBuildText(item), 'use', { id: item.id, disabled: state.switching });
+            return button(projectorFailure ? untestedBuildText(item) : useBuildText(item), 'use', { id: item.id, disabled: state.switching });
           }).join('');
         } else {
           text = typeof opts.noneText === 'function' ? opts.noneText(text) : text;
@@ -434,14 +506,26 @@
       current.switching = true;
       current.error = '';
       changed();
-      void invoke(windowRef, 'useRuntimeBuild', { modelTag: current.tag, id: candidate.id }).then(function (result) {
+      var payload = { modelTag: current.tag, id: candidate.id };
+      if (current.failure) payload.attempt = current.failure.attempt;
+      void invoke(windowRef, 'useRuntimeBuild', payload).then(function (result) {
         if (disposed || mine !== token) return;
+        var reason = result && result.reason;
         if (result && result.ok === true) {
           var tag = current.tag;
           state = null;
           opts.onSwitched(tag, positive(result.build) || candidate.build);
-        } else if (result && result.reason === 'stale_option') {
+        } else if (reason === 'stale_option') {
           return refresh(current.tag);
+        } else if (reason === 'stale_failure' || reason === 'env_override') {
+          current.switching = false;
+          current.stale = reason === 'stale_failure';
+          current.override = reason === 'env_override';
+          changed();
+        } else if (reason === 'cleanup_pending') {
+          current.switching = false;
+          current.error = cleanupPendingText();
+          changed();
         } else {
           current.switching = false;
           current.error = switchFailedText(candidate.build);

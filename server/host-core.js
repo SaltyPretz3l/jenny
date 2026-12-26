@@ -122,7 +122,7 @@ function createHostCore({
   config, launch = sidecarLaunchOptions({ config }), pythonExecutable = launch.pythonExecutable, clients, leases,
   executionBroker = null, authorize, guardRequired = false, maxEventClients, sessionScope = null,
   logger = log, createBackend = createHostedBackend, teamCommands, turnRoute = null, modelCredential = null,
-  teamApprovals = null, makeDiskAdmission = createDiskAdmission, teamCollab = null,
+  teamApprovals = null, makeDiskAdmission = createDiskAdmission, teamCollab = null, isActiveMember = null,
 }) {
   // Only an omitted `authorize` is the single-owner host (the router refuses any other non-function too).
   if ((guardRequired || authorize !== undefined) && typeof authorize !== 'function') {
@@ -168,7 +168,7 @@ function createHostCore({
         pythonRuntimeBundleRoot: launch.pythonRuntimeBundleRoot } : {}),
       ...(turnRoute ? { turnRoute } : {}),
       credentialService: hostCredentialService(config, modelCredential) });
-    assets = createAssetCommands({ backend: composition.backend, userDataPath: config.userDataPath });
+    assets = createAssetCommands({ backend: composition.backend, userDataPath: config.userDataPath, isActiveMember });
     const sweep = () => { try { assets.pruneExpired(); } catch { logger('WARN', 'host.asset_cleanup_failed'); } };
     sweep();
     assetSweep = setInterval(sweep, 3_600_000); assetSweep.unref();

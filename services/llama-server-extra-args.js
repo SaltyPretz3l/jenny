@@ -123,7 +123,14 @@ function sameExtraArgs(left, right) {
   return a.length === b.length && a.every((token, index) => token === b[index]);
 }
 
+// The build's own words for an argument it does not know, as `bad_argument:--name`; '' for any other line.
+function refusedArgument(line) {
+  const match = /^(?:[EWI] )?error: (?:invalid|unknown) argument: (--?[a-z0-9][a-z0-9-]{0,60})\s*$/i.exec(String(line || ''));
+  return match ? `bad_argument:${match[1]}` : '';
+}
+
 module.exports = {
+  refusedArgument,
   MAX_EXTRA_ARGS,
   MAX_EXTRA_ARGS_TEXT,
   checkExtraArgs,

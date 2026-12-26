@@ -43,10 +43,11 @@
         // Not onto "Allow all" (row 166 D10): a reflex Enter must not answer a whole round.
         return nextRow.querySelector('.tool-approve-btn:not([data-approval-round]), .tool-deny-btn') || nextRow;
       }
-      const composerInput = doc && typeof doc.getElementById === 'function'
-        ? doc.getElementById('chatInput')
-        : null;
-      return composerInput || null;
+      // The box of the pane the card is in (JB-543). Pane 0 keeps the id: docked in the
+      // Workspace, its timeline and its box no longer share a pane root.
+      const paneRoot = chatTimeline.closest?.('.chat-pane[data-pane-id]:not([data-pane-id="0"])');
+      if (paneRoot) return paneRoot.querySelector('[data-chat-node="chatInput"]');
+      return doc?.getElementById?.('chatInput') || null;
     }
 
     function focusApprovalFallback(fallbackTarget) {

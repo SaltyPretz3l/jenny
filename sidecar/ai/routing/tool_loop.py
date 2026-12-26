@@ -19,7 +19,7 @@ from typing import Any
 # stay within the per-module import-fanout budget. Those have zero call sites in
 # this file and carry a per-import noqa (F401) so ruff keeps them; do not remove.
 from sidecar.ai.config import resolve_effective_max_tokens  # noqa: F401
-from sidecar.ai.context import turn_context  # noqa: F401
+from sidecar.ai.context import retained_rows, turn_context  # noqa: F401
 from sidecar.ai.context.messages import (
     build_generation_messages,  # noqa: F401
     normalize_history_for_loop,  # noqa: F401
@@ -253,6 +253,43 @@ def create_computer_pacing_state() -> Any:
     return ComputerUsePacingState()
 
 
+def maybe_seed_computer_pacing_state(
+    tool_payload: list[dict[str, Any]] | tuple[Any, ...],
+    working_messages: list[dict[str, object]],
+    config: Any,
+) -> Any | None:
+    """Seed steady Computer Use pacing on local turns that carry on `computer` work."""
+    has_computer = any(
+        isinstance(entry, dict)
+        and str(
+            (entry.get("function") or entry).get("name")
+            if isinstance(entry.get("function"), dict)
+            else entry.get("name")
+            or ""
+        ).strip().lower()
+        == "computer"
+        for entry in (tool_payload or ())
+    )
+    if not has_computer:
+        return None
+    from sidecar.ai.routing.computer_use_pacing import (
+        ComputerUsePacingState,
+        computer_continuation,
+        is_prefix_sensitive_local_engine,
+    )
+
+    if not is_prefix_sensitive_local_engine(config):
+        return None
+    continuation = computer_continuation(working_messages)
+    if not continuation:
+        return None
+    return ComputerUsePacingState(
+        has_computer_result=continuation == "running",
+        seeded_continuation=True,
+        last_tool_was_computer=True,
+    )
+
+
 def handle_repetition_checkpoint(
     loop: Any,
     result: Any,
@@ -364,6 +401,12 @@ _SUMMED_RAW_USAGE_KEYS = (
     "cache_creation_input_tokens",
     "cache_creation_5m_input_tokens",
     "cache_creation_1h_input_tokens",
+    # The same counts again, of the requests billed at a long prompt's price.
+    "long_prompt_input_tokens",
+    "long_prompt_output_tokens",
+    "long_prompt_cache_read_input_tokens",
+    "long_prompt_cache_creation_input_tokens",
+    "long_prompt_cache_creation_1h_input_tokens",
 )
 
 

@@ -96,3 +96,15 @@ test('a storage root equal to the profile (any case on Windows) behaves exactly 
     assert.equal(opened.at(-1), path.join(fx.userDataPath, 'engines'));
   }
 });
+
+test('row 261: a download folder of its own is counted once, and one inside the profile is not counted twice', async (t) => {
+  const fx = fixture(t);
+  const bytes = async (modelsDir) => row(await make(fx, { storageRoot: fx.storageRoot, getModelsDir: () => modelsDir })
+    .service.getStorageUsage({ categoryIds: ['engines'] }), 'engines').bytes;
+  const own = path.join(fx.root, 'Jenny Models');
+  write(path.join(own, 'big.gguf'), 'b'.repeat(5000));
+  const without = await bytes('');
+  assert.equal(await bytes(own), without + 5000);
+  assert.equal(await bytes(path.join(fx.storageRoot, 'models')), without);
+  assert.equal(await bytes(fx.root), without, 'a folder that holds the profile is left out');
+});

@@ -6,6 +6,7 @@ const { sandboxError, digest } = require('./sandbox-errors');
 const { removeTree } = require('../fs-remove-no-follow');
 const { isFeatureEnabledByDefault } = require('../feature-flags');
 const { isSensitiveDirectoryName, isSensitiveFileParts } = require('../tools/sensitive-paths');
+const { foldName } = require('./sandbox-protected-paths');
 const LIMITS = Object.freeze({ bytes: 64 * 1024 * 1024, entries: 2048, depth: 32, pathBytes: 4096 });
 const OMITTED_LISTED = 32;
 const OMITTED_PATH_CHARS = 512;
@@ -17,6 +18,27 @@ function sandboxOmitSensitive(env = process.env) {
 function isOmittedEntry(isDirectory, relative) {
   const parts = String(relative).split('/');
   return isDirectory ? parts.some((part) => isSensitiveDirectoryName(part)) : isSensitiveFileParts(parts);
+}
+// Git's own store and Jenny's project folder stay out too, as they do in Synced workspace: a committed
+// credential file can be read back out of `.git/objects`, and `.jenny` holds backups (gate 2026-12-23).
+const STATE_NAMES = new Set(['.git', '.jenny']);
+// A git store under any other name (`.bare`, one a `.git` file points at): HEAD beside objects/ and refs/.
+async function isGitStore(directory) {
+  for (const name of ['HEAD', 'objects', 'refs']) { // HEAD first: one read for a folder that is none
+    if (!await fs.lstat(path.join(directory, name)).then(() => true, () => false)) return false;
+  }
+  return true;
+}
+// What a restore point leaves out of `paths` (untracked files): the same credential files, and a git store's own files.
+async function checkpointOmissions(root, paths, omitSensitive = true) {
+  if (!omitSensitive) return () => false;
+  const stores = [];
+  for (const file of paths) {
+    if (!file.endsWith('/HEAD')) continue;
+    const folder = file.slice(0, -'HEAD'.length);
+    if (await isGitStore(path.join(root, ...folder.split('/')))) stores.push(folder);
+  }
+  return (relative) => isOmittedEntry(false, relative) || stores.some((folder) => relative.startsWith(folder));
 }
 // The bounded list a receipt and the result text carry, and the true total.
 function omittedSummary(paths) {
@@ -88,7 +110,10 @@ async function stageWorkspaceSnapshot({ root, stagingRoot, forbiddenRoots = [], 
       }
       const input = path.join(source, entry.name);
       const output = path.join(destination, entry.name);
+      // Never opened, so git may work in the folder while the copy is made.
+      if (omitSensitive && STATE_NAMES.has(foldName(entry.name))) continue;
       const initial = await fs.lstat(input);
+      if (omitSensitive && initial.isDirectory() && await isGitStore(input)) continue;
       observed.push([input, initial]);
       if (initial.isSymbolicLink() || !inside(root, await fs.realpath(input))) throw sandboxError('snapshot_link_rejected');
       if (omitSensitive && isOmittedEntry(initial.isDirectory(), relative)) {
@@ -192,4 +217,4 @@ async function removeSnapshot({ directory, stagingRoot }) {
   if (process.platform !== 'win32') await writable(resolved);
   await removeTree(resolved, { fsImpl: fs });
 }
-module.exports = { createWorkspaceSnapshot, verifyWorkspaceSnapshot, removeSnapshot, LIMITS, inside, sandboxOmitSensitive, isOmittedEntry, omittedSummary };
+module.exports = { createWorkspaceSnapshot, verifyWorkspaceSnapshot, removeSnapshot, LIMITS, inside, sandboxOmitSensitive, isGitStore, isOmittedEntry, checkpointOmissions, omittedSummary };

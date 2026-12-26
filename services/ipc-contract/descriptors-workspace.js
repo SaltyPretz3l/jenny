@@ -98,6 +98,15 @@ module.exports = Object.freeze({
   // Row 82 cleanup G2/G3: whole-file blame (read) and Discard All as one write.
   'workspaceGit.blameFile': invokeMethod('workspace-git:blame-file'),
   'workspaceGit.discardFiles': invokeMethod('workspace-git:discard-files'),
+  // Row 269: remote state (local read), the owner-pressed network steps, and the live
+  // progress + cancel they share with commit (keyed by a renderer-made operation id).
+  'workspaceGit.getRemoteState': invokeMethod('workspace-git:get-remote-state'),
+  'workspaceGit.fetch': invokeMethod('workspace-git:fetch'),
+  'workspaceGit.pull': invokeMethod('workspace-git:pull'),
+  'workspaceGit.push': invokeMethod('workspace-git:push'),
+  'workspaceGit.publish': invokeMethod('workspace-git:publish'),
+  'workspaceGit.cancelOperation': invokeMethod('workspace-git:cancel-operation'),
+  'workspaceGit.onOperationProgress': subscribeMethod('workspace-git:operation-progress'),
   'workspaceIde.getState': invokeMethod('workspace-ide:get-state'),
   'workspaceIde.updateSettings': invokeMethod('workspace-ide:update-settings'),
   'workspaceIde.chooseTerminalStartFolder': invokeMethod('workspace-ide:choose-terminal-start-folder'),
@@ -174,6 +183,26 @@ module.exports = Object.freeze({
   'workspaceDevcontainer.onLog': subscribeMethod('workspace-devcontainer:log-line'),
   // Row 224 setup check: Settings > "Tools on this PC" (services/main/ipc-registration/workspace-setup-ipc.js).
   'workspaceSetup.describe': invokeMethod('workspace-setup:describe'),
+  // Row 244: Settings > Permissions > Project hooks (services/main/ipc-registration/project-hooks-ipc.js).
+  'projectHooks.describe': invokeMethod('project-hooks:describe'),
+  'projectHooks.review': invokeMethod('project-hooks:review'),
+  'projectHooks.confirm': invokeMethod('project-hooks:confirm'),
+  'projectHooks.confirmRemoval': invokeMethod('project-hooks:confirm-removal'),
+  'projectHooks.setOff': invokeMethod('project-hooks:set-off'),
+  'projectHooks.openFile': invokeMethod('project-hooks:open-file'),
+  'projectHooks.createStarter': invokeMethod('project-hooks:create-starter'),
+  // Row 257 Wave 5: Settings > Extensions > Specialists and the pickers (services/main/ipc-registration/specialists-ipc.js).
+  'specialists.list': invokeMethod('specialists:list'),
+  'specialists.review': invokeMethod('specialists:review'),
+  'specialists.choices': invokeMethod('specialists:choices'),
+  'specialists.approve': invokeMethod('specialists:approve'),
+  'specialists.setEnabled': invokeMethod('specialists:set-enabled'),
+  'specialists.save': invokeMethod('specialists:save'),
+  'specialists.remove': invokeMethod('specialists:remove'),
+  'specialists.importPreview': invokeMethod('specialists:import-preview'),
+  'specialists.importSave': invokeMethod('specialists:import-save'),
+  'specialists.notes': invokeMethod('specialists:notes'),
+  'specialists.noteAction': invokeMethod('specialists:note-action'),
   // Row 224 B5: the status-bar target picker (services/main/ipc-registration/workspace-targets-ipc.js).
   'workspaceTargets.list': invokeMethod('workspace-targets:list'),
   'workspaceTargets.start': invokeMethod('workspace-targets:start'),

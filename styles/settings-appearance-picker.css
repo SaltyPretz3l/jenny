@@ -302,6 +302,11 @@
     color: CanvasText;
   }
 
+  /* The preview is a picture of the palette, so it keeps its own colours. */
+  .inv-palette-card__stage {
+    forced-color-adjust: none;
+  }
+
   .inv-palette-card.is-selected {
     border-color: Highlight;
     box-shadow: 0 0 0 1px Highlight;

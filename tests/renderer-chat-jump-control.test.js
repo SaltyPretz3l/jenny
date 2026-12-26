@@ -9,7 +9,7 @@ const { JSDOM } = require('jsdom');
 
 const composerChrome = require('../renderer/chat/renderer-render-pipeline-chrome-composer');
 
-function build(t, { chatWayfinder = null, following: followingStart = true, messages = [{ id: 'u1' }], paneSessionId = 'session-a', streaming = false, timelineHtml = '' } = {}) {
+function build(t, { chatWayfinder = null, following: followingStart = true, messages = [{ id: 'u1' }], paneSessionId = 'session-a', streaming = false, waiting = false, timelineHtml = '' } = {}) {
   const { window } = new JSDOM(`<!doctype html><body>
     <div class="composer-jump-tools hidden"><button id="top"></button></div>
     <button id="bottom" class="chat-jump-latest" data-visible="false" inert aria-label="Jump to bottom of chat"><svg></svg></button>
@@ -33,10 +33,25 @@ function build(t, { chatWayfinder = null, following: followingStart = true, mess
     callbacks: {
       getVisibleSessionMessages: () => messages,
       isSessionStreaming: () => streaming,
+      hasPendingToolApprovalForSession: () => waiting,
     },
   });
   return { state, doc, following, button: doc.getElementById('bottom'), tools: doc.querySelector('.composer-jump-tools'), render: chrome.renderComposerJumpControls };
 }
+
+test('Latest stays away while the end of the last reply is already in view, except during a reply', (t) => {
+  for (const [bottom, streaming, visible] of [[400, false, 'false'], [900, false, 'true'], [400, true, 'true']]) {
+    const { doc, button, render } = build(t, { following: false, streaming, timelineHtml: '<article></article>' });
+    const scroller = doc.createElement('div');
+    scroller.className = 'chat-thread-scroll';
+    doc.body.appendChild(scroller);
+    scroller.appendChild(doc.getElementById('timeline'));
+    scroller.getBoundingClientRect = () => ({ top: 0, bottom: 500 });
+    scroller.querySelector('article').getBoundingClientRect = () => ({ height: 100, bottom });
+    render();
+    assert.equal(button.dataset.visible, visible, `end at ${bottom}, streaming ${streaming}`);
+  }
+});
 
 const tip = (button) => button.getAttribute('data-tooltip');
 
@@ -87,6 +102,9 @@ test('while this pane\'s turn runs the pill says Jenny is working, never a step;
   render();
   assert.equal(label(button), 'Latest · Jenny is working');
   assert.equal(button.getAttribute('aria-label'), 'Latest · Jenny is working', 'the spoken name carries the words on the pill');
+  const asked = build(t, { following: false, streaming: true, waiting: true, timelineHtml: LIVE_TURN });
+  asked.render();
+  assert.equal(label(asked.button), 'Latest · Waiting for you', 'a card waits for the owner');
   const idle = build(t, { following: false, streaming: false, timelineHtml: LIVE_TURN });
   idle.render();
   assert.equal(label(idle.button), 'Latest', 'no running turn, no words');

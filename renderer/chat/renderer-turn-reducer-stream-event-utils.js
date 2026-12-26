@@ -23,6 +23,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (terminalStateUtils, toolCallUtils, turnNormalizationUtils) {
   'use strict';
 
+  const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const resolveTerminalPresentation = terminalStateUtils.resolveTerminalPresentation;
   if (typeof resolveTerminalPresentation !== 'function') {
     throw new Error('renderer-stream-terminal-state must load before renderer-turn-reducer-stream-event-utils');
@@ -128,20 +129,21 @@
         }
         return events;
       }
-      if (type === 'background_job_notice') {
+      if (type === 'background_job_notice' || type === 'project_hook_notice') {
         // Live twin of the projector's receipt notice; its id matches the finalized one (mid-turn merge stamps it).
         const message = payload && payload.message && typeof payload.message === 'object' ? payload.message : null;
         const messageId = normalizeId(message && message.id);
-        const jobs = message && message.background_job_notice && message.background_job_notice.jobs;
-        if (!messageId || !Array.isArray(jobs)) return null;
+        const key = type === 'project_hook_notice' ? 'failures' : 'jobs';
+        const entries = message && message[type] && message[type][key];
+        if (!messageId || !Array.isArray(entries)) return null;
         return {
-          event_id: `${turnId}:background_job_notice:${messageId}`,
+          event_id: `${turnId}:${type}:${messageId}`,
           turn_id: turnId,
           kind: 'system_notice',
           primary_message_id: messageId,
           source_message_ids: [messageId],
           sort_key: sortKey,
-          payload: { subkind: 'background_job_notice', background_job_notice: { jobs: jobs.slice(0, 8).map((job) => deepCloneJsonValue(job)) } },
+          payload: { subkind: type, [type]: { [key]: entries.slice(0, 8).map((entry) => deepCloneJsonValue(entry)) } },
         };
       }
       if (type === 'phase_started' || type === 'phase_completed') {
@@ -575,5 +577,42 @@
     return true;
   }
 
-  return { createTurnReducerStreamEventUtils, coalesceRetainedTextEvent };
+  function hookFailureReason(code) {
+    switch (code) {
+      case 'timeout':
+      case 'total_timeout': return jt('chat.projectHookNotice.reason.timeout', 'it took too long');
+      case 'exit_code': return jt('chat.projectHookNotice.reason.exitCode', 'it ended with an error');
+      case 'bad_answer':
+      case 'output_too_large': return jt('chat.projectHookNotice.reason.badAnswer', 'its answer was not one Jenny understands');
+      case 'not_found': return jt('chat.projectHookNotice.reason.notFound', 'its program was not found');
+      case 'unlisted_file': return jt('chat.projectHookNotice.reason.unlistedFile', 'it names a file that is not in its files list');
+      default: return jt('chat.projectHookNotice.reason.notStarted', 'it could not start');
+    }
+  }
+
+  function hookFailureSentence(failure) {
+    const id = String(failure.hook_id);
+    const count = Number.isInteger(failure.count) ? failure.count : 1;
+    const reason = hookFailureReason(failure.code);
+    if (failure.code === 'needs_review') {
+      return jt('chat.projectHookNotice.needsReview', 'Your hook “{id}” did not run: it needs review in Settings › Permissions.', { id });
+    }
+    if (failure.event === 'turn_end') {
+      return jt('chat.projectHookNotice.turnEnd', 'Your hook “{id}” failed when the last reply ended: {reason}.', { id, reason });
+    }
+    return count > 1
+      ? jt('chat.projectHookNotice.failedTimes', 'Your hook “{id}” failed {count} times in this reply: {reason}.', { id, count, reason })
+      : jt('chat.projectHookNotice.failed', 'Your hook “{id}” failed in this reply: {reason}.', { id, reason });
+  }
+
+  // Row 244: the one line for a reply's failed project hooks, in the job receipt's quiet style.
+  function buildProjectHookNoticeMarkup(payload, escapeHtml) {
+    const failures = payload && payload.project_hook_notice && payload.project_hook_notice.failures;
+    const text = (Array.isArray(failures) ? failures : []).slice(0, 8)
+      .filter((failure) => failure && typeof failure.hook_id === 'string' && failure.hook_id)
+      .map(hookFailureSentence).join(' ');
+    return text ? `<div class="chat-system-notice chat-job-receipt">${escapeHtml(text)}</div>` : '';
+  }
+
+  return { createTurnReducerStreamEventUtils, coalesceRetainedTextEvent, buildProjectHookNoticeMarkup };
 });

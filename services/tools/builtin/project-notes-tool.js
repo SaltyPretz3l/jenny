@@ -151,11 +151,10 @@ function writeResult(action, result, projectId, summary) {
   const lines = {
     added: result.lines?.added || 0,
     removed: result.lines?.removed || 0,
-    changed: result.lines?.changed || 0,
   };
   const headline = action === 'append'
     ? `Added ${plural(lines.added, 'line')} to the project notes.`
-    : `Replaced a passage in the project notes (+${lines.added} −${lines.removed}).`;
+    : `Replaced a passage in the project notes${lines.added || lines.removed ? ` (+${lines.added} −${lines.removed})` : ''}.`;
   return success(action, `${headline}\n${UNDO_LINE}`, action === 'append' ? 'Added to project notes' : 'Edited project notes', {
     project_id: projectId,
     revision: result.note?.revision,

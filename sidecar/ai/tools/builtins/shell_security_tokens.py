@@ -16,6 +16,8 @@ import re
 import shlex
 from pathlib import PurePosixPath, PureWindowsPath
 
+from sidecar.ai.tools.builtins.shell_words import loose_value, shell_word_readings
+
 _CONTENT_TRUNCATION_SUFFIXES: tuple[str, ...] = tuple(
     (
         ".js .ts .tsx .jsx .py .rb .go .rs .java .c .h .cpp .cs "
@@ -23,6 +25,7 @@ _CONTENT_TRUNCATION_SUFFIXES: tuple[str, ...] = tuple(
     ).split()
 )
 _BASE64_TOKEN_RE = re.compile(r"[A-Za-z0-9+/]+={0,2}")
+_CMD_RUN_SWITCH_RE = re.compile(r"(?:/[^/]*)*?(/[ckr])", re.IGNORECASE)
 _MIN_QUOTED_TOKEN_CHARS = 2
 _MIN_POWERSHELL_SWITCH_CHARS = 2
 _MIN_BASE64_TOKEN_CHARS = 4
@@ -83,15 +86,13 @@ _STANDALONE_WINDOWS_EXECUTABLE_RE = re.compile(
 )
 
 
-def _command_argv(command: str) -> list[str]:
-    stripped = command.strip()
-    unquoted = _strip_surrounding_quotes(stripped)
+def _argv_readings(command: str, *, powershell: bool) -> list[list[str]]:
+    """Every way the words of one segment may be read, as written; one empty list for none."""
+    unquoted = _strip_surrounding_quotes(command.strip())
     if _STANDALONE_WINDOWS_EXECUTABLE_RE.fullmatch(unquoted):
-        return [unquoted]
-    try:
-        return shlex.split(stripped, posix=False)
-    except ValueError:
-        return []
+        return [[unquoted]]
+    readings = shell_word_readings(command.strip(), powershell=powershell)
+    return [words.raw for words in readings] or [[]]
 
 
 def _split_powershell_commands(command: str) -> list[str]:
@@ -217,14 +218,30 @@ def _decode_powershell_command(token: str) -> str | None:
         return None
 
 
+def _cmd_payload(argv: list[str]) -> tuple[str, str, bool] | None:
+    """What ``cmd`` runs: `/c` may follow other switches, and the command may follow it
+    (``cmd /q/cdel x``)."""
+    for index, token in enumerate(argv[1:], start=1):
+        word = loose_value(token)
+        found = _CMD_RUN_SWITCH_RE.match(word)
+        if found is None:
+            continue
+        rest = " ".join([word[found.end():], *argv[index + 1 :]]).strip()
+        remainder = _strip_surrounding_quotes(rest)
+        if remainder.count('"') % 2:
+            remainder = remainder.removeprefix('"')  # as cmd.exe does
+        return (found[1].lower(), remainder, False) if remainder else None
+    return None
+
+
 def _interpreter_payload(
     argv: list[str],
     executable: str,
 ) -> tuple[str, str, bool] | None:
+    if executable == "cmd":
+        return _cmd_payload(argv)
     for index, token in enumerate(argv[1:], start=1):
-        switch = _strip_surrounding_quotes(token).lower()
-        if executable == "cmd" and switch not in {"/c", "/k"}:
-            continue
+        switch = loose_value(token).lower()
         if executable in {"bash", "sh", "dash", "zsh"}:
             if switch.startswith("--") or not switch.startswith("-") or "c" not in switch[1:]:
                 continue

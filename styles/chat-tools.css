@@ -477,33 +477,23 @@
   outline: none;
 }
 
-/* Hover-actions row (.chat-hover-*) + copy chip moved to
-   styles/chat-hover-actions-v2.css — one file owns the whole affordance. */
-
 /* Structured-diff styles live in styles/chat-tool-diff.css. */
 
 /* ───── Bash Tool ───── */
 
 /* The exit badge is the inventory badge (renderer/inventory/inventory.css); only its place in the body is local. */
 .inv-badge.bash-exit-badge {
+  align-self: flex-start;
+  justify-self: start;
   margin: var(--space-3) var(--space-6) var(--space-4);
   font-family: var(--font-family-mono);
   font-size: var(--tl-font-meta);
   font-weight: var(--tl-weight-label);
 }
 
-.tool-call-section-label-error {
-  color: var(--widget-tool-error-color, rgba(255, 110, 110, 0.9));
-}
-
-/* .chat-entry.user .chat-bubble moved to styles/chat-thread.css with the rest
-   of the bubble family (quiet-timeline overhaul). */
-
 /* === Trace mode: ToolCallRow and ToolResultRow ===
-   The legacy card treatment (raised surface, hover lift, running pulse,
-   colored left rails, 28px icon pills) is retired — chat-machinery.css owns
-   the quiet one-liner grammar; chat-tool-block-v2.css keeps the structural
-   remainder (row layout, flat detail sections, notices). */
+   chat-machinery.css owns the one-line grammar; chat-tool-block-v2.css the
+   row layout, detail sections and notices. */
 
 .tool-result-row .tool-result-header {
   display: flex;

@@ -11,11 +11,25 @@ const SECRET_FILES = Object.freeze({
 // credential reader is built without it, so nothing behind the backend can name the key.
 const TEAM_HOST_SECRET_FILES = Object.freeze({ team_host_key: 'team-host-key' });
 
+// JB-249: on POSIX a secret file is read only when this process or root owns it and nobody else can write it. Group
+// or other read bits are allowed only on a root-owned file (Docker and Kubernetes secrets are root-owned, 0444).
+// A symlink is already refused by O_NOFOLLOW at open. `stat` is the open descriptor's. win32 has no such modes.
+function secretFileUnsafe(stat, { platform = process.platform,
+  uid = typeof process.getuid === 'function' ? process.getuid() : null } = {}) {
+  if (platform === 'win32' || uid === null) return false;
+  if (stat.uid !== uid && stat.uid !== 0) return true;
+  if ((stat.mode & 0o022) !== 0) return true;
+  return (stat.mode & 0o044) !== 0 && stat.uid !== 0;
+}
+
 // Operator-provisioned, read-only files. No environment/config fallback and no
 // writable SecureStore facade; desktop safeStorage remains a separate owner.
 class FileSecretStore {
-  constructor({ directory = null, files = SECRET_FILES } = {}) {
+  constructor({ directory = null, files = SECRET_FILES, platform = process.platform,
+    uid = typeof process.getuid === 'function' ? process.getuid() : null } = {}) {
     this.files = files;
+    this.platform = platform;
+    this.uid = uid;
     this.directory = directory === null ? null : fs.realpathSync(directory);
     if (this.directory && !fs.statSync(this.directory).isDirectory()) throw new Error('invalid_secret_directory');
   }
@@ -28,7 +42,8 @@ class FileSecretStore {
       fd = fs.openSync(target, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0)
         | (fs.constants.O_NONBLOCK || 0));
       const stat = fs.fstatSync(fd);
-      if (!stat.isFile() || stat.nlink !== 1 || stat.size > MAX_SECRET_BYTES) throw new Error('invalid_secret_file');
+      if (!stat.isFile() || stat.nlink !== 1 || stat.size > MAX_SECRET_BYTES
+        || secretFileUnsafe(stat, { platform: this.platform, uid: this.uid })) throw new Error('invalid_secret_file');
       const bytes = Buffer.alloc(MAX_SECRET_BYTES + 1);
       let length = 0;
       while (length < bytes.length) {
@@ -57,4 +72,4 @@ class FileSecretStore {
   }
 }
 
-module.exports = { FileSecretStore, TEAM_HOST_SECRET_FILES };
+module.exports = { FileSecretStore, TEAM_HOST_SECRET_FILES, secretFileUnsafe };

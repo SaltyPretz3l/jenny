@@ -381,7 +381,7 @@ test('the filter matches key chords, whole keys in order, however the query is t
     for (const id of expected) assert.ok(found.includes(id), query + ' should find ' + id + ', found ' + found.join(','));
   }
   assert.deepEqual(rows('f3').sort(), ['nextMatchAnywhere', 'previousMatchAnywhere']);
-  assert.deepEqual(rows('esc').sort(), ['cancelEdit', 'cancelSelect']);
+  assert.deepEqual(rows('esc').sort(), ['cancelEdit', 'cancelSelect', 'cycleRunMode'], 'its words name Esc, then Shift+Tab');
   assert.deepEqual(rows('ctrl+0'), ['zoom']);
   assert.deepEqual(rows('?'), ['shortcuts']);
   // Whole keys, not substrings; keys must be consecutive and in order.

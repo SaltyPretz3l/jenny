@@ -4,7 +4,8 @@
 // storage preset, and the project path check, split from ipc-methods.js (which spreads them in).
 //
 //   importPlan { project_id }: an import's preview; the folder is picked in main, nothing is sent.
-//   importStart { project_id, token, leave_out }: the previewed import, with the preview's token and the choice.
+//   importStart { project_id, token, leave_out, skip }: the previewed import, with the preview's token, the choice and the
+//     top folders left out by name ('' for the files at the top).
 //   projectLink / projectUnlink { project_id }: what this PC remembers of the folder a project came from.
 //   projectLinkStatus { project_id }: row 256, whether that folder and the team still match (the quick check; local side
 //     offline, the team's change history when online; never the file listing).
@@ -18,6 +19,7 @@ const { CARRIABLE_KEYS, isOpenPath } = require('../../server/team/path-segments'
 const { isStorageName } = require('../../server/team/storage-presets');
 
 const projectPath = (value) => isOpenPath(value, CARRIABLE_KEYS);
+const { isSkip } = require('./project-links');
 const token = (value) => typeof value === 'string' && /^[a-f0-9]{32}$/u.test(value);
 
 /** The tables, over the shared project field group of ipc-methods.js. */
@@ -26,7 +28,7 @@ function importTables({ PROJECT }) {
     projectPath,
     methods: {
       importPlan: { fields: { ...PROJECT } },
-      importStart: { fields: { ...PROJECT, token, leave_out: (value) => typeof value === 'boolean' } },
+      importStart: { fields: { ...PROJECT, token, leave_out: (value) => typeof value === 'boolean', skip: isSkip } },
       projectLink: { fields: { ...PROJECT } },
       projectLinkStatus: { fields: { ...PROJECT } },
       projectUnlink: { fields: { ...PROJECT } },

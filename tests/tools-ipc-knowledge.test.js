@@ -49,6 +49,7 @@ function makeHarness({ staticKnowledgeAvailable = false, staticKnowledgeReason =
     },
   };
   registerToolIpcHandlers(ipcMainLike, {
+    ipcAuthorization: { authorize: () => true },
     backendService,
     toolExecutor: {
       registry: {

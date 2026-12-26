@@ -283,8 +283,6 @@ def _default_mcp_servers(
             "--python-runtime-enabled", "1" if config.tools_python_runtime_enabled else "0",
             "--todo-enabled", "1" if config.tools_todo_enabled else "0",
             "--connections-enabled", "1" if config.tools_connections_enabled else "0",
-            "--connections-engine-type", config.engine_type,
-            "--connections-engine-host", _fail_soft_hostname(config.api_url),
             *_connection_mcp_args(config),
         ]
     )

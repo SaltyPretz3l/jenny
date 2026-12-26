@@ -43,6 +43,7 @@
   const interactiveCards = resolveTurnRowModule('rendererTurnRowInteractiveCards', './renderer-turn-row-interactive-cards');
   const planDocumentUtils = resolveTurnRowModule('rendererPlanDocument', '../features/renderer-plan-document');
   const computerStepDisplay = resolveTurnRowModule('rendererComputerStepDisplay', './renderer-computer-step-display');
+  const streamEventUtils = resolveTurnRowModule('rendererTurnReducerStreamEventUtils', './renderer-turn-reducer-stream-event-utils');
 
   // Class-E projected-row call-id resolver (2-key subset, payload-first), shared with
   // tool-call-utils.resolveProjectedRowCallId; falls back to the same String().trim()
@@ -373,7 +374,7 @@
               ? buildStreamingBubbleHtml(text, renderOptions)
               : sources
                 ? sources.chips.renderTextWithReferences(text, { rowId, index: sources.index, renderMarkdown, escapeHtml })
-                : renderMarkdown(stripCitationMarkersForDisplay(text));
+                : renderMarkdown(stripCitationMarkersForDisplay(text), { breaks: true });
             const imageReferences = untrustedCompact ? null : resolveTurnRowModule('rendererArtifactImageReferences', './renderer-artifact-image-references');
             const bubbleBodyHtml = imageReferences?.createRewriter(messages, sourceMessage, renderOptions.sessionId, globalThis.document)(renderedHtml) ?? renderedHtml;
             const streamingAttrs = isStreaming
@@ -401,8 +402,10 @@
             disabled: renderOptions.resumeSendBusy === true,
           })
         : '';
+      const cutOffMarkup = !untrustedCompact && row.assistant_phase === 'final_answer' && renderOptions.isStreaming !== true
+        ? resumeTurnAffordance?.buildCutOffLineMarkup(resumeKind) || '' : '';
       const computerTallyMarkup = bubbleMarkup ? computerStepDisplay?.buildTallyMarkup(row, renderOptions, escapeHtml) || '' : '';
-      return `${kickerMarkup}${bubbleMarkup}${sourceListMarkup}${computerTallyMarkup}${attachmentsMarkup}${buildDiscardedReceiptMarkup(row, sourceMessage, renderOptions)}${resumeMarkup}`;
+      return `${kickerMarkup}${bubbleMarkup}${sourceListMarkup}${computerTallyMarkup}${attachmentsMarkup}${buildDiscardedReceiptMarkup(row, sourceMessage, renderOptions)}${cutOffMarkup}${resumeMarkup}`;
     }
 
     function buildReasoningRenderMessage(row, messages, options) {
@@ -734,6 +737,7 @@
           return buildOrphanCarryNoticeMarkup(payload);
         }
         if (subkind === 'background_job_notice') return buildBackgroundJobNoticeMarkup(payload);
+        if (subkind === 'project_hook_notice') return streamEventUtils?.buildProjectHookNoticeMarkup(payload, escapeHtml) || '';
         if (subkind === 'source_citations') {
         // Sources list lives under the final answer; a turn with no answer text shows it on its last notice row.
         const sources = resolveSourceIndex(row, options);
@@ -752,8 +756,8 @@
         /* Same-turn dedupe (renderer-turn-row-error-dedupe-utils.js): one card per failed turn; a suppressed row returns '' HERE so it cannot leak back in via the fallback below. */
         const dedupe = resolveTurnErrorDedupe(row, options, normalizeId);
         if (dedupe.suppress) return '';
-        // A calm stop under the latest plan it cut off: the plan card says so and offers Build it (row 198).
-        if (errorRecoveryUtils?.resolveErrorSeverity?.(renderMessage) === 'calm' && planDocumentUtils?.hasStoppedLatestPlan?.(options?.siblingRows, messages)) return '';
+        // A calm stop the footer (the user's own Stop) or the latest plan card (row 198, Build it) already says.
+        if (errorRecoveryUtils?.resolveErrorSeverity?.(renderMessage) === 'calm' && (errorRecoveryUtils.isUserStop?.(renderMessage) || planDocumentUtils?.hasStoppedLatestPlan?.(options?.siblingRows, messages))) return '';
         const errorCodeMarkup = buildErrorCodeNoticeMarkup(row, renderMessage, dedupe.suppressedErrors, messages, options);
         if (errorCodeMarkup) {
           return errorCodeMarkup;
@@ -855,7 +859,11 @@
       // INSTEAD of its own payload text, so a row whose message carries an
       // explicit settled status is never the live one — claiming a settled
       // earlier segment blanks its text and mirrors the stream into it.
-      // Unresolvable/status-less messages keep the legacy behavior.
+      // Unresolvable/status-less messages keep the legacy behavior, for the turn's
+      // last text row alone: a chat reopened mid-turn has its first segment stored
+      // under another id than the live row's.
+      const laterRows = Array.isArray(renderOptions.siblingRows) ? renderOptions.siblingRows.slice((Number(renderOptions.rowIndex) || 0) + 1) : [];
+      if (laterRows.some((later) => later && later.kind === 'assistant_text')) return false;
       const message = renderOptions.messageById?.get?.(primaryMessageId) || null;
       const messageStatus = message && typeof message === 'object' ? normalizeId(message.status) : '';
       return !messageStatus || messageStatus === (MESSAGE_STATUS.STREAMING || 'streaming');

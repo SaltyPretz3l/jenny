@@ -21,6 +21,8 @@
   } = _reasoningEntryMergeUtils;
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
+  // Read at call time: the picker's helpers load later in the app.
+  const modelNames = () => globalThis.rendererComposerModelPickerUtils || (typeof require === 'function' ? require('./renderer-composer-model-picker-utils') : null);
   const STREAMING_STATUS = 'streaming';
   const COMPLETE_STATUS = 'complete';
   const ERROR_STATUS = 'error';
@@ -444,6 +446,18 @@
     };
   }
 
+  // A denial that ends a turn leaves no error row (the saved turn is only marked failed), so a reopened chat reads it from the turn's stored events:
+  // a card answered Deny, with nothing the reply went on to do after it.
+  function turnEndedByDenial(turn) {
+    const events = Array.isArray(turn?.events) ? turn.events : [];
+    const at = events.findLastIndex((e) => e.kind === 'approval_resolved' && e.payload?.approval_state === 'denied');
+    return at >= 0 && events.slice(at + 1).every((e) => {
+      if (e.kind === 'tool_result') return ['denied', 'cancelled'].includes(e.payload?.approval_state || e.status);
+      if (e.kind === 'error') return e.terminal_status === 'denied';
+      return !['assistant_text_segment', 'reasoning_phase', 'assistant_error', 'complete', 'tool_executing'].includes(e.kind);
+    });
+  }
+
   // Shared by the full and the short footer label so the two cannot drift.
   function resolveAssistantMetaParts(message, formatTime, turnMessages, turn) {
     message = resolveFooterMessage(message, turnMessages, turn);
@@ -460,13 +474,19 @@
 
     // User stops retain coarse error status but display "Stopped"; include per-turn model provenance because a conversation may span model switches.
     const terminalStatus = String(message.terminal_status || message.recovery_class || '').trim().toLowerCase();
-    const cancelled = terminalStatus === 'cancelled' || terminalStatus === 'canceled';
+    // A changed run mode ended the reply on the user's own action: its card says "it stopped", so the footer does too.
+    const cancelled = terminalStatus === 'cancelled' || terminalStatus === 'canceled' || message.recovery_class === 'run_mode_changed';
     const runtimeLabel = message.runtime_status === 'paused' ? jt('runtime.ui.paused', 'Paused')
       : message.runtime_status === 'pending' ? jt('setup.common.pending', 'Pending')
         : message.runtime_status === 'running' ? jt('setup.hub.running', 'Running')
           : message.runtime_status === 'needs_attention' ? jt('setup.common.needsAttention', 'Needs attention') : '';
-    const succeeded = !runtimeLabel && !cancelled && message.status !== ERROR_STATUS && message.status !== 'unknown';
+    // A refusal the app made by policy also ends "denied"; only the user's own answer is named.
+    const denied = !runtimeLabel && !cancelled && (terminalStatus === 'denied'
+      ? ['', 'user_explicit'].includes(String(message.terminal_subcode || ''))
+      : turnEndedByDenial(turn));
+    const succeeded = !runtimeLabel && !cancelled && !denied && message.status !== ERROR_STATUS && message.status !== 'unknown';
     const prefix = runtimeLabel || (cancelled ? jt('chat.footer.stopped', 'Stopped')
+      : denied ? jt('chat.footer.denied', 'Denied')
       : message.status === ERROR_STATUS ? jt('chat.footer.failed', 'Failed')
         : message.status === 'unknown' ? jt('chat.footer.statusUnknown', 'Status unknown')
           : jt('chat.footer.completed', 'Completed'));
@@ -474,9 +494,11 @@
     const fallbackTime = isValidTimestamp(message.timestamp) ? message.timestamp : '';
     const time = terminalTime || fallbackTime;
     const formattedTime = time ? String(typeof formatTime === 'function' ? formatTime(time) : time) : '';
-    const provenance = (turnMessages || [message]).filter((item) => !item.kind || item.kind === 'assistant_error');
-    const models = [...new Set(provenance.map((item) => String(item.model_used || '').trim()).filter(Boolean))];
-    if (!models.length || provenance.some((item) => !String(item.model_used || '').trim())) {
+    // A command result is the app's own text: no model produced it, so none is named (not even "unknown").
+    const provenance = kind === 'slash_command_output' ? [] : (turnMessages || [message]).filter((item) => !item.kind || item.kind === 'assistant_error');
+    const models = [...new Set(provenance.map((item) => String(item.model_used || '').trim()).filter(Boolean).map((id) => modelNames()?.displayModelId(id) || id))];
+    // The row that says a reply was stopped names no model; the reply before it does.
+    if (kind !== 'slash_command_output' && (!models.length || !cancelled && provenance.some((item) => !String(item.model_used || '').trim()))) {
       models.push(jt('chat.footer.modelUnknown', 'Model unknown'));
     }
     return { prefix, succeeded, terminalTime, formattedTime, models: models.join(', '), duration: formatTurnDuration(turnMessages || [message], terminalTime, turn) };
@@ -508,14 +530,15 @@
     const base = formattedTime
       ? `${prefix}${terminalTime ? '' : ' · ' + jt('chat.footer.messageTime', 'message time')} ${formattedTime}`
       : `${prefix} · ${jt('chat.footer.timeUnknown', 'time unknown')}`;
-    return `${base} · ${models}${duration ? ' · ' + jt('chat.footer.tookDuration', 'took {duration}', { duration }) : ''}`;
+    return `${base}${models ? ` · ${models}` : ''}${duration ? ' · ' + jt('chat.footer.tookDuration', 'took {duration}', { duration }) : ''}`;
   }
 
   // Row 192 details line: "model · time taken · tokens · clock time"; a status other than Completed leads.
-  function buildShortAssistantMetaLabel(message, formatTime, turnMessages, turn, tokensLabel) {
+  // `timedAbove`: the reply has its "Worked for" line, so the shorter time stays in the full label only (one time per reply).
+  function buildShortAssistantMetaLabel(message, formatTime, turnMessages, turn, tokensLabel, timedAbove = false) {
     const parts = resolveAssistantMetaParts(message, formatTime, turnMessages, turn);
     if (!parts) return '';
-    return [parts.succeeded ? '' : parts.prefix, parts.models, parts.duration, tokensLabel, parts.formattedTime]
+    return [parts.succeeded ? '' : parts.prefix, parts.models, timedAbove ? '' : parts.duration, tokensLabel, parts.formattedTime]
       .filter(Boolean).join(' · ');
   }
 

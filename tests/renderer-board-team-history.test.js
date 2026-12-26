@@ -393,7 +393,7 @@ test('deleted boards: an admin gets the closed toggle with the count; writers an
   m.captured.part.sync();
   assert.deepEqual(m.qa('[data-board-deleted-id]').map((li) => [li.querySelector('.board-team-deleted__name').textContent, li.querySelector('.board-team-deleted__meta').textContent, li.querySelector('button').getAttribute('aria-label')]), [
     ['Sprint 12 retro', `${iso('Maya')} · 5 days left`, `Restore ${iso('Sprint 12 retro')}`],
-    ['Old pricing', 'You · 1 day left', `Restore ${iso('Old pricing')}`],
+    ['Old pricing', 'You · 2 days left', `Restore ${iso('Old pricing')}`],
     ['Scratch', `${iso('Former member')} · less than a day left`, `Restore ${iso('Scratch')}`],
   ]);
   assert.equal(m.q('.board-team-deleted__note').textContent, 'Who deleted it, and how long it is kept. After 7 days a deleted board is removed for good.');

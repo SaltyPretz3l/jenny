@@ -33,6 +33,7 @@ from sidecar.ai.config import read_environment_value
 from sidecar.ai.context.untrusted_context import (
     quote_untrusted_metadata,
 )
+from sidecar.ai.tools.builtins.git_process import neutralizing_config_arguments
 from sidecar.ai.tools.builtins.owned_process import (
     OwnedProcessError,
     get_owned_process_service,
@@ -112,7 +113,12 @@ def run_git(root: Path, *args: str, deadline: float | None = None) -> GitRun:
     timeout = _resolve_timeout(deadline)
     if timeout is None:
         return GitRun(ran=False, code=-1, stdout=b"")
-    argv = ["git", "--no-pager", "--no-optional-locks", "-C", str(root), *args]
+    # Commits only are read here, never files, so the fixed overrides cover every program a
+    # repository's config could name (`log.showSignature` would start its `gpg.program`).
+    argv = [
+        "git", *neutralizing_config_arguments(()), "--no-pager", "--no-optional-locks",
+        "-C", str(root), *args,
+    ]
     stdout_bytes = bytearray()
 
     def capture_stdout(stream: str, chunk: bytes) -> None:

@@ -39,8 +39,6 @@ _GATE_TOOL_SWITCHES = {
     "tools_task_board_enabled": True,
     "tools_todo_enabled": True,
 }
-# Offered only with JENNY_ENABLE_RUNTIME_CHILD_TOOLS=1, so the app does not register them.
-_RUNTIME_CHILD_TOOLS = frozenset({"session_spawn", "session_wait", "session_result"})
 _CORE = (
     "read_file",
     "edit_file",
@@ -84,7 +82,6 @@ def _registered_builtins() -> _StubMCPClient:
                 server_name=BUILTIN_MCP_SERVER_NAME,
             )
             for descriptor in manifest_descriptors(config=None)
-            if descriptor.name not in _RUNTIME_CHILD_TOOLS
         }
     )
 

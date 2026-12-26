@@ -355,7 +355,10 @@ test('JB-192: handBack exits HTML fullscreen and restores window state', async (
   const view = await openPage(harness);
   harness.service.show('chat-a', { x: 100, y: 40, width: 640, height: 480 });
   harness.service.takeOver('chat-a');
+  // The page asks first, so the window's fullscreen is the page's and not the user's own (JB-229).
+  view.webContents.session.permissionRequestHandler({}, 'fullscreen', () => {});
   harness.electron.window.fullScreen = true;
+  harness.electron.window.emit('enter-full-screen');
   view.webContents.emit('enter-html-full-screen');
   assert.deepEqual(view.bounds, { x: 0, y: 0, width: 1600, height: 900 });
   const result = harness.service.handBack('chat-a');

@@ -31,6 +31,8 @@
 
   // The @Jenny module (resolved when used).
   const jenny = () => globalThis.rendererTeamChannelJenny || (typeof require === 'function' ? require('./renderer-team-channel-jenny') : null);
+  // Row 272: My tickets (renderer-team-tickets-mine.js, resolved when used).
+  const ticketsMine = () => globalThis.rendererTeamTicketsMine || (typeof require === 'function' ? require('./renderer-team-tickets-mine') : null);
   // Row 226: the channel box's controls (renderer-team-channel-controls.js, resolved when used): the composer reads the team's GPU list through it.
   const channelControls = () => globalThis.rendererTeamChannelControls || (typeof require === 'function' ? require('./renderer-team-channel-controls') : null);
   const channelFindApi = () => globalThis.rendererTeamChannelFind || (typeof require === 'function' ? (() => { try { return require('./renderer-team-channel-find'); } catch (_e) { return null; } })() : null);
@@ -87,6 +89,11 @@
         openThread: (message) => { if (!here()) return null; deps.openThread(message, message.id); return here() ? own.thread : null; },
         showScreen: (name) => { if (here() && deps.live().screen !== name) { deps.live().screen = name; deps.render(); } },
         holdEdit: () => Boolean(here() && own.timeline && own.timeline.backToEdit()), rowOf: rows.rowOf, elsewhere: (target) => deps.showElsewhere(teamId, target) });
+      // Row 272: My tickets draws its own header in the project region, like a project page.
+      if (vm.channelId === ticketsMine().PAGE) {
+        own.project = ticketsMine().createPage({ root: q('[data-team-region="project"]'), teamId, team: () => deps.data().teams.find((t) => t.team_id === teamId), people: shown.ctx, showList: rail.showHtml(teamId) });
+        return;
+      }
       if (glue.isPage(vm.channelId)) {
         own.project = glue.mount(q('[data-team-region="project"]'), teamId, vm.channelId);
         // A conversation's work panel is a column of the conversation: its drag edge sits on that column's border.

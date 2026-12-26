@@ -7,7 +7,7 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import PurePosixPath, PureWindowsPath
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 from sidecar.ai.error_codes import (
     CMP_TOOL_EXECUTION_FAILED,
@@ -47,6 +47,10 @@ CANONICAL_DELEGATE_EXAMPLE_JSON = json.dumps(
 
 _TOP_LEVEL_ALIASES = frozenset({"tasks", "task", "prompt"})
 _FAILED_STATUSES = frozenset({"failed", "cancelled"})
+# A task handed to the background (row 257 1C) settles at once as a pending handle: a success.
+BACKGROUND_STATUS = "background"
+DELEGATE_SUCCESS_STATUSES = frozenset({"completed", "partial", BACKGROUND_STATUS})
+DELEGATE_TASK_STATUSES = DELEGATE_SUCCESS_STATUSES | {"failed", "cancelled"}
 _SUPPORTED_EVIDENCE_TOOLS = frozenset({"read_file", "grep_search", "git_status"})
 _WHITESPACE_RE = re.compile(r"\s+")
 _SENTENCE_END_RE = re.compile(r"[.?!] ")
@@ -69,6 +73,11 @@ class DelegateTask:
     model: str | None = None
     reasoning_effort: str | None = None
     mode: str = "read"  # row 184 W3: "write" runs the child in its own worktree (delegate_write.py)
+    background: bool = False  # row 257 1C: the call returns at once; the result arrives later.
+    resume: str | None = None  # row 257 Wave 3: continue this earlier helper session of the chat.
+    specialist: str | None = None  # row 257 Wave 5: run as this approved specialist.
+    fork: bool = False  # row 257 Wave 6: start with a copy of the chat.
+    title: str | None = None  # a few words naming the task, already cleaned; replaces its label.
 
 
 @dataclass(frozen=True)
@@ -131,10 +140,10 @@ def validate_delegate_arguments(
             f"tasks exceed the {MAX_DELEGATE_TOTAL_BYTES} byte aggregate limit"
         )
     return DelegateRequest(
-        tasks=tuple(
+        tasks=_reject_repeated_resumes(tuple(
             _normalize_task(raw_task, ordinal=ordinal)
             for ordinal, raw_task in enumerate(raw_tasks, start=1)
-        )
+        ))
     )
 
 
@@ -171,15 +180,16 @@ def strip_format_controls(value: str) -> str:
 
 
 def delegate_task_label(task: DelegateTask) -> str:
-    """Short UI-only title: the first sentence of the first prompt line, else ``Task N``."""
+    """Short UI-only title: the task's own, else the first sentence of the first prompt line."""
 
+    if task.title:
+        return task.title
     fallback = f"Task {task.ordinal}"
     first_line = next(
         (line for line in str(task.prompt or "").splitlines() if line.strip()),
         "",
     )
-    plain = strip_format_controls(_safe_text(first_line, max_chars=200))
-    text = _WHITESPACE_RE.sub(" ", plain).strip()
+    text = _plain_label(first_line)
     for sentence_end in _SENTENCE_END_RE.finditer(text):
         head = text[: sentence_end.end() - 1]
         last_word = head.rsplit(" ", 1)[-1].lower()
@@ -187,8 +197,17 @@ def delegate_task_label(task: DelegateTask) -> str:
             text = head
             break
     text = text.rstrip(":").rstrip()
-    if not text:
-        return fallback
+    return _cut_label(text) if text else fallback
+
+
+def _plain_label(value: str) -> str:
+    """One redacted line without format controls, for a label."""
+
+    plain = strip_format_controls(_safe_text(value, max_chars=200))
+    return _WHITESPACE_RE.sub(" ", plain).strip()
+
+
+def _cut_label(text: str) -> str:
     if len(text) <= MAX_DELEGATE_LABEL_CHARS:
         return text
     window = text[:MAX_DELEGATE_LABEL_CHARS]
@@ -213,7 +232,8 @@ def build_compact_delegate_settlement(
     answer_chars: int = MAX_DELEGATE_ANSWER_CHARS,
 ) -> CompactDelegateSettlement:
     """Build the only payload inserted into parent-model context; each report's
-    ``parent_answer`` is taken out, so it never reaches the monitor, IPC or a file."""
+    ``parent_answer`` and ``resume_session_id`` are taken out, so neither reaches the monitor,
+    IPC or a file."""
 
     results = [_compact_result(report, answer_chars) for report in task_reports]
     status = _aggregate_status(results)
@@ -224,6 +244,9 @@ def build_compact_delegate_settlement(
         ),
         "results": results,
     }
+    background = sum(1 for item in results if item["status"] == BACKGROUND_STATUS)
+    if background:
+        report["background"] = background
     summary = _failure_summary(results)
     if summary:
         report["summary"] = summary
@@ -232,7 +255,7 @@ def build_compact_delegate_settlement(
         report=bounded,
         output=output,
         status=status,
-        success=any(item["status"] in {"completed", "partial"} for item in results),
+        success=any(item["status"] in DELEGATE_SUCCESS_STATUSES for item in results),
     )
 
 
@@ -247,19 +270,138 @@ def _normalize_task(raw_task: object, *, ordinal: int) -> DelegateTask:
             model=_task_route_field(raw_task, "model", ordinal=ordinal),
             reasoning_effort=_task_route_field(raw_task, "reasoning_effort", ordinal=ordinal),
             mode=task_mode(_task_route_field(raw_task, "mode", ordinal=ordinal), ordinal=ordinal),
+            background=_task_flag(raw_task, "background", ordinal=ordinal),
+            resume=_task_resume(raw_task, ordinal=ordinal),
+            specialist=_task_specialist(raw_task, ordinal=ordinal),
+            fork=_task_fork(raw_task, ordinal=ordinal),
+            title=_task_title(raw_task),
         )
     except ToolExecutionFailure as error:
-        return DelegateTask(
-            ordinal=ordinal,
-            error={
-                "code": str(error.code or CMP_TOOL_SUBAGENT_INVALID_PROMPT),
-                "message": _safe_text(error.message, max_chars=300),
-                "retryable": bool(error.retryable),
-            },
+        return DelegateTask(ordinal=ordinal, error=_task_error(error))
+
+
+def _task_error(error: ToolExecutionFailure) -> dict[str, Any]:
+    return {
+        "code": str(error.code or CMP_TOOL_SUBAGENT_INVALID_PROMPT),
+        "message": _safe_text(error.message, max_chars=300),
+        "retryable": bool(error.retryable),
+    }
+
+
+_TASK_OBJECT_KEYS = frozenset(
+    {
+        "task", "prompt", "model", "reasoning_effort", "mode", "background", "resume", "specialist",
+        "fork", "title",
+    }
+)
+# The wire client (sidecar.runtime.helper_batch_admission) checks the same shape again.
+_HELPER_SESSION_ID_RE = re.compile(r"sess_child_[0-9a-f]{64}")
+
+
+def is_resumable_helper_id(value: object) -> bool:
+    """Whether ``value`` has the shape a task's ``resume`` takes."""
+    return isinstance(value, str) and _HELPER_SESSION_ID_RE.fullmatch(value) is not None
+
+
+def _task_resume(raw_task: object, *, ordinal: int) -> str | None:
+    """A task's ``resume``: the session id of an earlier helper, read-only on its own route."""
+    if not isinstance(raw_task, dict) or "resume" not in raw_task:
+        return None
+    value = raw_task["resume"]
+    if not isinstance(value, str) or not is_resumable_helper_id(value):
+        raise _item_failure(f"task {ordinal} 'resume' must be a helper session id")
+    if "model" in raw_task or "reasoning_effort" in raw_task:
+        raise _item_failure(f"task {ordinal} 'resume' keeps the helper's own model and effort")
+    if raw_task.get("mode") == "write":
+        raise _item_failure(f"task {ordinal} 'resume' continues a read-only helper")
+    return value
+
+
+def _task_specialist(raw_task: object, *, ordinal: int) -> str | None:
+    """A task's ``specialist``: the bare name of an approved one. A resume keeps its own."""
+    if not isinstance(raw_task, dict) or raw_task.get("specialist") in (None, ""):
+        return None
+    from sidecar.runtime.helper_specialist import is_specialist_pick  # loaded on use
+
+    value = raw_task["specialist"]
+    name = value.strip().lower() if isinstance(value, str) else ""
+    if not is_specialist_pick(name):
+        raise _item_failure(f"task {ordinal} 'specialist' must be the name of a listed specialist")
+    if "resume" in raw_task:
+        raise _item_failure(f"task {ordinal} 'resume' keeps the helper's own specialist")
+    return name
+
+
+SPECIALIST_UNAVAILABLE_MESSAGE = (
+    "That specialist is not available here. It runs only on this chat's own provider: use a name "
+    "from the Specialists list, name one of this provider's models if Settings sends helpers "
+    "elsewhere, or leave 'specialist' out."
+)
+RESUME_UNAVAILABLE_MESSAGE = "Resuming a helper is not available in this chat."
+FORK_UNAVAILABLE_MESSAGE = (
+    "A copy of the chat is not available for this helper. It never goes to another provider: leave "
+    "'fork' out and put what the helper needs in the prompt."
+)
+
+
+def fail_helper_only_tasks(
+    request: DelegateRequest, only: Callable[[DelegateTask], bool] = lambda _task: True,
+) -> DelegateRequest:
+    """Fail every resume, specialist or fork task: none ever runs in-process; the others go on."""
+    def failed(task: DelegateTask) -> DelegateTask:
+        message = None if not only(task) else (
+            RESUME_UNAVAILABLE_MESSAGE if task.resume is not None
+            else FORK_UNAVAILABLE_MESSAGE if task.fork
+            else SPECIALIST_UNAVAILABLE_MESSAGE if task.specialist is not None else None
         )
+        if message is None:
+            return task
+        return DelegateTask(ordinal=task.ordinal, error=_task_error(ToolExecutionFailure(
+            code=CMP_TOOL_EXECUTION_FAILED, message=message, retryable=False,
+        )))
+
+    return DelegateRequest(tasks=tuple(failed(task) for task in request.tasks))
 
 
-_TASK_OBJECT_KEYS = frozenset({"task", "prompt", "model", "reasoning_effort", "mode"})
+def _reject_repeated_resumes(tasks: tuple[DelegateTask, ...]) -> tuple[DelegateTask, ...]:
+    """Two tasks may not continue the same helper: the later one fails."""
+    seen: set[str] = set()
+    out: list[DelegateTask] = []
+    for task in tasks:
+        if task.resume is not None and task.resume in seen:
+            error = _item_failure(f"task {task.ordinal} 'resume' repeats an earlier task's helper")
+            out.append(DelegateTask(ordinal=task.ordinal, error=_task_error(error)))
+            continue
+        if task.resume is not None:
+            seen.add(task.resume)
+        out.append(task)
+    return tuple(out)
+
+
+def _task_fork(raw_task: object, *, ordinal: int) -> bool:
+    """A task's ``fork``: start with a copy of the chat. A resumed helper has its own history."""
+    value = _task_flag(raw_task, "fork", ordinal=ordinal)
+    if value and isinstance(raw_task, dict) and "resume" in raw_task:
+        raise _item_failure(f"task {ordinal} 'resume' keeps the helper's own history")
+    return value
+
+
+def _task_flag(raw_task: object, name: str, *, ordinal: int) -> bool:
+    if not isinstance(raw_task, dict) or name not in raw_task:
+        return False
+    value = raw_task[name]
+    if not isinstance(value, bool):
+        raise _item_failure(f"task {ordinal} '{name}' must be true or false")
+    return value
+
+
+def _task_title(raw_task: object) -> str | None:
+    """A task's optional ``title``. An unusable one is ignored: the task still runs."""
+    value = raw_task.get("title") if isinstance(raw_task, dict) else None
+    if not isinstance(value, str):
+        return None
+    text = _plain_label(value)
+    return _cut_label(text) if text else None
 
 
 def _task_prompt(raw_task: object, *, ordinal: int) -> str:
@@ -399,11 +541,10 @@ def _git_status_evidence(outcome: Any) -> dict[str, Any] | None:
 
 def _compact_result(report: dict[str, Any], answer_chars: int) -> dict[str, Any]:
     raw_status = str(report.get("status") or "failed").strip().lower()
-    status = (
-        raw_status if raw_status in {"completed", "partial", "failed", "cancelled"} else "failed"
-    )
+    status = raw_status if raw_status in DELEGATE_TASK_STATUSES else "failed"
     # Prefer the child's full answer; summary is the monitor's 1_000-char card text.
     parent_copy = report.pop("parent_answer", None)
+    resume_id = report.pop("resume_session_id", None)
     source = _safe_text(
         parent_copy or report.get("answer") or report.get("summary"), max_chars=answer_chars * 2
     )
@@ -424,6 +565,8 @@ def _compact_result(report: dict[str, Any], answer_chars: int) -> dict[str, Any]
     if len(source) > answer_chars or (not parent_copy and report.get("answer_truncated") is True):
         # Said, not silent: the parent must not read a cut answer as the whole one.
         item["answer_truncated"] = True
+    if resume_id:
+        item["resume"] = resume_id  # what a later task's `resume` takes
     error = _result_error(report, status)
     if error:
         item["error"] = error
@@ -459,10 +602,15 @@ def _failure_summary(results: list[dict[str, Any]]) -> str:
     failed = [item for item in results if item["status"] in _FAILED_STATUSES]
     if not failed:
         return ""
-    total, finished = len(results), len(results) - len(failed)
-    if finished:
+    total = len(results)
+    background = sum(1 for item in results if item["status"] == BACKGROUND_STATUS)
+    finished = total - len(failed) - background
+    if finished or background:
         which = "its error" if len(failed) == 1 else "their errors"
-        return f"{finished} of {total} investigations finished; {len(failed)} failed (see {which})."
+        lead = f"{finished} of {total} investigations finished"
+        if background:
+            lead += f"; {background} running in the background"
+        return f"{lead}; {len(failed)} failed (see {which})."
     first = _truncate_with_ellipsis(failed[0].get("error"), 200)
     if total == 1:
         return f"The investigation failed: {first}"
@@ -501,10 +649,15 @@ def _normalize_evidence_record(raw_record: object) -> dict[str, Any] | None:
 
 def _aggregate_status(results: list[dict[str, Any]]) -> str:
     from sidecar.runtime.subagent_control_hooks import aggregate_status_with_owner_stops
-    owner_status = aggregate_status_with_owner_stops(results)
+    # A task running in the background neither succeeded nor failed: the batch is judged
+    # on the tasks that settled in this call.
+    settled = [result for result in results if result.get("status") != BACKGROUND_STATUS]
+    if results and not settled:
+        return "completed"
+    owner_status = aggregate_status_with_owner_stops(settled)
     if owner_status:
         return owner_status
-    statuses = [str(result.get("status") or "failed") for result in results]
+    statuses = [str(result.get("status") or "failed") for result in settled]
     if statuses and all(status == "completed" for status in statuses):
         return "completed"
     if any(status == "cancelled" for status in statuses):
@@ -585,8 +738,11 @@ def _top_level_failure(message: str, *, grants: bool = False) -> ToolExecutionFa
 
 
 __all__ = [
+    "BACKGROUND_STATUS",
     "CANONICAL_DELEGATE_EXAMPLE",
     "CANONICAL_DELEGATE_EXAMPLE_JSON",
+    "DELEGATE_SUCCESS_STATUSES",
+    "DELEGATE_TASK_STATUSES",
     "DELEGATE_TOOL_NAME",
     "CompactDelegateSettlement",
     "DelegateRequest",
@@ -595,6 +751,8 @@ __all__ = [
     "delegate_task_label",
     "delegate_task_prompt",
     "extract_tool_observed_evidence",
+    "fail_helper_only_tasks",
+    "is_resumable_helper_id",
     "strip_format_controls",
     "validate_delegate_arguments",
 ]

@@ -267,7 +267,10 @@ test('the Overview | Transcript switch flips the drill-in through the control\'s
   // The inventory's segmented handlers turn a click or arrow key into this event.
   const flip = (value) => rig.inspector.querySelector('[data-subagent-view]')
     .dispatchEvent(new rig.dom.window.CustomEvent('inv-segmented-change', { bubbles: true, detail: { value } }));
+  const focused = [], proto = rig.dom.window.HTMLElement.prototype, { focus } = proto;
+  proto.focus = function (options) { focused.push(options); focus.call(this, options); };
   flip('transcript');
+  assert.deepEqual(focused.at(-1), { preventScroll: true }, 'focus leaves a running transcript at its newest step');
   assert.ok(rig.inspector.querySelector('.subagent-transcript'), 'Transcript after the change');
   assert.equal(rig.doc.activeElement?.getAttribute('data-value'), 'transcript', 'focus follows the choice');
   flip('overview');
@@ -352,5 +355,246 @@ test('switching sessions and Escape still close it', () => {
   const escape = new rig.dom.window.KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
   rig.rail.handle.handleKeydown(escape);
   assert.equal(rig.rail.calls.at(-1)[0], 'close');
+  rig.dispose();
+});
+
+// ---- Row 257 2C: one helper detail, from live frames or from the helper's own session ----------------------------------
+
+const sessionDetail = require('../renderer/chat/renderer-subagent-session-detail');
+const controls = require('../renderer/chat/renderer-subagent-controls');
+
+const flush = async (n = 10) => { for (let i = 0; i < n; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
+const BACKGROUND_TASK = { task_id: 'child-1', helper_id: 'work-1', ordinal: 1, label: 'Survey renderer', status: 'background', summary: 'Moved to the background.' };
+const HELPER = (extra = {}) => ({
+  helperSessionId: 'hs-1', workId: 'work-1', title: 'Survey the renderer', state: 'running', background: true, model: 'glimmer', provider: 'local', effort: 'low',
+  startedAt: 1_000, endedAt: null, lastStep: null, terminalReason: '', toolCallId: 'call-1', ordinal: 1, prompt: { text: 'Read a.js and report.', truncated: false },
+  steps: [{ tool_name: 'read_file', summary: 'a.js', status: 'completed' }], stepCount: 1, answer: null, lastCall: { kind: 'tool', call_id: 'c1', tool: 'read_file', display: 'Read File', status: 'running', input: '{"path":"src/a.js"}' }, answerTruncated: false,
+  usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 }, ...extra,
+});
+
+// The timers of the window the controller runs in: nothing fires until the test runs it.
+function fakeClock(win) {
+  let next = 1;
+  const pending = new Map();
+  win.setTimeout = (fn, ms) => { const id = next++; pending.set(id, { fn, ms }); return id; };
+  win.clearTimeout = (id) => { pending.delete(id); };
+  return {
+    pending: (ms) => [...pending.values()].filter((entry) => ms === undefined || entry.ms === ms),
+    run(ms) { const hit = [...pending.entries()].find(([, entry]) => entry.ms === ms); if (!hit) return false; pending.delete(hit[0]); hit[1].fn(); return true; },
+  };
+}
+
+function withSession(rig, { helpers = [HELPER()], detail = HELPER(), stop, withControls = false } = {}) {
+  const calls = { list: [], detail: [], stop: [], message: [] };
+  const listeners = new Set();
+  const handles = { helpers, detail, stop };
+  const win = rig.dom.window;
+  const clock = fakeClock(win);
+  win.jennyShell = { subagentControl: {
+    listHelpers: async (request) => { calls.list.push(request); return { ok: true, helpers: handles.helpers }; },
+    getHelperDetail: async (request) => { calls.detail.push(request); return handles.detail ? { ok: true, helper: handles.detail } : { ok: false, reason: 'not_found' }; },
+    stopBackground: async (request) => { calls.stop.push(request); return handles.stop ? handles.stop(request) : { ok: true, outcomes: [{ helperSessionId: request.helperSessionIds[0], outcome: 'stopped' }] }; },
+    messageHelper: async (request) => { calls.message.push(request); return { ok: true, status: 'queued', actionId: request.actionId }; },
+    onChanged: (handler) => { listeners.add(handler); return () => listeners.delete(handler); },
+  } };
+  win.rendererSubagentSessionDetail = sessionDetail;
+  if (withControls) win.rendererSubagentControls = controls;
+  return { calls, clock, handles, emit: (event) => listeners.forEach((fn) => fn(event)), listeners };
+}
+
+test('a background child shows its session\'s steps and answer', async () => {
+  const rig = setup({ tasks: [BACKGROUND_TASK] });
+  const bridge = withSession(rig);
+  rig.doc.getElementById('origin').click();
+  await flush();
+  assert.deepEqual(bridge.calls.list, [{ sessionId: 'session-1' }], 'one list read for the open');
+  assert.deepEqual(bridge.calls.detail, [{ sessionId: 'session-1', helperSessionId: 'hs-1' }]);
+  const shell = () => rig.inspector.querySelector('.subagent-monitor-shell');
+  assert.match(shell().querySelector('.subagent-now-step').textContent, /Reading.*a\.js/, 'its newest call, by name');
+  assert.match(shell().textContent, /glimmer/, 'the model line');
+  assert.match(shell().textContent, /15 tokens/, 'usage');
+  assert.match(shell().textContent, /Running/, 'live again, not "Running in the background"');
+  assert.ok(rig.inspector.querySelector('[data-subagent-view]'), 'the tabs show for a live helper');
+  assert.equal(bridge.clock.pending(1500).length, 1, 'a live helper is read again after 1500 ms');
+  // The helper finishes: the control event re-reads, the answer is sanitized markdown, never literal asterisks.
+  bridge.handles.detail = HELPER({ state: 'completed', endedAt: 9_000, answer: '**Found** the <b>bug</b>.' });
+  bridge.emit({ kind: 'helper_finished', sessionId: 'session-1' });
+  assert.equal(bridge.clock.run(200), true, 'the list read is debounced');
+  await flush();
+  const answer = shell().querySelector('.subagent-answer');
+  assert.ok(answer, 'the answer shows once it exists');
+  assert.equal(answer.querySelector('strong')?.textContent, 'Found');
+  assert.doesNotMatch(answer.textContent, /\*\*/);
+  assert.equal(answer.querySelector('b'), null, 'markup in the answer is sanitized');
+  assert.match(shell().textContent, /Completed/);
+  const reads = bridge.calls.detail.length;
+  await flush();
+  assert.equal(bridge.clock.pending(1500).length, 0, 'a settled helper is not polled');
+  assert.equal(bridge.calls.detail.length, reads);
+  rig.dispose();
+});
+
+test('a helper title with markup stays text', async () => {
+  const rig = setup({ tasks: [BACKGROUND_TASK] });
+  withSession(rig, { detail: HELPER({ title: '<img src=x onerror=alert(1)>', prompt: { text: '<script>x</script>', truncated: false } }) });
+  rig.doc.getElementById('origin').click();
+  await flush();
+  assert.equal(rig.inspector.querySelector('img'), null);
+  assert.equal(rig.inspector.querySelector('script'), null);
+  assert.match(rig.inspector.querySelector('.subagent-detail-title').textContent, /<img src=x onerror=alert\(1\)>/);
+  rig.dispose();
+});
+
+test('a closed or hidden monitor reads nothing', async () => {
+  const rig = setup({ tasks: [BACKGROUND_TASK] });
+  const bridge = withSession(rig);
+  let hidden = true;
+  Object.defineProperty(rig.doc, 'hidden', { configurable: true, get: () => hidden });
+  rig.doc.getElementById('origin').click();
+  await flush();
+  assert.equal(bridge.calls.detail.length, 0, 'a hidden pane does not read the helper');
+  assert.equal(bridge.clock.pending(1500).length, 0, 'and has no poll timer');
+  hidden = false;
+  rig.doc.dispatchEvent(new rig.dom.window.Event('visibilitychange'));
+  await flush();
+  assert.equal(bridge.calls.detail.length, 1, 'shown again, it catches up at once');
+  assert.equal(bridge.clock.pending(1500).length, 1);
+  hidden = true;
+  rig.doc.dispatchEvent(new rig.dom.window.Event('visibilitychange'));
+  assert.equal(bridge.clock.pending(1500).length, 0, 'hidden again, the poll timer is cleared');
+  hidden = false;
+  rig.controller.close();
+  assert.equal(bridge.clock.pending(1500).length, 0, 'closed, nothing ticks');
+  assert.equal(bridge.listeners.size, 0, 'and the control channel is left');
+  rig.dispose();
+});
+
+test('Stop on a background helper goes by session and its outcome is said in the live region and the notice', async () => {
+  const outcomes = { stopped: 'Helper stopped.', stopping: 'Stopping…', already_finished: 'That helper already finished.', refused: 'Not stopped: stopping is turned off.' };
+  for (const [outcome, words] of Object.entries(outcomes)) {
+    const rig = setup({ tasks: [BACKGROUND_TASK] });
+    const bridge = withSession(rig, { withControls: true, stop: (request) => ({ ok: true, outcomes: [{ helperSessionId: request.helperSessionIds[0], outcome, reason: outcome === 'refused' ? 'disabled' : undefined }] }) });
+    rig.doc.getElementById('origin').click();
+    await flush();
+    const stop = rig.inspector.querySelector('[data-subagent-stop]');
+    assert.ok(stop && stop.getAttribute('aria-disabled') !== 'true', 'Stop is enabled for a running background helper');
+    stop.click();
+    await flush();
+    assert.deepEqual(bridge.calls.stop, [{ sessionId: 'session-1', helperSessionIds: ['hs-1'] }]);
+    assert.equal(rig.inspector.querySelector('[data-subagent-announce]').textContent, words, `live region: ${outcome}`);
+    assert.equal(rig.inspector.querySelector('.subagent-detail-notice')?.textContent, words, `notice: ${outcome}`);
+    rig.dispose();
+    controls.dispose();
+  }
+});
+
+test('Send goes to the helper by session, with its draft kept per work id', async () => {
+  const rig = setup({ tasks: [BACKGROUND_TASK] });
+  const bridge = withSession(rig, { withControls: true });
+  rig.doc.getElementById('origin').click();
+  await flush();
+  const field = rig.inspector.querySelector('textarea[data-subagent-message]');
+  assert.equal(field.getAttribute('data-subagent-message'), 'work-1', 'the draft is keyed by the work id');
+  field.value = 'also check b.js';
+  field.dispatchEvent(new rig.dom.window.Event('input', { bubbles: true }));
+  assert.equal(controls.getDraft('work-1'), 'also check b.js');
+  rig.inspector.querySelector('[data-subagent-message-send]').click();
+  await flush();
+  assert.equal(bridge.calls.message.length, 1);
+  assert.deepEqual([bridge.calls.message[0].sessionId, bridge.calls.message[0].helperSessionId, bridge.calls.message[0].text], ['session-1', 'hs-1', 'also check b.js']);
+  assert.equal(controls.getDraft('work-1'), '', 'sent: the draft is gone');
+  rig.dispose();
+  controls.dispose();
+});
+
+test('openHelperSession opens a runtime-only helper on its own session, one child, on its drill-in', async () => {
+  const rig = setup({ tasks: [] });
+  const bridge = withSession(rig, { helpers: [], detail: HELPER({ helperSessionId: 'hs-9', workId: 'work-9', title: 'Runtime helper', background: false }) });
+  assert.equal(rig.controller.isShowing('session-1'), false);
+  assert.equal(await rig.controller.openHelperSession('hs-9', { origin: 'helpers' }), true);
+  assert.equal(rig.controller.isShowing('session-1'), true, 'open on this chat');
+  assert.equal(rig.controller.isShowing('session-2'), false, 'and only this chat');
+  const shell = rig.inspector.querySelector('.subagent-monitor-shell');
+  assert.equal(shell.getAttribute('data-subagent-page'), 'detail');
+  assert.equal(rig.inspector.querySelector('.subagent-detail-title').textContent, 'Runtime helper');
+  assert.match(shell.querySelector('.subagent-now-step').textContent, /Reading.*a\.js/);
+  assert.ok(rig.inspector.querySelector('textarea[data-subagent-message]:not([disabled])'), 'a live helper takes a message');
+  assert.equal(rig.inspector.querySelector('[data-subagent-stop]').getAttribute('aria-disabled'), 'true', 'a foreground helper cannot be stopped alone');
+  assert.deepEqual(bridge.calls.detail[0], { sessionId: 'session-1', helperSessionId: 'hs-9' });
+  rig.controller.close();
+  assert.equal(rig.controller.isShowing('session-1'), false);
+  bridge.handles.detail = HELPER({ helperSessionId: 'hs-8', workId: 'work-8', title: 'Another helper' });
+  assert.equal(await rig.controller.openHelperSession('hs-8'), true, 'a second helper opens');
+  assert.equal(rig.inspector.querySelector('.subagent-detail-title').textContent, 'Another helper');
+  bridge.handles.detail = null;
+  rig.controller.close();
+  assert.equal(await rig.controller.openHelperSession('hs-gone'), false, 'a helper the bridge does not know does not open');
+  assert.equal(rig.controller.isShowing('session-1'), false);
+  rig.dispose();
+});
+
+test('Diff is disabled with its reason for a read-only helper and shows the worktree for a writing one', async () => {
+  const transcript = [{ kind: 'text', text: 'A note.' }];
+  const reader = setup({ tasks: [{ ...ONE_CHILD, transcript }] });
+  reader.doc.getElementById('origin').click();
+  const diff = reader.inspector.querySelector('[data-subagent-view] [data-value="diff"]');
+  assert.ok(diff?.disabled, 'read-only: Diff is disabled');
+  assert.equal(diff.getAttribute('title'), 'This helper can only read, so it has no changes.');
+  reader.dispose();
+
+  const worktree = { kept: true, branch: 'wt/survey', path: 'C:/work/survey', files_changed: 2, insertions: 5, deletions: 1, commits: 1 };
+  const writer = setup({ tasks: [{ ...ONE_CHILD, transcript, worktree }] });
+  writer.doc.getElementById('origin').click();
+  const option = writer.inspector.querySelector('[data-subagent-view] [data-value="diff"]');
+  assert.ok(option && !option.disabled, 'a writing helper can show Diff');
+  assert.doesNotMatch(writer.inspector.textContent, /Kept on branch/, 'with the tabs, the worktree is the Diff tab\'s');
+  writer.inspector.querySelector('[data-subagent-view]').dispatchEvent(new writer.dom.window.CustomEvent('inv-segmented-change', { bubbles: true, detail: { value: 'diff' } }));
+  assert.match(writer.inspector.textContent, /Kept on branch wt\/survey\. Files changed: 2\./);
+  assert.equal(writer.doc.activeElement?.getAttribute('data-value'), 'diff', 'focus follows the chosen option');
+  writer.inspector.querySelector('[data-subagent-view]').dispatchEvent(new writer.dom.window.CustomEvent('inv-segmented-change', { bubbles: true, detail: { value: 'overview' } }));
+  assert.doesNotMatch(writer.inspector.textContent, /Kept on branch/);
+  assert.equal(writer.doc.activeElement?.getAttribute('data-value'), 'overview');
+  writer.dispose();
+});
+
+test('the Helpers list opens a helper by its session through the pane\'s monitor', async () => {
+  const { openHelperRun } = require('../renderer/features/renderer-subagent-rail');
+  const rig = setup({ tasks: [] });
+  withSession(rig, { helpers: [], detail: HELPER({ helperSessionId: 'hs-7', workId: 'work-7', title: 'Listed helper' }) });
+  rig.dom.window.rendererSubagentMonitors = new Map([[0, rig.controller]]);
+  const panes = [{ sessionId: 'session-1' }];
+  assert.equal(openHelperRun({ doc: rig.doc, panes, sessionId: 'session-1', helperSessionId: 'hs-7' }), true);
+  await flush();
+  assert.equal(rig.inspector.querySelector('.subagent-detail-title').textContent, 'Listed helper');
+  assert.equal(openHelperRun({ doc: rig.doc, panes, sessionId: 'session-1', key: 'nothing-here' }), false, 'a delegation target still needs its delegation');
+  rig.dom.window.rendererSubagentMonitors = new Map([[0, {}]]);
+  assert.equal(openHelperRun({ doc: rig.doc, panes, sessionId: 'session-1', helperSessionId: 'hs-7' }), false, 'no monitor to take it');
+  rig.dispose();
+});
+
+test('Open as full chat (2F): a running helper says why; a settled one confirms, opens its chat by id and closes the monitor', async () => {
+  const rig = setup({ tasks: [] });
+  const bridge = withSession(rig, { helpers: [], detail: HELPER({ helperSessionId: 'hs-9', workId: 'work-9' }) });
+  const win = rig.dom.window;
+  const [asked, opened] = [[], []];
+  rig.state.harness = { agentActions: { loadSessions: async () => {}, setActiveView: () => {}, openSession: async (id) => { opened.push(id); } } };
+  win.rendererSubagentOpenChat = require('../renderer/chat/renderer-subagent-open-chat');
+  win.rendererIdeConfirmDialog = { createIdeConfirmDialog: () => ({ confirm: async () => true }) };
+  win.inventoryHelpOverlay = { createHelpOverlay: () => ({}) };
+  win.jennyShell.subagentControl.openAsChat = async (request) => { asked.push(request); return { ok: true, chatSessionId: 'hs-9' }; };
+  assert.equal(await rig.controller.openHelperSession('hs-9'), true);
+  const button = () => rig.inspector.querySelector('[data-subagent-open-chat]');
+  button().click();
+  await flush();
+  assert.equal(rig.inspector.querySelector('[data-subagent-announce]').textContent, 'Available when this helper finishes.');
+  assert.deepEqual(asked, [], 'a disabled button asks nothing');
+  bridge.handles.detail = HELPER({ helperSessionId: 'hs-9', workId: 'work-9', state: 'completed', endedAt: 9_000 });
+  bridge.emit({ kind: 'helper_finished', sessionId: 'session-1' });
+  assert.equal(bridge.clock.run(200), true);
+  await flush();
+  assert.equal(button().hasAttribute('aria-disabled'), false, 'settled: enabled');
+  button().click();
+  await flush();
+  assert.deepEqual([asked, opened, rig.controller.isShowing('session-1')], [[{ sessionId: 'session-1', helperSessionId: 'hs-9' }], ['hs-9'], false]);
   rig.dispose();
 });

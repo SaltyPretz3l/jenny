@@ -173,6 +173,7 @@ function buildObservedBackendStatus(service, rawStatus = null) {
     model_lifecycle: { ...lifecycle },
     model_acquisition: {
       requested_model: lifecycle.requested_model || '',
+      engine: String(service.currentEngineType || ''),
       stage: lifecycle.state || 'unloaded',
       status: lifecycle.status || '',
       percent: Number(lifecycle.percent || 0),

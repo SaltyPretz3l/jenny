@@ -13,6 +13,7 @@ test('normalizeResumableStop preserves supported stop details', () => {
     'max_iterations',
     'diminishing_returns',
     'context_budget',
+    'output_length',
   ]) {
     assert.equal(normalizeResumableStop(value), value);
   }

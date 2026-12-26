@@ -22,7 +22,7 @@ const STEP_REASONS = Object.freeze({ npm: 'team_dep_npm_failed', pip: 'team_dep_
 // Root only long enough to hand /deps to 10001 (CAP_CHOWN) and drop (CAP_SETGID, CAP_SETUID); everything else,
 // emptying /deps included, runs as 10001. Package tool output goes to /dev/null; the last line is the result.
 const BUILD_SCRIPT = `
-import json, os, shutil, signal, subprocess, sys
+import json, os, re, shutil, signal, subprocess, sys
 UID = 10001
 REGISTRY = 'https://registry.npmjs.org/'
 INDEX = 'https://pypi.org/simple/'
@@ -79,23 +79,93 @@ def registry_only(value):
             stack.extend(item)
     return True
 
-def requirements_safe(text):
-    logical = text.replace(BS + chr(13) + NL, ' ').replace(BS + NL, ' ')
-    for raw in logical.splitlines():
-        line = raw.strip()
-        if not line or line.startswith('#'):
-            continue
-        for marker in (' #', chr(9) + '#'):
-            if marker in line:
-                line = line.split(marker, 1)[0].strip()
-        if line.startswith('-') or line.startswith(('.', '/', '~')) or line.lower().startswith('file:'):
+# JB-245: this container has a network, so every lock entry must name the registry. An entry with a resolved URL
+# passes only on the registry; one without passes only when its version is a plain semver (no URL, git, alias,
+# path or tarball spec). Link entries, absolute or parent-escaping keys and a missing version fail.
+SEMVER = '[0-9]+[.][0-9]+[.][0-9]+(-[0-9A-Za-z.-]+)?([+][0-9A-Za-z.-]+)?'
+
+def entry_ok(entry, root=False):
+    if not isinstance(entry, dict):
+        return False
+    if entry.get('link') is True:
+        return False
+    if 'resolved' in entry:
+        resolved = entry['resolved']
+        return isinstance(resolved, str) and resolved.startswith(REGISTRY)
+    if root and 'version' not in entry:
+        return True
+    version = entry.get('version')
+    return isinstance(version, str) and re.fullmatch(SEMVER, version) is not None
+
+def key_ok(key):
+    return isinstance(key, str) and not key.startswith('/') and BS not in key and '..' not in key.split('/')
+
+def lock_ok(lock):
+    if not isinstance(lock, dict) or not registry_only(lock):
+        return False
+    packages = lock.get('packages')
+    if packages is not None:
+        if not isinstance(packages, dict):
             return False
-        if '://' in line or '@' in line or BS in line:
-            return False
-        for token in line.split():
-            if token.startswith('-') and not token.startswith(('--hash=sha256:', '--hash=sha384:', '--hash=sha512:')):
+        for key, entry in packages.items():
+            if not key_ok(key) or not entry_ok(entry, key == ''):
                 return False
+    stack = [lock.get('dependencies')] if lock.get('dependencies') is not None else []
+    seen = 0
+    while stack:
+        table = stack.pop()
+        if not isinstance(table, dict):
+            return False
+        for entry in table.values():
+            seen += 1
+            if seen > 2000000 or not entry_ok(entry):
+                return False
+            if entry.get('dependencies') is not None:
+                stack.append(entry['dependencies'])
     return True
+
+SPACE = '[ ' + chr(9) + ']*'
+VERSION = '(?:===|==|~=|!=|<=|>=|<|>)' + SPACE + '[A-Za-z0-9.*+!_-]+'
+VERSIONS = VERSION + '(?:' + SPACE + ',' + SPACE + VERSION + ')*'
+EXTRAS = SPACE + '[[]' + SPACE + '[A-Za-z0-9._-]+(?:' + SPACE + ',' + SPACE + '[A-Za-z0-9._-]+)*' + SPACE + '[]]'
+MARKER = SPACE + ';[A-Za-z0-9_.,<>=!~()' + chr(39) + chr(34) + ' ' + chr(9) + '-]+'
+REQUIREMENT = re.compile('[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?:' + EXTRAS + ')?' + SPACE
+                         + '(?:' + VERSIONS + '|[(]' + SPACE + VERSIONS + SPACE + '[)])?(?:' + MARKER + ')?' + SPACE)
+HASH = re.compile('--hash=(?:sha256:[0-9a-fA-F]{64}|sha384:[0-9a-fA-F]{96}|sha512:[0-9a-fA-F]{128})')
+
+# One line per requirement: a trailing backslash carries a line on, a comment ends it.
+def logical_lines(text):
+    pending = ''
+    for raw in text.split(NL):
+        line = raw.rstrip(chr(13))
+        comment = line.lstrip().startswith('#')
+        if line.endswith(BS) and not comment:
+            pending += line[:-1]
+            continue
+        yield pending if comment else pending + line
+        pending = ''
+    yield pending
+
+# What pip is given instead of the project's file (JB-473), so it never reads a line in another way than this does:
+# names with versions, extras, markers and hashes. None when the file holds anything else.
+def plain_requirements(raw):
+    try:
+        text = raw.decode('utf-8-sig')
+    except UnicodeDecodeError:
+        return None
+    lines = []
+    for logical in logical_lines(text):
+        words = re.split('(?:^|(?<=[ ' + chr(9) + ']))#', logical, maxsplit=1)[0].split()
+        hashes = [word for word in words if word.startswith('-')]
+        named = ' '.join(words[:len(words) - len(hashes)])
+        if not words:
+            continue
+        if words[len(words) - len(hashes):] != hashes or not all(HASH.fullmatch(word) for word in hashes):
+            return None
+        if not REQUIREMENT.fullmatch(named):
+            return None
+        lines.append(' '.join([named] + hashes))
+    return NL.join(lines) + NL
 
 def measure(directory, stop=None):
     total = 0
@@ -179,7 +249,7 @@ def main():
                 lock = json.load(handle)
         except BaseException:
             fail('npm', 2)
-        if not registry_only(lock):
+        if not lock_ok(lock):
             fail('npm', 3)
         code = run(['npm', 'ci', '--ignore-scripts', '--omit=optional', '--no-audit', '--no-fund'], env, D)
         if code != 0:
@@ -188,10 +258,14 @@ def main():
         files = []
         try:
             for name in python:
-                with open(os.path.join(M, name), encoding='utf-8') as handle:
-                    if not requirements_safe(handle.read()):
-                        fail('pip', 3)
-                files += ['-r', os.path.join(M, name)]
+                with open(os.path.join(M, name), 'rb') as handle:
+                    listed = plain_requirements(handle.read())
+                if listed is None:
+                    fail('pip', 3)
+                checked = os.path.join('/tmp/home', 'checked-' + name)
+                with open(checked, 'x', encoding='ascii', newline=NL) as handle:
+                    handle.write(listed)
+                files += ['-r', checked]
         except SystemExit:
             raise
         except BaseException:
@@ -208,19 +282,19 @@ def main():
     total = LAST if LAST is not None else size_now()
     finish({'ok': True, 'bytes': total})
 
-try:
-    CAP = int(sys.argv[1])
-    if CAP <= 0:
-        raise ValueError(CAP)
-except BaseException:
-    fail('setup', 15)
-
-try:
-    main()
-except SystemExit:
-    raise
-except BaseException:
-    fail('setup', 1)
+if __name__ == '__main__':
+    try:
+        CAP = int(sys.argv[1])
+        if CAP <= 0:
+            raise ValueError(CAP)
+    except BaseException:
+        fail('setup', 15)
+    try:
+        main()
+    except SystemExit:
+        raise
+    except BaseException:
+        fail('setup', 1)
 `;
 
 function createArguments({ launcher, imageId, manifestsDirectory, volume, maxBytes }) {
@@ -309,6 +383,9 @@ async function readOutcome(launcher, id, exitCode) {
   throw sandboxError('team_dep_failed');
 }
 
+// A failure after which a build container may still exist: the host must not go on as if it were gone (JB-499).
+const unconfirmed = (reason) => Object.assign(sandboxError(reason), { cleanupUnconfirmed: true });
+
 async function runDepBuilder({
   launcher, imageId, manifestsDirectory, depsId, signal = null, timeoutMs = 300000, maxBytes = 2 * GIB,
 } = {}) {
@@ -338,7 +415,7 @@ async function build({ launcher, imageId, manifestsDirectory, depsId, signal, ti
   cancelled();
   const id = (await launcher._run(createArguments({ launcher, imageId, manifestsDirectory, volume, maxBytes }))).toString().trim();
   // A container that did not answer with an id cannot be named here; the coordinator's reconcile removes owned ones.
-  if (!ID.test(id)) throw sandboxError('docker_container_identity_invalid');
+  if (!ID.test(id)) throw unconfirmed('docker_container_identity_invalid');
   let failure = null;
   let bytes = null;
   try {
@@ -353,7 +430,7 @@ async function build({ launcher, imageId, manifestsDirectory, depsId, signal, ti
   }
   const confirmed = await Promise.resolve().then(() => launcher.stopAndRemove(id))
     .then((removed) => removed?.cleanupConfirmed === true, () => false);
-  if (!confirmed) throw sandboxError('sandbox_cleanup_unconfirmed');
+  if (!confirmed) throw unconfirmed('sandbox_cleanup_unconfirmed');
   if (!failure && bytes > maxBytes) failure = sandboxError('team_dep_too_large');
   if (failure) {
     // Too large (stopped at the cap, or over it at the end): the container is gone, so the partial install is emptied.
@@ -365,4 +442,4 @@ async function build({ launcher, imageId, manifestsDirectory, depsId, signal, ti
   return { status: 'ready', bytes };
 }
 
-module.exports = { runDepBuilder, STEP_REASONS };
+module.exports = { runDepBuilder, STEP_REASONS, BUILD_SCRIPT };

@@ -8,7 +8,6 @@ import pytest
 
 from sidecar.ai.tools.tool_search import (
     API_FIXED_TOOL_LIST_FLAG,
-    JENNY_HELP_DEFER_FLAG,
     RARE_TOOL_DEFER_FLAG,
     RARELY_USED_DEFERRED_TOOL_NAMES,
     TOOL_SEARCH_RESULT_KIND,
@@ -287,42 +286,6 @@ class TestComputeDeferralSet:
             DeferralMode.TST, [rea_starter, rea_other, lookalike], BUILTIN_NAMES
         )
         assert result == frozenset({"mcp__rea__list_procedures", "mcp__rea2__binary_session"})
-
-    def test_tst_auto_always_defers_jenny_help_under_the_threshold(self) -> None:
-        # Row 69 Q6 (owner, 2026-10-20): the app guide waits behind tool_search.
-        descriptors = [
-            _descriptor("read_file"),
-            _descriptor("jenny_help"),
-            _descriptor("mcp__small"),
-        ]
-        for window in (100000, 0):
-            result = compute_deferral_set(
-                DeferralMode.TST_AUTO,
-                descriptors,
-                BUILTIN_NAMES,
-                context_window=window,
-                tool_token_threshold_pct=10,
-            )
-            assert result == frozenset({"jenny_help"})
-
-    def test_always_deferred_needs_defer_eligibility_and_honours_the_kill_switch(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        descriptors = [_descriptor("jenny_help")]
-        kwargs = {"context_window": 100000, "tool_token_threshold_pct": 10}
-        not_eligible = BUILTIN_NAMES | {"jenny_help"}
-        assert (
-            compute_deferral_set(DeferralMode.TST_AUTO, descriptors, not_eligible, **kwargs)
-            == frozenset()
-        )
-        assert (
-            compute_deferral_set(DeferralMode.STANDARD, descriptors, BUILTIN_NAMES) == frozenset()
-        )
-        monkeypatch.setenv(JENNY_HELP_DEFER_FLAG, "0")
-        assert (
-            compute_deferral_set(DeferralMode.TST_AUTO, descriptors, BUILTIN_NAMES, **kwargs)
-            == frozenset()
-        )
 
     def test_rarely_used_tools_are_deferred_when_eligible_until_switched_off(
         self, monkeypatch: pytest.MonkeyPatch
@@ -808,14 +771,15 @@ class TestHandleToolSearch:
         assert un_deferred == set()
 
 
-def test_manifest_descriptors_defer_the_named_sets_under_the_threshold() -> None:
-    # The manifest's defer_eligible reaches the canonical descriptor. Under the threshold
-    # only the two named sets are deferred: preview_test and verify stay offered.
+def test_manifest_descriptors_defer_the_rarely_used_set_under_the_threshold() -> None:
+    # The manifest's defer_eligible reaches the canonical descriptor. Under the threshold only the
+    # rarely used set is deferred: preview_test and verify stay offered, and so does the app guide,
+    # which a model did not think to search for (owner, 2026-12-22, row 248).
     from sidecar.ai.tools.catalog import manifest_descriptors
 
     descriptors = manifest_descriptors()
     jenny_help = next(d for d in descriptors if d.name == "jenny_help")
-    assert jenny_help.availability.defer_eligible is True
+    assert jenny_help.availability.defer_eligible is False
     not_eligible = frozenset(
         d.name for d in descriptors if d.availability.defer_eligible is not True
     )
@@ -826,8 +790,8 @@ def test_manifest_descriptors_defer_the_named_sets_under_the_threshold() -> None
         context_window=10_000_000,
         tool_token_threshold_pct=10,
     )
-    assert result == frozenset({"jenny_help"}) | RARELY_USED_DEFERRED_TOOL_NAMES
-    assert not {"preview_test", "verify"} & result
+    assert result == RARELY_USED_DEFERRED_TOOL_NAMES
+    assert not {"preview_test", "verify", "jenny_help"} & result
 
 
 def _route(engine_type: str, transport: str | None = None) -> SimpleNamespace:

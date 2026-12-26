@@ -29,6 +29,11 @@ test('tool use replay prefers model input JSON and preserves input JSON fallback
     }).tool_calls[0].function.arguments,
     '{"path":".\\\\sandbox"}'
   );
+  const oversized = { ...baseMessage.tool_call, model_input_json: 'x'.repeat(1_400_000) };
+  const replay = convertToolUseToProviderMessage({ ...baseMessage, tool_call: oversized }).tool_calls[0];
+  assert.equal(replay.id, oversized.call_id);
+  assert.ok(JSON.parse(replay.function.arguments)._omitted);
+  assert.equal(oversized.model_input_json.length, 1_400_000);
   assert.equal(
     convertToolUseToProviderMessage(baseMessage).tool_calls[0].function.arguments,
     '{"path":"[redacted:path]\\\\sandbox"}'

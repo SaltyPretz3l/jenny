@@ -65,6 +65,9 @@ class ChatMessagingService {
     notifierOptions = {}, wake = null, // row 70: the wake ops (./chat-messaging-wake), composed by the wiring
     isRuleLive = () => false, // row 87: a Jenny-chat allow rule is still live (accept and delivery re-checks)
     getPrimarySessionId = () => null, // the Jenny chat, listed as a target for every other chat
+    // Row 257 1D: (summary, sourceSessionId) -> a live helper of that chat; (sourceSessionId) -> its helpers.
+    ownHelper = () => false, listOwnHelpers = () => [], helperPeer = () => false, listHelperPeers = () => [],
+    awaitsApproval = () => false, // (sessionId, turnId) -> paused on a stored approval request (start-up report repair)
   } = {}) {
     if (!mailStore || typeof mailStore.read !== 'function' || typeof mailStore.mutate !== 'function') {
       throw new TypeError('ChatMessagingService requires a session mail store.');
@@ -75,6 +78,7 @@ class ChatMessagingService {
     this._listSessionIds = listSessionIds;
     this._getProjectName = getProjectName;
     this._isContinuable = isContinuable;
+    this._ownHelper = ownHelper;
     this._getActiveTurn = getActiveTurn;
     this._getSessionMessages = getSessionMessages;
     this._appendMessage = appendMessage;
@@ -86,6 +90,7 @@ class ChatMessagingService {
     this._createId = createId;
     this._setTimer = setTimer;
     this._clearTimer = clearTimer;
+    this._mailListeners = new Set(); // row 257 1D: (sessionId) after a durable mail write (helper message receipts)
     this._wake = wake; this._quiet = false; // row 70; `_quiet`: the startup report repair delivers without waking anyone
     this._operations = new Map(); // operation id -> source session id (a locate cache, never authoritative)
     this._recovery = new Map(); // operation id -> { attempt, timer }
@@ -99,7 +104,7 @@ class ChatMessagingService {
     });
     this._project = createProjector({ getSessionSummary, getProjectName, getSessionMessages });
     this._delivery = createMessageDelivery({
-      mailStore, getSessionSummary, isContinuable, now, createId, isRuleLive, changed: (sessionId) => this.notify(sessionId), log,
+      mailStore, getSessionSummary, isContinuable, ownHelper, helperPeer, now, createId, isRuleLive, changed: (sessionId) => this.notify(sessionId), log,
     });
     this._reports = createReportOps({
       mail: mailStore,
@@ -107,6 +112,7 @@ class ChatMessagingService {
       getSessionMessages,
       getActiveTurn,
       getProposalTitle,
+      awaitsApproval,
       now,
       notify: (sessionId) => this.notify(sessionId),
       deliver: (sourceId, operationId) => this.deliverReport(sourceId, operationId),
@@ -119,7 +125,7 @@ class ChatMessagingService {
     };
     this._grants = createGrantOps({ ...shared, settlePending: (sourceId, operationId) => this._delivery.deliver(sourceId, operationId) });
     this._agent = createAgentOps({
-      ...shared, isRuleLive, getPrimarySessionId,
+      ...shared, isRuleLive, getPrimarySessionId, ownHelper, listOwnHelpers, helperPeer, listHelperPeers,
       getProjectName,
       runDelivery: (sourceId, operationId, created) => this._runDelivery(sourceId, operationId, created, created),
       projectOperation: (op) => this._project.projectOperation(op),
@@ -141,6 +147,16 @@ class ChatMessagingService {
   notify(sessionId) {
     this._notifier.notify(sessionId);
     try { this._notifyCoordination(sessionId); } catch { /* the rail refetches on its next signal */ }
+    for (const listener of this._mailListeners) {
+      try { listener(sessionId); } catch { /* a listener never breaks mail */ }
+    }
+  }
+
+  // Row 257 1D: `listener(sessionId)` after each durable mail write. -> unsubscribe.
+  onMailChanged(listener) {
+    if (typeof listener !== 'function') return () => {};
+    this._mailListeners.add(listener);
+    return () => this._mailListeners.delete(listener);
   }
 
   // ---- bridge ------------------------------------------------------------------
@@ -182,7 +198,9 @@ class ChatMessagingService {
     if (!destination.ok) return fail(destination.reason === 'not_found' ? 'recipient_deleted' : 'unavailable');
     if (destination.frozen) return fail('unavailable');
     if (destination.archived) return fail('recipient_archived');
-    if (!this._continuable(req.destination_session_id)) return fail('recipient_ineligible');
+    if (!this._continuable(req.destination_session_id) && !this._isOwnHelper(req.destination_session_id, req.source_session_id)) {
+      return fail('recipient_ineligible');
+    }
     const at = this._now();
     const envelope = E.buildUserEnvelope({
       message_id: this._createId(),
@@ -421,6 +439,7 @@ class ChatMessagingService {
   async createGrant(raw) { return this._grants.createGrant(raw); }
   async revokeGrant(raw) { return this._grants.revokeGrant(raw); }
   listAgentTargets(args) { return this._agent.listAgentTargets(args); }
+  listPeerTargets(args) { return this._agent.listPeerTargets(args); }
   agentPrepare(args) { return this._agent.agentPrepare(args); }
   agentSend(args) { return this._agent.agentSend(args); }
   agentCancel(args) { return this._agent.agentCancel(args); }
@@ -475,6 +494,7 @@ class ChatMessagingService {
   }
 
   dispose() {
+    this._mailListeners.clear();
     this._notifier.dispose();
     for (const entry of this._recovery.values()) if (entry.timer) this._clearTimer(entry.timer);
     this._recovery.clear();
@@ -486,6 +506,11 @@ class ChatMessagingService {
   _continuable(sessionId) {
     const summary = this._getSessionSummary(sessionId);
     try { return Boolean(summary) && this._isContinuable(summary) !== false; } catch { return false; }
+  }
+
+  // Row 257 1D: a helper session takes mail only from its own parent chat, while its turn has not ended.
+  _isOwnHelper(sessionId, sourceSessionId) {
+    try { return this._ownHelper(this._getSessionSummary(sessionId), sourceSessionId) === true; } catch { return false; }
   }
 
   _storeFailure(result) {

@@ -108,10 +108,10 @@ test('default session cancels file:// requests that name a remote host', () => {
   displayMediaSourceHandler.dispose();
 
   assert.equal(registrations.length, 1, 'one onBeforeRequest listener on the default session');
-  assert.deepEqual(registrations[0].filter.urls, ['file://*/*']);
+  assert.deepEqual(registrations[0].filter.urls, ['file://*/*', 'http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*']);
   const types = registrations[0].filter.types;
   assert.ok(types.includes('image') && types.includes('xhr') && types.includes('media'), 'leak-capable types filtered');
-  assert.ok(!types.includes('script') && !types.includes('stylesheet'), 'bundle loads skip the main-process hop');
+  assert.ok(types.includes('script') && types.includes('stylesheet'), 'remote scripts and stylesheets are filtered too (JB-250)');
   // Electron's WebRequestFilter vocabulary; any other token throws at registration.
   const electronFilterTypes = new Set(['mainFrame', 'subFrame', 'stylesheet', 'script', 'image', 'font', 'object',
     'xhr', 'ping', 'cspReport', 'media', 'webSocket']);
@@ -129,6 +129,11 @@ test('default session cancels file:// requests that name a remote host', () => {
   ]) {
     assert.deepEqual(decide(url), { cancel: true }, url);
   }
+  for (const resourceType of ['script', 'stylesheet']) {
+    let response;
+    registrations[0].listener({ url: 'file://attacker.example/share/x.js', resourceType }, (value) => { response = value; });
+    assert.deepEqual(response, { cancel: true }, `${resourceType} from a remote host is cancelled`);
+  }
   for (const url of [
     'file:///C:/x.png',
     'file://localhost/C:/x.png',
@@ -139,9 +144,26 @@ test('default session cancels file:// requests that name a remote host', () => {
   }
   assert.deepEqual(
     logs.filter((entry) => entry.event === 'session.remote_file_request_blocked').map((entry) => entry.data),
-    Array(4).fill({ resourceType: 'image' }),
+    [...Array(4).fill({ resourceType: 'image' }), { resourceType: 'script' }, { resourceType: 'stylesheet' }],
     'blocks are logged without the URL or host',
   );
+
+  // JB-423: no frame of the app window shows a web page, so one that asks for it is a preview trying to leave.
+  const ask = (url, resourceType) => {
+    let response;
+    registrations[0].listener({ url, resourceType }, (value) => { response = value; });
+    return response;
+  };
+  logs.length = 0;
+  for (const url of ['https://example.com/?data=secret', 'HTTP://127.0.0.1:3000/', 'wss://example.com/socket']) {
+    assert.deepEqual(ask(url, 'subFrame'), { cancel: true }, `subFrame ${url}`);
+  }
+  assert.deepEqual(logs.map((entry) => entry.event), Array(3).fill('session.frame_web_request_blocked'));
+  assert.equal(JSON.stringify(logs).includes('example.com'), false, 'the address is never logged');
+  assert.deepEqual(ask(pathToFileURL(path.resolve(__dirname, '..', 'mermaid-frame.html')).href, 'subFrame'), {});
+  for (const resourceType of ['mainFrame', 'xhr', 'image', 'webSocket']) {
+    assert.deepEqual(ask('https://example.com/x', resourceType), {}, `${resourceType} is left as it was`);
+  }
 });
 
 test('the microphone follows the dictation flag, including the Settings override (row 84)', () => {

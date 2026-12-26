@@ -187,6 +187,25 @@ test('the control names the model in each state, and the dot keeps its tone', as
   assert.equal(h.slot.querySelector('button').title, 'Model failed. Click for the engine and graphics memory.');
 });
 
+test('a settled push with no model names the unload, and leaves cloud and scripted engines alone', async (t) => {
+  let current = null;
+  const h = setup(t, async () => current);
+  const settled = { phase: 'ready', model_state: 'unloaded' };
+  const read = async (runtime) => {
+    current = { runtime: { ...runtime, lifecycle: { available: true, state: 'ready', model_state: 'ready' } } };
+    await h.controller.refresh({ silent: true });
+    h.controller.syncFromBackendStatus(settled);
+    const button = h.slot.querySelector('#workbenchHealthPillButton');
+    return { tone: button.dataset.healthTone, words: h.slot.querySelector('.workbench-health-pill-label')?.textContent };
+  };
+  const none = { tone: 'muted', words: 'No model loaded' };
+  assert.deepEqual(await read({ engine: 'ollama', model: 'qwen3:14b', model_loaded: true }), none, 'after Unload');
+  assert.deepEqual(await read({ engine: 'openai-compatible' }), none, 'a fresh start that never said model_loaded');
+  assert.deepEqual(await read({ engine: 'chatgpt', model: 'gpt-x', model_loaded: false, local_runtime: { model: { residency: 'remote' } } }),
+    { tone: 'success', words: 'ChatGPT · gpt-x' });
+  assert.deepEqual(await read({ engine: 'replay', model: 'mock-v1', model_loaded: true }), { tone: 'success', words: 'mock-v1' });
+});
+
 test('a long model name gives way and the load clock stays whole (gate 2026-12-12)', async (t) => {
   const { loadCascade, assertDeclares } = require('./helpers/css-cascade');
   let current = loadingSnapshot({ requested_model: 'qwen4-35b-a3b-ud-q4_k_xl', started_at: new Date(T0 - 5_000).toISOString() });

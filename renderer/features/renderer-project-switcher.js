@@ -456,6 +456,8 @@
       if (typeof workspaceRootService?.choose !== 'function') return null;
       const baseline = await captureBaseline();
       const outcome = await workspaceRootService.choose({ viaSwitcher: true });
+      const current = outcome?.noop === true ? currentProject() : null; // the folder picked is the open one
+      if (current) showToast(jt('projects.switcher.alreadyOpen', 'That folder is already the project "{name}", and it is open.', { name: labelFor(current.id) }), { tone: 'info', dedupeKey: 'projects:switched' });
       return afterTransition(outcome, { announceNew: true, baseline });
     }
 
@@ -485,6 +487,8 @@
       if (disposed) return result;
       if (result && result.ok === true) {
         await refresh({ force: true });
+        const folder = String(projectById(id)?.rootPath || '').split(/[\\/]/).filter(Boolean).pop();
+        if (folder && !disposed) showToast(jt('projects.locate.done', '{project} now uses {folder}.', { project: labelFor(id), folder }), { tone: 'info', dedupeKey: 'projects:located' });
         if (o.openAfter && !disposed) await openProjectAsWorkspace(id);
         return result;
       }
@@ -695,6 +699,8 @@
         const message = (lead || (ids.length === 1
           ? jt('projects.move.movedOne', 'Moved this chat to {name}.', { name })
           : jtn('projects.move.movedMany', moved, { count: moved, name }, 'Moved {count} chat to {name}.', 'Moved {count} chats to {name}.')))
+          + (target === GENERAL_PROJECT_ID && !outcome.moved.some((id) => keepsOwnFilesInGeneral(findSession(id) || {}))
+            ? ' ' + jt('projects.move.fileToolsOff', 'File tools are off there.') : '')
           + skippedSuffix(skipped);
         const undoAction = undo.length
           ? [{ id: 'undo-move', kind: 'secondary', label: jt('projects.move.undo', 'Undo'), onClick: () => undoMove(undo).catch(noop) }]
@@ -714,6 +720,11 @@
       });
       emitChanged('move');
       return outcome;
+    }
+
+    // On this computer a chat that began in General, or has not begun, keeps its files in a folder of its own.
+    function keepsOwnFilesInGeneral(session) {
+      return canCreateFromFolder() && (session.general_scratch_enabled === true || Number(session.message_count) === 0);
     }
 
     function moveRows(sessionIds) {
@@ -744,7 +755,9 @@
         return row;
       });
       const generalHere = origin === GENERAL_PROJECT_ID;
-      const generalDetail = jt('projects.switcher.generalDetail', 'no folder · file tools off');
+      const ownFiles = sessions.length > 0 && sessions.every(keepsOwnFilesInGeneral);
+      const generalDetail = ownFiles ? jt('projects.switcher.generalOwnFiles', 'no project folder · files stay with the chat')
+        : jt('projects.switcher.generalDetail', 'no folder · file tools off');
       rows.push({
         id: GENERAL_PROJECT_ID, kind: 'project', separatorBefore: true,
         label: labelFor(GENERAL_PROJECT_ID),

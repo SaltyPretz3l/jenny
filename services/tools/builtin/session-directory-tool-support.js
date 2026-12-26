@@ -32,6 +32,8 @@ const REFUSAL_SENTENCES = Object.freeze({
   root_missing: 'No project folder is open in the Workspace IDE, so the command did not run. Run it again without where, or ask the user to open the project first.',
   project_not_open: 'No project folder is open in the Workspace IDE, so the command did not run. Run it again without where, or ask the user to open the project first.',
   folder_changed: 'The folder on the approval card changed before the command ran, so it did not run. Call terminal_run again so the user approves the new folder.',
+  project_never_allows: 'The user never allows this command in the project this folder belongs to (Settings > Permissions), so it did not run. Do not try it another way; tell the user what you wanted to run.',
+  project_rule_changed: 'The project now asks before this command, so it did not run. Call terminal_run again so the user can approve it.',
   start_folder_unavailable: 'The start folder for your commands is not an existing folder, so the command did not run. Ask the user to choose one in Settings > Editor > Terminal.',
   no_terminal: 'No terminal is running, so there is no output to read. A command that failed to start already said so in its own result.',
   // terminal_read and terminal_run (row 178: a project chat runs only on its own project, carded every time).

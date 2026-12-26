@@ -583,3 +583,12 @@ test('Pin to board: shown for a person\'s message and a finished reply with text
   assert.equal(on({ id: '', role: 'user', content: 'no id' }).actions.pin.visible, false);
   assert.equal(on({ id: 'u2', role: 'user', content: '' }).actions.pin.visible, false);
 });
+
+test('a reply the user stopped keeps Regenerate on its hover row while it is the last reply', () => {
+  const stopped = { id: 'assistant_stop', role: 'assistant', status: 'error', terminal_subcode: 'user_cancel', content: 'partial' };
+  const tail = buildMessageActionModel(stopped, { resumeTailMessageId: 'assistant_stop' });
+  assert.deepEqual(tail.actions.regenerate, { visible: true, enabled: true, reason: '' });
+  assert.equal(buildMessageActionModel(stopped, { resumeTailMessageId: 'assistant_newer' }).actions.regenerate.visible, false);
+  assert.equal(buildMessageActionModel({ ...stopped, terminal_subcode: 'app_shutdown' },
+    { resumeTailMessageId: 'assistant_stop' }).actions.regenerate.visible, false);
+});

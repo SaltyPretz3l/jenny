@@ -4,9 +4,12 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import posixpath
 import re
 import subprocess
 import sys
+import tokenize
+import tomllib
 from collections.abc import Mapping
 from pathlib import Path
 from types import ModuleType
@@ -17,12 +20,37 @@ METRIC_NAMES = (
     "index_html_lines",
     "index_html_scripts",
     "raw_primitive_allowlist_budget",
-    "production_files_over_600",
     "production_files_over_900",
     "test_files_over_600",
     "slow_lane_files",
     "test_files_reading_stylesheet_text",
+    "python_complexity_escapes",
+    "raw_html_write_budget",
 )
+# Measured and printed, never failed: the 600-line count was retired as a ratchet on
+# 2026-12-20 (owner, row 263) in favour of python_complexity_escapes below.
+REPORTED_METRIC_NAMES = ("production_files_over_600",)
+REPORT_LINE_CAP = 600
+NEAR_CAP_LINES = 900
+# Ruff's function-size rules. An escape is one rule switched off for one file
+# (per-file-ignores or a file-level ruff directive) or for one line (inline noqa).
+# A prefix code (PLR, PLR09, C90, ALL) switches off every rule it starts, so it counts
+# once per function-size rule it covers. A bare noqa with no codes on a def line, or a
+# bare file-level ruff directive with no codes, switches off all three.
+COMPLEXITY_ESCAPE_CODES = frozenset({"C901", "PLR0912", "PLR0915"})
+NOQA_CODES_RE = re.compile(
+    r"\bnoqa\s*:\s*([A-Z][A-Z0-9]*(?:[\s,]+[A-Z][A-Z0-9]*)*)", re.IGNORECASE
+)
+# Ruff reads per-file ignores from `per-file-ignores` and `extend-per-file-ignores`, in the
+# `[tool.ruff]` / `[tool.ruff.lint]` tables of pyproject.toml and in the top level and
+# `[lint]` table of ruff.toml / .ruff.toml; patterns are relative to the declaring file.
+RUFF_CONFIG_NAMES = frozenset({"ruff.toml", ".ruff.toml"})
+PER_FILE_IGNORE_KEYS = ("per-file-ignores", "extend-per-file-ignores")
+BARE_NOQA_RE = re.compile(r"#\s*noqa\b(?!\s*:)", re.IGNORECASE)
+BARE_FILE_NOQA_RE = re.compile(r"#\s*(?:ruff|flake8)\s*:\s*noqa\b(?!\s*:)", re.IGNORECASE)
+DEF_LINE_RE = re.compile(r"^\s*(?:async\s+)?def\b")
+# Cheap prefilter before tokenizing: a bare noqa, or a noqa naming ALL or a C/P code or prefix.
+ESCAPE_CANDIDATE_RE = re.compile(r"noqa(?!\s*:)|noqa\s*:[^\n]*\b(?:ALL|C\w*|P\w*)\b", re.IGNORECASE)
 SLOW_LANE_RELATIVE_PATH = Path("tests/.slow-lane.json")
 # A test that opens a stylesheet by name and matches its text breaks when a rule moves or is
 # reformatted; tests/helpers/css-cascade.js gives it the parsed rule instead (row 241).
@@ -89,6 +117,16 @@ def _raw_primitive_allowlist_budget() -> int:
     return total
 
 
+def _raw_html_write_budget() -> int:
+    """Sum of the per-file raw HTML write baseline (check_raw_html_writes.py); 0 if absent."""
+    raw_html = _load_sibling("check_raw_html_writes.py")
+    raw_html.ROOT = ROOT
+    try:
+        return raw_html.baseline_total()
+    except FileNotFoundError:
+        return 0
+
+
 def _files_over_thresholds() -> tuple[int, int, int]:
     """Return (production files > 600, production files > 900, test files > 600)."""
     size_check = _load_sibling("check_file_size.py")
@@ -111,7 +149,7 @@ def _files_over_thresholds() -> tuple[int, int, int]:
             if size_check.should_skip(path):
                 continue
             line_count = _count_lines(path)
-            if line_count <= 600:
+            if line_count <= REPORT_LINE_CAP:
                 continue
 
             relative_path = path.relative_to(ROOT)
@@ -119,10 +157,134 @@ def _files_over_thresholds() -> tuple[int, int, int]:
                 test_count += 1
             else:
                 production_count += 1
-                if line_count > 900:
+                if line_count > NEAR_CAP_LINES:
                     production_near_cap_count += 1
 
     return production_count, production_near_cap_count, test_count
+
+
+def _git_ls_files(pathspec: str) -> list[Path] | None:
+    """Tracked and non-ignored untracked files matching ``pathspec``; None outside git."""
+    if not (ROOT / ".git").exists():
+        return None
+    try:
+        completed = subprocess.run(
+            ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", pathspec],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="surrogateescape",
+        )
+    except OSError:
+        return None
+    if completed.returncode != 0:
+        return None
+    candidates = (ROOT / name for name in completed.stdout.split("\0") if name)
+    return [path for path in candidates if path.is_file()]
+
+
+def _git_visible_python_files() -> list[Path]:
+    """Tracked and non-ignored untracked .py files; every .py file outside git."""
+    listed = _git_ls_files("*.py")
+    if listed is not None:
+        return listed
+    return [
+        path
+        for path in ROOT.rglob("*.py")
+        if not any(part.startswith(".") or part == "node_modules" for part in path.parts)
+    ]
+
+
+def _covered_targets(codes) -> set[str]:
+    """The function-size rules ``codes`` switch off, prefixes and ALL included."""
+    return {
+        target
+        for code in codes
+        for target in COMPLEXITY_ESCAPE_CODES
+        if code == "ALL" or target.startswith(code)
+    }
+
+
+def _covered_escape_codes(codes) -> int:
+    """How many function-size rules ``codes`` switch off, prefixes and ALL included."""
+    return len(_covered_targets(codes))
+
+
+def _escape_codes_in_comment(comment: str, *, on_def_line: bool = False) -> int:
+    if BARE_FILE_NOQA_RE.search(comment):
+        return len(COMPLEXITY_ESCAPE_CODES)
+    match = NOQA_CODES_RE.search(comment)
+    if match is None:
+        if on_def_line and BARE_NOQA_RE.search(comment):
+            return len(COMPLEXITY_ESCAPE_CODES)
+        return 0
+    return _covered_escape_codes(re.split(r"[\s,]+", match.group(1).strip().upper()))
+
+
+def _ruff_config_files() -> list[Path]:
+    """The root pyproject.toml plus every ruff.toml / .ruff.toml in the checked tree."""
+    found = [ROOT / "pyproject.toml"]
+    listed = _git_ls_files("*ruff.toml")
+    if listed is None:
+        listed = [
+            path
+            for path in ROOT.rglob("*ruff.toml")
+            if not any(
+                part.startswith(".") or part == "node_modules"
+                for part in path.relative_to(ROOT).parts[:-1]
+            )
+        ]
+    found.extend(sorted(path for path in listed if path.name in RUFF_CONFIG_NAMES))
+    return [path for path in found if path.is_file()]
+
+
+def _per_file_escapes() -> set[tuple[str, str]]:
+    """(file pattern from the repository root, rule) for each per-file ignore of a size rule."""
+    escapes: set[tuple[str, str]] = set()
+    for config_path in _ruff_config_files():
+        config = tomllib.loads(config_path.read_text(encoding="utf-8"))
+        if config_path.name == "pyproject.toml":
+            config = config.get("tool", {}).get("ruff", {})
+        config_dir = config_path.parent.relative_to(ROOT).as_posix()
+        for table in (config, config.get("lint", {})):
+            for key in PER_FILE_IGNORE_KEYS:
+                for pattern, codes in table.get(key, {}).items():
+                    resolved = posixpath.normpath(posixpath.join(config_dir, pattern))
+                    escapes.update((resolved, target) for target in _covered_targets(codes))
+    return escapes
+
+
+def _python_complexity_escapes() -> int:
+    """Per-file-ignore entries plus file-level and inline noqa for the function-size rules.
+
+    Comments are read with tokenize, so a noqa written inside a string does not count.
+    """
+    total = len(_per_file_escapes())
+    for path in _git_visible_python_files():
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        total += _escapes_in_source(text)
+    return total
+
+
+def _escapes_in_source(text: str) -> int:
+    if not ESCAPE_CANDIDATE_RE.search(text):
+        return 0
+    try:
+        tokens = list(tokenize.generate_tokens(iter(text.splitlines(keepends=True)).__next__))
+    except (tokenize.TokenError, SyntaxError):
+        return 0
+    total = 0
+    for token in tokens:
+        if token.type == tokenize.COMMENT:
+            total += _escape_codes_in_comment(
+                token.string, on_def_line=bool(DEF_LINE_RE.match(token.line))
+            )
+    return total
 
 
 def _slow_lane_files() -> int:
@@ -228,6 +390,8 @@ def measure_metrics() -> dict[str, int]:
         "test_files_over_600": test_count,
         "slow_lane_files": _slow_lane_files(),
         "test_files_reading_stylesheet_text": _test_files_reading_stylesheet_text(),
+        "python_complexity_escapes": _python_complexity_escapes(),
+        "raw_html_write_budget": _raw_html_write_budget(),
     }
 
 
@@ -303,6 +467,9 @@ def main() -> int:
                 "lower the baseline in the same commit and record it in "
                 f"{HISTORY_RELATIVE_PATH.as_posix()}"
             )
+
+    for metric in REPORTED_METRIC_NAMES:
+        print(f"REPORT: {metric}: {current_metrics[metric]} (reported, not a ratchet)")
 
     if failures:
         print("FAIL: complexity ratchet increased")

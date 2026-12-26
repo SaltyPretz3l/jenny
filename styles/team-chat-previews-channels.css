@@ -2,7 +2,7 @@
 /* The name of a text or code file is a button: the primary colour, the link colour and underline on hover only. */
 .team-file__open {
   overflow: hidden;
-  max-inline-size: 360px;
+  max-inline-size: min(360px, 100%);
   padding: 0;
   border: 0;
   background: none;
@@ -26,14 +26,14 @@
   border-radius: 2px;
 }
 
-/* The peek: three lines of room from its first draw, mono and muted, no box; the last line fades. */
+/* The peek: three lines of room from its first draw, under the card's name, mono and muted; the last line fades. */
 .team-peek {
   display: block;
   box-sizing: content-box;
   block-size: calc(3 * 1.45em);
-  max-inline-size: min(560px, 100%);
+  max-inline-size: min(560px, 100% - 45px); /* its own indent: the card's edge, its sheet and the gap */
   margin: 0;
-  margin-inline-start: 28px;
+  margin-inline-start: 45px;
   padding: 0;
   overflow: hidden;
   border: 0;
@@ -242,7 +242,17 @@
 }
 
 .team-composer .team-staged .attachment-chip {
+  min-height: 56px;
+  padding-inline-start: 6px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
   box-shadow: none;
+}
+
+.team-composer .team-staged .attachment-chip-preview {
+  inline-size: 56px;
+  block-size: 44px;
 }
 
 .team-staged__glyph {

@@ -108,7 +108,7 @@ test('the four row kinds, in order, with a row per provider that has routing', a
   assert.deepEqual(titles(h), ['New chats', "Jenny's own chat", 'Scheduled checks', 'Helpers under ChatGPT chats', 'Local helper']);
   assert.match(h.q('#modelRoleDefaultHelp').textContent, /Always a model on this PC\.$/);
   assert.match(h.q('#modelRoleCheckHelp').textContent, /Models under 7B can't run checks/);
-  assert.equal(h.q('#modelRoleHelper-chatgptHelp').textContent, 'The model a ChatGPT chat hands side work to.');
+  assert.equal(h.q('#modelRoleHelper-chatgptHelp').textContent, 'The model that ChatGPT chats hand side work to.');
   assert.equal(h.select('modelRoleDefault').getAttribute('aria-describedby'), 'modelRoleDefaultHelp');
   assert.equal(h.dom.window.document.querySelectorAll('#modelRolesList select').length, 5);
 });
@@ -359,6 +359,11 @@ test('a group with no models is left out, and an engine that cannot run a model 
   const select = h.select('modelRoleLocalHelper');
   assert.deepEqual(Array.from(select.querySelectorAll('optgroup'), (group) => group.label), ['llama-server']);
   assert.equal(optionOf(select, 'llama-server|x.gguf').textContent, 'X · llama-server can’t run this model');
+  const pin = harness(withLocal({}, undefined, { localSubagentEngineModels: { ninfer: [{ model: 'p', label: 'P', eligible: false, reason: 'not_downloaded' }], 'llama-server': LOCAL_MODELS['llama-server'] } }));
+  t.after(() => pin.cleanup());
+  await pin.mount();
+  const greyed = optionOf(pin.select('modelRoleLocalHelper'), 'ninfer|p');
+  assert.deepEqual([greyed.textContent, greyed.disabled], ['P · not downloaded', true]);
 });
 
 test('a saved pick that no list holds is appended last, disabled and selected', async (t) => {
@@ -403,12 +408,13 @@ test('each reason that disables the Local helper, in the order decide() checks t
   await off.mount();
   assert.equal(off.select('modelRoleLocalHelper').disabled, true);
   assert.match(reasonOf(off), /^Turn on "Delegated research" in Tools to use this\./);
-  const empty = harness(withLocal({ reason: 'not_picked' }, undefined, { localSubagentEngineModels: { ninfer: [{ model: 'big:70b', label: 'Big', eligible: false, reason: 'cannot_run' }], 'llama-server': [] } }));
-  t.after(() => empty.cleanup());
-  await empty.mount();
-  assert.equal(empty.select('modelRoleLocalHelper').disabled, true);
-  assert.match(reasonOf(empty), /^No model on this PC runs on NInfer or llama-server\. Add one in Models to use this\./);
-  assert.match(reasonOf(empty), /A model on this PC that cloud chats can hand/, 'the help stays for screen readers');
+  for (const [why, text] of [['cannot_run', 'No model on this PC runs on NInfer or llama-server. Add one in Models to use this.'], ['not_downloaded', 'Big is not downloaded. Download it in Models to use this.']]) {
+    const empty = harness(withLocal({ reason: 'not_picked' }, undefined, { localSubagentEngineModels: { ninfer: [{ model: 'big:70b', label: 'Big', eligible: false, reason: why }], 'llama-server': [] } }));
+    t.after(() => empty.cleanup());
+    await empty.mount();
+    assert.equal(empty.select('modelRoleLocalHelper').disabled, true);
+    assert.ok(reasonOf(empty).startsWith(text) && reasonOf(empty).includes('A model on this PC that cloud chats can hand'), 'the reason, then the help for screen readers');
+  }
   const picked = harness(withLocal({ reason: 'stopped' }, { engine: 'ninfer', model: 'big:70b' }, { localSubagentEngineModels: { ninfer: [{ model: 'big:70b', label: 'Big', eligible: false, reason: 'cannot_run' }], 'llama-server': [] } }));
   t.after(() => picked.cleanup());
   await picked.mount();
@@ -437,6 +443,10 @@ test('the Local helper line: its dot tone and sentence for each state', async (t
     assert.equal(h.line('modelRoleLocalHelper').querySelector('.mp-dot').getAttribute('aria-hidden'), 'true');
     assert.equal(h.line('modelRoleLocalHelper').getAttribute('data-tone'), status.reason === 'model_unavailable' ? 'failed' : null, status.reason);
   }
+  const unpicked = harness(withLocal({ reason: 'primary_local' }));
+  t.after(() => unpicked.cleanup());
+  await unpicked.mount();
+  assert.equal(unpicked.line('modelRoleLocalHelper')?.textContent || '', '', 'nothing picked: no sentence with an engine missing from it');
   const none = harness(withLocal({ reason: 'not_picked' }));
   t.after(() => none.cleanup());
   await none.mount();

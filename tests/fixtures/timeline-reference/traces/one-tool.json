@@ -1,0 +1,1901 @@
+{
+  "payloads": [
+    {
+      "type": "started",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>"
+    },
+    {
+      "type": "thinking_status",
+      "text": "Starting iteration 1/100000...",
+      "thinkingId": "think_<stream-1>_iter1",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 1,
+      "sequenceEnd": 1,
+      "channel": "control",
+      "channelSequence": 1,
+      "channelSequenceEnd": 1,
+      "phase": {
+        "thinkingId": "think_<stream-1>_iter1"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "phase_started",
+      "phaseId": "phase_reasoning_<stream-1>_iter1_1",
+      "phaseKind": "reasoning",
+      "iteration": 1,
+      "thinkingId": "think_<stream-1>_iter1",
+      "toolCallId": "",
+      "toolName": "",
+      "summary": "Reasoning through the turn",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 2,
+      "sequenceEnd": 2,
+      "channel": "phase",
+      "channelSequence": 1,
+      "channelSequenceEnd": 1,
+      "phase": {
+        "phaseId": "phase_reasoning_<stream-1>_iter1_1",
+        "phaseKind": "reasoning",
+        "iteration": 1,
+        "thinkingId": "think_<stream-1>_iter1",
+        "summary": "Reasoning through the turn"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "delta",
+      "content": "",
+      "aggregate": "",
+      "aggregateLength": 0,
+      "reasoning": {
+        "source": "provider",
+        "entriesDelta": [
+          {
+            "id": "<entry-1>",
+            "text": "The file is named.",
+            "timestamp": "<time>",
+            "thinkingId": "think_<stream-1>_iter1"
+          }
+        ],
+        "summary": "Reasoning through the turn"
+      },
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 4,
+      "sequenceEnd": 4,
+      "channel": "reasoning",
+      "channelSequence": 2,
+      "channelSequenceEnd": 2,
+      "phase": {
+        "phaseId": "phase_reasoning_<stream-1>_iter1_1",
+        "phaseKind": "reasoning",
+        "thinkingId": "think_<stream-1>_iter1",
+        "summary": "Reasoning through the turn"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "phase_completed",
+      "phaseId": "phase_reasoning_<stream-1>_iter1_1",
+      "phaseKind": "reasoning",
+      "iteration": 1,
+      "thinkingId": "think_<stream-1>_iter1",
+      "toolCallId": "",
+      "toolName": "",
+      "summary": "Reasoning through the turn",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 5,
+      "sequenceEnd": 5,
+      "channel": "phase",
+      "channelSequence": 2,
+      "channelSequenceEnd": 2,
+      "phase": {
+        "phaseId": "phase_reasoning_<stream-1>_iter1_1",
+        "phaseKind": "reasoning",
+        "iteration": 1,
+        "thinkingId": "think_<stream-1>_iter1",
+        "summary": "Reasoning through the turn"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "phase_started",
+      "phaseId": "phase_text_<stream-1>_iter1_2",
+      "phaseKind": "text",
+      "iteration": 1,
+      "thinkingId": "",
+      "toolCallId": "",
+      "toolName": "",
+      "summary": "Writing response",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 6,
+      "sequenceEnd": 6,
+      "channel": "phase",
+      "channelSequence": 3,
+      "channelSequenceEnd": 3,
+      "phase": {
+        "phaseId": "phase_text_<stream-1>_iter1_2",
+        "phaseKind": "text",
+        "iteration": 1,
+        "summary": "Writing response"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "delta",
+      "content": "Let me read it.",
+      "aggregate": "Let me read it.",
+      "aggregateLength": 15,
+      "tokenSequence": 2,
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 8,
+      "sequenceEnd": 8,
+      "channel": "response",
+      "channelSequence": 2,
+      "channelSequenceEnd": 2,
+      "phase": {
+        "phaseId": "phase_text_<stream-1>_iter1_2",
+        "phaseKind": "text",
+        "iteration": 1,
+        "summary": "Writing response"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "phase_completed",
+      "phaseId": "phase_text_<stream-1>_iter1_2",
+      "phaseKind": "text",
+      "iteration": 1,
+      "thinkingId": "",
+      "toolCallId": "",
+      "toolName": "",
+      "summary": "Writing response",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 9,
+      "sequenceEnd": 9,
+      "channel": "phase",
+      "channelSequence": 4,
+      "channelSequenceEnd": 4,
+      "phase": {
+        "phaseId": "phase_text_<stream-1>_iter1_2",
+        "phaseKind": "text",
+        "iteration": 1,
+        "summary": "Writing response"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "phase_started",
+      "phaseId": "phase_tool_use_<stream-1>_call_read",
+      "phaseKind": "tool_use",
+      "iteration": 1,
+      "thinkingId": "",
+      "toolCallId": "call_read",
+      "toolName": "read_file",
+      "summary": "Running read_file",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 10,
+      "sequenceEnd": 10,
+      "channel": "phase",
+      "channelSequence": 5,
+      "channelSequenceEnd": 5,
+      "phase": {
+        "phaseId": "phase_tool_use_<stream-1>_call_read",
+        "phaseKind": "tool_use",
+        "iteration": 1,
+        "toolCallId": "call_read",
+        "toolName": "read_file",
+        "summary": "Running read_file"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "tool_use",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "next_assistant_message_id": "assistant_<stream-1>_seg1",
+      "callId": "call_read",
+      "toolName": "read_file",
+      "input": {
+        "path": "notes/plan.txt"
+      },
+      "summary": "Read notes/plan.txt",
+      "status": "running"
+    },
+    {
+      "type": "phase_completed",
+      "phaseId": "phase_tool_use_<stream-1>_call_read",
+      "phaseKind": "tool_use",
+      "iteration": 1,
+      "thinkingId": "",
+      "toolCallId": "call_read",
+      "toolName": "read_file",
+      "summary": "Finished read_file",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 11,
+      "sequenceEnd": 11,
+      "channel": "phase",
+      "channelSequence": 6,
+      "channelSequenceEnd": 6,
+      "phase": {
+        "phaseId": "phase_tool_use_<stream-1>_call_read",
+        "phaseKind": "tool_use",
+        "iteration": 1,
+        "toolCallId": "call_read",
+        "toolName": "read_file",
+        "summary": "Finished read_file"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "phase_started",
+      "phaseId": "phase_tool_result_<stream-1>_call_read",
+      "phaseKind": "tool_result",
+      "iteration": 1,
+      "thinkingId": "",
+      "toolCallId": "call_read",
+      "toolName": "read_file",
+      "summary": "Reading read_file result",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 12,
+      "sequenceEnd": 12,
+      "channel": "phase",
+      "channelSequence": 7,
+      "channelSequenceEnd": 7,
+      "phase": {
+        "phaseId": "phase_tool_result_<stream-1>_call_read",
+        "phaseKind": "tool_result",
+        "iteration": 1,
+        "toolCallId": "call_read",
+        "toolName": "read_file",
+        "summary": "Reading read_file result"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "tool_result",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "callId": "call_read",
+      "toolName": "read_file",
+      "input": {
+        "path": "notes/plan.txt"
+      },
+      "content": "First line of the plan.",
+      "summary": "Read notes/plan.txt",
+      "isError": false,
+      "approvalState": "auto",
+      "durationMs": "<duration>",
+      "generatedArtifacts": [],
+      "errorCode": "",
+      "metadata": {
+        "trace_id": "<stream-1>",
+        "late_events": []
+      }
+    },
+    {
+      "type": "tool_result",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "callId": "call_read",
+      "toolName": "read_file",
+      "input": {
+        "path": "notes/plan.txt"
+      },
+      "content": "First line of the plan.",
+      "summary": "Read notes/plan.txt",
+      "isError": false,
+      "approvalState": "auto",
+      "durationMs": "<duration>",
+      "generatedArtifacts": [],
+      "errorCode": "",
+      "metadata": {
+        "late_events": []
+      }
+    },
+    {
+      "type": "phase_completed",
+      "phaseId": "phase_tool_result_<stream-1>_call_read",
+      "phaseKind": "tool_result",
+      "iteration": 1,
+      "thinkingId": "",
+      "toolCallId": "call_read",
+      "toolName": "read_file",
+      "summary": "Recorded read_file result",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 13,
+      "sequenceEnd": 13,
+      "channel": "phase",
+      "channelSequence": 8,
+      "channelSequenceEnd": 8,
+      "phase": {
+        "phaseId": "phase_tool_result_<stream-1>_call_read",
+        "phaseKind": "tool_result",
+        "iteration": 1,
+        "toolCallId": "call_read",
+        "toolName": "read_file",
+        "summary": "Recorded read_file result"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "stream_reset",
+      "reason": "tool_continuation",
+      "next_assistant_message_id": "assistant_<stream-1>_seg1",
+      "preserve_prior_segments": true,
+      "discard_scope": "none",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 14,
+      "sequenceEnd": 14,
+      "channel": "control",
+      "channelSequence": 2,
+      "channelSequenceEnd": 2,
+      "phase": null,
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "thinking_status",
+      "text": "Starting iteration 2/100000...",
+      "thinkingId": "think_<stream-1>_iter2",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 15,
+      "sequenceEnd": 15,
+      "channel": "control",
+      "channelSequence": 3,
+      "channelSequenceEnd": 3,
+      "phase": {
+        "thinkingId": "think_<stream-1>_iter2"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "phase_started",
+      "phaseId": "phase_text_<stream-1>_iter2_1",
+      "phaseKind": "text",
+      "iteration": 2,
+      "thinkingId": "",
+      "toolCallId": "",
+      "toolName": "",
+      "summary": "Writing response",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 16,
+      "sequenceEnd": 16,
+      "channel": "phase",
+      "channelSequence": 9,
+      "channelSequenceEnd": 9,
+      "phase": {
+        "phaseId": "phase_text_<stream-1>_iter2_1",
+        "phaseKind": "text",
+        "iteration": 2,
+        "summary": "Writing response"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "delta",
+      "content": "The plan has one line.",
+      "aggregate": "The plan has one line.",
+      "aggregateLength": 22,
+      "tokenSequence": 2,
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 18,
+      "sequenceEnd": 18,
+      "channel": "response",
+      "channelSequence": 4,
+      "channelSequenceEnd": 4,
+      "phase": {
+        "phaseId": "phase_text_<stream-1>_iter2_1",
+        "phaseKind": "text",
+        "iteration": 2,
+        "summary": "Writing response"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "phase_completed",
+      "phaseId": "phase_text_<stream-1>_iter2_1",
+      "phaseKind": "text",
+      "iteration": 2,
+      "thinkingId": "",
+      "toolCallId": "",
+      "toolName": "",
+      "summary": "Writing response",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 19,
+      "sequenceEnd": 19,
+      "channel": "phase",
+      "channelSequence": 10,
+      "channelSequenceEnd": 10,
+      "phase": {
+        "phaseId": "phase_text_<stream-1>_iter2_1",
+        "phaseKind": "text",
+        "iteration": 2,
+        "summary": "Writing response"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "thinking_status",
+      "text": "",
+      "thinkingId": "",
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "sequence": 20,
+      "sequenceEnd": 20,
+      "channel": "control",
+      "channelSequence": 4,
+      "channelSequenceEnd": 4,
+      "phase": {
+        "phaseId": "phase_text_<stream-1>_iter2_1",
+        "phaseKind": "text",
+        "iteration": 2,
+        "summary": "Writing response"
+      },
+      "emittedAtMs": "<clock>"
+    },
+    {
+      "type": "complete",
+      "content": "The plan has one line.",
+      "usage": {
+        "input_tokens": 1200,
+        "output_tokens": 40,
+        "total_tokens": 1240,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+        "cache_creation_1h_input_tokens": 0,
+        "estimated": false,
+        "context_tokens_estimate": 0,
+        "context_used_tokens": 1200,
+        "context_used_source": "provider",
+        "context_window": 32768,
+        "last_request_input_tokens": 1200,
+        "compact_threshold_tokens": 0,
+        "cost_usd": null,
+        "cost_source": "unavailable",
+        "model": "replay-model",
+        "provider": "replay"
+      },
+      "streamId": "<stream-1>",
+      "sessionId": "<session-1>",
+      "model": "replay-model",
+      "requestId": "<stream-1>",
+      "turnId": "<turn-1>",
+      "runtimeAdmission": {
+        "work_id": "<work-1>",
+        "turn_id": "<turn-1>",
+        "session_id": "<session-1>",
+        "stream_id": "<stream-1>",
+        "user_message_id": "user_<stream-1>",
+        "idempotency_key": "<receipt-1>"
+      },
+      "traceId": "<stream-1>",
+      "trace_id": "<stream-1>",
+      "canonicalTurnEvents": [
+        {
+          "event_id": "<turn-1>:user_prompt:0",
+          "turn_id": "<turn-1>",
+          "kind": "user_prompt",
+          "status": "",
+          "primary_message_id": "user_<stream-1>",
+          "source_message_ids": [
+            "user_<stream-1>"
+          ],
+          "target_message_id": "",
+          "tool_call_id": "",
+          "segment_group_index": null,
+          "phase_id": "",
+          "started_at": "<time>",
+          "completed_at": "<time>",
+          "payload": {
+            "content": "Read the plan.",
+            "attachments": []
+          }
+        },
+        {
+          "event_id": "<stream-1>:reasoning_phase:live:0",
+          "turn_id": "<turn-1>",
+          "kind": "reasoning_phase",
+          "status": "completed",
+          "primary_message_id": "assistant_<stream-1>_seg0",
+          "source_message_ids": [
+            "assistant_<stream-1>_seg0"
+          ],
+          "target_message_id": "",
+          "tool_call_id": "",
+          "segment_group_index": 0,
+          "phase_id": "phase_reasoning_<stream-1>_iter1_1",
+          "started_at": "<time>",
+          "completed_at": "<time>",
+          "payload": {
+            "phase_id": "phase_reasoning_<stream-1>_iter1_1",
+            "phase_kind": "reasoning",
+            "thinking_id": "think_<stream-1>_iter1",
+            "summary": "Reasoning through the turn",
+            "render_collapsed": false,
+            "entries": [
+              {
+                "id": "<entry-1>",
+                "text": "The file is named.",
+                "timestamp": "<time>",
+                "thinkingId": "think_<stream-1>_iter1"
+              }
+            ],
+            "chunk_count": 2,
+            "completed": true
+          }
+        },
+        {
+          "event_id": "<stream-1>:assistant_text_segment:live:0",
+          "turn_id": "<turn-1>",
+          "kind": "assistant_text_segment",
+          "status": "completed",
+          "primary_message_id": "assistant_<stream-1>_seg0",
+          "source_message_ids": [
+            "assistant_<stream-1>_seg0"
+          ],
+          "target_message_id": "",
+          "tool_call_id": "",
+          "segment_group_index": 0,
+          "phase_id": "phase_text_<stream-1>_iter1_2",
+          "started_at": "<time>",
+          "completed_at": "<time>",
+          "payload": {
+            "segment_id": "segment_<stream-1>_1",
+            "phase_id": "phase_text_<stream-1>_iter1_2",
+            "text": "Let me read it.",
+            "segment_index": 0,
+            "assistant_phase": "commentary"
+          }
+        },
+        {
+          "event_id": "<stream-1>:canonical:12",
+          "turn_id": "<turn-1>",
+          "kind": "tool_executing",
+          "status": "running",
+          "primary_message_id": "tool_use_<stream-1>_call_read",
+          "source_message_ids": [
+            "tool_use_<stream-1>_call_read"
+          ],
+          "target_message_id": "",
+          "tool_call_id": "call_read",
+          "segment_group_index": 0,
+          "phase_id": "",
+          "started_at": "<time>",
+          "completed_at": "<time>",
+          "payload": {
+            "tool_name": "read_file",
+            "tool_input": {
+              "path": "notes/plan.txt"
+            },
+            "trace_id": "<stream-1>",
+            "canonical_event_type": "tool_execution_started",
+            "canonical_part_id": "<turn-1>:tool_part:12",
+            "canonical_seq": 12
+          }
+        },
+        {
+          "event_id": "<stream-1>:canonical:15",
+          "turn_id": "<turn-1>",
+          "kind": "tool_result",
+          "status": "completed",
+          "primary_message_id": "tool_result_<stream-1>_call_read",
+          "source_message_ids": [
+            "tool_result_<stream-1>_call_read"
+          ],
+          "target_message_id": "",
+          "tool_call_id": "call_read",
+          "segment_group_index": 0,
+          "phase_id": "",
+          "started_at": "<time>",
+          "completed_at": "<time>",
+          "payload": {
+            "tool_name": "read_file",
+            "success": true,
+            "tool_output_summary": "First line of the plan.",
+            "content_type": "text",
+            "tool_input": {
+              "path": "notes/plan.txt"
+            },
+            "trace_id": "<stream-1>",
+            "canonical_event_type": "tool_execution_completed",
+            "canonical_part_id": "<turn-1>:tool_part:15",
+            "canonical_seq": 15
+          }
+        },
+        {
+          "event_id": "<stream-1>:canonical:23",
+          "turn_id": "<turn-1>",
+          "kind": "assistant_text_segment",
+          "status": "",
+          "primary_message_id": "assistant_<stream-1>_seg1",
+          "source_message_ids": [
+            "assistant_<stream-1>_seg1"
+          ],
+          "target_message_id": "",
+          "tool_call_id": "",
+          "segment_group_index": 0,
+          "phase_id": "",
+          "started_at": "<time>",
+          "completed_at": "<time>",
+          "payload": {
+            "text": "The plan has one line.",
+            "assistant_phase": "final_answer",
+            "segment_id": "assistant_<stream-1>_seg_0",
+            "segment_group_index": 0,
+            "completion_source": "model",
+            "trace_id": "<stream-1>",
+            "canonical_event_type": "text_part_completed",
+            "canonical_part_id": "<turn-1>:text_part:23",
+            "canonical_seq": 23
+          }
+        },
+        {
+          "event_id": "<turn-1>:tool_use:0",
+          "turn_id": "<turn-1>",
+          "kind": "tool_use",
+          "status": "completed",
+          "primary_message_id": "tool_use_<stream-1>_call_read",
+          "source_message_ids": [
+            "tool_use_<stream-1>_call_read"
+          ],
+          "target_message_id": "",
+          "tool_call_id": "call_read",
+          "segment_group_index": null,
+          "phase_id": "",
+          "started_at": "<time>",
+          "completed_at": "<time>",
+          "payload": {
+            "tool_name": "read_file",
+            "input": {
+              "path": "notes/plan.txt"
+            },
+            "input_json": "{\"path\":\"notes/plan.txt\"}",
+            "approval_state": "auto",
+            "summary": "Read notes/plan.txt",
+            "parent_stream_id": "<stream-1>"
+          }
+        }
+      ],
+      "terminalStatus": "complete",
+      "durability": {
+        "state": "saved",
+        "reason": null,
+        "repairDurable": null,
+        "artifactId": null
+      }
+    }
+  ],
+  "checkpoints": [
+    {
+      "after": "started",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "row",
+          "row_id": "row:<receipt-2>:user_prompt:0",
+          "turn_id": "<receipt-2>",
+          "message_id": "user_<receipt-2>",
+          "text": "Read the plan."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "thinking_status",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Read the plan."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "phase_started",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Read the plan."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "phase_completed",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Read the plan."
+        },
+        {
+          "kind": "reasoning",
+          "drawn_from": "row",
+          "row_id": "row:reasoning:<turn-1>:phase_reasoning_<stream-1>_iter1_1",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "phase_id": "phase_reasoning_<stream-1>_iter1_1",
+          "completed": true,
+          "text": "The file is named."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "phase_started",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Read the plan."
+        },
+        {
+          "kind": "reasoning",
+          "drawn_from": "row",
+          "row_id": "row:reasoning:<turn-1>:phase_reasoning_<stream-1>_iter1_1",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "phase_id": "phase_reasoning_<stream-1>_iter1_1",
+          "completed": true,
+          "text": "The file is named."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "phase_completed",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Read the plan."
+        },
+        {
+          "kind": "reasoning",
+          "drawn_from": "row",
+          "row_id": "row:reasoning:<turn-1>:phase_reasoning_<stream-1>_iter1_1",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "phase_id": "phase_reasoning_<stream-1>_iter1_1",
+          "completed": true,
+          "text": "The file is named."
+        },
+        {
+          "kind": "assistant_text",
+          "drawn_from": "row",
+          "row_id": "row:assistant_text:<turn-1>:0",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "assistant_phase": "final_answer",
+          "segment": 0,
+          "text": "Let me read it."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "phase_started",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Read the plan."
+        },
+        {
+          "kind": "reasoning",
+          "drawn_from": "row",
+          "row_id": "row:reasoning:<turn-1>:phase_reasoning_<stream-1>_iter1_1",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "phase_id": "phase_reasoning_<stream-1>_iter1_1",
+          "completed": true,
+          "text": "The file is named."
+        },
+        {
+          "kind": "assistant_text",
+          "drawn_from": "row",
+          "row_id": "row:assistant_text:<turn-1>:0",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "assistant_phase": "final_answer",
+          "segment": 0,
+          "text": "Let me read it."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "tool_use",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Read the plan."
+        },
+        {
+          "kind": "reasoning",
+          "drawn_from": "row",
+          "row_id": "row:reasoning:<turn-1>:phase_reasoning_<stream-1>_iter1_1",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "phase_id": "phase_reasoning_<stream-1>_iter1_1",
+          "completed": true,
+          "text": "The file is named."
+        },
+        {
+          "kind": "assistant_text",
+          "drawn_from": "row",
+          "row_id": "row:assistant_text:<turn-1>:0",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "assistant_phase": "commentary",
+          "segment": 0,
+          "text": "Let me read it."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_read",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_read",
+          "tool_call_id": "call_read",
+          "status": "running",
+          "tool_name": "read_file",
+          "duplicate_tool_use_count": 0,
+          "input": "{\"path\":\"notes/plan.txt\"}"
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "phase_completed",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Read the plan."
+        },
+        {
+          "kind": "reasoning",
+          "drawn_from": "row",
+          "row_id": "row:reasoning:<turn-1>:phase_reasoning_<stream-1>_iter1_1",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "phase_id": "phase_reasoning_<stream-1>_iter1_1",
+          "completed": true,
+          "text": "The file is named."
+        },
+        {
+          "kind": "assistant_text",
+          "drawn_from": "row",
+          "row_id": "row:assistant_text:<turn-1>:0",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "assistant_phase": "commentary",
+          "segment": 0,
+          "text": "Let me read it."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_read",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_read",
+          "tool_call_id": "call_read",
+          "status": "running",
+          "tool_name": "read_file",
+          "duplicate_tool_use_count": 0,
+          "input": "{\"path\":\"notes/plan.txt\"}"
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "phase_started",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Read the plan."
+        },
+        {
+          "kind": "reasoning",
+          "drawn_from": "row",
+          "row_id": "row:reasoning:<turn-1>:phase_reasoning_<stream-1>_iter1_1",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "phase_id": "phase_reasoning_<stream-1>_iter1_1",
+          "completed": true,
+          "text": "The file is named."
+        },
+        {
+          "kind": "assistant_text",
+          "drawn_from": "row",
+          "row_id": "row:assistant_text:<turn-1>:0",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "assistant_phase": "commentary",
+          "segment": 0,
+          "text": "Let me read it."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_read",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_read",
+          "tool_call_id": "call_read",
+          "status": "running",
+          "tool_name": "read_file",
+          "duplicate_tool_use_count": 0,
+          "input": "{\"path\":\"notes/plan.txt\"}"
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "tool_result",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Read the plan."
+        },
+        {
+          "kind": "reasoning",
+          "drawn_from": "row",
+          "row_id": "row:reasoning:<turn-1>:phase_reasoning_<stream-1>_iter1_1",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "phase_id": "phase_reasoning_<stream-1>_iter1_1",
+          "completed": true,
+          "text": "The file is named."
+        },
+        {
+          "kind": "assistant_text",
+          "drawn_from": "row",
+          "row_id": "row:assistant_text:<turn-1>:0",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "assistant_phase": "commentary",
+          "segment": 0,
+          "text": "Let me read it."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_read",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_read",
+          "tool_call_id": "call_read",
+          "status": "completed",
+          "tool_name": "read_file",
+          "duplicate_tool_use_count": 0,
+          "input": "{\"path\":\"notes/plan.txt\"}",
+          "text": "First line of the plan."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "tool_result",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Read the plan."
+        },
+        {
+          "kind": "reasoning",
+          "drawn_from": "row",
+          "row_id": "row:reasoning:<turn-1>:phase_reasoning_<stream-1>_iter1_1",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "phase_id": "phase_reasoning_<stream-1>_iter1_1",
+          "completed": true,
+          "text": "The file is named."
+        },
+        {
+          "kind": "assistant_text",
+          "drawn_from": "row",
+          "row_id": "row:assistant_text:<turn-1>:0",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "assistant_phase": "commentary",
+          "segment": 0,
+          "text": "Let me read it."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_read",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_read",
+          "tool_call_id": "call_read",
+          "status": "completed",
+          "tool_name": "read_file",
+          "duplicate_tool_use_count": 0,
+          "input": "{\"path\":\"notes/plan.txt\"}",
+          "text": "First line of the plan."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "phase_completed",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Read the plan."
+        },
+        {
+          "kind": "reasoning",
+          "drawn_from": "row",
+          "row_id": "row:reasoning:<turn-1>:phase_reasoning_<stream-1>_iter1_1",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "phase_id": "phase_reasoning_<stream-1>_iter1_1",
+          "completed": true,
+          "text": "The file is named."
+        },
+        {
+          "kind": "assistant_text",
+          "drawn_from": "row",
+          "row_id": "row:assistant_text:<turn-1>:0",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "assistant_phase": "commentary",
+          "segment": 0,
+          "text": "Let me read it."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_read",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_read",
+          "tool_call_id": "call_read",
+          "status": "completed",
+          "tool_name": "read_file",
+          "duplicate_tool_use_count": 0,
+          "input": "{\"path\":\"notes/plan.txt\"}",
+          "text": "First line of the plan."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "stream_reset",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Read the plan."
+        },
+        {
+          "kind": "reasoning",
+          "drawn_from": "row",
+          "row_id": "row:reasoning:<turn-1>:phase_reasoning_<stream-1>_iter1_1",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "phase_id": "phase_reasoning_<stream-1>_iter1_1",
+          "completed": true,
+          "text": "The file is named."
+        },
+        {
+          "kind": "assistant_text",
+          "drawn_from": "row",
+          "row_id": "row:assistant_text:<turn-1>:0",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "assistant_phase": "commentary",
+          "segment": 0,
+          "text": "Let me read it."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_read",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_read",
+          "tool_call_id": "call_read",
+          "status": "completed",
+          "tool_name": "read_file",
+          "duplicate_tool_use_count": 0,
+          "input": "{\"path\":\"notes/plan.txt\"}",
+          "text": "First line of the plan."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "thinking_status",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Read the plan."
+        },
+        {
+          "kind": "reasoning",
+          "drawn_from": "row",
+          "row_id": "row:reasoning:<turn-1>:phase_reasoning_<stream-1>_iter1_1",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "phase_id": "phase_reasoning_<stream-1>_iter1_1",
+          "completed": true,
+          "text": "The file is named."
+        },
+        {
+          "kind": "assistant_text",
+          "drawn_from": "row",
+          "row_id": "row:assistant_text:<turn-1>:0",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "assistant_phase": "commentary",
+          "segment": 0,
+          "text": "Let me read it."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_read",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_read",
+          "tool_call_id": "call_read",
+          "status": "completed",
+          "tool_name": "read_file",
+          "duplicate_tool_use_count": 0,
+          "input": "{\"path\":\"notes/plan.txt\"}",
+          "text": "First line of the plan."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "phase_started",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Read the plan."
+        },
+        {
+          "kind": "reasoning",
+          "drawn_from": "row",
+          "row_id": "row:reasoning:<turn-1>:phase_reasoning_<stream-1>_iter1_1",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "phase_id": "phase_reasoning_<stream-1>_iter1_1",
+          "completed": true,
+          "text": "The file is named."
+        },
+        {
+          "kind": "assistant_text",
+          "drawn_from": "row",
+          "row_id": "row:assistant_text:<turn-1>:0",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "assistant_phase": "commentary",
+          "segment": 0,
+          "text": "Let me read it."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_read",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_read",
+          "tool_call_id": "call_read",
+          "status": "completed",
+          "tool_name": "read_file",
+          "duplicate_tool_use_count": 0,
+          "input": "{\"path\":\"notes/plan.txt\"}",
+          "text": "First line of the plan."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "phase_completed",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Read the plan."
+        },
+        {
+          "kind": "reasoning",
+          "drawn_from": "row",
+          "row_id": "row:reasoning:<turn-1>:phase_reasoning_<stream-1>_iter1_1",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "phase_id": "phase_reasoning_<stream-1>_iter1_1",
+          "completed": true,
+          "text": "The file is named."
+        },
+        {
+          "kind": "assistant_text",
+          "drawn_from": "row",
+          "row_id": "row:assistant_text:<turn-1>:0",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "assistant_phase": "commentary",
+          "segment": 0,
+          "text": "Let me read it."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_read",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_read",
+          "tool_call_id": "call_read",
+          "status": "completed",
+          "tool_name": "read_file",
+          "duplicate_tool_use_count": 0,
+          "input": "{\"path\":\"notes/plan.txt\"}",
+          "text": "First line of the plan."
+        },
+        {
+          "kind": "assistant_text",
+          "drawn_from": "row",
+          "row_id": "row:assistant_text:<turn-1>:1",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>_seg1",
+          "assistant_phase": "final_answer",
+          "segment": 1,
+          "text": "The plan has one line."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "thinking_status",
+      "phase": "live",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "message",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "status": "complete",
+          "text": "Read the plan."
+        },
+        {
+          "kind": "reasoning",
+          "drawn_from": "row",
+          "row_id": "row:reasoning:<turn-1>:phase_reasoning_<stream-1>_iter1_1",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "phase_id": "phase_reasoning_<stream-1>_iter1_1",
+          "completed": true,
+          "text": "The file is named."
+        },
+        {
+          "kind": "assistant_text",
+          "drawn_from": "row",
+          "row_id": "row:assistant_text:<turn-1>:0",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>",
+          "assistant_phase": "commentary",
+          "segment": 0,
+          "text": "Let me read it."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_read",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_read",
+          "tool_call_id": "call_read",
+          "status": "completed",
+          "tool_name": "read_file",
+          "duplicate_tool_use_count": 0,
+          "input": "{\"path\":\"notes/plan.txt\"}",
+          "text": "First line of the plan."
+        },
+        {
+          "kind": "assistant_text",
+          "drawn_from": "row",
+          "row_id": "row:assistant_text:<turn-1>:1",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>_seg1",
+          "assistant_phase": "final_answer",
+          "segment": 1,
+          "text": "The plan has one line."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "complete",
+      "phase": "ending",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "row",
+          "row_id": "row:<turn-1>:user_prompt:0",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "text": "Read the plan."
+        },
+        {
+          "kind": "reasoning",
+          "drawn_from": "row",
+          "row_id": "row:reasoning:<turn-1>:phase_reasoning_<stream-1>_iter1_1",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>_seg0",
+          "phase_id": "phase_reasoning_<stream-1>_iter1_1",
+          "completed": true,
+          "text": "The file is named."
+        },
+        {
+          "kind": "assistant_text",
+          "drawn_from": "row",
+          "row_id": "row:assistant_text:<turn-1>:0",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>_seg0",
+          "assistant_phase": "commentary",
+          "segment": 0,
+          "text": "Let me read it."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_read",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_read",
+          "tool_call_id": "call_read",
+          "status": "completed",
+          "tool_name": "read_file",
+          "raw_terminal": "completed",
+          "duplicate_tool_use_count": 1,
+          "input": "{\"path\":\"notes/plan.txt\"}",
+          "text": "First line of the plan."
+        },
+        {
+          "kind": "assistant_text",
+          "drawn_from": "row",
+          "row_id": "row:assistant_text:<turn-1>:1",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>_seg1",
+          "assistant_phase": "final_answer",
+          "segment": 1,
+          "text": "The plan has one line."
+        }
+      ],
+      "decisions": []
+    },
+    {
+      "after": "settled",
+      "phase": "terminal",
+      "rows": [
+        {
+          "kind": "user_bubble",
+          "drawn_from": "row",
+          "row_id": "row:<turn-1>:user_prompt:0",
+          "turn_id": "<turn-1>",
+          "message_id": "user_<stream-1>",
+          "text": "Read the plan."
+        },
+        {
+          "kind": "reasoning",
+          "drawn_from": "row",
+          "row_id": "row:reasoning:<turn-1>:phase_reasoning_<stream-1>_iter1_1",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>_seg0",
+          "phase_id": "phase_reasoning_<stream-1>_iter1_1",
+          "completed": true,
+          "text": "The file is named."
+        },
+        {
+          "kind": "assistant_text",
+          "drawn_from": "row",
+          "row_id": "row:assistant_text:<turn-1>:0",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>_seg0",
+          "assistant_phase": "commentary",
+          "segment": 0,
+          "text": "Let me read it."
+        },
+        {
+          "kind": "tool_call",
+          "drawn_from": "row",
+          "row_id": "row:tool_call:<turn-1>:call_read",
+          "turn_id": "<turn-1>",
+          "message_id": "tool_use_<stream-1>_call_read",
+          "tool_call_id": "call_read",
+          "status": "completed",
+          "tool_name": "read_file",
+          "raw_terminal": "completed",
+          "duplicate_tool_use_count": 1,
+          "input": "{\"path\":\"notes/plan.txt\"}",
+          "text": "First line of the plan."
+        },
+        {
+          "kind": "assistant_text",
+          "drawn_from": "row",
+          "row_id": "row:assistant_text:<turn-1>:1",
+          "turn_id": "<turn-1>",
+          "message_id": "assistant_<stream-1>_seg1",
+          "assistant_phase": "final_answer",
+          "segment": 1,
+          "text": "The plan has one line."
+        }
+      ],
+      "decisions": []
+    }
+  ],
+  "stored": {
+    "rows": [
+      {
+        "kind": "user_bubble",
+        "drawn_from": "row",
+        "row_id": "row:<turn-1>:user_prompt:0",
+        "turn_id": "<turn-1>",
+        "message_id": "user_<stream-1>",
+        "text": "Read the plan."
+      },
+      {
+        "kind": "reasoning",
+        "drawn_from": "row",
+        "row_id": "row:reasoning:<turn-1>:phase_reasoning_<stream-1>_iter1_1",
+        "turn_id": "<turn-1>",
+        "message_id": "assistant_<stream-1>_seg0",
+        "phase_id": "phase_reasoning_<stream-1>_iter1_1",
+        "completed": true,
+        "text": "The file is named."
+      },
+      {
+        "kind": "assistant_text",
+        "drawn_from": "row",
+        "row_id": "row:assistant_text:<turn-1>:0",
+        "turn_id": "<turn-1>",
+        "message_id": "assistant_<stream-1>_seg0",
+        "assistant_phase": "commentary",
+        "segment": 0,
+        "text": "Let me read it."
+      },
+      {
+        "kind": "tool_call",
+        "drawn_from": "row",
+        "row_id": "row:tool_call:<turn-1>:call_read",
+        "turn_id": "<turn-1>",
+        "message_id": "tool_use_<stream-1>_call_read",
+        "tool_call_id": "call_read",
+        "status": "completed",
+        "tool_name": "read_file",
+        "raw_terminal": "completed",
+        "duplicate_tool_use_count": 1,
+        "input": "{\"path\":\"notes/plan.txt\"}",
+        "text": "First line of the plan."
+      },
+      {
+        "kind": "assistant_text",
+        "drawn_from": "row",
+        "row_id": "row:assistant_text:<turn-1>:1",
+        "turn_id": "<turn-1>",
+        "message_id": "assistant_<stream-1>_seg1",
+        "assistant_phase": "final_answer",
+        "segment": 1,
+        "text": "The plan has one line."
+      }
+    ]
+  },
+  "reopened": {
+    "rows": [
+      {
+        "kind": "user_bubble",
+        "drawn_from": "row",
+        "row_id": "row:<turn-1>:user_prompt:0",
+        "turn_id": "<turn-1>",
+        "message_id": "user_<stream-1>",
+        "text": "Read the plan."
+      },
+      {
+        "kind": "reasoning",
+        "drawn_from": "row",
+        "row_id": "row:reasoning:<turn-1>:phase_reasoning_<stream-1>_iter1_1",
+        "turn_id": "<turn-1>",
+        "message_id": "assistant_<stream-1>_seg0",
+        "phase_id": "phase_reasoning_<stream-1>_iter1_1",
+        "completed": true,
+        "text": "The file is named."
+      },
+      {
+        "kind": "assistant_text",
+        "drawn_from": "row",
+        "row_id": "row:assistant_text:<turn-1>:0",
+        "turn_id": "<turn-1>",
+        "message_id": "assistant_<stream-1>_seg0",
+        "assistant_phase": "commentary",
+        "segment": 0,
+        "text": "Let me read it."
+      },
+      {
+        "kind": "tool_call",
+        "drawn_from": "row",
+        "row_id": "row:tool_call:<turn-1>:call_read",
+        "turn_id": "<turn-1>",
+        "message_id": "tool_use_<stream-1>_call_read",
+        "tool_call_id": "call_read",
+        "status": "completed",
+        "tool_name": "read_file",
+        "raw_terminal": "completed",
+        "duplicate_tool_use_count": 1,
+        "input": "{\"path\":\"notes/plan.txt\"}",
+        "text": "First line of the plan."
+      },
+      {
+        "kind": "assistant_text",
+        "drawn_from": "row",
+        "row_id": "row:assistant_text:<turn-1>:1",
+        "turn_id": "<turn-1>",
+        "message_id": "assistant_<stream-1>_seg1",
+        "assistant_phase": "final_answer",
+        "segment": 1,
+        "text": "The plan has one line."
+      }
+    ],
+    "decisions": []
+  }
+}

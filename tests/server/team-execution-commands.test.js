@@ -327,7 +327,7 @@ test('the wiring hands the dependency prepare the live launcher and image, the f
 });
 test('the member audit log, schema 8: execution_changed with its machine detail; a schema 7 file opens, an older one holding it is refused', (t) => {
   const { AUDIT_SCHEMA_VERSION, AuditLog, EXECUTION_AUDIT_KINDS } = require('../../server/team/audit-log');
-  assert.equal(AUDIT_SCHEMA_VERSION, 8);
+  assert.equal(AUDIT_SCHEMA_VERSION, 9);
   assert.deepEqual(EXECUTION_AUDIT_KINDS, ['execution_changed']);
   const dir = tempProfile(t);
   const stored = (kind) => ({ seq: 1, at: 1, kind, actor_member_id: null, subject_member_id: null, subject_device_id: null,
@@ -339,7 +339,7 @@ test('the member audit log, schema 8: execution_changed with its machine detail;
   for (const detail of ['enabled=1 dep_prepare=0', 'enabled=0 dep_prepare=0', 'enabled=1 dep_prepare=1']) {
     assert.equal(log.append([{ kind: 'execution_changed', actor_member_id: 'member_owner', detail, store_rev: 3 }]).ok, true, detail);
   }
-  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).schema_version, 8);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).schema_version, 9);
   assert.throws(() => log.append([{ kind: 'execution_changed', detail: '/srv/projects/alpha', store_rev: 3 }]));
   for (const version of [2, 6, 7]) {
     const old = path.join(dir, `old-${version}.json`);

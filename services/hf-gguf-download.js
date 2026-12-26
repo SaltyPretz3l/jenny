@@ -23,6 +23,7 @@ const fs = require('fs');
 const path = require('path');
 
 const { downloadPinnedHfFile, freeBytes, hashFile } = require('./hf-resumable-download');
+const { downloadWithRetry } = require('./hf-download-retry');
 const { fileUrl, isSafeFileName, parseHfAddress } = require('./hf-gguf-repo');
 const { placeVerifiedFile, regularFileSize, removeFileQuietly, samePath } = require('./gguf-place');
 
@@ -69,6 +70,8 @@ function createHfGgufDownloadService({
   isOllamaName = () => false,
   ollamaCheckMs = OLLAMA_CHECK_MS,
   download = downloadPinnedHfFile,
+  // Waits before the 2nd and 3rd attempt at a file that stalled or dropped; tests pass short ones.
+  retryDelaysMs,
   fsImpl = fs,
   statfsImpl = fs.promises.statfs,
   fetchImpl = globalThis.fetch,
@@ -238,7 +241,7 @@ function createHfGgufDownloadService({
           current.received[index] = file.bytes;
           continue;
         }
-        const result = await download({
+        const result = await downloadWithRetry(download, {
           url: fileUrl(current.repo, file.path, current.revision),
           partialPath: file.partialPath,
           bytes: file.bytes,
@@ -251,6 +254,11 @@ function createHfGgufDownloadService({
             current.received[index] = Math.min(file.bytes, Math.max(0, Number(receivedBytes) || 0));
             emitStatus(false);
           },
+        }, {
+          delaysMs: retryDelaysMs,
+          signal: controller.signal,
+          beforeRetry: stopIfLocalOnly,
+          onRetry: (fields) => log('retry', fields),
         });
         if (!result?.ok) throw downloadError(String(result?.reason || 'download_failed'));
         if (controller.signal.aborted) throw downloadError('cancelled');

@@ -394,7 +394,7 @@ describe('the subagents rail mode: the pull, the record and the restore', () => 
     const controller = r.makeController(0, 'session-a');
     r.byId('cardA').click();
     r.rail.handleLayoutSync('subagents', false); // the panel hid: Settings, Home, the IDE without its dock
-    assert.ok(r.state.ui.subagentMonitor, 'the record survives a hidden panel');
+    assert.ok(r.state.ui.subagentMonitor, 'the record survives a hidden panel'); assert.deepEqual([r.rail.isShown(), controller.isShowing('session-a')], [false, false], 'JB-328: out of sight is not showing');
     assert.equal(r.byId('cardA').getAttribute('aria-expanded'), 'true');
     r.surface.renderArtifactReviewPanel(); // back in Chat
     assert.equal(r.review().mode, 'subagents');

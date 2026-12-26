@@ -40,10 +40,14 @@ ENTRYPOINTS = [
     # bundles its app.js with esbuild (the page's <script src> names it).
     ROOT / "renderer" / "browser" / "index.html",
     # Remote Control phone PWA: scripts/build-remote-pwa.js copies index.html
-    # and bundles app.js and sw.js (index.html uses root-relative /app.js).
+    # and bundles app.js, sw.js (index.html uses root-relative /app.js) and the
+    # chunks the page loads by address when first needed (CHUNK_INPUTS).
     ROOT / "renderer" / "remote" / "index.html",
     ROOT / "renderer" / "remote" / "app.js",
     ROOT / "renderer" / "remote" / "sw.js",
+    ROOT / "renderer" / "remote" / "chunk-pdf.js",
+    ROOT / "renderer" / "remote" / "chunk-pdf-worker.js",
+    ROOT / "renderer" / "remote" / "chunk-terminal.js",
     # Computer Use overlay surfaces loaded directly by BrowserWindow.loadFile.
     ROOT / "renderer" / "computer-pill" / "frame.html",
     ROOT / "renderer" / "computer-pill" / "pill.html",
@@ -61,11 +65,7 @@ CONTRACT_ONLY_ALLOWLIST = (
 
 # Files loaded by a computed path no static pattern can follow. Globs are
 # relative to ROOT and evaluated at scan time.
-DYNAMIC_ENTRY_GLOBS = (
-    # renderer/shared/i18n-bootstrap.js document.write()s
-    # "locales/<tag>.catalog.js" for the active non-English locale.
-    "locales/*.catalog.js",
-)
+DYNAMIC_ENTRY_GLOBS: tuple[str, ...] = ()
 
 # Tool configs and build inputs discovered by name rather than by import.
 CONFIG_ENTRY_FILES = ("eslint.config.mjs", "uninstall-preload.js")

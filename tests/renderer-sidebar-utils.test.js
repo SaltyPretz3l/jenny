@@ -41,7 +41,7 @@ test('W4-57-F12: pending audio attachments render neutral filename and duration 
   controller.renderAttachmentTray();
 
   assert.equal(attachmentTray.querySelector('.composer-attachment--audio .composer-attachment-name').textContent, 'meeting-note.wav');
-  assert.equal(attachmentTray.querySelector('.composer-attachment-meta').textContent, 'Audio · 0:12');
+  assert.equal(attachmentTray.querySelector('.composer-attachment-meta').textContent, '0:12 · Jenny hears all of it');
   assert.equal(attachmentTray.querySelector('.composer-attachment-remove').getAttribute('title'), 'Remove attachment');
   assert.doesNotMatch(attachmentTray.textContent, /transcrib|transcript|voice/i);
 });
@@ -92,13 +92,34 @@ function trayRig(stateOverrides = {}) {
 const image = (index, extra = {}) => ({ id: `img-${index}`, kind: 'image', displayName: `shot-${index}.png`, assetPath: `C:/a/shot-${index}.png`, sourceKind: 'capture', width: 800, height: 600, ...extra });
 const file = (index, extra = {}) => ({ id: `file-${index}`, kind: 'file', displayName: `notes-${index}.markdown`, sizeBytes: 3 * 1024 * 1024 + 1, ...extra });
 
-test('row 153: images past the per-message image limit are marked; the reason stays in the status line', () => {
-  const { state, tray, controller } = trayRig();
+const visionGate = require('../renderer/chat/renderer-composer-vision-gate');
+function withFit(t) {
+  const before = globalThis.rendererComposerVisionGate;
+  globalThis.rendererComposerVisionGate = visionGate;
+  t.after(() => { globalThis.rendererComposerVisionGate = before; });
+}
+
+test('row 275: pictures are one row, those there is no room for marked, with the reason and both ways out under them', (t) => {
+  withFit(t);
+  const { state, tray, controller } = trayRig({ status: { model: 'Vision', effective_context_length: 5300 } });
   state.attachments.queued = [image(1), file(1), image(2), image(3), image(4), image(5)];
   controller.renderAttachmentTray();
   const over = [...tray.querySelectorAll('.composer-attachment--over')].map((node) => node.dataset.attachmentId);
   assert.deepEqual(over, ['img-5'], 'the fifth image in queue order, not the file');
-  assert.match(tray.querySelector('[data-attachment-id="img-5"] .composer-attachment-thumb').title, /over the 4-image limit$/);
+  assert.match(tray.querySelector('[data-attachment-id="img-5"] .composer-attachment-thumb').title, /no room for this one$/);
+  assert.equal(tray.querySelectorAll('.composer-pictures > .composer-attachment--image').length, 5);
+  assert.equal(tray.querySelector('.composer-pictures + .composer-attachment--file').dataset.attachmentId, 'file-1');
+  const line = tray.querySelector('.composer-picture-line');
+  assert.match(line.textContent, /^4 of 5 fit\. Vision has room for about 3\.5k tokens here\./);
+  assert.deepEqual([...line.querySelectorAll('[data-attachment-fit]')].map((node) => node.textContent), ['Make them smaller', 'Remove 1']);
+  state.attachments.queued = [image(1), image(2)];
+  controller.renderAttachmentTray();
+  assert.equal(tray.querySelector('.composer-picture-line').textContent, '2 pictures · about 1.6k of 5.3k tokensClear all');
+  state.attachments.queued = [image(1)];
+  controller.renderAttachmentTray();
+  assert.equal(tray.querySelector('.composer-picture-line'), null, 'one picture needs no line');
+  state.attachments.queued = [image(1), file(1), image(2), image(3), image(4), image(5)];
+  controller.renderAttachmentTray();
   assert.equal(tray.querySelector('[data-attachment-id="img-4"] .composer-attachment-thumb').title, 'shot-4.png · Screen capture · 800 × 600');
 });
 
@@ -107,7 +128,7 @@ test('row 153: file meta names the type and size; a long extension falls back to
   state.attachments.queued = [file(1), file(2, { displayName: 'build.log', sizeBytes: 200, truncated: true }), file(3, { displayName: 'README' })];
   controller.renderAttachmentTray();
   const metas = [...tray.querySelectorAll('.composer-attachment-meta')].map((node) => node.textContent);
-  assert.deepEqual(metas, ['File · 3.0 MB', 'LOG · 1 KB · first part only', 'File · 3.0 MB']);
+  assert.deepEqual(metas, ['File · 3.0 MB', 'LOG · 200 B · first part only', 'File · 3.0 MB']);
 });
 
 test('row 153: Clear all appears from three items; at the cap it follows "{count} of {max}"', () => {
@@ -119,9 +140,9 @@ test('row 153: Clear all appears from three items; at the cap it follows "{count
   controller.renderAttachmentTray();
   assert.equal(tray.querySelector('.composer-attachment-tail [data-attachment-clear]').textContent, 'Clear all');
   assert.equal(tray.querySelector('.composer-attachment-count'), null);
-  state.attachments.queued = Array.from({ length: 8 }, (_, index) => file(index));
+  state.attachments.queued = Array.from({ length: 20 }, (_, index) => file(index));
   controller.renderAttachmentTray();
-  assert.equal(tray.querySelector('.composer-attachment-count').textContent, '8 of 8');
+  assert.equal(tray.querySelector('.composer-attachment-count').textContent, '20 of 20');
 });
 
 test('row 153: placeholders render for the live session only, after the items; a drag keeps an empty tray hidden', () => {
@@ -137,7 +158,7 @@ test('row 153: placeholders render for the live session only, after the items; a
     { operationId: 'op-3', sessionId: 'session-other', kind: 'file', name: 'elsewhere.md' },
   ];
   controller.renderAttachmentTray();
-  const items = [...tray.children].map((node) => node.dataset.attachmentId || node.getAttribute('aria-label') || node.querySelector('.sr-only')?.textContent);
+  const items = [...tray.querySelectorAll('.composer-attachment')].map((node) => node.dataset.attachmentId || node.getAttribute('aria-label') || node.querySelector('.sr-only')?.textContent);
   assert.deepEqual(items, ['img-1', 'Preparing Pasted Image.png', 'Preparing notes.md']);
   assert.equal(tray.querySelector('.composer-attachment--pending .composer-attachment-meta').textContent, 'Preparing…');
   assert.equal(tray.querySelector('[data-attachment-clear]'), null, 'placeholders do not count towards Clear all');
@@ -172,11 +193,11 @@ test('row 153: a session switch with an identical tray still re-renders it (its 
   assert.notEqual(tray.firstElementChild, first, 'another session: rebuilt');
 });
 
-test('row 153: audio without a duration reads "Audio"', () => {
+test('audio without a duration still says what Jenny gets', () => {
   const { state, tray, controller } = trayRig();
   state.attachments.queued = [{ id: 'a1', kind: 'audio', displayName: 'memo.wav' }];
   controller.renderAttachmentTray();
-  assert.equal(tray.querySelector('.composer-attachment-meta').textContent, 'Audio');
+  assert.equal(tray.querySelector('.composer-attachment-meta').textContent, 'Jenny hears all of it');
 });
 
 // Row 143 S4: the gate's blocked kinds grey the matching tiles and repaint the tray when the model changes.
@@ -205,7 +226,7 @@ test('row 143 S4: switching the model blocks, unblocks and blocks the audio tile
 const video = (index, extra = {}) => ({ id: `vid-${index}`, kind: 'video', displayName: `clip-${index}.mp4`, mimeType: 'video/mp4', durationMs: 83000, stillCount: 8, assetPath: `C:/a/clip-${index}-s01.jpg`, ...extra });
 const NO_VIDEO = { kinds: ['video'], reasons: { video: "Qwen4 can't see video stills. Switch to a vision model or remove the video." } };
 
-test('row 143 S4: a video is a poster tile reading "m:ss · N stills, no sound"', () => {
+test('row 143 S4: a video is a poster tile reading what Jenny sees of it', () => {
   const { state, tray, controller } = trayRig();
   state.attachments.queued = [video(1), video(2, { durationMs: 0, stillCount: undefined, displayName: 'nodur.mp4' })];
   controller.renderAttachmentTray();
@@ -262,8 +283,9 @@ test('row 143 S4: audio and video both blocked grey both tiles; the remove butto
   assert.equal(tray.querySelector('[data-attachment-id="file-1"]').classList.contains('composer-attachment--blocked'), false);
 });
 
-test('row 143 S4: a blocked image keeps its over-limit mark; an over-cap image alone is not blocked', () => {
-  const { state, tray, controller } = trayRig();
+test('a model that cannot see greys every picture and says nothing about room', (t) => {
+  withFit(t);
+  const { state, tray, controller } = trayRig({ status: { model: 'Vision', effective_context_length: 4500 } });
   state.attachments.queued = [image(1), image(2), image(3), image(4), image(5)];
   controller.renderAttachmentTray();
   assert.deepEqual([...tray.querySelectorAll('.composer-attachment--over')].map((node) => node.dataset.attachmentId), ['img-5']);
@@ -271,7 +293,7 @@ test('row 143 S4: a blocked image keeps its over-limit mark; an over-cap image a
   state.ui.composerMediaBlock = { kinds: ['image'], reasons: { image: 'cannot see images' } };
   controller.renderAttachmentTray();
   assert.equal(tray.querySelectorAll('.composer-attachment--blocked').length, 5);
-  assert.equal(tray.querySelector('[data-attachment-id="img-5"]').classList.contains('composer-attachment--over'), true);
+  assert.equal(tray.querySelector('.composer-attachment--over, .composer-picture-line'), null);
   assert.equal(tray.querySelector('[data-attachment-id="img-1"] .composer-attachment-thumb').title, 'cannot see images');
 });
 
@@ -302,11 +324,11 @@ test('row 143 S4: a pending placeholder is greyed by the kind its name implies',
   state.ui.composerMediaBlock = { kinds: ['video'], reasons: { video: 'no video' } };
   controller.renderAttachmentTray();
   const pending = [...tray.querySelectorAll('.composer-attachment--pending')];
-  assert.deepEqual(pending.map((node) => node.classList.contains('composer-attachment--blocked')), [true, false, false, false, false], 'a .webm is a video');
-  assert.equal(pending[0].getAttribute('title'), 'no video');
+  assert.deepEqual(pending.map((node) => node.classList.contains('composer-attachment--blocked')), [false, true, false, false, false], 'a .webm is a video; the picture is first');
+  assert.equal(pending[1].getAttribute('title'), 'no video');
   state.ui.composerMediaBlock = { kinds: ['audio', 'image'], reasons: { audio: 'no audio', image: 'no images' } };
   controller.renderAttachmentTray();
-  assert.deepEqual([...tray.querySelectorAll('.composer-attachment--pending')].map((node) => node.getAttribute('title')), [null, 'no audio', null, 'no images', null]);
+  assert.deepEqual([...tray.querySelectorAll('.composer-attachment--pending')].map((node) => node.getAttribute('title')), ['no images', null, 'no audio', null, null]);
 });
 
 test('row 143 S4: a pending placeholder\'s extension lists equal the asset store\'s', () => {
@@ -333,4 +355,14 @@ test('row 143 S4: names keep the extension in its own span and the text stays th
   assert.equal(names[0].getAttribute('title'), 'a <b>.mp4');
   assert.equal(names[0].querySelector('b'), null, 'the name is escaped');
   assert.equal(names[4].hasAttribute('title'), false, 'a pending name keeps no tooltip');
+});
+
+test('pictures over the model\'s room keep "Clear all" beside "Remove N"', (t) => {
+  withFit(t);
+  const { state, tray, controller } = trayRig({ status: { model: 'Vision', effective_context_length: 5300 } });
+  state.attachments.queued = [image(1), image(2), image(3), image(4), image(5), image(6)];
+  controller.renderAttachmentTray();
+  const line = tray.querySelector('.composer-picture-line[data-over="true"]');
+  assert.ok(line.querySelector('[data-attachment-fit="remove"]'));
+  assert.equal(line.querySelector('[data-attachment-clear]')?.textContent, 'Clear all');
 });

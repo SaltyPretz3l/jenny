@@ -14,6 +14,7 @@ const { downloadPinnedFile } = require('./pinned-download');
 const { extractWheel } = require('./pdf-addon-wheel');
 const { resolveReleaseAssetUrl } = require('./image-engine-service');
 const { loadNinferRuntimeManifest, NINFER_RUNTIME_DOWNLOAD_HOSTS } = require('./ninfer-manifests');
+const { readLocalOnly, stopInstallOnLocalOnly } = require('./ollama-local-only-gate');
 const {
   PUBLISH_RENAME_DELAYS_MS,
   SHARING_LOCK_ERROR_CODES,
@@ -39,9 +40,9 @@ function installError(reason) {
 class NinferRuntimeInstallService extends EventEmitter {
   constructor({ userDataPath, runtime = loadNinferRuntimeManifest(), fetchImpl = globalThis.fetch, fsImpl = fs,
     extractImpl = extractWheel, now = Date.now, logger = null, responseStartTimeoutMs = 30_000,
-    inactivityMs = 60_000 } = {}) {
+    inactivityMs = 60_000, isLocalOnly = () => false } = {}) {
     super();
-    Object.assign(this, { runtime, fetchImpl, fsImpl, extractImpl, now, logger, responseStartTimeoutMs, inactivityMs });
+    Object.assign(this, { runtime, fetchImpl, fsImpl, extractImpl, now, logger, responseStartTimeoutMs, inactivityMs, isLocalOnly });
     this.userDataPath = path.resolve(userDataPath);
     this.root = path.join(this.userDataPath, 'engines', 'ninfer');
     this.target = path.join(this.root, runtime.install_dirname);
@@ -125,6 +126,7 @@ class NinferRuntimeInstallService extends EventEmitter {
     if (this.busy) return { ok: false, reason: 'busy' };
     if (this.disposed) return { ok: false, reason: 'disposed' };
     if (this._installed()) return { ok: true, already: true };
+    if (readLocalOnly(this.isLocalOnly)) return { ok: false, reason: 'local_only' };
     const op = { cancelled: false, published: false, abortController: new AbortController(), streams: new Set() };
     const staging = path.join(this.root, `staging-${crypto.randomBytes(8).toString('hex')}`);
     const extract = path.join(staging, 'extract');
@@ -140,6 +142,7 @@ class NinferRuntimeInstallService extends EventEmitter {
       this._assertRoot(true);
       this._emit();
       const resolved = await this._resolveUrl(op);
+      stopInstallOnLocalOnly(this.isLocalOnly, op);
       this._checkCancelled(op);
       if (!resolved.ok) throw installError(resolved.reason);
       await this._rmFile(this.partPath);
@@ -147,7 +150,10 @@ class NinferRuntimeInstallService extends EventEmitter {
         expectedBytes: this.runtime.size_bytes, fetchImpl: this.fetchImpl, fsImpl: this.fsImpl,
         abortController: op.abortController, responseStartTimeoutMs: this.responseStartTimeoutMs,
         inactivityMs: this.inactivityMs, fetchOptions: { redirect: 'error' }, isCancelled: () => op.cancelled,
-        onProgress: ({ downloadedBytes }) => this._progress(downloadedBytes) });
+        onProgress: ({ downloadedBytes }) => {
+          stopInstallOnLocalOnly(this.isLocalOnly, op);
+          this._progress(downloadedBytes);
+        } });
       this._checkCancelled(op);
       this._phase('verifying');
       if (digest.toLowerCase() !== this.runtime.sha256.toLowerCase()) throw installError('digest_mismatch');
@@ -188,7 +194,7 @@ class NinferRuntimeInstallService extends EventEmitter {
       }
       this.lastError = reason;
       // A cancel is the user's choice, not a failure for Diagnostics to flag.
-      if (reason === 'cancelled') this._log('INFO', 'install_cancelled', { phase: this.progress.phase });
+      if (reason === 'cancelled' || reason === 'local_only') this._log('INFO', 'install_cancelled', { phase: this.progress.phase, reason });
       else this._log('WARN', 'install_failed', { phase: this.progress.phase, reason });
       result = { ok: false, reason };
     } finally {
@@ -206,7 +212,7 @@ class NinferRuntimeInstallService extends EventEmitter {
   }
 
   _failureReason(error, op) {
-    if (op.cancelled && !op.published) return 'cancelled';
+    if (op.cancelled && !op.published) return op.localOnly ? 'local_only' : 'cancelled';
     const reason = this._errorReason(error);
     if (reason) return reason;
     if (DOWNLOAD_REASONS.has(error?.code)) return error.code;

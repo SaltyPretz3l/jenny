@@ -497,3 +497,7 @@ test('sprite layer pins to the logical inline start so the rail follows the thre
     'the sprite layer must use logical inline properties only'
   );
 });
+
+test('a slash command result wraps its long lines instead of scrolling sideways', () => {
+  assert.deepEqual(appCascade().values('.slash-command-body', 'white-space'), ['pre-wrap']);
+});

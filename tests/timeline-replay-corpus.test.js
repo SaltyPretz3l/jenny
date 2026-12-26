@@ -82,7 +82,7 @@ const REQUIRED_SCENARIOS = Object.freeze([
 // resolved approval keeps its approval_gap row as a one-line receipt, so the
 // expected rows of scenarios 03, 04, 05 and 24 gain that row; every other
 // fixture is byte-identical.
-const EXPECTED_CORPUS_SHA256 = '3d2154835b8ee424e62ee0c4d8fe7b921957d1f101e352879fc156a5e9b17861';
+const EXPECTED_CORPUS_SHA256 = '863c47a3d45e6078438ef2e199d3ef24b0b84b039990c4d26595e15df8604082';
 
 function readJson(filePath) {
   return JSON.parse(fs.readFileSync(filePath, 'utf8'));

@@ -8,6 +8,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
+const { rowsHtml } = require('./helpers/team-project-brain-harness');
 
 const pulseModule = require('../renderer/team/renderer-team-project-pulse');
 const { openProjects, projectRow, pageSection, P1, P2, OTHER } = require('./helpers/team-project-renderer-host');
@@ -38,8 +39,8 @@ function open(t, { admin = true, answers = {}, name = 'jenny-site' } = {}) {
   };
   const root = dom.window.document.getElementById('root');
   const pulse = pulseModule.createPulse({ teamId: TEAM, projectId: PROJECT, call, isAdmin: () => admin, projectName: () => name, errorText: (error) => words.errorText(error),
-    onChange: () => { root.innerHTML = pulse.html(); } });
-  root.innerHTML = pulse.html();
+    onChange: () => { root.innerHTML = rowsHtml(pulse.rows()); } });
+  root.innerHTML = rowsHtml(pulse.rows());
   root.addEventListener('click', (event) => pulse.onClick(event));
   root.addEventListener('change', (event) => pulse.onChange(event));
   const q = (selector) => root.querySelector(selector);
@@ -164,8 +165,8 @@ test('a settings push reads again; a failed first read says why and leaves the c
   assert.deepEqual(boxes(h).filter((b) => b.checked).map((b) => b.dataset.pulseKind), ['upload']);
   const failed = open(t, { answers: { projectSettingsGet: refusal('team_unavailable') } });
   await flush();
-  assert.equal(track(failed).disabled, true);
-  assert.ok(failed.q('.team-set-note').textContent.length > 0);
+  assert.equal(track(failed), null, 'no control');
+  assert.ok(failed.q('[data-row="pulse"] [data-now]').textContent.length > 0, 'the line says why');
 });
 
 test('the project name is text, and nothing is read after dispose', async (t) => {
@@ -191,9 +192,9 @@ test('on the open project page: read when the page opens (never at startup), gre
   h.view.q('.team-page-switch [data-value="settings"]').click(); // the page opens on Home
   assert.deepEqual(h.sent('projectSettingsGet').map((c) => c.payload), [{ team_id: OTHER, project_id: P1 }]);
   const section = () => pageSection(h, 'pulse');
-  assert.ok(section(), 'every member of the project has the section, after Always allowed');
+  assert.ok(section(), 'every member of the project has the section');
   const order = [...h.view.qa('[data-team-region="project"] [data-team-project-section]')].map((el) => el.dataset.teamProjectSection);
-  assert.ok(order.indexOf('pulse') === order.indexOf('model') + 1 && order.indexOf('review') === order.indexOf('rules') + 1, order.join(','));
+  assert.ok(order.indexOf('pulse') === order.indexOf('model') + 1, order.join(','));
   assert.equal(section().querySelector('[role="switch"]').getAttribute('aria-checked'), 'false');
   assert.equal(section().querySelector('[role="switch"]').disabled, true, 'a writer cannot change it');
   assert.match(section().textContent, /Only jenny-site’s admins can change this\./);

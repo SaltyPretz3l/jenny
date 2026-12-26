@@ -132,7 +132,7 @@ pub fn parse_scroll(req: &Request) -> Result<(i32, i32), ProtoError> {
 pub fn parse_watch(req: &Request) -> Result<WatchSettings, ProtoError> {
     let chord = req.opt_str_arg("stop_chord")?.unwrap_or(DEFAULT_STOP_CHORD);
     let stop_chord = parse_stop_chord(chord)?;
-    let move_px = req.u64_arg("move_px", 18, 8, 100)? as u32;
+    let move_px = req.u64_arg("move_px", 48, 8, 200)? as u32;
     let move_ms = req.u64_arg("move_ms", 200, 50, 1000)? as u32;
     Ok(WatchSettings {
         stop_chord,
@@ -297,12 +297,12 @@ mod tests {
         let s = parse_watch(&req(json!({"id":1,"op":"watch.start"}))).unwrap();
         assert_eq!(s.stop_chord.key, "f12");
         assert!(s.stop_chord.ctrl && s.stop_chord.alt && s.stop_chord.shift);
-        assert_eq!((s.move_px, s.move_ms), (18, 200));
+        assert_eq!((s.move_px, s.move_ms), (48, 200));
         is_bad(parse_watch(&req(
             json!({"id":1,"op":"watch.start","stop_chord":"ctrl+f11"}),
         )));
         is_bad(parse_watch(&req(
-            json!({"id":1,"op":"watch.start","move_px":101}),
+            json!({"id":1,"op":"watch.start","move_px":201}),
         )));
         is_bad(parse_watch(&req(
             json!({"id":1,"op":"watch.start","move_ms":49}),

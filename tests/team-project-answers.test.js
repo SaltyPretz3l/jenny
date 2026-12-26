@@ -359,14 +359,27 @@ test('team.project.files.read: a picture passes whole when its bytes match, past
   refused({ ok: true, path: 'a.png', size: 1, image: { mime: 'image/png', data_base64: 'A'.repeat(Math.ceil(4 * 1024 * 1024 / 3) * 4 + 4) } });
 });
 
+test('row 271: a raw read passes only when its bytes match the size and the hash said', () => {
+  const bytes = Buffer.from([0x67, 0x6c, 0x54, 0x46, 0, 255]);
+  const raw = { sha256: require('node:crypto').createHash('sha256').update(bytes).digest('hex'), data_base64: bytes.toString('base64') };
+  const read = (over) => projectAnswer('team.project.files.read', { ok: true, path: 'm.glb', size: bytes.length, raw, ...over });
+  assert.deepEqual(read(), { ok: true, path: 'm.glb', size: bytes.length, raw });
+  const none = { sha256: require('node:crypto').createHash('sha256').update('').digest('hex'), data_base64: '' };
+  assert.deepEqual(read({ size: 0, raw: none }).raw, none, 'an empty file is a whole file');
+  for (const over of [{ size: 7 }, { raw: { ...raw, sha256: 'a'.repeat(64) } }, { raw: { ...raw, sha256: 'x' } }, { raw: { ...raw, data_base64: '$$$$' } },
+    { too_large: true }, { text: '', truncated: false, binary: false }]) {
+    assert.equal(read(over).error?.reason, 'team_answer_invalid', JSON.stringify(over));
+  }
+});
+
 test('row 175 item 11: snapshot receipts keep ids and host time, drop a malformed one alone, and keep the newest 50', () => {
   const receipt = (seq, extra = {}) => ({ seq, session_id: S, outcome: 'allowed', tool_name: 'write_file', approver_member_id: M,
     prompter_member_id: M, decided_at: '2026-11-17T10:00:00.000Z', ...extra });
   const kept = projectAnswer('sessions.snapshot', { ok: true, snapshot: { ...SNAPSHOT, receipts: [
     receipt(1, { prompt: 'secret prompt' }), receipt(2, { outcome: 'maybe' }), receipt(3, { decided_at: 'yesterday' }),
-    receipt(4, { approver_member_id: 'Alice' }), receipt(5, { outcome: 'expired', approver_member_id: null }), 'junk'] } });
+    receipt(4, { approver_member_id: 'Alice' }), receipt(5, { outcome: 'expired', approver_member_id: null }), receipt(6, { outcome: 'changed' }), 'junk'] } });
   assert.equal(kept.ok, true);
-  assert.deepEqual(kept.snapshot.receipts, [receipt(1), receipt(5, { outcome: 'expired', approver_member_id: null })]);
+  assert.deepEqual(kept.snapshot.receipts, [receipt(1), receipt(5, { outcome: 'expired', approver_member_id: null }), receipt(6, { outcome: 'changed' })]);
   const many = projectAnswer('sessions.snapshot', { ok: true, snapshot: { ...SNAPSHOT,
     receipts: Array.from({ length: 60 }, (_v, i) => receipt(i + 1)) } });
   assert.deepEqual([many.snapshot.receipts.length, many.snapshot.receipts[0].seq], [50, 11]);
@@ -403,6 +416,13 @@ test('audit schema 4: a receipt keeps its approval and call ids and an answered 
   const kept = projectAnswer('sessions.snapshot', { ok: true, snapshot: { ...SNAPSHOT, receipts: [receipt(1, ids), answered,
     receipt(3, { approval_id: 'C:/secret/a b' }), receipt(4, { call_id: 'x'.repeat(129) }), receipt(5, { approval_id: '' })] } });
   assert.deepEqual(kept.snapshot.receipts, [receipt(1, ids), answered], 'an older host\'s receipt (no ids) still passes');
+});
+
+test('a review-policy line keeps the two numbers its sentence reads', () => {
+  const entry = { seq: 1, at: 1, kind: 'review_policy_changed', project_id: P, session_id: null, actor_member_id: M, prompter_member_id: null,
+    tool_name: null, decision: null, detail: { rev: 2, second_eyes: 1, protected_paths: 3 } };
+  const read = projectAnswer('team.project.audit.read', { ok: true, entries: [entry], floor_seq: null, next_cursor: null });
+  assert.deepEqual(read.entries?.[0]?.detail, entry.detail);
 });
 
 test('row 175 item 7: a preference log state keeps an optional plan flag; an older host\'s entry has none; a bad one refuses', () => {
@@ -500,4 +520,18 @@ test('row 223 L73: conversationThreadPost takes the staged ids conversationSend 
   for (const ids of [[], ['a', 'a'], ['has space'], Array.from({ length: 9 }, (_, index) => `a${index}`), 'a1']) {
     assert.equal(validatePayload('conversationThreadPost', { ...base, attachment_ids: ids }).ok, false, JSON.stringify(ids));
   }
+});
+
+test('a snapshot keeps who served a reply and when a question was edited, each only where it belongs', () => {
+  const messages = [
+    { id: 'm1', role: 'assistant', content: 'a', served_by: M, prompt_edited_at: AT },
+    { id: 'm2', role: 'assistant', content: 'b', served_by: 'device_x' },
+    { id: 'm3', role: 'user', content: 'c', served_by: M, prompt_edited_at: AT },
+    { id: 'm4', role: 'user', content: 'd', prompt_edited_at: 7 },
+    { id: 'm5', role: 'assistant', content: 'an older host names neither' },
+  ];
+  const answer = projectAnswer('sessions.snapshot', { ok: true, snapshot: { ...SNAPSHOT, messages, message_count: 5 } });
+  assert.equal(answer.ok, true);
+  assert.deepEqual(answer.snapshot.messages.map((m) => [m.served_by, m.prompt_edited_at]),
+    [[M, undefined], [undefined, undefined], [undefined, AT], [undefined, undefined], [undefined, undefined]]);
 });

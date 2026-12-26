@@ -101,6 +101,8 @@ test('arguments: grammar, validation and precedence', () => {
     (error) => error.reason === 'desktop_only_requires_flag' && /JENNY_ALLOWED_TOOLS/u.test(error.message));
   assert.throws(() => resolveSettings({ flags: parseArguments(['-p', 'x']).flags, env: {}, profileConfig: { allowed_tools: ['delete_file'] } }),
     (error) => error.reason === 'desktop_only_requires_flag' && /cli\.json/u.test(error.message));
+  assert.throws(() => resolveSettings({ flags: parseArguments(['-p', 'x']).flags, env: { JENNY_ALLOWED_TOOLS: 'monitor' } }),
+    (error) => error.reason === 'desktop_only_requires_flag', 'monitor runs shell commands (JB-428)');
   assert.equal(resolveSettings({ flags: parseArguments(['-p', 'x']).flags, env: {} }).cancelOnStdinClose, false);
   assert.equal(resolveSettings({ flags: parseArguments(['-p', '--cancel-on-stdin-close', 'x']).flags, env: {} }).cancelOnStdinClose, true);
   const settings = resolveSettings({ flags: parseArguments(['-p', '--model', 'flag-model', 'x']).flags,

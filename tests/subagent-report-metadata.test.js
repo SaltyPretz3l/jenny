@@ -323,6 +323,15 @@ test('batch tasks keep steps and answer through the shared report normalizer', (
   ]);
 });
 
+test('a task handed to the background keeps its status, so an all-background call keeps its card (row 257 1C)', () => {
+  const batch = normalizeSubagentBatchReport({
+    batch_id: 'delegate:req:call', source_tool: 'delegate', execution: 'single', status: 'completed',
+    tasks: [{ ...report({ status: 'background', summary: 'Running in the background as helper childwork_1.' }), ordinal: 1, evidence_trust: 'none' }],
+  });
+  assert.deepEqual(batch.tasks.map((task) => task.status), ['background']);
+  assert.equal(normalizeSubagentReport(report({ status: 'background' })).status, 'background');
+});
+
 test('HB-021: label, summary and answer keep real paths (HB-012) while secrets stay redacted', () => {
   const normalized = normalizeSubagentReport(report({
     label: 'Read D:\\scratch\\dogfood-bank-recon\\REQUIREMENTS.md',

@@ -204,6 +204,13 @@ test('renderSetupSettingsRow says a model is set up and offers Open setup once h
 
   assert.equal(summary.textContent, 'A model is set up. Open setup to change where replies come from.');
   assert.match(actions.innerHTML, /Open setup/);
+
+  // Gate 2026-12-23: it said "A model is set up" beside "No active model".
+  renderSetupSettingsRow({
+    setupSnapshot: { loaded: true, setupComplete: true, steps: { localModel: 'done', endpoint: 'done' } }, hasModel: false,
+    setupSettingsSummary: summary, setupSettingsActions: actions, sceneUtils: rendererSetupSceneUtils, actionButton: inventoryActionButton,
+  });
+  assert.equal(summary.textContent, 'No model is chosen yet. Open setup to choose one.');
 });
 
 // --- Row 191: controller.resumeSetup() opens the sheet's model choice ---
@@ -307,14 +314,14 @@ test('resumeSetup is idempotent: calling it twice in a row keeps a single open s
 
 // --- LC-12: a failed firstRunCompleted save is reported, not swallowed ---
 
-async function runFinishWith(updateState) {
+async function runFinishWith(updateState, { started = false, activeView = 'chat', views = [] } = {}) {
   const dom = new JSDOM('<!doctype html><html><body><div id="homeSetupModalRoot"></div></body></html>');
   const { document } = dom.window;
   let hubDeps = null;
   const errorToasts = [];
   const logs = [];
   const controller = createSetupController({
-    state: {},
+    state: { ui: { activeView } },
     documentRef: document,
     setupService: {
       async getState() { return normalizeSetupPayload(makeBackendPayload()); },
@@ -329,15 +336,24 @@ async function runFinishWith(updateState) {
       appendClientLog: (level, event) => logs.push(event),
       showShellErrorToast: (message, options) => errorToasts.push({ message, options }),
       showToastMessage: () => {},
-      setActiveView: () => {},
+      setActiveView: (view) => views.push(view),
     },
   });
   await controller.init();
-  await hubDeps.finish({ started: false });
+  await hubDeps.finish({ started });
   controller.dispose();
   dom.window.close();
   return { errorToasts, logs };
 }
+
+test('Start chatting opens the chat when setup was reopened from Settings, and "later" stays put', async () => {
+  const views = [];
+  await runFinishWith(async () => null, { started: true, activeView: 'settings', views });
+  assert.deepEqual(views, ['chat']);
+  await runFinishWith(async () => null, { started: true, activeView: 'chat', views });
+  await runFinishWith(async () => null, { started: false, activeView: 'settings', views });
+  assert.deepEqual(views, ['chat']);
+});
 
 test('finishing setup shows one error toast when the firstRunCompleted save fails', async () => {
   const { errorToasts, logs } = await runFinishWith(async (patch) => {
@@ -358,4 +374,38 @@ test('finishing setup shows no error toast when the firstRunCompleted save succe
   const { errorToasts } = await runFinishWith(async () => null);
 
   assert.deepEqual(errorToasts, []);
+});
+
+test('row 261: the sheet\'s Review memory link closes the sheet before Settings opens, without accepting setup', async () => {
+  const dom = new JSDOM('<!doctype html><html><body><div id="homeSetupModalRoot"></div></body></html>');
+  const { document } = dom.window;
+  const events = [];
+  const patches = [];
+  let sheetDeps = null;
+  const controller = createSetupController({
+    state: {},
+    documentRef: document,
+    setupService: {
+      async getState() { return normalizeSetupPayload(makeBackendPayload()); },
+      async updateState(patch) { patches.push(patch); return null; },
+      subscribePullProgress() { return () => {}; },
+    },
+    dom: { homeSetupModalRoot: document.getElementById('homeSetupModalRoot') },
+    modules: { scenes: { firstRunSheet: (deps) => { sheetDeps = deps; return { mount() {}, dispose() { events.push('closed'); } }; } } },
+    callbacks: {
+      appendClientLog: () => {}, showShellErrorToast: () => {}, showToastMessage: () => {}, setActiveView: () => {},
+      openMemory: () => events.push('memory'),
+    },
+  });
+  dom.window.jennyShell = { commandSandbox: { getState: async () => ({ setupOffer: true }) } };
+  await controller.init();
+  assert.equal(sheetDeps.commandSandbox, dom.window.jennyShell.commandSandbox, 'the sheet can offer the Docker sandbox');
+  sheetDeps.openMemory();
+  assert.deepEqual(events, ['closed', 'memory']);
+  assert.ok(patches.every((patch) => !patch?.firstRunCompleted), 'setup is not recorded as accepted');
+  controller.resumeSetup();
+  sheetDeps.openMemory();
+  assert.deepEqual(events, ['closed', 'memory', 'closed', 'memory'], 'setup is still reachable afterwards');
+  controller.dispose();
+  dom.window.close();
 });

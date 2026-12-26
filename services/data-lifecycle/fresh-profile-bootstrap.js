@@ -54,11 +54,15 @@ function memorySchema(emptyTables, triggers) {
 }
 // Untouched shapes per memory schema version; any other version stays closed.
 // v9 is a profile created by the previous build. v10 (row 58 W4) adds the empty
-// memory_vectors table and the triggers that drop a stale vector.
+// memory_vectors table and the triggers that drop a stale vector. v11 (row 257
+// Wave 5) adds the same pair for what specialists remember.
+const V10_EMPTY_MEMORY_TABLES = [...V9_EMPTY_MEMORY_TABLES, 'memory_vectors'];
+const V10_TRIGGERS = [...V9_TRIGGERS, 'memory_vectors_invalidate', 'memory_vectors_delete'];
 const MEMORY_SCHEMAS = new Map([
   [9, memorySchema(V9_EMPTY_MEMORY_TABLES, V9_TRIGGERS)],
-  [10, memorySchema([...V9_EMPTY_MEMORY_TABLES, 'memory_vectors'],
-    [...V9_TRIGGERS, 'memory_vectors_invalidate', 'memory_vectors_delete'])],
+  [10, memorySchema(V10_EMPTY_MEMORY_TABLES, V10_TRIGGERS)],
+  [11, memorySchema([...V10_EMPTY_MEMORY_TABLES, 'specialist_memories', 'specialist_memory_vectors'],
+    [...V10_TRIGGERS, 'specialist_memory_vectors_invalidate', 'specialist_memory_vectors_delete'])],
 ]);
 
 function memoryJournalState(root, file) {

@@ -14,16 +14,13 @@ const { exportSession } = require('../../services/backend/session-export-import'
 const { createArchive } = require('../../services/data-lifecycle/archive-service');
 const { assertImportComplete, importConversations } = require('../../services/host/maintenance-commands');
 const { readJson, writeJson } = require('../../services/host/durable-json');
+const { pngBytes } = require('../helpers/png-bytes');
 require('./helpers/memo-scrypt').stubForFile();
 
 class StoppedSidecar extends EventEmitter {
   getStatus() { return { phase: 'stopped' }; }
   async start() { throw new Error('sidecar must not start during import'); }
   async stop() { return { exitConfirmed: true }; }
-}
-
-function pngBytes() {
-  return Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
 }
 
 function tempRoot(t, prefix) {

@@ -57,8 +57,8 @@
 
 /* ── Composer V2 — meta row below the card ── */
 /* Composer meta row below the card: the model-loading line and the turn
- * timer. Without either it takes no height (the live announcer inside stays
- * in the tree, so it is collapsed by margin, not display: none). */
+ * timer. Only the loading line takes height; the timer alone hangs in the
+ * space already under the card, so a send never moves the box. */
 .composer-mode-chips {
   display: flex;
   flex-wrap: wrap;
@@ -67,8 +67,14 @@
   margin: var(--space-2) 0 0;
 }
 
-.composer-mode-chips:not(:has(.composer-loading-line, .composer-turn-timer:not(:empty))) {
+.composer-mode-chips:not(:has(.composer-loading-line)) {
+  align-items: flex-start;
+  height: 0;
   margin: 0;
+}
+
+.composer-mode-chips:not(:has(.composer-loading-line)) .composer-turn-timer {
+  padding-block-start: var(--space-1);
 }
 
 .composer-loading-line {

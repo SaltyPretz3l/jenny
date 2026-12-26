@@ -352,7 +352,9 @@ function createCheckpointFileOps({
       }
       // Pin the rollback (the Redo target) exactly as restoreCheckpoint does;
       // if it cannot be pinned, nothing is restored.
-      const rollback = await createSnapshotRef(tx, rollbackSessionFor(normalizedRef), op, { allowClean: true });
+      const rollback = await createSnapshotRef(tx, rollbackSessionFor(normalizedRef), op, {
+        allowClean: true, keep: [...plan.tracked, ...plan.loose, ...plan.removals.map((entry) => entry.relPath)],
+      });
       if (rollback.result) {
         return { ...rollback.result, ok: false, op, reason: rollback.result.reason || 'rollback_failed', rollbackRef: null, ...lists };
       }

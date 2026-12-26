@@ -152,7 +152,7 @@
     if (reason === 'sandbox_workspace_required') return jt('settings.commandSandbox.workspaceRequired', 'Configure a tools workspace before running a command.');
     if (reason.startsWith('snapshot_')) return jt('settings.commandSandbox.snapshotRejected', 'The workspace copy was rejected. Use an ordinary local directory without links or special files, stop concurrent changes, then Retry.');
     if (reason === 'sandbox_wait_for_active_chats') return jt('settings.commandSandbox.waitForActiveChats', 'Wait for running chats and commands to finish, then try again.');
-    if (reason === 'sandbox_busy') return jt('settings.commandSandbox.busyTryAgain', 'A sandbox command is running. Try again when it finishes.');
+    if (reason === 'sandbox_busy') return jt('settings.commandSandbox.busyOrWaiting', 'A command is running in the sandbox or waits for your answer in a chat. Try again after that.');
     if (reason === 'sandbox_settings_invalid') return jt('settings.commandSandbox.settingsInvalid', 'That choice is not available right now.');
     return '';
   }
@@ -167,7 +167,7 @@
       ready: context.mode === 'synced'
         ? jt('settings.commandSandbox.messageReadySynced', 'Ready. Commands run offline in a Linux copy of this workspace; changed files are copied back (not .git, hook or dependency folders, or links) and can be undone.')
         : jt('settings.commandSandbox.messageReady', 'Docker sandbox is ready for foreground Linux shell commands.'),
-      busy: jt('settings.commandSandbox.messageBusy', 'A sandbox command is running.'),
+      busy: jt('settings.commandSandbox.messageBusyOrWaiting', 'A command is running, or waits for your answer in a chat.'),
       'recovery-required': jt('settings.commandSandbox.messageRecoveryRequired', 'Sandbox recovery is required before another command can run.'),
     };
     return messages[state] || messages.unavailable;

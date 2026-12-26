@@ -78,7 +78,7 @@
     if (lazy && typeof lazy.renderToggleListInto === 'function') {
       lazy.renderToggleListInto(target, fields, escapeStatusText);
     } else {
-      target.innerHTML = ''; // Settings scripts not loaded yet; the Settings page renders the list when it opens.
+      target.replaceChildren(); // Settings scripts not loaded yet; the Settings page renders the list when it opens.
     }
   }
 

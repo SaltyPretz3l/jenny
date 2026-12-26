@@ -36,7 +36,7 @@ from sidecar.ai.tools.plan_artifact_policy import (
 )
 from sidecar.ai.tools.policy_rules import (
     _DEFAULT_TOOL_DEFAULTS,
-    _RULE_HIT_STAGE,
+    FRESH_ASK_STAGE,
     POLICY_DECISION_ASK,
     POLICY_DECISION_AUTO,
     POLICY_DECISION_DENY,
@@ -44,6 +44,7 @@ from sidecar.ai.tools.policy_rules import (
     _descriptor_name,
     _descriptor_source_kind,
     _first_rule_hit,
+    _hit_stage,
     _legacy_policy_for_descriptor,
 )
 from sidecar.ai.tools.sanitization import sanitize_tool_output, scan_tool_arguments
@@ -67,6 +68,10 @@ class ToolPolicyDecision:
     source_kind: str
     mode: str
     action: str = ""
+
+    @property
+    def requires_fresh_approval(self) -> bool:
+        return self.decision == POLICY_DECISION_ASK and self.stage == FRESH_ASK_STAGE
 
     @property
     def id(self) -> str:
@@ -237,7 +242,7 @@ def evaluate_tool_policy(  # noqa: PLR0911 - explicit ordered policy precedence.
             snapshot=normalized,
             details=_DecisionDetails(
                 decision=rule_hit.decision,
-                stage=_RULE_HIT_STAGE[rule_hit.decision],
+                stage=_hit_stage(rule_hit),
                 matched_rule_id=rule_hit.id,
                 reason=rule_hit.reason,
                 mode=mode,

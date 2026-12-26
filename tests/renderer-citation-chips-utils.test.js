@@ -434,3 +434,19 @@ describe('stripCitationMarkersForStreaming', () => {
     }
   });
 });
+
+describe('leaked end-of-turn tokens', () => {
+  test('are not shown at the very end of a reply', () => {
+    for (const token of ['<|eot|>', '<|eot_id|>', '<|im_end|>', '<|end_of_text|>']) {
+      assert.equal(stripCitationMarkers(`Done. ${token}`), 'Done.', token);
+      assert.equal(stripCitationMarkersForStreaming(`Done.\n${token}\n`), 'Done.', token);
+    }
+    assert.equal(stripCitationMarkers('```\nx\n```\n<|eot|><|im_end|>'), '```\nx\n```');
+    assert.equal(renderTextWithReferences('Done.<|eot|>', { renderMarkdown: (text) => text }), 'Done.');
+  });
+  test('stay mid-text and inside a code block', () => {
+    for (const text of ['The <|eot|> token ends a turn.', 'Write `<|im_end|>`', '```\n<|im_end|>\n```', 'Template:\n```\n<|im_end|>', 'So:\n\n    <|eot|>']) {
+      assert.equal(stripCitationMarkers(text), text, text);
+    }
+  });
+});

@@ -36,6 +36,14 @@
     return projectId && program && projectId.length <= 200 && program.length <= 200 ? { projectId, program } : null;
   }
 
+  // Other programs that hold the card, biggest first, when a free-memory check refused the load.
+  function readGpuHolders(value) {
+    return (Array.isArray(value) ? value.slice(0, 3) : [])
+      .map((entry) => ({ program: typeof entry?.program === 'string' ? entry.program.trim() : '', mb: Number(entry?.mb) }))
+      .filter(({ program, mb }) => program && program.length <= 200 && Number.isFinite(mb) && mb > 0);
+  }
+  const holderNames = (failure) => failure.gpuHolders.map(({ program, mb }) => `${program} (${(mb / 1024).toFixed(1)} GB)`).join(', ');
+
   function readModelLoadFailure(backend) {
     if (!backend || typeof backend !== 'object' || backend.phase !== 'model_unavailable') return null;
     const failure = backend.model_lifecycle?.failure;
@@ -43,6 +51,8 @@
     const model = String(failure.model || backend.model_lifecycle?.requested_model || '').trim();
     if (!model) return null;
     const liveRun = readLiveRun(failure.live_run);
+    const gpuHolders = readGpuHolders(failure.gpu_holders);
+    const detail = readDetail(failure.detail);
     return {
       cause: failure.cause,
       message: String(failure.message || '').trim(),
@@ -53,7 +63,26 @@
       // Which managed server the failure belonged to, when Electron stamped one.
       ...(failure.managed === 'ninfer' || failure.managed === 'llama-server' ? { managed: failure.managed } : {}),
       ...(liveRun ? { liveRun } : {}),
+      ...(gpuHolders.length ? { gpuHolders } : {}),
+      ...(detail ? { detail } : {}),
     };
+  }
+
+  // Row 262 D: the managed llama-server's bounded facts about a launch its build could not read.
+  // Re-checked here: only known keys with well-formed values reach Copy details.
+  const DETAIL_SHAPES = {
+    runtime_source: (value) => ['bundled', 'saved', 'auto', 'env'].includes(value),
+    runtime_build: (value) => Number.isSafeInteger(value) && value > 0 && value < 1e9,
+    projector_type: (value) => typeof value === 'string' && /^[a-z0-9][a-z0-9_.-]{0,39}$/.test(value),
+    exit_code: (value) => Number.isSafeInteger(value) && Math.abs(value) < 2 ** 32,
+    // Reviewed: the build cannot parse the model's chat template either.
+    chat_template: (value) => value === 'rejects',
+  };
+  function readDetail(value) {
+    if (!value || typeof value !== 'object') return null;
+    const detail = {};
+    Object.keys(DETAIL_SHAPES).forEach((key) => { if (DETAIL_SHAPES[key](value[key])) detail[key] = value[key]; });
+    return Object.keys(detail).length ? detail : null;
   }
 
   // `managed` (optional): the server the failure record names ('ninfer' or
@@ -86,6 +115,10 @@
       return jt('loadFailure.cause.liveRun', '{program}, started from the Live tab, is using the GPU memory this model needs.',
         { program: failure.liveRun.program });
     }
+    if (failure?.gpuHolders) {
+      return jt('loadFailure.cause.gpuHolders', 'Other programs are using the GPU memory it needs: {programs}. Close them, then load it again.',
+        { programs: holderNames(failure) });
+    }
     switch (failure?.cause) {
       case 'out_of_memory':
         return jt('loadFailure.cause.outOfMemory', 'Not enough memory to load it. A smaller context needs less.');
@@ -106,6 +139,7 @@
     if (failure?.liveRun) {
       return jt('loadFailure.phrase.liveRun', '{program} from the Live tab is using the GPU', { program: failure.liveRun.program });
     }
+    if (failure?.gpuHolders) return jt('loadFailure.phrase.gpuHolders', '{program} is using the GPU memory', { program: failure.gpuHolders[0].program });
     switch (failure?.cause) {
       case 'out_of_memory': return jt('loadFailure.phrase.outOfMemory', 'not enough memory');
       case 'engine_unreachable': return jt('loadFailure.phrase.engineUnreachable', "{engine} isn't responding", { engine });
@@ -116,9 +150,18 @@
 
   // The recovery that matches the cause, in display order. Ids are the library
   // row actions; the composer line shows the first one and "Other models".
+  // Row 262 E: a launch whose build could not read the model's vision projector.
+  const PROJECTOR_FAILURE = /llama_server_model_unsupported:(?:bundled|custom):projector\b/;
+
   function recoveryActions(failure) {
     // A smaller context does not help when another program holds the card: stop it, then retry.
     if (failure?.liveRun) return ['stopLiveRun', 'retry'];
+    if (failure?.gpuHolders) return ['retry', 'showFits'];
+    // The model still reads text without its projector: offer that for this one load.
+    // Not where a reviewed row says the build cannot parse the chat template either.
+    if (PROJECTOR_FAILURE.test(String(failure?.message || ''))) {
+      return failure?.detail?.chat_template === 'rejects' ? ['retry', 'copyDetails'] : ['retry', 'textOnce', 'copyDetails'];
+    }
     switch (failure?.cause) {
       case 'out_of_memory':
         // An attempt at or under the lowest Tune step has no smaller window to offer.
@@ -135,6 +178,9 @@
       .filter((key) => failure && failure[key])
       .map((key) => `${key}: ${failure[key]}`);
     if (failure?.liveRun) lines.push(`live_run: ${failure.liveRun.program}`);
+    if (failure?.gpuHolders) lines.push(`gpu_holders: ${holderNames(failure)}`);
+    const detail = failure?.detail || {};
+    Object.keys(DETAIL_SHAPES).forEach((key) => { if (detail[key] !== undefined) lines.push(`${key}: ${detail[key]}`); });
     return lines.join('\n');
   }
 
@@ -147,6 +193,30 @@
   }
 
   const CLOUD_ENGINES = new Set(['chatgpt', 'codex-cli', 'api-provider']);
+  // The presets' names (services/backend/api-provider-presets.js; tests/model-load-failure.test.js keeps the two equal).
+  const API_PROVIDER_NAMES = Object.freeze({
+    'openai-api': 'OpenAI API', 'anthropic-api': 'Anthropic API', openrouter: 'OpenRouter', groq: 'Groq', deepseek: 'DeepSeek',
+    mistral: 'Mistral', xai: 'xAI', together: 'Together', fireworks: 'Fireworks', 'gemini-openai': 'Gemini (OpenAI-compatible)',
+  });
+  const API_MODEL_ID = /^api-provider\/([a-z][a-z0-9-]{1,31})\/(.+)$/;
+
+  // A cloud engine as a person names it, or '' for any other engine. An API key's model id carries its connection; a custom
+  // endpoint's connection id is made from the name the owner typed, so it reads as words again.
+  function cloudEngineName(engine, modelId) {
+    const key = String(engine || '').trim().toLowerCase();
+    if (key === 'chatgpt') return 'ChatGPT';
+    if (key === 'codex-cli') return jt('composer.modelPicker.codexCliGroup', 'Codex CLI');
+    if (key !== 'api-provider') return '';
+    const id = (API_MODEL_ID.exec(String(modelId || '').trim()) || [])[1] || '';
+    const words = id.replace(/-+/g, ' ').trim();
+    return API_PROVIDER_NAMES[id] || (words ? words[0].toUpperCase() + words.slice(1) : jt('loadFailure.engineApi', 'API provider'));
+  }
+
+  // The model's own name, without Jenny's routing prefix for an API key.
+  function plainModelId(modelId) {
+    const id = String(modelId || '').trim();
+    return (API_MODEL_ID.exec(id) || [])[2] || id;
+  }
 
   // Canonical renderer mirror of services/backend/backend-observed-status.js (row 233).
   function resolveBackendRuntimePhase(status) {
@@ -193,11 +263,13 @@
     CAUSES,
     causePhrase,
     causeSentence,
+    cloudEngineName,
     engineLabel,
     failureDetails,
     isBackendRuntimeReady,
     isCloudOrTeamModelId,
     isImmediateSendAllowedWhileModelLoads,
+    plainModelId,
     readModelLoadFailure,
     recoveryActions,
     resolveBackendRuntimePhase,

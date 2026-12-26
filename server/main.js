@@ -73,6 +73,7 @@ async function startHostedServer(configPath, options = {}) {
     coreHandle = core;
     transport = createHttpServer({ canonicalOrigin: config.canonicalOrigin,
       browserAccessMode: config.browserAccessMode,
+      trustedProxyAddresses: config.trustedProxyAddresses,
       executionStatus: () => executionBroker?.status().available === true,
       staticRoot: path.resolve(__dirname, '..', 'build', 'browser'),
       auth, clients, events: core.events, router: core.router, bootEpoch: core.bootEpoch,

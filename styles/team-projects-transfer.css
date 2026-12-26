@@ -30,8 +30,63 @@
   margin: 0;
 }
 
-.team-import .inv-toggle {
-  margin-block-end: var(--space-4);
+.team-import ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Row 273: what an import copies, a tick for each top folder with its size at the end of the line; a long list scrolls. */
+.team-import__parts {
+  max-block-size: min(40vh, 340px);
+  overflow-y: auto;
+}
+
+.team-import__parts li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-5);
+  padding: var(--space-3) var(--space-2);
+  font-size: var(--font-size-footnote);
+  color: var(--text-secondary);
+}
+
+.team-import__parts li + li {
+  border-block-start: 1px solid var(--settings-row-hairline);
+}
+
+.team-import__parts .inv-checkbox {
+  flex: 1 1 0;
+  min-inline-size: 12ch;
+  overflow-wrap: anywhere;
+}
+
+.team-import__size {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.team-import__why {
+  flex-basis: 100%;
+  color: var(--text-danger-emphasis);
+}
+
+.team-import__left {
+  display: grid;
+  gap: var(--space-3);
+  margin-block-start: var(--space-6);
+}
+
+.team-import__left .team-set-note {
+  margin: 0;
+}
+
+.team-import__left li {
+  padding-block: 2px;
+  font-size: var(--font-size-footnote);
+  color: var(--text-secondary);
 }
 
 .team-import .team-set-note {

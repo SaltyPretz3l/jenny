@@ -11,10 +11,6 @@
     "baseline": 33,
     "note": "Lowered 2026-12-10 (row 235 W4.5: migrated all 21 JS files onto inventory; only static index.html 33 remains). Goes down only. History: docs/history/complexity-ratchet-history.md."
   },
-  "production_files_over_600": {
-    "baseline": 204,
-    "note": "Lowered 2026-12-15 (row 249: the tool row header model left renderer-turn-row-tool-render-utils.js). Goes down only. History: docs/history/complexity-ratchet-history.md."
-  },
   "production_files_over_900": {
     "baseline": 39,
     "note": "Lowered 2026-12-11 (row 236: 30 files of 900+ lines split below 600). Goes down only. History: docs/history/complexity-ratchet-history.md."
@@ -30,5 +26,13 @@
   "test_files_reading_stylesheet_text": {
     "baseline": 39,
     "note": "Measured 2026-12-12 (row 241 W6): test files that read a stylesheet as text, by a readFile naming a .css file or through a helper without tests/helpers/css-cascade.js. Goes down only. History: docs/history/complexity-ratchet-history.md."
+  },
+  "python_complexity_escapes": {
+    "baseline": 112,
+    "note": "Measured 2026-12-20 (row 263): per-file-ignores entries plus file-level and inline noqa for C901, PLR0912 and PLR0915 (44 + 68). Replaces production_files_over_600. Goes down only. History: docs/history/complexity-ratchet-history.md."
+  },
+  "raw_html_write_budget": {
+    "baseline": 756,
+    "note": "Measured 2026-12-20 (row 263), 756 after row 257 1D: sum of scripts/checks/raw_html_write_baseline.json, the per-file raw innerHTML/outerHTML/insertAdjacentHTML writes in renderer/ (check_raw_html_writes.py). Goes down only. History: docs/history/complexity-ratchet-history.md."
   }
 }

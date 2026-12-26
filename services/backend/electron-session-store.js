@@ -21,6 +21,8 @@ const {
 } = require('./session-normalizers');
 const { normalizeProjectId } = require('../projects/project-schema');
 const { buildSessionPreferencesPatch } = require('./session-preferences-patch');
+const { firstTaskRow, ownMessages } = require('./helper-session-list');
+const { lastTurnId } = require('./session-report-records');
 const { normalizeCompactionSnapshot } = require('./session-compaction-snapshot');
 const { clearedToolTrimMark, normalizeSessionContextUsage } = require('./session-context-usage');
 const { buildSessionSummary } = require('./session-summary-projection');
@@ -35,6 +37,8 @@ const {
   deriveSessionsDirectory,
 } = require('./session-storage-backend');
 const {
+  normalizeHelperWriteState,
+  normalizePromotedFrom,
   normalizeSessionType,
   sessionAllowsChatSend,
 } = require('./session-type');
@@ -51,6 +55,7 @@ const { normalizeCoordinationFields, stripCoordinationFields } = require('./sess
 // ./session-turn-events (imported above and re-exported below); the constant is
 // still surfaced from this module for backward compatibility with importers.
 const DEFAULT_MAX_TURN_EVENTS_PER_SESSION = 5000;
+const HELPER_REPORT_MAX_CHARS = 4000;
 const DEFAULT_TURN_EVENT_COMPACTION_KEEP = 4000;
 // Production opts into trailing-edge writes; tests stay immediate. The split
 // layout keeps each write O(one session), while streaming bursts still benefit
@@ -234,8 +239,9 @@ class ElectronSessionStore {
   }
 
   // `sessionType` / `imageConfig` retain the legacy schema-v17 image adapter.
+  // Row 257: only createSessionWithId can create a helper; this IPC-facing path refuses the type.
   createSession({ title, preferences, sessionType, pluginSession, imageConfig, composerDraft, linkedTaskId, projectId, sessionRole } = {}) {
-    if (projectId !== undefined && !normalizeProjectId(projectId)) return null;
+    if ((projectId !== undefined && !normalizeProjectId(projectId)) || normalizeSessionType(sessionType) === 'helper') return null;
     const sessionId = createSessionId();
     return this._createSessionRecord(sessionId, {
       title, preferences, sessionType, pluginSession, imageConfig, composerDraft, linkedTaskId, projectId, sessionRole,
@@ -243,12 +249,12 @@ class ElectronSessionStore {
   }
 
   createSessionWithId(sessionId, {
-    title, preferences, sessionType, pluginSession, imageConfig, composerDraft, linkedTaskId, projectId, sessionIncarnation, spawnedFrom,
+    title, preferences, sessionType, pluginSession, imageConfig, composerDraft, linkedTaskId, projectId, sessionIncarnation, spawnedFrom, helperMeta, seed, helperWorktreePath,
   } = {}) {
     const normalizedSessionId = String(sessionId || '').trim();
     if (!normalizedSessionId || (projectId !== undefined && !normalizeProjectId(projectId))) return null;
     return this._createSessionRecord(normalizedSessionId, {
-      title, preferences, sessionType, pluginSession, imageConfig, composerDraft, linkedTaskId, projectId, sessionIncarnation, spawnedFrom,
+      title, preferences, sessionType, pluginSession, imageConfig, composerDraft, linkedTaskId, projectId, sessionIncarnation, spawnedFrom, helperMeta, seed, helperWorktreePath,
     });
   }
 
@@ -417,7 +423,9 @@ class ElectronSessionStore {
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return null;
     const safePatch = { ...patch };
     // Only their own seams write these: the role (row 69), the team host's allowed nodes and row 172 fields (setSessionPreferences), row 223's status and pin.
-    for (const key of ['runtime_continuations', 'suggested_changes', 'session_role', 'allowed_nodes', 'team_tool_switches', 'preference_log', 'team_status', 'team_pinned', 'team_queue']) delete safePatch[key];
+    // Row 257: the session type and helper lineage are fixed at creation (createSessionWithId); no generic patch moves them.
+    // 2F: nor the breadcrumb that makes an opened helper a chat everywhere (only promoteHelperToChat writes it).
+    for (const key of ['runtime_continuations', 'suggested_changes', 'session_role', 'allowed_nodes', 'team_tool_switches', 'preference_log', 'team_status', 'team_pinned', 'team_queue', 'session_type', 'helper_meta', 'promoted_from', 'helper_pruned_at', 'helper_write_state']) delete safePatch[key];
     if (safePatch.worktree_path !== null) delete safePatch.worktree_path;
     stripCoordinationFields(safePatch);
     return this._updateSessionRecord(sessionId, safePatch, { bumpUpdatedAt });
@@ -454,6 +462,61 @@ class ElectronSessionStore {
     if (JSON.stringify(normalizeCoordinationFields(current)) !== JSON.stringify(normalizeCoordinationFields({}))) return false;
     const patch = normalizeCoordinationFields(record);
     return Boolean(this._updateSessionRecord(sessionId, patch, { bumpUpdatedAt: false })) && this.flushSession(sessionId) === true;
+  }
+
+  // Row 257 2F: the one way a helper becomes a chat (no patch moves the type). One write made durable at once: the type,
+  // the dropped helper_meta, the breadcrumb and lockdown (kept, or the parent's) change together, and a write that fails
+  // or cannot be flushed puts the helper back. Title, project, model, messages and usage stay. -> the chat's summary or null.
+  // Wave 4: `dropWorktree` unbinds a helper worktree that is gone, so the chat opens on the project folder.
+  promoteHelperToChat(sessionId, { promotedFrom, lockdown = false, dropWorktree = false } = {}) {
+    const current = this._backend.getSession(sessionId);
+    const breadcrumb = normalizePromotedFrom(promotedFrom);
+    if (!current || current.session_type !== 'helper' || !breadcrumb) return null;
+    const indexBefore = this._backend.getIndexSnapshot();
+    const { helper_meta: _lineage, ...record } = current;
+    const next = normalizeSession(sessionId, { ...record, session_type: 'chat', promoted_from: breadcrumb,
+      lockdown: current.lockdown === true || lockdown === true, ...(dropWorktree ? { worktree_path: null } : {}), updated_at: nowIso() }, { reuseTaggedMessages: true });
+    const written = this._backend.upsertSession(sessionId, next, { persist: true, alreadyNormalized: true }) === true;
+    if (written && this.flushSession(sessionId) === true) return this._toSummary(next);
+    this._backend.restoreSessionSnapshot(sessionId, current, indexBefore); // a half-written file goes back too
+    return null;
+  }
+
+  // Row 257 Wave 3 (section 8.2): a finished helper past the transcript caps keeps only its first task and a compact report
+  // (at most 4,000 characters), in one write made durable at once. Refused (null) for a non-helper, an already pruned
+  // helper, one with a live turn, or one that changed since the caller read it.
+  // `turnId`: the attempt's own turn (its work's); without one, the turn the transcript ends in. `report` is the text kept, or a
+  // function of the rows and that turn which returns it (one read of the record): an unanswered attempt keeps no report.
+  pruneHelperTranscript(sessionId, { expectedUpdatedAt, turnId = null, report = '' } = {}) {
+    const current = this._backend.getSession(sessionId);
+    if (!current || current.session_type !== 'helper' || current.helper_pruned_at || current.updated_at !== expectedUpdatedAt
+      || this.getActiveTurn(sessionId)) return null;
+    const indexBefore = this._backend.getIndexSnapshot();
+    const messages = ownMessages(current);
+    const task = firstTaskRow(messages);
+    const turn = turnId || lastTurnId(messages);
+    const text = Array.from(String((typeof report === 'function' ? report(messages, turn) : report) || ''))
+      .slice(0, HELPER_REPORT_MAX_CHARS).join('');
+    const kept = [...(task ? [task] : []), ...(text.trim() ? [{ role: 'assistant', content: text, ...(turn ? { turn_id: turn } : {}) }] : [])];
+    const at = nowIso();
+    // A copy of the chat goes too; the helper still says it started with one.
+    const meta = current.helper_meta?.fork ? { ...current.helper_meta, fork: { ...current.helper_meta.fork, rows: 0 } } : current.helper_meta;
+    const next = normalizeSession(sessionId, { ...current, helper_meta: meta, messages: kept, message_count: kept.length, last_message_preview: '',
+      turn_events: [], compaction_snapshot: null, helper_pruned_at: at, updated_at: at }, { reuseTaggedMessages: true });
+    const written = this._backend.upsertSession(sessionId, next, { persist: true, alreadyNormalized: true }) === true;
+    if (written && this.flushSession(sessionId) === true) return this._toSummary(next);
+    this._backend.restoreSessionSnapshot(sessionId, current, indexBefore);
+    return null;
+  }
+
+  // Row 257 Wave 4: merges a patch into a writing helper's `helper_write_state`, durable at once. An outcome is written
+  // once. -> the summary, or null (not a writing helper, already decided, or not durable).
+  setHelperWriteState(sessionId, patch = {}) {
+    const current = this.peekSessionSummary(sessionId);
+    if (!current?.helper_meta?.write || current.helper_write_state?.outcome) return null;
+    const next = normalizeHelperWriteState({ ...current.helper_write_state, ...patch });
+    const updated = next && this._updateSessionRecord(sessionId, { helper_write_state: next }, { bumpUpdatedAt: false });
+    return updated && this.flushSession(sessionId) === true ? updated : null;
   }
 
   _preferencesPatch(preferences = {}, record = {}) {

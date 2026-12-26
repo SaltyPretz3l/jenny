@@ -226,6 +226,10 @@ test('JB-186: bulk delete warns before removing General chats with scratch files
   });
   h.W.jennyShell = {
     projects: {
+      exportGeneralScratch: async (payload) => {
+        assert.deepEqual(payload, { session_ids: ['a'] }, 'one folder choice for every chat with scratch files');
+        return { ok: true, exportedCount: 1, results: [{ session_id: 'a', ok: true, exportedCount: 1 }] };
+      },
       listGeneralScratch: async ({ session_id }) => {
         if (session_id === 'a') return { ok: true, files: [{ relPath: 'notes.md' }] };
         if (session_id === 'b') return { ok: true, files: [] };
@@ -243,6 +247,15 @@ test('JB-186: bulk delete warns before removing General chats with scratch files
   const warning = richToasts.at(-1);
   assert.ok(warning, 'warning toast shown');
   assert.match(warning.message, /scratch files/i);
+  await warning.options.actions.find((act) => act.id === 'sidebar-bulk-save-files').onClick();
+  assert.match(richToasts.at(-1).message, /Saved 1/);
+  assert.equal(h.scheduled(), undefined);
+  // JB-261: the saved chat and the clean one can be deleted from the follow-up; the uninspected one is kept.
+  const deleteSaved = richToasts.at(-1).options.actions.find((act) => act.id === 'sidebar-bulk-delete-saved');
+  assert.equal(deleteSaved.label, 'Delete 2 chat(s)');
+  deleteSaved.onClick();
+  assert.deepEqual(h.state.ui.pendingSessionDeletes, ['a', 'b']);
+  h.scheduled().onUndo();
   const cleanBtn = warning.options.actions.find((act) => act.id === 'sidebar-bulk-delete-clean');
   assert.ok(cleanBtn, 'offers Delete without files action');
   cleanBtn.onClick();
@@ -254,4 +267,49 @@ test('JB-186: bulk delete warns before removing General chats with scratch files
   assert.ok(allBtn);
   allBtn.onClick();
   assert.deepEqual(h.state.ui.pendingSessionDeletes, ['a', 'b']);
+});
+
+test('JB-283: more chats with scratch files than one save takes saves the first batch and keeps the rest', async t => {
+  const richToasts = [];
+  const sent = [];
+  const h = harness(t, { scratchExportMax: 2, overrides: { showToastMessage: (message, options) => richToasts.push({ message, options }) } });
+  h.W.jennyShell = {
+    projects: {
+      exportGeneralScratch: async (payload) => {
+        sent.push(payload.session_ids);
+        return { ok: true, exportedCount: 2, results: payload.session_ids.map((id) => ({ session_id: id, ok: true, exportedCount: 1 })) };
+      },
+      listGeneralScratch: async () => ({ ok: true, files: [{ relPath: 'notes.md' }] }),
+    },
+  };
+  h.ctrl('a'); h.ctrl('b'); h.ctrl('c');
+  h.key('a', 'Delete');
+  h.pick('Delete 3 chats');
+  await settle();
+  await richToasts.at(-1).options.actions.find((act) => act.id === 'sidebar-bulk-save-files').onClick();
+  assert.deepEqual(sent, [['a', 'b']], 'one save of at most the cap');
+  assert.match(richToasts.at(-1).message, /Saved 2 .*1 chat\(s\) could not be saved/);
+  const deleteSaved = richToasts.at(-1).options.actions.find((act) => act.id === 'sidebar-bulk-delete-saved');
+  assert.equal(deleteSaved.label, 'Delete 2 chat(s)', 'the chat left out of the save is kept');
+});
+
+test('JB-261: cancelling the bulk Save files folder choice offers the delete choices again', async t => {
+  const richToasts = [];
+  const h = harness(t, { overrides: { showToastMessage: (message, options) => richToasts.push({ message, options }) } });
+  h.W.jennyShell = {
+    projects: {
+      exportGeneralScratch: async () => ({ ok: false, reason: 'canceled' }),
+      listGeneralScratch: async () => ({ ok: true, files: [{ relPath: 'notes.md' }] }),
+    },
+  };
+  h.ctrl('a'); h.ctrl('b');
+  h.key('a', 'Delete');
+  h.pick('Delete 2 chats');
+  await settle();
+  const warning = richToasts.at(-1);
+  await warning.options.actions.find((act) => act.id === 'sidebar-bulk-save-files').onClick();
+  assert.equal(richToasts.length, 2);
+  assert.equal(richToasts.at(-1).message, warning.message);
+  assert.deepEqual(richToasts.at(-1).options.actions.map((act) => act.id), ['sidebar-bulk-save-files', 'sidebar-bulk-delete-all']);
+  assert.equal(h.scheduled(), undefined, 'nothing deleted');
 });

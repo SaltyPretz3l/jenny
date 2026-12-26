@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import copy
 import importlib
 import re
+import sys
 import zipfile
 from pathlib import Path
 from typing import Any, Iterable
@@ -19,6 +21,9 @@ MAX_OOXML_UNCOMPRESSED_BYTES = 80 * 1024 * 1024
 MAX_OOXML_XML_PART_BYTES = 4 * 1024 * 1024
 MAX_TEXT_EXCERPT_CHARS = 400
 RELATIONSHIP_LOCAL_NAME = "Relationship"
+_ARCHIVE_TOO_LARGE = "OOXML zip uncompressed size exceeds limit"
+_OOXML_COMPRESSION = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})
+_READ_CHUNK_BYTES = 64 * 1024
 # Macro-enabled OOXML suffixes across Word, Excel and PowerPoint; each adapter
 # only accepts its own family, so one set serves all three.
 MACRO_ENABLED_EXTENSIONS = frozenset({".docm", ".dotm", ".xlsm", ".xltm", ".pptm", ".potm"})
@@ -36,6 +41,45 @@ def preflight_ooxml_zip(path: Path) -> None:
         raise ValueError("invalid OOXML zip") from error
 
 
+class _BoundedPart:
+    """One archive part as a stream that fails past ``limit`` bytes, inflating one more (JB-461).
+
+    The central directory's ``file_size`` is the archive's own claim, and zipfile cuts a part
+    to it only after inflating all of it. So the part is opened without that claim.
+    """
+
+    def __init__(
+        self, archive: zipfile.ZipFile, info: zipfile.ZipInfo, *, limit: int, failure: str
+    ) -> None:
+        unclaimed = copy.copy(info)
+        unclaimed.file_size = sys.maxsize
+        self._stream = archive.open(unclaimed)
+        self._left = limit
+        self._failure = failure
+
+    def read(self, size: int = -1) -> bytes:
+        wanted = self._left + 1 if size < 0 else min(size, self._left + 1)
+        data = self._stream.read(wanted)
+        self._left -= len(data)
+        if self._left < 0:
+            raise ValueError(self._failure)
+        return data
+
+    def __enter__(self) -> _BoundedPart:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self._stream.close()
+
+
+def open_xml_part(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> _BoundedPart:
+    """``info`` to parse, held to the XML part cap by what it inflates to."""
+    return _BoundedPart(
+        archive, info, limit=MAX_OOXML_XML_PART_BYTES,
+        failure=f"OOXML XML part exceeds limit: {info.filename}",
+    )
+
+
 def preflight_ooxml_archive(archive: zipfile.ZipFile) -> list[str]:
     entries = archive.infolist()
     if len(entries) > MAX_OOXML_ZIP_ENTRIES:
@@ -45,9 +89,22 @@ def preflight_ooxml_archive(archive: zipfile.ZipFile) -> list[str]:
     for entry in entries:
         total_uncompressed += int(entry.file_size)
         if total_uncompressed > MAX_OOXML_UNCOMPRESSED_BYTES:
-            raise ValueError("OOXML zip uncompressed size exceeds limit")
+            raise ValueError(_ARCHIVE_TOO_LARGE)
+        # zipfile bounds what one read inflates to for these two only.
+        if entry.compress_type not in _OOXML_COMPRESSION:
+            raise ValueError("unsupported OOXML zip compression")
         part_names.append(entry.filename)
+    _check_inflated_size(archive, entries)
     return part_names
+
+
+def _check_inflated_size(archive: zipfile.ZipFile, entries: list[zipfile.ZipInfo]) -> None:
+    """Inflate every part once, counting: the workbook reader later opens parts itself."""
+    left = MAX_OOXML_UNCOMPRESSED_BYTES
+    for entry in entries:
+        with _BoundedPart(archive, entry, limit=left, failure=_ARCHIVE_TOO_LARGE) as part:
+            while chunk := part.read(_READ_CHUNK_BYTES):
+                left -= len(chunk)
 
 
 def read_xml_root(archive: zipfile.ZipFile, part_name: str, element_tree: Any) -> Any | None:
@@ -57,7 +114,8 @@ def read_xml_root(archive: zipfile.ZipFile, part_name: str, element_tree: Any) -
         return None
     if int(info.file_size) > MAX_OOXML_XML_PART_BYTES:
         raise ValueError(f"OOXML XML part exceeds limit: {part_name}")
-    return element_tree.fromstring(archive.read(part_name))
+    with open_xml_part(archive, info) as part:
+        return element_tree.fromstring(part.read())
 
 
 def iter_local(root: Any, local_name: str) -> Iterable[Any]:

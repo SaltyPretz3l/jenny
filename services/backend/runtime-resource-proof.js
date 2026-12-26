@@ -3,10 +3,10 @@ const { stableJson } = require('../session-runtime/contracts');
 const { normalizeCompletedEffects } = require('../session-runtime/continuation-contracts');
 const { completedEffectRefs } = require('../session-runtime/continuation-effect-refs');
 const { isContinuationEvent } = require('../session-runtime/continuation-events');
-const { allowedPendingDecisionEvent, approvedPendingDecision, decisionProjection } = require('./runtime-continuation-effects');
+const { allowedPendingDecisionEvent, approvedPendingDecision, decisionProjection, visibleCallArguments } = require('./runtime-continuation-effects');
 const { assertQuotaCoverage } = require('../session-runtime/quota-state');
 const { assertDecisionProgress, readDecisionPredecessor } = require('./runtime-decision-proof');
-const { assertPredecessorWaitOrder } = require('../session-runtime/dependency-mixed-proof');
+const { assertPredecessorWaitOrder } = require('../session-runtime/continuation-predecessor');
 // `rule` names the check for the publication-failure log: a fixed token, never data.
 function fail(rule) { throw Object.assign(new Error('runtime_resource_progress_unproven'), { rule }); }
 
@@ -48,7 +48,7 @@ function proveResourcePrefix({ work, completedRefs, pendingCalls, position, even
         && allowedPendingDecisionEvent(event, context)) continue;
       if (event.kind !== 'tool_use' || event.payload?.canonical_event_type !== 'tool_call_requested'
         || event.payload.tool_name !== call.tool_id || announced.has(call.call_id)
-        || stableJson(event.payload.tool_input) !== stableJson(call.arguments)) fail('pending_announcement');
+        || stableJson(event.payload.tool_input) !== stableJson(visibleCallArguments(call, context))) fail('pending_announcement');
       announced.add(call.call_id);
     } else if (event.kind === 'tool_executing') executed.add(event.tool_call_id);
   }

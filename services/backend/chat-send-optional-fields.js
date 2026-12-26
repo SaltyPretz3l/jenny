@@ -9,6 +9,7 @@ const { buildApprovedPlanSendFields } = require('./approved-plan-context');
 const { buildProposeSendFields } = require('./propose-mode');
 const { PRIMARY_SESSION_ROLE, isPrimaryRole, primaryChatEnabled } = require('./primary-session');
 const { activeUseRequestFields } = require('../workspace-active-use-tracker');
+const { forcedLocalInference } = require('./api-provider-sidecar-config');
 const { isProfileContextLength, isTeamEngineModelName, teamModelProfile } = require('./team-engine-models');
 
 // Row 69: whether this turn is the profile's Jenny chat. The primary_chat kill
@@ -31,6 +32,11 @@ function safetyRequestFields(service, captured) {
   return captured ? { ...captured } : (chatUi ? { safety_mode: chatUi.safetyMode, auto_approve_streak_cap: chatUi.autoApproveStreakCap } : {});
 }
 
+// Force local: the sidecar downloads nothing for this turn (the PDF text-recognition file).
+function downloadFields(service) {
+  return forcedLocalInference(service) ? { downloads_blocked: true } : {};
+}
+
 // An opaque per-request routing token (a turn route, turn-route.js): exactly 43 characters of
 // unpadded base64url, the only shape the sidecar binds. Anything else is omitted, never null.
 const ROUTE_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
@@ -50,16 +56,17 @@ function modelProfileFields({ id, context_length: contextLength } = {}) {
 }
 
 function buildChatSendOptionalFields(service, {
-  sessionId, sessionSummary, sessionMessages, planMode, workspaceRoot, safetyPolicy,
+  sessionId, sessionSummary, sessionMessages, planMode, workspaceRoot, safetyPolicy, turnService = service,
 }) {
   return {
     // A member's turn on a team model carries that model's profile (a host's turn route sets its own later).
-    ...modelProfileFields(teamModelProfile(service) || {}),
+    ...modelProfileFields(teamModelProfile(turnService) || {}),
     ...activeUseRequestFields(service, workspaceRoot),
     ...buildApprovedPlanSendFields(planMode, sessionMessages),
     ...buildProposeSendFields(service, sessionId, sessionSummary),
     ...primaryChatRoleFields(service, sessionSummary),
     ...safetyRequestFields(service, safetyPolicy),
+    ...downloadFields(service),
   };
 }
 

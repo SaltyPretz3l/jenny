@@ -51,6 +51,9 @@ from sidecar.ai.tools.contracts import ToolExecutionFailure
 from sidecar.ai.tools.workspace import WorkspaceGuard
 
 MAX_OUTPUT_CHARS = 32_000
+MAX_COMPARE_REF = 256
+MAX_COMPARE_PATHS = 24
+MAX_COMPARE_PATH_LENGTH = 1024
 # A file shown by git_show path=... is cut at a line boundary below the router's
 # 16,000-character result cap, with the offset to continue from. Before this the
 # router cut the middle out and the model had no way to page (2026-12-10 session).
@@ -647,7 +650,89 @@ def _no_changes_text(cwd: Path, workspace: WorkspaceGuard, path_filter: str | No
     )
 
 
+def _comparison_commit(ref: str, cwd: Path, workspace: WorkspaceGuard) -> str:
+    if len(ref) > MAX_COMPARE_REF or ":" in ref or ".." in ref or "\x00" in ref:
+        raise ToolExecutionFailure(code=CMP_TOOL_INVALID_PATH, message="Expected one commit per endpoint.")
+    oid = _run_git(
+        ["rev-parse", "--verify", "--end-of-options", ref + "^{commit}"], cwd=cwd, workspace=workspace,
+    ).strip()
+    if not re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?", oid):
+        raise ToolExecutionFailure(code=CMP_TOOL_INVALID_PATH, message="Could not pin commit.")
+    return oid
+
+
+def _comparison_paths(arguments: dict[str, object], cwd: Path, workspace: WorkspaceGuard) -> list[str]:
+    paths = arguments.get("paths", [])
+    if not isinstance(paths, list) or len(paths) > MAX_COMPARE_PATHS or ("path" in arguments and "paths" in arguments):
+        raise ToolExecutionFailure(code=CMP_TOOL_INVALID_PATH, message="Use path or up to 24 literal paths.")
+    filters = []
+    for path in [arguments["path"]] if "path" in arguments else paths:
+        if not isinstance(path, str) or not path.strip() or len(path) > MAX_COMPARE_PATH_LENGTH or "\x00" in path:
+            raise ToolExecutionFailure(code=CMP_TOOL_INVALID_PATH, message="Expected a literal path.")
+        relative = _resolve_git_path_filter(path, cwd=cwd, workspace=workspace)
+        # Never substitute a link's current target for a historical path.
+        if Path(os.path.abspath(cwd / path)) != Path(os.path.abspath(cwd / relative)):
+            raise ToolExecutionFailure(code=CMP_TOOL_INVALID_PATH, message="Linked comparison path.")
+        refuse_sensitive_git_path(relative, base=cwd, workspace_root=workspace.require_root(), requested=path)
+        filters.append(f":(literal){relative}")
+    return filters
+
+
+def _comparison_page(text: str, arguments: dict[str, object], heading: str) -> str:
+    offset, limit = parse_line_window(arguments)
+    start = offset or 0
+    rows = text.splitlines(keepends=True)
+    lines = [heading]
+    size = 0
+    for row in rows[start:start + (limit or len(rows))]:
+        if size + len(row) > BLOB_WINDOW_CHARS:
+            break
+        lines.append(row)
+        size += len(row)
+    end = start + len(lines) - 1
+    if end < len(rows):
+        lines.append(f"\n[repeat with pinned commits and offset={end}]" if end > start
+                     else "\n[line too large to display, narrow the comparison]")
+    elif start >= len(rows):
+        lines.append("(no more changes)")
+    return "".join(lines)
+
+
+def _compare_commits(arguments: dict[str, object], cwd: Path, workspace: WorkspaceGuard) -> str:
+    base, ref = (_extract_git_ref(arguments, key) for key in ("base", "ref"))
+    view = arguments.get("view", "patch")
+    if not base or not ref or view not in ("patch", "names", "stat") or _extract_boolean(arguments, "staged"):
+        raise ToolExecutionFailure(code=CMP_TOOL_INVALID_PATH, message="Use base and ref without staged.")
+    left, right = (_comparison_commit(value, cwd, workspace) for value in (base, ref))
+    if arguments.get("offset") and (base, ref) != (left, right):
+        raise ToolExecutionFailure(code=CMP_TOOL_INVALID_PATH, message="Continue with both full commit IDs.")
+    paths = _comparison_paths(arguments, cwd, workspace)
+    args = ["diff", "--no-ext-diff", "--no-textconv", _SKIP_SUBMODULE_WORKTREES, "--no-color"]
+    if view != "patch":
+        args.extend(["--no-renames", "--name-only" if view == "names" else "--numstat"])
+    result = _run_git_output([*args, left, right, "--", *paths], cwd=cwd, workspace=workspace)
+    text = result.stdout
+    if view == "patch":
+        root = workspace.require_root().resolve()
+        text = redact_sensitive_git_patch(text, repo_root=_find_git_root(cwd, root), workspace_root=root)
+    heading = f"base={left} ref={right} view={view}\n"
+    if result.incomplete:
+        heading += "[capture incomplete, narrow with paths]\n"
+    return _comparison_page(text, arguments, heading)
+
+
+def _wants_comparison(arguments: dict[str, object]) -> bool:
+    # Models send empty or default values for options they mean as "not given" (JB-296):
+    # only a value that asks for something picks the two-commit mode.
+    if any(arguments.get(key) not in (None, "", []) for key in ("base", "paths")):
+        return True
+    return (arguments.get("view") not in (None, "", "patch")
+            or arguments.get("offset") not in (None, "", 0, "0"))
+
+
 def git_diff_tool(arguments: dict[str, object], workspace: WorkspaceGuard) -> str:
+    if _wants_comparison(arguments):
+        return _compare_commits(arguments, _resolve_cwd(arguments, workspace), workspace)
     staged = _extract_boolean(arguments, "staged", default=False)
     ref = _extract_git_ref(arguments, "ref")
     raw_path_filter = _extract_optional_string(arguments, "path")
@@ -718,10 +803,11 @@ def git_show_tool(arguments: dict[str, object], workspace: WorkspaceGuard) -> st
     repo_root = _find_git_root(cwd, workspace_root)
     raw_path = _extract_optional_string(arguments, "path")
     window = parse_line_window(arguments)
-    if raw_path is None and window != (None, None):
+    # A limit alone is harmless: a commit comes back whole, or cut to size below. An offset asks for a page of it.
+    if raw_path is None and window[0]:
         raise ToolExecutionFailure(
             code=CMP_TOOL_INVALID_PATH,
-            message="git_show offset and limit page a file: pass path with them",
+            message="git_show offset pages a file: pass path with it",
             retryable=False,
         )
     if raw_path is not None:

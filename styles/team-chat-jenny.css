@@ -176,6 +176,13 @@
   margin: 0 0 var(--space-3);
 }
 
+/* The channel list can be narrower than its five kinds in a row: they wrap. */
+.team-results .team-results__kinds {
+  display: flex;
+  flex-wrap: wrap;
+  max-inline-size: 100%;
+}
+
 /* The reference list and "Pin to board": the composer's own .team-menu with quiet group labels. */
 .team-menu__group {
   padding: 6px 8px 2px;
@@ -310,39 +317,6 @@
 
 .team-main[data-brief] > :is(.team-timeline, .team-composer-root) {
   display: none;
-}
-
-.team-brief__title {
-  margin: 0;
-  font-size: var(--font-size-heading);
-  font-weight: 600;
-}
-
-.team-brief__pair {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-6);
-  align-items: end;
-}
-
-.team-brief__group {
-  display: grid;
-  gap: var(--space-3);
-  min-inline-size: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.team-brief__why {
-  margin-block: 0;
-  margin-inline-start: 26px;
-  font-size: var(--font-size-caption);
-  color: var(--text-muted);
-}
-
-.team-brief-root [data-error="true"] {
-  color: var(--text-danger-emphasis);
 }
 
 .team-brief__group .inv-checkbox:has(input:disabled) .inv-checkbox__label,
@@ -481,7 +455,7 @@
   :is([data-conv-region="log"], [data-conv-region="live"]) > .team-msg > .team-msg__gutter-time {
   position: absolute;
   inset-block-start: 4px;
-  inset-inline-end: calc(100% - var(--team-msg-px) + 12px);
+  inset-inline-end: calc(100% - var(--team-msg-px) + 4px); /* close to the words: the side rail is narrower than a time and a gap */
   margin-inline-end: 0;
 }
 

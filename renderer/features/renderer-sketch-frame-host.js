@@ -433,7 +433,13 @@
     const ObserverCtor = view && view.MutationObserver;
     if (themeObserver || typeof ObserverCtor !== 'function') return;
     lastPaletteKey = JSON.stringify(readPalette(ownerDocument));
-    themeObserver = new ObserverCtor(function () { refreshTheme(ownerDocument); });
+    themeObserver = new ObserverCtor(function () {
+      refreshTheme(ownerDocument);
+      // The palette's name can change before its sheet has loaded; the colours are read again once it has.
+      const sheets = view.stylesheetLoaderUtils;
+      const id = ownerDocument.documentElement.dataset.palette || '';
+      if (id && sheets && !sheets.isPaletteStylesheetReady(id)) sheets.ensurePaletteStylesheet(id).then(function () { refreshTheme(ownerDocument); }, function () {});
+    });
     themeObserver.observe(ownerDocument.documentElement, { attributes: true, attributeFilter: ['data-palette', 'data-theme', 'style'] });
   }
 

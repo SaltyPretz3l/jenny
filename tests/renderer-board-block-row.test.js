@@ -199,3 +199,18 @@ test('a row that a repaint of the reply dropped is made again: the block is neve
   assert.equal(tl.rows()[0].querySelector('[data-board-row-act="show"]').getAttribute('aria-expanded'), 'false');
   assert.equal(row.render(tl.reply, {}), 0, 'and once only');
 });
+
+test('in a Team project conversation the reply to an ask sent beside a board shows the row; any other reply keeps its block', (t) => {
+  const dom = new JSDOM(`<!doctype html><body><div><div data-conv-region="log">
+    <div class="team-msg" data-message-id="m1" data-asked-jenny="true" data-message-mark="board"></div>
+    <div class="team-msg" data-message-id="m2" data-team-message="true"></div>
+    <div class="team-msg" id="answer" data-turn-id="t1">${codeBlock(BODY)}</div>
+    <div class="team-msg" data-message-id="m3" data-asked-jenny="true"></div></div>
+    <div data-conv-region="live"><div class="team-msg" id="other" data-turn-id="t2">${codeBlock(BODY)}</div></div></div></body>`, { url: 'https://jenny.invalid/' });
+  t.after(() => dom.window.close());
+  const doc = dom.window.document;
+  assert.equal(row.render(doc.body, {}), 1);
+  assert.equal(doc.querySelectorAll('#answer .board-block-row').length, 1);
+  assert.equal(doc.querySelector('#answer .markdown-code-block').hidden, true);
+  assert.equal(doc.querySelectorAll('#other .board-block-row').length, 0);
+});

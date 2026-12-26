@@ -120,6 +120,13 @@ def _build_output_chunk_emitter(runtime: Any, call: ToolCallRequest) -> Any:
     return _io().build_output_chunk_emitter(runtime, call)
 
 
+def _after_result(kernel: Any, runtime: Any, call: Any, result: Any) -> Any:
+    """The owner's post_tool hooks (row 244), loaded with the first tool call."""
+    from sidecar.ai.routing import tool_hooks
+
+    return tool_hooks.after_result(kernel, runtime, call, result)
+
+
 def _dispatch_tool_call(
     *,
     kernel: Any,
@@ -147,6 +154,7 @@ def _dispatch_tool_call(
         electron_request_type=ElectronToolBridgeRequest,
         electron_executor=execute_electron_tool, logger=logger,
         on_dispatch_ready=on_dispatch_ready, decision_snapshot=decision_snapshot,
+        after_result=lambda result: _after_result(kernel, runtime, call, result),
         read_only_grant=lambda: io_mod._read_only.read_only_grant(
             kernel, call, descriptor, runtime
         ),
@@ -369,7 +377,7 @@ def execute_tool(
             builtin_server_name=BUILTIN_MCP_SERVER_NAME, timeout_seconds=timeout_seconds,
         )
         _mark_dispatch_ready()
-        return synthetic_handler(
+        outcome = synthetic_handler(
             kernel=kernel, call=call, tool_arguments=tool_arguments,
             visible_tool_arguments=visible_tool_arguments, request_id=request_id,
             session_id=session_id, audit_metadata=audit_metadata, runtime=runtime,
@@ -377,6 +385,7 @@ def execute_tool(
             **({"request_outcomes": request_outcomes}
                if call.tool_id == "recall_tool_output" else {}),
         )
+        return _after_result(kernel, runtime, call, outcome)
     try:
         # Electron-bridge tools already carry trace_id as a first-class request
         # field; a stray _jenny_* argument key would cross the IPC wire contract.
@@ -394,6 +403,10 @@ def execute_tool(
                 tool_arguments["_jenny_session_offline_lockdown"] = (
                     getattr(request_context, "session_offline_lockdown", False) is True
                 )
+                from sidecar.ai.tools.builtins.connections import connections_engine
+
+                tool_arguments["_jenny_connections_engine"] = connections_engine(kernel._config)
+            _results.block_downloads(call, request_context, tool_arguments)
             response_max_chars = _results.prepare_read_file_budget(
                 kernel,
                 call,
@@ -454,6 +467,7 @@ def execute_tool(
         keep_full=True,
     )
     metadata = _results.merge_result_metadata(result.metadata, audit_metadata)
+    _route_policy_runtime.note_shared_conflict(request_context, result.error_code, metadata)
     live_run_mode = current_live_run_mode_state()
     # A read-only or Plan turn changes nothing in the project: no spill file either.
     read_only = (

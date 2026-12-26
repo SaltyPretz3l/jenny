@@ -370,7 +370,7 @@ test('normalizeWorkspaceIde applies defaults and clamps', () => {
     normalizeWorkspaceIde({ railPanel: 'source-control', panelLocations: { 'source-control': 'primary' } }).railPanel,
     'source-control'
   );
-  assert.equal(normalizeWorkspaceIde({ wordWrap: 'on' }).wordWrap, 'on');
+  for (const wordWrap of ['on', 'prose']) assert.equal(normalizeWorkspaceIde({ wordWrap }).wordWrap, wordWrap);
   assert.equal(normalizeWorkspaceIde({ wordWrap: 'bogus' }).wordWrap, 'off');
   // fontSize: valid passes, out-of-range clamps to bounds; 0 / non-finite /
   // the pre-rebase default 13 read as 0 = Match text size.

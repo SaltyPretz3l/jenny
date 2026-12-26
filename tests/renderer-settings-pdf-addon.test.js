@@ -350,3 +350,16 @@ test('a remove that waits for the running chat says so on the row', async () => 
   assert.equal(h.host.querySelector('[data-action]'), null);
   h.close();
 });
+
+test('Local only words both a refused install and a stopped one', async () => {
+  const h = harness(state(), { async install() { return { ...state(), ok: false, reason: 'local_only' }; } });
+  h.controller.bind();
+  await settle();
+  h.click('pdfAddonSetUp');
+  h.click('pdfAddonAccept');
+  await settle();
+  assert.match(h.host.textContent, /Local only is on, so Jenny downloads nothing\./);
+  h.emit(state({ state: 'failed', reason: 'local_only' }));
+  assert.match(h.host.textContent, /Local only is on, so Jenny downloads nothing\./);
+  h.close();
+});

@@ -178,6 +178,26 @@ test('a write_file result carries the content as an all-added file; the host met
   assert.equal(alias.diff.additions, 0);
 });
 
+test("the host's own diff wins over the call's clipped input: its counts, its line numbers, a closed shape", () => {
+  const lines = Array.from({ length: 60 }, (_, i) => '+row number ' + i);
+  const clipped = lines.map((l) => l.slice(1)).join('\n').slice(0, 512) + '...';
+  const host = (over = {}) => ({ metadata: { diff: { body_kind: 'inline_hunks', path: 'big.txt', additions: 60, deletions: 0, after_hash: 'sha256:x',
+    hunks: [{ oldStart: 1, oldLines: 0, newStart: 27, newLines: 60, lines, extra: 1 }], ...over } } });
+  const write = (over) => [call('c1', 'write_file', { path: 'big.txt', content: clipped }), result('c1', 'write_file', over)];
+  assert.deepEqual(diffOf(write(host())).diff, { path: 'big.txt', additions: 60, deletions: 0, hunks: [{ oldStart: 1, oldLines: 0, newStart: 27, newLines: 60, lines }] });
+  const alone = { path: 'big.txt', truncated: true, truncation_reason: 'line_limit' };
+  for (const bad of [undefined, host({ path: 'C:/secret' }), host({ additions: -1 }), host({ hunks: [{ lines: ['<b>'] }] })]) {
+    assert.deepEqual(diffOf(write(bad)).diff, alone, 'a clipped input is never counted');
+  }
+  assert.deepEqual(diffOf(write(host({ truncated: true }))).diff, { path: 'big.txt', additions: 60, deletions: 0, truncated: true, truncation_reason: 'line_limit' });
+  const huge = call('c1', 'edit_file', { truncated: true, preview: '{"path":"big.txt","edits":[...' });
+  huge.tool_call.input = { path: 'big.txt', edits: [{ old_string: 'x', new_string: 'y' }] };
+  assert.equal(diffOf([huge, result('c1', 'edit_file', host())]).diff.additions, 60, 'a call too long to save whole is read by its path');
+  assert.deepEqual(diffOf([huge, result('c1', 'edit_file')]).diff, alone);
+  const later = write(host({ additions: 59 }))[1];
+  assert.notEqual(adapter.stepKeyOf(later), adapter.stepKeyOf(write(host())[1]), 'the content key covers it');
+});
+
 test('an edit_file result carries its old and new strings as hunks, one per edit', () => {
   const single = diffOf([call('c1', 'edit_file', { file_path: 'b.js', old_string: 'a\nb', new_string: 'c' }), result('c1', 'edit_file')]);
   assert.deepEqual(single, { diff: { path: 'b.js', additions: 1, deletions: 2,
@@ -325,4 +345,10 @@ test('stepKeyOf: every field the allowlist reads of a tool message changes the k
   const moved = structuredClone(other);
   moved.tool_result.metadata.exit_code = 7;
   assert.equal(stepKeyOf(moved), stepKeyOf(other), 'only a command\'s result keeps metadata');
+});
+
+test('a failed answer with no words says so in words, never the kind or a code', () => {
+  const said = (content) => toLocalMessages([{ id: 'e', role: 'assistant', kind: 'assistant_error', content, status: 'error' }])[0].content;
+  for (const raw of ['', 'assistant_error', 'member_author_required']) assert.equal(said(raw), 'This answer ended with an error.');
+  assert.equal(said('The model ran out of memory.'), 'The model ran out of memory.');
 });

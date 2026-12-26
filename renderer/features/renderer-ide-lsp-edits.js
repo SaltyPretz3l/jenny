@@ -6,6 +6,9 @@
  * for a while. Open files are edited through their models (they stay unsaved, like any edit);
  * files that are not open are read and written through the injected file wrappers.
  *
+ * A change of project (resetForRoot) ends all of it: the same relative path names another file
+ * there, so nothing that began in the old project may write again (JB-462).
+ *
  * Edits arrive in LSP shape: 0-based line, 0-based UTF-16 character, which is also how a JS
  * string and a Monaco column (minus one) count. Everything here is dependency-injected so a
  * test can `require()` the file under Node with fakes. */
@@ -112,13 +115,18 @@
     const writeFile = typeof options.writeFile === 'function' ? options.writeFile : null;
     const getConfirmDialog = typeof options.getConfirmDialog === 'function' ? options.getConfirmDialog : () => null;
     const showToast = typeof options.showToast === 'function' ? options.showToast : () => {};
+    const dismissToast = typeof options.dismissToast === 'function' ? options.dismissToast : () => {};
     const setTimeoutFn = typeof options.setTimeoutFn === 'function' ? options.setTimeoutFn : (fn, ms) => setTimeout(fn, ms);
     const clearTimeoutFn = typeof options.clearTimeoutFn === 'function' ? options.clearTimeoutFn : (id) => clearTimeout(id);
     const undoMs = Number.isFinite(options.undoMs) && options.undoMs > 0 ? options.undoMs : 30000;
 
     let busy = false;
     let disposed = false;
+    let rootEpoch = 0;
+    let asking = null; // the confirm dialog this module has open
     const undoEntries = new Set();
+    // Asked after every await: true once the project changed (or this went) since `epoch` was taken.
+    const stale = (epoch) => disposed || epoch !== rootEpoch;
 
     // `code: 'cancelled'` lets a caller stay quiet when the owner said no (failureReason is shown text).
     const fail = (failureReason, code) => (code ? { applied: false, failureReason, code } : { applied: false, failureReason });
@@ -175,11 +183,14 @@
     }
 
     /** Puts files back after a failed save: written files get their old text, edited models too. */
-    async function rollback(written, edited) {
+    async function rollback(written, edited, epoch) {
       for (const done of edited) {
         try { setModelText(done.model, done.before); } catch (_) { /* best effort */ }
       }
-      for (const done of written) await tryWrite(done.path, done.before);
+      for (const done of written) {
+        if (stale(epoch)) return;
+        await tryWrite(done.path, done.before);
+      }
     }
 
     function confirmWords(files, settings) {
@@ -223,10 +234,14 @@
     async function askToProceed(files, settings) {
       const dialog = getConfirmDialog();
       if (!dialog || typeof dialog.accept !== 'function') return false;
-      try { return await dialog.accept(confirmWords(files, settings)) === true; } catch (_) { return false; }
+      asking = dialog;
+      try { return await dialog.accept(confirmWords(files, settings)) === true; } catch (_) { return false; } finally { asking = null; }
     }
 
     async function run(edit, settings) {
+      const epoch = settings.since ?? rootEpoch;
+      const dropped = () => fail(msg.cancelled(), 'cancelled');
+      if (stale(epoch)) return dropped();
       const normalized = normalizeEdit(edit);
       if (!normalized) return fail(msg.nothing());
       const files = normalized.map((file) => ({ ...file, open: !!modelFor(file.path) }));
@@ -239,8 +254,7 @@
         return { applied: true };
       }
 
-      if (!await askToProceed(files, settings)) return fail(msg.cancelled(), 'cancelled');
-      if (disposed) return fail(msg.cancelled(), 'cancelled');
+      if (!await askToProceed(files, settings) || stale(epoch)) return dropped();
 
       // The dialog was open for a while: look at what is open now, then read what is not.
       const plan = [];
@@ -251,6 +265,7 @@
           before = model.getValue();
         } else {
           try { before = readFile ? await readFile(file.path) : null; } catch (_) { before = null; }
+          if (stale(epoch)) return dropped();
           if (typeof before !== 'string') return fail(msg.readFailed());
         }
         const after = applyTextEdits(before, file.edits);
@@ -261,8 +276,10 @@
       const written = [];
       for (const item of plan) {
         if (item.model) continue;
-        if (!await tryWrite(item.path, item.after)) {
-          await rollback(written, []);
+        const saved = await tryWrite(item.path, item.after);
+        if (stale(epoch)) return dropped();
+        if (!saved) {
+          await rollback(written, [], epoch);
           return fail(msg.saveFailed());
         }
         written.push(item);
@@ -276,7 +293,7 @@
           item.after = item.model.getValue();
         }
       } catch (_) {
-        await rollback(written, edited);
+        await rollback(written, edited, epoch);
         return fail(msg.saveFailed());
       }
 
@@ -300,7 +317,7 @@
       undoEntries.add(entry);
       entry.timer = setTimeoutFn(forget, undoMs + 1000);
       try {
-        showToast(message, {
+        entry.toastId = showToast(message, {
           actionLabel: jt('ide.lsp.edit.undo', 'Undo'),
           onAction: () => { runUndo(entry, forget); },
           durationMs: undoMs,
@@ -310,11 +327,13 @@
 
     async function runUndo(entry, forget) {
       if (busy || disposed || !undoEntries.has(entry)) return;
+      const epoch = rootEpoch;
       forget();
       busy = true;
       let skipped = 0;
       try {
         for (const file of entry.files) {
+          if (stale(epoch)) break;
           const model = modelFor(file.path);
           try {
             if (model) {
@@ -323,6 +342,7 @@
               continue;
             }
             const current = readFile ? await readFile(file.path) : null;
+            if (stale(epoch)) break;
             if (typeof current !== 'string') { skipped += 1; continue; }
             // An edited tab that was closed unsaved left the disk as it was: nothing to put back.
             if (file.wasOpen && current === file.before) continue;
@@ -334,6 +354,7 @@
       } finally {
         busy = false;
       }
+      if (stale(epoch)) return;
       try {
         showToast(skipped > 0
           ? jt('ide.lsp.edit.undoPartial', 'Undone, except {n} files changed since', { n: skipped })
@@ -374,8 +395,7 @@
       return result;
     }
 
-    function dispose() {
-      disposed = true;
+    function clearUndos() {
       for (const entry of undoEntries) {
         if (entry.timer !== null) clearTimeoutFn(entry.timer);
         entry.timer = null;
@@ -383,7 +403,24 @@
       undoEntries.clear();
     }
 
-    return { apply, answerServerEdit, dispose };
+    /** The project changed: what waits for an answer is cancelled and every Undo offer goes. */
+    function resetForRoot() {
+      rootEpoch += 1;
+      for (const entry of undoEntries) {
+        try { dismissToast(entry.toastId); } catch (_) { /* its Undo does nothing now */ }
+      }
+      clearUndos();
+      // The dialog has no close of its own: disposing it answers Cancel, and it opens again when next asked.
+      try { asking?.dispose?.(); } catch (_) { /* the epoch already stops the edit */ }
+    }
+
+    function dispose() {
+      disposed = true;
+      clearUndos();
+    }
+
+    // `mark()` before asking a server; its answer is for the project that was open then (`isStale`, apply's `since`).
+    return { apply, answerServerEdit, mark: () => rootEpoch, isStale: stale, resetForRoot, dispose };
   }
 
   return { createIdeLspEdits, applyTextEdits };

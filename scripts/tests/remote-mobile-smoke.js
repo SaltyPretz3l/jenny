@@ -24,8 +24,13 @@ const {
   launchMobileBrowser,
   startRemoteMobileServer,
 } = require('./remote-mobile-env');
+const { runMotionChecks, settled } = require('./remote-mobile-motion');
+const { runTeamChecks } = require('./remote-mobile-team');
+const { GONE_CHAT, runAwayChecks } = require('./remote-mobile-away');
 
 const TIMEOUT_MS = 20_000;
+// Playwright's WebKit on Windows can miss that its browser has exited, and then waits for ever.
+const CLOSE_WAIT_MS = 10_000;
 const IOS_ZOOM_FONT_FLOOR_PX = 16;
 const TOUCH_TARGET_MIN_PX = 44;
 
@@ -65,6 +70,8 @@ function assertLayoutInvariants(metrics, label) {
 }
 
 async function readLayoutMetrics(page) {
+  // Measured once everything is in place: a button popping in or a screen sliding over is not the layout.
+  await settled(page);
   return page.evaluate(() => {
     const rectOf = (node) => {
       if (!node) return null;
@@ -119,6 +126,18 @@ async function readLayoutMetrics(page) {
   });
 }
 
+// Reports a visual viewport to the page as a phone's keyboard would, or with null the browser's own again.
+async function setVisualViewport(page, box) {
+  await page.evaluate((next) => {
+    const viewport = window.visualViewport;
+    for (const key of ['height', 'offsetTop']) {
+      if (next) Object.defineProperty(viewport, key, { value: next[key], configurable: true });
+      else delete viewport[key];
+    }
+    viewport.dispatchEvent(new window.Event('resize'));
+  }, box);
+}
+
 async function saveShot(page, dir, name, state = null) {
   if (!dir) return;
   fs.mkdirSync(dir, { recursive: true });
@@ -136,15 +155,24 @@ async function openChat(page, sessionId) {
   await row.waitFor({ state: 'visible', timeout: TIMEOUT_MS });
   await row.click();
   await page.locator('[data-role="field"] textarea').waitFor({ state: 'visible', timeout: TIMEOUT_MS });
+  await settled(page);
 }
 
 async function backToChatsIfNeeded(page, profile) {
   if (profile.splitLayout) return;
-  const back = page.locator('[data-action="back"]');
+  const back = page.locator('[data-action="back"]:visible');
   if (await back.isVisible()) {
     await back.click();
-    await page.locator('[data-stop="chats"]').waitFor({ state: 'visible', timeout: TIMEOUT_MS });
+    await page.locator('[data-action="places"]').waitFor({ state: 'visible', timeout: TIMEOUT_MS });
+    await settled(page);
   }
+}
+
+// One of this phone's own choices: its row opens a sheet, and a pick closes it.
+async function pick(page, preference, choice) {
+  await page.locator(`[data-pref="${preference}"]`).click();
+  await page.locator(`[data-choice="${choice}"]`).click();
+  await page.locator('[data-role="sheet"]').waitFor({ state: 'detached', timeout: TIMEOUT_MS });
 }
 
 async function runProfileChecks({ browser, engine, profile, server, screenshotsDir }) {
@@ -166,14 +194,20 @@ async function runProfileChecks({ browser, engine, profile, server, screenshotsD
     if (msg.type() !== 'error') return;
     const text = msg.text();
     if (captureState.capturing && /Refused to apply a stylesheet.*Content Security Policy/i.test(text)) return;
+    if (/^Failed to load resource/.test(text)) return; // Named below, with the request behind it.
     errors.push(`console.error: ${text}`);
+  });
+  page.on('response', (res) => {
+    const asked = res.request().postData() || '';
+    if (res.status() < 400 || (res.status() === 404 && asked.includes(GONE_CHAT))) return;
+    errors.push(`${res.status()} ${new URL(res.url()).pathname} ${asked.slice(0, 160)}`);
   });
 
   try {
     // 1. Pair via real fragment URL and confirm clean URL + Chats hub.
     const pairUrl = await server.openPairUrl();
     await page.goto(pairUrl, { waitUntil: 'domcontentloaded', timeout: TIMEOUT_MS });
-    await page.locator('[data-stop="chats"]').waitFor({ state: 'visible', timeout: TIMEOUT_MS });
+    await page.locator('[data-action="places"]').waitFor({ state: 'visible', timeout: TIMEOUT_MS });
     assert.equal(new URL(page.url()).hash, '', `${tag}: #pair= fragment must be stripped`);
     assertLayoutInvariants(await readLayoutMetrics(page), `${tag}: chats-hub`);
     await saveShot(page, shotDir, `${engine}-01-chats-slate.png`, captureState);
@@ -186,8 +220,8 @@ async function runProfileChecks({ browser, engine, profile, server, screenshotsD
     assert.ok(idleMetrics.composer.textarea.height >= 42 && idleMetrics.composer.textarea.height <= 48,
       `${tag}: single-line textarea height expected ~44px, got ${idleMetrics.composer.textarea.height}`);
     assert.ok(
-      Math.abs(idleMetrics.composer.textarea.top - idleMetrics.composer.plus.top) <= 3,
-      `${tag}: single-line textarea misaligned vertically with + button (${idleMetrics.composer.textarea.top} vs ${idleMetrics.composer.plus.top})`
+      idleMetrics.composer.plus.top >= idleMetrics.composer.textarea.bottom - 3,
+      `${tag}: the tools row must sit under the textarea (+ at ${idleMetrics.composer.plus.top}, textarea ends ${idleMetrics.composer.textarea.bottom})`
     );
     if (profile.splitLayout) {
       assert.equal(await page.locator('.rp-col--list').isVisible(), true, `${tag}: tablet shows list alongside chat`);
@@ -204,8 +238,8 @@ async function runProfileChecks({ browser, engine, profile, server, screenshotsD
       `${tag}: 2-line textarea did not expand cleanly (${multiMetrics.composer.textarea.height}px)`);
     await saveShot(page, shotDir, `${engine}-03-composer-multiline-slate.png`, captureState);
 
-    // 4. Simulated keyboard viewport shrink: header stays pinned at top, composer pinned at bottom.
-    await page.setViewportSize({ width: profile.viewport.width, height: profile.keyboardHeight });
+    // 4. The on-screen keyboard: iOS keeps the window's size and shrinks only the visual viewport.
+    await setVisualViewport(page, { height: profile.keyboardHeight, offsetTop: 0 });
     await page.waitForTimeout(80);
     const kbMetrics = await readLayoutMetrics(page);
     assertLayoutInvariants(kbMetrics, `${tag}: keyboard-open`);
@@ -216,7 +250,12 @@ async function runProfileChecks({ browser, engine, profile, server, screenshotsD
       `${tag}: composer not pinned to keyboard viewport bottom (${kbMetrics.composerBar?.bottom} vs ${profile.keyboardHeight})`
     );
     await saveShot(page, shotDir, `${engine}-04-composer-keyboard-slate.png`, captureState);
-    await page.setViewportSize(profile.viewport);
+    // iOS may also move the page up to show the field: the box follows what is in view.
+    await setVisualViewport(page, { height: profile.keyboardHeight, offsetTop: 60 });
+    const movedMetrics = await readLayoutMetrics(page);
+    assert.ok(Math.abs(movedMetrics.composerBar.bottom - profile.keyboardHeight - 60) <= 3,
+      `${tag}: composer left the view as the page moved (${movedMetrics.composerBar.bottom})`);
+    await setVisualViewport(page, null);
     await textarea.fill('');
     const clearedMetrics = await readLayoutMetrics(page);
     assert.ok(clearedMetrics.composer.textarea.height <= 48,
@@ -224,29 +263,28 @@ async function runProfileChecks({ browser, engine, profile, server, screenshotsD
 
     // 5. Verify Compact & Large text sizes + Chalk (Light) palette never drop inputs below 16px or overflow.
     await backToChatsIfNeeded(page, profile);
-    await page.locator('[data-stop="settings"]').click();
-    await page.locator('[data-inv-segmented="rp-text-size"] [data-value="compact"]').waitFor({ state: 'visible', timeout: TIMEOUT_MS });
-    await page.locator('[data-inv-segmented="rp-text-size"] [data-value="compact"]').click();
-    await page.locator('[data-inv-segmented="rp-theme"] [data-value="light"]').click();
-    await page.locator('[data-stop="chats"]').click();
+    await page.locator('[data-action="open-settings"]').click();
+    await pick(page, 'text-size', 'compact');
+    await pick(page, 'theme', 'light');
+    await page.locator('.rp-col--list [data-action="back"]').click();
     await openChat(page, server.sessions.auditId);
     assert.equal(await page.locator('html').getAttribute('data-palette'), 'chalk', `${tag}: Light selects Chalk`);
     assertLayoutInvariants(await readLayoutMetrics(page), `${tag}: chalk-compact`);
     await saveShot(page, shotDir, `${engine}-06-chat-chalk-light.png`, captureState);
 
     await backToChatsIfNeeded(page, profile);
-    await page.locator('[data-stop="settings"]').click();
-    await page.locator('[data-inv-segmented="rp-text-size"] [data-value="large"]').click();
-    await page.locator('[data-inv-segmented="rp-theme"] [data-value="dark"]').click();
-    await page.locator('[data-stop="chats"]').click();
+    await page.locator('[data-action="open-settings"]').click();
+    await pick(page, 'text-size', 'large');
+    await pick(page, 'theme', 'dark');
+    await page.locator('.rp-col--list [data-action="back"]').click();
     await openChat(page, server.sessions.auditId);
     assertLayoutInvariants(await readLayoutMetrics(page), `${tag}: slate-large`);
 
     // Reset to Default text size before live streaming check.
     await backToChatsIfNeeded(page, profile);
-    await page.locator('[data-stop="settings"]').click();
-    await page.locator('[data-inv-segmented="rp-text-size"] [data-value="default"]').click();
-    await page.locator('[data-stop="chats"]').click();
+    await page.locator('[data-action="open-settings"]').click();
+    await pick(page, 'text-size', 'default');
+    await page.locator('.rp-col--list [data-action="back"]').click();
 
     // 6. Desktop-only approval caption & disabled Allow once check.
     await openChat(page, server.sessions.desktopOnlyId);
@@ -299,6 +337,27 @@ async function runProfileChecks({ browser, engine, profile, server, screenshotsD
       await page.locator('[data-action="mic"]').waitFor({ state: 'visible', timeout: TIMEOUT_MS });
     }
 
+    // 8. Search, the project's files and a tapped alert, on every phone size.
+    const checkScreen = async (label, shot) => {
+      assertLayoutInvariants(await readLayoutMetrics(page), `${tag}: ${label}`);
+      await saveShot(page, shotDir, `${engine}-${shot}.png`, captureState);
+    };
+    if (!profile.splitLayout) {
+      await backToChatsIfNeeded(page, profile);
+      await runAwayChecks({ page, tag, server, checkScreen });
+    }
+
+    // 9. The Team stop, then motion and the phone's own Back (the phone profile only).
+    if (profile.name === 'iphone') {
+      await backToChatsIfNeeded(page, profile);
+      await runTeamChecks({
+        page,
+        tag,
+        checkScreen,
+      });
+      await runMotionChecks({ page, tag, sessionId: server.sessions.auditId });
+    }
+
     assert.deepEqual(errors, [], `${tag}: unexpected browser errors: ${errors.join('; ')}`);
   } finally {
     await context.close().catch(() => {});
@@ -340,7 +399,7 @@ async function runMobileSmoke(options = parseCliArgs()) {
           console.log(`[remote:mobile] PASS ${engine}/${deviceName} (${ms} ms)`);
         }
       } finally {
-        await launched.browser.close().catch(() => {});
+        await Promise.race([launched.browser.close().catch(() => {}), new Promise((resolve) => { setTimeout(resolve, CLOSE_WAIT_MS); })]);
       }
     }
     if (!results.length) throw new Error('No browser engine ran.');

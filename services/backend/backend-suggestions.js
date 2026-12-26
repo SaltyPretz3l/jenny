@@ -62,14 +62,6 @@ async function generateSuggestions(service, companionState) {
     .map((item) => `${item.label}: ${item.value}`)
     .join('. ');
 
-  const sessionTitles = Array.isArray(companionState?.todayCards)
-    ? companionState.todayCards
-        .flatMap((card) => Array.isArray(card?.items) ? card.items : [])
-        .filter((item) => item?.title)
-        .slice(0, 3)
-        .map((item) => String(item.title).trim())
-    : [];
-
   let memoryTitles = [];
   try {
     const memoryResult = await service.listApprovedMemories();
@@ -93,7 +85,6 @@ async function generateSuggestions(service, companionState) {
     framing_hint: String(modeMeta.description || ''),
     briefing_summary: briefingSummary,
     recent_memory_titles: memoryTitles,
-    recent_session_titles: sessionTitles,
     personality_name: String(companionState?.modeMeta?.label || 'Jenny'),
   };
 

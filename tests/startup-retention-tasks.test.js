@@ -155,18 +155,19 @@ test('the scheduled sweep retains persisted tool-event media and re-reads after 
   const fs = require('node:fs');
   const path = require('node:path');
   const { createTrackedTempDir, cleanupTrackedResources } = require('./helpers/resource-cleanup');
+  const { jpegStill } = require('./helpers/jpeg-still');
   const { AttachmentAssetStore } = require('../services/attachment-asset-store');
   const { ElectronSessionStore } = require('../services/backend/electron-session-store');
   const { toPersistedToolResultAttachmentRefs } = require('../services/backend/tool-result-attachments');
   t.after(cleanupTrackedResources);
   const root = createTrackedTempDir('jenny-retention-tool-refs-');
   const sessionPath = path.join(root, 'sessions.json');
-  const assetStore = new AttachmentAssetStore({ rootDir: path.join(root, 'assets'), nativeImage: null });
+  const assetStore = new AttachmentAssetStore({ rootDir: path.join(root, 'assets') });
   const old = new Date(Date.now() - 31 * 24 * 60 * 60 * 1000);
   const makeAgedAsset = () => {
-    const asset = assetStore.saveImageBufferSync(Buffer.from([0xff, 0xd8, 0xff, 0x00]));
+    const asset = assetStore.saveImageBufferSync(jpegStill());
     fs.utimesSync(asset.assetPath, old, old);
-    return { ...asset, sourceId: asset.id, byteLength: 4 };
+    return { ...asset, sourceId: asset.id, byteLength: asset.sizeBytes };
   };
   const retained = ['image', 'pdf_page', 'chart'].map(kind => ({ ...makeAgedAsset(), kind }));
   const orphan = makeAgedAsset();

@@ -484,6 +484,18 @@ test('R15-F03: a turn started during the commit\'s measure or the install\'s bui
   await s.stagingEmpty();
 });
 
+test('JB-440: a member revoked during the install\'s build gets nothing installed', BOUNDED, async (t) => {
+  let lose = null;
+  const s = await setup(t, { files: { wrapFolders: (folders) => ({ ...folders,
+    install: async (...args) => { await lose?.(); return folders.install(...args); } }) } });
+  const { h, projectId } = s;
+  const upload = await s.upload('carl', 'Late', [['a.txt', Buffer.from('a')]]);
+  lose = () => h.store.revokeMember({ actorMemberId: h.seats.owner.member_id, memberId: h.seats.carl.member_id });
+  assert.equal((await s.op('carl', 'team.project.upload.commit', { upload_id: upload })).ok, false);
+  assert.equal(fs.existsSync(path.join(s.folderOf(projectId), 'Late')), false);
+  await s.stagingEmpty();
+});
+
 test('a manifest with a negative or fractional size is refused before any project is measured', BOUNDED, async (t) => {
   let measured = 0;
   const s = await setup(t, { files: { wrapFolders: (folders) => ({ ...folders,

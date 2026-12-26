@@ -8,7 +8,7 @@ const { VIEW_CATALOG, SIZE_MAX, MAX_EDITOR_GROUPS, findView, findStack } = model
 
 const LEFT = ['explorer', 'search', 'source-control'];
 const BOTTOM = ['terminal', 'problems', 'run', 'test-runner', 'test-output', 'activity'];
-const CHAT = ['chat', 'changes'];
+const CHAT = ['chat', 'changes', 'project'];
 const ALL_VIEWS = Object.keys(VIEW_CATALOG);
 
 function shape(node) {

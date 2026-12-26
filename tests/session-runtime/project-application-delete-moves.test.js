@@ -348,3 +348,20 @@ test('a throwing session-project hook does not fail a project delete', async () 
   assert.equal(result.moved_sessions, 1);
   assert.equal(fixture.sessionStore.getSessionSummary(fixture.chat.id).project_id, GENERAL_PROJECT_ID);
 });
+
+test('a busy helper never blocks a delete, and the project-deleted hook names the helpers that moved', async () => {
+  const helperId = `sess_child_${'3'.repeat(64)}`;
+  const calls = [];
+  const fixture = createFixture({
+    isSessionBusy: (sessionId) => sessionId === helperId,
+    onProjectDeleted: (projectId, details) => calls.push([projectId, details]),
+  });
+  fixture.sessionStore.createSessionWithId(helperId, {
+    title: 'Helper', projectId: fixture.project.id, sessionType: 'helper',
+    helperMeta: { schema_version: 1, helper_id: `childwork_${'3'.repeat(64)}`, parent_session_id: fixture.chat.id,
+      root_run_id: `rootrun_${'b'.repeat(64)}`, depth: 1, specialist_ref: null, promoted_from: null },
+  });
+  const deleted = await fixture.application.deleteProject({ project_id: fixture.project.id });
+  assert.equal(deleted.ok, true, JSON.stringify(deleted));
+  assert.deepEqual(calls, [[fixture.project.id, { helperSessionIds: [helperId] }]]);
+});

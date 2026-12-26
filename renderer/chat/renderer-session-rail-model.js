@@ -213,9 +213,9 @@
      "about 20.5k / 32k", the bar and Compact now. Nothing used yet reads in one voice. */
   function buildContext(data, jt, extra) {
     const hub = isObject(extra.hub) ? extra.hub : {};
-    const projection = contextPreview.project(data);
+    const projection = contextPreview.withLive(contextPreview.project(data), hub.streaming === true ? hub.contextTable?.liveTokens : 0);
     const { used, capacity } = projection;
-    const percent = contextPercent(data);
+    const percent = used === null || !capacity ? null : contextPreview.formatPercent(used, capacity);
     let valueText;
     let meter = null;
     if (percent !== null) {

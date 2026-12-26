@@ -129,7 +129,7 @@ function createTeamHostFixture(t, { keySource = 'secret_file', writeKey = true, 
       fs.mkdirSync(dir, { recursive: true });
       const backend = new BackendHarness(dir);
       backend.attachmentAssetStore = new AttachmentAssetStore({
-        rootDir: path.join(options.userDataPath || dir, 'attachments'), nativeImage: null,
+        rootDir: path.join(options.userDataPath || dir, 'attachments'),
       });
       backend.sidecarManager = { process: null };
       backend.sessionRuntime = { lanes: new RuntimeLaneAdmission() };

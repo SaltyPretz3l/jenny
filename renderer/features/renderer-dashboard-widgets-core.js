@@ -170,7 +170,7 @@
         return chrome;
       }
       // A strip carrying a pre-split (flat) render is cleared once, here.
-      stripEl.innerHTML = '';
+      stripEl.replaceChildren();
       chrome = documentRef.createElement('div');
       chrome.className = 'home-info-strip__chrome';
       stripEl.append(chrome);

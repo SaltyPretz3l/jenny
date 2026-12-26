@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, Callable, Literal, overload
 
 from sidecar.ai.routing import harness_helpers as _harness_helpers
 from sidecar.ai.routing.harness_helpers import MAX_RESPONSE_CHARS
+from sidecar.ai.tools.catalog import manifest_tool_entry
 from sidecar.ai.tools.failure_taxonomy import FAILURE_CLASSES, classify
 from sidecar.ai.tools.registry import build_default_registry
 from sidecar.ai.tools.result_envelope import (
@@ -18,6 +19,7 @@ from sidecar.ai.tools.result_envelope import (
     render_tool_result_envelope,
 )
 from sidecar.ai.tools.sanitization import sanitize_tool_output_no_truncate, truncate_text
+from sidecar.ai.tools.tool_actions import parse_tool_actions
 from sidecar.runtime.tool_execution_support import (
     CMP_TOOL_EXECUTION_FAILED,
     GenerationResult,
@@ -404,6 +406,31 @@ def _derive_failure_class(outcome: ToolExecutionOutcome) -> str | None:
     return classify(outcome.error_code, error_details=outcome.metadata)
 
 
+# Not side effecting for permissions, but the call still does or shows something.
+_ACTS_WITHOUT_A_CARD = frozenset({
+    "app_view", "complete_session_handoff", "delegate", "exit_plan_mode", "preview_test",
+    "propose_command", "propose_git_action", "propose_session", "run_view_look",
+    "suggest_next_step", "workspace_present",
+})
+
+
+def _only_reads(tool_id: str, tool_input: object) -> bool:
+    """Whether the manifest declares this tool, or the action this call names, a plain read.
+
+    The default registry holds neither Electron's tools nor the flag-gated ones, so
+    every read of theirs told the model its effects were unknown.
+    """
+    entry = manifest_tool_entry(tool_id)
+    if entry is None or tool_id in _ACTS_WITHOUT_A_CARD:
+        return False
+    if entry.get("side_effecting") is False:
+        return True
+    actions = parse_tool_actions(entry.get("actions")) or {}
+    action = tool_input.get("action") if isinstance(tool_input, dict) else None
+    spec = actions.get(action) if isinstance(action, str) else None
+    return spec is not None and not spec.side_effecting
+
+
 def _derive_effects(tool_id: str, outcome: ToolExecutionOutcome) -> str:
     if tool_id.startswith("mcp__"):
         return "unknown"
@@ -411,7 +438,9 @@ def _derive_effects(tool_id: str, outcome: ToolExecutionOutcome) -> str:
     if metadata_effects in {"none", "committed", "partial", "unknown"}:
         return str(metadata_effects)
     side_effecting = _side_effecting_by_tool().get(tool_id)
-    return "none" if side_effecting is False else "unknown"
+    if side_effecting is False or _only_reads(tool_id, outcome.tool_input):
+        return "none"
+    return "unknown"
 
 
 def annotate_derived_envelope_fields(outcome: ToolExecutionOutcome) -> None:
@@ -574,6 +603,16 @@ def coerce_tool_failure_code(code: Any) -> str:
     if text == text.upper() and text.startswith(_TOOL_RECOVERABLE_CODE_PREFIXES):
         return text
     return CMP_TOOL_EXECUTION_FAILED
+
+
+def block_downloads(
+    call: ToolCallRequest, request_context: Any, tool_arguments: dict[str, Any]
+) -> None:
+    """Tell the tools that read PDFs not to fetch the text-recognition file (JB-387)."""
+    if call.tool_id in {"read_file", "pdf_inspect"} and (
+        getattr(request_context, "downloads_blocked", False) is True
+    ):
+        tool_arguments["_jenny_downloads_blocked"] = True
 
 
 def prepare_read_file_budget(

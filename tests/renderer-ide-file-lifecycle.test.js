@@ -162,7 +162,7 @@ function makeLifecycle({
     requestRender: () => { counters.requestRender += 1; },
     showShellErrorToast: (message, opts) => toasts.push({ message, opts: opts || {} }),
     showToastMessage: (message, opts) => notices.push({ message, opts: opts || {} }),
-    appendClientLog: (level, event, meta) => logs.push({ level, event, meta }),
+    dismissToast: (key) => logs.push({ event: 'dismiss', key }), appendClientLog: (level, event, meta) => logs.push({ level, event, meta }),
     platform,
   });
 
@@ -394,7 +394,7 @@ test('formatter failure still saves safely and reports saved without formatting'
   assert.equal(await ctx.lifecycle.saveFile('a.js'), true);
   assert.equal(ctx.writeFileCalls.length, 1, 'formatter failure does not block the safe write');
   assert.equal(ctx.notices.at(-1).message, 'File saved without formatting.');
-  assert.equal(ctx.logs.find((entry) => entry.event === 'ide.save_succeeded').meta.format_status, 'failed');
+  assert.deepEqual([ctx.logs.find((entry) => entry.event === 'ide.save_succeeded').meta.format_status, ctx.logs.find((entry) => entry.key)?.key], ['failed', 'ide:save:a.js'], 'and an earlier failure for this file leaves the screen');
 });
 
 test('confirmed git discard reloads an open dirty document through the versioned lifecycle', async () => {

@@ -20,6 +20,7 @@
 // optional `always_result`, and the three rule events, forwarded as the closed kinds `rules_changed`, `rule_requests`
 // and `rule_answered` (`checkedRuleEvent`). A folder and a decline reason are plain text; the renderer escapes them.
 
+const crypto = require('node:crypto');
 const { isId, isSessionId } = require('../../server/team/ids');
 const { GENERAL_PROJECT_ID, LIMITS, isCount, isPlainObject, isProjectId } = require('../../server/team/member-schema');
 const {
@@ -36,6 +37,7 @@ const brain = require('./ipc-methods-brain');
 const changes = require('./project-answers-changes'); // row 223 Phase 6: the Changes tab's list, revert and inline write
 const hub = require('./project-answers-hub'); // row 223 Phase 7: conversation status, the unified search, the status words
 const approvals = require('./approval-answers'); // row 223 Phase 5: parked approvals, review, the settings' review fields
+const tickets = require('./ticket-answers'); // row 272: project tickets, their answers and events
 const { MAX_PART_BYTES, MAX_THREADS, PENDING_APPROVAL, PENDING_QUESTIONS, THREAD, THREAD_CHANGE, THREAD_CONTENT_KEYS, THREAD_ROOT, THREAD_ROOT_KIND, THREAD_SUMMARY } = require('./project-answers-conversation'); // row 236 W4.2: pending approvals and questions, side-threads
 const { closed } = approvals;
 
@@ -106,7 +108,7 @@ const LISTED_CONVERSATION = (value) => {
 // Row 175 item 11: the decisions the host saved for a conversation (its project audit), newest last, at most 50. Each is
 // ids, a tool id and the host's ISO time; a malformed receipt is dropped alone, a value that is no list is none.
 const MAX_RECEIPTS = 50;
-const RECEIPT_OUTCOMES = Object.freeze(['allowed', 'declined', 'withdrawn', 'expired', 'answered']);
+const RECEIPT_OUTCOMES = Object.freeze(['allowed', 'declined', 'withdrawn', 'expired', 'answered', 'changed']);
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/u;
 // Audit schema 4 (server/team/project-audit.js): the approval id and tool call id, each optional (an older host sends none).
 const auditId = (max, pattern = new RegExp(`^[A-Za-z0-9_.:-]{1,${max}}$`, 'u')) => optional(is((value) => typeof value === 'string'
@@ -130,7 +132,7 @@ const AUDIT_ENTRY = record({
   detail: nullable((value) => {
     if (!isPlainObject(value)) return BAD;
     const out = {};
-    for (const key of ['files', 'bytes', 'skipped', 'ref_seq', 'rule_seq', 'request_seq', 'change', 'count', 'rev', 'items']) if (Object.hasOwn(value, key)) {
+    for (const key of ['files', 'bytes', 'skipped', 'ref_seq', 'rule_seq', 'request_seq', 'change', 'count', 'rev', 'items', 'ticket', 'second_eyes', 'protected_paths']) if (Object.hasOwn(value, key)) {
       if (!isCount(value[key])) return BAD;
       out[key] = value[key];
     }
@@ -180,6 +182,10 @@ const MESSAGE = (value) => {
   if (isPlainObject(value.author) && value.author.kind === 'member' && isId('member', value.author.member_id)) {
     copy.author = { kind: 'member', member_id: value.author.member_id };
   }
+  delete copy.served_by;
+  if (value.role === 'assistant' && isId('member', value.served_by)) copy.served_by = value.served_by;
+  delete copy.prompt_edited_at;
+  if (value.role === 'user' && typeof value.prompt_edited_at === 'string' && value.prompt_edited_at.length <= 40) copy.prompt_edited_at = value.prompt_edited_at;
   return copy;
 };
 
@@ -247,10 +253,15 @@ const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/u;
 const isPictureBase64 = (value) => typeof value === 'string' && value.length <= PICTURE_MAX_BASE64 && value.length % 4 === 0 && BASE64.test(value);
 const READ_TEXT_KEYS = Object.freeze(['text', 'truncated', 'binary']);
 
-/** A checked files.read answer in exactly one of its three shapes (text, picture, too large), or BAD. */
+/** A checked files.read answer in exactly one of its shapes (text, picture, raw, too large), or BAD. */
 function readAnswer(checked) {
-  const { path, size, image, too_large: tooLarge } = checked;
+  const { path, size, image, raw, too_large: tooLarge } = checked;
   const texts = READ_TEXT_KEYS.filter((key) => Object.hasOwn(checked, key)).length;
+  if (raw) { // row 271: the whole file, its length and hash checked here so a cut or altered answer is never drawn
+    if (texts > 0 || tooLarge || image) return BAD;
+    const bytes = Buffer.from(raw.data_base64, 'base64');
+    return bytes.length === size && crypto.createHash('sha256').update(bytes).digest('hex') === raw.sha256 ? { path, size, raw } : BAD;
+  }
   if (image) {
     if (texts > 0 || tooLarge) return BAD;
     const bytes = Buffer.from(image.data_base64, 'base64');
@@ -298,7 +309,9 @@ const BRAIN = Object.freeze({ rev: count, brief: BRIEF, decisions: DECISIONS });
 // Host operation -> the documented fields of its success answer (without `ok`).
 const ANSWERS = Object.freeze({
   'projects.list': { projects: firstRows(PROJECT_ROW, MAX_PROJECT_ROWS, isGeneral((row) => row.id)), files_supported: flag,
-    file_caps: optional(record({ files: count, bytes: count })) }, // row 225: what a project may hold on this host; an older host answers none
+    file_raw: optional(flag), // row 271: this host reads a whole file (`raw`); an older host answers none
+    file_caps: optional(record({ files: count, bytes: count })), // row 225: what a project may hold on this host; an older host answers none
+    tickets: optional(flag) }, // row 272: tickets on or off on this host; an older host answers none
   'team.project.create': { project_id: projectId, name: projectName, channel: flag, folder: optional(flag) },
   'team.project.rename': { project_id: projectId, name: projectName },
   'team.project.delete': {},
@@ -322,6 +335,7 @@ const ANSWERS = Object.freeze({
   'team.project.files.read': { path: (value) => (value === '' ? BAD : boundedText(1024)(value)), size: count,
     text: optional(is((value) => typeof value === 'string' && value.length <= 256 * 1024)), truncated: optional(flag),
     binary: optional(flag), image: optional(record({ mime: oneOf(PICTURE_TYPES), data_base64: is(isPictureBase64) })),
+    raw: optional(record({ sha256: is((value) => typeof value === 'string' && /^[0-9a-f]{64}$/u.test(value)), data_base64: is(isPictureBase64) })),
     too_large: optional(is((value) => value === true)) },
   'sessions.list': { sessions: firstRows(LISTED_CONVERSATION, MAX_CONVERSATION_ROWS, isGeneral((row) => row.project_id)) },
   'sessions.create': { session: CONVERSATION_ROW, revision },
@@ -335,7 +349,8 @@ const ANSWERS = Object.freeze({
   'chat.send': { revision, turn_id: optional(wordId), queued: optional(flag), queue_id: optional(QUEUE_ID),
     position: optional(positive) },
   'chat.cancel': {},
-  'approval.resolve': { revision, always_result: optional(ALWAYS_RESULT) },
+  // `state`: what became of a card that waited (server/team/team-parked.js); an Allow may be held for a team GPU.
+  'approval.resolve': { revision, always_result: optional(ALWAYS_RESULT), state: optional(oneOf(['denied', 'ready_waiting_gpu'])) },
   'team.project.approval.resume': { revision: optional(revision) }, // row 223 Phase 5: Resume now
   'team.project.rules.list': { project_id: projectId, revision: count, rules: list(RULE, MAX_RULES), open_request_count: count,
     requests: list(RULE_REQUEST, MAX_RULE_REQUESTS), paused: optional(oneOf(['file_tools', 'second_eyes'])) },
@@ -384,6 +399,7 @@ const ANSWERS = Object.freeze({
   'team.project.catch_up': { catch_up_id: CATCH_UP_ID }, 'team.project.catch_up_cancel': { cancelled: flag },
   ...changes.CHANGES_ANSWERS,
   ...hub.HUB_ANSWERS,
+  ...tickets.TICKET_ANSWERS,
 });
 
 /**
@@ -396,7 +412,7 @@ function projectAnswer(operation, answer, asked = null) {
   // The brain's answers are closed at the top too: a key they do not name refuses the answer.
   if ((/^team\.project\.(brief\.|decisions\.|catch_up(_cancel)?$)/u).test(operation) && Object.keys(answer).some((key) => key !== 'ok' && !Object.hasOwn(ANSWERS[operation], key))) return invalidRequest(INVALID_REASON);
   const checked = fields(answer, ANSWERS[operation]);
-  if (checked === BAD || (operation === 'team.project.changes.list' && !changes.answerShape(checked)) || (checked.settings && asked && checked.settings.project_id !== asked.project_id)) return invalidRequest(INVALID_REASON);
+  if (checked === BAD || !tickets.ticketAsked(operation, checked, asked) || (operation === 'team.project.changes.list' && !changes.answerShape(checked)) || (checked.settings && asked && checked.settings.project_id !== asked.project_id)) return invalidRequest(INVALID_REASON);
   if (asked && checked.decisions?.some((decision) => brain.sourceOfOtherProject(decision, asked.project_id))) return invalidRequest(INVALID_REASON);
   if (operation === 'team.project.files.read') {
     const read = readAnswer(checked);
@@ -466,7 +482,9 @@ const RULE_EVENTS = Object.freeze({
   // Row 223 Phase 4: the project's brief or decisions changed; the renderer reads them again.
   team_project_brain_changed: { kind: 'brain_changed', spec: { project_id: projectId, rev: count } },
   // Row 223 Phase 6: a project's saved changes changed (null: not one conversation's); the renderer reads the Changes tab again.
-  team_project_changes_changed: { kind: 'changes_changed', spec: { project_id: projectId, session_id: nullable(sessionId) } },
+  team_project_changes_changed: { kind: 'changes_changed', spec: { project_id: projectId, session_id: nullable(sessionId),
+    paths: optional(list((value) => (value === '' ? BAD : boundedText(1024)(value)), 16)) } }, // row 271: the files that changed, newest last; an older host names none
+  ...tickets.TICKET_EVENTS, // row 272: a ticket changed, and news of one for this member
 });
 
 /** A rule event as its push: { kind, ...fields }; null when it fails its rule; undefined for any other type. */
@@ -487,7 +505,7 @@ function checkedProjectChange(payload) {
 // body. A chat_stream of any other kind answers null before anything is copied. Answers
 // { session_id, kind, approval_id? } or null. A `tool_use` counts only as the end of an approval that timed out (it
 // carries no decision_changed), so its count leaves with it; any other `tool_use` answers null.
-const COUNTED_STREAM = new Set(['started', 'complete', 'error', 'cancelled', 'canceled', 'failed', 'tool_approval_needed', 'tool_use']);
+const COUNTED_STREAM = new Set(['started', 'complete', 'error', 'cancelled', 'canceled', 'failed', 'tool_approval_needed', 'question_batch', 'tool_use']);
 const APPROVAL_ID = (value) => typeof value === 'string' && value.length >= 1 && value.length <= 512 && !CONTROL.test(value);
 function countedEvent(type, payload) {
   if (!isPlainObject(payload) || !isSessionId(payload.session_id)) return null;
@@ -500,7 +518,10 @@ function countedEvent(type, payload) {
   }
   if (type === 'approval_unattended' || type === 'decision_changed') {
     if (payload.approval_id === undefined && type === 'decision_changed') return null;
-    return APPROVAL_ID(payload.approval_id) ? { session_id: payload.session_id, kind: type, approval_id: payload.approval_id } : null;
+    if (!APPROVAL_ID(payload.approval_id)) return null;
+    // No answer in it: the card began to wait by itself, and its turn ended there without an end event of its own.
+    const withdrawn = type === 'decision_changed' && typeof payload.approved !== 'boolean';
+    return { session_id: payload.session_id, kind: type, approval_id: payload.approval_id, ...(withdrawn ? { withdrawn } : {}) };
   }
   return null;
 }

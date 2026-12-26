@@ -71,8 +71,9 @@ function validWeekdays(value) {
     && value.every((day) => Number.isInteger(day) && day >= 0 && day <= 6);
 }
 
-// A closed cadence as the reminder fields it sets (all five, so a new type clears the old one), or null.
-function parseCadence(value, nowMs) {
+// A closed cadence as the reminder fields it sets (all five, so a new type clears the old one), or null. A plain
+// reminder may repeat more often than a check (row 277: a phone writes both).
+function parseCadence(value, nowMs, { minMinutes = JENNY_TURN_MIN_INTERVAL_MINUTES } = {}) {
   if (!isPlain(value) || !Object.hasOwn(CADENCE_KEYS, value.type) || !onlyKeys(value, CADENCE_KEYS[value.type])) return null;
   const fields = { scheduleType: value.type, onceAt: '', dailyAt: '', weekdays: [], intervalMinutes: 0 };
   if (value.type === 'once_at') {
@@ -85,7 +86,7 @@ function parseCadence(value, nowMs) {
     return { ...fields, dailyAt: value.daily_at, weekdays: value.weekdays ? [...value.weekdays] : [] };
   }
   const minutes = value.interval_minutes;
-  return Number.isInteger(minutes) && minutes >= JENNY_TURN_MIN_INTERVAL_MINUTES && minutes <= SCHEDULE_LIMITS.interval_minutes_max
+  return Number.isInteger(minutes) && minutes >= minMinutes && minutes <= SCHEDULE_LIMITS.interval_minutes_max
     ? { ...fields, intervalMinutes: minutes } : null;
 }
 
@@ -253,4 +254,4 @@ function createPrimaryScheduleService({
   return { change, describeChange, list };
 }
 
-module.exports = { createPrimaryScheduleService };
+module.exports = { createPrimaryScheduleService, parseCadence, cadenceOf };

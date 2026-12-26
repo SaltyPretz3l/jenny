@@ -94,13 +94,14 @@ const fail = (reason) => Object.assign(new Error(reason), { reason });
  * app guide service or null. fileTools(projectId): whether this host offers project file tools for that project now.
  * speakers(channelId): memberId -> { name, role }. facts({ channelId, askerId, servedBy }): the system message's
  * fact lines. publish(type, payload, options). enabled: the kill switch's answer. boards(): the channel board port
- * (board-turn-ports.js) or null; absent means no board is ever read or proposed to.
+ * (board-turn-ports.js) or null; absent means no board is ever read or proposed to. projectTickets: { section, record }
+ * (tickets/ticket-host.js), row 272.
  */
 function createChannelJenny({
   store, authorize, audience, pool, post, files = () => null, guide = null, fileTools = () => false,
   speakers = () => () => null, facts = () => [], publish = () => {}, logger = null, clock = Date.now,
   enabled = channelJennyEnabled(), brain = async () => null, conversations = null, recapEnabled = false,
-  randomBytes = crypto.randomBytes, boards = () => null, offered = () => [],
+  randomBytes = crypto.randomBytes, boards = () => null, projectTickets = null, offered = () => [],
 } = {}) {
   const log = safeLogger(logger);
   const channelBoard = createChannelBoard({ boards, authorize, log });
@@ -311,6 +312,7 @@ function createChannelJenny({
           return read?.ok === true && !read.binary && typeof read.text === 'string' ? read.text : null;
         } : null;
         const board = await channelBoard.section({ deviceId, channelId, ask });
+        const ticketSection = await projectTickets?.section({ deviceId, channelId, ask }) ?? null; // row 272: only for an ask about tickets
         const context = await buildChannelContext({ store: chat, channelId, ask, speakers: speakers(channelId), readFile, board,
           facts: facts({ channelId, askerId: memberId, servedBy: null }) });
         if (!context) throw fail(FAILED);
@@ -319,7 +321,8 @@ function createChannelJenny({
           audience: () => audience(channelId) });
         const servedBy = held.handle.servedBy ?? null;
         const brainBlock = projectId ? await Promise.resolve().then(() => brain(projectId)).catch(() => null) : null; // any failure: no block
-        const system = context.system({ facts: facts({ channelId, askerId: memberId, servedBy }), brain: brainBlock });
+        const system = context.system({ facts: facts({ channelId, askerId: memberId, servedBy }), brain: brainBlock,
+          tickets: ticketSection?.content ?? null });
         stillOpen();
         const messages = [{ role: 'system', content: system }, ...context.messages.slice(1)];
         let text;
@@ -352,6 +355,7 @@ function createChannelJenny({
         log('INFO', 'team_jenny.replied', { channel_kind: channelKind(channelId), requests, tools: tools.offered.length });
         // The reply is posted: a failure to record its proposal costs the proposal only.
         if (board) await channelBoard.propose({ board, deviceId, memberId, channelId, messageId: posted.message_id, text: reply });
+        if (ticketSection) await projectTickets.record({ section: ticketSection, deviceId, memberId, channelId, messageId: posted.message_id, text: reply });
       } });
   }
 

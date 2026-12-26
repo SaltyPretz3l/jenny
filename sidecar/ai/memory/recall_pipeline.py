@@ -86,9 +86,13 @@ class HybridRecall:
         *,
         budget_seconds: float | None = None,
         batch: int | None = None,
+        specialists: Any | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> dict[str, Any]:
-        """Unset bounds take the vector_index defaults (1.5 s, 16 rows)."""
+        """Unset bounds take the vector_index defaults (1.5 s, 16 rows).
+
+        *specialists* (their notes are separate rows) use what the budget has left.
+        """
 
         if not self.enabled:
             return {"ok": True, "embedded": 0, "remaining": 0, "reason": "hybrid_off"}
@@ -97,17 +101,24 @@ class HybridRecall:
             return {"ok": True, "embedded": 0, "remaining": 0, "reason": "embedder_off"}
         from sidecar.ai.memory import vector_index
 
-        return vector_index.run_embed_step(
-            store,
-            embedder,
-            budget_seconds=(
-                vector_index.DEFAULT_EMBED_BUDGET_SECONDS
-                if budget_seconds is None
-                else budget_seconds
-            ),
-            batch=vector_index.DEFAULT_EMBED_BATCH if batch is None else batch,
-            clock=clock,
+        budget = (
+            vector_index.DEFAULT_EMBED_BUDGET_SECONDS if budget_seconds is None else budget_seconds
         )
+        rows = vector_index.DEFAULT_EMBED_BATCH if batch is None else batch
+        deadline = clock() + budget
+        result = vector_index.run_embed_step(
+            store, embedder, budget_seconds=budget, batch=rows, clock=clock
+        )
+        if specialists is None or "reason" in result:
+            return result
+        extra = specialists.embed_step(
+            embedder, budget_seconds=max(0.0, deadline - clock()), batch=rows, clock=clock
+        )
+        return {
+            **extra,
+            "embedded": result["embedded"] + extra["embedded"],
+            "remaining": result["remaining"] + extra["remaining"],
+        }
 
     def status(self, store: Any) -> dict[str, Any]:
         embedder = self.embedder()

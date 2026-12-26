@@ -4,6 +4,8 @@
 // ports stand in for the IDE: no pty, no Electron.
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const os = require('node:os');
+const path = require('node:path');
 const { LIMITS, createTerminalToolsService } = require('../services/terminal-tools-service');
 
 const PRIMARY = 'p1';
@@ -34,7 +36,7 @@ function harness(overrides = {}) {
     workspaceRoot: () => state.root,
     startFolder: () => (state.start ? { ok: true, folder: state.start, source: 'downloads' } : { ok: false, reason: 'start_folder_unavailable' }),
     sessionSummary: () => (id) => (id === PROJECT_CHAT ? { project_id: overrides.projectId === undefined ? 'pr1' : overrides.projectId } : null),
-    projectService: () => ({ get: (id) => (id === 'pr1' ? (overrides.project === undefined ? PROJECT : overrides.project) : null) }),
+    projectService: () => ({ list: () => overrides.projects || [], get: (id) => (id === 'pr1' ? (overrides.project === undefined ? PROJECT : overrides.project) : null) }),
     projectApplicationService: () => ({
       isCurrentProject: async () => {
         if (overrides.currentThrows) throw new Error('boom');
@@ -46,6 +48,8 @@ function harness(overrides = {}) {
       sent.push([channel, payload]);
     },
     isRendererAvailable: () => state.renderer,
+    realpath: overrides.realpath || ((folder) => folder),
+    ...(overrides.projectCommandRule ? { projectCommandRule: overrides.projectCommandRule } : {}),
     now: () => clock.at,
     setTimer: (fn, ms) => { const timer = { fn, ms }; timers.push(timer); return timer; },
     clearTimer: (timer) => { cleared.push(timer); },
@@ -418,6 +422,71 @@ test('only the newest 16 pending requests stay tracked; the oldest resolves unco
   assert.deepEqual(h.service.recordRun({ request_id: h.sent[0][1].request_id, ok: true, session_id: 'pty-1' }), { ok: false, reason: 'unknown_request' });
   h.service.recordRun({ request_id: h.sent.at(-1)[1].request_id, ok: true, session_id: 'pty-1' });
   assert.deepEqual(await pendings.at(-1), { ok: true, terminal: 1 });
+});
+
+// JB-502: the rules of the project the command runs in, whichever chat asks.
+test('the project a folder belongs to is the nearest one, and every project that names that folder counts', async () => {
+  const at = (...parts) => path.join(os.tmpdir(), 'jenny-rules', ...parts);
+  const asked = [];
+  const rules = {};
+  const h = harness({
+    projects: [{ id: 'outer', root_path: at('work') }, { id: 'inner', root_path: at('work', 'app') }, { id: 'twin', root_path: at('work', 'app') },
+      { id: 'beside', root_path: at('work', 'app-two') }, { id: 'empty', root_path: null }],
+    projectCommandRule: (project, tool, args) => { asked.push([project.id, tool, args.command]); return rules[project.id] || ''; },
+  });
+  const rule = (folder) => { h.state.root = folder; asked.length = 0; return h.service.ruleFor(PRIMARY, { command: 'npm test', where: 'project' }); };
+  assert.equal(rule(at('work', 'app', 'src')), '');
+  assert.equal(asked.length, 5, 'every project is asked');
+  Object.assign(rules, { outer: 'deny', inner: 'ask' });
+  assert.equal(rule(at('work', 'app', 'src')), 'ask');
+  rules.twin = 'deny';
+  assert.equal(rule(at('work', 'app')), 'deny');
+  assert.equal(rule(at('work', '..other')), 'deny', 'a folder name that starts with dots is inside too');
+  // JB-577: the command may leave the folder the shell starts in, so another project's rule asks, and never refuses.
+  assert.equal(rule(at('elsewhere')), 'ask');
+  for (const id of Object.keys(rules)) delete rules[id];
+  assert.equal(rule(at('elsewhere')), '');
+});
+
+test('a project reached through a link or a substituted drive is told by its real folder (JB-577)', () => {
+  const at = (...parts) => path.join(os.tmpdir(), 'jenny-links', ...parts);
+  const real = { [at('link')]: at('real', 'app') };
+  const h = harness({
+    projects: [{ id: 'linked', root_path: at('link') }, { id: 'gone', root_path: at('gone') }],
+    realpath: (folder) => { if (folder === at('gone')) throw new Error('ENOENT'); return real[folder] || folder; },
+    projectCommandRule: (project) => (project.id === 'linked' ? 'deny' : ''),
+  });
+  for (const folder of [at('link'), at('real', 'app', 'src')]) {
+    h.state.root = folder;
+    assert.equal(h.service.ruleFor(PRIMARY, { command: 'git push', where: 'project' }), 'deny', folder);
+  }
+});
+
+test('a rule that cannot be read asks, and one saved after the card stops the run', async () => {
+  const project = { id: 'p', root_path: 'G:\\work\\pr1' };
+  const gone = () => { throw new Error('gone'); };
+  // With no rule for the command no folder is looked up: one on a share that is away would hold up the app.
+  for (const [realpath, projectCommandRule, expected] of [[gone, () => 'deny', 'ask'], [(folder) => folder, gone, 'ask'], [gone, () => '', '']]) {
+    const broken = harness({ projects: [project], realpath, projectCommandRule });
+    assert.equal(broken.service.ruleFor(PRIMARY, { command: 'npm test', where: 'project' }), expected);
+  }
+  let rule = '';
+  const h = harness({ projects: [project], projectCommandRule: () => rule });
+  const call = { session_id: PRIMARY, tool_call_id: 'call-1', command: 'npm test', where: 'project' };
+  const run = () => h.service.run({ ...runArgs(), where: 'project' });
+  await h.service.prepareRun(call);
+  rule = 'ask';
+  assert.deepEqual(await run(), { ok: false, reason: 'project_rule_changed' }, 'this card may have been answered by Full auto');
+  await h.service.prepareRun(call);
+  const pending = run();
+  await settle();
+  h.service.recordRun({ request_id: h.sent[0][1].request_id, ok: true, session_id: 'pty-1' });
+  assert.deepEqual(await pending, { ok: true, terminal: 1 }, 'the card that asked because of the rule is enough');
+  rule = 'deny';
+  assert.deepEqual(await h.service.prepareRun(call), { ok: false, reason: 'project_never_allows' });
+  // A project chat is held to them too.
+  assert.deepEqual(await h.service.prepareRun(projectRun()), { ok: false, reason: 'project_never_allows' });
+  assert.equal(h.sent.length, 1);
 });
 
 // 2026-11-17: the start folder itself (services/terminal-start-folder.js). A fake fs stands in for the disk.

@@ -357,6 +357,7 @@ module.exports = {
   teamEffort,
   teamModelPick,
   teamPreferencesPatch,
+  TOOL_CATEGORY_OVERRIDE_KEYS,
   TOOL_CONNECTION_OVERRIDES_MAX,
   activeTurnClearMatchIsExplicit,
   activeTurnMatchesRequest,

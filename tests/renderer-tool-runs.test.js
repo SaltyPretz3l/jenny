@@ -457,11 +457,11 @@ test('under the heading a run line is the sentence, the lines changed, the failu
   assert.equal(toggle.querySelector('.tool-run-summary').textContent, 'Edited a file, ran a command', 'the sentence of the finished steps, not the step in flight');
   assert.equal(toggle.querySelector('.tool-run-summary').getAttribute('title'), 'Edited a file, ran a command');
   assert.equal(toggle.querySelector('.tool-run-lines').textContent, '+17 −6');
-  assert.deepEqual([...toggle.querySelectorAll('.tool-run-notrun')].map((node) => [node.getAttribute('data-not-run'), node.textContent]), [['denied', '1 denied'], ['timedOut', '1 timed out']]);
+  assert.deepEqual([...toggle.querySelectorAll('.tool-run-notrun')].map((node) => [node.getAttribute('data-not-run'), node.textContent]), [['denied', '1 denied: Run command'], ['timedOut', '1 timed out']]);
   assert.ok(toggle.querySelector('.tool-call-status-cluster > [data-turn-elapsed="true"]'), 'the ticking time stays in the cluster while the turn runs');
   assert.ok(toggle.querySelector('.tool-call-status-cluster > .tool-call-disclosure:last-child'));
   assert.doesNotMatch(ledger, /status-dot|shimmer|tool-call-meta|Read b\.js/);
-  assert.equal(toggle.textContent, 'Edited a file, ran a command +17 −6 1 failed 1 denied 1 timed out 0:09', 'adjacent spans keep accessible spaces');
+  assert.equal(toggle.textContent, 'Edited a file, ran a command +17 −6 1 failed 1 denied: Run command 1 timed out 0:09', 'adjacent spans keep accessible spaces');
   dom.window.close();
 
   // Steps that started together: until one has finished the line names the step in flight, never nothing.
@@ -545,4 +545,52 @@ test('the content-row fold stamp is Answers-only markup', () => {
   assert.match(answers, /data-run-foldable="false"/);
   // Row 192: the steps heading folds by the same stamp in every view.
   assert.match(thinking, /data-run-foldable="false"/);
+});
+
+test('a run counts the files edited, not the edits, in the full render and after a patch', () => {
+  const { JSDOM } = require('jsdom');
+  const { refreshToolRunSummary } = require('../renderer/chat/renderer-stream-tool-patch-utils');
+  const html = createList().buildTurnRowListMarkup(
+    [['c1', 'src/a.ts'], ['c2', 'src/b.ts'], ['c3', 'src\\a.ts'], ['c4', 'c.ts']]
+      .map(([id, file]) => toolRow(id, 'edit_file', { input: { file_path: file } })),
+    [], { transcriptView: 'answers', sessionId: 's1' },
+  );
+  const dom = new JSDOM(`<!doctype html><body>${html}</body>`);
+  const sentence = () => dom.window.document.querySelector('.tool-run-summary').textContent;
+  assert.equal(sentence(), 'Edited 3 files');
+  refreshToolRunSummary(dom.window.document.querySelector('.chat-row[data-tool-call-id="c4"]'));
+  assert.equal(sentence(), 'Edited 3 files');
+  dom.window.close();
+});
+
+test('a run holding only stopped commands says so instead of "Nothing ran"', () => {
+  const one = toolCallUtils.summarizeToolRun([{ tool: 'run_command', status: 'cancelled' }], 'ledger');
+  assert.equal(one.sentence, '1 command stopped');
+  assert.equal(one.notRun.stopped, 0, 'the count is not said twice');
+  const two = [{ tool: 'run_command', status: 'cancelled' }, { tool: 'run_command', status: 'interrupted' }];
+  assert.equal(toolCallUtils.summarizeToolRun(two, 'ledger').sentence, '2 commands stopped');
+  assert.equal(toolCallUtils.summarizeToolRun([{ tool: 'web_search', status: 'cancelled' }], 'ledger').sentence, 'Nothing ran');
+  // Its own time limit ended it after 6 s; an approval card nobody answered never ran.
+  const late = toolCallUtils.summarizeToolRun([{ tool: 'run_command', status: 'timed_out', ran: true }], 'ledger');
+  assert.deepEqual([late.sentence, late.notRun.timedOut], ['1 command timed out', 0]);
+  const both = toolCallUtils.summarizeToolRun([{ tool: 'run_command', status: 'timed_out', ran: true }, two[0]], 'ledger');
+  assert.deepEqual([both.sentence, both.notRun.timedOut], ['1 command stopped', 1]);
+  assert.equal(toolCallUtils.summarizeToolRun([{ tool: 'run_command', status: 'timed_out' }], 'ledger').sentence, 'Nothing ran');
+  // The sandbox reports a run time of 0, so the step's own receipt says it ran.
+  const member = (metadata) => require('../renderer/chat/tool-call-status').toolRowHeaderModel.runMemberOf({ toolName: 'run_command', payload: {}, status: 'timed_out', metadata, durationMs: 0 }, toolCallUtils);
+  assert.deepEqual([member({ execution: { status: 'timed_out' } }).ran, member({}).ran], [true, false]);
+});
+
+test('a denied or blocked count names the tool that was denied or blocked', () => {
+  const summary = toolCallUtils.summarizeToolRun([
+    { tool: 'tool_search', toolLabel: 'Tool Search', status: 'completed' },
+    { tool: 'terminal_run', toolLabel: 'Terminal Run', status: 'blocked' },
+    { tool: 'run_command', toolLabel: 'Run command', status: 'denied' },
+    { tool: 'run_command', toolLabel: 'Run command', status: 'denied' },
+  ], 'ledger');
+  const { JSDOM } = require('jsdom');
+  const dom = new JSDOM(`<div id="t">${toolCallUtils.buildToolRunToggleInner(summary, { scope: 'ledger' })}</div>`);
+  assert.deepEqual([...dom.window.document.querySelectorAll('.tool-run-notrun')].map((node) => node.textContent),
+    ['2 denied: Run command', '1 blocked: Terminal Run']);
+  dom.window.close();
 });

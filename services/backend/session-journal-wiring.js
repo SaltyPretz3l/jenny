@@ -265,7 +265,9 @@ function repairIndexEntry(backend, filePath) {
   if (Number(readStatus.value.schema_version) > backend._schemaVersion) return true;
   const sessionId = String(record.id || path.basename(filePath, '.json')).trim();
   if (!sessionId) return true;
-  const session = backend._loadedSessions.get(sessionId) || backend._normalizeSession(sessionId, record);
+  const session = backend._loadedSessions.get(sessionId)
+    // Lazy: the migration module reads chats through this one. An older chat file is brought up to date first (JB-442).
+    || backend._normalizeSession(sessionId, require('./session-storage-migration').migrateSessionFileRecord(backend, sessionId, readStatus.value));
   backend._cachedIndex.sessions[sessionId] = backend._summarizeSession(session);
   backend._scheduleIndexWrite();
   safeEmitLog(backend._logger, 'INFO', `${backend._storeName}.index_entry_repaired`, { sessionId });
@@ -318,6 +320,7 @@ module.exports = {
   readIndexStatus,
   readSessionFileStatus,
   readSessionStatus,
+  repairIndexEntry,
   resolveMigrationValue,
   scheduleIndexRepair,
 };

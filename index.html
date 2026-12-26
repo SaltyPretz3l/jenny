@@ -731,7 +731,7 @@
                 <p class="settings-copy" data-i18n="settings.chat.lede">How chats look and behave. Each chat can still set its own model, run mode and tools.</p>
                 <div class="settings-note" id="contextStatus" role="status" aria-live="polite" hidden></div>
                 <div class="settings-group" role="group" aria-labelledby="chatLayoutHeading"><h4 class="settings-group-heading" id="chatLayoutHeading" data-i18n="settings.chat.layout.heading">Layout</h4><div data-setting-mount="appearanceChatWidthSelect"></div><div data-setting-mount="transcriptViewDefaultSelect"></div></div>
-                <div class="settings-group" role="group" aria-labelledby="chatSidePanelHeading"><h4 class="settings-group-heading" id="chatSidePanelHeading" data-i18n="settings.chat.sidePanel.heading">Side panel</h4><div data-setting-mount="appearanceArtifactAutoOpenToggle"></div><div data-setting-mount="changePicturesToggle"></div></div>
+                <div class="settings-group" role="group" aria-labelledby="chatSidePanelHeading"><h4 class="settings-group-heading" id="chatSidePanelHeading" data-i18n="settings.chat.sidePanel.heading">Side panel</h4><div data-setting-mount="appearanceArtifactAutoOpenToggle"></div><div data-setting-mount="changePicturesToggle"></div></div><div class="settings-group" role="group" aria-labelledby="chatHelpersHeading"><h4 class="settings-group-heading" id="chatHelpersHeading" data-i18n="settings.chat.helpers.heading">Helpers</h4><div data-setting-mount="helpersWakeJennyToggle"></div><div data-setting-mount="helpersModelResumeToggle"></div><div data-setting-mount="helpersWriteToggle"></div><div data-setting-mount="helpersMessageToggle"></div></div>
                 <div class="settings-flow" data-settings-merged-section="context">
                   <div class="settings-group" role="group" aria-labelledby="contextRuntimeHeading">
                     <h4 class="settings-group-heading" id="contextRuntimeHeading" data-i18n="settings.chat.longChats.heading">Long chats</h4>
@@ -896,7 +896,7 @@
                     <li data-i18n="settings.about.credits.rough">rough.js by Preet Shihn: hand-drawn strokes (MIT)</li>
                     <li data-i18n="settings.about.credits.sketchAssets">Kalam font by Indian Type Foundry (OFL 1.1) and Lucide icons (ISC): lettering and icons in sketches</li>
                     <li data-i18n="settings.about.credits.maps">d3-geo, topojson-client and world-atlas by Mike Bostock and contributors (ISC), with Natural Earth outlines: maps in sketches</li>
-                    <li data-i18n="settings.about.credits.pretext">pretext by chenglou: text measurement and layout (MIT)</li><li data-i18n="settings.about.credits.qr">qrcode-generator by Kazuhiko Arase (MIT) and jsQR by cozmo (Apache-2.0): the team invite as a picture</li>
+                    <li data-i18n="settings.about.credits.three">three.js by its authors: 3D models in a team's Live tab (MIT)</li><li data-i18n="settings.about.credits.pretext">pretext by chenglou: text measurement and layout (MIT)</li><li data-i18n="settings.about.credits.qr">qrcode-generator by Kazuhiko Arase (MIT) and jsQR by cozmo (Apache-2.0): the team invite as a picture</li>
                     <li data-i18n="settings.about.credits.tabler">Tabler Icons by Paweł Kuna: the search icon (MIT)</li>
                     <li data-i18n="settings.about.credits.codeboarding">CodeBoarding: how the workspace file map groups files (MIT)</li>
                     <li data-i18n="settings.about.credits.media">RapidOCR, PaddleOCR models, ONNX Runtime, OpenCV and onnx-asr: reading text in images and turning speech into text (Apache-2.0, MIT)</li>
@@ -920,7 +920,7 @@
                   <div id="skillsRowsHost" aria-live="polite"></div>
                   <div id="skillsFoldersHost"></div>
                 </div>
-                <div id="mcpServersHost"></div>
+                <div class="settings-group settings-group--wide" id="specialistsSection" role="group" aria-labelledby="specialistsHeading"><h4 class="settings-group-heading" id="specialistsHeading" tabindex="-1" data-i18n="settings.specialists.heading">Specialists</h4><p class="settings-group-copy" data-i18n="settings.specialists.description">Helpers with their own instructions and limits. A specialist can only use less than the chat it helps, never more.</p><div id="specialistsHost"></div><div data-setting-mount="specialistMemoryReviewToggle"></div></div><div id="mcpServersHost"></div>
               </section>
 
               <section class="settings-card settings-card--wide memory-settings-card" data-settings-section="memories" data-settings-field="memoryManager" id="memorySettingsSection">
@@ -943,7 +943,7 @@
                   <div class="memory-more-host" id="approvedMemoryMoreHost"></div>
                   <div id="memoryForgottenHost"></div>
                   <div id="memoryHistoryHost"></div>
-                </div>
+                </div><div class="settings-group settings-group--wide" id="specialistNotesGroup" role="group" aria-labelledby="specialistNotesHeading" hidden><h4 class="settings-group-heading" id="specialistNotesHeading" tabindex="-1" data-i18n="settings.specialistNotes.heading">Specialist notes</h4><p class="settings-group-copy" data-i18n="settings.specialistNotes.description">What each specialist wrote down for itself. Jenny and other specialists never see these.</p><div id="specialistNotesHost"></div></div>
 
                 <div class="settings-group settings-group--flush" role="group" aria-labelledby="memoryPolicyHeading">
                   <h4 class="settings-group-heading" id="memoryPolicyHeading" data-i18n="settings.memories.policy.howHeading">How Jenny remembers</h4>
@@ -1243,6 +1243,7 @@
   <!-- Chat calendar block (home tool results); must precede renderer-transcript-tool-calls.js and renderer-turn-row-tool-render-utils.js, which resolve it. -->
   <script defer src="renderer/chat/renderer-calendar-chat-block.js"></script>
   <script defer src="renderer/chat/renderer-calendar-chat-bindings.js"></script>
+  <script defer src="renderer/chat/renderer-review-findings-model.js"></script>
   <script defer src="renderer/chat/renderer-review-findings.js"></script>
   <script defer src="renderer/chat/renderer-tool-shell-utils.js"></script>
   <script defer src="renderer/chat/renderer-monitor-tool-utils.js"></script>
@@ -1745,7 +1746,6 @@
   <script defer src="renderer/shell/renderer-shell-service-registry.js"></script>
   <script defer src="renderer/shell/renderer-slash-command-registry.js"></script>
   <script defer src="renderer/shell/renderer-slash-command-context.js"></script>
-  <script defer src="renderer/chat/renderer-slash-note-command.js"></script>
   <script defer src="renderer/chat/renderer-slash-linked-command.js"></script>
   <script defer src="renderer/chat/renderer-slash-handoff-command.js"></script>
   <script defer src="renderer/chat/renderer-slash-memory-commands.js"></script>

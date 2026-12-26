@@ -13,7 +13,8 @@
  * - Keys: F6 and Shift+F6 cycle the column, the notice, the timeline, the composer, the picker, an open thread and the
  *   project region (skipping a region that is not shown); Ctrl+F focuses search; Alt+Up/Down moves between column
  *   rows, over the rows of a folded project; the arrow keys on the switcher open its menu. In an open project conversation
- *   Ctrl+F opens that conversation's find instead (row 175 item 8).
+ *   Ctrl+F opens that conversation's find instead (row 175 item 8). Alt+Shift+Down and Up open the next and previous
+ *   channel or direct message with unread messages, in the list's order and round; with none it says so.
  *
  * `createTabFocus(deps)`: `container()`, `live()` (the tab's page state: `owedFocus`, `menuOpen`), `frame()`, `isNew(id)` (a
  * channel id that is one of the two New views) and the tab's own `openMenu` and `focusSearch`. SWITCH_ID and CONTROLS are the tab's too (one copy, here). */
@@ -26,6 +27,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
+  const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const SWITCH_ID = 'teamTabSwitch';
   const CONTROLS = '[data-team-action], [data-team-tab-action], [data-team-channel], [data-team-notice]';
   const NAV_ROWS = '[data-team-tab-action="overview"], [data-team-channel], [data-team-project-row], [data-team-tab-action="gpu"], [data-team-tab-action="person-message"]:not(:disabled)';
@@ -129,7 +131,53 @@
       return true;
     }
 
+    // A dialog or a menu that is open keeps its keys.
+    function covered() {
+      const doc = container().ownerDocument;
+      return live().menuOpen || live().notifyOpen
+        || Array.from(doc.querySelectorAll('[aria-modal="true"], [role="menu"]')).some((el) => !el.closest('.hidden, [hidden], [inert], [aria-hidden="true"]'));
+    }
+    let said = null; // the polite line, outside every region a render replaces
+    function say(text) {
+      const root = container();
+      if (!said || said.parentNode !== root) {
+        said = Object.assign(root.ownerDocument.createElement('p'), { className: 'sr-only' });
+        said.setAttribute('aria-live', 'polite');
+        said.setAttribute('data-team-caughtup', '');
+        root.appendChild(said);
+      }
+      said.textContent = '';
+      const node = said;
+      root.ownerDocument.defaultView.setTimeout(() => { node.textContent = text; }, 50); // a region new to the page is read once it holds still
+    }
+    function nextUnread(step) {
+      const scope = (frame() && frame().panel) || container();
+      // A folded section stands for the rows it hides: its head takes the focus, and its label says what waits inside.
+      const folded = (el) => el.classList.contains('team-label-fold') && Boolean(el.parentElement.querySelector('.team-count'));
+      const list = Array.from(scope.querySelectorAll('[data-team-channel], .team-label-fold[aria-expanded="false"]')).filter((el) => el.dataset.teamChannel !== undefined || folded(el));
+      const here = container().ownerDocument.activeElement; // a head reached by this key: on from there
+      const at = here && list.includes(here) && folded(here) ? list.indexOf(here) : list.findIndex((el) => el.getAttribute('aria-current') === 'true');
+      for (let i = 1; i <= list.length; i += 1) {
+        const from = at < 0 && step < 0 ? 0 : at;
+        const row = list[(((from + step * i) % list.length) + list.length) % list.length];
+        if (folded(row)) { if (row !== here) row.focus(); return; }
+        if (row.dataset.unread === 'true' && row.getAttribute('aria-current') !== 'true') {
+          row.click();
+          const composer = frame() && frame().composer; // the row that had the focus is drawn anew: the next press needs a place to start
+          if (composer) composer.focus();
+          return;
+        }
+      }
+      say(jt('team.log.caughtUp', 'No unread channels or direct messages'));
+    }
+
     function onKeydown(event) {
+      if (event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+        if (event.isComposing || event.keyCode === 229 || event.defaultPrevented || covered()) return;
+        event.preventDefault();
+        nextUnread(event.key === 'ArrowUp' ? -1 : 1);
+        return;
+      }
       if (event.key === 'F6' && !event.ctrlKey && !event.altKey) {
         if (cycleRegions(event.shiftKey)) event.preventDefault();
         return;

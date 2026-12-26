@@ -9,6 +9,7 @@
   border-radius: var(--tl-radius-panel);
   background: color-mix(in srgb, var(--tl-panel-border) 22%, transparent);
   color: var(--text-primary);
+  container-type: inline-size;
 }
 
 .review-findings-head {
@@ -28,7 +29,25 @@
   font-weight: var(--tl-weight-emphasis);
 }
 
-.review-findings-fix-all {
+/* The area switcher is the app's own control, as tall as the Fix button beside it. */
+.review-findings-areas.inv-segmented {
+  box-sizing: border-box;
+  block-size: 32px;
+  max-inline-size: 100%;
+}
+
+.review-findings-areas .inv-segmented-option {
+  padding-block: 0;
+  font-size: var(--font-size-footnote);
+}
+
+.review-findings-areas .inv-segmented-count {
+  margin-inline-start: var(--space-2);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.review-findings-fix {
   margin-inline-start: auto;
 }
 
@@ -37,6 +56,8 @@
   padding: 0;
   list-style: none;
 }
+
+.review-finding[hidden] { display: none; }
 
 .review-finding-row {
   display: flex;
@@ -50,13 +71,22 @@
   background: var(--tl-row-hover);
 }
 
+.review-finding-tick {
+  display: flex;
+  flex: none;
+  margin-inline-start: var(--space-3);
+  accent-color: var(--accent);
+}
+
+.review-finding-tick input { margin: 0; }
+
 .review-finding-toggle {
   display: flex;
   flex: 1 1 auto;
   align-items: center;
   gap: var(--space-2);
   min-inline-size: 0;
-  min-block-size: var(--tl-row-h);
+  min-block-size: 34px;
   padding-block: var(--space-1);
   padding-inline: var(--space-3) 0;
   border: 0;
@@ -77,8 +107,15 @@
 
 .review-finding-severity {
   flex: 0 0 auto;
-  min-inline-size: 4.5em;
+  min-inline-size: 5.5em;
   color: var(--text-muted);
+  font-size: var(--tl-font-meta);
+}
+
+.review-finding-area {
+  flex: 0 0 auto;
+  min-inline-size: 5em;
+  color: var(--text-secondary);
   font-size: var(--tl-font-meta);
 }
 
@@ -124,9 +161,21 @@
   display: none;
 }
 
-.review-finding-text {
-  margin: 0 0 var(--space-2);
+.review-finding-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-1) var(--space-4);
+  margin: 0 0 var(--space-3);
+}
+
+.review-finding-facts[hidden] { display: none; }
+.review-finding-facts dt { color: var(--text-muted); }
+
+.review-finding-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
   white-space: pre-wrap;
+  color: var(--text-primary);
 }
 
 .review-finding-excerpt {
@@ -142,10 +191,12 @@
   display: flex;
   gap: var(--space-3);
   padding-inline: var(--space-3);
-  white-space: pre;
+  white-space: pre-wrap;
 }
 
 .review-finding-excerpt-line code {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
   font: inherit;
   background: none;
 }
@@ -179,6 +230,24 @@
 .review-finding-sent {
   color: var(--text-muted);
   font-size: var(--tl-font-meta);
+}
+
+/* With tick, severity and area columns, an open finding starts under its title. */
+@container (min-width: 561px) {
+  [data-columns] .review-finding-body {
+    padding-inline-start: calc(var(--space-3) * 2 + 19px + var(--space-2) * 4 + var(--tl-font-meta) * 10.5);
+  }
+}
+
+/* A narrow chat: the title takes its own line under the labels. */
+@container (max-width: 560px) {
+  .review-finding-toggle { flex-wrap: wrap; }
+  .review-finding-severity, .review-finding-area { min-inline-size: 0; }
+  .review-finding-chevron { margin-inline-start: auto; }
+  .review-finding-title { order: 1; flex-basis: 100%; white-space: normal; }
+  .review-finding-row { align-items: flex-start; }
+  .review-finding-tick { margin-block-start: 10px; }
+  .review-finding-loc { padding-block-start: 6px; }
 }
 
 /* ── The diff comment (Changes > Working tree) ── */

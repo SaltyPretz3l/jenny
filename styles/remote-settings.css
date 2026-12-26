@@ -167,6 +167,56 @@ p.remote-set-pair__steps {
   font-variant-numeric: tabular-nums;
 }
 
+/* Full control sits in its phone's list item, under the name and indented, so it reads as that phone's. Its set-up
+   uses the pairing tray's look. */
+.remote-set .remote-set-full {
+  grid-column: 1 / -1;
+  min-width: 0;
+  padding-inline-start: var(--space-6);
+}
+
+.remote-set .remote-set-full > .settings-field--row {
+  border-top-color: transparent;
+}
+
+.remote-set-full-tray .remote-set-pair__code {
+  font-size: var(--font-size-7xl);
+}
+
+.remote-set-full__line {
+  margin: 0;
+}
+
+.remote-set-full__acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.remote-set-log {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.remote-set-log li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+  padding: var(--space-3) 0;
+  font-size: var(--font-size-footnote);
+}
+
+.remote-set-log li > span:first-child {
+  flex: 0 0 11em;
+  color: var(--text-muted);
+}
+
+.remote-set-log li > span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 /* The plain warning for Wi-Fi without encryption (owner ruling R16). */
 .remote-set-warn {
   margin: 0 0 var(--space-4);

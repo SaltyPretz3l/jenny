@@ -12,7 +12,7 @@ pub mod keys;
 pub mod movement;
 
 #[cfg(windows)]
-mod identify;
+pub(crate) mod identify;
 #[cfg(windows)]
 mod inject;
 #[cfg(windows)]

@@ -424,16 +424,24 @@ test('stream_reset: a preserving reset clears the unsaved words only, a discardi
 
 // ------------------------------------------------------------ row 175, wave 2: why a turn failed (F4), the compaction count (F14)
 
+test('a regenerated or edited turn counts from its first output, not from its old prompt', () => {
+  const turnOf = (phases) => timeline.groupTurns([{ id: 'u', role: 'user', content: 'x', turn_id: 't', timestamp: '2026-12-23T14:19:20.000Z' },
+    { id: 'a', role: 'assistant', content: 'y', turn_id: 't', timestamp: '2026-12-23T14:19:50.000Z', finalized_at: '2026-12-23T14:19:50.000Z', phases }])[1];
+  assert.equal(timeline.chipState({ turn: turnOf([{ started_at: '2026-12-23T14:19:48.000Z' }]) }).label, 'Thought for 2s');
+  assert.equal(timeline.chipState({ turn: turnOf([]) }).label, 'Thought for 30s');
+});
+
 const { failureReason, reasonText, compactionCount, compactionLinesHtml, groupTurns, chipState, turnLineHtml, sendAgainHtml, reasonHtml } = timeline;
 
 test('failureReason: a fixed map of codes to reasons; a host field is read in order, and nothing unknown gets through', () => {
-  const GROUPS = { timeout: ['timeout', 'turn', 'job_timeout', 'stall_timeout', 'queue_timeout'], node_lost: ['node_lost', 'node_stopped', 'stream_incomplete'],
+  const GROUPS = { timeout: ['timeout', 'turn', 'job_timeout', 'stall_timeout', 'queue_timeout'], node_lost: ['node_lost', 'node_stopped'], cut_off: ['stream_incomplete'], no_pictures: ['model_lacks_vision'],
     pool_busy: ['pool_busy', 'no_eligible_node'], unavailable: ['team_pool_unavailable', 'model_unavailable', 'conversation_model_offline'],
     cancelled: ['service_stop', 'app_shutdown', 'dispose'], context_too_long: ['context_overflow', 'job_request_too_large', 'size_bound'], model_error: ['model_error'] };
   for (const [group, codes] of Object.entries(GROUPS)) for (const code of codes) assert.equal(failureReason({ error_code: code }), group, code);
   assert.equal(failureReason({ error_code: 'CMP-AI-0002' }), 'unavailable', 'the host\u2019s upper-case registry codes read as lower case');
   assert.equal(failureReason({ error_code: 'CMP-AI-0003' }), 'pool_busy');
-  assert.equal(failureReason({ error_code: 'CMP-STREAM-INCOMPLETE' }), 'node_lost');
+  assert.equal(failureReason({ error_code: 'CMP-STREAM-INCOMPLETE' }), 'cut_off');
+  assert.equal(failureReason({ error_code: 'CMP-LOOP-0003' }), 'cut_off', 'a serving PC that dropped mid-answer (D7)');
   assert.equal(failureReason({ error_code: 'weird', terminal_subcode: 'node_lost' }), 'node_lost', 'the next field when one is unknown');
   assert.equal(failureReason({ category: 'timeout', status: 'failed' }), 'timeout');
   assert.equal(failureReason({ cancel_reason: 'service_stop' }), 'cancelled');
@@ -444,8 +452,8 @@ test('failureReason: a fixed map of codes to reasons; a host field is read in or
 });
 
 test('reasonText: fixed copy for each reason, nothing for an unknown one', () => {
-  const copy = ['timeout', 'node_lost', 'pool_busy', 'unavailable', 'cancelled', 'context_too_long', 'model_error'].map(reasonText);
-  assert.equal(new Set(copy).size, 7);
+  const copy = ['timeout', 'node_lost', 'cut_off', 'no_pictures', 'pool_busy', 'unavailable', 'cancelled', 'context_too_long', 'model_error'].map(reasonText);
+  assert.equal(new Set(copy).size, 9);
   assert.ok(copy.every((c) => /^[A-Z].+\.$/.test(c)), 'a sentence each');
   for (const unknown of ['', 'timeouts', '<b>', null, undefined, 3, 'constructor', '__proto__']) assert.equal(reasonText(unknown), '');
 });
@@ -483,7 +491,9 @@ test('groupTurns: a failed saved answer carries its reason, and the distinct com
 
 test('chipState: a failed turn names its reason; the chip words do not change', () => {
   assert.deepEqual(chipState({ turn: { status: 'failed', reason: 'timeout' } }), { state: 'failed', label: 'Jenny could not finish this answer', elapsed: '', reason: 'It took too long to answer.' });
-  assert.deepEqual(chipState({ turn: { status: 'failed', reason: 'bogus' } }), { state: 'failed', label: 'Jenny could not finish this answer', elapsed: '' });
+  assert.deepEqual(chipState({ turn: { status: 'failed', reason: 'bogus' } }), { state: 'failed', label: 'Jenny could not finish this answer', elapsed: '', reason: 'Something went wrong on the host. Send again, or look at Details.' });
+  const at = '2026-11-12T10:31:00.000Z';
+  assert.equal(chipState({ turn: { status: 'done', tools: 1, startedAt: at, finishedAt: '2026-11-12T10:31:00.400Z' } }).label, 'Done · 1 tool', 'no "Worked for 0s"');
   assert.equal('reason' in chipState({ turn: { status: 'stopped', reason: 'timeout' } }), false);
 });
 
@@ -581,4 +591,9 @@ test('C5 spokenSegments: splits pre-tool lead-in and post-tool answer only when 
   assert.equal(items[1].leadIn, 'Let me dig in a bit.');
   assert.equal(items[1].finalText, 'Here is the full plan.');
   assert.equal(items[1].text, 'Let me dig in a bit.\n\nHere is the full plan.', 'full combined text preserved for Copy');
+});
+
+test('chipState: a plan waiting for its decision says so, not the tool\'s name', () => {
+  const st = chipState({ turn: { status: 'running', messages: [] }, stream: { startedAt: 1, tools: [{ id: 'c1', name: 'exit_plan_mode', state: 'running' }] }, now: 8000 });
+  assert.deepEqual([st.state, st.label, st.elapsed], ['live', 'Waiting for a decision on the plan', '']);
 });

@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from sidecar.ai.tools.builtins.shell_path_scope import find_out_of_root_argument
-from tests.sidecar._platform_skips import make_dir_link
+from tests.sidecar._platform_skips import make_dir_link, windows_only
 
 
 @pytest.fixture
@@ -110,6 +110,8 @@ def test_a_link_inside_the_root_that_points_outside_is_named(root: Path) -> None
         ("type %SystemRoot:~0,2%\\Windows\\win.ini", "%SystemRoot:~0,2%\\Windows\\win.ini"),
         ("ls -Path:C:\\x", "C:\\x"),
         ("grep -epattern ..\\secret.txt", "..\\secret.txt"),
+        ("grep -f..\\secret.txt x", "..\\secret.txt"),
+        ("grep -fdev\\..\\..\\secret.txt x", "dev\\..\\..\\secret.txt"),
     ],
 )
 def test_review_bypasses_are_named(root: Path, command: str, expected: str) -> None:
@@ -128,6 +130,8 @@ def test_powershell_provider_drives_are_named(root: Path, command: str) -> None:
         "sed -n '/foo/,/bar/p' src/app.py",
         "awk '/err/ {print}' src/app.py",
         "git log --grep=^fix",
+        'grep -ne"\\bfoo" src\\app.py',
+        'rg -e"\\.ts$" src',
         'findstr /i "/a/b" src\\app.py',
     ],
 )
@@ -416,6 +420,20 @@ def test_jb112_jb116_jb122_ag_git_grep_diff_posix_escapes_build_dir_and_exact_cr
     assert find_sensitive_argument("git -C -- show HEAD", root=str(root), windows=False) is None
 
 
+@windows_only("a junction is the link Python does not report as a symlink")
+def test_a_junction_out_of_the_workspace_escalates_a_following_search(root: Path) -> None:
+    from sidecar.ai.tools.builtins.shell_path_scope import find_sensitive_argument
+
+    # Nothing sensitive by name outside: only the junction leading out is the reason (JB-459).
+    outside = root.parent / "outside"
+    outside.mkdir()
+    (outside / "notes.txt").write_text("KEY", encoding="utf-8")
+    assert find_sensitive_argument("findstr /s KEY *", root=str(root), windows=True) is None
+    make_dir_link(root / "src" / "door", outside)
+    assert find_sensitive_argument("findstr /s KEY *", root=str(root), windows=True) is not None
+    assert find_sensitive_argument("grep -r KEY .", root=str(root), windows=True) is None
+
+
 @pytest.mark.parametrize(("command", "ignore", "rule", "folder"), [
     ("rg --hidden KEY", ".gitignore", "/dist/", "nested/dist"),
     ("rg --hidden KEY", ".gitignore", "dist/\n!dist/", "dist"),
@@ -429,3 +447,23 @@ def test_search_ignore_rules_cannot_hide_credentials(root: Path, command: str, i
     (root / folder).mkdir(parents=True, exist_ok=True)
     (root / folder / ".env").write_text("KEY")
     assert find_sensitive_argument(command, root=str(root), windows=False) is not None
+
+
+@pytest.mark.parametrize("command", [
+    "git -C../other log", "sort -o../pwned f", "grep -f../words f", 'git -"C"../other log',
+])
+def test_a_path_joined_to_its_option_is_still_a_path(root: Path, command: str) -> None:
+    """JB-476: ``-C../other`` is one word to the shell and two to the program."""
+    assert find_out_of_root_argument(command, root=str(root)) is not None, command
+
+
+@pytest.mark.parametrize("command", ["cut -d/ -f1 a", "sort -t/ a", "ls -la", "grep -rn foo .", "sort -k1,1 a"])
+def test_an_option_with_a_plain_value_is_not_a_path(root: Path, command: str) -> None:
+    assert find_out_of_root_argument(command, root=str(root)) is None, command
+
+
+@pytest.mark.parametrize("command", ["grep -f.env x f", "rg -f.env x", "jq -f.env -n", "grep -rf.env f", "grep -nf .env f"])
+def test_a_private_file_joined_to_its_option_is_named(root: Path, command: str) -> None:
+    from sidecar.ai.tools.builtins.shell_path_scope import find_sensitive_argument
+
+    assert find_sensitive_argument(command, root=str(root)) is not None, command

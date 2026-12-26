@@ -48,7 +48,7 @@ Any chat's row menu has Send to chat. It opens a picker, titled "Share a note wi
 Jenny can send a message to another chat only through the session_message tool, and only with your authorization:
 
 - A message grant: in the send dialog you can allow messages in one direction (from this chat to that chat) for seven days. A grant needs a purpose, has a limited number of sends, shows "N sends left", and can be revoked at any time.
-- Otherwise each send asks for approval, showing the exact recipient and the full text, even in Auto mode (except in Full auto). Approval is for that one send.
+- Otherwise each send asks for approval, showing the exact recipient and the full text, even in Auto mode (except in Full auto, unless one of your rules says to ask). Approval is for that one send.
 
 Jenny's tool can list targets, read messages already included in this chat, and send. It cannot send in Plan mode or a read-only chat. A limit applies to how many messages one reply may send.
 

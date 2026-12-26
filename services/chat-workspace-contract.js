@@ -68,6 +68,12 @@ const REASON_CLASSES = Object.freeze({
   worktree_bare: [CHATWS_ERROR_CODES.INVALID_REQUEST, false],
   ambiguous_worktree: [CHATWS_ERROR_CODES.INVALID_REQUEST, false],
   git_list_failed: [CHATWS_ERROR_CODES.UNAVAILABLE, true],
+  // deleteHelperWorktree: a chat or a helper still works in the copy; it changed since the menu was read;
+  // it could not be read, so nothing was touched; its changes went but its folder did not.
+  copy_in_use: [CHATWS_ERROR_CODES.UNAVAILABLE, false],
+  copy_changed: [CHATWS_ERROR_CODES.UNAVAILABLE, true],
+  copy_not_deleted: [CHATWS_ERROR_CODES.UNAVAILABLE, true],
+  copy_half_deleted: [CHATWS_ERROR_CODES.UNAVAILABLE, true],
 });
 
 function stableReason(reason) {
@@ -131,6 +137,15 @@ function validateSelectWorktreeRequest(raw) {
     return { ok: false, reason: 'invalid_request' };
   }
   return { ok: true, value: { session_id: raw.session_id, worktree_id: raw.worktree_id } };
+}
+
+// `files`: the count the owner was shown when they confirmed (null: something in it, but no count).
+function validateDeleteHelperWorktreeRequest(raw) {
+  if (!isPlainObject(raw) || !hasExactKeys(raw, ['schema_version', 'session_id', 'worktree_id', 'digest'])
+    || typeof raw.digest !== 'string' || !/^[0-9a-f]{64}$/u.test(raw.digest)) return { ok: false, reason: 'invalid_request' };
+  const { digest, ...rest } = raw;
+  const checked = validateSelectWorktreeRequest(rest);
+  return checked.ok ? { ok: true, value: { ...checked.value, digest } } : checked;
 }
 
 function validScope(raw) {
@@ -240,6 +255,7 @@ module.exports = {
   validateChangeDiffRequest,
   validateFileRangeRequest,
   validateListChangesRequest,
+  validateDeleteHelperWorktreeRequest,
   validateSelectWorktreeRequest,
   validateSessionRequest,
   validateSetViewRequest,

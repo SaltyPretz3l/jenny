@@ -12,6 +12,7 @@ const { registerAuxiliaryIpcHandlers } = require('../services/auxiliary-ipc-hand
 function registerMinimalHandlers(overrides = {}) {
   const handlers = new Map();
   registerAuxiliaryIpcHandlers({
+    ipcAuthorization: { authorize: () => true },
     ipcMainLike: { handle(channel, handler) { handlers.set(channel, handler); } },
     personalityWorkspace: {},
     artifactService: {},

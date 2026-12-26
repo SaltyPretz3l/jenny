@@ -57,7 +57,7 @@ function setup({ keys = {}, initial = {}, usageHistory } = {}) {
     updateApiProviders(next) { apiProviders = normalizeApiProvidersConfig(next); return apiProviders; },
   };
   const ipc = fakeIpc();
-  const registration = registerApiProviders(ipc, {
+  const registration = registerApiProviders(ipc, { authorization: { authorize: () => true },
     backendService,
     shellConfigService,
     sendBridgeEvent: (channel, payload) => events.push({ channel, payload }),
@@ -155,7 +155,7 @@ test('registerCloudModels registers the apiProviders handlers and chains dispose
     },
   };
   const shellConfigService = { getState: () => ({ chatgptModelsEnabled: true }), updateApiProviders: (next) => next };
-  const cloud = registerCloudModels(ipc, {
+  const cloud = registerCloudModels(ipc, { authorization: { authorize: () => true },
     backendService,
     shellConfigService,
     sendBridgeEvent: () => {},

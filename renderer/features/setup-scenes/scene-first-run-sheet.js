@@ -55,6 +55,7 @@
     var acceptSaved = false;
     var memoryEnabled = sceneUtils.resolveInitialMemoryEnabled(d);
     var memorySaved = variant !== 'first';
+    var memoryPicked = false;
     var committedRoute = '';
     var lastDrawn = null; // drawnSignature() of the last render
     var pointerHeld = false;
@@ -260,9 +261,10 @@
         eyebrow: jt('setup.firstRun.eyebrow', 'Jenny'),
         title: jt('setup.firstRun.title', 'Welcome to Jenny'),
         bodyHtml: '<div class="first-run-columns"><div><h3 class="first-run-section-title">'
-          + escapeHtml(jt('setup.firstRun.howTitle', 'How Jenny works')) + '</h3>' + pointsHtml() + memoryHtml + (sandboxRow ? sandboxRow.html() : '') + '</div>'
-          + '<div><h3 class="first-run-section-title">' + escapeHtml(jt('setup.firstRun.routesTitle', 'Where replies come from')) + '</h3>'
-          + routesHtml(views, engine, openId) + '</div></div>',
+          + escapeHtml(jt('setup.firstRun.howTitle', 'How Jenny works')) + '</h3>' + pointsHtml() + '</div>'
+          + '<div class="first-run-routes-column"><h3 class="first-run-section-title">' + escapeHtml(jt('setup.firstRun.routesTitle', 'Where replies come from')) + '</h3>'
+          // After the routes, where focus starts, so Tab reaches these before the footer; the grid shows them on the left.
+          + routesHtml(views, engine, openId) + '</div><div>' + memoryHtml + (sandboxRow ? sandboxRow.html() : '') + '</div></div>',
         footerLeadHtml: lead,
         actions: [
           { id: 'acceptLater', label: label('acceptLater', jt('setup.firstRun.acceptLater', 'Accept, set up later')), variant: 'secondary', disabled: inFlight },
@@ -384,7 +386,6 @@
         if (acceptSaved) return;
         await saveAcceptance();
         acceptSaved = true;
-        if (sandboxRow) sandboxRow.commit();
       } else if (step === 'memory') {
         if (memorySaved) return;
         await sceneUtils.persistFirstRunMemoryPreference(d, memoryEnabled);
@@ -397,6 +398,7 @@
         committedRoute = openId;
       } else {
         await finish({ started: step === 'finishStarted' });
+        if (sandboxRow) sandboxRow.commit(); // last: it restarts the engine, and setup is saved as done only while the engine answers
       }
     }
 
@@ -437,7 +439,11 @@
       engineRetry: function () { if (typeof d.onEngineRetry === 'function') return d.onEngineRetry(); },
       engineCopy: function () { if (typeof d.copyDetails === 'function') return d.copyDetails(); },
       engineDiagnostics: function () { if (typeof d.openDiagnostics === 'function') return d.openDiagnostics(); },
-      reviewMemory: function () { if (typeof d.openMemory === 'function') return d.openMemory(); },
+      reviewMemory: async function () {
+        // The sheet closes for the Memory page, so a choice made here is saved first.
+        if (memoryPicked && !memorySaved) await runStep('memory');
+        if (typeof d.openMemory === 'function') return d.openMemory();
+      },
     };
 
     function reportAsync(result, event, id, extra) {
@@ -469,6 +475,7 @@
         var owner = routeOf(detail);
         if (!control || !owner || !detail.contains(control) || control.disabled) return;
         var staleProblem = ownerChanged();
+        picked = owner.id; // using a row chooses it: a later check of another row must not close it
         try {
           var handled = owner.route.handleAction(control.getAttribute('data-action'), control, event);
           if (handled === true && !/^(INPUT|LABEL|SELECT|TEXTAREA)$/.test(control.tagName)) event.preventDefault();
@@ -496,6 +503,7 @@
       if (event.target && event.target.id === 'firstRunMemoryToggle') {
         memoryEnabled = Boolean(event.target.checked);
         memorySaved = false;
+        memoryPicked = true;
         if (ownerChanged()) render();
         return;
       }
@@ -503,6 +511,7 @@
       var owner = detail && routeOf(detail);
       if (!owner) return;
       var staleProblem = ownerChanged();
+      picked = owner.id;
       try {
         reportAsync(owner.route.handleInput(event), 'setup.first_run_route_failed', owner.id, { call: 'handleInput' });
       } catch (_error) {

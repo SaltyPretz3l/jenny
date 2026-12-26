@@ -108,6 +108,7 @@ def test_distinct_file_arguments_are_not_false_positive_cycles() -> None:
 
 def test_uncertain_progress_budget_stop_footer_names_user_options() -> None:
     from types import SimpleNamespace
+
     from sidecar.ai.routing.budget_stop_details import budget_stop_details
 
     loop = SimpleNamespace(runtime=SimpleNamespace(tool_calls_consumed=8), outcomes=[])

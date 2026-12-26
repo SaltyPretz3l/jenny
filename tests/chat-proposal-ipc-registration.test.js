@@ -142,6 +142,13 @@ test('the service composes against a backend-shaped object: rail invalidation, s
   assert.deepEqual(bridge.map((event) => [event.session_id, event.revision]), [[sessionId, 1]]);
   assert.deepEqual(railEvents.map((event) => event.session_id), [sessionId], 'the rail is invalidated by the proposal mutation');
 
+  // A switch to Plan changes what the card may do and no record: the chat's cards are told to read again.
+  const { setSessionPreferences } = require('../services/backend/backend-sessions');
+  await setSessionPreferences(backend, sessionId, { run_mode: 'plan' });
+  await setSessionPreferences(backend, sessionId, { run_mode: 'plan' });
+  assert.deepEqual(bridge.slice(1), [{ schema_version: 1, session_id: sessionId }], 'once per change');
+  await setSessionPreferences(backend, sessionId, { run_mode: 'ask' });
+
   const handlers = register({ service: proposals });
   const read = await handlers.invoke(CHANNELS.get, { schema_version: 1, session_id: sessionId, proposal_id: published.proposal.proposal_id });
   assert.equal(read.ok, true);
@@ -158,8 +165,8 @@ test('the service composes against a backend-shaped object: rail invalidation, s
   assert.equal(dismissed.ok, true);
   assert.equal(dismissed.proposal.decision_state, 'dismissed');
   await new Promise((resolve) => setTimeout(resolve, 300)); // the trailing coalesced emit carries the latest revision
-  assert.deepEqual(bridge.map((event) => event.revision), [1, 2]);
-  assert.equal(railEvents.length, 2);
+  assert.deepEqual(bridge.map((event) => event.revision).filter(Boolean), [1, 2]);
+  assert.equal(railEvents.length, 5, 'two proposal changes and three preference writes');
 
   // The composition rides the backend chat-stream bus and reconciles at startup without ever submitting.
   backend.emit('chat-stream', { type: 'complete', sessionId, turnId: 'turn_unrelated' });

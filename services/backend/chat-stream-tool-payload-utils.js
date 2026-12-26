@@ -91,22 +91,23 @@ function browserApprovalFields(params) {
 
 // What a finished tool call stores and emits as its output. The browser's page text reaches the model
 // during the turn only; history, exports and memory search keep the one-line step summary.
-const BROWSER_STEP_FALLBACK = 'Browser step finished.';
-const BROWSER_STEP_FAILED = 'Browser step failed.';
+// Row 197: so do a Live picture and a restart's build or program output (JB-458).
+// tool -> [finished, failed], for a call without a step summary. Mirrors tool_families.py.
+const SAVED_STEP_FALLBACKS = new Map([
+  ['browser', ['Browser step finished.', 'Browser step failed.']],
+  ['run_view_look', ['Live picture.', 'Live picture.']],
+  ['run_view_restart', ['Live restart finished.', 'Live restart failed.']],
+]);
 function savedToolOutput(toolName, output, metadata) {
-  // Row 197: a Live picture is seen during the turn only; history keeps its one line.
-  if (toolName === 'run_view_look') {
-    const line = metadata && typeof metadata === 'object' ? metadata.step_summary : '';
-    return typeof line === 'string' && line.trim() ? line : 'Live picture.';
-  }
   // Row 196: a computer step's picture and text are seen during the turn only.
   if (toolName === 'computer') return savedComputerOutput(metadata);
-  if (toolName !== 'browser') return String(output || '');
+  const fallbacks = SAVED_STEP_FALLBACKS.get(toolName);
+  if (!fallbacks) return String(output || '');
   const summary = metadata && typeof metadata === 'object' ? metadata.step_summary : '';
   if (typeof summary === 'string' && summary.trim()) return summary;
   // A failed call carries its failure class; "finished" misreported it (row 129, B12).
   const failed = Boolean(metadata && typeof metadata === 'object' && metadata.failure_class);
-  return failed ? BROWSER_STEP_FAILED : BROWSER_STEP_FALLBACK;
+  return fallbacks[failed ? 1 : 0];
 }
 
 function buildScopedApprovalId({ sessionId, streamId, callId } = {}) {
@@ -138,6 +139,20 @@ function buildApprovalCanonicalEvent({
     event_id: `${normalizedStreamId}:approval:${suffix}:${normalizedCallId}`,
     payload,
   });
+}
+
+// A refused call the turn goes on after (a Deny with guidance, an app refusal). The sidecar gives the model the
+// same text but emits no result event of its own, so this one carries what a later wait proves a completed call
+// by: without it the turn's next approval could not wait, and its card was lost (row 186).
+function refusedResultProof({ streamId, sessionId, callId, toolName, input, output, metadata }) {
+  const event = buildCanonicalTurnEvent({
+    type: 'tool_execution_failed', turn_id: streamId, stream_id: streamId, session_id: sessionId, tool_call_id: callId,
+    event_id: `${streamId}:approval:refused:${callId}`,
+    payload: { tool_output_summary: output },
+  });
+  return { event_id: event.event_id, payload: { tool_name: toolName, success: false, content_type: 'text',
+    tool_output_summary: event.payload.tool_output_summary, tool_input: input,
+    metadata: { ...metadata, app_refused: true }, canonical_event_type: event.type, canonical_seq: event.seq } };
 }
 
 function approvalStateFromAbortSignal(controller) {
@@ -557,6 +572,7 @@ module.exports = {
   buildPersistedToolInputSnapshot,
   buildScopedApprovalId,
   buildApprovalCanonicalEvent,
+  refusedResultProof,
   approvalStateFromAbortSignal,
   normalizeGeneratedArtifactsFromNotification,
   mergeLocalGeneratedArtifactPaths,

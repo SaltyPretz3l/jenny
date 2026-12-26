@@ -440,6 +440,11 @@ class TurnDiagnosticsStore:
         updates["provider_call_ordinal"] = ordinal
         for field in _PROVIDER_CALL_SCOPED_FIELDS:
             turn.pop(field, None)
+        turn["_closed_visible_s"] = turn.get("_closed_visible_s", 0.0) + (
+            TurnDiagnosticsStore._call_visible_window(turn)
+        )
+        turn.pop("_call_first_visible_at", None)
+        turn.pop("_call_last_visible_at", None)
         calls = turn.get("provider_calls")
         if not isinstance(calls, list):
             calls = []
@@ -496,6 +501,8 @@ class TurnDiagnosticsStore:
                         int((now - started_at) * 1000),
                         0,
                     )
+            turn.setdefault("_call_first_visible_at", now)
+            turn["_call_last_visible_at"] = now
             turn["_visible_output_chars"] = int(turn.get("_visible_output_chars") or 0) + len(
                 normalized
             )
@@ -789,15 +796,25 @@ class TurnDiagnosticsStore:
                 if isinstance(started_at, (int, float)):
                     call["duration_ms"] = max(int((now - started_at) * 1000), 0)
             visible_tokens = int(turn.get("_visible_output_tokens_estimate") or 0)
-            first_visible_at = turn.get("_first_visible_at")
-            if isinstance(first_visible_at, (int, float)) and visible_tokens > 0:
-                visible_duration = max(now - first_visible_at, 0.0)
-                if visible_duration > 0:
-                    turn["visible_tokens_per_second_estimate"] = round(
-                        visible_tokens / visible_duration,
-                        2,
-                    )
+            window = turn.get("_closed_visible_s", 0.0) + self._call_visible_window(turn)
+            if visible_tokens > 0 and window > 0:
+                turn["visible_tokens_per_second_estimate"] = round(visible_tokens / window, 2)
             turn["_updated_at"] = now
+
+    @staticmethod
+    def _call_visible_window(turn: dict[str, Any]) -> float:
+        """Seconds from the call in flight's first visible token to its end.
+
+        A call that never completed ends at its last visible token. Time between
+        provider calls (tool execution) is never part of any window.
+        """
+        first = turn.get("_call_first_visible_at")
+        if first is None:
+            return 0.0
+        end = turn.get("_completed_at")
+        if end is None or end < first:
+            end = turn["_call_last_visible_at"]
+        return float(end - first)
 
     def _build_public_payload(self, source: dict[str, Any]) -> dict[str, Any]:
         payload = {key: value for key, value in source.items() if not str(key).startswith("_")}

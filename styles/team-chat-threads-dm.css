@@ -124,7 +124,7 @@
 }
 
 /* Inline, the meta's flex gap is gone: the name and the time keep a space between them. */
-:root[data-team-density="compact"] .team-msg__meta > * + * {
+:root[data-team-density="compact"] .team-msg__meta > :where(:not(:first-child)) {
   margin-inline-start: 6px;
 }
 

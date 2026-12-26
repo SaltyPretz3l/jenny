@@ -112,7 +112,7 @@
       : null;
 
     activeRequestId = requestId;
-    root.innerHTML = '';
+    root.replaceChildren();
     disconnectResizeObserver();
 
     if (!requestId || !source.trim()) {

@@ -42,6 +42,7 @@
       case 'not_html': return jt('board.edit.fetch.notHtml', 'That address is not a web page.');
       case 'no_title': return jt('board.edit.fetch.noTitle', 'The page has no title.');
       case 'too_large': return jt('board.edit.fetch.tooLarge', 'The page is too large to read its title.');
+      case 'force_local': return jt('board.edit.fetch.forceLocal', 'Force local inference is on, so Jenny does not contact this address. Turn it off under Local use.');
       case 'disabled': return jt('board.edit.fetch.disabled', 'Fetching titles is not available.');
       default: return jt('board.edit.fetch.failed', 'The title could not be fetched.');
     }

@@ -56,6 +56,17 @@ function tempFile(t) {
   return path.join(dir, 'llama-server-fit-cache.json');
 }
 
+test('a draft model file replaced in place misses the stored plan', async () => {
+  const drafter = 'G:/models/dflash.gguf';
+  const { files, statImpl } = makeFiles({ [drafter]: { size: 50, mtimeMs: 4000 } });
+  const cache = createLlamaServerFitCache({ statImpl });
+  const drafted = launch({ args: ['--spec-type', 'draft-dflash2', '--spec-draft-model', drafter] });
+  const key = await cache.keyFor(drafted);
+  assert.match(key, /^[0-9a-f]{64}$/);
+  files[drafter] = { size: 90, mtimeMs: 5000 };
+  assert.notEqual(await cache.keyFor(drafted), key);
+});
+
 test('a stored plan comes back for the same launch and misses for each key component', async () => {
   const { files, statImpl } = makeFiles();
   const cache = createLlamaServerFitCache({ statImpl });

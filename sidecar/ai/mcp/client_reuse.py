@@ -60,11 +60,12 @@ def reuse_key(
     Every config field counts, so a field added later is covered without an
     edit here. The resolved auth (bearer token or client secret included) is
     present only as its own digest; no secret reaches the key or a log.
+    ``disabled_tools`` does not shape the transport: ``_adopt`` applies it.
     """
     fields = {
         field.name: getattr(config, field.name)
         for field in dataclasses.fields(config)
-        if field.name != "auth"
+        if field.name not in {"auth", "disabled_tools"}
     }
     auth = config.auth
     return _sha256(
@@ -162,7 +163,17 @@ def _record_setup_failure(client: MCPClient, server_name: str, caught: Exception
     )
 
 
+def _disabled_tools(client: MCPClient, name: str) -> frozenset[str]:
+    config = client._server_configs.get(name)
+    return frozenset(getattr(config, "disabled_tools", None) or ())
+
+
 def _adopt(client: MCPClient, previous: MCPClient, name: str, key: str) -> bool:
+    disabled = _disabled_tools(client, name)
+    # Switching a tool back on needs a descriptor the previous generation never
+    # registered, so only a narrowing (or unchanged) list keeps the live transport.
+    if not _disabled_tools(previous, name) <= disabled:
+        return False
     with previous._transport_registry_lock:
         transport = adoptable(
             previous, name, key, request_timeout_seconds=client._request_timeout_seconds
@@ -172,7 +183,7 @@ def _adopt(client: MCPClient, previous: MCPClient, name: str, key: str) -> bool:
         descriptors = {
             tool_name: descriptor
             for tool_name, descriptor in previous._tools_by_name.items()
-            if descriptor.server_name == name
+            if descriptor.server_name == name and descriptor.server_tool_name not in disabled
         }
         if any(tool_name in client._tools_by_name for tool_name in descriptors):
             return False  # a fresh build reports the namespace collision

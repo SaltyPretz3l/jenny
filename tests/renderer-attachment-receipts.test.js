@@ -67,6 +67,36 @@ test('image paste mints ownership before byte preprocessing and cancels it on di
   }
 });
 
+test('"Make them smaller" is off while it runs and comes back when no picture could be made smaller', async () => {
+  const dom = new JSDOM('<div id="tray"><button data-attachment-fit="smaller"></button></div><div id="settings"></div><button id="shortcut"></button><textarea id="input"></textarea><main id="chat"></main><button id="attach"></button><button id="capture"></button>');
+  const documentRef = dom.window.document;
+  const previous = { window: global.window, document: global.document };
+  global.window = dom.window;
+  global.document = documentRef;
+  let finish;
+  dom.window.rendererComposerPictures = { makePicturesSmaller: () => new Promise((resolve) => { finish = resolve; }) };
+  const byId = (id) => documentRef.getElementById(id);
+  const controller = createAttachmentEventBindings({
+    state: { ui: { composerPopoverOpen: false } }, constants: { TOAST_SOURCE: { attachments: 'attachments' } },
+    dom: { attachmentTray: byId('tray'), composerAttachMenu: byId('settings'), composerAttachShortcut: byId('shortcut'), chatInput: byId('input'), chatView: byId('chat'), attachFilesButton: byId('attach'), captureScreenButton: byId('capture') },
+    callbacks: { suppressFileDropNavigation() {}, setDropActive() {}, getDroppedFilePaths: () => [], renderComposerPopover() {}, showToastMessage() {} },
+  });
+  try {
+    controller.bind();
+    const button = documentRef.querySelector('[data-attachment-fit]');
+    button.click();
+    assert.equal(button.disabled, true);
+    finish();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(button.disabled, false);
+  } finally {
+    controller.dispose();
+    global.window = previous.window;
+    global.document = previous.document;
+    dom.window.close();
+  }
+});
+
 // The composer's capture screen waits for the Live picture's window request (row 197, F1.2), for at most 2.5 s.
 async function captureClick({ idle, ticks = 0 }) {
   const dom = new JSDOM('<div id="tray"></div><div id="settings"></div><button id="shortcut"></button><textarea id="input"></textarea><main id="chat"></main><button id="attach"></button><button id="capture"></button>');

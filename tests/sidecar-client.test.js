@@ -917,7 +917,7 @@ test('oversized content length fatally tears down the transport', async () => {
   assert.equal(errors.length, 1, 'exactly one fatal transport error is emitted (no duplicate error events)');
 });
 
-test('oversized partial frame buffer fatally tears down the transport', async () => {
+test('bytes after a full-size frame that are not a frame fatally tear down the transport', async () => {
   const client = new SidecarClient();
   const proc = createMockProcess();
   const errors = [];
@@ -929,7 +929,7 @@ test('oversized partial frame buffer fatally tears down the transport', async ()
   proc.stdout.push(Buffer.alloc(MAX_FRAME_BYTES + 1, 97));
 
   await assert.rejects(pending, (error) => {
-    assert.match(error.message, /maximum buffered frame size/i);
+    assert.match(error.message, /malformed frame/i);
     assert.equal(error.error_code, 'CMP-SIDECAR-0004');
     assert.equal(error.category, 'transport');
     assert.equal(error.retryable, true);

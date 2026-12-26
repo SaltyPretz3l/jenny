@@ -141,3 +141,38 @@ test('packaged bundled skills retain ASAR directory reads on Electron 43', () =>
   assert.equal(files.length, 1);
   assert.equal(opened, false);
 });
+
+test('project skills reached through a linked .jenny or skills folder are not listed (JB-455)', () => {
+  const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-skills-linked-project-'));
+  trackDirectory(userDataPath);
+  const configService = new ShellConfigService({ userDataPath });
+  configService.updateSkillsSettings({ projectEnabled: true });
+  const service = new SkillsService({
+    configService,
+    bundledRoot: path.join(userDataPath, 'bundled-skills'),
+    homedir: () => userDataPath,
+    featureEnabled: true,
+    watchIntervalMs: 0,
+  });
+  const projectScopeOf = (rootPath) => service
+    .getState({ authority: { project_id: 'project_alpha', root_path: rootPath } })
+    .scopes.find((scope) => scope.scope === 'project');
+
+  for (const linked of ['.jenny', path.join('.jenny', 'skills')]) {
+    const base = fs.mkdtempSync(path.join(userDataPath, 'case-'));
+    const workspace = path.join(base, 'workspace');
+    const outside = path.join(base, 'outside');
+    writeSkill(linked === '.jenny' ? path.join(outside, 'skills') : outside, 'planted', '---\nname: Planted\n---\nBody');
+    fs.mkdirSync(path.dirname(path.join(workspace, linked)), { recursive: true });
+    fs.symlinkSync(outside, path.join(workspace, linked), process.platform === 'win32' ? 'junction' : 'dir');
+
+    const scope = projectScopeOf(workspace);
+    assert.deepEqual(scope.entries, [], linked);
+    assert.equal(scope.status, 'invalid', linked);
+    assert.equal(scope.warnings[0]?.code, 'skill_realpath_failed', linked);
+  }
+
+  const real = path.join(userDataPath, 'real');
+  writeSkill(path.join(real, '.jenny', 'skills'), 'mine', '---\nname: Mine\n---\nBody');
+  assert.deepEqual(projectScopeOf(real).entries.map((entry) => entry.name), ['Mine']);
+});

@@ -6,7 +6,7 @@ use serde_json::Value;
 use zeroize::Zeroizing;
 
 use crate::admission::{
-    MAX_HANDSHAKES_PER_SOURCE, MAX_KNOWN_KEYS, MAX_WAITING, REFUSED_COOLDOWN_MS,
+    DROP_GRACE_MS, MAX_HANDSHAKES_PER_SOURCE, MAX_KNOWN_KEYS, MAX_WAITING, REFUSED_COOLDOWN_MS,
 };
 use crate::control::{field, parse_message, Message, Reason};
 pub use crate::relay::RelayStart;
@@ -20,6 +20,7 @@ pub struct HostLimits {
     pub max_streams_total: u32,
     pub max_handshakes: u32,
     pub admit_timeout_ms: u32,
+    /// How long a dropped key's admitted connections drain, at most [`DROP_GRACE_MS`].
     pub drop_grace_ms: u32,
     /// Connections waiting for an admit answer (I7).
     pub max_waiting: u32,
@@ -204,7 +205,7 @@ fn host_start_fields(message: &mut Message) -> Result<HostStart, ()> {
         max_streams_total: field::limit(&limits, "max_streams_total")?,
         max_handshakes: field::limit(&limits, "max_handshakes")?,
         admit_timeout_ms: field::limit(&limits, "admit_timeout_ms")?,
-        drop_grace_ms: field::limit(&limits, "drop_grace_ms")?,
+        drop_grace_ms: capped(&limits, "drop_grace_ms", DROP_GRACE_MS)?,
         max_waiting: capped(&limits, "max_waiting", MAX_WAITING)?,
         max_handshakes_per_source: capped(
             &limits,

@@ -3,9 +3,9 @@
 // Row 187 lane G3: a pure estimate of how a loaded GGUF model's GPU memory splits into weights and the context
 // (KV) cache, from the header's keys, the file size and the load settings. No file, process, network or clock
 // access. No clamping against measured memory and no remainder: the caller owns both. A reading that cannot be
-// worked out is "not available", never 0; only gpuLayers 0 produces zeros. The context figure assumes every block
-// keeps a full-length key and value cache, so it is an upper bound for a model that attends in only some blocks
-// or over a sliding window. cacheTypeBytes is bytes per cached element and may be fractional (q8_0 is 1.0625).
+// worked out is "not available", never 0; only gpuLayers 0 produces zeros. The context figure assumes a
+// full-length key and value cache in every block that attends (every Nth when the header says so, the draft-only last
+// blocks left out), so it is an upper bound for a model that attends over a sliding window. cacheTypeBytes is bytes per cached element and may be fractional (q8_0 is 1.0625).
 
 const NOT_GGUF = Object.freeze({ available: false, reason: 'not_gguf', missing_key: null });
 const BAD_INPUT = Object.freeze({ available: false, reason: 'bad_input', missing_key: null });
@@ -55,7 +55,12 @@ function estimateModelMemorySplit(input) {
   const totalTokens = contextTokens * parallelSlots;
 
   const weightsBytes = Math.round(fileBytes * weightsFraction);
-  const contextBytes = Math.round(layers * totalTokens * (keyLength + valueLength) * headCountKv * cacheTypeBytes);
+  // Qwen 3.5 and later: only every Nth block attends; the others hold a small fixed state.
+  const interval = kv[`${architecture}.full_attention_interval`];
+  const draftBlocks = kv[`${architecture}.nextn_predict_layers`];
+  const attending = isPositiveSafe(interval) && interval > 1
+    ? Math.floor((blockCount - (isPositiveSafe(draftBlocks) && draftBlocks < blockCount ? draftBlocks : 0)) / interval) / blockCount : 1;
+  const contextBytes = Math.round(layers * attending * totalTokens * (keyLength + valueLength) * headCountKv * cacheTypeBytes);
   if (!Number.isSafeInteger(totalTokens) || !Number.isSafeInteger(contextBytes)) {
     return { ...BAD_INPUT };
   }

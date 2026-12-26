@@ -9,7 +9,7 @@
 // lowercase hex) and optionally `X-Jenny-Expected-Sha256` (`absent`: the file must not exist; a sha256: the file must
 // be exactly that; none: whatever is there is replaced, after the member confirmed). The path passes the folder
 // upload's rules (path-segments.js, the sensitive list) before a byte is read. The guard runs with the row's action
-// (`project.files.upload`) before the body and again after it; the file is read before the body arrives and must be
+// (`project.files.upload`) before the body, after it and just before the write (JB-440); the file is read before the body arrives and must be
 // the same file at the write (a change while the bytes arrived refuses with team_change_conflict). The write is
 // project-changes.js `writeOne`: on the project chain, refused while an approval waits on the file, the quota, the
 // audit (`files_uploaded`), a pre-edit copy, written whole. At most one request per member and two per host in flight
@@ -91,7 +91,7 @@ function createProjectFileSingleRoute({ single, changes, logger = null, maxBytes
     const after = check(ctx, projectId);
     if (after) return refuse(ctx, after);
     const written = await changes().writeOne({ projectId, path: relative, bytes: body, expected, memberId: ctx.actor.member_id,
-      source: 'upload', audit: { kind: 'files_uploaded', detail: { files: 1, bytes: body.length, skipped: 0 } },
+      source: 'upload', recheck: () => check(ctx, projectId), audit: { kind: 'files_uploaded', detail: { files: 1, bytes: body.length, skipped: 0 } },
       same: (now) => before.ok && now.existed === before.existed && now.sha256 === before.sha256 });
     if (!written.ok) return refuse(ctx, written);
     json(ctx.response, 200, written);

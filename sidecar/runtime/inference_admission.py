@@ -98,7 +98,9 @@ class _UnansweredInferenceExchange(InferenceAdmissionRefused):
     """Admit exchange ended ambiguously after bytes may have reached the host (JB-205)."""
 
 
-_UNANSWERED_STAGES = frozenset({"write_failed", "cancelled", "timeout", "incomplete", "read_failed"})
+_UNANSWERED_STAGES = frozenset(
+    {"write_failed", "cancelled", "timeout", "incomplete", "read_failed"}
+)
 
 
 _EXCHANGE_ERRORS = {

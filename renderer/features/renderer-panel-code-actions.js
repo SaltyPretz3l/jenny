@@ -214,7 +214,7 @@
         if (pinItem) items.push(pinItem);
         if (adapter.openInIde) {
           items.push({
-            label: line ? jt('panelCode.openInIdeAtLine', 'Open in IDE at line {line}', { line }) : jt('panelCode.openInIde', 'Open in IDE'),
+            label: line ? jt('panelCode.openInWorkspaceAtLine', 'Open in Workspace at line {line}', { line }) : jt('panelCode.openInWorkspace', 'Open in Workspace'),
             action: () => adapter.openInIde(line, anchorEl),
           });
         }

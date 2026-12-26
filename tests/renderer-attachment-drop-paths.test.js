@@ -142,7 +142,7 @@ test('disposing an attachment queue releases a managed asset returned by an in-f
 
 test('capacity overflow releases only the unique assets that never enter the queue', async () => {
   const released = [];
-  const queued = Array.from({ length: 8 }, (_, index) => ({ id: `a${index}`, assetPath: `C:\\managed\\${index}.png` }));
+  const queued = Array.from({ length: 20 }, (_, index) => ({ id: `a${index}`, assetPath: `C:\\managed\\${index}.png` }));
   const controller = createAttachmentQueueController({
     state: { attachments: { queued, dragDepth: 0 } },
     windowRef: { jennyShell: { attachments: { releaseAssets: async (paths) => { released.push(...paths); } } } },
@@ -160,7 +160,7 @@ test('capacity overflow releases only the unique assets that never enter the que
   });
   await new Promise((resolve) => setImmediate(resolve));
 
-  assert.equal(queued.length, 8);
+  assert.equal(queued.length, 20);
   assert.deepEqual(released, ['C:\\managed\\overflow.png']);
 });
 
@@ -309,10 +309,10 @@ test('attachPicture queues an app-made picture through the inline image path and
   assert.equal(windowRef.rendererComposerPictures, null, 'dispose takes the object away');
 });
 
-test('attachPicture refuses a fifth picture and a ninth attachment, and names a too-large or failed save', async () => {
+test('attachPicture refuses a twenty-first attachment, not a fifth picture, and names a too-large or failed save', async () => {
   const images = (count) => Array.from({ length: count }, (_, index) => ({ id: `i${index}`, kind: 'image' }));
-  assert.deepEqual(await pictureController({ state: { attachments: { queued: images(4), dragDepth: 0 } } }).controller.attachPicture({ bytes: new Uint8Array([1]) }), { ok: false, reason: 'too_many' });
-  const files = Array.from({ length: 8 }, (_, index) => ({ id: `f${index}`, kind: 'file' }));
+  assert.equal((await pictureController({ state: { attachments: { queued: images(4), dragDepth: 0 } } }).controller.attachPicture({ bytes: new Uint8Array([1]) })).ok, true);
+  const files = Array.from({ length: 20 }, (_, index) => ({ id: `f${index}`, kind: 'file' }));
   assert.deepEqual(await pictureController({ state: { attachments: { queued: files, dragDepth: 0 } } }).controller.attachPicture({ bytes: new Uint8Array([1]) }), { ok: false, reason: 'too_many' });
   const large = pictureController({ save: async () => { throw new Error('Image buffer exceeds the 10000000 byte limit (received 10000001 bytes).'); } });
   assert.deepEqual(await large.controller.attachPicture({ bytes: new Uint8Array([1]) }), { ok: false, reason: 'too_large' });

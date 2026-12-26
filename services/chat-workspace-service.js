@@ -67,6 +67,7 @@ class ChatWorkspaceService {
     getProject = () => null,
     getWorktreeEntries = () => [],
     getWorktreeService = () => null,
+    getHelperWorktrees = () => null,
     isSessionBusy = null,
     captureProject = null,
     getExecutionEnvironment = () => 'local',
@@ -96,6 +97,7 @@ class ChatWorkspaceService {
     this._getProject = getProject;
     this._getWorktreeEntries = getWorktreeEntries;
     this._getWorktreeService = getWorktreeService;
+    this._getHelperWorktrees = getHelperWorktrees;
     this._isSessionBusy = isSessionBusy;
     this._captureProject = captureProject;
     this._getExecutionEnvironment = getExecutionEnvironment;
@@ -223,7 +225,6 @@ class ChatWorkspaceService {
 
   // One file's diff, and a range of its unchanged lines (chat-workspace-change-reads.js).
   getChangeDiff(raw) { return changeReads.getChangeDiff(this, raw); }
-
   getFileRange(raw) { return changeReads.getFileRange(this, raw); }
 
   // One linked chat's model, first prompt and latest steps for its page in Background tasks (chat-workspace-linked-detail.js).
@@ -231,13 +232,12 @@ class ChatWorkspaceService {
 
   // The folder's instruction files for the Instructions dialog; agentj.md alone may be written (chat-workspace-instructions.js).
   getInstructionFile(raw) { return instructions.getInstructionFile(this, raw); }
-
   writeInstructionFile(raw) { return instructions.writeInstructionFile(this, raw); }
 
-  // Desktop-only per-chat Git worktree list and idle-session switcher (chat-workspace-worktrees.js).
+  // Desktop-only per-chat Git worktree list, idle-session switcher and delete of a helper's copy (chat-workspace-worktrees.js).
   listWorktrees(raw) { return worktrees.listWorktrees(this, raw); }
-
   selectWorktree(raw) { return worktrees.selectWorktree(this, raw); }
+  deleteHelperWorktree(raw) { return worktrees.deleteHelperWorktree(this, raw); }
 
   // ---- invalidation sources (existing main-process hooks only) -------------
 

@@ -126,7 +126,8 @@ function registerUiSettingsIpcHandlers(ipcMainLike, { shellConfigService, settin
     return changeLogStore;
   }
   registerIpcInvokeHandlers(ipcMainLike, {
-    'chatUi.getState': () => shellConfigService.getChatUiState(),
+    // freshProfile is a fact for the boot read, not a setting (row 261).
+    'chatUi.getState': () => ({ ...shellConfigService.getChatUiState(), freshProfile: shellConfigService.isFreshProfile?.() === true }),
     'chatUi.updateSettings': (_, patch) => {
       shellConfigService.updateChatUiSettings(patch);
       return shellConfigService.getChatUiState();

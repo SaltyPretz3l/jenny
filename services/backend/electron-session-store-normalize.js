@@ -28,7 +28,10 @@ const { normalizeAndSortTurnEvents } = require('./session-turn-events');
 const {
   createOfficialImagePluginSession,
   enforcePluginOperationMetadataBudget,
+  normalizeHelperWriteState,
+  normalizeHelperMeta,
   normalizePluginSession,
+  normalizePromotedFrom,
   normalizeSessionType,
 } = require('./session-type');
 const {
@@ -45,6 +48,11 @@ const { normalizeSessionRole } = require('./primary-session');
 
 function nowIso() {
   return new Date().toISOString();
+}
+
+// An ISO-8601 UTC stamp as nowIso() writes it.
+function isIsoStamp(value) {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/u.test(value) && Number.isFinite(Date.parse(value));
 }
 
 function clipTitle(value) {
@@ -118,6 +126,9 @@ function normalizeSession(sessionId, input = {}, { reuseTaggedMessages = false }
     ? (normalizePluginSession(input.plugin_session)
       || (rawSessionType === 'image' ? createOfficialImagePluginSession(input.image_config) : null))
     : null;
+  // Row 257 2F: a chat that was a helper keeps its origin breadcrumb; an invalid one is dropped, never thrown.
+  const helperWriteState = sessionType === 'helper' ? normalizeHelperWriteState(input.helper_write_state) : null;
+  const promotedFrom = sessionType === 'chat' ? normalizePromotedFrom(input.promoted_from) : null;
   return {
     id: sessionId,
     ...(input.general_scratch_enabled === true ? { general_scratch_enabled: true } : {}),
@@ -125,6 +136,13 @@ function normalizeSession(sessionId, input = {}, { reuseTaggedMessages = false }
     title: clipTitle(input.title),
     session_type: sessionType,
     plugin_session: pluginSession,
+    // Row 257: only a helper row carries the key. A bad meta keeps the row a helper (hidden), never a chat.
+    ...(sessionType === 'helper' ? { helper_meta: normalizeHelperMeta(input.helper_meta) } : {}),
+    // Row 257 Wave 3: a helper whose transcript was cleared to its compact report (only pruneHelperTranscript writes it).
+    ...(sessionType === 'helper' && isIsoStamp(input.helper_pruned_at) ? { helper_pruned_at: input.helper_pruned_at } : {}),
+    // Row 257 Wave 4: what became of a writing helper's edits (only setHelperWriteState writes it).
+    ...(helperWriteState ? { helper_write_state: helperWriteState } : {}),
+    ...(promotedFrom ? { promoted_from: promotedFrom } : {}),
     ...normalizeDiagnosticMetadata(input),
     created_at: createdAt,
     updated_at: String(input.updated_at || nowIso()),

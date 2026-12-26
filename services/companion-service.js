@@ -3,9 +3,8 @@ const { t } = require('./i18n-main');
 const {
   createDailyBriefingCache,
 } = require('./companion-briefing-cache');
-const {
-  buildHomeFocus,
-} = require('./companion-home-focus');
+const { buildHomeFocus } = require('./companion-home-focus');
+const { isHelperSession } = require('./backend/session-type');
 const {
   DEFAULT_COMPANION,
   getAvailableFollowUpDeferPresets,
@@ -246,7 +245,7 @@ class CompanionService {
   _readSessionList() {
     const sessions = this.listSessionSummaries();
     const known = Array.isArray(sessions);
-    return { sessions: known ? sessions.slice() : [], known };
+    return { sessions: known ? sessions.filter((session) => !isHelperSession(session)) : [], known }; // row 257: no helpers
   }
 
   _isTaskBoardEnabled() {

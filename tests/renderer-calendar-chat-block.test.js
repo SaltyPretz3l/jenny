@@ -265,6 +265,10 @@ test('calendar undo marks evicted journals while preserving live and missing sta
   assert.match(evicted, /data-cal-undo-journal="journal-budget"/);
   assert.match(evicted, /data-cal-undo-evicted="1"/);
 
+  const undone = renderCalendar(demoCalendar(), { hasLiveJournalEntry: () => false, isUndoneJournalEntry: () => true });
+  assert.match(undone, /<span class="cal-chat__undone">Undone<\/span>/);
+  assert.doesNotMatch(undone, /data-cal-undo-journal="journal-budget"/);
+
   const live = renderCalendar(demoCalendar(), { hasLiveJournalEntry: () => true });
   assert.match(live, /data-cal-undo-journal="journal-budget"/);
   assert.doesNotMatch(live, /data-cal-undo-evicted/);

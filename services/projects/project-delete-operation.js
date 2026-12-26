@@ -30,6 +30,7 @@
 
 const { GENERAL_PROJECT_ID } = require('./project-schema');
 const { assignSessionProjectDurably } = require('./session-project-assignment');
+const { isHelperSession } = require('../backend/session-type');
 
 function positiveCount(value) {
   return Number.isSafeInteger(value) && value > 0 ? value : 0;
@@ -143,7 +144,9 @@ class ProjectDeleteOperation {
     // Past the point of no return: the project's own data (its notes) goes with it.
     if (this._onProjectDeleted) {
       try {
-        const outcome = this._onProjectDeleted(projectId);
+        // Row 257 1E: the project's helpers moved with their chats; the hook stops their live work by id.
+        const helperSessionIds = gate.members.filter((record) => isHelperSession(record)).map((record) => record.id);
+        const outcome = this._onProjectDeleted(projectId, { helperSessionIds });
         if (outcome && outcome.ok === false) {
           this._log('WARN', 'projects.delete_hook_failed', { hook: 'project_deleted', steps: Array.isArray(outcome.failed) ? outcome.failed : [] });
         }
@@ -235,7 +238,8 @@ class ProjectDeleteOperation {
   }
 
   // The synchronous preconditions: a writable store, a readable chat
-  // inventory, and every member chat idle.
+  // inventory, and every member chat idle. A helper session never blocks: its live work is stopped once the
+  // project is gone (row 257 1E).
   _deleteBlocker(projectId) {
     const storage = this._projectStore.getStatus();
     if (storage.read_only === true) {
@@ -246,7 +250,7 @@ class ProjectDeleteOperation {
     const members = inventory.filter((record) => record?.project_id === projectId);
     let busyCount = 0;
     for (const record of members) {
-      if (this._isBusy(record)) busyCount += 1;
+      if (!isHelperSession(record) && this._isBusy(record)) busyCount += 1;
     }
     if (busyCount > 0) {
       return {

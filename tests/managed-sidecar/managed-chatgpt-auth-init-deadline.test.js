@@ -5,6 +5,7 @@ const { EventEmitter } = require('events');
 const {
   initializeManagedSidecarWithTimeout,
 } = require('../../services/backend/local-engine-status');
+const { refreshManagedConfig } = require('../../services/backend/managed-sidecar-lifecycle');
 
 // H3b: the ChatGPT auth-preparation phase used to run BEFORE the flight's abort
 // race was constructed, so a stalled getAccessToken sat outside every watchdog
@@ -180,4 +181,25 @@ test('an explicit cancel during the auth phase fails the flight instead of proce
   await assert.rejects(flight, (error) => error.error_code === 'CMP-SIDECAR-0002');
   assert.equal(initializeCalls, 0);
   assert.equal(service._chatgptRuntimeCredentialEpoch, undefined);
+});
+
+// Two equal refreshes share one flight, and the first may have read its config before the mode changed.
+test('turning Force local on waits out a running config refresh and sends a config of its own (JB-402)', async () => {
+  const resolvers = [];
+  const service = createService(() => new Promise((resolve) => { resolvers.push(resolve); }));
+  service._initializeManagedSidecar = (options) => initializeManagedSidecarWithTimeout(service, { ...options, absoluteTimeoutMs: 500 });
+  service.refreshStatusSnapshot = async () => service.currentStatus;
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  const saved = refreshManagedConfig(service, 'feature_settings_updated');
+  await settle();
+  const forced = refreshManagedConfig(service, 'force_local_changed');
+  await settle();
+  assert.equal(resolvers.length, 1);
+  resolvers[0](chatgptPayload());
+  await saved;
+  for (let turn = 0; turn < 20 && resolvers.length < 2; turn += 1) await settle();
+  assert.equal(resolvers.length, 2, 'the mode change sends a config of its own');
+  resolvers[1](chatgptPayload());
+  await forced;
+  assert.equal(service._managedInitializeFlight, null);
 });

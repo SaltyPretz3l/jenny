@@ -41,7 +41,7 @@
       workspaceId, initialState, getGraph, handlers,
     } = env;
     const documentRef = hostEl.ownerDocument;
-    hostEl.innerHTML = '';
+    hostEl.replaceChildren();
 
     const viewportEl = documentRef.createElement('div');
     viewportEl.className = 'ide-map-viewport';

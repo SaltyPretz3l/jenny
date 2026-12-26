@@ -22,10 +22,8 @@ function copySources(stage) {
     .flat();
 }
 
-// Both images (slice 3-11 added the team image). A build output copied from the context is matched
-// by the source it is built from: the path filters name sources, not build outputs.
+// Both images (slice 3-11 added the team image).
 const DOCKERFILES = ['Dockerfile', 'Dockerfile.team'];
-const BUILT_FROM = Object.freeze({ 'build/sidecar/jenny-team-bridge': 'native/jenny-team-bridge/src/main.rs' });
 
 function globToRegex(glob) {
   let out = '';
@@ -96,25 +94,10 @@ test('browser bundle closure is covered by the Dockerfile builder COPYs and .doc
   assert.deepEqual(notAdmitted, [], `bundle inputs excluded by .dockerignore: ${notAdmitted.join(', ')}`);
 });
 
-test('hosted.yml path filters follow the Dockerfile COPY sources', () => {
-  const workflow = read('.github/workflows/hosted.yml');
-  const block = workflow.match(/pull_request:\s*\n\s+paths:\n((?:\s+- .*\n)+)/);
-  assert.ok(block, 'pull_request.paths block present');
-  const filters = block[1].split('\n').map((l) => l.replace(/^\s*- /, '').replace(/^'|'$/g, '').trim()).filter(Boolean);
-  for (const name of DOCKERFILES) {
-    const { builder, runtime } = builderStage(read(name));
-    const sources = [...copySources(builder), ...copySources(runtime)].filter((s) => s !== '.');
-    const unmatched = sources.filter((src) => {
-      const built = BUILT_FROM[src] ?? src;
-      const probe = fs.existsSync(path.join(ROOT, built)) && fs.statSync(path.join(ROOT, built)).isDirectory() ? `${built}/x.js` : built;
-      return !filters.some((f) => new RegExp(`^${globToRegex(f)}$`).test(probe));
-    });
-    assert.deepEqual(unmatched, [], `${name} COPY sources without a hosted.yml path filter: ${unmatched.join(', ')}`);
-    assert.ok(filters.includes(name), `${name} itself must trigger the hosted lane`);
-  }
-  assert.ok(filters.includes('compose.team.yml'));
-  // The shared execution broker (DKR-008) must trigger the hosted lane.
-  assert.ok(filters.some((f) => new RegExp(`^${globToRegex(f)}$`).test('services/execution/execution-broker.js')));
+test('hosted.yml starts only by hand: no push or pull request trigger', () => {
+  const triggers = read('.github/workflows/hosted.yml').match(/^on:\n((?:[ #].*\n)+)/m);
+  assert.ok(triggers, 'on: block present');
+  assert.deepEqual(triggers[1].split('\n').filter((l) => /^ {2}\S/.test(l)).map((l) => l.trim()), ['workflow_dispatch:']);
 });
 
 test('every context COPY source of both Dockerfiles is admitted by .dockerignore', () => {

@@ -16,6 +16,7 @@ function makeMountElement() {
   const listeners = new Map();
   return {
     innerHTML: '',
+    replaceChildren() { this.innerHTML = ''; },
     listeners,
     addEventListener(name, listener) {
       const bucket = listeners.get(name) || [];

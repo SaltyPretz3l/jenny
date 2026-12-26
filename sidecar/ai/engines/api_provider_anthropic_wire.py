@@ -29,6 +29,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from sidecar.ai.context.compaction import is_compaction_summary_content
 from sidecar.ai.context.context_rows import CONTEXT_ROLE, render_context_entries
 from sidecar.ai.context.turn_context import TURN_CONTEXT_HEADER, is_turn_context_row
 from sidecar.ai.engines.api_provider_anthropic_replay import (
@@ -40,6 +41,7 @@ from sidecar.ai.engines.base import (
     EngineMessage,
     split_video_stills,
 )
+from sidecar.ai.engines.chatgpt_subscription_request import pair_tool_rows
 from sidecar.ai.engines.vision_input import VisionImage
 
 ANTHROPIC_VERSION = "2026-10-21"
@@ -231,34 +233,15 @@ def _call_fields(raw: Any) -> tuple[str, str, dict[str, Any]] | None:
     return name, call_id, arguments if isinstance(arguments, dict) else {}
 
 
-def _paired_call_ids(messages: Sequence[EngineMessage]) -> set[str]:
-    """Ids with both a tool_use and a tool_result; the API rejects an unpaired block."""
-    calls: set[str] = set()
-    results: set[str] = set()
-    for message in messages:
-        role = _role_of(message)
-        if role == "assistant":
-            for raw in message.get("tool_calls") or []:
-                fields = _call_fields(raw)
-                if fields is not None:
-                    calls.add(fields[1])
-        elif role == "tool":
-            call_id = message.get("tool_call_id")
-            if isinstance(call_id, str) and call_id.strip():
-                results.add(call_id.strip())
-    return calls & results
-
-
 def _assistant_blocks(
     message: EngineMessage,
-    paired: set[str],
     replay: Mapping[str, Sequence[dict[str, Any]]],
 ) -> list[dict[str, Any]]:
     content = _text_of(message.get("content"))
     calls = [
         fields
         for raw in message.get("tool_calls") or []
-        if (fields := _call_fields(raw)) is not None and fields[1] in paired
+        if (fields := _call_fields(raw)) is not None
     ]
     blocks: list[dict[str, Any]] = []
     for _name, call_id, _arguments in calls:
@@ -298,14 +281,30 @@ def _merge_turns(turns: list[tuple[str, list[dict[str, Any]]]]) -> list[dict[str
         if not blocks:
             continue
         if merged and merged[-1]["role"] == role:
-            merged[-1]["content"].extend(blocks)
+            # Thinking must lead its turn and may not be edited, so after other content
+            # it is left out (JB-496).
+            if role == "assistant" and any(
+                block["type"] not in _UNMARKABLE_BLOCK_TYPES for block in merged[-1]["content"]
+            ):
+                merged[-1]["content"].extend(
+                    b for b in blocks if b["type"] not in _UNMARKABLE_BLOCK_TYPES
+                )
+            else:
+                merged[-1]["content"].extend(blocks)
         else:
             merged.append({"role": role, "content": list(blocks)})
     for message in merged:
         if message["role"] == "user":
             # tool_result blocks must lead the user message that answers a tool round.
             message["content"].sort(key=lambda block: block["type"] != "tool_result")
-    while merged and merged[0]["role"] != "user":
+    while merged:
+        if merged[0]["role"] == "user":
+            # A result here answered an assistant turn that was just dropped (JB-496).
+            merged[0]["content"] = [
+                b for b in merged[0]["content"] if b["type"] != "tool_result"
+            ]
+            if merged[0]["content"]:
+                break
         merged.pop(0)
     return merged
 
@@ -320,7 +319,12 @@ def system_parts(
     segments: list[str] = []
     cursor = 0
     for message in messages:
-        if _role_of(message) != "system" or is_turn_context_row(message):
+        # A compaction summary is model text about tool output: never system (JB-494).
+        if (
+            _role_of(message) != "system"
+            or is_turn_context_row(message)
+            or is_compaction_summary_content(message.get("content"))
+        ):
             break
         text = _text_of(message.get("content"))
         if text.strip() and text.strip() != base_key:
@@ -366,10 +370,9 @@ def build_messages(
 ) -> list[dict[str, Any]]:
     if not messages:
         return [{"role": "user", "content": [_text_block(prompt)]}] if prompt.strip() else []
-    paired = _paired_call_ids(messages)
     turns: list[tuple[str, list[dict[str, Any]]]] = []
     row_index: int | None = None
-    for message in messages:
+    for message in pair_tool_rows(messages):
         role = _role_of(message)
         text = _text_of(message.get("content"))
         # The router has already demoted the row to a user row and dropped its key,
@@ -385,10 +388,10 @@ def build_messages(
                 blocks.append(_text_block(text))
             turns.append(("user", blocks))
         elif role == "assistant":
-            turns.append(("assistant", _assistant_blocks(message, paired, replay)))
+            turns.append(("assistant", _assistant_blocks(message, replay)))
         elif role == "tool":
             block = _tool_result_block(message)
-            if block is not None and block["tool_use_id"] in paired:
+            if block is not None:
                 turns.append(("user", [block]))
     if history_marker is not None and row_index:
         _mark_history_end(turns, row_index, history_marker)

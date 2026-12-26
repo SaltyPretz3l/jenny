@@ -14,8 +14,6 @@ const ROOT = path.resolve(__dirname, '../..');
 // The suites that use this fixture make their temp directories under <repo>/artifacts, which git
 // ignores and a fresh checkout or worktree does not have.
 fs.mkdirSync(path.join(ROOT, 'artifacts'), { recursive: true });
-// These fixtures drive real child waits; the child tools are no longer offered by default (row 129).
-process.env.JENNY_ENABLE_RUNTIME_CHILD_TOOLS = '1';
 const PYTHON = path.join(ROOT, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
 async function waitFor(predicate, timeout = 15_000) {
   const until = Date.now() + timeout;
@@ -95,6 +93,7 @@ function createSharedHost({ prefix, ledger = false } = {}) {
   if (ledger) process.env.JENNY_OPERATION_LEDGER_ROOT = path.join(profile, 'operation-ledger');
   let backend = null; let cases = 0;
   const host = {
+    logs: () => logs,
     async beginCase(t, { calls, files = {}, readFilePolicy = null }) {
       const dir = path.join(root, `case-${++cases}`);
       const workspace = path.join(dir, 'workspace');

@@ -7,8 +7,6 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (preservationModule) {
   'use strict';
 
-  const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
-  const SCROLLABLE_CODE_SELECTOR = 'pre';
   const MORPH_KEY_ATTRIBUTES = Object.freeze([
     'data-thread-message-id',
     'data-message-id',
@@ -19,10 +17,11 @@
     // Time-gap dividers are the sole producer of this target identity.
     'data-before-message-id',
   ]);
-  const componentRegistry = preservationModule
-    && typeof preservationModule.createComponentPreservationRegistry === 'function'
-    ? preservationModule.createComponentPreservationRegistry()
-    : null;
+  const componentRegistry = preservationModule.createComponentPreservationRegistry();
+  const {
+    captureCodeBlockScroll, restoreCodeBlockScroll, captureCodeBlockWrapState, restoreCodeBlockWrapState,
+    captureCodeBlockExpandState, restoreCodeBlockExpandState,
+  } = preservationModule;
 
   // An attribute-selector value valid for any id (newlines, quotes,
   // backslashes): CSS.escape when present, else the same hex-escape rule.
@@ -43,74 +42,6 @@
       if (rootNode?.matches?.(selector)) elements.push(rootNode);
     } catch (_error) { /* constant selectors only */ }
     return elements.concat(queryAllSafe(rootNode, selector));
-  }
-
-  function captureCodeBlockScroll(rootNode) {
-    const blocks = queryAllSafe(rootNode, SCROLLABLE_CODE_SELECTOR);
-    const saved = [];
-    for (let index = 0; index < blocks.length; index += 1) {
-      const block = blocks[index];
-      const left = Number(block.scrollLeft) || 0;
-      const top = Number(block.scrollTop) || 0;
-      if (left || top) saved.push({ index, left, top });
-    }
-    return saved;
-  }
-
-  function restoreCodeBlockScroll(rootNode, saved) {
-    if (!saved || !saved.length) return;
-    const blocks = queryAllSafe(rootNode, SCROLLABLE_CODE_SELECTOR);
-    for (const entry of saved) {
-      const block = blocks[entry.index];
-      if (!block) continue;
-      if (entry.left) block.scrollLeft = entry.left;
-      if (entry.top) block.scrollTop = entry.top;
-    }
-  }
-
-  function captureCodeBlockWrapState(rootNode) {
-    const blocks = collectSelfAndDescendants(rootNode, '.markdown-code-block');
-    const saved = [];
-    for (let index = 0; index < blocks.length; index += 1) {
-      if (blocks[index].classList?.contains('is-wrapped')) saved.push(index);
-    }
-    return saved;
-  }
-
-  function restoreCodeBlockWrapState(rootNode, saved) {
-    if (!saved || !saved.length) return;
-    const blocks = collectSelfAndDescendants(rootNode, '.markdown-code-block');
-    for (const index of saved) {
-      const block = blocks[index];
-      if (!block) continue;
-      block.classList.add('is-wrapped');
-      block.querySelector('.inv-codeblock-wrap-toggle')?.setAttribute('aria-pressed', 'true');
-    }
-  }
-
-  function captureCodeBlockExpandState(rootNode) {
-    const blocks = collectSelfAndDescendants(rootNode, '.markdown-code-block');
-    const saved = [];
-    for (let index = 0; index < blocks.length; index += 1) {
-      const classList = blocks[index].classList;
-      if (classList?.contains('collapsible') && !classList.contains('collapsed')) saved.push(index);
-    }
-    return saved;
-  }
-
-  function restoreCodeBlockExpandState(rootNode, saved) {
-    if (!saved || !saved.length) return;
-    const blocks = collectSelfAndDescendants(rootNode, '.markdown-code-block');
-    for (const index of saved) {
-      const block = blocks[index];
-      if (!block?.classList?.contains('collapsible')) continue;
-      block.classList.remove('collapsed');
-      const overlay = block.querySelector?.('.markdown-code-expand-overlay');
-      overlay?.setAttribute('aria-expanded', 'true');
-      overlay?.setAttribute('aria-label', jt('chat.streamPatch.showLessCode', 'Show less code'));
-      const label = overlay?.querySelector?.('span');
-      if (label) label.textContent = jt('chat.streamPatch.showLess', 'Show less');
-    }
   }
 
   const MORPH_SLOT_CLASS_RE = /\b(status-dot|tool-run-summary|tool-run-lines|tool-run-failed|tool-run-notrun|tool-call-status-cluster|tool-call-meta|tool-result-duration|tool-call-disclosure)\b/;
@@ -401,6 +332,19 @@
     return `data-row-id:${id}`;
   }
 
+  // Row 239 F5: Chromium answers a row inserted BEFORE a sibling by restyling every row the sibling rules
+  // name (the whole list), and a row appended by restyling that row alone. The now line is always last, so
+  // each new row of a running turn was the first kind. Step the line out of the list while rows land;
+  // moveBefore keeps its focus and animations, not its thinking window's scroll (the caller restores that).
+  // Returns false where the engine lacks moveBefore.
+  function parkNowLine(list, line) {
+    const host = list.parentNode;
+    if (!line || line !== list.lastChild || !list.isConnected || !host || typeof host.moveBefore !== 'function'
+      || line.getAttribute?.('data-row-kind') !== 'now_line') return false;
+    host.moveBefore(line, null);
+    return true;
+  }
+
   // Per-row reconcile of a turn row list (timeline-perf 2026-09-30). The keyed
   // fallback used to re-parse the whole list and morph every node of every row
   // on each structural delta of a live turn -- 40% of the renderer's time on a
@@ -438,6 +382,13 @@
     }
     const stats = { kept: 0, morphed: 0, added: 0, removed: 0, reused: 0, cloned: 0 };
     const touched = [];
+    let parked = null;
+    // Read before this list's first write, so it never forces a layout of a half-written list.
+    const lastRow = target.lastElementChild;
+    const nowWindow = lastRow?.getAttribute?.('data-row-kind') === 'now_line' ? lastRow.querySelector('.now-window:not([hidden])') : null;
+    const nowWindowTop = Number(nowWindow?.scrollTop) || 0;
+    const restoreNowWindow = () => { if (nowWindowTop && nowWindow.scrollTop !== nowWindowTop) nowWindow.scrollTop = nowWindowTop; };
+    let wasParked = false;
     noteRowSubtreeWrite(target);
     try {
       const keyIndex = buildMorphKeyIndex(target);
@@ -502,7 +453,17 @@
           touched.push(current);
         }
         if (current !== cursor) {
-          target.insertBefore(current, cursor || null);
+          if (current === parked) {
+            target.moveBefore(current, cursor || null);
+            parked = null;
+          } else {
+            if (!existing && parkNowLine(target, cursor)) {
+              parked = cursor;
+              wasParked = true;
+              cursor = null;
+            }
+            target.insertBefore(current, cursor || null);
+          }
         }
         cursor = current.nextSibling;
         while (cursor && consumed.has(cursor)) {
@@ -515,12 +476,20 @@
           stats.removed += 1;
         }
       }
+      // Still out of the list: its segment is gone (no now line any more), or a new node took its place.
+      if (parked?.parentNode) {
+        parked.remove();
+        stats.removed += 1;
+      }
+      if (wasParked) restoreNowWindow();
       if (typeof callbacks.onTouched === 'function') {
         try { callbacks.onTouched(touched); } catch (_error) { /* diagnostics only */ }
       }
       report('reconcile_applied', stats);
       return true;
     } catch (error) {
+      if (parked?.parentNode) target.appendChild(parked);
+      if (wasParked) restoreNowWindow();
       if (typeof callbacks.onError === 'function') {
         try { callbacks.onError(error); } catch (_callbackError) { /* diagnostics only */ }
       }

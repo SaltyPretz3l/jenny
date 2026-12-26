@@ -163,12 +163,20 @@ def _queue_wait_timeout(runtime: Any, prefill_status: Any, next_watchdog_at: flo
     return wait_timeout
 
 
+def _engine_on_this_pc(kernel: Any) -> bool:
+    """False for a cloud engine, whose streams the local activity clock says nothing about."""
+    from sidecar.ai.config_models import is_cloud_engine_type
+
+    return not is_cloud_engine_type(getattr(kernel._config, "engine_type", None))
+
+
 def _fresh_engine_activity_age(
     silent_for: float,
     *,
     request_id: str | None = None,
     silence_started: float | None = None,
     base_window: float | None = None,
+    on_this_pc: bool = True,
 ) -> float | None:
     """Return the engine-activity age when it may defer the stall verdict, else ``None``."""
     import sidecar.ai.routing.generation_runtime_stream as _grs_hub
@@ -182,6 +190,8 @@ def _fresh_engine_activity_age(
         and silent_for < _grs_hub._ENGINE_SILENCE_CEILING_SECONDS
     ):
         return request_age
+    if not on_this_pc:
+        return None  # the clock is a local engine's; it says nothing about a cloud stream
 
     engine_age = engine_liveness.seconds_since_engine_activity()
     if engine_age is None or engine_age > _grs_hub._ENGINE_ACTIVITY_FRESH_SECONDS:

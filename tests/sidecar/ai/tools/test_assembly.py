@@ -560,6 +560,33 @@ def test_home_is_available_when_the_request_is_not_read_only() -> None:
     assert _home_entry(read_only=False).available is True
 
 
+@pytest.mark.parametrize("general_scratch_only", [True, False])
+def test_image_generate_needs_no_workspace_so_general_chats_get_it(general_scratch_only: bool) -> None:
+    # The render goes to a session artifact, never the workspace: a General chat
+    # (scratch only) or a chat with no folder still offers it, while the scratch
+    # allowlist keeps refusing other workspace tools.
+    bridge = SimpleNamespace(
+        name="image_generate", description="image_generate description",
+        input_schema={"type": "object", "properties": {}}, side_effecting=True, read_only=False,
+        server_name="electron_tool_bridge", source_kind="builtin", tool_family="workspace",
+        server_tool_name="image_generate",
+    )
+    preview = _descriptor("preview_test", availability=CanonicalToolAvailability(workspace_required=True))
+    contract = assemble_tool_contract(
+        (*build_tool_catalog(runtime_descriptors=(bridge,)), preview),
+        ToolAssemblyContext(
+            surface=MANAGED_SIDECAR_SURFACE,
+            config=SimpleNamespace(tools_image_generate_enabled=True, general_scratch_only=general_scratch_only),
+            engine_supports_tool_calling=True,
+            mode=MODE_ASSIST,
+            workspace_root_present=False,
+        ),
+    )
+    image = contract.entry("image_generate")
+    assert image is not None and image.available is True, image and image.reason
+    assert contract.entry("preview_test").reason == WORKSPACE_REQUIRED_REASON
+
+
 def test_no_manifest_entry_is_neither_read_only_nor_side_effecting() -> None:
     # The read_only=False + side_effecting=False pair is withheld from
     # read-only contexts by a special case; `home` left it for per-action

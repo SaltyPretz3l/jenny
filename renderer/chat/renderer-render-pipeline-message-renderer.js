@@ -29,6 +29,7 @@
   const projectionCacheRefreshUtils = (typeof globalThis !== 'undefined' && globalThis.rendererRenderPipelineProjectionCacheUtils)
     || (typeof require === 'function' ? require('./renderer-render-pipeline-projection-cache') : null)
     || {};
+  const runTimeline = globalThis.rendererTurnElapsedClock || (typeof require === 'function' ? require('./renderer-turn-elapsed-clock') : null);
   // Split view W0-5: which sessions the projection-cache prune must keep. Same
   // module as above; absent, it collapses to the single current session.
   const resolveRetainedSessionIds = projectionCacheRefreshUtils.resolveRetainedSessionIds
@@ -235,6 +236,7 @@
       if (!chatTimeline || !chatThreadScroll) {
         return;
       }
+      globalThis.rendererChatApprovalCardBindings?.syncDockFor?.(chatTimeline); // row 257 Wave 4: helpers' waiting cards are no row of this chat
       prelude.syncTimelineEnvironment(transcriptView, paneSessionId, forceFullRender);
       // Split view W0-5: the prune keeps the RETAINED set, which with one pane
       // is exactly `[state.currentSessionId]` -- the argument this passed before.
@@ -295,7 +297,9 @@
         // (terminal reconcile consumption, row-model rollback) is invisible to
         // every message fingerprint above — the revision is what breaks the
         // no-op guard for it.
-        + 'PSR:' + projectionRevisionKey;
+        + 'PSR:' + projectionRevisionKey
+        // Row 270: the "Worked for" lines come from turn events, not messages.
+        + 'RT:' + (runTimeline?.getRunLinesKey(state, paneSessionId) || '');
       if (projectionContext && typeof projectionContext === 'object') {
         projectionContext.messageTokenSignature = tokenMessageSignature;
       }
@@ -388,7 +392,7 @@
         uiRuntime.approvalCardKey = approvalCardKey;
         // An empty transcript invalidates cached root markup so a later session cannot reuse stale HTML.
         uiRuntime.threadRootMarkupCache?.clear();
-        chatTimeline.innerHTML = '';
+        chatTimeline.replaceChildren();
         globalThis.markdownUtils?.pruneDetachedMermaidObservations?.(); // no later scan runs while the transcript stays empty
         // Arm only when the write will actually move the viewport: a no-op
         // reset must not leave a live marker that could excuse the next
@@ -540,6 +544,20 @@
         return;
       }
 
+      const commitActiveTurnRootPatch = () => {
+        uiRuntime.messageRenderSignature = messageRenderSignature;
+        uiRuntime.recapExpansionSignature = recapExpansionSignature;
+        uiRuntime.threadBranchSignature = threadExpansionSignature;
+        runPostTimelineRenderEffects(messages, {
+          decorateFollowUps: true,
+          inlineMermaidStreaming: true,
+          cleanupPredictedHeights: true,
+          syncViewport: true,
+          syncChrome: true,
+        });
+        markCatchupPatched('active_turn_root');
+        noteStreamRender('patch');
+      };
       const streamingMessageId = String(derived.streamingMessage?.id || '').trim();
       if (
         !forceFullRender
@@ -561,12 +579,7 @@
         // Charged directly, not through the ladder: this branch is only
         // reachable once canPatch already failed, so the ladder would always
         // shadow it with a generic cannot_patch:* and bury the one fact that
-        // matters here. A turn-root attempt in 38356436 was reverted because
-        // patching the root instead of running a full render left
-        // style.minHeight on the newborn article: schedulePredictedHeightCleanup
-        // cancels and reschedules on every call, intermittently failing the
-        // pretext predicted-height test. Any future attempt must handle
-        // predicted-height cleanup explicitly on the patched path.
+        // matters here.
         const commitSignatureHoldFullRender = (reason) => {
           noteStreamRender('full', reason);
           renderFullTimeline(
@@ -594,20 +607,8 @@
             syncChrome: true,
           });
         };
-        if (!hasStreamingArticle) {
-          recordTurnArticleRolloutSignal('turn_article_stream_mismatch', {
-            streamingMessageId,
-            streamingArticleMessageId,
-            phase: 'signature_hold',
-          });
-          commitSignatureHoldFullRender('missing_streaming_article');
-          return;
-        }
         const streamingRowTarget = resolveProjectionStreamingRowTarget(projectionContext);
-        // Named before the commit below resets the stream-reveal state.
-        const rewriteReason = String(describeStreamRevealPatchBlock({ currentSessionId: paneSessionId, messages,
-          latestAssistantMessageId, structureSignature, streamingMessage: derived.streamingMessage }) || 'unclassified');
-        commitStreamRevealFullRender({
+        const commitStreamReveal = () => commitStreamRevealFullRender({
           currentSessionId: paneSessionId,
           structureSignature,
           streamingMessage: derived.streamingMessage,
@@ -617,6 +618,33 @@
           activeTurnStructureHash: projectionContext?.activeTurnStructureHash || 0,
           activeTurnTailFingerprint: projectionContext?.activeTurnTailFingerprint || '',
         });
+        if (!hasStreamingArticle) {
+          // A segment's birth (row 239 F5): its turn is one thread root, so that root is repainted, not the
+          // timeline. Built without a height prediction: 38356436 left style.minHeight on the newborn
+          // article and was reverted. The full render stays for a birth the root patch did not show.
+          noteStructuralRewrite();
+          const born = tryPatchActiveTurnRoot(
+            messages, threadTree, forcedOpenIds, latestAssistantMessageId, latestReplyAssistantMessageId,
+            followUpDisabledReason, latestRegenerateRequest, structureSignature, projectionContext,
+            timelineDividerByMessageId, { skipHeightPrediction: true }
+          ) && Boolean(resolveVisibleTurnArticleTarget(streamingMessageId, projectionContext));
+          recordTurnArticleRolloutSignal('turn_article_stream_mismatch', {
+            streamingMessageId,
+            streamingArticleMessageId,
+            phase: born ? 'turn_root_patched' : 'signature_hold',
+          });
+          if (!born) {
+            commitSignatureHoldFullRender('missing_streaming_article');
+            return;
+          }
+          commitStreamReveal();
+          commitActiveTurnRootPatch();
+          return;
+        }
+        // Named before the commit below resets the stream-reveal state.
+        const rewriteReason = String(describeStreamRevealPatchBlock({ currentSessionId: paneSessionId, messages,
+          latestAssistantMessageId, structureSignature, streamingMessage: derived.streamingMessage }) || 'unclassified');
+        commitStreamReveal();
         if (!patchVisibleStreamingArticle(derived.streamingMessage, hasStreamingArticle, rewriteReason)) {
           // The rebuild refused to collapse a row-model article (HB-006):
           // committing the signatures here would freeze the stale DOM.
@@ -643,18 +671,7 @@
           projectionContext,
           timelineDividerByMessageId
         )) {
-        uiRuntime.messageRenderSignature = messageRenderSignature;
-        uiRuntime.recapExpansionSignature = recapExpansionSignature;
-        uiRuntime.threadBranchSignature = threadExpansionSignature;
-        runPostTimelineRenderEffects(messages, {
-          decorateFollowUps: true,
-          inlineMermaidStreaming: true,
-          cleanupPredictedHeights: true,
-          syncViewport: true,
-          syncChrome: true,
-        });
-        markCatchupPatched('active_turn_root');
-        noteStreamRender('patch');
+        commitActiveTurnRootPatch();
         return;
       }
 

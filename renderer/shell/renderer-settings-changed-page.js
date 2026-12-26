@@ -218,6 +218,7 @@
     function reasons(d) { return binding.rowReasons(d, { disabledReason: contextReason(d) }); }
     function readValue(d) {
       if (limits.owns(d)) return limits.read(d);
+      if (d.adapterId === 'skills' && state.skills?.loaded !== true) return { known: false }; // still the boot seed
       var owner = binding.settingsRegistryFor(d.adapterId);
       if (!owner || !owner.has(d.adapterId)) return { known: false };
       return { known: true, value: owner.read(d) };
@@ -346,6 +347,9 @@
         }).catch(function () {});
       }
       var pending = limits.reload();
+      if (state.skills?.loaded !== true && typeof deps.refreshSkills === 'function') {
+        pending = Promise.all([pending, Promise.resolve(deps.refreshSkills()).catch(function () {})]);
+      }
       if (limits.status() === 'pending') render();
       if (logSource.status() !== 'idle' || (page && page.getView && page.getView() === 'recent')) {
         void refreshLog();

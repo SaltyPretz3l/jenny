@@ -18,6 +18,8 @@
   const MAX_TRACKED_RENDERS = 4;
   const KEY_SEPARATOR = '\u001f';
   const PHASES = new Set(['gpu', 'load', 'sample', 'decode']);
+  // Sent by handleStopActiveStream on the press; `resumed` when the cancel was refused or failed.
+  const STOP_EVENT = 'jenny:chat-stop-requested';
 
   function normalizeId(value) {
     return String(value == null ? '' : value).trim();
@@ -40,7 +42,9 @@
   }
 
   function createImageRenderProgress(options = {}) {
-    const { getChatTimeline = () => null, maxTrackedRenders = MAX_TRACKED_RENDERS } = options;
+    const { getChatTimeline = () => null, isSessionVisible = () => true, maxTrackedRenders = MAX_TRACKED_RENDERS } = options;
+    const eventTarget = getChatTimeline()?.ownerDocument?.defaultView || null;
+    const stoppedStreams = new Set();
     // key (session + stream + call id) -> latest progress of that render.
     const renders = new Map();
     let observer = null;
@@ -60,13 +64,18 @@
       // Painting mutates the timeline and re-enters the observer: skip a figure that shows this version.
       if (figure.getAttribute('data-inv-render-painted') === String(render.version)) return;
       figure.setAttribute('data-inv-render-painted', String(render.version));
+      const stopped = stoppedStreams.has(render.streamId);
+      const stop = figure.querySelector('[data-inv-image-cancel]');
+      if (stop) stop.hidden = stopped;
       figure.setAttribute('data-inv-render-phase', render.phase);
       figure.style.setProperty('--inv-render-progress', String(render.fraction));
       const phase = figure.querySelector('.inv-artifact-figure-phase');
-      const label = phaseLabel(render.phase);
+      const label = !stopped ? phaseLabel(render.phase) : (render.phase
+        ? jt('chat.artifactFigure.renderStoppedRestoring', 'Stopped · bringing the chat model back')
+        : jt('chat.artifactFigure.renderStopped', 'Stopped'));
       if (phase && phase.textContent !== label) phase.textContent = label;
       const step = figure.querySelector('.inv-artifact-figure-step');
-      const stepText = render.phase === 'sample' && render.steps
+      const stepText = !stopped && render.phase === 'sample' && render.steps
         ? ` · ${jt('chat.artifactFigure.renderStep', '{step} of {steps}', { step: render.step, steps: render.steps })}` : '';
       if (step && step.textContent !== stepText) step.textContent = stepText;
       const preview = figure.querySelector('.inv-artifact-figure-preview');
@@ -133,6 +142,28 @@
       return true;
     }
 
+    function onStopRequested(event) {
+      const { sessionId, streamId } = readIdentity(event?.detail);
+      if (disposed || !streamId) return;
+      if (event.detail.resumed) stoppedStreams.delete(streamId);
+      else if (isSessionVisible(sessionId)) {
+        stoppedStreams.add(streamId);
+        // A figure with no progress yet still needs a record to be painted from.
+        for (const figure of getChatTimeline()?.querySelectorAll?.('[data-inv-image-render]') || []) {
+          const id = figure.getAttribute('data-inv-image-render');
+          if ([...renders.values()].some((render) => render.callId === id)) continue;
+          renders.set([sessionId, streamId, id].join(KEY_SEPARATOR),
+            { sessionId, streamId, callId: id, phase: '', step: 0, steps: 0, fraction: 0, preview: '' });
+        }
+      }
+      for (const render of renders.values()) {
+        if (render.streamId === streamId) render.version = paintVersion += 1;
+      }
+      ensureObserver();
+      reconcile();
+    }
+    eventTarget?.addEventListener(STOP_EVENT, onStopRequested);
+
     function settle(identity) {
       const parsed = readIdentity(identity !== null && typeof identity === 'object' ? identity : { callId: identity });
       for (const [key, render] of [...renders]) {
@@ -143,6 +174,7 @@
 
     function settleStream(streamId) {
       const normalizedStreamId = normalizeId(streamId);
+      stoppedStreams.delete(normalizedStreamId);
       for (const [key, render] of [...renders]) {
         if (render.streamId === normalizedStreamId) renders.delete(key);
       }
@@ -151,6 +183,7 @@
 
     function dispose() {
       disposed = true;
+      eventTarget?.removeEventListener(STOP_EVENT, onStopRequested);
       renders.clear();
       disconnectObserver();
     }

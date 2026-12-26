@@ -51,6 +51,7 @@ from sidecar.protocol import (
     MEMORY_REFLECTION_STATE_METHOD,
     MEMORY_RESTORE_METHOD,
     MEMORY_SAVE_METHOD,
+    MEMORY_SPECIALIST_METHOD,
     MEMORY_STATUS_METHOD,
     MEMORY_UNDO_METHOD,
     MEMORY_UPDATE_METHOD,
@@ -58,6 +59,7 @@ from sidecar.protocol import (
     MODELS_OLLAMA_BLOB_METHOD,
     MODELS_RESIDENT_METHOD,
     MODELS_UNLOAD_METHOD,
+    PROMPT_ENHANCE_METHOD,
     SESSION_GENERATE_TITLE_METHOD,
     SPEECH_PREPARE_METHOD,
     SPEECH_TRANSCRIBE_METHOD,
@@ -425,6 +427,7 @@ AUXILIARY_FAMILY_BY_METHOD: dict[str, str] = {
     MEMORY_UNDO_METHOD: "memory_write",
     MEMORY_RESTORE_METHOD: "memory_write",
     MEMORY_ERASE_METHOD: "memory_write",
+    MEMORY_SPECIALIST_METHOD: "memory_write",
     MEMORY_PENDING_ACCEPT_METHOD: "memory_write",
     MEMORY_PENDING_DELETE_METHOD: "memory_write",
     MEMORY_CLEAR_SUPPRESSIONS_METHOD: "memory_write",
@@ -441,6 +444,8 @@ AUXILIARY_FAMILY_BY_METHOD: dict[str, str] = {
     COMMIT_GENERATE_MESSAGE_METHOD: "inference",
     # Row 112 model-written chat name: preemptible through chat.cancel.
     SESSION_GENERATE_TITLE_METHOD: "inference",
+    # Row 247 rewrite of an unsent draft: preemptible through chat.cancel.
+    PROMPT_ENHANCE_METHOD: "inference",
     # Row 60 W4 /handoff note: one generation, preemptible through chat.cancel.
     HANDOFF_GENERATE_NOTE_METHOD: "inference",
     # Background reflection (row 58 W2): preemptible through chat.cancel.

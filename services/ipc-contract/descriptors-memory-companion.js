@@ -55,6 +55,10 @@ module.exports = Object.freeze({
   // service (sidecar), so the handler is registered with the auxiliary
   // backend-aware handlers, not the git-service-only workspaceGit block.
   'commit.generateMessage': invokeMethod('commit:generate-message'),
+  // Row 247: rewrites an unsent chat draft; { requestId, sessionId, draft } resolves
+  // { ok, text, unchanged? } or { ok: false, reason, item? }, never throws.
+  'prompt.enhance': invokeMethod('prompt:enhance'),
+  'prompt.cancelEnhance': invokeMethod('prompt:cancel-enhance'),
   // /handoff: an off-transcript handoff note drafted by the local model from
   // the chat's prepared history; resolves { ok, note | reason }, never throws.
   'handoff.generateNote': invokeMethod('handoff:generate-note'),

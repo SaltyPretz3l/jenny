@@ -73,6 +73,9 @@ test('a sandbox-backed Run is withheld while the command sandbox is not ready (C
   const docker = makeCommand(1, 'npm test', { backend: 'docker', binding: { backend: 'docker' } });
   assert.deepEqual(R.projectProposal(docker, { ...ctx, commandSandboxReady: false }).actions.run,
     { available: false, reason: 'sandbox_not_ready' });
+  assert.equal(R.projectProposal(docker, { now: NOW, commandRunSupported: false, commandSandboxReady: false }).actions.run.reason,
+    'sandbox_not_ready', 'switching the sandbox off restarts the engine: the sandbox is still the reason');
+  assert.equal(R.projectProposal(docker, { now: NOW, commandRunSupported: false, commandSandboxReady: true }).actions.run.reason, 'unsupported_capability');
   assert.equal(R.projectProposal(docker, { ...ctx, commandSandboxReady: true }).actions.run.available, true);
   assert.equal(R.projectProposal(makeCommand(1), { ...ctx, commandSandboxReady: false }).actions.run.available, true,
     'a native Run ignores the sandbox');

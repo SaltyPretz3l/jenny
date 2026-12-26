@@ -530,7 +530,7 @@ test("a device list answer with this device's row repairs a saved record without
   const before = s.host.env.commandsSeen.length;
   const listed = await s.call('deviceList');
   assert.equal(listed.ok, true, JSON.stringify(listed));
-  assert.deepEqual(s.host.env.commandsSeen.slice(before).map((seen) => seen.operation), ['team.device.list'], 'no call of its own');
+  assert.deepEqual(s.host.env.commandsSeen.slice(before).map((seen) => seen.operation).filter((operation) => operation !== 'sessions.list'), ['team.device.list'], 'no call of its own'); // the connection's first read of the chats may still be coming
   assert.equal(writes.count, 1, 'one write');
   assert.deepEqual([s.saved().label, s.row().label], ['Laptop', 'Laptop'], 'saved, and on the team row');
   assert.ok(s.host.states.at(-1).teams.some((team) => team.label === 'Laptop'), 'and pushed');

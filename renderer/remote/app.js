@@ -1,43 +1,76 @@
 'use strict';
 
-// The phone page's shell (row 229, phone C3 and C4): boot, the pairing fragment, the header, the floating
-// bottom switcher, routing, the reconnect state, the opening-stop rule and the event stream. Views plug in
-// through one shape: createXView({ state, transport, nav, jt, env }) returns { mount(container, params),
-// unmount() }, and may answer onEvent(event). The page boot call below registers the chat room as route `chat` and
-// the Team views as routes `team` (the stop), `team-room` and `team-thread` through the `views` option.
+// The phone page's shell (row 229, phone C3 and C4): boot, the pairing fragment, routing, the reconnect state, the
+// opening-stop rule and the event stream. The frame it draws in is remote-shell.js, moving between screens is
+// remote-screens.js, and the phone's own Back is remote-history.js. Views plug in through one shape:
+// createXView({ state, transport, nav, jt, env }) returns { mount(container, params), unmount() }, and may answer
+// onEvent(event). Leaving a screen unmounts it only once it is out of sight.
 const { createHttpTransport } = require('./remote-transport-http');
-const { createRemoteState, openingStop, applyAppearance, STOPS } = require('./remote-state');
+const { createRemoteState, joinSessions, openingStop, applyAppearance, STOPS } = require('./remote-state');
 const { jt } = require('./remote-i18n');
-const {
-  el, clear, button,
-} = require('./remote-dom');
+const { el, clear, button } = require('./remote-dom');
 const { icon } = require('./remote-icons');
+const { bindViewport, bindWake } = require('./remote-viewport');
+const { createFullKeys, createFullControl } = require('./remote-full');
+const { openPlaces } = require('./remote-places');
+const { createShell } = require('./remote-shell');
+const { createScreens } = require('./remote-screens');
+const { createBackGuard } = require('./remote-history');
+const { showToast } = require('./remote-toast');
+const {
+  takeAlert, createAlertRoute, listenForAlerts, createIconCount,
+} = require('./remote-alert-route');
+const {
+  overlayOpen, closeTopOverlay, closeAllOverlays, onOverlayChange,
+} = require('./remote-overlay');
 const { createPairView, deviceLabelFor } = require('./views/pair-view');
 const { createChatsView } = require('./views/chats-view');
+const { removedChats } = require('./views/chat-actions');
+const { describeItem } = require('./views/inbox-view');
 const { createSettingsView } = require('./views/settings-view');
 const { createApprovalView, createPlanView, createQuestionView } = require('./views/approval-view');
 const { createChatRoomView } = require('./views/chat-room-view');
+const { forgetChatDraft, clearChatDrafts } = require('./views/chat-drafts');
+const { createFilesView } = require('./views/files-view');
+const { createFileView, createChangeView } = require('./views/file-view');
+const { createFullSetupView, openCheck } = require('./views/full-view');
+const { createCheckedTransport } = require('./remote-check');
 const { createTeamView } = require('./views/team-view');
 const { createTeamRoomView, clearScrollMemory } = require('./views/team-room-view');
 const { createTeamThreadView } = require('./views/team-thread-view');
+const { PLACE_VIEWS, workPlaces } = require('./views/place-views');
 
 const PAIR_PREFIX = '#pair=';
 const REFRESH_DELAY_MS = 150;
 const SESSIONS_LIMIT = 50;
-const COUNT_CAP = 99;
+// The first read of the chat list is tried again until it lands; later ones follow the event stream.
+const FIRST_LIST_RETRY_MS = 4000;
 // Events that change what the lists show; token deltas and tool changes belong to the chat room.
 const REFRESH_EVENTS = new Set(['pending_changed', 'sessions_changed', 'turn_started', 'turn_finished', 'message_changed']);
 // Team events that can change a team's unread count on the switcher.
 const TEAM_COUNT_EVENTS = new Set(['team_channels', 'team_messages', 'team_activity', 'team_posted']);
 
-function defaultViews() {
-  return {
-    chats: createChatsView,
-    settings: createSettingsView,
-    approval: createApprovalView,
-    question: createQuestionView,
-    plan: createPlanView,
-  };
+const VIEWS = Object.freeze({
+  chats: createChatsView,
+  settings: createSettingsView,
+  approval: createApprovalView,
+  question: createQuestionView,
+  plan: createPlanView,
+  chat: createChatRoomView,
+  files: createFilesView,
+  file: createFileView,
+  change: createChangeView,
+  team: createTeamView,
+  'team-room': createTeamRoomView,
+  'team-thread': createTeamThreadView,
+  'full-setup': createFullSetupView,
+  ...PLACE_VIEWS,
+});
+
+// A short name for the pill: the first part of the PC's name, or none for a plain address.
+function pcNameOf(hostname) {
+  const name = String(hostname || '');
+  return /^[\d.]+$|:|^localhost$/.test(name) ? '' : name.split('.')[0];
 }
 
 function createApp({
@@ -55,16 +88,22 @@ function createApp({
   transport: givenTransport = null,
 } = {}) {
   const state = createRemoteState({ storage });
-  const transport = givenTransport || createHttpTransport({
-    fetchImpl, EventSourceImpl, setTimer, clearTimer,
-  });
-  const views = { ...defaultViews(), ...extraViews };
+  const fullKeys = createFullKeys({ storage });
+  const views = { ...VIEWS, ...extraViews };
   const root = doc.getElementById('app');
+  // Every screen sends through this one, so a command that needs the check asks for it wherever it was tapped.
+  const transport = createCheckedTransport(givenTransport || createHttpTransport({
+    fetchImpl, EventSourceImpl, setTimer, clearTimer, secretHeaders: fullKeys.headers,
+  }), { jt, ask: (why) => openCheck(doc, root.querySelector('.rp-shell') || root, { full: env.full, jt, why }) });
   const env = {
     userAgent: browser.userAgent,
     serviceWorker: browser.serviceWorker,
     Notification: typeof globalThis.Notification === 'function' ? globalThis.Notification : undefined,
     hostname: location.hostname,
+    pcName: pcNameOf(location.hostname),
+    full: createFullControl({
+      transport, state, keys: fullKeys, credentials: browser.credentials,
+    }),
     ...extraEnv,
   };
 
@@ -74,48 +113,36 @@ function createApp({
   let stop = 'chats';
   let listView = null;
   let detail = null;
+  let screens = null;
+  let backGuard = null;
   let pairView = null;
   let refreshTimer = null;
   let teamTimer = null;
   let unsubscribeShell = null;
   let unbindViewport = null;
   let unbindScheme = null;
+  let unbindWake = null;
+  // A tapped alert that opened the page: where it leads is found once the page is signed in.
+  let openingAlert = null;
+  let unbindAlerts = null;
+  const iconCount = createIconCount({ navigator: browser, serviceWorker: env.serviceWorker });
   // What the Team stop's header says, set by the Team view (a title that opens a picker when it has an onTitle).
   let listHeader = null;
+  // The chat list's own header buttons, with the way to Settings.
+  let homeActions = null;
 
   function syncAppearance() {
-    applyAppearance(doc, { theme: state.theme(), textSize: state.textSize() });
+    applyAppearance(doc, { theme: state.theme(), textSize: state.textSize(), pc: state.pcAppearance() });
   }
 
   function bindGlobalChrome() {
     syncAppearance();
     const win = doc && doc.defaultView;
-    if (win && win.visualViewport && typeof win.visualViewport.addEventListener === 'function') {
-      const vv = win.visualViewport;
-      const syncVh = () => {
-        if (!root) return;
-        if (vv.height > 0) root.style.setProperty('--rp-vh', `${Math.round(vv.height)}px`);
-        const top = Number.isFinite(vv.offsetTop) ? Math.max(0, Math.round(vv.offsetTop)) : 0;
-        root.style.setProperty('--rp-vtop', `${top}px`);
-        const kbOpen = win.innerHeight > 0 && vv.height > 0 && (win.innerHeight - vv.height) > 120;
-        if (kbOpen) root.setAttribute('data-rp-kb', 'open');
-        else root.removeAttribute('data-rp-kb');
-        if (!kbOpen && top === 0 && (win.scrollY > 0 || win.scrollX > 0) && typeof win.scrollTo === 'function') {
-          win.scrollTo(0, 0);
-        }
-      };
-      syncVh();
-      vv.addEventListener('resize', syncVh);
-      vv.addEventListener('scroll', syncVh);
-      unbindViewport = () => {
-        vv.removeEventListener('resize', syncVh);
-        vv.removeEventListener('scroll', syncVh);
-      };
-    }
+    unbindViewport = bindViewport(win, root);
     if (win && typeof win.matchMedia === 'function') {
       const mq = win.matchMedia('(prefers-color-scheme: light)');
       if (mq && typeof mq.addEventListener === 'function') {
-        const onScheme = () => { if (state.theme() === 'system') syncAppearance(); };
+        const onScheme = () => syncAppearance();
         mq.addEventListener('change', onScheme);
         unbindScheme = () => { mq.removeEventListener('change', onScheme); };
       }
@@ -124,28 +151,27 @@ function createApp({
 
   // ---- data ----
 
-  async function refresh(what = ['bootstrap', 'sessions', 'inbox']) {
+  async function refresh(what = ['bootstrap', 'sessions', 'inbox'], { fresh = false } = {}) {
     const tasks = [];
     if (what.includes('bootstrap')) {
       tasks.push(transport.command('remote.bootstrap', {}).then((bootstrap) => state.set({ bootstrap })));
     }
     if (what.includes('sessions')) {
-      tasks.push(transport.command('sessions.list', { limit: SESSIONS_LIMIT }).then((data) => state.set({
-        sessions: data.sessions || [],
-        sessionsNextCursor: typeof data.next_cursor === 'string' && data.next_cursor ? data.next_cursor : null,
-        sessionsLoaded: true,
-      })));
+      tasks.push(transport.command('sessions.list', { limit: SESSIONS_LIMIT })
+        .then((data) => state.set({ ...joinSessions(state.get(), data, fresh), sessionsLoaded: true })));
     }
-    if (what.includes('inbox')) {
-      tasks.push(transport.command('inbox.list', {}).then((data) => state.set({ inbox: data.items || [], inboxLoaded: true })));
-    }
+    if (what.includes('inbox')) tasks.push(readWaiting());
     // A failed read leaves what the page already shows; an unauthorized one signs the page out through the transport.
     await Promise.allSettled(tasks);
   }
 
-  function scheduleRefresh() {
+  function scheduleRefresh(delay = REFRESH_DELAY_MS) {
     if (refreshTimer !== null) return;
-    refreshTimer = setTimer(() => { refreshTimer = null; void refresh(['inbox', 'sessions']); }, REFRESH_DELAY_MS);
+    refreshTimer = setTimer(() => { refreshTimer = null; void refresh(['inbox', 'sessions']).then(retryFirstList); }, delay);
+  }
+
+  function retryFirstList() {
+    if (shell && !state.get().sessionsLoaded) scheduleRefresh(FIRST_LIST_RETRY_MS);
   }
 
   // The joined teams as the page last heard them: the team list or a team_state push, else the bootstrap's summary.
@@ -188,87 +214,40 @@ function createApp({
     return jt('remote.pwa.shell.jenny', 'Jenny');
   }
 
-  // The list header's title is plain text, or (with more than one team) a button that opens the team picker.
-  function setListTitle(text, onTitle) {
-    const node = shell.list.title;
-    if (!onTitle) {
-      if (node.firstElementChild) clear(node);
-      node.textContent = text;
-      return;
-    }
-    clear(node);
-    const picker = button(doc, {
-      id: 'team-picker', plain: true, className: 'rp-titlebtn', ariaHaspopup: 'dialog', children: [el(doc, 'span', { text }), el(doc, 'span', { className: 'rp-titlebtn__caret', text: '▾' })],
-    });
-    picker.addEventListener('click', onTitle);
-    node.appendChild(picker);
-  }
-
-  function renderDetailSub(text, onSub) {
-    const slot = shell.detail.sub;
-    clear(slot);
-    if (!text) return;
-    if (typeof onSub === 'function') {
-      const btn = button(doc, {
-        id: 'header-sub',
-        plain: true,
-        className: 'rp-subbtn',
-        ariaHaspopup: 'dialog',
-        children: [el(doc, 'span', { className: 'rp-subbtn__text', text }), icon(doc, 'chevDown')],
-      });
-      btn.addEventListener('click', onSub);
-      slot.appendChild(btn);
-    } else {
-      slot.textContent = text;
-    }
-  }
-
   function renderHeaders() {
     if (!shell) return;
     const reconnecting = state.get().connection === 'reconnecting';
+    const home = stop === 'chats';
     const connected = jt('remote.pwa.shell.connectedTo', 'Connected to {name}', { name: env.hostname || jt('remote.pwa.shell.thisPc', 'your PC') });
-    const lines = reconnecting ? jt('remote.pwa.shell.reconnecting', 'Reconnecting…') : null;
+    const line = reconnecting ? jt('remote.pwa.shell.reconnecting', 'Reconnecting…') : '';
     const own = stop === 'team' ? listHeader : null;
-    setListTitle(own ? own.title : titleFor(stop), own && typeof own.onTitle === 'function' ? own.onTitle : null);
-    shell.list.sub.textContent = lines || (own ? own.sub : (stop === 'chats' ? connected : ''));
+    shell.setPlace({
+      home, name: line || pcTitle(), connected: !reconnecting, unread: teamUnread(), waiting: state.get().inbox.length,
+    });
+    shell.setHeader(shell.list, {
+      title: own ? own.title : titleFor(stop),
+      sub: line || (own ? own.sub : (home ? connected : '')),
+      onTitle: own && typeof own.onTitle === 'function' ? own.onTitle : null,
+      trailing: home ? homeActions : null,
+      busy: reconnecting,
+    });
     if (detail) {
-      shell.detail.title.textContent = detail.header.title;
-      renderDetailSub(lines || detail.header.sub || '', lines ? null : detail.header.onSub);
-      clear(shell.detail.trailing);
-      if (detail.header.trailing) shell.detail.trailing.appendChild(detail.header.trailing);
+      shell.setHeader(shell.detail, {
+        ...detail.header, sub: line || detail.header.sub || '', busy: reconnecting,
+      });
     }
   }
 
-  function makeTab(name) {
-    const labels = { chats: jt('remote.pwa.shell.chats', 'Chats'), team: jt('remote.pwa.shell.team', 'Team'), settings: jt('remote.pwa.shell.settings', 'Settings') };
-    const tab = button(doc, { plain: true, className: 'rp-tab', dataset: { stop: name }, children: [el(doc, 'span', { text: labels[name] })] });
-    tab.addEventListener('click', () => go(name));
-    return tab;
-  }
+  const pcTitle = () => env.pcName || jt('remote.pwa.shell.yourPc', 'Your PC');
 
-  function renderTabs() {
-    if (!shell) return;
-    const counts = { chats: Math.min(state.get().inbox.length, COUNT_CAP), team: Math.min(teamUnread(), COUNT_CAP) };
-    const stops = availableStops();
-    if (stops.join() !== shell.tabs.map((tab) => tab.getAttribute('data-stop')).join()) {
-      for (const tab of shell.tabs) tab.remove();
-      shell.tabs = stops.map(makeTab);
-      for (const tab of shell.tabs) shell.bar.appendChild(tab);
-      shell.bar.style.setProperty('--rp-tab-count', String(stops.length));
-    }
-    for (const tab of shell.tabs) {
-      const name = tab.getAttribute('data-stop');
-      if (name === stop) tab.setAttribute('aria-current', 'page'); else tab.removeAttribute('aria-current');
-      const count = tab.querySelector('.rp-count');
-      const waiting = counts[name] || 0;
-      if (waiting > 0) {
-        if (count) count.textContent = String(waiting);
-        else tab.appendChild(el(doc, 'span', { className: 'rp-count', text: String(waiting) }));
-      } else if (count) {
-        count.remove();
-      }
-    }
-    shell.bar.style.setProperty('--rp-tab-index', String(Math.max(0, stops.indexOf(stop))));
+  function showPlaces() {
+    const count = (n) => (n > 0 ? String(n) : '');
+    const values = { chats: count(state.get().inbox.length), team: count(teamUnread()) };
+    const places = availableStops().map((name) => ({ name, label: name === 'chats' ? jt('remote.pwa.shell.chats', 'Chats') : titleFor(name), value: values[name] || '' }));
+    places.splice(-1, 0, ...workPlaces(state, jt));
+    openPlaces(doc, shell.root, {
+      title: pcTitle(), places, current: stop, onGo: go,
+    });
   }
 
   // ---- routing ----
@@ -276,22 +255,24 @@ function createApp({
   function navFor(column) {
     return {
       go,
-      back,
+      back: () => back(),
       refresh,
+      // What is open now: another answer later means the person went on.
+      place: () => detail || stop,
       paired: (session) => { void enterReady(session); },
       retry: () => { void start(); },
-      signedOut: () => showPair(null),
+      signedOut: () => signedOut(),
       setHeader: (header) => {
         if (column === 'detail' && detail) {
           detail.header = {
             title: header.title || '',
             sub: header.sub || '',
-            onSub: typeof header.onSub === 'function' ? header.onSub : null,
             trailing: header.trailing || null,
           };
           renderHeaders();
         } else if (column === 'list') {
           listHeader = { title: header.title || '', sub: header.sub || '', onTitle: header.onTitle };
+          if (stop === 'chats' && header.trailing) homeActions.prepend(header.trailing);
           renderHeaders();
         }
       },
@@ -304,70 +285,61 @@ function createApp({
     };
   }
 
-  function placeholderFor(route) {
-    return {
-      mount(host) {
-        clear(host);
-        const text = route === 'team'
-          ? jt('remote.pwa.shell.teamSoon', 'Team is coming to the phone soon.')
-          : jt('remote.pwa.shell.comingNext', 'Opening chats on the phone comes next.');
-        host.appendChild(el(host.ownerDocument, 'div', { className: 'rp-body' }, [el(host.ownerDocument, 'p', { className: 'rp-note', text })]));
-      },
-      unmount() {},
-    };
-  }
-
-  function closeDetail() {
+  function closeDetail(options) {
     if (!detail) return;
-    const open = detail;
     detail = null;
-    if (open.view) open.view.unmount();
-    if (shell) {
-      clear(shell.detail.stage);
-      shell.root.setAttribute('data-detail', 'closed');
-    }
+    if (screens) screens.closeDetail(options);
+    if (backGuard) backGuard.sync();
   }
 
   function openDetail(route, params) {
-    closeDetail();
+    closeAllOverlays(doc);
     const chat = route === 'chat' ? state.get().sessions.find((row) => row.session_id === (params || {}).session_id) : null;
     const named = params && typeof params.name === 'string' ? params.name : '';
     const open = { route, params: params || {}, view: null, header: { title: route === 'chat' ? ((chat && chat.title) || jt('remote.pwa.shell.chat', 'Chat')) : named, sub: '' } };
     detail = open;
-    shell.root.setAttribute('data-detail', 'open');
-    const factory = views[route];
-    open.view = factory ? factory(context('detail')) : placeholderFor(route);
+    open.view = views[route](context('detail'));
     renderHeaders();
-    open.view.mount(shell.detail.stage, open.params);
+    screens.openDetail(open.view, open.params);
+    if (backGuard) backGuard.sync();
   }
 
   function showStop(name) {
+    const stops = availableStops();
+    const step = listView ? Math.sign(stops.indexOf(name) - stops.indexOf(stop)) : 0;
     stop = name;
     listHeader = null;
     state.setLastStop(name);
-    closeDetail();
-    if (listView) listView.unmount();
-    clear(shell.list.stage);
-    const factory = views[name];
-    listView = factory ? factory(context('list')) : placeholderFor(name);
-    listView.mount(shell.list.stage, {});
+    closeAllOverlays(doc);
+    closeDetail({ animated: false });
+    while (homeActions.childNodes.length > 1) homeActions.firstChild.remove();
+    listView = views[name](context('list'));
+    screens.showList(listView, step);
     renderHeaders();
-    renderTabs();
+    if (backGuard) backGuard.sync();
   }
 
   function go(route, params) {
     if (!shell) return;
     state.set({ notice: '' });
-    if (STOPS.includes(route)) showStop(route); else openDetail(route, params);
+    if (STOPS.includes(route)) showStop(route); else if (views[route]) openDetail(route, params);
   }
 
-  function back() {
+  // The phone's own Back closes a sheet first, then the screen under it.
+  function phoneBack(options) {
+    if (!closeTopOverlay(doc)) back(options);
+  }
+
+  // From an open screen to what it was opened from, and from Team or Settings to the chat list.
+  function back(options) {
     if (!shell) return;
+    closeAllOverlays(doc);
     const open = detail;
+    if (!open) { if (stop !== 'chats') go('chats'); return; }
     // A screen opened from another (a side thread from its conversation) goes back to that screen.
     const to = open && open.params && open.params.backTo;
     if (to && typeof to.route === 'string') { openDetail(to.route, to.params); return; }
-    closeDetail();
+    closeDetail(options);
     renderHeaders();
     if (open && String(open.route).startsWith('team')) {
       // What was read in the room is read now: the list and the switcher count follow.
@@ -376,44 +348,67 @@ function createApp({
     }
   }
 
-  // ---- shell ----
+  // ---- alerts ----
 
-  function column(kind, withBack) {
-    const title = el(doc, 'span', { data: { role: 'title' } });
-    const sub = el(doc, 'span', { className: 'rp-sub', data: { role: 'sub' } });
-    const trailing = el(doc, 'div', { className: 'rp-head__trailing', data: { role: 'trailing' } });
-    const parts = [];
-    if (withBack) {
-      const backButton = button(doc, {
-        id: 'back', variant: 'ghost', className: 'rp-back', ariaLabel: jt('remote.pwa.shell.back', 'Back'), children: [icon(doc, 'back')],
-      });
-      backButton.addEventListener('click', back);
-      parts.push(backButton);
-    }
-    parts.push(el(doc, 'div', { className: 'rp-head__main' }, [el(doc, 'h1', {}, [title]), sub]));
-    parts.push(trailing);
-    if (state.get().session && state.get().session.transport === 'lan_http') {
-      parts.push(el(doc, 'span', { className: 'rp-open', data: { role: 'open-badge' }, text: jt('remote.pwa.shell.notEncrypted', 'Not encrypted') }));
-    }
-    const stage = el(doc, 'div', { className: 'rp-stage' });
-    const node = el(doc, 'section', { className: `rp-col rp-col--${kind}` }, [el(doc, 'header', { className: 'rp-head' }, parts), stage]);
-    return { node, title, sub, trailing, stage };
+  // Needs you as the PC has it now, or null when it did not answer.
+  async function readWaiting() {
+    try {
+      const data = await transport.command('inbox.list', {});
+      const items = data.items || [];
+      state.set({ inbox: items, inboxLoaded: true });
+      return items;
+    } catch { return null; }
   }
 
+  // What an alert opens lies over Chats, so Back goes there.
+  function overChats(route, params) {
+    if (stop !== 'chats') showStop('chats');
+    go(route, params);
+  }
+
+  const alertRoute = createAlertRoute({
+    transport,
+    jt,
+    readWaiting,
+    openItem: (item) => {
+      const info = describeItem(item, jt);
+      overChats(info.route, info.params || { key: info.key });
+    },
+    openChat: (sessionId) => overChats('chat', { session_id: sessionId }),
+    showStop: (name) => go(name),
+    hasTeam: () => teamAvailable(),
+    isChatOpen: (sessionId) => {
+      const open = Boolean(detail && detail.route === 'chat' && detail.params.session_id === sessionId);
+      if (open) closeAllOverlays(doc);
+      return open;
+    },
+    toast: (text) => showToast(doc, text, { setTimer, clearTimer }),
+  });
+
+  function countOnIcon(options) {
+    const { inbox, inboxLoaded } = state.get();
+    if (inboxLoaded) iconCount.set(inbox.length, options);
+  }
+
+  // ---- shell ----
+
   function buildShell() {
-    const list = column('list', false);
-    const detailColumn = column('detail', true);
-    const stops = availableStops();
-    const tabs = stops.map(makeTab);
-    const thumb = el(doc, 'span', { className: 'rp-tabs__thumb' });
-    const bar = el(doc, 'div', { className: 'rp-tabs__bar' }, [thumb, ...tabs]);
-    bar.style.setProperty('--rp-tab-count', String(stops.length));
-    list.node.appendChild(el(doc, 'nav', { className: 'rp-tabs', aria: { label: jt('remote.pwa.shell.sections', 'Sections') } }, [bar]));
-    const shellRoot = el(doc, 'div', { className: 'rp-shell', attrs: { 'data-detail': 'closed' } }, [list.node, detailColumn.node]);
-    clear(root);
-    root.className = 'rp-app';
-    root.appendChild(shellRoot);
-    shell = { root: shellRoot, list, detail: detailColumn, tabs, bar };
+    const session = state.get().session;
+    shell = createShell({
+      doc, root, jt, encrypted: !(session && session.transport === 'lan_http'), onPlaces: showPlaces,
+      onBack: (column) => { if (column === 'list') go('chats'); else back(); },
+    });
+    const gear = button(doc, {
+      id: 'open-settings', plain: true, className: 'rp-roundbtn', ariaLabel: titleFor('settings'), children: [icon(doc, 'gear')],
+    });
+    gear.addEventListener('click', () => go('settings'));
+    homeActions = el(doc, 'div', { className: 'rp-pair' }, [gear]);
+    screens = createScreens({ doc, shell });
+    const guard = createBackGuard({
+      win: doc.defaultView, history, isOpen: () => detail !== null || stop !== 'chats' || overlayOpen(doc), onBack: phoneBack, setTimer, clearTimer,
+    });
+    const unwatch = onOverlayChange(doc, guard.sync);
+    backGuard = { sync: guard.sync, dispose: () => { unwatch(); guard.dispose(); } };
   }
 
   function teardown() {
@@ -430,9 +425,20 @@ function createApp({
     unbindViewport = null;
     if (unbindScheme) unbindScheme();
     unbindScheme = null;
+    if (unbindWake) unbindWake();
+    unbindWake = null;
+    if (unbindAlerts) unbindAlerts();
+    unbindAlerts = null;
+    alertRoute.cancel();
     clearScrollMemory();
-    closeDetail();
-    if (listView) listView.unmount();
+    closeAllOverlays(doc);
+    if (backGuard) backGuard.dispose();
+    backGuard = null;
+    if (screens) screens.dispose();
+    screens = null;
+    // After the screens: a chat keeps its unsent text as it closes.
+    clearChatDrafts();
+    detail = null;
     listView = null;
     if (pairView) pairView.unmount();
     pairView = null;
@@ -442,29 +448,54 @@ function createApp({
 
   // ---- events ----
 
+  // Asks what this phone's Full control is. A set-up the owner just opened on the PC opens its screen here.
+  async function followFull() {
+    const mine = generation;
+    const full = await env.full.refresh();
+    if (mine !== generation || !shell || !full) return;
+    if (full.setup !== 'none' && (!detail || detail.route !== 'full-setup')) openDetail('full-setup');
+  }
+
   function handleGone(sessionId) {
-    const { sessions, inbox } = state.get();
+    forgetChatDraft(sessionId);
+    const { sessions, inbox, sessionsNextCursor } = state.get();
+    const left = sessions.filter((row) => row.session_id !== sessionId);
     state.set({
-      sessions: sessions.filter((row) => row.session_id !== sessionId),
+      sessions: left,
+      // The next page is asked for from a chat that is still there.
+      sessionsNextCursor: sessionsNextCursor === sessionId && left.length ? left.at(-1).session_id : sessionsNextCursor,
       inbox: inbox.filter((item) => item.session_id !== sessionId),
     });
     if (detail && detail.route === 'chat' && detail.params.session_id === sessionId) {
       closeDetail();
       if (stop !== 'chats') showStop('chats');
-      state.set({ notice: 'gone' });
+      if (!removedChats(state).has(sessionId)) state.set({ notice: 'gone' });
+    }
+  }
+
+  function tellViews(event) {
+    for (const view of [listView, detail && detail.view]) {
+      if (view && typeof view.onEvent === 'function') view.onEvent(event);
     }
   }
 
   function onEvent(event) {
-    if (event.type === 'session_gone') handleGone(event.session_id);
-    else if (event.type === 'resync_required') { void refresh(); scheduleTeamRefresh(); }
+    if (event.type === 'session_gone') {
+      // The open chat hears it before it is closed, so it keeps nothing of itself.
+      tellViews(event);
+      handleGone(event.session_id);
+      return;
+    }
+    if (event.type === 'resync_required') { void refresh(undefined, { fresh: true }); scheduleTeamRefresh(); void followFull(); }
     else if (REFRESH_EVENTS.has(event.type)) scheduleRefresh();
     else if (event.type === 'team_state') {
       if (event.data && Array.isArray(event.data.teams)) state.set({ teams: event.data.teams });
-    } else if (TEAM_COUNT_EVENTS.has(event.type)) scheduleTeamRefresh();
-    for (const view of [listView, detail && detail.view]) {
-      if (view && typeof view.onEvent === 'function') view.onEvent(event);
-    }
+    } else if (event.type === 'appearance_changed') {
+      const { bootstrap } = state.get();
+      if (bootstrap) state.set({ bootstrap: { ...bootstrap, appearance: event.data || null } });
+    } else if (event.type === 'full_control_changed') void followFull();
+    else if (TEAM_COUNT_EVENTS.has(event.type)) scheduleTeamRefresh();
+    tellViews(event);
   }
 
   // ---- boot ----
@@ -473,6 +504,9 @@ function createApp({
     teardown();
     state.reset();
     state.set({ phase: 'pair' });
+    // The alert was for a phone that is signed in, and so was the number.
+    openingAlert = null;
+    iconCount.set(0);
     root.className = 'rp-app';
     bindGlobalChrome();
     pairView = createPairView(context('list'));
@@ -496,15 +530,26 @@ function createApp({
       // The last team left while the Team stop was open: there is no tab for it any more, so go to Chats.
       if (!availableStops().includes(stop)) { showStop('chats'); return; }
       renderHeaders();
-      renderTabs();
+      countOnIcon();
     });
     showStop(first);
+    unbindAlerts = listenForAlerts({
+      serviceWorker: env.serviceWorker, win: doc.defaultView, location, history, onAlert: (alert) => { void alertRoute.open(alert); },
+    });
+    if (openingAlert) void alertRoute.open(openingAlert);
+    openingAlert = null;
     events = transport.openEvents({
       onEvent,
       onState: (value) => { if (mine === generation) state.set({ connection: value === 'open' ? 'open' : 'reconnecting' }); },
     });
+    unbindWake = bindWake(doc, (stale) => {
+      countOnIcon({ again: true });
+      if (events && typeof events.wake === 'function') events.wake({ stale });
+    });
+    void followFull();
     // The shell is already showing; the lists fill in as they arrive.
     await loading;
+    if (mine === generation) retryFirstList();
   }
 
   function takeFragmentToken() {
@@ -517,6 +562,7 @@ function createApp({
   }
 
   async function start() {
+    openingAlert = takeAlert(location, history) || openingAlert;
     const token = takeFragmentToken();
     let session;
     try {
@@ -530,22 +576,24 @@ function createApp({
     await enterReady(session);
   }
 
-  transport.onSignedOut(() => { if (state.get().phase !== 'pair') showPair(null); });
+  // Signed out here, or removed on the PC: this page's Full control key is worth nothing now, also when the pairing
+  // screen is already up.
+  function signedOut() {
+    fullKeys.clear();
+    showPair(null);
+  }
 
-  return Object.freeze({ start, state, transport, go, refresh });
+  transport.onSignedOut(() => { if (state.get().phase !== 'pair') signedOut(); else fullKeys.clear(); });
+
+  return Object.freeze({
+    start, state, transport, go, refresh, full: env.full,
+  });
 }
 
 module.exports = { createApp };
 
 if (typeof document !== 'undefined' && document.getElementById && document.getElementById('app')) {
-  // The page registers the chat room and the Team views here; createApp itself keeps the placeholder until a caller supplies them.
   void createApp({
-    document,
-    location,
-    history,
-    navigator,
-    views: {
-      chat: createChatRoomView, team: createTeamView, 'team-room': createTeamRoomView, 'team-thread': createTeamThreadView,
-    },
+    document, location, history, navigator,
   }).start();
 }

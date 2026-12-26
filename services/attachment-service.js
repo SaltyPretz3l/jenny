@@ -23,29 +23,11 @@ const {
   normalizeAttachmentMetadata,
   normalizeAttachmentMetadataList,
 } = require('./attachment-metadata');
+const { MAX_TOTAL_CHARS, budgetAttachmentEntries, truncateTextToLimit } = require('./attachment-budget');
 
 const MAX_ATTACHMENTS = 20;
 const MAX_FILE_SIZE_BYTES = 5_000_000;
 const MAX_FILE_CHARS = 120_000;
-const MAX_TOTAL_CHARS = 400_000;
-const DEFAULT_CHARS_PER_TOKEN = 3.5;
-const DEFAULT_REPLY_RESERVE_TOKENS = 2_048;
-const TRUNCATION_MARKER = '\n...[truncated]';
-
-function sliceTextToBudget(value, limit) {
-  const safeLimit = Math.max(0, Math.floor(limit));
-  const marker = TRUNCATION_MARKER.slice(0, safeLimit);
-  const slice = String(value || '').slice(0, Math.max(0, safeLimit - marker.length)).trimEnd();
-  return {
-    text: `${slice}${marker}`,
-    deliveredSourceChars: slice.length,
-  };
-}
-
-function truncateTextToLimit(value, limit) {
-  return sliceTextToBudget(value, limit).text;
-}
-
 const ALLOWED_TEXT_EXTENSIONS = new Set([
   '.txt',
   '.md',
@@ -226,6 +208,18 @@ function normalizeTextAttachmentEntry({ absolutePath, cwd, sizeBytes, text, trun
   };
 }
 
+// The file a path really names, refused when that is a credential file: a link can carry any name (JB-368). The native
+// resolver also expands a Windows 8.3 short name (DOCKER~1).
+function assertRealPathNotSensitive(absolutePath, cwd) {
+  const readPath = fs.realpathSync.native(absolutePath);
+  let realCwd = cwd;
+  if (cwd) {
+    try { realCwd = fs.realpathSync.native(cwd); } catch { realCwd = cwd; }
+  }
+  if (isSensitiveAttachmentPath(readPath, { cwd: realCwd })) throw new Error('Sensitive credential or browser-profile files cannot be attached.');
+  return readPath;
+}
+
 function prepareAttachmentEntries(filePaths, options = {}) {
   const cwd = options.cwd ? path.resolve(options.cwd) : '';
   const assetStore = options.assetStore || null;
@@ -292,6 +286,7 @@ function prepareAttachmentEntries(filePaths, options = {}) {
         continue;
       }
       try {
+        assertRealPathNotSensitive(absolutePath, cwd);
         accepted.push({
           ...assetStore.saveImportedImage(absolutePath, { sourceKind: 'file' }),
           path: absolutePath,
@@ -336,19 +331,13 @@ function prepareAttachmentEntries(filePaths, options = {}) {
     let buffer;
     try {
       options.assertAuthority?.();
-      // The native resolver expands a Windows 8.3 short name (DOCKER~1), so the credential-folder check sees the real name.
-      const readPath = fs.realpathSync.native(absolutePath);
-      let realCwd = cwd;
-      if (cwd) {
-        try { realCwd = fs.realpathSync.native(cwd); } catch { realCwd = cwd; }
-      }
-      if (isSensitiveAttachmentPath(readPath, { cwd: realCwd })) throw new Error('Sensitive credential or browser-profile files cannot be attached.');
+      const readPath = assertRealPathNotSensitive(absolutePath, cwd);
       if (Object.hasOwn(options, 'textRoot') && (!options.textRoot
         || !isChildPath(fs.realpathSync.native(options.textRoot), readPath))) {
         throw new Error(t('main.attachments.outsideProject', 'File is outside this session’s project folder, so it cannot be attached.'));
       }
       const beforeOpen = fs.statSync(readPath);
-      const fileDescriptor = fs.openSync(readPath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+      const fileDescriptor = fs.openSync(readPath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0));
       try {
         options.assertAuthority?.();
         if (!sameFileIdentity(beforeOpen, fs.fstatSync(fileDescriptor))
@@ -421,142 +410,6 @@ function prepareAttachmentEntries(filePaths, options = {}) {
   }
 
   return { accepted, rejected };
-}
-
-function resolveTokenBudgetChars(options = {}) {
-  const windowTokens = Number(options.contextWindowTokens);
-  if (!Number.isFinite(windowTokens) || windowTokens <= 0) {
-    return { availableTokens: null, tokenCharLimit: null };
-  }
-  const instructionsTokens = Math.max(0, Number(options.instructionsTokens || 0) || 0);
-  const historyTokens = Math.max(0, Number(options.historyTokens || 0) || 0);
-  const toolsTokens = Math.max(0, Number(options.toolsTokens || 0) || 0);
-  const replyReserveTokens = options.replyReserveTokens != null
-    ? Math.max(0, Number(options.replyReserveTokens) || 0)
-    : DEFAULT_REPLY_RESERVE_TOKENS;
-  const charsPerToken = Number.isFinite(Number(options.charsPerToken)) && Number(options.charsPerToken) > 0
-    ? Number(options.charsPerToken)
-    : DEFAULT_CHARS_PER_TOKEN;
-  const availableTokens = Math.max(
-    0,
-    Math.floor(windowTokens - instructionsTokens - historyTokens - toolsTokens - replyReserveTokens)
-  );
-  return {
-    availableTokens,
-    tokenCharLimit: Math.floor(availableTokens * charsPerToken),
-  };
-}
-
-function budgetAttachmentEntries(entries, options = {}) {
-  const configuredCharLimit = Math.max(Number(options.totalCharLimit ?? MAX_TOTAL_CHARS), 0);
-  const { availableTokens, tokenCharLimit } = resolveTokenBudgetChars(options);
-  const totalCharLimit = tokenCharLimit === null
-    ? configuredCharLimit
-    : Math.min(configuredCharLimit, tokenCharLimit);
-  const accepted = [];
-  const skipped = [];
-  let remaining = totalCharLimit;
-  let usedChars = 0;
-
-  const pushSkipped = (entry, startChar, fullChars, skippedReason) => {
-    skipped.push({
-      ...entry,
-      deliveredChars: 0,
-      totalChars: fullChars,
-      omittedChars: Math.max(0, fullChars - startChar),
-      deliveredRange: { startChar, endChar: startChar },
-      hasRemaining: fullChars > startChar,
-      skippedReason,
-    });
-  };
-  const budgetReason = availableTokens !== null
-    ? 'Model context window budget exhausted for attachments.'
-    : 'Total attachment budget exhausted.';
-
-  for (const entry of Array.isArray(entries) ? entries : []) {
-    if (isImageAttachment(entry) || isAudioAttachment(entry) || isVideoAttachment(entry)) {
-      accepted.push({ ...entry, budgetTruncated: false });
-      continue;
-    }
-
-    const rawText = String(entry && entry.text ? entry.text : '');
-    const startChar = Math.max(0, Math.floor(Number(entry?.startChar) || 0));
-    const fullChars = Math.max(rawText.length, Number(entry?.truncatedFromChars) || 0, Number(entry?.totalChars) || 0);
-    const text = startChar > 0 && entry?.offsetApplied !== true
-      ? rawText.slice(startChar)
-      : rawText;
-    const preTruncated = entry?.truncated === true && text.endsWith(TRUNCATION_MARKER);
-    const rawSourceText = preTruncated ? text.slice(0, text.length - TRUNCATION_MARKER.length) : text;
-    if (!text) {
-      pushSkipped(entry, startChar, fullChars, 'Attachment content is empty.');
-      continue;
-    }
-    if (remaining <= 0) {
-      pushSkipped(entry, startChar, fullChars, budgetReason);
-      continue;
-    }
-
-    if (text.length <= remaining) {
-      const deliveredSourceChars = rawSourceText.length;
-      const endChar = Math.min(fullChars, startChar + deliveredSourceChars);
-      const omitted = Math.max(0, fullChars - endChar);
-      accepted.push({
-        ...entry,
-        text,
-        charCount: text.length,
-        budgetTruncated: false,
-        deliveredChars: deliveredSourceChars,
-        totalChars: fullChars,
-        omittedChars: omitted,
-        deliveredRange: { startChar, endChar },
-        hasRemaining: omitted > 0,
-      });
-      remaining -= text.length;
-      usedChars += text.length;
-      continue;
-    }
-
-    if (remaining <= TRUNCATION_MARKER.length) {
-      pushSkipped(entry, startChar, fullChars, budgetReason);
-      remaining = 0;
-      continue;
-    }
-
-    const { text: truncatedText, deliveredSourceChars } = sliceTextToBudget(rawSourceText, remaining);
-    const endChar = Math.min(fullChars, startChar + deliveredSourceChars);
-    const omitted = Math.max(0, fullChars - endChar);
-    accepted.push({
-      ...entry,
-      text: truncatedText,
-      charCount: truncatedText.length,
-      truncated: true,
-      budgetTruncated: true,
-      deliveredChars: deliveredSourceChars,
-      totalChars: fullChars,
-      omittedChars: omitted,
-      deliveredRange: { startChar, endChar },
-      hasRemaining: omitted > 0,
-    });
-    remaining = 0;
-    usedChars += truncatedText.length;
-  }
-
-  return {
-    accepted,
-    skipped,
-    usedChars,
-    remainingChars: remaining,
-    deliverySummary: {
-      totalFiles: accepted.length + skipped.length,
-      deliveredFiles: accepted.length,
-      truncatedFiles: accepted.filter((item) => item.truncated === true || item.hasRemaining === true).length,
-      skippedFiles: skipped.length,
-      availableTokens,
-      effectiveCharBudget: totalCharLimit,
-      usedChars,
-      remainingChars: remaining,
-    },
-  };
 }
 
 module.exports = {

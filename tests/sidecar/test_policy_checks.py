@@ -128,7 +128,7 @@ def test_release_workflow_same_step_preload_must_precede_builder(
         "      - run: python scripts/packaging/build_toolchain.py\n"
         "      - run: python scripts/packaging/build_media_site.py\n"
         "      - run: python scripts/checks/check_media_site.py\n"
-        "      - run: npm run build:sketch\n"
+        "      - run: npm run build:sketch && npm run build:live-3d\n"
         "      - run: npm run build:remote-pwa\n"
         "      - run: npm exec -- electron-builder && npm run build:preload\n",
         encoding="utf-8",
@@ -143,7 +143,7 @@ def test_release_workflow_same_step_preload_must_precede_builder(
     ]
 
 
-def test_release_workflow_needs_the_sketch_bundle_before_the_builder(
+def test_release_workflow_needs_the_drawing_bundles_before_the_builder(
     tmp_path, monkeypatch
 ) -> None:
     module = _load_script_module("check_release_version_policy.py")
@@ -170,7 +170,7 @@ def test_release_workflow_needs_the_sketch_bundle_before_the_builder(
 
     assert violations == [
         "sketch.yml job 'build' runs electron-builder without a preceding "
-        "'npm run build:sketch' command"
+        f"'npm run build:{name}' command" for name in ("sketch", "live-3d")
     ]
 
 
@@ -188,7 +188,7 @@ def test_release_workflow_needs_the_phone_page_before_the_builder(
         "      - run: python scripts/packaging/build_media_site.py\n"
         "      - run: python scripts/checks/check_media_site.py\n"
         "      - run: npm run build:preload\n"
-        "      - run: npm run build:sketch\n"
+        "      - run: npm run build:sketch && npm run build:live-3d\n"
         "      - run: npm exec -- electron-builder\n"
         "  packed:\n"
         "    steps:\n"

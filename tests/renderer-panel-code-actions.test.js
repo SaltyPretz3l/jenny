@@ -476,7 +476,7 @@ describe('body context menu', () => {
     assert.equal(menu.anchorY, 77);
     assert.deepEqual(labels(menu), [
       'Copy', 'Copy with line numbers', 'Copy path', 'Ask Jenny about this file',
-      'Open in IDE at line 11', 'View file at line 11', 'Extra thing',
+      'Open in Workspace at line 11', 'View file at line 11', 'Extra thing',
     ]);
     assert.equal(menu.items[0].disabled, true);
     assert.equal(menu.items[1].disabled, true);
@@ -500,7 +500,7 @@ describe('body context menu', () => {
     openMenu(h, target);
     const menu = h.calls.menus[0];
     await menu.items.find((item) => item.label === 'Copy diff').action();
-    menu.items.find((item) => /^Open in IDE/.test(item.label)).action();
+    menu.items.find((item) => /^Open in Workspace/.test(item.label)).action();
     assert.ok(anchors.length >= 3);
     for (const [, rowEl] of anchors) assert.equal(rowEl, rowOf(target));
   });
@@ -525,7 +525,7 @@ describe('body context menu', () => {
     select(h.win, textOf(contents[1]), 0, textOf(contents[2]), 3);
     openMenu(h, contents[1]);
     const menu = h.calls.menus[0];
-    assert.deepEqual(labels(menu), ['Copy', 'Copy with line numbers', 'Copy path', 'Copy diff', 'Ask Jenny', 'Open in IDE at line 4']);
+    assert.deepEqual(labels(menu), ['Copy', 'Copy with line numbers', 'Copy path', 'Copy diff', 'Ask Jenny', 'Open in Workspace at line 4']);
     assert.equal(menu.items[0].disabled, false);
     await menu.items[0].action();
     await menu.items[1].action();

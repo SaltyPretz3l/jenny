@@ -98,7 +98,7 @@ test('the phone pairs, reads a chat, sends a prompt, streams the reply and answe
   assert.ok(phone.q('[data-action="mic"]'), 'idle again');
 });
 
-test('a phone steers and stops a running turn through the real server and changes to Plan, and the + sheet has no Auto to send', async (t) => {
+test('a phone steers and stops a running turn through the real server and changes to Plan, and Auto cannot be sent', async (t) => {
   const ctx = await setup(t);
   const sessionId = await ctx.fixture.createSession('Steered');
   const phone = await phoneRoom(t, ctx, sessionId);
@@ -119,15 +119,14 @@ test('a phone steers and stops a running turn through the real server and change
   await waitUntil(() => ctx.fixture.calls.cancel.length === 1, 'the stop to reach the backend');
   await waitUntil(() => phone.q('[data-action="mic"]'), 'the idle field after the turn ended');
 
-  // The + sheet: Plan is a real, allowed change; the sheet has no Auto to send.
-  phone.q('[data-action="plus"]').click();
-  phone.q('[data-row="mode"]').click();
-  assert.equal(phone.q('[data-mode="auto"]'), null);
+  // The mode sheet: Plan is a real, allowed change; Auto is there but cannot be pressed.
+  phone.q('[data-action="mode"]').click();
+  assert.equal(phone.q('[data-mode="auto"]').disabled, true);
   phone.q('[data-mode="plan"]').click();
   await waitUntil(() => ctx.fixture.calls.preferences.some((args) => args[1] && args[1].run_mode === 'plan'), 'the mode change');
 });
 
-test('v1.1 E2E: live thinking streams into the reasoning drawer and suggest_next_step renders an actionable Next-Step card', async (t) => {
+test('v1.1 E2E: live thinking streams into the activity sheet and suggest_next_step renders an actionable Next-Step card', async (t) => {
   const ctx = await setup(t);
   const sessionId = await ctx.fixture.createSession('Next step chat');
   const phone = await phoneRoom(t, ctx, sessionId);
@@ -140,7 +139,7 @@ test('v1.1 E2E: live thinking streams into the reasoning drawer and suggest_next
   ctx.fixture.emit(sessionId, { type: 'delta', channel: 'reasoning', reasoning: { entriesDelta: [{ text: 'Inspecting CSS layout...' }] } });
   await waitUntil(() => phone.q('[data-action="work-toggle"]') && /Thinking/.test(phone.q('[data-action="work-toggle"]').textContent), 'Thinking phase');
   phone.q('[data-action="work-toggle"]').click();
-  await waitUntil(() => phone.q('[data-role="thinking"]') && phone.q('[data-role="thinking"]').textContent.includes('Inspecting CSS layout...'), 'reasoning drawer text');
+  await waitUntil(() => phone.q('[data-role="thinking"]') && phone.q('[data-role="thinking"]').textContent.includes('Inspecting CSS layout...'), 'thinking in the sheet');
 
   // Persist assistant reply + suggest_next_step tool_use/tool_result and settle turn 1.
   const ts = new Date().toISOString();

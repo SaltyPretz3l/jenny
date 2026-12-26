@@ -6,7 +6,8 @@
      that opens Settings at the remote section). '' unless Remote Control is on. A pushed change replaces an open row in
      place. The facts module reads the live instance (globalThis.rendererRemoteWatchLive) while it builds the popover.
    - the "added" toast, raised when a push holds a device id the previous snapshot did not. Never for the first
-     snapshot, never for a removal.
+     snapshot, never for a removal. A new log line saying a phone turned on Full Auto, opened a terminal or let Jenny use the
+     browser or this PC (row 277) gets a toast that ends it.
    A phone's label is untrusted text: it is a jt() parameter and escaped, never markup. A missing bridge, a refused or
    throwing getState leaves it inert. */
 (function (root, factory) {
@@ -28,12 +29,13 @@
   const LIVE = 'rendererRemoteWatchLive';
   const NAME_MAX = 80;
 
-  function createRemoteWatch({ bridge, showToastMessage, openSettingsSection, documentRef, closePopover } = {}) {
+  function createRemoteWatch({ bridge, primaryChat, showToastMessage, openSettingsSection, documentRef, closePopover } = {}) {
     let last = null; // the last snapshot seen; null until the first one
     let known = null; // its device ids; null until the first snapshot (that one never toasts)
     let unsubscribe = null;
     let listening = false;
     let started = false;
+    let logSeen = null; // when the newest known log line was written; null until the first snapshot with a log
     let version = 0; // a getState answer older than a push is dropped
 
     const devicesOf = (snapshot) => (snapshot && Array.isArray(snapshot.devices)
@@ -87,6 +89,42 @@
       } catch (_error) { /* a toast is a courtesy */ }
     }
 
+    // Something a phone turned on that goes on by itself: the person at this PC hears it at once and can end it here.
+    function warnToast(message, dedupeKey, id, label, end) {
+      if (typeof showToastMessage !== 'function') return;
+      const onClick = () => Promise.resolve().then(end).catch(() => null);
+      try {
+        showToastMessage(message, { title: jt('remote.toast.eyebrow', 'Remote Control'), tone: 'warning', dedupeKey, actions: [{ id, label, onClick }] });
+      } catch (_error) { /* a toast is a courtesy */ }
+    }
+
+    const fullAutoToast = (entry) => warnToast(
+      jt('remote.toast.fullAuto', '{name} turned on Full Auto in the Jenny chat.', { name: nameOf(entry) }), 'remote-full-auto',
+      'remote-stop-full-auto', jt('remote.toast.turnOff', 'Turn it off'), () => primaryChat && primaryChat.disarmFullAuto && primaryChat.disarmFullAuto({ schema_version: 1 }),
+    );
+    const terminalToast = (entry) => warnToast(
+      jt('remote.toast.terminal', '{name} opened a terminal on this PC.', { name: nameOf(entry) }), 'remote-terminal-' + entry.device_id,
+      'remote-end-terminal', jt('remote.toast.endTerminal', 'End it'), () => bridge.setFullControl({ device_id: entry.device_id, step: 'end_terminal' }),
+    );
+
+    const pcToolsToast = (entry) => warnToast(
+      jt('remote.toast.pcTools', '{name} let Jenny use the browser or this PC.', { name: nameOf(entry) }), 'remote-pc-tools-' + entry.device_id,
+      'remote-stop-pc-tools', jt('remote.toast.stopPcTools', 'Stop it'), () => bridge.setFullControl({ device_id: entry.device_id, step: 'end_pc_tools' }),
+    );
+
+    function followLog(snapshot) {
+      const log = snapshot.full_control && Array.isArray(snapshot.full_control.log) ? snapshot.full_control.log : null;
+      if (!log) return;
+      const since = logSeen;
+      logSeen = log.reduce((newest, entry) => Math.max(newest, Number(entry.at) || 0), since || 0);
+      if (since === null) return;
+      const fresh = log.filter((entry) => entry.at > since);
+      const armed = fresh.find((entry) => entry.action === 'full_auto_arm');
+      if (armed) fullAutoToast(armed);
+      fresh.filter((entry) => entry.action === 'terminal_open').forEach(terminalToast);
+      fresh.filter((entry) => entry.action === 'pc_tools').forEach(pcToolsToast);
+    }
+
     function apply(snapshot) {
       if (!snapshot || typeof snapshot !== 'object') return;
       const devices = devicesOf(snapshot);
@@ -98,6 +136,7 @@
       last = snapshot;
       repaint();
       fresh.forEach(toastFor);
+      followLog(snapshot);
     }
 
     function onClick(event) {

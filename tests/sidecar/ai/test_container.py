@@ -60,6 +60,7 @@ def test_loopback_flag_reaches_builtin_server_and_mcp_connect_plan(tmp_path: Pat
 
 def test_default_mcp_servers_forward_connections(tmp_path: Path) -> None:
     from sidecar.ai.config import MCPServerConfig
+    from sidecar.ai.tools.builtins.connections import connections_engine
 
     config = RuntimeConfig(
         engine_type="openai-compatible",
@@ -77,8 +78,8 @@ def test_default_mcp_servers_forward_connections(tmp_path: Path) -> None:
     args = list(servers[0].args)
 
     assert args[args.index("--connections-enabled") + 1] == "1"
-    assert args[args.index("--connections-engine-type") + 1] == "openai-compatible"
-    assert args[args.index("--connections-engine-host") + 1] == "api.example.com"
+    assert not [arg for arg in args if arg.startswith("--connections-engine")]
+    assert connections_engine(config) == {"type": "openai-compatible", "host": "api.example.com"}
     server_index = args.index("--connections-mcp-server")
     assert args[server_index + 1 : server_index + 4] == ["research", "sse", "mcp.example.com"]
     assert "secret" not in " ".join(args)

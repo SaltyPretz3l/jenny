@@ -6,6 +6,7 @@ const {
   buildQuestionBatchTerminalMutation,
   clearActiveTurn,
   createManagedSessionLifecycleAdapter,
+  sessionTitleStillDefault,
   settleQuestionBatch,
 } = require('./chat-stream-session-lifecycle');
 const { settleTerminalMutation } = require('./chat-terminal-settlement-service');
@@ -15,7 +16,7 @@ const {
 } = require('./chat-stream-managed-runtime-completion');
 const { settleDeniedTerminal } = require('./chat-stream-managed-runtime-denial');
 const { commitMidTurnCompactionSnapshot } = require('./compaction-midturn-snapshot');
-const { INTERACTIVE_ERROR_CODES, STREAM_ERROR_CODES } = require('./error-codes');
+const { INTERACTIVE_ERROR_CODES, SIDECAR_TERMINAL_SUBCODES, STREAM_ERROR_CODES } = require('./error-codes');
 const {
   buildTerminalMessageExtras, completionEventFields, patchLastSegmentDiscardedDrafts,
 } = require('./chat-stream-discarded-drafts');
@@ -35,6 +36,8 @@ const { finishMidTurnMail, releaseMidTurnMailForStream, settleMidTurnMail } = re
 const { undrawnImagePromptFields } = require('./image-prompt-pin');
 const { releaseUserSteers } = require('./user-steer-mid-turn');
 const { persistMidTurnContextUsageFallback } = require('./live-context-usage');
+const { attachProjectHookNotice } = require('./project-hook-notice');
+const { withServedBy } = require('./message-author');
 
 function supportsManagedTerminalCoordinator(ctx) {
   return Boolean(
@@ -74,6 +77,7 @@ async function settleMutation(ctx, {
     };
   }
   // A linked child's reserved report: the marker rides this terminal patch, the conversion follows a durable settle.
+  mutation.messages = mutation.messages.map((message) => withServedBy(message, ctx.servedBy));
   const report = prepareTerminalReport(ctx, { kind, mutation, rendererPayload });
   if (report && !report.anchor && repairMessage?.role === 'assistant') repairMessage.terminal_report_message_id = report.messageId;
   // Mid-turn mail the model consumed (row 70 W2a) persists with this turn, after the rows it already
@@ -82,6 +86,7 @@ async function settleMutation(ctx, {
   releaseUserSteers(ctx, kind === 'cancelled' ? 'cancel' : 'terminal'); // before the terminal, so the renderer re-queues first
   ctx.service?.subagentControl?.invalidateStream?.(ctx.streamId, kind === 'cancelled' ? 'cancel' : 'terminal');
   if (mail.rows.length) mutation.messages = [...mail.rows, ...mutation.messages];
+  attachProjectHookNotice(ctx, { kind, mutation, timestamp }); // row 244: after the reply's own rows
   let settled;
   try {
     settled = await settleTerminalMutation(ctx.service, {
@@ -99,7 +104,8 @@ async function settleMutation(ctx, {
       messages: mutation.messages,
       toolRepairs: ctx.unfinishedToolRepairs,
       preferencePatch: mutation.preferencePatch,
-      title: mutation.title,
+      // The user may have renamed the chat while the reply ran.
+      title: mutation.title && sessionTitleStillDefault(ctx.service.sessionStore, ctx.resolvedSessionId) ? mutation.title : null,
       turnEventCollector: ctx.turnEventCollector,
     });
   } catch (error) {
@@ -333,7 +339,9 @@ function createTerminalResultError(ctx, status, terminalSubcode, message, errorC
   const normalizedSubcode = String(terminalSubcode || '').trim().toLowerCase();
   const defaultMessage = normalizedStatus === 'timeout' && normalizedSubcode === 'turn'
     ? 'Jenny reached the local turn working-time limit before it finished.'
-    : `Turn settled with terminal status ${normalizedStatus}.`;
+    : normalizedStatus === 'timeout' && normalizedSubcode === SIDECAR_TERMINAL_SUBCODES.APPROVAL_TIMEOUT
+      ? 'No answer in time, so the reply stopped.'
+      : `Turn settled with terminal status ${normalizedStatus}.`;
   const error = new Error(String(message || '').trim() || defaultMessage);
   error.category = ctx.sidecarErrorCategory || 'chat';
   error.status = normalizedStatus;

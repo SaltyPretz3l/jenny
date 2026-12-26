@@ -276,8 +276,9 @@ test('the stylesheets hide settled reasoning rows in answers and keep the live t
   // The disabled live header is a plain line.
   assertDeclares(css, `${answers} .reasoning-row-header:disabled`, { cursor: 'default', background: 'transparent', color: 'var(--text-secondary)' });
   assert.deepEqual(css.rulesMatching(/data-transcript-view="everything"/).map((rule) => rule.selector), [], 'Everything needs no rules');
-  // Row 206: the Thinking view's folded turn has rules of its own, and every one of them is about the steps heading.
+  // Row 206: the Thinking view's folded turn has rules of its own, and every one of them is about the steps heading
+  // or a row the heading marks (data-ledger-edge, row 268).
   // This is a claim about the rail sheet's own rules: the activity-row and machinery sheets style the live Thinking view.
   const thinkingRules = css.rulesMatching(/data-transcript-view="thinking"/, { sheet: 'chat-thread-rail.css' });
-  assert.ok(thinkingRules.length > 0 && thinkingRules.every((rule) => rule.selectors.every((part) => part.includes('[data-row-kind="work_ledger"]'))));
+  assert.ok(thinkingRules.length > 0 && thinkingRules.every((rule) => rule.selectors.every((part) => /\[data-(row-kind="work_ledger"|ledger-edge="true")\]/.test(part))));
 });

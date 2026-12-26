@@ -219,11 +219,22 @@ test('a reader sees New board, rename and Delete disabled with the source senten
   assert.equal(state()[2][1], writer.whyNot('delete'));
 });
 
+test('a reader of a full team project is told they can only look, not to delete a board', async (t) => {
+  const list = host.listAnswer({ projects: [host.project(PROJECT, 'jenny-site', 'reader')] });
+  const m = await mount(t, { boards: Array.from({ length: 20 }, (_v, i) => teamBoard(i + 1, 'Plan ' + i)), answers: { projectList: list } });
+  await pickTeam(m, 'jenny-site');
+  const create = m.q('[data-wb-action="view:new-board"]');
+  assert.deepEqual([create.disabled, create.title], [true, m.page.getTeamSource().whyNot('create')]);
+  const count = m.q('.board-list__foot:not([data-board-team-foot])');
+  assert.deepEqual([count.textContent, count.title], ['20 of 20 boards', '']);
+});
+
 test('a team project shows the host-can-read line; the member own project does not', async (t) => {
   const m = await mount(t);
   assert.equal(m.q('[data-board-team-foot]'), null);
   await pickTeam(m);
-  assert.equal(m.q('[data-board-team-foot]').textContent, `Shared with the members of ${iso('jenny-site')}. The host can read it.`);
+  assert.equal(m.q('[data-board-team-foot]').textContent, 'Shared. Host can read.');
+  assert.equal(m.q('[data-board-team-foot]').title, `Shared with the members of ${iso('jenny-site')}. The host can read it.`);
   assert.equal(m.q('.board-list__foot:not([data-board-team-foot])').textContent.includes('boards'), true, 'the count line stays');
   await openMenu(m);
   await choose(m, 'General');
@@ -383,7 +394,7 @@ test('the six board sentences of a project Activity, singular and plural', async
     const view = createActivity({ teamId: TEAM, projectId: PROJECT, call: async () => ({ ok: true, entries, next_cursor: null }), nameOf: (id) => names[id] || '', conversationTitle: () => '',
       timeText: () => '', errorText: () => '', onChange() {} });
     await flush();
-    return [...view.html().matchAll(/<span dir="auto">([^<]*)<\/span>/g)].map((x) => x[1]).reverse();
+    return [...view.rows().activity.body.matchAll(/<span dir="auto">([^<]*)<\/span>/g)].map((x) => x[1]).reverse();
   };
   assert.deepEqual(await lines(entry(1, 'board_deleted', {}), entry(2, 'board_restored', {}), entry(3, 'board_batch_reverted', {}), entry(4, 'board_bulk_removed', { items: 1 }), entry(5, 'board_bulk_removed', { items: 3 })), [
     'Dot deleted a board', 'Dot restored a board', 'Dot took back a change on a board', 'Dot removed 1 item from a board', 'Dot removed 3 items from a board']);
@@ -402,7 +413,7 @@ test('hostile team, project, member and board names appear as text and make no e
   assert.deepEqual([heads(m), items(m).at(-1).textContent.trim()], [['My projects', `${iso(evil)} team`], evil]);
   await choose(m, evil);
   assert.deepEqual([m.heading().textContent, m.names()], [`${evil}${evil} team`, [evil]]);
-  assert.equal(m.q('[data-board-team-foot]').textContent, `Shared with the members of ${iso(evil)}. The host can read it.`);
+  assert.equal(m.q('[data-board-team-foot]').title, `Shared with the members of ${iso(evil)}. The host can read it.`);
   assert.equal(m.qa('img').length, 0, 'no element was made from a name');
 });
 

@@ -128,6 +128,7 @@ function deriveChildView(facts = {}) {
     const retryable = failedTurnId && failedTurnId === newestTurnId && assistant?.turn_id === failedTurnId;
     if (retryable && typeof assistant.id === 'string' && assistant.id) view.retry = { message_id: assistant.id };
   }
+  if (phase === 'stopped' && assistant?.resumable_stop === 'output_length') view.cut_off = true; // a reply too long, not a turn budget
   if (phase === 'reported' || phase === 'stopped' || phase === 'failed') {
     let reply;
     try { reply = text(facts.readReplyTurnId?.(assistant?.terminal_report_message_id)); } catch { reply = ''; }

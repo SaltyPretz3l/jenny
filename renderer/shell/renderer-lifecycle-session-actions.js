@@ -12,6 +12,7 @@
   }
   root.rendererLifecycleSessionActions = factory();
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   function createLocalDraftSessionId() { return `session_local_${Date.now()}_${Math.random().toString(16).slice(2, 10)}`; }
 
   function createLifecycleSessionActions(deps) {
@@ -75,7 +76,10 @@
           local_draft: true,
         }, { prepend: true });
         fwd.setSessionMessages(sessionId, [], `session_${sessionId}`);
+        // The box belongs to the chat being left: what it holds now (a queued send cleared it) is that chat's draft.
+        getComposerSessionStateController()?.captureActive(previousCurrentSessionId, 'session_create');
         state.currentSessionId = sessionId;
+        getComposerSessionStateController()?.restoreForSession(sessionId);
         state.runtimeDraft = {
           preferredModel: runtimePreferences.preferredModel,
           reasoningEffort: runtimePreferences.reasoningEffort,
@@ -184,6 +188,7 @@
         if (deleteResult && typeof deleteResult === 'object'
           && Object.prototype.hasOwnProperty.call(deleteResult, 'deleted') && deleteResult.deleted !== true) {
           if (options.onlyIfIdle === true) return deleteResult;
+          if (deleteResult.reason === 'helper_worktrees') throw new Error(jt('sidebar.sessionActions.helperEditsArrived', 'A helper of this chat has new edits, so the chat was kept. Delete it again to choose what happens to them.'));
           throw new Error('Session could not be deleted because the session store refused the delete request.');
         }
       }
@@ -201,10 +206,27 @@
     return { handleCreateSession, handleRenameSession, handleDeleteSession, forgetDeletedSession };
   }
 
+  // A chat moved into a project can still hold scratch files: what Make project could not move safely.
+  const mayHoldScratch = (summary, isPrimary) => Boolean(summary)
+    && !isPrimary(summary) && summary.session_type !== 'plugin' && !summary.team_id;
+
   function isGeneralPersonalSession(summary, isPrimary) {
-    if (!summary || isPrimary(summary) || summary.session_type === 'plugin' || summary.team_id) return false;
+    if (!mayHoldScratch(summary, isPrimary)) return false;
     const pid = String(summary.project_id || '').trim();
     return !pid || pid === 'general' || pid === 'project_general';
+  }
+
+  async function saveScratchFiles({ api, sessionId, showToastMessage, TOAST_SOURCE, jt, actions }) {
+    const exported = await Promise.resolve().then(() => api.exportGeneralScratch?.({ session_id: sessionId })).catch(() => null);
+    if (!exported?.ok) {
+      if (!exported?.canceled && exported?.reason !== 'canceled') {
+        showToastMessage(exported?.message || jt('sidebar.sessionActions.saveFilesFailed', 'Could not save files; chat was kept.'), { tone: 'warning', source: TOAST_SOURCE.sessionAction });
+      }
+      return;
+    }
+    showToastMessage(jt('sidebar.sessionActions.saveFilesDone', 'Saved {count} file(s).', { count: exported.exportedCount || 0 }), {
+      tone: 'info', source: TOAST_SOURCE.sessionAction, ...(actions ? { actions } : {}),
+    });
   }
 
   async function makeProjectFromSession({
@@ -227,9 +249,21 @@
         await Promise.resolve(refreshSessions?.()).catch(() => {});
         const projectName = result.project?.name || jt('common.project', 'Project');
         const message = result.recoveryDir
-          ? jt('sidebar.sessionActions.makeProjectDoneRecovery', 'Moved into project “{name}”. Some modified files were kept safely in scratch.', { name: projectName })
+          ? jt('sidebar.sessionActions.makeProjectDoneRecovery', 'Moved into project “{name}”. Some files changed during the move, so their originals were kept. Save them to compare.', { name: projectName })
           : jt('sidebar.sessionActions.makeProjectDone', 'Moved into project “{name}”.', { name: projectName });
-        showToastMessage(message, { tone: 'info', source: TOAST_SOURCE.sessionAction });
+        showToastMessage(message, {
+          tone: result.recoveryDir ? 'warning' : 'info',
+          source: TOAST_SOURCE.sessionAction,
+          ...(result.recoveryDir && typeof api.exportGeneralScratch === 'function' ? {
+            durationMs: 15000,
+            actions: [{
+              id: 'scratch-save-kept',
+              label: jt('sidebar.sessionActions.saveFiles', 'Save files'),
+              kind: 'primary',
+              onClick: () => saveScratchFiles({ api, sessionId, showToastMessage, TOAST_SOURCE, jt }),
+            }],
+          } : {}),
+        });
       } catch (error) {
         showSessionActionError(error, jt('sidebar.sessionActions.makeProjectFailedTitle', 'Make Project Failed'));
       }
@@ -246,7 +280,7 @@
             {
               title: jt('sidebar.sessionActions.makeProject', 'Make project'),
               tone: 'info',
-              durationMs: 12000,
+              sticky: true, // a question: it waits for an answer, and closing it means not now
               source: TOAST_SOURCE.sessionAction,
               dedupeKey: `${TOAST_SOURCE.sessionAction}:make-project:${sessionId}`,
               actions: [{
@@ -264,6 +298,41 @@
       }
     }
     await runPromote();
+  }
+
+  // Row 257 Wave 4: a chat whose writing helpers left edits nobody dealt with is deleted only after the owner says what becomes of
+  // them. -> true when it asked (or is asking) and will call `proceedDelete({ helperWorktrees })` itself; false when there is nothing to ask.
+  const helperEditsDialogs = new WeakMap();
+  function promptHelperEditsBeforeDelete({ sessionId, state, windowRef, jt, jtn, appendClientLog, proceedDelete }) {
+    const api = windowRef.jennyShell?.subagentControl;
+    if (typeof api?.listHelpers !== 'function' || state.features?.featureFlags?.subagent_write_helpers === false) return false;
+    void (async () => {
+      const listed = await Promise.resolve().then(() => api.listHelpers({ sessionId })).catch(() => null);
+      const waiting = (Array.isArray(listed?.helpers) ? listed.helpers : []).filter((row) => row?.write?.kind === 'worktree' && !row.write.outcome).length;
+      // Nothing waits, or the list could not be read: the delete itself still refuses while edits wait.
+      if (!waiting) { proceedDelete({ helperWorktrees: 'ask' }); return; }
+      const doc = windowRef.document;
+      let dialog = helperEditsDialogs.get(doc);
+      const factory = windowRef.rendererIdeConfirmDialog?.createIdeConfirmDialog;
+      const overlay = windowRef.inventoryHelpOverlay?.createHelpOverlay;
+      if (!dialog && factory && overlay) {
+        dialog = factory({ document: doc, actionButton: windowRef.inventoryActionButton, helpOverlayFactory: overlay, hostId: 'deleteHelperEditsOverlay' });
+        helperEditsDialogs.set(doc, dialog);
+      }
+      const choice = dialog ? await dialog.choose({
+        title: jt('sidebar.sessionActions.helperEditsTitle', 'Helper edits are waiting'),
+        message: jtn('sidebar.sessionActions.helperEditsMessage', waiting, { count: waiting },
+          '{count} helper of this chat has edits you have not merged. They are on their own copy of the project.',
+          '{count} helpers of this chat have edits you have not merged. They are on their own copies of the project.'),
+        choices: [
+          { action: 'keep', label: jt('sidebar.sessionActions.helperEditsKeep', 'Keep worktrees on disk'), variant: 'primary' },
+          { action: 'discard', label: jt('sidebar.sessionActions.helperEditsDiscard', 'Discard edits and delete'), variant: 'danger' },
+        ],
+      }) : 'cancel';
+      if (choice === 'keep' || choice === 'discard') proceedDelete({ helperWorktrees: choice });
+      else appendClientLog('INFO', 'sessions.delete_canceled_helper_edits', { sessionId });
+    })();
+    return true;
   }
 
   function promptScratchBeforeDelete({ sessionId, windowRef, showToastMessage, TOAST_SOURCE, jt, proceedDelete }) {
@@ -295,16 +364,8 @@
                 label: jt('sidebar.sessionActions.saveFiles', 'Save files'),
                 kind: 'primary',
                 onClick: async () => {
-                  const exported = await api.exportGeneralScratch?.({ session_id: sessionId });
-                  if (!exported?.ok) {
-                    if (!exported?.canceled && exported?.reason !== 'canceled') {
-                      showToastMessage(exported?.message || jt('sidebar.sessionActions.saveFilesFailed', 'Could not save files; chat was kept.'), { tone: 'warning', source: TOAST_SOURCE.sessionAction });
-                    }
-                    return;
-                  }
-                  showToastMessage(jt('sidebar.sessionActions.saveFilesDone', 'Saved {count} file(s).', { count: exported.exportedCount || count }), {
-                    tone: 'info',
-                    source: TOAST_SOURCE.sessionAction,
+                  await saveScratchFiles({
+                    api, sessionId, showToastMessage, TOAST_SOURCE, jt,
                     actions: [{
                       id: 'scratch-delete-after-save',
                       label: jt('sidebar.sessionActions.deleteChat', 'Delete chat'),
@@ -379,7 +440,9 @@
   return {
     createLifecycleSessionActions,
     isGeneralPersonalSession,
+    mayHoldScratch,
     makeProjectFromSession,
+    promptHelperEditsBeforeDelete,
     promptScratchBeforeDelete,
     sweepEmptyChats,
   };

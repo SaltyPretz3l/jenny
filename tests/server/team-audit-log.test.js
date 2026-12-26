@@ -150,7 +150,7 @@ test('an unreadable or invalid audit log is never rewritten and refuses appends'
   const cases = [
     Buffer.from([0x00, 0xff, 0x80]),
     '[]',
-    JSON.stringify({ schema_version: 9, floor_seq: 1, next_seq: 1, entries: [] }),
+    JSON.stringify({ schema_version: 10, floor_seq: 1, next_seq: 1, entries: [] }),
     JSON.stringify({ schema_version: 1, floor_seq: 1, next_seq: 1, entries: [], extra: true }),
     JSON.stringify({ schema_version: 1, floor_seq: 1, next_seq: 2, entries: [{ seq: 1 }] }),
     JSON.stringify({ schema_version: 1, floor_seq: 3, next_seq: 2, entries: [] }),
@@ -175,7 +175,7 @@ test('a broken audit log refuses member mutations and leaves the member store un
   const store = fx.openStore();
   const owner = await fx.bootstrapOwner(store);
   const before = fs.readFileSync(fx.memberFile);
-  const garbage = Buffer.from(JSON.stringify({ schema_version: 9, floor_seq: 1, next_seq: 1, entries: [] }));
+  const garbage = Buffer.from(JSON.stringify({ schema_version: 10, floor_seq: 1, next_seq: 1, entries: [] }));
   fs.writeFileSync(fx.auditFile, garbage);
   const broken = fx.openStore();
   const result = await broken.createInvite({
@@ -577,8 +577,8 @@ test('a schema 5 audit file loads and is written as schema 6; an older one holdi
     seq: 1, at: 1, kind, actor_member_id: null, subject_member_id: null, subject_device_id: null,
     name: null, detail: null, store_rev: 3, applied: true, project_id: null,
   });
-  assert.equal(AUDIT_SCHEMA_VERSION, 8); // schema 7 (row 226): team-channel-briefs.test.js; 8 (row 145): team-execution-commands.test.js
-  assert.deepEqual(PAIR_AUDIT_KINDS, ['pair_opened', 'pair_used', 'pair_refused']);
+  assert.equal(AUDIT_SCHEMA_VERSION, 9); // schema 7 (row 226): team-channel-briefs.test.js; 8 (row 145): team-execution-commands.test.js
+  assert.deepEqual(PAIR_AUDIT_KINDS, ['pair_opened', 'pair_used', 'pair_refused', 'pair_handed_over']);
   const fx = createFixture(t);
   fs.writeFileSync(fx.auditFile, JSON.stringify({ schema_version: 5, floor_seq: 1, next_seq: 2,
     entries: [stored('chat_channel_deleted')] }));

@@ -225,6 +225,7 @@ def test_cancelling_one_concurrent_call_does_not_abort_sibling_call(
     transport = _builtin_transport(tmp_path)
     slow_cancel = _CancelHandle()
     sibling_outcome: dict[str, Any] = {}
+    waiting = threading.Event()
 
     def run_slow() -> None:
         try:
@@ -243,6 +244,7 @@ def test_cancelling_one_concurrent_call_does_not_abort_sibling_call(
                 "run_command",
                 {"command": f'"{sys.executable}" sibling.py', "timeout_seconds": 20},
                 timeout_seconds=20.0,
+                on_output_chunk=lambda chunk: waiting.set() if "workspace_busy_waiting" in str(chunk) else None,
             )
         except Exception as error:  # noqa: BLE001
             sibling_outcome["error"] = error
@@ -261,7 +263,7 @@ def test_cancelling_one_concurrent_call_does_not_abort_sibling_call(
 
         sibling_thread = threading.Thread(target=run_sibling, daemon=True)
         sibling_thread.start()
-        time.sleep(0.1)
+        assert waiting.wait(timeout=5), "no queue notice while the sibling held the workspace"
         slow_cancel.cancel()
 
         sibling_thread.join(timeout=15.0)
@@ -310,11 +312,13 @@ def test_workspace_commands_queue_with_edits_without_using_waiter_threads(tmp_pa
     # JB-185 / JB-189: exercise production key path (root_path & general_scratch_root with WorkspaceGuard(None)).
     scheduled = []
     completed = []
+    waiting = []
     cancelled_ids = []
     executor = SimpleNamespace(submit=lambda fn, arg: scheduled.append((fn, arg)))
     queue = MutationQueue(
         executor,
         lambda item: completed.append(item["id"]),
+        on_waiting=lambda request_id, _tool: waiting.append(request_id),
         on_cancelled=lambda item: cancelled_ids.append(item["id"]),
     )
     tools = {
@@ -336,6 +340,7 @@ def test_workspace_commands_queue_with_edits_without_using_waiter_threads(tmp_pa
     queue.submit({"id": "scratch-2", "params": {"name": "edit_file", "arguments": dict(ctx_scratch)}}, tools, legacy)
     queue.submit({"id": "py", "params": {"name": "python_execute", "arguments": dict(ctx_a)}}, tools, legacy)
 
+    assert waiting == ["a-edit-1", "a-edit-cancel", "scratch-2"]
     # JB-185: cancel a queued item before the drain reaches it.
     assert queue.cancel_request("a-edit-cancel") is True
     assert queue.cancel_request("nonexistent") is False
@@ -350,3 +355,109 @@ def test_workspace_commands_queue_with_edits_without_using_waiter_threads(tmp_pa
     assert completed.index("a-cmd") < completed.index("a-edit-1")
     assert completed.index("scratch-1") < completed.index("scratch-2")
     assert set(completed) == {"a-cmd", "a-edit-1", "a-readonly", "b-edit", "scratch-1", "scratch-2", "py"}
+
+
+def _queue_tools_and_context(tmp_path: Path) -> tuple[Any, dict[str, Any], Any, dict[str, Any]]:
+    from types import SimpleNamespace
+
+    from sidecar.ai.mcp.builtin_request_scope import TRUSTED_EXECUTION_CONTEXT_KEY
+    from sidecar.ai.tools.workspace import WorkspaceGuard
+
+    root = tmp_path / "proj"
+    root.mkdir()
+    tools = {"edit_file": SimpleNamespace(name="edit_file", side_effecting=True)}
+    return (
+        tools,
+        {TRUSTED_EXECUTION_CONTEXT_KEY: {"root_path": str(root)}},
+        WorkspaceGuard(None),
+        {},
+    )
+
+
+def test_jb223_queued_mutation_expires_with_busy_error_after_wait_limit(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from sidecar.ai.mcp.builtin_server_io import (
+        WORKSPACE_WAIT_LIMIT_SECONDS,
+        MutationQueue,
+    )
+
+    assert WORKSPACE_WAIT_LIMIT_SECONDS == 120.0
+    tools, ctx, legacy, _ = _queue_tools_and_context(tmp_path)
+    scheduled: list[Any] = []
+    completed: list[str] = []
+    expired: list[str] = []
+    expired_event = threading.Event()
+
+    def on_expired(item: dict[str, Any]) -> None:
+        expired.append(item["id"])
+        expired_event.set()
+
+    queue = MutationQueue(
+        SimpleNamespace(submit=lambda fn, arg: scheduled.append((fn, arg))),
+        lambda item: completed.append(item["id"]),
+        on_expired=on_expired,
+        wait_limit_seconds=0.05,
+    )
+    queue.submit({"id": "first", "params": {"name": "edit_file", "arguments": dict(ctx)}}, tools, legacy)
+    queue.submit({"id": "second", "params": {"name": "edit_file", "arguments": dict(ctx)}}, tools, legacy)
+    # The first drain never started (the workspace is busy); the second must not wait forever.
+    assert expired_event.wait(timeout=5.0)
+    assert expired == ["second"]
+    for fn, arg in scheduled:
+        fn(arg)
+    assert completed == ["first"]
+    assert queue.pending == {}
+
+
+def test_jb223_queue_drain_cancels_expiry_timers_for_items_it_reaches(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from sidecar.ai.mcp.builtin_server_io import MutationQueue
+
+    tools, ctx, legacy, _ = _queue_tools_and_context(tmp_path)
+    scheduled: list[Any] = []
+    expired: list[str] = []
+    queue = MutationQueue(
+        SimpleNamespace(submit=lambda fn, arg: scheduled.append((fn, arg))),
+        lambda _item: None,
+        on_expired=lambda item: expired.append(item["id"]),
+        wait_limit_seconds=0.3,
+    )
+    for name in ("a", "b", "c"):
+        queue.submit({"id": name, "params": {"name": "edit_file", "arguments": dict(ctx)}}, tools, legacy)
+    for fn, arg in scheduled:
+        fn(arg)
+    time.sleep(0.5)
+    assert expired == []
+    assert queue.timers == {}
+
+
+def test_jb223_busy_error_and_waiting_notice_are_structured(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+
+    from sidecar.ai.mcp import builtin_server_protocol as protocol
+
+    lines: list[str] = []
+    monkeypatch.setattr(protocol, "write_protocol_line", lines.append)
+    protocol._report_wait("req-1", "edit_file")
+    notification = json.loads(lines[0])
+    assert notification["method"] == protocol.OUTPUT_CHUNK_NOTIFICATION_METHOD
+    partial = notification["params"]["partial"]
+    assert partial.startswith(protocol.PROGRESS_NOTICE_PREFIX)
+    notice = json.loads(partial[len(protocol.PROGRESS_NOTICE_PREFIX):])
+    assert notice == {
+        "code": "workspace_busy_waiting",
+        "params": {"tool": "edit_file", "waited_seconds": 0, "limit_seconds": 120},
+    }
+    assert "Waiting for another" not in partial
+
+    response = protocol.queued_busy_response({"id": "req-2"})
+    data = response["error"]["data"]
+    assert response["id"] == "req-2"
+    assert data["code"] == "CMP-TOOL-0008"
+    assert data["retryable"] is True
+    assert data["completion_status"] == "not_started"
+    assert data["reason"] == "workspace_busy_timeout"

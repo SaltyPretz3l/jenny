@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from sidecar.ai.context.context_io import read_bounded_context_text
+from sidecar.ai.context.context_io import discover_skill_files, read_bounded_context_text
+from tests.sidecar._platform_skips import make_dir_link
 
 
 def test_non_regular_entry_is_rejected_before_open(
@@ -33,3 +34,26 @@ def test_non_regular_entry_is_rejected_before_open(
     assert result.text is None
     assert result.reason == "not_regular_file"
     assert opened == []
+
+
+@pytest.mark.parametrize("linked", [".jenny", ".jenny/skills"])
+def test_discovery_skips_a_project_skills_folder_reached_through_a_link(
+    tmp_path: Path, linked: str
+) -> None:
+    project = tmp_path / "project"
+    outside = tmp_path / "outside"
+    planted = (outside / "skills" if linked == ".jenny" else outside) / "planted"
+    planted.mkdir(parents=True)
+    (planted / "SKILL.md").write_text("outside", encoding="utf-8")
+    project.mkdir()
+    if linked == ".jenny/skills":
+        (project / ".jenny").mkdir()
+    make_dir_link(project / linked, outside)
+
+    found = discover_skill_files(
+        project / ".jenny" / "skills",
+        max_depth=8, max_entries=64, max_files=8, max_seconds=5.0,
+    )
+
+    assert found.files == ()
+    assert found.truncation_reasons == ("unsafe_scope_root",)

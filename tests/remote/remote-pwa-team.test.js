@@ -44,6 +44,7 @@ const PROJECTS = {
 const APPROVAL = {
   approval_id: 'appr_1', decision_revision: 'drev_1', stream_id: 'stream_1', call_id: 'call_1', tool_name: 'write_file', summary: 'Write notes.md', asked_by: 'Ana', parked: false, can_answer: true, second_eyes: false,
   exact: { fields: [{ name: 'path', text: 'notes.md' }, { name: 'content', text: 'hello' }], complete: true },
+  display_digest: 'c'.repeat(64),
 };
 
 const msg = (id, role, text, extra = {}) => ({ message_id: id, role, created_at: '2026-12-09T10:00:00Z', text, ...extra });
@@ -305,11 +306,13 @@ test('a team approval shows what Jenny wants and who asked, and Allow once sends
   await settle();
   assert.deepEqual(r.ops().map((call) => [call.operation, call.params]), [['team.project.approval.resolve', {
     team_id: TEAM, session_id: SESSION, stream_id: 'stream_1', approval_id: 'appr_1', decision_revision: 'drev_1', decision: 'approve_once',
+    display_digest: 'c'.repeat(64),
   }]]);
   const deny = await approvalRig(APPROVAL);
   deny.q('[data-action="deny"]').click();
   await settle();
   assert.equal(deny.ops()[0].params.decision, 'deny');
+  assert.equal(deny.ops()[0].params.display_digest, 'c'.repeat(64), 'the digest of what was shown goes back with either answer');
   assert.equal('guidance' in deny.ops()[0].params, false);
 });
 
@@ -464,17 +467,26 @@ function appRig({ teams = [TEAM_ROW], make = createApp } = {}) {
   };
 }
 
-test('the Team tab carries the unread count and follows team_state; the header names the team', async () => {
+// The places behind the PC-name pill, read from its sheet, which is closed again.
+function places(r) {
+  if (r.q('.rp-pcpill').hidden) r.q('.rp-col--list [data-action="back"]').click();
+  r.q('[data-action="places"]').click();
+  const names = [...r.q('.rp-sheet').querySelectorAll('[data-stop]')].map((node) => node.getAttribute('data-stop'));
+  r.q('[data-action="sheet-close"]').click();
+  return names;
+}
+
+test('the pill carries the unread count and follows team_state; the header names the team', async () => {
   const r = appRig();
   await r.app.start();
   await settle();
-  assert.equal(r.q('.rp-tabs [data-stop="team"] .rp-count').textContent, '5');
+  assert.equal(r.q('.rp-pcpill .rp-count').textContent, '5');
   assert.equal(r.q('.rp-col--list [data-role="title"]').textContent.trim().startsWith('Crew'), true);
   assert.equal(r.q('.rp-col--list .rp-sub').textContent, 'You can write');
   r.emit('team_state', { teams: [{ ...TEAM_ROW, unread_count: 0 }] });
-  assert.equal(r.q('.rp-tabs [data-stop="team"] .rp-count'), null);
+  assert.equal(r.q('.rp-pcpill .rp-count'), null);
   r.emit('team_state', { teams: [{ ...TEAM_ROW, unread_count: 120 }] });
-  assert.equal(r.q('.rp-tabs [data-stop="team"] .rp-count').textContent, '99');
+  assert.equal(r.q('.rp-pcpill .rp-count').textContent, '99');
 });
 
 test('a row opens the room, and the room reads the channel', async () => {
@@ -488,21 +500,20 @@ test('a row opens the room, and the room reads the channel', async () => {
   assert.equal(r.q('.rp-col--detail [data-role="title"]').textContent, 'Team');
 });
 
-test('the Team tab appears when the first team arrives after the page loaded, and goes when the last one leaves', async () => {
+test('Team becomes a place when the first team arrives after the page loaded, and goes when the last one leaves', async () => {
   const r = appRig({ teams: [] });
   await r.app.start();
   await settle();
-  assert.equal(r.q('.rp-tabs [data-stop="team"]'), null);
+  assert.deepEqual(places(r), ['chats', 'home', 'project-files', 'boards', 'settings']);
   r.emit('team_state', { teams: [TEAM_ROW] });
-  assert.deepEqual([...r.q('.rp-tabs').querySelectorAll('[data-stop]')].map((node) => node.getAttribute('data-stop')), ['chats', 'team', 'settings']);
-  assert.equal(r.q('.rp-tabs [data-stop="team"] .rp-count').textContent, '5');
-  assert.equal(r.q('.rp-tabs__bar').style.getPropertyValue('--rp-tab-count'), '3');
-  r.q('.rp-tabs [data-stop="team"]').click();
+  assert.deepEqual(places(r), ['chats', 'team', 'home', 'project-files', 'boards', 'settings']);
+  assert.equal(r.q('.rp-pcpill .rp-count').textContent, '5');
+  r.app.go('team');
   await settle();
-  assert.equal(r.q('.rp-tabs [aria-current="page"]').getAttribute('data-stop'), 'team');
+  assert.equal(r.q('.rp-pcpill').hidden, true, 'on Team');
   r.emit('team_state', { teams: [] });
-  assert.deepEqual([...r.q('.rp-tabs').querySelectorAll('[data-stop]')].map((node) => node.getAttribute('data-stop')), ['chats', 'settings']);
-  assert.equal(r.q('.rp-tabs [aria-current="page"]').getAttribute('data-stop'), 'chats', 'the page leaves a Team stop that no longer has a tab');
+  assert.equal(r.q('.rp-pcpill').hidden, false, 'the page leaves a Team that is no longer there');
+  assert.deepEqual(places(r), ['chats', 'home', 'project-files', 'boards', 'settings']);
 });
 
 test('signing out clears the team scroll memory and drops the state subscription of the signed-in page', async () => {

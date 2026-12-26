@@ -7,7 +7,8 @@ const { classify, validSessionId, isPlainObject } = require('../../chat-messagin
 const { validateBody } = require('../../backend/session-message-envelope');
 const { manifestSchema } = require('./tool-result');
 const { RULE_DENIED_MESSAGE } = require('../../primary-action-rules');
-const { sessionRunMode } = require('../../backend/action-rule-gate');
+const { messageRule } = require('../../backend/action-rule-gate');
+const { turnProtocolClient, turnView } = require('../../backend/turn-stack-slot');
 
 const ACTION_KEYS = Object.freeze({
   list_targets: ['action'], read: ['action', 'message_id'],
@@ -53,13 +54,9 @@ function failure(action, reason) {
 }
 
 // Row 87 D3: the user's standing rule for this Jenny-chat send ({effect, rule_id}) or null. Never throws.
-function messageRule(input, context, live) {
+function standingRule(input, context, live) {
   try {
-    const service = context.backendService;
-    return service?.primaryActionRules?.match?.({
-      action: 'message', sessionId: live.sessionId, turnId: live.turnId,
-      target: { session_id: input.destination_session_id }, runMode: sessionRunMode(service, live.sessionId),
-    }) || null;
+    return messageRule(context.backendService, { ...live, destinationId: input.destination_session_id });
   } catch (_error) { return null; }
 }
 
@@ -113,15 +110,17 @@ async function send(input, context, service, live) {
     return failure('send', prepared.state === 'cancelled' ? 'authorization_required' : 'stale_operation');
   }
   const operation = { sourceSessionId: live.sessionId, operationId: prepared.operation_id };
-  const rule = messageRule(input, context, live);
+  const rule = standingRule(input, context, live);
   if (rule?.effect === 'deny') {
     try { await service.agentCancel(operation); } catch (_error) { /* Still report the rule's refusal. */ }
     try { context.backendService?.primaryChatControls?.recordRuleDenied?.(rule.rule_id); } catch (_error) { /* Activity only */ }
     return result('send', { ok: false, reason: classify('rule_denied').reason, message: RULE_DENIED_MESSAGE });
   }
   // An ask rule always shows the card, even over a live grant; an allow rule defers to a live grant.
+  // Row 257 1D: the chat's own live helper needs no card (accept re-checks it still is one).
   const grantId = rule?.effect === 'ask' ? null : prepared.grant?.grant_id;
-  const authorization = grantId ? { kind: 'grant', grant_id: grantId }
+  const ownHelper = rule?.effect !== 'ask' && prepared.own_helper === true;
+  const authorization = ownHelper ? { kind: 'own_helper' } : grantId ? { kind: 'grant', grant_id: grantId }
     : rule?.effect === 'allow' ? { kind: 'rule', rule_id: rule.rule_id } : await askOnce(input, context, prepared);
   let sent = await sendAuthorized(service, operation, context, authorization);
   // A rule refused at accept (cap reached, no longer live) left the SAME operation prepared: ask with the card.
@@ -143,7 +142,8 @@ module.exports = {
   async execute(input, context = {}) {
     if (!validInput(input)) return failure(input?.action, 'invalid_request');
     const action = input.action;
-    if (!supportsSessionMessageContext(context.backendService?.sidecarClient)) return failure(action, 'unsupported');
+    const backend = context.backendService;
+    if (!supportsSessionMessageContext(turnProtocolClient(backend, turnView(backend, context.streamId)))) return failure(action, 'unsupported');
     const live = checkLiveCall(context);
     if (!live.ok || !context.callId) return failure(action, 'stale_operation');
     if (action === 'send' && (context.readOnly || context.planMode)) return failure(action, 'authorization_required');
@@ -162,6 +162,7 @@ module.exports = {
       }
       return result(action, { ok: true, targets: response.targets.map(target => ({
         ...destinationView(target), free_form_allowed: target.free_form_allowed === true,
+        ...(target.own_helper === true ? { helper: true } : {}),
         grant: target.grant ? { expires_at: target.grant.expires_at, remaining_sends: target.grant.remaining_sends } : null,
       })) });
     } catch (_error) { return failure(action, 'unavailable'); }

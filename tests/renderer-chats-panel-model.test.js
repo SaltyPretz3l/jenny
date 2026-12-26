@@ -241,3 +241,13 @@ test('project mode at 5,000 chats across 20 projects mounts five roots a project
   // About 6 ms measured on the owner's machine; the budget only catches a quadratic regression.
   assert.ok(elapsedMs < 250, `project-mode model took ${elapsedMs.toFixed(1)} ms`);
 });
+
+test('row 261: on a new profile an untouched project is closed unless it is the active one; a stored choice wins', () => {
+  const closed = (options) => Object.fromEntries(projectGroups(build(TWO_PROJECTS, options)).map((g) => [g.projectId, g.collapsed]));
+  const fresh = { freshProfile: true, currentProjectId: 'p_a' };
+  assert.deepEqual(closed(fresh), { p_a: false, p_b: true, [GENERAL]: true });
+  assert.deepEqual(closed({ ...fresh, collapsedProjects: { p_a: true, p_b: false } }), { p_a: true, p_b: false, [GENERAL]: true });
+  assert.deepEqual(closed({ ...fresh, query: 'chat' }), { p_a: false, p_b: false, [GENERAL]: false }, 'search opens everything');
+  assert.deepEqual(closed({ currentProjectId: 'p_a' }), { p_a: false, p_b: false, [GENERAL]: false }, 'an existing profile is unchanged');
+  assert.deepEqual(closed({ currentProjectId: 'p_a', freshProfile: false, collapsedProjects: { p_b: true } }), { p_a: false, p_b: true, [GENERAL]: false });
+});

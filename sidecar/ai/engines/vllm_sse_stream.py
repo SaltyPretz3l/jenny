@@ -44,7 +44,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("sidecar.ai.engines.vllm_engine_generation")
 
-_SSE_DATA_PREFIX = "data: "
+# The space after "data:" is optional in SSE; json.loads and the [DONE] check strip it.
+_SSE_DATA_PREFIX = "data:"
 _SSE_DONE_SENTINEL = "[DONE]"
 _MAX_PREFILL_CONTEXT_TOKENS = 1_048_576
 

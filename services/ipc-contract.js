@@ -137,22 +137,20 @@ function registerIpcInvokeHandlers(
       throw new TypeError(`Jenny IPC bridge handler for "${methodPath}" must be a function.`);
     }
     const channel = getBridgeChannel(methodPath, 'invoke');
-    const registeredHandler = typeof authorize === 'function'
-      ? (event, ...args) => {
-          let allowed = false;
-          try {
-            allowed = authorize(event, { methodPath, channel }) === true;
-          } catch (_error) {
-            /* authorization failures are denials */
-          }
-          if (!allowed) {
-            return typeof unauthorizedResult === 'function'
-              ? unauthorizedResult({ methodPath, channel })
-              : { ok: false, authorized: false, code: 'ipc_sender_unauthorized' };
-          }
-          return handler(event, ...args);
-        }
-      : handler;
+    const registeredHandler = (event, ...args) => {
+      let allowed = false;
+      try {
+        allowed = typeof authorize === 'function' && authorize(event, { methodPath, channel }) === true;
+      } catch (_error) {
+        /* authorization failures are denials */
+      }
+      if (!allowed) {
+        return typeof unauthorizedResult === 'function'
+          ? unauthorizedResult({ methodPath, channel })
+          : { ok: false, authorized: false, code: 'ipc_sender_unauthorized' };
+      }
+      return handler(event, ...args);
+    };
     ipcMainLike.handle(channel, registeredHandler);
     registeredChannels.push(channel);
   }

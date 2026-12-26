@@ -92,7 +92,7 @@
       + (caption ? '<span class="artifact-panel-kind-caption">' + escapeHtml(caption) + '</span>' : '');
   }
 
-  // Header "Open in IDE": rendered hidden/disabled and revealed by
+  // Header "Open in Workspace": rendered hidden/disabled and revealed by
   // syncArtifactPanelOpenIdeButton (renderer-artifacts-utils.js) only in
   // `file_preview` rail mode. It carries data-file-preview-open-ide so the
   // file preview controller's existing panel-level click/keydown delegation
@@ -102,8 +102,8 @@
     return actionButton({
       plain: true,
       className: 'artifact-panel-icon-btn artifact-panel-open-ide hidden',
-      ariaLabel: jt('artifacts.actions.openInIde', 'Open in IDE'),
-      title: jt('artifacts.actions.openInIde', 'Open in IDE'),
+      ariaLabel: jt('artifacts.actions.openInWorkspace', 'Open in Workspace'),
+      title: jt('artifacts.actions.openInWorkspace', 'Open in Workspace'),
       disabled: true,
       dataset: { 'artifact-panel-open-ide': '', 'file-preview-open-ide': 'true' },
       trustedHtml: ICONS['external-link'],
@@ -127,7 +127,7 @@
   }
 
   // One 36px row, the tab rail's height: glyph, title (middle ellipsis),
-  // failed state, kind caption, then Open in IDE (file preview only), Copy,
+  // failed state, kind caption, then Open in Workspace (file preview only), Copy,
   // Wrap (text bodies), View full screen (available generated images only),
   // More and Close. Download lives in More. Row 204 (spec section 5): in Chat's
   // drawer this is the panel's one row and the drawer's controls follow it.

@@ -61,6 +61,17 @@ test('denied exact approval releases the prepared worker without admitting a com
   assert.equal(setup.service.pendingRuntimeCleanup, null);
 });
 
+test('a chat that moved on while its card waited ends that call and leaves the sandbox ready', async t => {
+  const setup = await readyService(t);
+  const resources = runtimeResources(setup);
+  attachFakeWorker(setup.service);
+  await assert.rejects(setup.service.execute({ command: 'true' }, { sessionId: 'session', streamId: 'stream',
+    callId: 'call', projectAuthority: setup.authority, resourceClaim: resources.resourceClaim },
+  async () => { throw Object.assign(new Error('run mode changed'), { reason: 'run_mode_changed' }); }), /run mode changed/);
+  assert.equal(setup.service.getState().state, 'ready');
+  assert.equal(resources.broker.snapshot().lease_count, 0);
+});
+
 test('cancellation just after staging still removes the completed snapshot', async t => {
   const setup = await readyService(t);
   const resources = runtimeResources(setup);

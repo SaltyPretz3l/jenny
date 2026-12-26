@@ -16,8 +16,8 @@
  * here". There is no OS default-app fallback: shell.openPath would run
  * whatever file the model cited (F2).
  *
- * This module self-installs a MutationObserver on #chatTimeline and touches no
- * other file: enhancement is purely imperative DOM work that runs AFTER the
+ * This module self-installs a MutationObserver on #chatTimeline, and on the
+ * second pane's timeline while it is open, and touches no other file: enhancement is purely imperative DOM work that runs AFTER the
  * markdown sanitizer (so it is unaffected by DOMPurify's data-attr stripping).
  * Gated on the workspace_codebase_context feature flag (default ON —
  * services/feature-flags.js), read once at boot via
@@ -193,6 +193,24 @@
     return { path: relPath, line: line, column: column };
   }
 
+  // Calls onOpen(timeline) for the timeline of every chat pane that is not pane 0, now and as panes open,
+  // and onClose(timeline) when one is gone (JB-506). The plan cards use it too. Returns the stop function.
+  function watchSideTimelines(watch) {
+    var paneZero = watch.doc && watch.doc.querySelector('.chat-pane[data-pane-id="0"]');
+    var host = paneZero && paneZero.parentElement; // the panes sit side by side in it
+    if (!host || !watch.win || typeof watch.win.MutationObserver !== 'function') return function noopStop() {};
+    var open = new Set();
+    function sync() {
+      var now = new Set(host.querySelectorAll('.chat-pane[data-pane-id]:not([data-pane-id="0"]) [data-chat-node="chatTimeline"]'));
+      Array.from(open).forEach(function (timeline) { if (!now.has(timeline)) { open.delete(timeline); watch.onClose(timeline); } });
+      now.forEach(function (timeline) { if (!open.has(timeline)) { open.add(timeline); watch.onOpen(timeline); } });
+    }
+    var panesObserver = new watch.win.MutationObserver(sync);
+    panesObserver.observe(host, { childList: true }); // panes are its children; a transcript write never reaches it
+    sync();
+    return function stop() { panesObserver.disconnect(); };
+  }
+
   function createCodebaseCiteController(deps) {
     var options = deps || {};
     var doc = options.document || (typeof document !== 'undefined' ? document : null);
@@ -218,7 +236,8 @@
     var scheduledHandle = null;
     var scheduledWithAnimationFrame = false;
     var pendingEnhanceRoots = new Set();
-    var detachClick = null;
+    var timelines = []; // #chatTimeline and, while it is open, the second pane's
+    var stopPaneWatch = null;
     var stopContextWatch = null;
 
     function isInsideSkippableNode(node) {
@@ -358,7 +377,9 @@
     }
 
     function enhanceAll() {
-      return enhanceWithin(chatTimeline);
+      var count = 0;
+      (timelines.length ? timelines : [chatTimeline]).forEach(function (timeline) { count += enhanceWithin(timeline); });
+      return count;
     }
 
     function collectMutationRoots(records) {
@@ -374,7 +395,7 @@
           pendingEnhanceRoots.add(element.closest?.('.chat-entry') || element);
           if (pendingEnhanceRoots.size > 32) {
             pendingEnhanceRoots.clear();
-            pendingEnhanceRoots.add(chatTimeline);
+            timelines.forEach(function (timeline) { pendingEnhanceRoots.add(timeline); });
             return;
           }
         }
@@ -390,7 +411,7 @@
       var run = function runScheduledEnhance() {
         scheduled = false;
         scheduledHandle = null;
-        var roots = pendingEnhanceRoots.size ? Array.from(pendingEnhanceRoots) : [chatTimeline];
+        var roots = pendingEnhanceRoots.size ? Array.from(pendingEnhanceRoots) : timelines.slice();
         pendingEnhanceRoots.clear();
         for (var index = 0; index < roots.length; index += 1) {
           try { enhanceWithin(roots[index]); } catch (_error) { /* isolate one malformed subtree */ }
@@ -469,10 +490,7 @@
         return null;
       }
       var anchor = target.closest('a[href]');
-      if (!anchor || !chatTimeline) {
-        return null;
-      }
-      if (typeof chatTimeline.contains === 'function' && !chatTimeline.contains(anchor)) {
+      if (!anchor || !timelines.some(function (timeline) { return timeline.contains(anchor); })) {
         return null;
       }
       if (typeof anchor.closest !== 'function' || !anchor.closest('.chat-bubble-markdown')) {
@@ -503,14 +521,26 @@
       openCitation(citation, anchor);
     }
 
+    function openTimeline(timeline) {
+      timelines.push(timeline);
+      timeline.addEventListener('click', handleClick);
+      observer?.observe(timeline, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['data-message-status'],
+      });
+    }
+
+    function closeTimeline(timeline) {
+      timelines = timelines.filter(function (entry) { return entry !== timeline; });
+      timeline.removeEventListener('click', handleClick);
+    }
+
     function attach() {
       if (disposed || !chatTimeline) {
         return function noopDetach() {};
       }
-      chatTimeline.addEventListener('click', handleClick);
-      detachClick = function detach() {
-        chatTimeline.removeEventListener('click', handleClick);
-      };
       if (win && typeof win.MutationObserver === 'function') {
         observer = new win.MutationObserver(function onMutations(records) {
           var actionable = Array.from(records || []).filter(function isActionable(record) {
@@ -523,13 +553,10 @@
           });
           if (actionable.length) scheduleEnhanceAll(actionable);
         });
-        observer.observe(chatTimeline, {
-          childList: true,
-          subtree: true,
-          attributes: true,
-          attributeFilter: ['data-message-status'],
-        });
       }
+      openTimeline(chatTimeline);
+      stopPaneWatch = watchSideTimelines({ doc: doc, win: win, onClose: closeTimeline,
+        onOpen: function (timeline) { openTimeline(timeline); enhanceWithin(timeline); } });
       // The path-open controller publishing the context (or the root hydrating) re-runs the absolute pass over settled bubbles.
       stopContextWatch = typeof shared.onContextChange === 'function' ? shared.onContextChange(enhanceAll) : null;
       enhanceAll();
@@ -559,10 +586,8 @@
       scheduledHandle = null;
       scheduled = false;
       pendingEnhanceRoots.clear();
-      if (typeof detachClick === 'function') {
-        detachClick();
-        detachClick = null;
-      }
+      stopPaneWatch?.();
+      timelines.forEach(closeTimeline);
     }
 
     return {
@@ -660,6 +685,7 @@
 
   return {
     createCodebaseCiteController: createCodebaseCiteController,
+    watchSideTimelines: watchSideTimelines,
     findCodebaseCitations: findCodebaseCitations,
     parseCodebaseCiteHref: parseCodebaseCiteHref,
     buildCodebaseCiteHref: buildCodebaseCiteHref,

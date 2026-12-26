@@ -27,25 +27,25 @@ from sidecar.runtime.approval_plan_cache import ApprovalPlanCache
 CHANGE_SET = "01990f9a-8c51-7ad2-a8be-41190e0e1f21"
 
 
-def _paused_edit(tmp_path):
+def _paused_edit(tmp_path, *, session_id="session", turn_id="turn"):
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     config = SimpleNamespace(electron_state_root=str(tmp_path / "state"),
         tools_workspace_root=str(workspace), agent_workspace_root=None, tools_enabled=True,
         feature_flags={}, max_tools_per_turn=20, cloud_max_tools_per_turn=200)
-    context = SimpleNamespace(logical_turn_id="turn", execution_context=None)
-    run = SimpleNamespace(request_id="request", logical_turn_id="turn", session_id="session",
+    context = SimpleNamespace(logical_turn_id=turn_id, execution_context=None)
+    run = SimpleNamespace(request_id="request", logical_turn_id=turn_id, session_id=session_id,
         request_context=context, kernel=SimpleNamespace(_config=config), outcomes=[],
         _jenny_change_set_id=CHANGE_SET)
     store = WorkspaceMutationJournalStore(tmp_path / "state" / "workspace-recovery")
     lifecycle = MutationChangeSetLifecycle(store, workspace)
     bind_run_context(run)
     write_file_tool({"file_path": "effect.txt", "file_content": "effect",
-        "_jenny_session_id": "session", "_jenny_turn_id": "turn",
+        "_jenny_session_id": session_id, "_jenny_turn_id": turn_id,
         "_jenny_tool_call_id": "first", "_jenny_change_set_id": CHANGE_SET},
         WorkspaceGuard(str(workspace), mutation_journal=lifecycle))
     finish_run_change_set(run, approval_paused=True, reason="approval_required")
-    plan = SimpleNamespace(request_id="request", call_id="second", session_id="session",
+    plan = SimpleNamespace(request_id="request", call_id="second", session_id=session_id,
         request_context=context, change_set_id=CHANGE_SET, outcomes=(), approval_plan_hash="hash")
     return workspace, store, config, run, plan
 
@@ -198,7 +198,7 @@ def test_timeout_extension_transfers_expired_plan_without_settlement(tmp_path):
 
 
 @pytest.mark.parametrize("discard", [False, True])
-def test_missing_workspace_still_releases_exact_held_owner(tmp_path, discard):
+def test_missing_workspace_still_releases_exact_held_owner(tmp_path, discard, caplog):
     from sidecar.ai.routing.mutation_run_settlement import discard_approval_mutations
     workspace, store, config, run, plan = _paused_edit(tmp_path)
     path = store.live_owner_path(workspace_identity(workspace).workspace_id, CHANGE_SET)
@@ -207,25 +207,168 @@ def test_missing_workspace_still_releases_exact_held_owner(tmp_path, discard):
     if discard:
         discard_approval_mutations(plan, config=config)
     else:
-        with pytest.raises(FileNotFoundError):
-            finish_run_change_set(run, approval_paused=False, reason="done")
+        finish_run_change_set(run, approval_paused=False, reason="done")
+    assert "workspace_mutation_settlement_root_missing" in caplog.text
     with live.recovery_ownership(path) as abandoned:
         assert abandoned
     assert store.journal_path(path.parent.parent.name, CHANGE_SET).read_bytes() == before
+
+
+def _two_workspace_paused(tmp_path, *, second_workspace=False):
+    """Edit in workspace A (and optionally B), then pause for approval."""
+    from sidecar.ai.routing.mutation_change_set_lifecycle import inject_tool_attribution
+    workspace_a = tmp_path / "workspace-a"
+    workspace_b = tmp_path / "workspace-b"
+    workspace_a.mkdir()
+    workspace_b.mkdir()
+    config = SimpleNamespace(electron_state_root=str(tmp_path / "state"),
+        tools_workspace_root=str(workspace_a), agent_workspace_root=None, tools_enabled=True,
+        feature_flags={}, max_tools_per_turn=20, cloud_max_tools_per_turn=200)
+    context = SimpleNamespace(logical_turn_id="turn",
+        execution_context=SimpleNamespace(root_path=str(workspace_a)))
+    run = SimpleNamespace(request_id="request", logical_turn_id="turn", session_id="session",
+        request_context=context, kernel=SimpleNamespace(_config=config), outcomes=[],
+        _jenny_change_set_id=CHANGE_SET)
+    store = WorkspaceMutationJournalStore(tmp_path / "state" / "workspace-recovery")
+    bind_run_context(run)
+    attribution = inject_tool_attribution(tool_name="write_file", tool_call_id="first",
+                                          session_id="session")
+    write_file_tool({**attribution, "_jenny_session_id": "session",
+        "file_path": "effect-a.txt", "file_content": "effect"},
+        WorkspaceGuard(str(workspace_a),
+                       mutation_journal=MutationChangeSetLifecycle(store, workspace_a)))
+    if second_workspace:
+        context.execution_context.root_path = str(workspace_b)
+        attribution = inject_tool_attribution(tool_name="write_file", tool_call_id="second",
+                                              session_id="session")
+        assert attribution["_jenny_change_set_id"] == CHANGE_SET
+        write_file_tool({**attribution, "_jenny_session_id": "session",
+            "file_path": "effect-b.txt", "file_content": "effect"},
+            WorkspaceGuard(str(workspace_b),
+                           mutation_journal=MutationChangeSetLifecycle(store, workspace_b)))
+    finish_run_change_set(run, approval_paused=True, reason="approval_required")
+    plan = SimpleNamespace(request_id="request", call_id="third", session_id="session",
+        request_context=context, change_set_id=CHANGE_SET, outcomes=(), approval_plan_hash="hash")
+    return workspace_a, workspace_b, store, config, run, plan
+
+
+def _assert_lock_free(store, workspace, change_set=CHANGE_SET):
+    path = store.live_owner_path(workspace_identity(workspace).workspace_id, change_set)
+    with live.recovery_ownership(path) as abandoned:
+        assert abandoned, f"lock leaked for {workspace}"
+
+
+def test_approval_pause_and_resume_across_workspaces_settles_both(tmp_path):
+    workspace_a, workspace_b, store, _config, run, _plan = _two_workspace_paused(
+        tmp_path, second_workspace=True)
+    try:
+        # Pausing must not release either lock.
+        for workspace in (workspace_a, workspace_b):
+            path = store.live_owner_path(workspace_identity(workspace).workspace_id, CHANGE_SET)
+            with live.recovery_ownership(path) as abandoned:
+                assert not abandoned
+        # Resume settles both journals against their own workspaces.
+        finish_run_change_set(run, approval_paused=False, reason="done")
+        for workspace in (workspace_a, workspace_b):
+            _assert_lock_free(store, workspace)
+            assert store.load(workspace_identity(workspace).workspace_id, CHANGE_SET).record["state"] == "committed"
+    finally:
+        release_run_context(run)
+
+
+def test_approval_discard_across_workspaces_interrupts_both(tmp_path):
+    from sidecar.ai.routing.mutation_run_settlement import discard_approval_mutations
+    workspace_a, workspace_b, store, config, run, plan = _two_workspace_paused(
+        tmp_path, second_workspace=True)
+    try:
+        discard_approval_mutations(plan, config=config)
+        for workspace in (workspace_a, workspace_b):
+            _assert_lock_free(store, workspace)
+            record = store.load(workspace_identity(workspace).workspace_id, CHANGE_SET).record
+            assert record["state"] == "interrupted"
+            assert record["termination_reason"] == "turn_cancelled"
+    finally:
+        release_run_context(run)
+
+
+def test_approval_discard_with_removed_second_workspace_still_cleans_first(tmp_path):
+    import shutil
+
+    from sidecar.ai.routing.mutation_run_settlement import discard_approval_mutations
+    workspace_a, workspace_b, store, config, run, plan = _two_workspace_paused(
+        tmp_path, second_workspace=True)
+    workspace_b_id = workspace_identity(workspace_b).workspace_id
+    try:
+        shutil.rmtree(workspace_b)
+        discard_approval_mutations(plan, config=config)
+        _assert_lock_free(store, workspace_a)
+        assert store.load(workspace_identity(workspace_a).workspace_id, CHANGE_SET).record["state"] == "interrupted"
+        path_b = store.live_owner_path(workspace_b_id, CHANGE_SET)
+        with live.recovery_ownership(path_b) as abandoned:
+            assert abandoned, "removed worktree lock leaked on discard"
+    finally:
+        release_run_context(run)
+
+
+def test_checkpoint_handoff_preserves_paused_lock_across_workspaces(tmp_path):
+    """A checkpointed journal's lock stays held; the other root still settles."""
+    from sidecar.ai.tools.workspace_mutation_checkpoint import (
+        checkpoint_transition,
+        mutation_reference,
+    )
+    workspace_a, workspace_b, store, _config, run, plan = _two_workspace_paused(
+        tmp_path, second_workspace=True)
+    try:
+        # Mark A's effect applied so the journal is a checkpointable
+        # settled prefix, then bind a durable checkpoint.
+        import copy
+        record = copy.deepcopy(
+            store.load(workspace_identity(workspace_a).workspace_id, CHANGE_SET).record)
+        record["operations"][0]["status"] = "applied"
+        record["completed_sequences"] = [1]
+        assert store.write_transition(record, workspace_root=workspace_a).ok
+        record = store.load(workspace_identity(workspace_a).workspace_id, CHANGE_SET).record
+        reference = mutation_reference(record)
+        binding = {"schema_version": 1, "work_id": "work_1", "decision_id": "decision_1",
+                   "source_attempt": {"attempt_id": "attempt_1", "stream_id": "stream_1",
+                                      "incarnation": "incarnation_1",
+                                      "authority_revision": "authority_1"},
+                   "mutation_ref": reference}
+        scope = {"session_id": "session", "turn_id": "turn", "work_id": "work_1"}
+        effects = [{"call_id": "first", "tool_id": "write_file"}]
+        for action in ("bind", "confirm"):
+            result = checkpoint_transition(store, workspace_a, action=action, scope=scope,
+                reference=reference, binding=binding, completed_effects=effects)
+            assert result.ok, result.failure
+        # Discarding the plan must leave A's checkpointed journal and lock alone.
+        from sidecar.ai.routing.mutation_run_settlement import discard_approval_mutations
+        discard_approval_mutations(plan, config=_config)
+        path_a = store.live_owner_path(workspace_identity(workspace_a).workspace_id, CHANGE_SET)
+        with live.recovery_ownership(path_a) as abandoned:
+            assert not abandoned, "checkpointed lock was released by discard"
+        assert store.load(workspace_identity(workspace_a).workspace_id, CHANGE_SET).record["state"] == "in_progress"
+        # B was not checkpointed: it settled and released.
+        _assert_lock_free(store, workspace_b)
+        assert store.load(workspace_identity(workspace_b).workspace_id, CHANGE_SET).record["state"] == "interrupted"
+    finally:
+        live.release_live_owner(
+            store.live_owner_path(workspace_identity(workspace_a).workspace_id, CHANGE_SET),
+            session_id="session", turn_id="turn")
+        release_run_context(run)
 
 
 def test_held_owner_lookup_requires_full_scope(tmp_path):
     workspace, store, _config, run, _plan = _paused_edit(tmp_path)
     path = store.live_owner_path(workspace_identity(workspace).workspace_id, CHANGE_SET)
     try:
-        assert live.held_owner_path(store.version_root, CHANGE_SET,
-            session_id="session", turn_id="turn") == path
+        assert live.held_owner_paths(store.version_root, CHANGE_SET,
+            session_id="session", turn_id="turn") == (path,)
         for profile, change_set, session, turn in [
             (store.version_root.parent / "other-profile/v1", CHANGE_SET, "session", "turn"),
             (store.version_root, "other-change-set", "session", "turn"),
             (store.version_root, CHANGE_SET, "other-session", "turn"),
             (store.version_root, CHANGE_SET, "session", "other-turn"),
         ]:
-            assert live.held_owner_path(profile, change_set, session_id=session, turn_id=turn) is None
+            assert live.held_owner_paths(profile, change_set, session_id=session, turn_id=turn) == ()
     finally:
         finish_run_change_set(run, approval_paused=False, reason="done")

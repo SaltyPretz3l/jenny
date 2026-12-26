@@ -3,8 +3,11 @@
 // The pairing screen (row 229, phone C3): one column, one code field, one button. A scanned address pairs
 // without this screen (app.js reads the fragment); this is for typing the code and for the refusals.
 const { el, clear, button, field } = require('../remote-dom');
+const { animate, enter } = require('../remote-motion');
 
 const CODE_LENGTH_MAX = 12;
+// A short "no": the field moves side to side and settles.
+const SHAKE = Object.freeze([0, -8, 7, -5, 3, -1, 0].map((x) => ({ transform: `translateX(${x}px)` })));
 
 // A short label for the PC's device list, from the user agent. The server cleans and bounds it again.
 function deviceLabelFor(userAgent, jt) {
@@ -13,6 +16,11 @@ function deviceLabelFor(userAgent, jt) {
   if (/iPad/i.test(agent)) return jt('remote.pwa.pair.labelIpad', 'iPad');
   if (/Android/i.test(agent)) return jt('remote.pwa.pair.labelAndroid', 'Android phone');
   return jt('remote.pwa.pair.labelPhone', 'Phone');
+}
+
+// The refusals that are about the code itself, as opposed to the connection or too many tries.
+function codeRefused(error) {
+  return Boolean(error) && (error.reason === 'pairing_closed' || error.reason === 'invalid_request');
 }
 
 // The server's reason, said in the person's words. The detail `bad_proof` is a wrong proof inside an open
@@ -48,6 +56,7 @@ function createPairView({ transport, nav, jt, env = {} }) {
     code.control.setAttribute('autocomplete', 'off');
     code.control.setAttribute('autocapitalize', 'characters');
     code.control.setAttribute('autocorrect', 'off');
+    code.control.setAttribute('enterkeyhint', 'go');
     const message = el(doc, 'p', { className: 'rp-error', data: { role: 'pair-error' }, attrs: { role: 'alert' } });
     const connect = button(doc, { id: 'connect', label: jt('remote.pwa.pair.connect', 'Connect'), variant: 'primary' });
     const retry = button(doc, { id: 'retry', label: jt('remote.pwa.pair.retry', 'Try again'), variant: 'ghost' });
@@ -57,6 +66,12 @@ function createPairView({ transport, nav, jt, env = {} }) {
       retry.hidden = !(error && error.reason === 'network');
     };
     show(params.error || null);
+    // The code stays typed and selected, so the next keystroke replaces it.
+    const refuse = () => {
+      code.control.focus({ preventScroll: true });
+      code.control.select();
+      animate(code.root, SHAKE, { duration: 'emphasis', ease: 'standard' });
+    };
 
     code.control.addEventListener('input', () => { code.control.value = code.control.value.toUpperCase(); });
     code.control.addEventListener('keydown', (event) => { if (event.key === 'Enter') connect.click(); });
@@ -70,7 +85,10 @@ function createPairView({ transport, nav, jt, env = {} }) {
         const session = await transport.pair({ code: proof, device_label: deviceLabelFor(env.userAgent, jt) });
         if (alive) nav.paired(session);
       } catch (error) {
-        if (alive) show(error);
+        if (alive) {
+          show(error);
+          if (codeRefused(error)) refuse();
+        }
       } finally {
         busy = false;
         connect.removeAttribute('aria-busy');
@@ -78,7 +96,7 @@ function createPairView({ transport, nav, jt, env = {} }) {
     });
     retry.addEventListener('click', () => nav.retry());
 
-    container.appendChild(el(doc, 'div', { className: 'rp-center', data: { role: 'pair' } }, [
+    const screen = el(doc, 'div', { className: 'rp-center', data: { role: 'pair' } }, [
       el(doc, 'h1', { text: jt('remote.pwa.pair.title', 'Connect to your Jenny') }),
       el(doc, 'p', { text: jt('remote.pwa.pair.intro', 'On your PC, open Settings, Remote Control, and press Add a phone.') }),
       code.root,
@@ -86,7 +104,9 @@ function createPairView({ transport, nav, jt, env = {} }) {
       connect,
       retry,
       el(doc, 'p', { className: 'rp-note', text: jt('remote.pwa.pair.note', 'The code works once, for three minutes.') }),
-    ]));
+    ]);
+    container.appendChild(screen);
+    enter(screen, 'rise');
   }
 
   function unmount() { alive = false; }

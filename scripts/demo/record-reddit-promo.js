@@ -2,230 +2,65 @@
 /* global window, document */
 
 // Owner-run recording of a local Team session with two automated clients.
-// The model server returns a scripted edit and sketch. The app handles
+// The default server scripts the reply. --glimmer uses real local inference. The app handles
 // approval, writes the sample file and displays the diff.
 //
 // Usage:
 //   node scripts/demo/record-reddit-promo.js
 //   node scripts/demo/record-reddit-promo.js --clean
+//   node scripts/demo/record-reddit-promo.js --glimmer  (local server on 18453)
+//   node scripts/demo/record-reddit-promo.js --palette slate   (default obsidian)
 //   npm run demo:encode -- --mp4-only demo-team-showcase
 
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 
 const { pollReadiness } = require('../dev/capture-ui');
 const { buildPreloadBundle } = require('../build/build-preload');
-const { normalizeState } = require('../../services/shell-config-state');
-const { createTeamService } = require('../../services/team/team-service');
-const { DISCLOSURE_VERSION } = require('../../shared/setup-disclosure');
 const { RECORDING } = require('./demo-scenes');
-const { OVERLAY_INSTALL_SCRIPT, DEMO_STYLE_CSS, typingDelays } = require('./demo-presentation');
+const { OVERLAY_INSTALL_SCRIPT, DEMO_STYLE_CSS } = require('./demo-presentation');
 const { startMockLocalLlmServer } = require('./demo-local-servers');
 const { setupTeamDemo } = require('./demo-scene-drivers');
-const { trackDirectory, trackProcess } = require('../../tests/helpers/resource-cleanup');
+const { trackProcess } = require('../../tests/helpers/resource-cleanup');
+const {
+  scrubbedJennyEnv, createPromoProfile, buildResponder, joinHeadlessMember, glimmerEndpoint, waitForLiveReply,
+} = require('./reddit-promo-setup');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const OUTPUT_DIR = path.join(REPO_ROOT, 'artifacts', 'demo');
 const MEDIA_DIR = path.join(REPO_ROOT, 'docs', 'media');
-const BASENAME = 'demo-team-showcase';
+const live = process.argv.includes('--glimmer');
+const BASENAME = live ? 'demo-team-glimmer' : 'demo-team-showcase';
 const READY_TIMEOUT_MS = 90_000;
 const UI_TIMEOUT_MS = 25_000;
 const SETTLE_TIMEOUT_MS = 60_000;
 
 const {
-  SCOREBOARD_JS, SCOREBOARD_CSS, OLD_SCOREBOARD_BLOCK, NEW_SCOREBOARD_BLOCK, FINAL_REPLY_WITH_SKETCH,
+  SCOREBOARD_JS, SCOREBOARD_CSS, MAYA_ASK, JO_ASK, JO_REPLY,
 } = require('./reddit-promo-fixtures');
-
-function scrubbedJennyEnv() {
-  return Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !key.startsWith('JENNY_'))
-  );
-}
-
-function createInMemorySecureStore() {
-  const map = new Map();
-  return {
-    getStatus: () => ({ ready: true, available: true, backend: 'dpapi' }),
-    get: (key) => (map.has(key) ? map.get(key) : null),
-    set: (key, value) => { map.set(key, value); },
-    delete: (key) => { map.delete(key); },
-  };
-}
-
-function createPromoProfile({ mockLlmBaseUrl, mockLlmModel }) {
-  const { base, profile } = require('../dev/capture-ui').seedProfile();
-  trackDirectory(base);
-  const now = Date.now();
-  fs.writeFileSync(path.join(profile, 'window-state.json'), JSON.stringify({
-    version: 1,
-    normalBounds: { x: 80, y: 60, width: 1600, height: 930 },
-    isMaximized: true,
-    displayId: null,
-    updatedAt: new Date(now).toISOString(),
-  }, null, 2), 'utf8');
-
-  const shellConfigPath = path.join(profile, 'shell-config.json');
-  const shellConfig = normalizeState(JSON.parse(fs.readFileSync(shellConfigPath, 'utf8')));
-  let mockPort = 8033;
-  try { mockPort = Number(new URL(mockLlmBaseUrl).port) || 8033; } catch (_err) { /* default */ }
-  shellConfig.windowUi = { ...shellConfig.windowUi, appZoomPercent: RECORDING.appZoomPercent };
-  shellConfig.preferredEngineType = 'openai-compatible';
-  shellConfig.localEngines = {
-    ...shellConfig.localEngines,
-    openaiCompatible: {
-      ...shellConfig.localEngines?.openaiCompatible,
-      port: mockPort,
-      apiUrl: mockLlmBaseUrl,
-    },
-  };
-  shellConfig.offlineIntelligence = {
-    ...shellConfig.offlineIntelligence,
-    preferredLocalModel: mockLlmModel,
-  };
-  shellConfig.commandSandbox = { ...shellConfig.commandSandbox, enabled: false, intro: 'done' };
-  shellConfig.setup = {
-    ...shellConfig.setup,
-    acknowledgedVersion: DISCLOSURE_VERSION,
-    acknowledgedAt: new Date(now).toISOString(),
-    steps: { ...shellConfig.setup?.steps, acknowledgement: 'done' },
-  };
-  fs.writeFileSync(shellConfigPath, JSON.stringify(shellConfig, null, 2), 'utf8');
-
-  return { base, profile };
-}
-
-function buildResponder() {
-  return (parsed) => {
-    const messages = Array.isArray(parsed?.messages) ? parsed.messages : [];
-    const textOf = (msg) => {
-      if (!msg) return '';
-      if (typeof msg.content === 'string') return msg.content;
-      if (Array.isArray(msg.content)) {
-        return msg.content.map((part) => (typeof part?.text === 'string' ? part.text : '')).join('\n');
-      }
-      return '';
-    };
-    const systemText = messages.filter((m) => m?.role === 'system').map(textOf).join('\n').toLowerCase();
-    const hasToolResult = messages.some((m) => m?.role === 'tool');
-
-    if (systemText.includes('concise title') || systemText.includes('short title') || systemText.includes('chat title')) {
-      return { content: 'Undo the last point' };
-    }
-    if (!hasToolResult) {
-      return {
-        content: 'I’ll save each score change so we can undo the last one.',
-        tool_calls: [{
-          id: 'call_team_scoreboard_undo_1',
-          name: 'edit_file',
-          arguments: {
-            file_path: 'src/scoreboard.js',
-            old_string: OLD_SCOREBOARD_BLOCK,
-            new_string: NEW_SCOREBOARD_BLOCK,
-          },
-        }],
-      };
-    }
-    return { content: FINAL_REPLY_WITH_SKETCH };
-  };
-}
-
-async function waitForMemberOnline(service, teamId, timeoutMs = 20_000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const status = await service.handle('status', {});
-    const row = Array.isArray(status?.teams)
-      ? status.teams.find((t) => t && t.team_id === teamId && t.state === 'online' && t.member_state === 'active')
-      : null;
-    if (row) return row;
-    await new Promise((resolve) => setTimeout(resolve, 200));
-  }
-  const finalStatus = await service.handle('status', {});
-  throw new Error(`Headless member did not come online for ${teamId}: ${JSON.stringify(finalStatus)}`);
-}
-
-async function joinHeadlessMember({ page, teamId, displayName, label, role = 'member' }) {
-  const created = await page.evaluate(async ({ id, memberRole }) => {
-    const team = window.jennyShell.team;
-    const inv = await team.inviteCreate({ team_id: id, role: memberRole });
-    if (!inv?.ok) return { ok: false, step: 'inviteCreate', inv };
-    const rev = await team.inviteReveal({ team_id: id, invite_id: inv.invite_id });
-    if (!rev?.ok) return { ok: false, step: 'inviteReveal', rev };
-    return { ok: true, invite: rev.invite };
-  }, { id: teamId, memberRole: role });
-  if (!created?.ok || !created.invite) {
-    throw new Error(`Could not create invite for ${displayName}: ${JSON.stringify(created)}`);
-  }
-
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `jenny-demo-${displayName.toLowerCase()}-`));
-  trackDirectory(dir);
-  const store = createInMemorySecureStore();
-  const service = createTeamService({
-    userDataPath: dir,
-    getSecureStore: () => store,
-    appVersion: '1.14.3',
-    protocolVersion: 1,
-  });
-  service.startExisting();
-
-  const joined = await service.handle('join', {
-    invite: created.invite,
-    display_name: displayName,
-    label,
-  });
-  if (!joined?.ok) {
-    await service.stopAll();
-    throw new Error(`${displayName} join failed: ${JSON.stringify(joined)}`);
-  }
-
-  // Admit the member if the host placed them in pending state.
-  const memberId = await page.evaluate(async ({ id, targetName }) => {
-    const team = window.jennyShell.team;
-    const deadline = Date.now() + 10_000;
-    while (Date.now() < deadline) {
-      const res = await team.members({ team_id: id });
-      const found = (res?.members || []).find((m) => m && m.display_name === targetName);
-      if (found) {
-        if (found.state === 'pending') {
-          await team.memberAdmit({ team_id: id, member_id: found.member_id });
-        }
-        return found.member_id;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 200));
-    }
-    return '';
-  }, { id: teamId, targetName: displayName });
-  if (!memberId) {
-    await service.stopAll();
-    throw new Error(`Could not locate ${displayName} in team roster`);
-  }
-
-  await waitForMemberOnline(service, teamId);
-  return { service, dir, memberId, displayName };
-}
-
-async function typeHuman(page, text, delayMs, seed) {
-  const delays = typingDelays(text, delayMs, seed);
-  const chars = Array.from(text);
-  for (let i = 0; i < chars.length; i += 1) {
-    await page.keyboard.type(chars[i]);
-    if (delays[i] > 0) await page.waitForTimeout(delays[i]);
-  }
-}
+const PALETTE = (() => {
+  const i = process.argv.indexOf('--palette');
+  return i > 0 && process.argv[i + 1] ? process.argv[i + 1] : 'obsidian';
+})();
+// Each member's chat sprite (ids from shared/team-avatar-constants.js).
+const AVATARS = Object.freeze({
+  Sam: { avatar_icon: 'robot', avatar_color: 'emerald' },
+  Maya: { avatar_icon: 'fox', avatar_color: 'coral' },
+  Jo: { avatar_icon: 'owl', avatar_color: 'amber' },
+});
 
 async function main() {
   const clean = process.argv.includes('--clean');
   await buildPreloadBundle({ root: REPO_ROOT });
 
-  const mockLlm = await startMockLocalLlmServer({
+  const endpoint = live ? await glimmerEndpoint() : await startMockLocalLlmServer({
     modelId: 'scripted-demo',
     responder: buildResponder(),
-    chunkDelayMs: 18,
+    // About 14 words a second after a short think: readable, and nearer a local model than an instant wall of text.
+    chunkDelayMs: 70,
+    firstTokenDelayMs: 1100,
   });
-  const { base, profile } = createPromoProfile({
-    mockLlmBaseUrl: mockLlm.baseUrl,
-    mockLlmModel: mockLlm.modelId,
-  });
+  const { base, profile } = createPromoProfile(endpoint);
 
   let app = null;
   const headlessMembers = [];
@@ -256,6 +91,28 @@ async function main() {
     await page.waitForFunction(() => Boolean(window.__jennyAgent), null, { timeout: READY_TIMEOUT_MS });
     await pollReadiness(page, READY_TIMEOUT_MS);
 
+    // Pin a dark palette (a fresh profile follows the system theme, which is light here) and reload so it applies.
+    const appliedPalette = await page.evaluate((paletteId) => {
+      const KEY = 'jenny.appearance.v2';
+      let current;
+      try { current = JSON.parse(window.localStorage.getItem(KEY) || '{}') || {}; } catch (_err) { current = {}; }
+      window.localStorage.setItem(KEY, JSON.stringify({ ...current, paletteId, followSystemTheme: false }));
+      return paletteId;
+    }, PALETTE);
+    await page.reload();
+    // Startup readiness events fire once per app launch, not per reload; the backend is already ready, so wait on the page.
+    await page.waitForFunction(() => Boolean(window.__jennyAgent && window.jennyShell?.team), null, { timeout: READY_TIMEOUT_MS });
+    await page.waitForSelector('#teamTopRailTab', { state: 'visible', timeout: READY_TIMEOUT_MS });
+    await page.waitForTimeout(1500);
+    console.log(`palette=${appliedPalette}`);
+
+    // A small or headless display (a monitor off falls back to 1024x768) would cramp the take: render a fixed viewport instead.
+    const initialWidth = await page.evaluate(() => window.innerWidth);
+    if (initialWidth < 1280) {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.waitForTimeout(500);
+      console.log(`display too small (${initialWidth}px wide): emulating a 1440x900 viewport`);
+    }
     const [width, height] = await page.evaluate(() => [window.innerWidth, window.innerHeight]);
     const captureWidth = RECORDING.captureWidth;
     const captureHeight = Math.round((captureWidth * height) / width / 2) * 2;
@@ -274,6 +131,7 @@ async function main() {
       seedMessage: '',
     });
     const { teamId, projectId, sessionId } = teamSetup;
+    const ids = { team_id: teamId, session_id: sessionId };
 
     // Pre-roll 2: Seed real Team project files & enable read+write tools on the Project Chat.
     const fileSeed = await page.evaluate(async ({ tId, pId, sId, jsText, cssText }) => {
@@ -298,6 +156,15 @@ async function main() {
     headlessMembers.push(maya);
     const jo = await joinHeadlessMember({ page, teamId, displayName: 'Jo', label: 'Jo Mini-PC' });
     headlessMembers.push(jo);
+
+    // Give each member their own chat sprite: Sam through his desktop, Maya and Jo through their own clients.
+    const samAvatar = await page.evaluate(({ tId, avatar }) => window.jennyShell.team.profileSet({ team_id: tId, ...avatar }),
+      { tId: teamId, avatar: AVATARS.Sam });
+    if (!samAvatar?.ok) throw new Error(`Sam avatar failed: ${JSON.stringify(samAvatar)}`);
+    for (const member of [maya, jo]) {
+      const set = await member.service.handle('profileSet', { team_id: teamId, ...AVATARS[member.displayName] });
+      if (!set?.ok) throw new Error(`${member.displayName} avatar failed: ${JSON.stringify(set)}`);
+    }
 
     // Add Maya & Jo to the Scoreboard project as writers, seed #team and DMs with flavor text.
     await page.evaluate(async ({ tId, pId, mayaId, joId }) => {
@@ -351,6 +218,11 @@ async function main() {
     if (!joPost?.ok) {
       throw new Error(`Jo Project Chat post failed: ${JSON.stringify(joPost)}`);
     }
+    if (!live) {
+      const samPost = await page.evaluate((args) => window.jennyShell.team.conversationMessagePost(args),
+        { ...ids, project_id: projectId, text: 'It was an accident lol' });
+      if (!samPost?.ok) throw new Error(`Sam Project Chat post failed: ${JSON.stringify(samPost)}`);
+    }
 
     // Refresh Sam's Team tab & open "Undo the last point".
     await page.evaluate(() => window.rendererTeamStore?.getTeamStore?.()?.refreshAll?.());
@@ -360,8 +232,8 @@ async function main() {
     const teamInputSelector = 'textarea[data-project-input="prompt"], [data-team-region="composer"] textarea';
     await page.waitForSelector(teamInputSelector, { state: 'visible', timeout: UI_TIMEOUT_MS });
     await page.waitForFunction(
-      () => (document.body.innerText || '').includes('I saw that too.') && (document.body.innerText || '').includes('Maya'),
-      null,
+      (line) => document.body.innerText.includes(line) && document.body.innerText.includes('Maya'),
+      live ? 'I saw that too.' : 'It was an accident lol',
       { timeout: UI_TIMEOUT_MS }
     );
     await page.waitForTimeout(700);
@@ -397,40 +269,88 @@ async function main() {
       const target = await centerOf(selector, opts);
       const from = await page.evaluate(() => window.__demoPresentation.position());
       const dist = Math.hypot(target.x - from.x, target.y - from.y);
-      const duration = ms || Math.max(380, Math.min(820, Math.round(dist * 0.9)));
+      const duration = ms || Math.max(700, Math.min(1100, Math.round(dist * 1.3)));
       await page.evaluate(({ x, y, d }) => window.__demoPresentation.moveTo(x, y, d), { ...target, d: duration });
       await page.mouse.move(target.x, target.y, { steps: 4 });
-      await page.waitForTimeout(100);
+      await page.waitForTimeout(duration + 250); // let the glide land and rest before the press
       await page.evaluate(() => window.__demoPresentation.press());
-      await page.mouse.click(target.x, target.y);
-      await page.waitForTimeout(120);
+      if (live) await page.locator(selector).click({ timeout: UI_TIMEOUT_MS });
+      else await page.mouse.click(target.x, target.y);
+      await page.waitForTimeout(400);
     };
-    const setCaption = (text) => page.evaluate((t) => window.__demoPresentation.setCaption(t), text);
+    // Stills through CDP: page.screenshot re-applies viewport emulation and makes the recording jump in size.
+    const cdp = await page.context().newCDPSession(page);
+    const still = async (name) => {
+      if (live) return;
+      const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' });
+      fs.writeFileSync(path.join(MEDIA_DIR, name), Buffer.from(data, 'base64'));
+    };
+    const setCaption = (text) => page.evaluate((t) => window.__demoPresentation.setCaption(t), live ? '' : text);
 
     await page.screencast.start({ path: webmPath, size: { width: captureWidth, height: captureHeight } });
     const startedAt = Date.now();
 
-    // BEAT 1: Show live 3-member Team with Maya & Jo's messages, DMs, and shared PC
-    await setCaption('Scripted demo · I hit + twice.');
-    await page.waitForTimeout(1100);
+    // A teammate's authenticated ask, as their own Jenny sends it: a typing cue, then conversationSend (Enter on text
+    // naming @Jenny). The turn runs on the team's shared PC (Sam's), not the asker's.
+    for (const member of [maya, jo]) {
+      const opened = await member.service.handle('conversationOpen', { team_id: teamId, session_id: sessionId });
+      if (!opened?.ok) throw new Error(`${member.displayName} could not open the Project Chat: ${JSON.stringify(opened)}`);
+    }
+    const memberAsks = async (member, text) => {
+      await member.service.handle('conversationTyping', { team_id: teamId, project_id: projectId, session_id: sessionId }).catch(() => {});
+      await page.waitForTimeout(2000);
+      const sent = await member.service.handle('conversationSend', { team_id: teamId, session_id: sessionId, prompt: text });
+      if (!sent?.ok) throw new Error(`${member.displayName} ask failed: ${JSON.stringify(sent)}`);
+      return sent;
+    };
 
-    // BEAT 2: Sam summons @Jenny to sketch the Undo flow and edit src/scoreboard.js in Team
-    await glideAndClick(teamInputSelector, 480);
-    await typeHuman(page, '@Jenny can you add undo to scoreboard.js and sketch how it works?', 24, 31);
-    await page.waitForTimeout(200);
-    await page.keyboard.press('Enter');
-    await setCaption('I asked Jenny to add undo.');
+    const samSays = async (line) => {
+      const input = page.locator(teamInputSelector).first();
+      await input.focus();
+      await input.pressSequentially(line, { delay: 80 });
+      await page.waitForTimeout(320);
+      await input.press('Enter');
+      await page.getByText(line, { exact: true }).first().waitFor({ timeout: UI_TIMEOUT_MS });
+      const { snapshot } = await jo.service.handle('conversationOpen', ids);
+      if (snapshot?.active_turn || !snapshot?.messages.some(m => m.kind === 'team_message' && m.content === line)) {
+        throw new Error('Expected an ordinary Team message from Sam');
+      }
+      console.log('Sam posted to Team:', line);
+    };
 
-    // BEAT 3: Real Team approval card pops up -> brief hold -> click Allow once
-    const teamApproveBtn = '.tool-approval-block .tool-approve-btn:not([disabled])';
+    // BEAT 1: Show live 3-member Team with the seeded game-night lines and Sam's shared PC
+    await setCaption('Scripted demo · My friends are on laptops.');
+    await page.waitForTimeout(live ? 1600 : 3000);
+    if (live) await samSays('it was an accident lol');
+
+    // BEAT 2: Maya asks @Jenny from her laptop; the turn goes to Sam's PC
+    await setCaption('They can use the model on my PC.');
+    const ask = live ? '@Jenny add undoLast() to src/scoreboard.js in one edit, then sketch how it works. Keep it short.' : MAYA_ASK;
+    await memberAsks(maya, ask);
+
+    // BEAT 3: Real Team approval card pops up on Sam's screen -> brief hold -> click Allow once
+    let teamApproveBtn = '.tool-approval-block .tool-approve-btn:not([disabled])';
     await page.waitForSelector(teamApproveBtn, { state: 'visible', timeout: SETTLE_TIMEOUT_MS });
-    await setCaption('I’ll allow this edit once.');
-    await page.waitForTimeout(1200);
-    await glideAndClick(teamApproveBtn, 480);
+    await setCaption('Maya asked. I approved.');
+    await page.waitForTimeout(2200);
+    if (live) {
+      const { snapshot } = await maya.service.handle('conversationOpen', ids);
+      const pending = snapshot.pending_approvals;
+      const approval = pending[0];
+      const paths = approval?.exact_approval?.fields?.filter(field => field.name === 'file_path');
+      if (pending.length !== 1 || approval.prompter_member_id !== maya.memberId ||
+          approval.tool_name !== 'edit_file' || paths?.length !== 1 || paths[0].text !== 'src/scoreboard.js' ||
+          !/^[\w-]+$/.test(approval.approval_id)) {
+        throw new Error('Expected one edit_file for Maya on src/scoreboard.js');
+      }
+      teamApproveBtn += '[data-approval-scope="once"][data-approval-id="' + approval.approval_id + '"]';
+    }
+    await glideAndClick(teamApproveBtn);
     await setCaption('');
 
     // BEAT 4: Wait for Jenny's final reply + sketch iframe
-    await page.waitForFunction(
+    if (live) await waitForLiveReply(maya, ids, ask);
+    else await page.waitForFunction(
       () => (document.body.innerText || '').includes('The button still needs wiring up'),
       null,
       { timeout: SETTLE_TIMEOUT_MS }
@@ -440,34 +360,49 @@ async function main() {
       null,
       { timeout: 6_000 }
     ).catch(() => {});
-    await page.waitForTimeout(900);
+    await page.waitForTimeout(live ? 3500 : 2000);
 
     // BEAT 5: Open Team's dedicated Changes / Diff panel (Work | Changes | Files | Thread)
     // and click the scoreboard.js change row to display the dedicated file diff + Revert view!
     await setCaption('What changed in scoreboard.js?');
     const openSideBtn = '.team-work-block [data-project-action="turn-open"]:visible';
-    await glideAndClick(openSideBtn, 420);
+    await glideAndClick(openSideBtn);
     const changesTab = '.team-col__tabs .inv-segmented-option[data-value="changes"]:visible';
     await page.waitForSelector(changesTab, { state: 'visible', timeout: UI_TIMEOUT_MS });
-    await glideAndClick(changesTab, 380);
+    await page.waitForTimeout(300);
+    await glideAndClick(changesTab);
     const changeRow = '[data-changes-action="open"]:visible';
     await page.waitForSelector(changeRow, { state: 'visible', timeout: UI_TIMEOUT_MS });
-    await page.waitForTimeout(300);
-    await glideAndClick(changeRow, 380);
+    await page.waitForTimeout(500);
+    await glideAndClick(changeRow);
     await page.waitForSelector('[data-team-changes-part="body"] .file-diff-body', {
       state: 'visible',
       timeout: UI_TIMEOUT_MS,
     });
-    await page.waitForTimeout(900);
-    await page.screenshot({ path: path.join(MEDIA_DIR, 'hero-team-diff.png') });
+    await page.waitForTimeout(1000);
+    await still('hero-team-diff.png');
+    await page.waitForTimeout(live ? 1000 : 1800);
 
-    // BEAT 6: Maya follows up about the button.
+    // BEAT 6: Jo asks a follow-up; it goes to Sam's PC too and Jenny answers without another edit.
     await setCaption('');
+    const latest = '[data-project-action="latest"][data-visible="true"]';
+    if (live && await page.locator(latest).isVisible()) await glideAndClick(latest);
+    if (live) await samSays('there, now you can keep me honest');
+    await memberAsks(jo, JO_ASK);
+    if (live) await waitForLiveReply(jo, ids, JO_ASK);
+    else await page.waitForFunction(
+      (reply) => (document.body.innerText || '').includes(reply),
+      JO_REPLY.slice(0, 40),
+      { timeout: SETTLE_TIMEOUT_MS }
+    );
+    await page.waitForTimeout(3000);
+
+    // BEAT 7: Maya's last line, then the closing hold.
     await maya.service.handle('conversationMessagePost', {
       team_id: teamId,
       project_id: projectId,
       session_id: sessionId,
-      text: 'Can we put the button far away from the plus sign?',
+      text: live ? 'Can we put the button far away from the plus sign lol' : 'Can we put the button far away from the plus sign?',
     });
     await page.waitForFunction(
       () => (document.body.innerText || '').includes('far away from the plus sign'),
@@ -485,11 +420,21 @@ async function main() {
         node = node.parentElement;
       }
     });
-    await page.waitForTimeout(800);
-    await page.screenshot({ path: path.join(MEDIA_DIR, 'hero-team.png') });
-    await page.waitForTimeout(2000);
-    await setCaption('');
-    await page.waitForTimeout(250);
+    await page.waitForTimeout(1500);
+    await still('hero-team.png');
+    await setCaption('Self-hosted. Free. Open source.');
+    // No closing caption in a live take. The encoder already holds the last frame.
+    await page.waitForTimeout(live ? 1500 : 3500);
+
+    // Acceptance: exactly one applied edit (Jo's answer was awaited above; Sam's PC is the only shared node, so it served both).
+    const fileCheck = await page.evaluate(async ({ tId, pId }) => window.jennyShell.team.projectFileRead({
+      team_id: tId, project_id: pId, path: 'src/scoreboard.js',
+    }), { tId: teamId, pId: projectId });
+    const text = JSON.stringify(fileCheck ?? null); // shape-agnostic: the markers survive JSON escaping
+    if (live) console.log(fileCheck?.text);
+    if (!fileCheck?.ok || (!live && text.split('this.history.push').length !== 2) || text.split('undoLast()').length !== 2) {
+      throw new Error(`Expected exactly one applied undo edit: ${JSON.stringify(fileCheck).slice(0, 400)}`);
+    }
 
     const recordedMs = Date.now() - startedAt;
     await page.screencast.stop();
@@ -525,7 +470,7 @@ async function main() {
     if (app) {
       try { await app.close(); } catch (_err) { /* already closed */ }
     }
-    await mockLlm.close();
+    await endpoint.close?.();
     for (const dir of [base, ...headlessMembers.map((m) => m.dir)]) {
       try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch (_err) { /* best effort */ }
     }

@@ -296,6 +296,19 @@ test('debugActive builds a Cargo binary\'s package first, then debugs it; a fail
   assert.equal(debug.started.length, 1);
 });
 
+test('a project switch while the builds run starts nothing more in the new project (JB-510)', async () => {
+  const debug = fakeDebug();
+  const h = setup({ reply: { ok: true, targets: DEBUG_TARGETS, skipped: [], skippedCount: 0 }, debug });
+  await h.targets.setActive('cargo:bin/tool');
+  const pending = h.targets.debugActive();
+  await flush();
+  h.setRoot('C:/other');
+  h.runScripts.runs[0].settle(0);
+  assert.deepEqual(await pending, { ok: false, code: 'build_failed' });
+  assert.deepEqual(debug.started, []);
+  assert.equal(h.runScripts.runs.length, 1);
+});
+
 test('debugActive on a target the debugger cannot start says so and starts nothing', async () => {
   const debug = fakeDebug();
   const h = setup({ reply: { ok: true, targets: DEBUG_TARGETS, skipped: [], skippedCount: 0 }, debug });

@@ -495,7 +495,7 @@ test('a refused mode change shows its reason on the mode row and keeps the old c
   const refusal = (reason) => Object.assign(new Error(reason), { reason });
   const scenarios = [
     { name: 'rejected: active chats', setMode: async () => { throw refusal('sandbox_wait_for_active_chats'); }, message: /Wait for running chats and commands to finish/ },
-    { name: 'answered ok:false: busy', setMode: async () => ({ ...modeState(), ok: false, reason: 'sandbox_busy' }), message: /A sandbox command is running/ },
+    { name: 'answered ok:false: busy', setMode: async () => ({ ...modeState(), ok: false, reason: 'sandbox_busy' }), message: /A command is running in the sandbox or waits/ },
     { name: 'rejected: invalid', setMode: async () => { throw refusal('sandbox_settings_invalid'); }, message: /not available/ },
     { name: 'rejected: plain error', setMode: async () => { throw new Error('ipc closed'); }, message: /ipc closed/ },
   ];

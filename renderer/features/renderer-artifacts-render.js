@@ -70,7 +70,7 @@
     } = deps;
     if (!target) return;
     if (!artifact) {
-      target.innerHTML = '';
+      target.replaceChildren();
       return;
     }
     const entries = [];

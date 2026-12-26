@@ -53,7 +53,7 @@ test('legacy view model carries the one-line failure summary and the reconciled 
   assert.equal(viewModel.failureSummary, 'npm ERR! missing script: test');
   // F16: the renderer alias wins over the catalog name the sidecar sent, so
   // the legacy path labels this row exactly like the row-model path does.
-  assert.equal(viewModel.displayToolName, 'Bash');
+  assert.equal(viewModel.displayToolName, 'Run command');
   const header = renderer.renderToolCallBlock(toolUseMessage, [toolUseMessage, toolResultMessage], {
     sessionId: 'session-a', turnId: 'turn-a', rowId: 'row-a',
   });

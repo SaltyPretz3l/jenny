@@ -132,7 +132,7 @@
       const hostEl = dom.ideExplodedHost;
       if (!hostEl || !hostEl.ownerDocument) return;
       const documentRef = hostEl.ownerDocument;
-      hostEl.innerHTML = '';
+      hostEl.replaceChildren();
 
       viewportEl = documentRef.createElement('div');
       viewportEl.className = 'ide-explode-viewport';

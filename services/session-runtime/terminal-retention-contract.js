@@ -22,8 +22,12 @@ function validRetainedMetadata(input) {
   const id = value => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/u.test(value);
   const sha = value => typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value);
   if (!data || !id(data.root_run_id) || !sha(data.authority_fingerprint)) return false;
-  if (!root) return Object.keys(data).sort().join(',') === 'args_sha256,authority_fingerprint,parent_turn_id,parent_work_id,root_run_id,root_work_id,schema_version,spawn_call_id'
-    && data.schema_version === 1 && sha(data.args_sha256)
+  // child_run schema 2 (row 257 1B) adds `root_kind`; 2G adds the owner root.
+  if (!root) return Object.keys(data).sort().join(',') === ['args_sha256', 'authority_fingerprint', 'parent_turn_id',
+    'parent_work_id', ...(data.schema_version === 2 ? ['root_kind'] : []), 'root_run_id', 'root_work_id', 'schema_version',
+    'spawn_call_id'].join(',')
+    && (data.schema_version === 1 || (data.schema_version === 2 && ['run', 'turn', 'owner'].includes(data.root_kind)))
+    && sha(data.args_sha256)
     && ['parent_turn_id', 'parent_work_id', 'root_work_id', 'spawn_call_id'].every(name => id(data[name]));
   const keys = ['allowed_provider_ids', 'authority_fingerprint', 'limits', 'root_run_id', 'schema_version'];
   if (data.schema_version === 2) keys.push('orchestration_limits');

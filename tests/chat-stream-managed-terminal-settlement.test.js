@@ -423,6 +423,15 @@ test('a failed turn still names the chat from the prompt-derived title', async (
   assert.equal(bare.captured[0].title, 'Badge primitive for the game');
   assert.deepEqual(bare.captured[0].messages, []);
 
+  // A name the user gave the chat while the reply ran is kept.
+  const renamed = context();
+  renamed.ctx.exchangeTitle = 'Badge primitive for the game';
+  renamed.ctx.service.sessionStore = { getSession: () => ({ id: 'session_1', title: 'My badge' }) };
+  await settleManagedFailureTerminal(renamed.ctx, { message: 'stopped' }, {
+    status: 'cancelled', terminalSubcode: '', persistAssistantFailure: true,
+  });
+  assert.equal(renamed.captured[0].title, null);
+
   // No candidate (the session was already titled) stays a no-op, not ''.
   const untitled = context();
   await settleManagedFailureTerminal(untitled.ctx, { message: 'engine stalled' }, {
@@ -566,4 +575,10 @@ test('a throwing context store is logged and the settlement still completes', as
   assert.equal(settled.handled, true);
   assert.equal(captured.length, 1);
   assert.equal(logs.find((entry) => entry.name === 'chat.context_usage_not_persisted').fields.reason, 'persistence_exception');
+});
+
+test('an approval that ran out of time says so in plain words, not the terminal status', () => {
+  const { createTerminalResultError } = require('../services/backend/chat-stream-managed-terminal-settlement');
+  const { ctx } = context();
+  assert.equal(createTerminalResultError(ctx, 'timeout', 'approval', '').message, 'No answer in time, so the reply stopped.');
 });

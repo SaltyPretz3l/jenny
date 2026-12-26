@@ -106,6 +106,8 @@ function getToolListUnavailableReason(backendService, toolsStatus) {
   return '';
 }
 
+const { projectToolRuleHandlers } = require('./project-tool-rules-ipc');
+
 function normalizeToolListEntry(tool, runtimeStatus) {
   const name = String(tool?.name || runtimeStatus?.name || '').trim();
   if (!name) {
@@ -151,6 +153,7 @@ function registerToolIpcHandlers(ipcMainLike, {
   backendService,
   toolExecutor,
   toolPermissionStore,
+  mcpDiscoveryService = null,
   ipcAuthorization,
   pickFile = null,
 }) {
@@ -230,6 +233,8 @@ function registerToolIpcHandlers(ipcMainLike, {
       : parkedUnavailable()),
     // Row 252: file access rules, Settings only.
     ...fileAccessHandlers({ toolPermissionStore, backendService, pickFile }),
+    ...projectToolRuleHandlers({ toolPermissionStore, backendService, mcpDiscoveryService,
+      onSaved: () => pushToolPermissionUpdate(backendService) }),
   }, ipcAuthorization);
 }
 

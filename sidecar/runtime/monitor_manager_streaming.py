@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import io
 import logging
+import os
 import subprocess
 import threading
 import time
@@ -21,6 +23,8 @@ from sidecar.runtime.monitor_manager_shared import (
     MONITOR_RECORD_VERSION,
     _ActiveMonitor,
     _clip_text,
+    _drain_monitor_readers,
+    _sweep_exited_process_group,
     _utc_now_iso,
 )
 from sidecar.runtime.monitor_salience import (
@@ -34,12 +38,13 @@ from sidecar.runtime.monitor_status import (
     decode_monitor_status,
     encode_monitor_status,
 )
+from sidecar.runtime.pipe_stdin import GatedPipeReader, pipe_handle
 
 logger = logging.getLogger(__name__)
 _MAX_MONITOR_STREAM_LINE_UNITS = MAX_MONITOR_EVENT_CHARS * 4
 
 
-def _read_monitor_line(stream: BinaryIO | TextIO) -> bytes | str:
+def _read_monitor_line(stream: BinaryIO | TextIO | GatedPipeReader) -> bytes | str:
     line = stream.readline(_MAX_MONITOR_STREAM_LINE_UNITS + 1)
     if not isinstance(line, (bytes, str)):
         raise RuntimeError("monitor stream returned an unsupported value")
@@ -81,16 +86,17 @@ class _MonitorStreamingMixin:
         job = active.job
         if job is None:
             return
+        stop_readers = threading.Event()
         reader_threads = [
             threading.Thread(
                 target=self._read_stream,
-                args=(active, "stdout", job.process.stdout),
+                args=(active, "stdout", job.process.stdout, stop_readers),
                 name=f"{active.monitor_id}-stdout",
                 daemon=True,
             ),
             threading.Thread(
                 target=self._read_stream,
-                args=(active, "stderr", job.process.stderr),
+                args=(active, "stderr", job.process.stderr, stop_readers),
                 name=f"{active.monitor_id}-stderr",
                 daemon=True,
             ),
@@ -108,12 +114,8 @@ class _MonitorStreamingMixin:
             if exit_code != 0:
                 state = "failed"
                 success = False
-            # The root was reaped by the direct wait above, so release the
-            # owned-process capacity lease (spawn acquired it; only the
-            # timeout/error paths reach the terminate wrapper that frees it —
-            # without this, every clean monitor exit leaks one of the service's
-            # max_active slots for the sidecar's lifetime). Release, not
-            # terminate: signalling the reaped PID could hit a recycled PID.
+            # Sweep surviving children before releasing the reaped monitor.
+            _sweep_exited_process_group(job)
             _mm_hub.release_managed_background_process(job)
         except subprocess.TimeoutExpired:
             _mm_hub.terminate_managed_background_process(job, timeout_seconds=1.0)
@@ -128,17 +130,7 @@ class _MonitorStreamingMixin:
             terminal_reason = "process_error"
             success = False
 
-        for thread in started_reader_threads:
-            thread.join(timeout=1.0)
-        if any(getattr(thread, "is_alive", lambda: False)() for thread in started_reader_threads):
-            for pipe in (job.process.stdout, job.process.stderr):
-                if pipe is not None:
-                    try:
-                        pipe.close()
-                    except OSError:
-                        pass
-            for thread in started_reader_threads:
-                thread.join(timeout=0.5)
+        _drain_monitor_readers(started_reader_threads, job, stop_readers)
         self._finish_active(
             active,
             state=state,
@@ -152,14 +144,20 @@ class _MonitorStreamingMixin:
         active: _ActiveMonitor,
         stream_name: str,
         stream: BinaryIO | TextIO | None,
+        stop: threading.Event | None = None,
     ) -> None:
         import sidecar.runtime.monitor_manager as _mm_hub
 
         if stream is None:
             return
         try:
-            while True:
-                raw_line = _read_monitor_line(stream)
+            reader: BinaryIO | TextIO | GatedPipeReader = stream
+            if isinstance(stream, io.FileIO) and stop is not None:
+                handle = pipe_handle(stream) if os.name == "nt" else stream.fileno()
+                if handle is not None:
+                    reader = GatedPipeReader(stream, handle, stop=stop)
+            while stop is None or not stop.is_set():
+                raw_line = _read_monitor_line(reader)
                 if not raw_line:
                     return
                 # The owned-process service hands us binary stdout/stderr pipes.
@@ -178,7 +176,9 @@ class _MonitorStreamingMixin:
                 self._record_output_event(active, stream=stream_name, text=safe_line)
         except Exception:  # noqa: BLE001
             job = active.job
-            if job is not None:
+            if stop is not None and stop.is_set():
+                return
+            if job is not None and job.process.returncode is None:
                 _mm_hub.terminate_managed_background_process(job, timeout_seconds=1.0)
             _mm_hub.log_event(
                 logger,

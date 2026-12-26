@@ -237,7 +237,7 @@
       renderEmpty(tabs.length ? '' : String(call('getBoundText') || ''));
       showPath(active);
       if (editorHost.getDocumentKind?.(active) === 'diff') call('renderReviewBar', reviewEl, active);
-      else { reviewEl.innerHTML = ''; reviewEl.__diffToolbarMarkup = ''; reviewEl.__suggestionBarMarkup = ''; }
+      else { reviewEl.replaceChildren(); reviewEl.__diffToolbarMarkup = ''; reviewEl.__suggestionBarMarkup = ''; }
       reviewEl.hidden = !reviewEl.childElementCount;
     }
 

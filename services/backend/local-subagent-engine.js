@@ -356,8 +356,13 @@ function settingsStatus(service) {
   };
 }
 
-function modelEntry(model, label, eligible) {
-  return { model, label: String(label || model).slice(0, MAX_LABEL_CHARS), eligible, reason: eligible ? '' : 'cannot_run' };
+function modelEntry(model, label, reason) {
+  return { model, label: String(label || model).slice(0, MAX_LABEL_CHARS), eligible: !reason, reason };
+}
+
+function ninferEntryReason(service, pin, model) {
+  if (!resolveLaunch(service, { engine: 'ninfer', model })) return 'cannot_run';
+  return service.ninferRuntime.artifacts.hasPublishedFile?.(pin.id) === false ? 'not_downloaded' : '';
 }
 
 // Each entry's `model` is the string to save; an eligible one resolves through resolveLaunch.
@@ -370,7 +375,7 @@ function settingsModels(service) {
     const model = String(pin?.model_id || pin?.id || '').trim();
     if (!model || seen.has(model)) continue;
     seen.add(model);
-    lists.ninfer.push(modelEntry(model, pin.display_name, Boolean(resolveLaunch(service, { engine: 'ninfer', model }))));
+    lists.ninfer.push(modelEntry(model, pin.display_name, ninferEntryReason(service, pin, model)));
   }
   // The per-model key drops the size separator ('gemma4:12b' -> 'gemma4-12b'); the entry keeps the tag when it has one.
   const managed = service?.configService?.getLocalEngines?.()?.openaiCompatible?.managed || null;
@@ -380,7 +385,7 @@ function settingsModels(service) {
     const model = String(entry?.tag || key);
     if (entry?.engine !== 'llama-server' || tags.has(model)) continue;
     tags.add(model);
-    lists['llama-server'].push(modelEntry(model, model, runnable));
+    lists['llama-server'].push(modelEntry(model, model, runnable ? '' : 'cannot_run'));
   }
   // Sorted before the cap, so which models are listed does not depend on config order.
   for (const id of ENGINES) lists[id] = lists[id].sort(byLabel).slice(0, MAX_LISTED_MODELS);
@@ -442,6 +447,30 @@ function repaintHelperState(service, kind) {
   return true;
 }
 
+// The NInfer runtime changed (its progress included): re-send the feature state only when the helper list
+// did, so a finished download can be picked at once. Never throws.
+function repaintHelperModels(service) {
+  if (!flagOn(service)) return;
+  try {
+    const key = JSON.stringify(settingsModels(service).ninfer);
+    if (key === service._localSubagentLastModels) return;
+    service._localSubagentLastModels = key;
+    service.broadcastFeatureState?.();
+  } catch (_error) { /* the repaint is advisory */ }
+}
+
+// Force local was turned on or off: the sidecar config follows, and so does a picked helper (it stops with
+// no cloud model to serve, and starts again after). Settings hears at once, then when that settles. Never throws.
+function followForceLocal(service) {
+  Promise.resolve(service?.refreshManagedConfig?.('force_local_changed')).catch(() => null); // logs its own failure
+  try {
+    if (!flagOn(service) || !pickedSetting(service).engine) return;
+    const tell = () => service.broadcastFeatureState?.();
+    void queueLocalSubagentEngineSync(service, () => syncLocalSubagentEngine(service, 'force_local_changed')).then(tell).catch(() => {});
+    tell();
+  } catch (_error) { /* the next cloud load applies it */ }
+}
+
 // GPU handoff under a cloud primary: a ready, owned helper to park, or whether
 // a managed server is resident at all (then the GPU is not free by design).
 // With no helper picked, the handoff is exactly what it was before row 179.
@@ -466,6 +495,7 @@ module.exports = {
   applyLocalSubagentEnginePatch,
   buildLocalSubagentSidecarConfig,
   buildLocalSubagentSidecarSecrets,
+  followForceLocal,
   getLocalSubagentEngineSettingsState,
   getLocalSubagentEngineStatus,
   localSubagentEngineApplies,
@@ -474,6 +504,7 @@ module.exports = {
   normalizeLocalSubagentEngine,
   ownsHelper,
   queueLocalSubagentEngineSync,
+  repaintHelperModels,
   repaintHelperState,
   residentLocalSubagentEngine,
   startLocalSubagentEngine,

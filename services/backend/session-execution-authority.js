@@ -4,14 +4,16 @@ const { randomUUID } = require('node:crypto');
 const { t } = require('../i18n-main');
 const { scopedToolAvailability } = require('./request-tool-availability');
 const { allowsPlanArtifact } = require('../tools/plan-artifact-policy');
+const { COMMIT_ONLY_RULES } = require('../tools/project-tool-rules');
 
 const { builtinExecutionDescriptor } = require('./execution-tool-descriptors');
-const { evaluatePolicy } = require('../tools/tool-policy-evaluator');
+const { evaluatePolicy, requiresFreshApproval } = require('../tools/tool-policy-evaluator');
 const { effectiveSideEffecting } = require('../tools/tool-policy-actions');
 const { ALWAYS_ON_TOOL_NAMES } = require('../tools/tool-surface-families');
 const { PROJECT_ERROR_CODES, RUNTIME_ERROR_CODES, TOOL_ERROR_CODES } = require('./error-codes');
 const { normalizeHandoffPreparation } = require('./session-handoff-context');
 const grants = require('./read-only-command-grant');
+const { isToolAvailableDuringSessionLockdown } = require('./session-lockdown-gate');
 const { normalizeKnowledgeRoots } = require('./execution-config-snapshot');
 const { HelperWorktreeAuthority } = require('./helper-worktree-authority');
 const { prepareSessionWorktreeTransition } = require('./worktree-transition-authority');
@@ -82,8 +84,16 @@ function authoritiesMatch(left, right) {
 function resolveCurrentRunState(projectAuthority, sessionId, nonPlanMode, nonPlanReadOnly) {
   const session = projectAuthority?._sessionStore?.getSessionSummary?.(sessionId);
   if (!session) return null;
-  const runMode = String(session.run_mode || '').trim().toLowerCase();
-  const planMode = session.plan_mode === true || runMode === 'plan';
+  let runMode = String(session.run_mode || '').trim().toLowerCase();
+  let planMode = session.plan_mode === true || runMode === 'plan';
+  // Row 257 Wave 4: a writing helper never runs in a higher mode than its chat has now, whatever it started with.
+  const parentId = session.session_type === 'helper' && session.helper_meta?.write ? session.helper_meta.parent_session_id : '';
+  const parent = parentId ? projectAuthority._sessionStore.getSessionSummary(parentId) : null;
+  if (parentId) {
+    const parentMode = String(parent?.run_mode || 'ask').trim().toLowerCase();
+    if (parent?.plan_mode === true || parentMode === 'plan') planMode = true;
+    else if (runMode !== parentMode && (parentMode === 'propose' || runMode === 'auto')) runMode = parentMode;
+  }
   // Propose (row 35) is read-only: suggestions are recorded, never written.
   return { mode: planMode ? 'plan' : nonPlanMode,
     readOnly: nonPlanReadOnly || planMode || runMode === 'propose', runMode };
@@ -216,6 +226,12 @@ function addLiveDisabledTools(state, toolNames) {
   return changed;
 }
 
+// Taken away after the turn began: by a switch, or by offline lockdown, which also refuses every tool it has no entry
+// for (MCP, plugins), so it cannot be a list of names (JB-435).
+function isTakenAway(state, toolName) {
+  return state.liveDisabledTools.has(toolName) || !isToolAvailableDuringSessionLockdown(toolName, state.lockedDown);
+}
+
 class SessionExecutionAuthority {
   constructor({
     projectAuthority,
@@ -225,9 +241,10 @@ class SessionExecutionAuthority {
     generalScratchService = null,
     resolveProjectWorkspaceServices,
     resolveSessionDisabledTools = null,
+    isSessionLockedDown = () => false,
     resolveExternalToolDescriptor = null,
     isReadOnlyCommandsEnabled = null,
-    resolveWorktreeService = null, logger = null, resolveCommandOverlay = null,
+    resolveWorktreeService = null, logger = null, resolveCommandOverlay = null, resolveTerminalRule = null,
     randomUUID: createUUID = randomUUID,
   } = {}) {
     if (!projectAuthority || typeof projectAuthority.captureSession !== 'function'
@@ -255,7 +272,9 @@ class SessionExecutionAuthority {
       ? resolveExternalToolDescriptor : null;
     this._readOnlyCommandsEnabled = typeof isReadOnlyCommandsEnabled === 'function' ? isReadOnlyCommandsEnabled : () => false;
     this._sessionBindings = new Map();
+    this._isSessionLockedDown = isSessionLockedDown;
     this._resolveCommandOverlay = resolveCommandOverlay; // row 224: the project environment for a command
+    this._resolveTerminalRule = resolveTerminalRule; // JB-502: (sessionId, args) -> the rule where terminal_run would run
     this._helperWorktrees = new HelperWorktreeAuthority({ resolveWorktreeService: resolveWorktreeService || undefined, logger });
   }
 
@@ -271,9 +290,15 @@ class SessionExecutionAuthority {
     }
   }
 
+  // `commitOnly`: the turn a pressed Commit card started; its prompt promises no push, and here that is kept.
+  policySnapshot(authority, commitOnly) {
+    const snapshot = this._permissionStore.getSnapshot(authority);
+    return commitOnly ? { ...snapshot, rules: [...COMMIT_ONLY_RULES, ...(snapshot?.rules || [])] } : snapshot;
+  }
+
   captureSession(sessionId, {
     requestId, signal = null, mode = '', readOnly = false, toolPreferences = null,
-    approvalMode = 'prompt', handoffPreparation = null,
+    approvalMode = 'prompt', handoffPreparation = null, callGate = null, keepsNotes = false, commitOnly = false,
   } = {}) {
     const normalizedSessionId = boundedToken(sessionId, MAX_CORRELATION_CHARS);
     const normalizedRequestId = boundedToken(requestId, MAX_CORRELATION_CHARS);
@@ -290,7 +315,7 @@ class SessionExecutionAuthority {
     const authorityRevision = boundedToken(this._createUUID(), MAX_CORRELATION_CHARS);
     if (!authorityRevision) throw new Error('Execution authority revision is invalid.');
     const policySnapshot = deepFreeze(cloneJson(
-      this._permissionStore.getSnapshot(authority), 'Tool policy snapshot', MAX_POLICY_SNAPSHOT_BYTES
+      this.policySnapshot(authority, commitOnly), 'Tool policy snapshot', MAX_POLICY_SNAPSHOT_BYTES
     ));
     const knowledgeConfig = this._knowledgeService.getSidecarConfig({ projectId: authority.project_id });
     const knowledgeRoots = deepFreeze(authority.root_path ? normalizeKnowledgeRoots(knowledgeConfig) : []);
@@ -344,7 +369,8 @@ class SessionExecutionAuthority {
       describeToolAvailability: (status) => {
         this.requireCurrent(binding);
         const state = bindingStates.get(binding);
-        return scopedToolAvailability(status, state, (name) => this._executionDescriptor(name));
+        return scopedToolAvailability(status, { ...state, liveDisabledTools: { has: (name) => isTakenAway(state, name) } },
+          (name) => this._executionDescriptor(name));
       },
     });
     bindingStates.set(binding, {
@@ -353,12 +379,12 @@ class SessionExecutionAuthority {
       generalScratchToolAllowed: (name) => Boolean(allowed?.isToolAllowedInScratch?.(name)),
       approved: new Map(), autoRun: approvalMode === 'auto_run',
       capturedRunMode: runState?.runMode || '', authorityRevision, binding, closed: false,
-      liveDisabledTools: new Set(), executionContext, mode: capturedMode, nonPlanMode,
+      liveDisabledTools: new Set(), lockedDown: this._isSessionLockedDown(normalizedSessionId) === true, executionContext, mode: capturedMode, nonPlanMode,
       planApprovals: new Map(), readOnlyCommandGrants: new Map(), nonPlanReadOnly: readOnly === true,
       proposeMode: capturedPropose, readOnly: capturedReadOnly, requestId: normalizedRequestId,
       sessionId: normalizedSessionId, signal,
       toolPreferences: isPlainRecord(toolPreferences) ? cloneJson(toolPreferences, 'Tool preferences', 64 * 1024) : null,
-      trustedContext,
+      trustedContext, callGate, keepsNotes, commitOnly,
     });
     if (!this._sessionBindings.has(normalizedSessionId)) {
       this._sessionBindings.set(normalizedSessionId, new Set());
@@ -384,6 +410,47 @@ class SessionExecutionAuthority {
       if (addLiveDisabledTools(state, toolNames)) updated += 1;
     }
     return updated;
+  }
+
+  // Offline lockdown went on for this chat: its running turns lose every tool lockdown refuses. A binding made later
+  // reads the chat as it is then (isSessionLockedDown).
+  lockDownSession(sessionId) {
+    for (const binding of this._sessionBindings.get(sessionId) || []) bindingStates.get(binding).lockedDown = true;
+  }
+
+  // Force local went on: no running turn, whatever its chat, may call these from here on.
+  disableToolsInRunningTurns(toolNames) {
+    for (const sessionId of this._sessionBindings.keys()) this.disableToolsForSession(sessionId, toolNames);
+  }
+
+  // The user switched this tool (or the network) off after the turn began, so asking about a call of it would be pointless.
+  isToolSwitchedOff(binding, toolName) {
+    const state = bindingStates.get(binding);
+    return Boolean(state && !state.closed && isTakenAway(state, toolName));
+  }
+
+  // Row 252: does an "Ask before" rule from Settings cover this call? Then only the person answers its card.
+  needsFreshApproval(binding, toolName, args) {
+    const state = bindingStates.get(binding);
+    if (!state || state.closed) return false;
+    try {
+      // The Jenny chat has no project, but its terminal may run in one: that project's rules count (JB-502).
+      if (toolName === 'terminal_run' && this._resolveTerminalRule?.(state.sessionId, args)) return true;
+      return requiresFreshApproval(evaluatePolicy({ descriptor: this._executionDescriptor(toolName) || { name: toolName },
+        args, mode: state.mode, snapshot: this.policySnapshot(state.authority, state.commitOnly) }));
+    } catch (_error) {
+      return true;
+    }
+  }
+
+  // JB-502: what one project's own command rules say about a call, whichever chat makes it: 'deny', 'ask' or ''.
+  projectCommandRule(project, toolName, args) {
+    const rules = this._permissionStore.projectToolRules?.policyRules(
+      { project_id: project.id, root_id: project.root_id, root_path: project.root_path }) || [];
+    const policy = evaluatePolicy({ descriptor: this._executionDescriptor(toolName) || { name: toolName }, args,
+      snapshot: { version: 1, legacy_policies: {}, rules } });
+    if (policy.stage === 'user_deny') return 'deny';
+    return requiresFreshApproval(policy) ? 'ask' : '';
   }
 
   toExecutionContext(binding) {
@@ -480,7 +547,11 @@ class SessionExecutionAuthority {
   }
 
   // Row 184 W3: issue or settle a writing helper's worktree on this binding (helper-worktree-authority.js).
-  handleHelperWorktree(binding, params) {
+  // `mayWrite`: the owner's "Let helpers edit files" switch (Wave 4); off, no new one is issued.
+  handleHelperWorktree(binding, params, mayWrite = true) {
+    if (!mayWrite && params?.action === 'create') {
+      return rejected(params.operation_id, TOOL_ERROR_CODES.POLICY_DENIED, 'helper_worktree_refused', 'The owner turned off helpers that edit files.');
+    }
     return this._helperWorktrees.handle(bindingStates.get(binding), params, () => this.requireCurrent(binding));
   }
 
@@ -526,20 +597,25 @@ class SessionExecutionAuthority {
       || (descriptor.propose_mode_only && state.proposeMode !== true)
       || (state.readOnly && !roGrant && effectiveSideEffecting(descriptor, validation.args)
         && !(state.mode === 'plan' && !state.nonPlanReadOnly
-          && allowsPlanArtifact(descriptor, validation.args)))) {
+          && allowsPlanArtifact(descriptor, validation.args))
+        // Row 257 Wave 5: a specialist's own notes are not the project's.
+        && !(state.keepsNotes && descriptor.name === 'memory'))) {
       return rejected(validation.operationId, TOOL_ERROR_CODES.POLICY_DENIED, 'read_only',
         'The tool operation is unavailable in the captured read-only mode.');
     }
     const preferences = state.toolPreferences;
     const allowlist = Array.isArray(preferences?.enabled_tools) && preferences.enabled_tools.length ? preferences.enabled_tools : null; // handoff prep, row 86 digests
     if ((Array.isArray(preferences?.disabled_tools) && preferences.disabled_tools.includes(validation.toolName))
-      || (allowlist && !allowlist.includes(validation.toolName)) || state.liveDisabledTools.has(validation.toolName)) {
+      || (allowlist && !allowlist.includes(validation.toolName)) || isTakenAway(state, validation.toolName)) {
       return rejected(validation.operationId, TOOL_ERROR_CODES.POLICY_DENIED, 'tool_disabled',
         'The tool is disabled for this request.');
     }
+    // Row 257 Wave 5: what the owner may have changed since a specialist's helper started.
+    const gated = state.callGate ? state.callGate(validation.toolName, validation.args) : '';
+    if (gated) return rejected(validation.operationId, TOOL_ERROR_CODES.POLICY_DENIED, 'specialist_refused', gated);
     let snapshot;
     try {
-      snapshot = this._permissionStore.getSnapshot(state.authority);
+      snapshot = this.policySnapshot(state.authority, state.commitOnly);
     } catch (_error) {
       return rejected(validation.operationId, TOOL_ERROR_CODES.POLICY_DENIED, 'policy_unavailable',
         'Current tool policy is unavailable.');
@@ -559,8 +635,9 @@ class SessionExecutionAuthority {
       && allowsPlanArtifact(descriptor, validation.args)
       && policy.stage === 'tool_default' && policy.matched_rule_id === null;
     const roAsk = roGrant && grants.admitsPolicyAsk(policy, snapshot);
-    if (policy.decision !== 'auto'
-      && !(policy.decision === 'ask' && (approved || ordinaryAutoRun || planArtifactDefault || roAsk))) {
+    // Row 252: "Ask before" in Settings takes only a recorded answer to this exact call.
+    const covered = approved || (!requiresFreshApproval(policy) && (ordinaryAutoRun || planArtifactDefault || roAsk));
+    if (policy.decision !== 'auto' && !(policy.decision === 'ask' && covered)) {
       return rejected(validation.operationId, TOOL_ERROR_CODES.POLICY_DENIED, 'policy_rejected',
         'The user\'s tool permissions do not allow this call and it was not approved. Do not repeat it: use a tool that is allowed, or tell the user which permission it needs.');
     }

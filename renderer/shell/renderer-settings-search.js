@@ -367,7 +367,7 @@
       }
       highlightedIndex = -1;
       if (!hits.length) {
-        resultsEl.innerHTML = '';
+        resultsEl.replaceChildren();
         resultsEl.hidden = true;
         if (inputEl) {
           inputEl.removeAttribute('aria-activedescendant');

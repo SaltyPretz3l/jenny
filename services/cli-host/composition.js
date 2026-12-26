@@ -6,6 +6,7 @@ const path = require('node:path');
 const { BackendService } = require('../backend/backend-service');
 const { openAiCompatibleUrlFromService } = require('../backend/session-lockdown-gate');
 const { ShellConfigService } = require('../shell-config-service');
+const { ProjectToolRuleStore } = require('../tools/project-tool-rules');
 const { ToolPermissionStore } = require('../tools/tool-permission-store');
 const { createCuratedToolExecutor } = require('./curated-tool-executor');
 const { createCeilingPermissionStore, createRunPermissionPolicy } = require('./run-permission-policy');
@@ -142,6 +143,10 @@ function composeCliBackend(options) {
   // Every policy read (sidecar snapshot, session authority, tool executor,
   // runtime-operation admission) goes through the run ceiling.
   const storedPermissionStore = new ToolPermissionStore(path.join(settings.profilePath, 'tool-permissions.json'));
+  // Row 252: a command or tool the owner never allows, or wants asked, in a project stays so here. Nothing
+  // Settings always allows applies: this reader knows no protection and no reviewed server.
+  storedPermissionStore.projectToolRules = new ProjectToolRuleStore(path.join(settings.profilePath, 'project-tool-rules.json'), {
+    logger: settings.logger, protection: () => null, mcpServers: () => [] });
   const permissionStore = createCeilingPermissionStore(storedPermissionStore, settings.runPolicy);
   const toolExecutor = createCuratedToolExecutor({ configService, permissionStore, logger: settings.logger });
   const backend = new BackendService({

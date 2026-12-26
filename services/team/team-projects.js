@@ -23,6 +23,7 @@
 // `rule_requests` and `rule_answered` (project-answers.js `checkedRuleEvent`).
 // Row 223 Phase 4: the brain methods and the catch up are plain host calls too (ipc-methods-brain.js); the brain's change
 // event is pushed as `brain_changed`. A `team_catch_up` frame is the chat client's (chat-collab.js), never this one's.
+// Row 272: the ticket methods are plain host calls; their two events are pushed as `tickets_changed` and `ticket_news`.
 
 const { PROJECT_OPERATIONS, hostParams } = require('./ipc-methods');
 const { checkedRuleEvent, projectAnswer } = require('./project-answers');

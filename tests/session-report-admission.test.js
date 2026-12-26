@@ -15,7 +15,7 @@ const { ElectronSessionStore } = require('../services/backend/electron-session-s
 const { createSessionMailStore } = require('../services/backend/session-mail-store');
 const { createChatProposalStore } = require('../services/backend/chat-proposal-store');
 const { MESSAGE_ERROR_CODES } = require('../services/backend/error-codes');
-const { reportMessageId } = require('../services/backend/session-report-records');
+const { reportMessageId, reserveReportBack } = require('../services/backend/session-report-records');
 const {
   admitReportReservation, finishTerminalReport, prepareTerminalReport, proposalTitleFor,
 } = require('../services/backend/session-report-admission');
@@ -342,4 +342,55 @@ test('finish patches the user anchor row with the marker when no assistant row c
   finishTerminalReport(ctx, report, { handled: true, result: { durableTerminal: true } });
   const anchor = env.store.getSession(CHILD).messages.find((row) => row.id === 'user_s1');
   assert.equal(anchor.terminal_report_message_id, report.messageId);
+});
+
+// ---------- row 257 panel: a helper reports its own answer, not its working notes ----------
+
+const HELPER = 'sess_helper';
+
+function helperSetup(t, rows) {
+  const env = setup(t);
+  env.store.createSessionWithId(HELPER, { title: 'Helper', sessionType: 'helper',
+    helperMeta: { schema_version: 1, helper_id: 'helper_1', parent_session_id: PARENT, root_run_id: 'root_1', depth: 1 } });
+  assert.equal(env.store.peekSession(HELPER).session_type, 'helper');
+  assert.ok(env.mail.mutate(HELPER, ({ mail: current, session }) => reserveReportBack(current, {
+    childSessionId: HELPER, childIncarnation: session.session_incarnation, parentSessionId: PARENT,
+    parentIncarnation: env.parentIncarnation, messageId: 'message_1', turnId: 'turn_1', now: new Date() })).ok);
+  for (const [index, row] of rows.entries()) {
+    env.store.appendMessage(HELPER, { id: `row_${index}`, role: 'assistant', turn_id: 'turn_1', content: '', ...row });
+  }
+  const { ctx } = settleCtx(env, { ctx: { assistantText: 'Looking.Three modules.', turnLease: { identity: {
+    sessionId: HELPER, sessionIncarnation: 'inc', turnId: 'turn_1', streamId: 's1', userMessageId: 'user_s1' } } } });
+  return { env, ctx };
+}
+
+const WORKED = [{ content: 'Looking.' }, { tool_call: { call_id: 'c1', tool_name: 'read_file' } }];
+
+test('a helper session reports the text after its last tool call, read from the rows about to be saved', (t) => {
+  const { ctx } = helperSetup(t, WORKED);
+  const mutation = { messages: [{ id: 'assistant_s1', role: 'assistant', content: 'Three modules.' }] };
+  const report = prepareTerminalReport(ctx, { kind: 'complete', mutation, rendererPayload: {} });
+  assert.equal(report.body, 'Three modules.');
+  assert.equal(mutation.messages[0].terminal_report_message_id, report.messageId);
+});
+
+test('a failed helper session mails the failure in plain words, then its last note', (t) => {
+  const { ctx } = helperSetup(t, WORKED);
+  const mutation = { messages: [{ id: 'assistant_s1', role: 'assistant', content: '',
+    stream_error: 'upstream said zzz-raw (CMP-AI-0005)', error_code: 'CMP-AI-0005' }] };
+  const report = prepareTerminalReport(ctx, { kind: 'error', mutation, rendererPayload: {} });
+  assert.equal(report.body, 'The model stopped with an error while it was writing.\n\nLooking.');
+});
+
+test('a helper whose rows cannot be read keeps the streamed text, and a linked chat keeps every answer row', (t) => {
+  const { env, ctx } = helperSetup(t, WORKED);
+  const blind = { ...ctx, service: { ...env.service, sessionStore: Object.assign(Object.create(env.store),
+    { getSession: (id) => (id === HELPER ? null : env.store.getSession(id)) }) } };
+  const mutation = { messages: [] };
+  assert.equal(prepareTerminalReport(blind, { kind: 'complete', mutation, rendererPayload: {} })?.body,
+    'Looking.Three modules.');
+  admitReportReservation(env.service, { sessionId: CHILD, turnId: 'turn_1' });
+  const linked = settleCtx(env, { ctx: { assistantText: 'Looking.Three modules.' } });
+  assert.equal(prepareTerminalReport(linked.ctx, { kind: 'complete', mutation: linked.mutation, rendererPayload: {} }).body,
+    'Looking.Three modules.');
 });

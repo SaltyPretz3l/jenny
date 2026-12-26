@@ -69,7 +69,6 @@ function ledgerDom(rows, options = {}) {
 const reads = (count, state = 'completed', from = 1) => Array.from({ length: count }, (_, index) => toolRow(`r${from + index}`, 'read_file', { input: { path: `f${from + index}.js` }, payload: { state } }));
 const say = (id, phase = 'intermediate') => ({ row_id: `row:${id}`, turn_id: 'turn-1', kind: 'assistant_text', assistant_phase: phase, payload: { text: id } });
 const ids = (prefix, list) => list.map((id) => `turn-1:${prefix}:${id}`);
-
 function withToolGlobals(fn) {
   const previous = globalThis.rendererTurnRowToolRenderUtils;
   const previousUtils = globalThis.toolCallUtils;
@@ -116,8 +115,9 @@ test('row 206 C37: the heading follows the opening note of a turn, in the markup
   const think = { row_id: 'row:th', turn_id: 'turn-1', kind: 'reasoning', payload: { status: 'complete' } };
   const noteRows = (state) => [say('n1'), toolRow('a', 'read_file', { payload: { state } }), toolRow('b', 'read_file', { payload: { state } }), say('ans', 'final_answer')];
   for (const turnLive of [true, false]) {
-    const { ids: rowIds } = order(noteRows('completed'), { turnLive });
+    const { ids: rowIds, html } = order(noteRows('completed'), { turnLive });
     assert.deepEqual(rowIds.slice(0, 3), ['turn-1:assistant_text:row:n1', 'turn-1:work_ledger', 'turn-1:tool_run:a'], `turnLive ${turnLive}: note, heading, run line`);
+    assert.deepEqual(html.match(/data-ledger-lead="true"[^>]*row:n1"|data-ledger-lead/g)?.length, 1, 'only the note before the heading is marked');
   }
   assert.equal(order([think, step('a')('completed'), step('b')('completed')]).ids[0], 'turn-1:work_ledger', 'thinking first: the heading stays on top');
   assert.equal(order([step('a')('completed'), step('b')('completed'), say('ans', 'final_answer')]).ids[0], 'turn-1:work_ledger', 'a step first: the heading stays on top');
@@ -153,7 +153,7 @@ test('a finished turn keeps its text in view and folds the steps between notes i
   assert.equal(heading.querySelector('.status-dot'), null, 'the heading has no dot');
   assert.equal(heading.querySelector('[data-tool-run-toggle]').getAttribute('aria-expanded'), 'false');
   assert.ok(member('turn-1:assistant_text:row:intro') && shown('turn-1:assistant_text:row:intro'), 'the text before the steps stays in view');
-  assert.ok(shown('turn-1:tool_run:c1'), 'the steps after it read as one run line');
+  assert.ok(!shown('turn-1:tool_run:c1'), 'the only group: the heading says it, so its line is not drawn twice');
   assert.equal(runText('c1'), 'Searched once, read a file, ran a command 1 failed');
   for (const id of ['turn-1:tool_call:c1', 'turn-1:reasoning:row:think', 'turn-1:tool_call:c2', 'turn-1:tool_call:c3']) {
     assert.ok(member(id) && !shown(id), `${id} is folded into the run line`);
@@ -299,7 +299,7 @@ test('review fixes: a blank text row is not text; a hidden orphan result does no
 test('review fix: Everything does not open every run; closing its heading shows folded run lines', () => {
   const { createMinimalToolRowToggles } = require('../renderer/chat/renderer-chat-tool-row-toggles');
   withToolGlobals(() => {
-    const { dom, document, heading, row, shown } = ledgerDom([say('n1'), ...reads(3)], { transcriptView: 'everything' });
+    const { dom, document, heading, row, shown } = ledgerDom([say('n1'), ...reads(3), say('n2'), ...reads(1, 'completed', 4)], { transcriptView: 'everything' });
     try {
       assert.equal(row('turn-1:tool_run:r1').getAttribute('data-run-expanded'), 'false', 'auto-expanded steps do not seed the run');
       createMinimalToolRowToggles({ chatTimeline: document.body, doc: document }).toggleToolRun(heading.querySelector('[data-tool-run-toggle]'));
@@ -341,6 +341,9 @@ test('Everything opens the heading flat; an opened heading stays open when a new
   });
 });
 
+// Row 268: a shown row says itself that it sits on the turn's edge under a closed heading; no CSS rule looks for the heading.
+const UNDER_CLOSED = ['[data-ledger-pin]:not([data-ledger-nested])', '[data-row-kind="tool_run"]', ':is([data-row-kind="reasoning"], [data-row-kind="tool_call"]):not([data-run-member])'].map((part) => `[data-ledger-expanded="false"] ~ [data-ledger-show]${part}`).join(', ');
+const assertEdges = (document, label) => assert.deepEqual([...document.querySelectorAll('[data-ledger-show][data-ledger-edge]:not([data-ledger-lead])')], [...document.querySelectorAll(UNDER_CLOSED)], label);
 test('the heading toggles the whole list on click and keyboard, aria-expanded follows and the choice is kept', () => {
   const { createMinimalToolRowToggles } = require('../renderer/chat/renderer-chat-tool-row-toggles');
   withToolGlobals(() => {
@@ -373,6 +376,7 @@ test('a run line under the heading opens on its own, one indent in; an open head
       toggleToolRun(runToggle);
       assert.equal(runToggle.getAttribute('aria-expanded'), 'true');
       assert.ok(ids('tool_call', ['r1', 'r2']).every((id) => shown(id) && row(id).getAttribute('data-ledger-nested') === 'true'), 'its steps, nested');
+      assertEdges(document, 'opened run');
       toggleToolRun(heading.querySelector('[data-tool-run-toggle]'));
       assert.ok(ids('tool_call', ['r1', 'r2']).every((id) => shown(id) && !row(id).hasAttribute('data-ledger-nested')), 'flat under an open heading');
       assert.equal(shown('turn-1:tool_run:r1'), false);
@@ -468,6 +472,7 @@ test('rows in view only ever gain rows at the end, and a running turn shows what
     snapshots.forEach((rows, index) => {
       const { dom, document, heading } = ledgerDom(rows, { turnLive: true });
       const view = inView(document);
+      assertEdges(document, `${name} #${index}`);
       assert.deepEqual(view.slice(0, previous.length), previous, `${name} #${index}: earlier rows stay where they are`);
       const drawn = heading ? heading.getAttribute('data-ledger-drawn') : null;
       const stepsEnded = rows.some((row) => row.kind === 'tool_call' && row.payload.state === 'completed');
@@ -484,8 +489,9 @@ test('rows in view only ever gain rows at the end, and a running turn shows what
     assert.ok(sawUndrawn, `${name}: the first step runs with the heading undrawn`);
     const running = ledgerDom(final, { turnLive: true });
     const finished = ledgerDom(final, { turnLive: false });
-    assert.deepEqual(inView(running.document), inView(finished.document), `${name}: running and finished show the same rows`);
-    assert.deepEqual(inView(finished.document), previous, `${name}: finishing the turn moves nothing`);
+    const kept = (view) => view.filter((id) => name !== 'thinking after the last step' || id !== 'turn-1:tool_call:a'); // a sole run line goes at turn end
+    assert.deepEqual(kept(inView(running.document)), inView(finished.document), `${name}: running and finished show the same rows`);
+    assert.deepEqual(inView(finished.document), kept(previous), `${name}: finishing the turn moves nothing else`);
     const expectedThoughts = name === 'thinking after the last step' ? 2 : 0;
     assert.equal(finished.document.querySelectorAll('.chat-row[data-row-kind="reasoning"][data-ledger-show="true"]').length, expectedThoughts, `${name}: standalone thoughts in narrated turns stay visible; silent turns fold`);
     running.dom.window.close();
@@ -494,7 +500,7 @@ test('rows in view only ever gain rows at the end, and a running turn shows what
 });
 
 test('steps that did not run are said in words after the sentence and are not counted; a turn in which nothing ran says so', () => {
-  const states = { denied: '1 denied', blocked: '1 blocked', cancelled: '1 stopped', interrupted: '1 stopped', abandoned: '1 stopped', timed_out: '1 timed out' };
+  const states = { denied: '1 denied: Run command', blocked: '1 blocked: Run command', cancelled: '1 stopped', interrupted: '1 stopped', abandoned: '1 stopped', timed_out: '1 timed out' };
   for (const [state, words] of Object.entries(states)) {
     const rows = [...reads(2), toolRow('c3', 'run_command', { input: { command: 'npm test' }, payload: { state } })];
     const { dom, heading, text } = ledgerDom(rows);
@@ -506,11 +512,11 @@ test('steps that did not run are said in words after the sentence and are not co
   }
   const only = ledgerDom([toolRow('c1', 'run_command', { payload: { state: 'denied' } })]);
   assert.equal(only.text('.tool-run-summary'), 'Nothing ran');
-  assert.equal(only.text('.tool-run-notrun'), '1 denied');
+  assert.equal(only.text('.tool-run-notrun'), '1 denied: Run command');
   assert.equal(only.heading.getAttribute('data-ledger-drawn'), 'true');
   only.dom.window.close();
   const mixed = ledgerDom([toolRow('c1', 'run_command', { payload: { state: 'denied' } }), toolRow('c2', 'run_command', { payload: { state: 'timed_out' } }), toolRow('c3', 'run_command', { payload: { state: 'denied' } })]);
-  assert.deepEqual([...mixed.heading.querySelectorAll('.tool-run-notrun')].map((node) => `${node.getAttribute('data-not-run')}:${node.textContent}`), ['denied:2 denied', 'timedOut:1 timed out']);
+  assert.deepEqual([...mixed.heading.querySelectorAll('.tool-run-notrun')].map((node) => `${node.getAttribute('data-not-run')}:${node.textContent}`), ['denied:2 denied: Run command', 'timedOut:1 timed out']);
   mixed.dom.window.close();
 });
 

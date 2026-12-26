@@ -89,33 +89,11 @@ UI_LANGUAGE_NAMES: dict[str, str] = {
     "zh-TW": "Traditional Chinese",
 }
 _UI_LANGUAGE_BY_CASEFOLD = {language.casefold(): language for language in VALID_UI_LANGUAGES}
-LOCAL_FIRST_FALLBACK_ENGINES = frozenset(
-    {"ollama", "vllm", "openai-compatible", "codex-cli", "mock"}
-)
+# codex-cli is an OpenAI cloud route (subagent_model_routing lists it as cloud): a
+# local timeout must never silently send the conversation to a cloud provider.
+LOCAL_FIRST_FALLBACK_ENGINES = frozenset({"ollama", "vllm", "openai-compatible", "mock"})
 SESSION_START_DATE_LENGTH = 10
 SHA256_HEX_LENGTH = 64
-_MCP_ENV_KEY_PATTERN = re.compile(r"[A-Z][A-Z0-9_]{1,63}")
-_MCP_ENV_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
-_MCP_ENV_MAX_ENTRIES = 16
-_MCP_ENV_MAX_VALUE_CHARS = 1024
-_MCP_ENV_SECRET_MARKERS = ("TOKEN", "SECRET", "PASSWORD", "API_KEY", "PRIVATE")
-# Runtime option/loader families: npm maps NPM_CONFIG_NODE_OPTIONS to NODE_OPTIONS
-# for the processes it starts, so the whole family is reserved, not one name.
-_MCP_ENV_RESERVED_PREFIXES = (
-    "JENNY_", "XDG_", "PYTHON", "LD_", "DYLD_", "NODE_", "NPM_", "YARN_", "PNPM_", "COREPACK_",
-    "JAVA_", "_JAVA_", "JDK_", "ELECTRON_", "PERL", "RUBY", "DOTNET_",
-)
-_MCP_ENV_RESERVED_MARKERS = ("PATH", "OPTIONS", "OPTS")
-_MCP_ENV_RESERVED_KEYS = frozenset({
-    "PATHEXT", "PYTHONIOENCODING", "PYTHONUNBUFFERED", "OPENBLAS_NUM_THREADS", "TESSDATA_PREFIX",
-    "SYSTEMROOT", "COMSPEC", "TEMP", "TMP", "TMPDIR", "APPDATA", "LOCALAPPDATA", "USERPROFILE",
-    "HOMEDRIVE", "HOMEPATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL",
-    "NODE_OPTIONS", "NODE_PATH", "WINDIR", "AUTHORIZATION",
-    "PROGRAMDATA", "ALLUSERSPROFILE", "SYSTEMDRIVE", "PROGRAMFILES", "PROGRAMW6432",
-    "COMMONPROGRAMFILES", "COMMONPROGRAMW6432", "PUBLIC",
-    "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "PROCESSOR_IDENTIFIER", "PROCESSOR_LEVEL",
-    "PROCESSOR_REVISION", "OS", "COMPUTERNAME", "USERNAME", "USERDOMAIN",
-})
 MAX_GENERATION_PROFILE_MODEL_ID_CHARS = 240
 SESSION_START_DATE_MONTH_SEPARATOR_INDEX = 4
 SESSION_START_DATE_DAY_SEPARATOR_INDEX = 7
@@ -377,41 +355,29 @@ def _parse_mcp_server_auth(value: Any, *, server_name: str) -> "MCPServerAuth | 
     )
 
 
-def mcp_env_key_rejection(key: str) -> str | None:
-    """Return why a per-row MCP env key is refused, or ``None`` when allowed.
-
-    Mirrors ``services/mcp-config-store.js``: keys the stdio containment sets or
-    passes through and loader/interpreter controls are reserved; secret-like
-    names are refused because secrets never travel in plaintext config.
-    """
-    if any(marker in key.upper() for marker in _MCP_ENV_SECRET_MARKERS):
-        return "plaintext_secret"
-    if _MCP_ENV_KEY_PATTERN.fullmatch(key) is None:
-        return "env_invalid"
-    if (
-        any(marker in key for marker in _MCP_ENV_RESERVED_MARKERS)
-        or key in _MCP_ENV_RESERVED_KEYS
-        or key.startswith(_MCP_ENV_RESERVED_PREFIXES)
-    ):
-        return "reserved_env_key"
-    return None
-
-
 def _parse_mcp_server_env(value: Any, *, server_name: str) -> tuple[tuple[str, str], ...] | None:
     """Parse a row's ``env``; ``None`` means the row must be skipped (logged by key only)."""
+    # Loaded on first use: the sidecar's start-up import graph has a module budget.
+    from sidecar.ai.config_parsing_mcp import (
+        MCP_ENV_CONTROL_CHARS,
+        MCP_ENV_MAX_ENTRIES,
+        MCP_ENV_MAX_VALUE_CHARS,
+        mcp_env_key_rejection,
+    )
+
     if value is None:
         return ()
     key = ""
     reason: str | None = "env_invalid"
-    if isinstance(value, dict) and len(value) <= _MCP_ENV_MAX_ENTRIES:
+    if isinstance(value, dict) and len(value) <= MCP_ENV_MAX_ENTRIES:
         pairs: list[tuple[str, str]] = []
         for raw_key, item in sorted(value.items(), key=lambda pair: str(pair[0])):
             key = str(raw_key)
             reason = mcp_env_key_rejection(key)
             if reason is None and (
                 not isinstance(item, str)
-                or len(item) > _MCP_ENV_MAX_VALUE_CHARS
-                or _MCP_ENV_CONTROL_CHARS.search(item) is not None
+                or len(item) > MCP_ENV_MAX_VALUE_CHARS
+                or MCP_ENV_CONTROL_CHARS.search(item) is not None
             ):
                 reason = "env_invalid"
             if reason is not None:
@@ -439,6 +405,8 @@ def _parse_mcp_servers(
     *,
     sse_enabled: bool,
 ) -> tuple[MCPServerConfig, ...]:
+    from sidecar.ai.config_parsing_mcp import parse_mcp_disabled_tools
+
     normalized_servers: list[MCPServerConfig] = []
     for index, candidate in enumerate(_as_list(raw_servers)):
         if not isinstance(candidate, dict):
@@ -501,6 +469,7 @@ def _parse_mcp_servers(
             max_value=180.0,
         )
         read_only_auto_allow = candidate.get("read_only_auto_allow") is True
+        disabled_tools = parse_mcp_disabled_tools(candidate.get("disabled_tools"))
         env = _parse_mcp_server_env(candidate.get("env"), server_name=name)
         if env is None:
             continue
@@ -541,6 +510,7 @@ def _parse_mcp_servers(
                     env=env,
                     inspect_timeout_seconds=inspect_timeout_seconds,
                     read_only_auto_allow=read_only_auto_allow,
+                    disabled_tools=disabled_tools,
                 )
             )
             continue
@@ -574,6 +544,7 @@ def _parse_mcp_servers(
                 approved_tools_digest=approved_tools_digest,
                 inspect_timeout_seconds=inspect_timeout_seconds,
                 read_only_auto_allow=read_only_auto_allow,
+                disabled_tools=disabled_tools,
             )
         )
     return tuple(normalized_servers)
@@ -719,27 +690,34 @@ def _command_match_keys(
     tool_id: str | None,
     action: str | None,
     path_prefix: str | None,
-) -> tuple[str | None, str | None] | None:
-    """Row 103 command keys, or ``None`` when they must drop the rule.
+) -> dict[str, str | None] | None:
+    """Row 103 and row 252 command keys, or ``None`` when they must drop the rule.
 
     Ignoring a malformed key would widen a scoped run_command grant to the
     whole tool, so a non-string value, both keys, or a rule not scoped to
     run_command alone drops the rule. The value's canonical form is checked
     by the matcher (``sidecar/ai/tools/command_prefix.py``), which never
-    matches a non-canonical one.
+    matches a non-canonical one. ``command_start`` only restricts, so it is
+    kept whatever its shape: its matcher asks when it cannot read the rule.
     """
+    start = raw_match.get("command_start")
+    if start is not None:
+        return {"command_start": str(start)}
     prefix = raw_match.get("command_prefix")
-    exact = raw_match.get("command_exact")
-    if prefix is None and exact is None:
-        return (None, None)
-    if prefix is not None and exact is not None:
+    exact, cwd = raw_match.get("command_exact"), raw_match.get("command_cwd")
+    if prefix is None and exact is None and cwd is None:
+        return {}
+    # A folder only narrows an exact command; prefix and exact exclude each other.
+    if (prefix is None) == (exact is None) or (
+        cwd is not None and (exact is None or not isinstance(cwd, str) or not cwd.strip())
+    ):
         return None
     value = prefix if prefix is not None else exact
     if not isinstance(value, str) or not value.strip():
         return None
     if tool_id != "run_command" or action or path_prefix:
         return None
-    return (prefix, exact)
+    return {"command_prefix": prefix, "command_exact": exact, "command_cwd": cwd}
 
 
 def _normalize_tool_policy_rule(entry: Any) -> ToolPolicyRule | None:
@@ -777,7 +755,8 @@ def _normalize_tool_policy_rule(entry: Any) -> ToolPolicyRule | None:
     tool_id = _optional_str(raw_match, "tool_id")
     path_prefix = _optional_str(raw_match, "path_prefix")
     command_keys = _command_match_keys(raw_match, tool_id, action, path_prefix)
-    if command_keys is None:
+    # As an allow, a start rule would run anything typed after the command.
+    if command_keys is None or (decision == "auto" and "command_start" in command_keys):
         return None
     match = ToolPolicyRuleMatch(
         tool_id=tool_id,
@@ -787,14 +766,14 @@ def _normalize_tool_policy_rule(entry: Any) -> ToolPolicyRule | None:
         mode=modes,
         path_prefix=path_prefix,
         mcp_server=_optional_str(raw_match, "mcp_server"),
-        command_prefix=command_keys[0],
-        command_exact=command_keys[1],
+        **command_keys,
     )
     return ToolPolicyRule(
         id=rule_id.strip(),
         decision=decision,
         reason=reason,
         match=match,
+        fresh_approval=decision == "ask" and entry.get("fresh_approval") is True,
     )
 
 

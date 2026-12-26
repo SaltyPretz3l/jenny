@@ -116,6 +116,20 @@ test('Theme row: one swatch per palette, dark before light, one group start, val
   assert.equal(text(slot.querySelector('.quick-settings-row-value')), 'Obsidian');
 });
 
+test('Theme row while following the system theme: shows the theme on screen, and a pick ends following', () => {
+  const appearance = makeFakeAdapter({ paletteId: 'midnight', fontScaleId: 'default', followSystemTheme: true });
+  const h = buildHarness({ deps: { adapters: { appearance, offline: makeFakeAdapter({ mode: 'disabled' }), sessionOpen: makeFakeAdapter(false) } } });
+  h.deps.windowRef.matchMedia = () => ({ matches: false });
+  createQuickSettingsModal(h.deps).open();
+  const slot = h.documentRef.querySelector('[data-slot="appearance"]');
+  const onScreen = appearanceUtils.resolveEffectivePaletteId(appearance.read(), h.deps.windowRef);
+  assert.notEqual(onScreen, 'midnight');
+  assert.equal(slot.querySelector('[aria-checked="true"]').getAttribute('data-value'), onScreen);
+  click(h.documentRef, slot.querySelector('[data-value="obsidian"]'));
+  assert.equal(appearance._writeCalls[0].paletteId, 'obsidian');
+  assert.equal(appearance._writeCalls[0].followSystemTheme, false);
+});
+
 test('Text size and Wide transcript rows live in the Appearance group', () => {
   const h = buildHarness();
   createQuickSettingsModal(h.deps).open();

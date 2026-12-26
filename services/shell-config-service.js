@@ -92,6 +92,14 @@ const CHAT_UI_TOP_LEVEL_FIELDS = [
   ['browserOnInNewChats', (value) => value === true, 'chat_ui_settings_updated'],
   // Row 227: the browser panel's "Show action cues" switch, on unless turned off; written through browserUse.setActionCues.
   ['browserUseActionCues', (value) => value !== false, 'chat_ui_settings_updated'],
+  // Row 257 1E: "Wake Jenny when helpers finish", on unless turned off (read by the wake policy in main).
+  ['helpersWakeJenny', (value) => value !== false, 'chat_ui_settings_updated'],
+  // Row 257 3D: "Let Jenny resume helpers", on unless turned off (read by the model-resume policy in main).
+  ['helpersModelResume', (value) => value !== false, 'chat_ui_settings_updated'],
+  // Row 257 Wave 4: "Let helpers edit files", on unless turned off (read by the helper worktree service in main).
+  ['helpersWrite', (value) => value !== false, 'chat_ui_settings_updated'],
+  ['helpersMessage', (value) => value !== false, 'chat_ui_settings_updated'],
+  ['specialistMemoryReview', (value) => value === true, 'chat_ui_settings_updated'],
 ];
 
 
@@ -368,6 +376,10 @@ class ShellConfigService extends EventEmitter {
   getChatUiState() {
     // The chatUi block plus every top-level scalar updateChatUiSettings owns, normalized.
     return { ...this.state.chatUi, ...Object.fromEntries(CHAT_UI_TOP_LEVEL_FIELDS.map(([key, normalize]) => [key, normalize(this.state[key])])) };
+  }
+  // Asked at every chunk of a download, so without a copy of the settings.
+  getOfflineMode() {
+    return this.state.offlineIntelligence?.mode;
   }
   getUiLanguage() {
     return normalizeUiLanguage(this.state.uiLanguage);

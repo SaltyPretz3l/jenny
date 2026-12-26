@@ -555,6 +555,7 @@
     const stepTool = toolName || targets.row?.getAttribute('data-ledger-tool');
     const lines = isResult ? toolCallUtils.toolRunMemberLines(stepTool, status, isError,
       toolCallUtils.getToolLineCounts(stepTool, payload.metadata || payload.tool_result?.metadata, status, isError)) : undefined;
+    if (isResult && toolCallUtils.readToolTimedOut(payload.metadata || payload.tool_result?.metadata)) targets.row?.setAttribute('data-ledger-ran', 'true');
     refreshToolRunSummary(targets.row, payload.durationMs || payload.duration_ms || payload.tool_result?.duration_ms, lines);
     return true;
   }

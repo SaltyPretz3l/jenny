@@ -25,7 +25,10 @@
      another chat is reported on its live stream as `model_waiting` (waitState
      waiting, then granted). It reads as a wait too (waitState `model` here),
      with one action, "Finish this first"; the reply is not paused, so the
-     composer and the queue strip treat it as running. */
+     composer and the queue strip treat it as running.
+     Row 257: when the model is held by a hidden helper session the notice carries
+     holderKind 'helper' and the helper's stored title; the line names it, and its
+     one action is "Stop helper" instead. */
 
   // Stands in for the other chat's title inside the translated sentence, so
   // the title can be a control without splitting the sentence into fragments.
@@ -33,6 +36,14 @@
 
   function normalizeId(value) {
     return String(value == null ? '' : value).trim();
+  }
+
+  const HELPER_TITLE_MAX_CODE_POINTS = 80;
+  // eslint-disable-next-line no-control-regex -- strip control characters from an untrusted title.
+  const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\p{Cf}]/gu; // \p{Cf}: bidi overrides, zero-width marks
+  function helperTitleOf(value) {
+    const text = typeof value === 'string' ? value.replace(CONTROL_CHARS, '').trim() : '';
+    return Array.from(text).slice(0, HELPER_TITLE_MAX_CODE_POINTS).join('');
   }
 
   // The stored placeholder of a chat whose generated title has not arrived
@@ -137,6 +148,14 @@
   function modelWaitCopy(typed, title, first) {
     let sentence;
     let sub = jt('chat.streamActivity.continuesOnItsOwn', 'Continues on its own.');
+    if (typed.holderKind === 'helper') {
+      // A helper has no chat to open: its title is plain text inside the sentence.
+      sentence = typed.holderTitle
+        ? jt('chat.streamActivity.modelWait.helper', 'Waiting for "{title}"\'s current reply step to finish.', { title: typed.holderTitle })
+        : jt('chat.streamActivity.modelWait.helperUntitled', 'Waiting for a helper\'s current reply step to finish.');
+      if (first) sub = jt('chat.streamActivity.modelWait.goesNext', 'This chat goes next.');
+      return { before: sentence, linked: '', after: '', sub };
+    }
     if (typed.heldForFirst && !first) {
       sub = jt('chat.streamActivity.modelWait.continuesWhenDone', 'Continues when it is done.');
       if (!title) sentence = jt('chat.streamActivity.modelWait.firstOther', 'Waiting for the chat that goes first.');
@@ -162,6 +181,26 @@
     return button;
   }
 
+  // "Stop helper": disabled while the call is pending, enabled again when it is refused. An accepted
+  // stop stays disabled: the wait ends on its own `granted` event. So does a refusal because stopping
+  // is turned off: retrying cannot help, so the button says why instead.
+  function appendStopHelper(documentRef, label, helperSessionId, onStopHelper) {
+    const button = createButton(documentRef, jt('chat.streamActivity.modelWait.stopHelper', 'Stop helper'),
+      'turn-activity-wait-action', '', () => {
+        if (button.disabled) return;
+        button.disabled = true;
+        (async () => onStopHelper(helperSessionId))().then((result) => {
+          if (result && result.ok === false && result.reason === 'disabled') {
+            const why = jt('chat.streamActivity.modelWait.stopHelperOff', 'Stopping helpers is turned off.');
+            button.title = why;
+            button.setAttribute('aria-description', why);
+          } else if (!result || result.ok !== true) button.disabled = false;
+        }, () => { button.disabled = false; });
+      });
+    label.appendChild(documentRef.createTextNode(' '));
+    label.appendChild(button);
+  }
+
   // Built once per distinct wait (state, blocker, title): the row's 500 ms
   // tick must not replace a control the pointer or the keyboard is on.
   function renderLabel(documentRef, label, entry, options) {
@@ -172,13 +211,14 @@
     }
     if (isPlaceholderTitle(title)) title = '';
     const model = typed.waitState === 'model';
+    const helper = model && typed.holderKind === 'helper';
     let first = false;
     if (model && typeof options.isFirstChat === 'function') {
       try { first = options.isFirstChat(entry.sessionId) === true; } catch (_error) { first = false; }
     }
     const hover = holderTitle(typed);
     const key = [typed.waitState, typed.blockingSessionId, title, JSON.stringify(typed.holder),
-      typed.heldForFirst, typed.firstSetBy, first].join('\n');
+      typed.heldForFirst, typed.firstSetBy, first, typed.holderKind, typed.holderTitle].join('\n');
     if (label.getAttribute('data-wait-key') === key) return;
     label.setAttribute('data-wait-key', key);
     if (hover) label.title = hover;
@@ -207,7 +247,10 @@
       label.appendChild(createButton(documentRef, jt('chat.stuckSend.restartEngine', 'Restart engine'),
         'turn-activity-wait-action', '', () => options.onRestartEngine?.(sessionId)));
     }
-    if (model && !first) {
+    const canStopHelper = typeof options.canStopHelper !== 'function' || options.canStopHelper() === true;
+    if (helper && typeof options.onStopHelper === 'function' && canStopHelper) {
+      appendStopHelper(documentRef, label, typed.blockingSessionId, options.onStopHelper);
+    } else if (model && !first && !helper) {
       const sessionId = entry.sessionId;
       label.appendChild(documentRef.createTextNode(' '));
       label.appendChild(createButton(documentRef, jt('chat.firstChat.finishFirst', 'Finish this first'),
@@ -295,6 +338,8 @@
         blockingSessionId: normalizeId(payload.blockingSessionId),
         heldForFirst: payload.heldForFirst === true,
         firstSetBy: normalizeId(payload.firstSetBy),
+        holderKind: normalizeId(payload.holderKind) === 'helper' ? 'helper' : '',
+        holderTitle: normalizeId(payload.holderKind) === 'helper' ? helperTitleOf(payload.holderTitle) : '',
         startedAt,
       };
       entry.armed = true;
@@ -425,8 +470,13 @@
 
   // Stream-handler side: what the line needs from the app, and what the
   // composer must redo when a wait starts, changes or ends.
-  function createWaitingRowWiring({ state, queueSessionRender = () => {}, firstChat: firstChatOf = () => firstChat } = {}) {
+  function createWaitingRowWiring({ state, queueSessionRender = () => {}, firstChat: firstChatOf = () => firstChat,
+    subagentControl = () => globalThis.jennyShell && globalThis.jennyShell.subagentControl } = {}) {
     const controller = () => state && state.runtimeSendController;
+    const stopHelperBridge = () => {
+      const bridge = subagentControl();
+      return bridge && typeof bridge.stopHelper === 'function' ? bridge : null;
+    };
     return {
       rowOptions: {
         isFirstChat: (sessionId) => firstChatOf().isFirst(sessionId),
@@ -435,6 +485,11 @@
           .find((entry) => entry?.id === sessionId)?.title || '').trim(),
         onOpenChat: (sessionId) => controller()?.openChat?.(sessionId),
         onRestartEngine: (sessionId) => controller()?.restartEngine?.(sessionId),
+        canStopHelper: () => stopHelperBridge() !== null,
+        onStopHelper: async (helperSessionId) => {
+          const bridge = stopHelperBridge();
+          return bridge ? bridge.stopHelper({ helperSessionId }) : { ok: false, reason: 'unavailable' };
+        },
       },
       async handleRuntimeWaiting(payload) {
         const sessionId = normalizeId(payload && payload.sessionId);

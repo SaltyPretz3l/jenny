@@ -9,7 +9,7 @@ const { createSidebarBulkActions } = require('../../renderer/shell/renderer-side
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
-function harness(t, { overrides = {}, withPrimary = false, wired = true, current = '', archived = false, scheduler } = {}) {
+function harness(t, { overrides = {}, withPrimary = false, wired = true, current = '', archived = false, scheduler, scratchExportMax } = {}) {
   const dom = new JSDOM('<section id="sidebarHistorySection"><input id="conversationSearch"><div><ul id="conversationGroups"></ul></div></section><button id="outside">Outside</button>');
   const W = dom.window;
   const doc = W.document;
@@ -26,7 +26,7 @@ function harness(t, { overrides = {}, withPrimary = false, wired = true, current
   const switcher = { opened: [], openMoveMenu(anchor, movedIds, options) { this.opened.push({ anchor, ids: movedIds, options }); } };
   W.jennyShell = { sessions: { setMeta: async (id, patch) => { calls.push(['meta', id, patch]); return { id, ...patch }; } } };
   const controller = createSidebarBulkActions({
-    state, windowRef: W, contextMenu,
+    state, windowRef: W, contextMenu, scratchExportMax,
     scheduler: scheduler || { schedule: (_, options) => { scheduled = options; options.markPending(); return true; } },
     callbacks: {
       registerCleanup: fn => cleanups.push(fn), renderSessions() {}, showToastMessage: text => toasts.push(text), showSessionActionError: (err, title) => toasts.push(`${title}: ${err.message}`),

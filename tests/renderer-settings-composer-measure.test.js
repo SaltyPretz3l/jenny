@@ -185,3 +185,73 @@ test('a render with the same draft and width skips the forced measure; a changed
   syncComposerInputHeight({ ifChanged: true });
   assert.equal(reads, settled + 3, 'a changed width measures');
 });
+
+test('a new width measures once by itself after a drag ends; dispose cancels it', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const previous = global.ResizeObserver;
+  let notify = null;
+  global.ResizeObserver = class { constructor(cb) { notify = cb; } observe() {} disconnect() {} };
+  t.after(() => { global.ResizeObserver = previous; });
+  const input = createChatInput(144, '');
+  const measure = createComposerMeasure({ state: CHAT_VIEW_STATE, chatInput: input });
+  notify([{ contentRect: { width: 20 } }]);
+  measure.syncComposerInputHeight();
+  assert.equal(input.style.height, '144px', 'taken while the box was narrow');
+  input.scrollHeight = 58;
+  notify([{ contentRect: { width: 300 } }]);
+  notify([{ contentRect: { width: 400 } }]);
+  assert.equal(input.style.height, '144px', 'not during the drag');
+  t.mock.timers.tick(120);
+  assert.equal(input.style.height, '58px');
+  input.scrollHeight = 90;
+  notify([{ contentRect: { width: 200 } }]);
+  measure.dispose();
+  t.mock.timers.tick(120);
+  assert.equal(input.style.height, '58px');
+});
+
+test('a scrollbar that a measure shows or hides does not set off another measure', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const previous = global.ResizeObserver;
+  let notify = null;
+  global.ResizeObserver = class { constructor(cb) { notify = cb; } observe() {} disconnect() {} };
+  t.after(() => { global.ResizeObserver = previous; });
+  const input = createChatInput(60, '');
+  createComposerMeasure({ state: CHAT_VIEW_STATE, chatInput: input }).syncComposerInputHeight();
+  const entry = (width, box) => [{ contentRect: { width }, borderBoxSize: [{ inlineSize: box }] }];
+  notify(entry(400, 420));
+  input.scrollHeight = 90;
+  notify(entry(390, 420));
+  t.mock.timers.tick(500);
+  assert.equal(input.style.height, '60px', 'only the scrollbar came: the box is as wide as before');
+  notify(entry(290, 320));
+  t.mock.timers.tick(120);
+  assert.equal(input.style.height, '90px', 'a narrower box measures');
+});
+
+// A text size change that leaves the box's width alone still measures again; dispose stops the observer.
+test('the measured height is kept per width, draft and text size; dispose disconnects the width observer', (t) => {
+  const previousObserver = global.ResizeObserver;
+  const previousPretext = global.rendererPretextUtils;
+  const observers = [];
+  global.ResizeObserver = class {
+    constructor(callback) { this.callback = callback; this.disconnected = false; observers.push(this); }
+    observe() { this.callback([{ contentRect: { width: 400 } }]); }
+    disconnect() { this.disconnected = true; }
+  };
+  global.rendererPretextUtils = { isEnabled: () => false };
+  t.after(() => { global.ResizeObserver = previousObserver; global.rendererPretextUtils = previousPretext; });
+  const state = { ui: { activeView: 'chat', appearance: { fontScaleId: 'default', typographyId: 'system' } } };
+  const input = createChatInput(60, MULTILINE);
+  const measure = createComposerMeasure({ state, chatInput: input });
+  measure.syncComposerInputHeight({ ifChanged: true });
+  assert.equal(input.style.height, '60px');
+  input.scrollHeight = 90;
+  measure.syncComposerInputHeight({ ifChanged: true });
+  assert.equal(input.style.height, '60px', 'same width, draft and text size: kept');
+  state.ui.appearance = { fontScaleId: 'large', typographyId: 'system' };
+  measure.syncComposerInputHeight({ ifChanged: true });
+  assert.equal(input.style.height, '90px', 'a larger text size measures again');
+  measure.dispose();
+  assert.equal(observers[0].disconnected, true);
+});

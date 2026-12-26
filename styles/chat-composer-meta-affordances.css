@@ -1,15 +1,3 @@
-.composer-meta {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--space-3) var(--space-4);
-  padding: 0 2px;
-  margin-top: var(--space-3);
-  border-top: none;
-  color: var(--composer-secondary-control-color);
-  font-size: var(--font-size-caption);
-}
-
 .composer-toggle-slot,
 .composer-context-usage-slot {
   display: flex;

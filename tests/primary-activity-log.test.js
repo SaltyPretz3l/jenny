@@ -151,7 +151,7 @@ test('a standing-minted proposal reads permission, a linked grant reads linked, 
   };
   const result = build({ proposals }).service.list();
   assert.deepEqual(byId(result, 'prop:p1'), {
-    id: 'prop:p1', kind: 'proposal', at: at(30), status: 'accepted/child_created', title: 'Title p1', detail: 'new_session',
+    id: 'prop:p1', kind: 'proposal', at: at(30), status: 'accepted/child_created', title: 'Title p1', detail: null,
     session_id: 'sess_child', project: { id: 'proj_x', name: 'Project X' }, authorization: 'permission', permission_id: 'lp_abc123',
   });
   assert.equal(byId(result, 'prop:p2').authorization, 'linked');

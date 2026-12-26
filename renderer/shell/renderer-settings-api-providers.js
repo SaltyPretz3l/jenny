@@ -298,9 +298,9 @@
       const result = await run('key', instanceId, (bridge) => bridge.setKey({ instanceId, key }));
       if (result?.ok) {
         ui.replacingKey = '';
-        // A fresh key with nothing listed yet loads the list straight away.
+        // A fresh key with nothing listed yet loads the list straight away, unless Force local stops it.
         const instance = instanceById(instanceId);
-        if (instance && !instance.discovery.fetchedAt) void discover(instanceId);
+        if (instance && !instance.discovery.fetchedAt && !instance.discoveryBlocked) void discover(instanceId);
         else render();
       }
     }

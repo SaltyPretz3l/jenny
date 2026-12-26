@@ -211,6 +211,9 @@ def test_explicit_git_read_only_allowlist_stays_allowed(cmd: str) -> None:
         ),
         ("echo x > f", None),
         ("echo x >> f", None),
+        ("sed -f s.sed -i file.txt", "sed -i"),
+        ("sed -ni 1p file.txt", "sed -i"),
+        ("sed -n 1p file.txt -f s.sed", None),
     ],
 )
 def test_a7_measured_forms_need_approval_and_preserve_detection(
@@ -681,6 +684,9 @@ def test_read_only_extras_keep_their_guards(cmd: str, reason: str) -> None:
 
 
 @pytest.mark.parametrize("args", [
+    "log --diff-merges=on", "log --diff-merges first-parent", "log --diff-merg=m",
+    "log --check", "diff --stat --check HEAD~1", "blame HEAD~5 -- old.py",
+    "blame HEAD~5 old.py", "blame --contents=old.py file.py", "log -pGfunc",
     "log -U0", "log --unified=0", "log --binary", "log -c", "log -1 -c",
     "show --stat -U3 HEAD", "show --stat --binary HEAD", "show -c HEAD",
     "show -S= HEAD", "diff -S foo HEAD~5..HEAD",
@@ -699,6 +705,7 @@ def test_git_ambiguous_or_unchecked_reads_require_approval(args: str) -> None:
 
 
 @pytest.mark.parametrize("cmd", [
+    "git log -Gfunc", "git log -Sfunction", "git blame -- file.py",
     "git grep foo src/",
     "git grep -C 3 foo",
     "git grep -e a -e b",
@@ -711,3 +718,59 @@ def test_git_ambiguous_or_unchecked_reads_require_approval(args: str) -> None:
 ])
 def test_jb191_common_safe_git_read_forms_stay_allowed(cmd: str) -> None:
     assert classify_command(cmd).verdict is CommandVerdict.ALLOWED, cmd
+
+
+@pytest.mark.parametrize("command", [
+    "git diff src/foo.py", "git diff --cached src/foo.py", "git diff -w src/a.py",
+    "git grep foo src", "git grep -n foo path/file.py",
+    "git diff README.md", "git diff package.json", "git diff -w README.md",
+    "git grep -i foo src/a.py", "git --no-pager diff src/a.py",
+])
+def test_run_command_pins_implicit_git_paths(command: str, tmp_path) -> None:
+    from sidecar.ai.routing.tool_call_canonicalization import canonicalize_tool_call_arguments
+    from sidecar.ai.tools.models import ToolCallRequest
+
+    for name in ("src/foo.py", "src/a.py", "path/file.py", "README.md", "package.json"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("x", encoding="utf-8")
+    call = ToolCallRequest(tool_id="run_command", arguments={"command": command})
+    calls, _, _ = canonicalize_tool_call_arguments((call,), workspace_root=tmp_path)
+    pinned = calls[0].arguments["command"]
+    assert pinned and " -- " in pinned
+    assert classify_command(pinned).verdict is CommandVerdict.ALLOWED
+
+
+@pytest.mark.parametrize("cmd", [
+    "git blame -L 10,40 file.py", "git blame -L10,40 file.py", "git blame -e file.py",
+    "git blame -w -M file.py", "git blame -sw file.py", "git blame -wM file.py",
+    "git blame -C5 -M3 file.py", "git blame -L :main -- file.py", "git blame -L 1,5 -L 9,12 f.py",
+    "git blame --line-porcelain file.py", "git blame --incremental file.py",
+    "git blame --date=short file.py", "git blame --date short file.py",
+    "git blame --since=2.weeks file.py", "git blame --since 2.weeks file.py",
+    "git blame --encoding=utf-8 --abbrev=8 file.py", "git blame -f -t -c -b --root file.py",
+    "git blame --show-name --show-number --show-email --show-stats --score-debug file.py",
+    "git blame --ignore-rev abc1234 file.py",
+])
+def test_git_blame_option_forms_stay_read_only(cmd: str) -> None:
+    assert classify_command(cmd).verdict is CommandVerdict.ALLOWED, cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    "git blame --contents /etc/passwd x", "git blame --contents=/etc/passwd x",
+    "git blame -S revs.txt file.py", "git blame --ignore-revs-file revs.txt file.py",
+    "git blame --reverse HEAD~3..HEAD file.py", "git blame -Z file.py",
+    "git blame --bogus file.py", "git blame -L 10,40", "git blame -L", "git blame",
+    "git blame a.py b.py", "git blame -w", "git blame -L 1,2 HEAD~5 file.py",
+    "git blame --output=x file.py",
+])
+def test_git_blame_unknown_or_unchecked_forms_need_approval(cmd: str) -> None:
+    assert classify_command(cmd).verdict is CommandVerdict.NEEDS_APPROVAL, cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    "git diff --output=x", "git diff --output=x -- README.md",
+    "git -c core.pager=sh diff -- README.md", "git --exec-path=/x diff -- README.md",
+    "git diff README.md",
+])
+def test_git_global_and_output_options_keep_needing_approval(cmd: str) -> None:
+    assert classify_command(cmd).verdict is CommandVerdict.NEEDS_APPROVAL, cmd

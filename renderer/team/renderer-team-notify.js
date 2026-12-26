@@ -36,7 +36,10 @@
  *
  * Row 223 Phase 7 (C13): a `conversation` intent may carry `messageId` (the chat loads back to it and tints it) and `panel: 'changes'` with
  * `scope: 'project'`; the `project`, `files` and `board` intents open a project's page at a place, its Files explorer at a path, and a board.
- * Every id is shape-checked; one of the wrong shape does nothing. */
+ * Every id is shape-checked; one of the wrong shape does nothing.
+ *
+ * Row 272: a `ticket_news` push becomes a `team` candidate with the sentence for its change, never for the ticket on screen in the
+ * focused window; its click, and the `ticket` intent, open the project's Tickets view on that ticket. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(require('./renderer-team-chat-store'), require('./renderer-team-channels'));
@@ -79,6 +82,13 @@
     unattended: () => jt('team.notify.projectUnattended', 'An approval is waiting. Nobody who can answer is viewing.'),
   });
   const MEMBER_ID = /^member_[A-Za-z0-9_-]{1,128}$/;
+  // Row 272: a ticket toast's way back is in its message id; the sentence by its change.
+  const TICKET_ROUTE = /^tk_(\d{1,6})_(project_[A-Za-z0-9_-]{1,128})$/;
+  const TICKET_NEWS = Object.freeze({
+    assigned: (p) => jt('team.notify.ticketAssigned', '{name} gave you #{number}', p),
+    commented: (p) => jt('team.notify.ticketCommented', '{name} commented on #{number}', p),
+    moved: (p) => jt('team.notify.ticketMoved', '{name} moved #{number}', p),
+  });
 
   const clip = (text, max) => { const chars = Array.from(String(text || '').replace(/\s+/g, ' ').trim()); return chars.length > max ? chars.slice(0, max - 1).join('') + '…' : chars.join(''); };
   function firstLine(text) { return String(text || '').split(/\r?\n/).find((line) => line.trim()) || ''; }
@@ -138,7 +148,7 @@
       call: tab.call,
       exportStart: (teamId, scope, channelId) => tab.exportStart(teamId, scope, channelId),
       // Row 175 F1: true when the conversation was shown, false when it is no longer listed. `landing`: { messageId?, panel?, scope? }.
-      openConversation: (teamId, sessionId, landing) => (typeof tab.openConversation === 'function' ? tab.openConversation(teamId, sessionId, landing) : Promise.resolve(false)),
+      openConversation: (teamId, sessionId, landing, options) => (typeof tab.openConversation === 'function' ? tab.openConversation(teamId, sessionId, landing, options) : Promise.resolve(false)),
       // Row 223 Phase 7 (C13): a project's page, `place` ({ view, section, decisionId }) opened on it: { name }, or null when no longer listed.
       openProject: (teamId, projectId, place) => (typeof tab.openProject === 'function' ? tab.openProject(teamId, projectId, place) : Promise.resolve(null)),
       // The shown team's frame element a `team:file-preview` is sent from.
@@ -176,6 +186,7 @@
       if (kind === 'export') { api.exportStart(teamId, intent.scope, intent.channelId); return; }
       if (kind === 'conversation') { await openConversation(api, intent); return; }
       if (kind === 'project' || kind === 'files' || kind === 'board') { await openProjectIntent(api, intent); return; }
+      if (kind === 'ticket') { await openProjectIntent(api, { ...intent, kind: 'project', view: 'tickets' }); return; }
       if (kind !== 'open' || !intent.channelId) return;
       api.show(teamId, intent.channelId);
       // Offline the channel opens with what this PC has; the jump needs the host.
@@ -193,7 +204,9 @@
     const landing = {};
     if (typeof intent.messageId === 'string' && MESSAGE_ID.test(intent.messageId)) landing.messageId = intent.messageId;
     if (intent.panel === 'changes') { landing.panel = 'changes'; if (intent.scope === 'project') landing.scope = 'project'; }
-    if (!(await api.openConversation(intent.teamId, intent.sessionId, Object.keys(landing).length ? landing : null))) api.note(jt('team.notify.conversationGone', 'That conversation is no longer here.'));
+    // `fresh`: just made (a branch, a chat from a ticket), so the list on this PC may not hold it yet; its project says where it belongs.
+    const options = intent.fresh === true ? { projectId: intent.projectId } : null;
+    if (!(await api.openConversation(intent.teamId, intent.sessionId, Object.keys(landing).length ? landing : null, options))) api.note(jt('team.notify.conversationGone', 'That conversation is no longer here.'));
   }
 
   function filesModule() { return globalThis.rendererTeamProjectFiles || (typeof require === 'function' ? require('./renderer-team-project-files') : null); }
@@ -222,7 +235,8 @@
       return;
     }
     const place = {};
-    if (intent.view === 'home' || intent.view === 'settings') place.view = intent.view;
+    if (intent.view === 'home' || intent.view === 'settings' || intent.view === 'tickets') place.view = intent.view;
+    if (place.view === 'tickets' && Number.isSafeInteger(intent.number) && intent.number > 0) place.number = intent.number;
     if (intent.section !== undefined) { if (typeof intent.section !== 'string' || !SECTION_ID.test(intent.section)) return; place.section = intent.section; }
     if (intent.decisionId !== undefined) { if (typeof intent.decisionId !== 'string' || !DECISION_ID.test(intent.decisionId)) return; place.decisionId = intent.decisionId; }
     api.show(teamId);
@@ -492,10 +506,32 @@
       return { key, waiting: rows, notices };
     }
 
+    // Row 272: one `ticket_news` push. Each is its own toast (its own group at main), and names no id in its words.
+    let ticketToasts = 0;
+    function ticketCandidate(payload) {
+      const team = teamOf(payload.team_id);
+      const { project_id: projectId, number } = payload;
+      if (!team || chatStore.LOCKED_STATES.has(team.state) || !Object.hasOwn(TICKET_NEWS, payload.change) || !PROJECT_ID.test(projectId || '')
+        || !Number.isSafeInteger(number) || number < 1 || !MEMBER_ID.test(payload.actor_member_id || '')) return null;
+      const doc = windowRef && windowRef.document;
+      const tickets = globalThis.rendererTeamTicketsData || (typeof require === 'function' ? require('./renderer-team-tickets-data') : null);
+      if (tabApi && doc?.hasFocus?.() && state?.ui?.activeView === 'team' && tickets?.isOnScreen(team.team_id, projectId, number)) return null;
+      const name = clip(nameOf(team.team_id, payload.actor_member_id), 64);
+      const where = whereOf(team.team_id, projectId);
+      const stamp = (ticketToasts += 1) + '_' + now().toString(36);
+      return { category: 'team', key: 'team:ticket:' + stamp, teamId: team.team_id, channelId: 'tk_' + stamp, messageId: 'tk_' + number + '_' + projectId,
+        title: clip(TICKET_NEWS[payload.change]({ name, number }), TITLE_MAX), body: where, sender: name, conversation: clip(where + ' #' + number, TITLE_MAX) };
+    }
+
     function onProject(payload) {
       if (!payload || typeof payload !== 'object' || typeof payload.team_id !== 'string') return;
       if (payload.kind === 'team_gone') { dropTeam(payload.team_id); return; }
       if (payload.kind === 'project_waiting' && typeof payload.session_id === 'string') { setWaiting(payload.team_id, payload.session_id, payload.count, payload); return; }
+      if (payload.kind === 'ticket_news') {
+        const news = ticketCandidate(payload);
+        if (news && canToast()) controller()?.notifyTeam?.(news);
+        return;
+      }
       if (payload.kind !== 'project_notice') return;
       const candidate = projectCandidate(payload);
       if (candidate && payload.notice !== 'asked') remember(payload, candidate);
@@ -523,6 +559,8 @@
     function onOpen(payload) {
       if (payload && payload.category === 'teamProject') return onProjectOpen(payload);
       if (!payload || typeof payload.teamId !== 'string' || typeof payload.channelId !== 'string') return true;
+      const ticket = TICKET_ROUTE.exec(payload.messageId || '');
+      if (ticket) return request({ kind: 'ticket', teamId: payload.teamId, projectId: ticket[2], number: Number(ticket[1]) }) || Boolean(teamOf(payload.teamId));
       const opened = request({ kind: 'open', teamId: payload.teamId, channelId: payload.channelId, messageId: payload.messageId || '',
         threadRootId: payload.threadRootId || '', seq: Number.isSafeInteger(payload.seq) ? payload.seq : 0 });
       return opened || Boolean(teamOf(payload.teamId));

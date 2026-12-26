@@ -1,6 +1,6 @@
 # Skills and MCP servers
 
-Jenny has no plugin system. You extend it with skill folders and standalone MCP servers, both managed in Settings > Extensions.
+Jenny has no plugin system. You extend it with skill folders and standalone MCP servers, both managed in Settings > Extensions. Helpers with their own instructions are on the specialists page.
 
 ## Skills
 
@@ -10,7 +10,7 @@ A skill is a named block of instructions Jenny can attach to a turn or load on d
 
 - Bundled: skills that ship with Jenny. They are on by default.
 - User: skills in your personal folder, ~/.companion/skills (on Windows, %USERPROFILE%\.companion\skills). Off until you turn on Enable user skills.
-- Project: skills in the chat's project, under .jenny/skills in its folder. Off until you turn on Enable project skills. A chat in General has no project skills. Switching the open Workspace does not change an existing chat's project skills.
+- Project: skills in the chat's project, under .jenny/skills in its folder. Off until you turn on Enable project skills. A chat in General has no project skills. .jenny and .jenny/skills must be real folders: if either is a link or a junction, the project's skills are not read. Switching the open Workspace does not change an existing chat's project skills.
 
 Enabling a user or project scope exposes every skill in that folder to the model, not only one.
 

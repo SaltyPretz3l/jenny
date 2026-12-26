@@ -20,7 +20,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
-const { buildCatalogs, compareOrdinal, parseCatalog } = require('./build-catalogs');
+const { compareOrdinal, parseCatalog } = require('./catalog-format');
 const { movedFamilies, splitKey, validateCatalog } = require('./validate-catalogs');
 
 const MARKER_RELATIVE = 'scripts/i18n/translation-sync.json';
@@ -239,7 +239,6 @@ function runSeal(options) {
     return 1;
   }
   for (const [file, pruned] of prunedFiles) writeStrings(file, pruned);
-  buildCatalogs(path.join(root, 'locales'));
   writeMarker(root, { englishCommit: git(root, 'rev-parse', 'HEAD').trim(), englishSha256: englishDigest(english) });
   console.log(`SEALED: ${MARKER_RELATIVE} records the current English catalog`);
   return 0;

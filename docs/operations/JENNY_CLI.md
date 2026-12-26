@@ -70,7 +70,7 @@ stdout carries data only and stderr carries diagnostics. A positional prompt and
 
 Every run has a permission ceiling built from the tools it names. A tool runs without asking only when the run pre-allows it with `--allowed-tools` (or `JENNY_ALLOWED_TOOLS` / `cli.json`); a tool in `--disallowed-tools`, the environment or `cli.json` is refused, and refusals from every layer add up. Anything the run did not name goes to the ask path, and the profile's stored policy can only narrow a run, never widen it.
 
-In print mode and under `mcp serve` nobody is watching, so the ask path is closed: the tool is denied, a question is declined, a plan is not accepted (its text becomes the result), and the turn ends with exit 3. In the interactive loop you are asked: allow once, allow for the rest of this sitting, or deny. Nothing a run decides is saved to the profile. The six desktop-only tools (`delete_file`, `move_file`, `run_command`, `run_temp_script`, `python_execute`, `worktree_delete`) run only when the command line names them exactly; a glob never covers them, and the environment or `cli.json` may not pre-allow them.
+In print mode and under `mcp serve` nobody is watching, so the ask path is closed: the tool is denied, a question is declined, a plan is not accepted (its text becomes the result), and the turn ends with exit 3. In the interactive loop you are asked: allow once, allow for the rest of this sitting, or deny. Nothing a run decides is saved to the profile. The seven desktop-only tools (`delete_file`, `move_file`, `run_command`, `run_temp_script`, `python_execute`, `worktree_delete`, `monitor`) run only when the command line names them exactly; an allowing glob never covers them (a refusing glob does), and the environment or `cli.json` may not pre-allow them.
 
 ## Exit codes
 
@@ -95,7 +95,7 @@ A first Ctrl-C or SIGTERM cancels the run cleanly; a second one exits at once.
 
 ## Serving Jenny to another agent
 
-`jenny mcp serve` is a Model Context Protocol server over stdio with four read-only tools: `jenny_ask` (one turn under the policy fixed at launch; nothing prompts), `jenny_sessions_list`, `jenny_session_read` and `jenny_status`. Run options (`--cwd`, `--model`, `--engine`, `--allowed-tools`, `--profile` and the rest) are fixed when the server starts. The server holds the profile for its whole lifetime, so give it its own `--profile` if you also run `jenny -p` by hand. A client configuration on Windows:
+`jenny mcp serve` is a Model Context Protocol server over stdio with four read-only tools: `jenny_ask` (one turn under the policy fixed at launch; nothing prompts), `jenny_sessions_list`, `jenny_session_read` and `jenny_status`. Run options (`--cwd`, `--model`, `--engine`, `--allowed-tools`, `--profile` and the rest) are fixed when the server starts. `--max-turns`, `--max-output-tokens`, `--max-inference-requests` and `--timeout` (600 s when not given) are ceilings: `jenny_ask` can only lower them. The server holds the profile for its whole lifetime, so give it its own `--profile` if you also run `jenny -p` by hand. A client configuration on Windows:
 
 ```json
 {

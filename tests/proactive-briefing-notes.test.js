@@ -36,11 +36,13 @@ test('HOM-15 briefing Git deadline settles even when the executor never calls ba
     callbacks.push(callback);
     return { kill: () => { killed = true; } };
   });
+  // The repository's config is listed first, so a read can be neutralized (JB-425).
+  while (!callbacks.length) await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(timeouts, [10000]);
   t.mock.timers.tick(4000);
-  callbacks[0](null, 'main\n', '');
-  await new Promise((resolve) => setImmediate(resolve));
-  // The three reads share one deadline: the second gets what is left.
+  callbacks[0](null, '', '');
+  while (callbacks.length < 2) await new Promise((resolve) => setImmediate(resolve));
+  // Every command of the snapshot shares one deadline: the next one gets what is left.
   assert.deepEqual(timeouts, [10000, 6000]);
   t.mock.timers.tick(6000);
   const snapshot = await pending;

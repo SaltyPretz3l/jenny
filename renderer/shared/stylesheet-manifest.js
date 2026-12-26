@@ -14,7 +14,8 @@
  *
  * Groups: `team` (renderer-team-tab-gate.js ensureTeamAssets, Settings > Team), `palettes` (only the active
  * palette loads at boot, from theme-bootstrap.js; a switch waits for its sheet), `katex` (the first formula,
- * renderer-katex-runtime-loader.js), `terminal` (xterm.css, with the xterm runtime), and the views in
+ * renderer-katex-runtime-loader.js), `terminal` (xterm.css, with the xterm runtime), `helpers` (the Helpers list, launcher and navigator, with
+ * their lazy modules), `runs` (a reply's timeline page, with the Runs panel), and the views in
  * VIEW_GROUPS, each held hidden until its sheets load (and loaded under the curtain when a profile restores
  * into it). A sheet a boot surface reads stays in boot, or hands those rules to a named boot sheet just before it.
  */
@@ -43,8 +44,8 @@
     ...lazyRun('team', 'before-core', [
       'team-settings', 'team-tab',
       'team-chat-shell', 'team-chat-timeline', 'team-avatars', 'team-chat-threads-dm', 'team-chat-reactions-files', 'team-chat-previews-channels', 'team-chat-jenny',
-      'team-projects-page', 'team-projects-transfer', 'team-projects-conversation', 'team-projects-side', 'team-projects-tools-files', 'team-composer', 'team-projects-settings',
-      'board-team',
+      'team-projects-page', 'team-projects-transfer', 'team-projects-conversation', 'team-projects-side', 'team-live', 'team-projects-tools-files', 'team-composer', 'team-projects-settings', 'team-set-rows', 'team-motion',
+      'team-tickets', 'board-team',
     ].map((name) => `styles/${name}.css`)),
     boot('styles/foundation-widget-tokens.css', LINK),
     boot('styles/motion.css', LINK),
@@ -247,6 +248,7 @@
       'styles/activity.css',
       'styles/settings-model-library.css',
     ]),
+    lazy('styles/run-timeline.css', 'runs', 'after-model-library'), // row 270: a reply's timeline page in Runs
     ...lazyRun('settings', 'after-model-library', [
       'styles/settings-knowledge-folders.css',
       'styles/settings-model-library-folders.css',
@@ -254,12 +256,18 @@
       'styles/settings-models-page.css',
     ]),
     boot('styles/model-memory-meter.css', LINK),
+    // Row 257 Wave 2: the Helpers list, launcher and navigator, painted only by lazily loaded modules.
+    lazy('styles/chat-subagent-helpers.css', 'helpers', 'after-models-page'),
     lazy('styles/settings-mcp-servers.css', 'settings', 'after-models-page'),
     boot('styles/composer-model-picker-hint.css', LINK),
     ...lazyRun('settings', 'after-picker-hint', [
       'styles/settings-api-providers.css', 'styles/settings-runs.css', 'styles/settings-changed.css',
       // Row 252's Permissions > File access: its own class names, so it loads with Settings rather than at boot.
       'styles/settings-file-access.css',
+      // Row 244's Permissions > Project hooks, after the File access sheet whose rows it reuses.
+      'styles/settings-project-hooks.css',
+      // Row 257 Wave 5: Extensions > Specialists and its notes on the Memory page.
+      'styles/settings-specialists.css',
       // Row 260 D3 A's Settings > Appearance grouped palette picker: lazy with Settings, zero boot cost.
       'styles/settings-appearance-picker.css',
     ]),

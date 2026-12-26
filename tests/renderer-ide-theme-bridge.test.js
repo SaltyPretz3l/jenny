@@ -163,7 +163,8 @@ test('buildJennyMonacoTheme maps resolved slots and detects light palettes', () 
   assert.equal(empty.base, 'vs-dark');
   // Only the find colours (row 250) are palette-independent; every other slot is left to the base theme.
   assert.deepEqual(empty.colors, {
-    'editor.findMatchBackground': '#f2b33d73',
+    'editor.findMatchBackground': '#f2b33d',
+    'editor.findMatchHighlightForeground': '#1b1404', // Monaco 0.52 paints the current match with this one
     'editor.findMatchBorder': '#f2b33d',
     'editor.findMatchHighlightBackground': '#f2b33d33',
   });

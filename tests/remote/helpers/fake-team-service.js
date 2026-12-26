@@ -18,7 +18,7 @@ const QUEUE = `q_${'0'.repeat(25)}1`;
 const CHAN = Object.freeze({
   team: 'chan_team',
   dm: `chan_dm_${'a'.repeat(64)}`,
-  project: `chan_project_${PROJECT}`,
+  project: `chan_${PROJECT}`, // a project channel is `chan_<project_id>`
   sub: `chan_psub_${PROJECT}_aaaaaaaaaaaaaaaa`,
   custom: 'chan_c_aaaaaaaaaaaaaaaa',
   archived: 'chan_c_bbbbbbbbbbbbbbbb',
@@ -36,6 +36,7 @@ const HOSTILE = Object.freeze({
 
 function taint(value) {
   if (Array.isArray(value)) return value.map(taint);
+  if (ArrayBuffer.isView(value)) return value;
   if (value && typeof value === 'object') {
     const out = {};
     for (const [key, item] of Object.entries(value)) out[key] = taint(item);

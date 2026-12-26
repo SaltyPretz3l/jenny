@@ -15,8 +15,10 @@ from sidecar.ai.routing.delegate import execute_delegate_tool
 from sidecar.ai.routing.delegate_contracts import (
     CANONICAL_DELEGATE_EXAMPLE_JSON,
     MAX_DELEGATE_ANSWER_CHARS,
+    MAX_DELEGATE_LABEL_CHARS,
     MAX_DELEGATE_OUTPUT_CHARS,
     build_compact_delegate_settlement,
+    delegate_task_label,
     extract_tool_observed_evidence,
     validate_delegate_arguments,
 )
@@ -1248,3 +1250,70 @@ def test_a_write_task_reports_its_worktree_to_the_parent_and_the_monitor(
     )
     assert json.loads(outcome.output)["results"][0]["worktree"] == worktree
     assert outcome.metadata["subagent_batch_report"]["tasks"][0]["worktree"] == worktree
+
+
+def test_delegate_task_background_flag_is_a_strict_boolean() -> None:
+    request = validate_delegate_arguments(
+        {"tasks": [{"prompt": "a", "background": True}, {"prompt": "c", "background": "yes"}, "d"]}
+    )
+
+    assert request.tasks[0].background is True
+    assert request.tasks[1].prompt is None and request.tasks[1].error is not None
+    assert "background" in request.tasks[1].error["message"]
+    assert request.tasks[2].background is False
+    assert validate_delegate_arguments(
+        {"tasks": [{"prompt": "b", "background": False}]}
+    ).tasks[0].background is False
+
+
+def test_compact_settlement_counts_background_tasks_apart_and_is_not_failed() -> None:
+    pending = {"ordinal": 1, "status": "background", "answer": "Running in the background."}
+    only = build_compact_delegate_settlement(execution="single", task_reports=[dict(pending)])
+    assert only.status == "completed" and only.success is True
+    assert only.report["results"][0]["status"] == "background"
+    assert only.report["background"] == 1 and "summary" not in only.report
+
+    mixed = build_compact_delegate_settlement(
+        execution="parallel",
+        task_reports=[dict(pending), {"ordinal": 2, "status": "failed", "error": "boom"}],
+    )
+    assert mixed.status == "failed" and mixed.success is True
+    assert "1 running in the background" in mixed.report["summary"]
+
+
+@pytest.mark.parametrize(("title", "label"), [
+    ("Survey the code", "Survey the code"),
+    ("  Survey\n\tthe \u202ecode\u200b  ", "Survey the code"),
+])
+def test_a_task_title_is_cleaned_and_labels_the_task(title: str, label: str) -> None:
+    [task] = validate_delegate_arguments(
+        {"tasks": [{"prompt": "Read every file.", "title": title}]}
+    ).tasks
+
+    assert task.error is None
+    assert task.title == label
+    assert delegate_task_label(task) == label
+
+
+def test_a_long_task_title_is_cut_to_the_label_limit() -> None:
+    [task] = validate_delegate_arguments(
+        {"tasks": [{"prompt": "Read.", "title": "word " * 40}]}
+    ).tasks
+
+    assert delegate_task_label(task) == task.title
+    assert len(task.title or "") <= MAX_DELEGATE_LABEL_CHARS
+    assert (task.title or "").endswith("word\u2026")
+
+
+@pytest.mark.parametrize("title", [None, 7, True, ["a"], {"t": 1}, "", "   ", "\u200b\u202e"])
+def test_an_unusable_title_is_ignored_and_the_task_still_runs(title: object) -> None:
+    [task] = validate_delegate_arguments(
+        {"tasks": [{"prompt": "Read every file.", "title": title}]}
+    ).tasks
+
+    assert task.error is None and task.title is None
+    assert delegate_task_label(task) == "Read every file."
+
+
+def test_a_bare_string_task_has_no_title() -> None:
+    assert validate_delegate_arguments({"tasks": ["Read."]}).tasks[0].title is None

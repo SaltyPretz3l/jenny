@@ -17,7 +17,7 @@ Auto is not permission to leave the app unattended. Supervise the results. The f
 
 ### Full auto (Jenny chat only)
 
-In the pinned Jenny chat while its run mode is Auto, the run-mode chip offers Full auto. While Full auto is armed (and Safety mode is Normal or Strict), Jenny approves every tool call without showing an approval card, except exit_plan_mode and computer, which always ask a person. Scheduled checks and digests in the Jenny chat still ask. Paranoid safety mode overrides Full auto and asks on every call.
+In the pinned Jenny chat while its run mode is Auto, the run-mode chip offers Full auto. While Full auto is armed (and Safety mode is Normal or Strict), Jenny approves every tool call without showing an approval card, except exit_plan_mode, computer, and a message to another chat that one of your rules in Activity > Permissions says to ask about. Those always ask a person. Scheduled checks and digests in the Jenny chat still ask. Paranoid safety mode overrides Full auto and asks on every call.
 
 Full auto is kept in memory only and never saved to disk: switching away from Auto or restarting Jenny disarms it back to plain Auto.
 
@@ -62,6 +62,18 @@ Always allow saves a rule. For a call that targets a path, the rule covers that 
 ### File access rules
 
 Settings > Jenny > Permissions > File access lets you allow Jenny to read specific files or folders outside a project's folder in that project's chats. Rules are read-only (no editing), added only from desktop Settings using the file or folder picker with a confirmation step, and bound to that project and its current folder. If the project's folder changes, existing rules stop applying and show Needs review until re-added. Symlinks, junctions, drive roots, Jenny's data folder and credential files or folders are refused. Up to 200 rules can be saved; Remove stops future reads and offers Undo.
+
+To keep part of an allowed folder closed, use Leave out... on its row and choose a file or folder inside it. Jenny then cannot open, list or search it. Jenny is told that some items may be left out, never which. This does not cover commands or MCP servers.
+
+### Rules for one command or MCP tool
+
+Settings > Jenny > Permissions has a project picker, and below File access two more lists for that project: Terminal commands and MCP tools. Each rule is one of three:
+
+- Always allow: a command runs without asking only when it is exactly the same text, in the project folder. An MCP tool runs without asking with any input. If the project's folder, where commands run, or the MCP server changes, the rule stops and shows Needs review.
+- Ask before: Jenny stops and asks each time, also in Auto and Full auto, and even when a saved rule allows it.
+- Never allow: Jenny does not run it.
+
+Ask before and Never allow cover the command and anything typed after it, in every part of a joined command. When Jenny cannot tell what a command or a piece of Python or JavaScript would run, she asks. A script file or program that runs the command itself is not covered. Only you can make these rules, on this page.
 
 ## Plan mode
 

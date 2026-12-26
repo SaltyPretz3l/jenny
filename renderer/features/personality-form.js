@@ -356,7 +356,7 @@
       pending = '';
       var host = confirmHost();
       if (!host) return;
-      host.innerHTML = '';
+      host.replaceChildren();
       host.setAttribute('hidden', '');
     }
 

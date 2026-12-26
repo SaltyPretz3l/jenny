@@ -17,6 +17,7 @@
     // Row 206 wave 2: the permission card's one box and layout, and the dock that holds it.
     ['renderer/chat/renderer-approval-edit-diff.js', 'rendererApprovalEditDiff'],
     ['renderer/chat/renderer-approval-card-layout.js', 'rendererApprovalCardLayout'],
+    ['renderer/chat/renderer-helper-approval-card.js', 'rendererHelperApprovalCard'],
     ['renderer/chat/renderer-approval-dock.js', 'rendererApprovalDock'],
     // Row 206 wave 3: the Session column's Environment, Outputs, Changes and Background tasks; the model resolves it at call time.
     ['renderer/chat/renderer-session-rail-sections.js', 'rendererSessionRailSections'],
@@ -166,6 +167,8 @@
     Object.freeze(['renderer/features/renderer-ide-scm-conflicts.js', 'rendererIdeScmConflicts']),
     Object.freeze(['renderer/features/renderer-ide-scm-row-actions.js', 'rendererIdeScmRowActions']),
     Object.freeze(['renderer/features/renderer-ide-scm-status-view.js', 'rendererIdeScmStatusView']),
+    Object.freeze(['renderer/features/renderer-ide-scm-progress.js', 'rendererIdeScmProgress']),
+    Object.freeze(['renderer/features/renderer-ide-scm-network.js', 'rendererIdeScmNetwork']),
     Object.freeze(['renderer/features/renderer-ide-source-control-panel.js', 'rendererIdeSourceControlPanel']),
     Object.freeze(['renderer/features/renderer-ide-commit-history.js', 'rendererIdeCommitHistory']),
     Object.freeze(['renderer/features/renderer-ide-problems-filter.js', 'rendererIdeProblemsFilter']),
@@ -217,6 +220,8 @@
     Object.freeze(['renderer/features/renderer-ide-workbench-focus.js', 'rendererIdeWorkbenchFocus']),
     Object.freeze(['renderer/features/renderer-ide-workbench-dnd.js', 'rendererIdeWorkbenchDnd']),
     Object.freeze(['renderer/features/renderer-ide-workbench.js', 'rendererIdeWorkbench']),
+    // The side panel's views beside the dock: Chat's own list loads it too, maybe after a start on the Workspace.
+    Object.freeze(['renderer/chat/renderer-chat-right-stack.js', 'rendererChatRightStack']),
     Object.freeze(['renderer/features/renderer-ide-group-binding.js', 'rendererIdeGroupBinding']),
     Object.freeze(['renderer/features/renderer-ide-workbench-wiring.js', 'rendererIdeWorkbenchWiring']),
     Object.freeze(['renderer/features/renderer-ide-stage-switch.js', 'rendererIdeStageSwitch']),

@@ -127,6 +127,7 @@ function manageHarness() {
     controls: () => ({ recordChatChange: () => true }),
     primarySessionId: () => 'p1',
     isSessionBusy: () => false,
+    visibleChat: () => () => true,
   });
   return { service, store, writes };
 }

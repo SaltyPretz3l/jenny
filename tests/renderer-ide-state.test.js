@@ -579,3 +579,16 @@ test('searchHistory persists and hydrates root-scoped with the same bounds and r
   ideState.resetIdeRootState(restored);
   assert.deepEqual(restored.searchHistory, []);
 });
+
+test('row 261: a state restored with no stored layout is marked as a first Workspace visit, and the mark is not saved', () => {
+  const visit = (persisted) => {
+    const ide = freshIde();
+    ideState.applyPersistedState(ide, persisted);
+    assert.equal('chatDockFirstVisit' in ideState.toPersistedState(ide), false);
+    return ide.chatDockFirstVisit;
+  };
+  assert.equal(visit({ chatDockOpen: true }), true);
+  const stored = freshIde();
+  ideState.getWorkbenchLayout(stored);
+  assert.equal(visit(ideState.toPersistedState(stored)), false);
+});

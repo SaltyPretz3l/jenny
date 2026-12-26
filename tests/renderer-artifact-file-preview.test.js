@@ -486,7 +486,7 @@ describe('bounded failure cards', () => {
     assert.equal(taken, true, 'the rail still owns the target — it shows the reason in-panel');
     const card = h.host.querySelector('[data-file-preview-state="binary"]');
     assert.ok(card);
-    assert.ok(card.querySelector('[data-file-preview-open-ide]'), 'Open in IDE is offered');
+    assert.ok(card.querySelector('[data-file-preview-open-ide]'), 'Open in Workspace is offered');
     assert.ok(card.querySelector('[data-file-preview-retry]'), 'Try again is offered');
     const warn = h.calls.logs.find((entry) => entry.event === 'artifact_file_preview.read_failed');
     assert.ok(warn);

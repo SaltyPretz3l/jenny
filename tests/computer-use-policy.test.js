@@ -3,8 +3,12 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 
 const { allowsInput, normalizeProgramPath, programKind } = require('../services/computer-use/program-rules');
+const { programOriginalName } = require('../services/computer-use/program-original-name');
 const { createGrantGate } = require('../services/computer-use/grant-gate');
 const { buildExpect } = require('../services/computer-use/expect');
 
@@ -65,18 +69,58 @@ test('Jenny, script hosts and password managers are never granted wherever they 
     'C:\\Program Files\\Git\\bin\\bash.exe',
     'C:\\Program Files\\KeePassXC\\KeePassXC.exe',
     'C:\\Users\\me\\AppData\\Local\\1Password\\app\\8\\1Password.exe',
+    'C:\\Users\\me\\AppData\\Local\\Programs\\ProtonPass\\ProtonPass.exe',
+    'D:\\Work\\jenny\\node_modules\\electron\\dist\\electron.exe', // Jenny run from her sources
+    'C:\\Program Files (x86)\\AnyDesk\\AnyDesk.exe',
+    'C:\\Users\\me\\Downloads\\ChromeSetup.exe',
+    'C:\\Program Files\\App\\unins000.exe',
   ]) {
     assert.equal(kind(file), 'never', file);
   }
-  const dev = 'D:\\Work\\jenny\\node_modules\\electron\\dist\\electron.exe';
-  assert.equal(kind(dev), 'grantable');
-  assert.equal(kind(dev, { jennyPrograms: [dev.toUpperCase()] }), 'never');
+  const mine = 'D:\\Apps\\Mine\\mine.exe';
+  assert.equal(kind(mine), 'grantable');
+  assert.equal(kind(mine, { jennyPrograms: [mine.toUpperCase()] }), 'never');
+});
+
+test('JB-575: what holds a terminal, a saved login or another agent is view only', () => {
+  for (const name of ['Code.exe', 'Cursor.exe', 'devenv.exe', 'idea64.exe', 'WinSCP.exe', 'filezilla.exe', 'MobaXterm.exe', 'Warp.exe', 'zen.exe', 'claude.exe', 'ChatGPT.exe']) {
+    assert.equal(kind(`C:\\Program Files\\Vendor\\${name}`), 'view_only', name);
+  }
+});
+
+test('JB-574: a console or a system tool is judged as one wherever it is and whatever it is called', () => {
+  for (const file of ['D:\\Tools\\regedit.exe', 'D:\\Tools\\mmc.exe', 'D:\\Tools\\mstsc.exe', 'D:\\Tools\\taskmgr.exe', 'C:\\Windows.old\\Windows\\System32\\fodhelper.exe', 'E:\\Windows\\System32\\fodhelper.exe']) {
+    assert.equal(kind(file), 'never', file);
+  }
+  for (const file of ['D:\\Tools\\cmd.exe', 'D:\\Tools\\powershell.exe', 'C:\\Windows.old\\Windows\\System32\\cmd.exe']) assert.equal(kind(file), 'view_only', file);
+  for (const file of ['\\\\srv\\share\\cmd.exe', '\\\\srv\\share\\tools\\viewer.exe', '\\\\?\\UNC\\srv\\share\\viewer.exe']) assert.equal(kind(file), 'never', file);
+
+  const built = (name) => kind('C:\\Users\\x\\Tools\\notes.exe', { readOriginalName: () => name });
+  assert.deepEqual([built('cmd.exe'), built('regedit.exe'), built('notes.exe'), built('')], ['view_only', 'never', 'grantable', 'grantable']);
+  // Many apps keep the name of the kit they were built with, so only Windows' own names count.
+  assert.equal(built('electron.exe'), 'grantable');
+});
+
+test('JB-574: the name a program was built with is read from the file itself', { skip: process.platform !== 'win32' && 'needs a Windows program' }, (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'original-name-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const copy = path.join(dir, 'notes.exe');
+  fs.copyFileSync(path.join(process.env.SystemRoot, 'System32', 'cmd.exe'), copy);
+  assert.equal(programOriginalName(copy), 'cmd.exe');
+  assert.equal(createGrantGate({ windowsDir: WIN }).judge(copy), 'view_only');
+  assert.equal(createGrantGate({ windowsDir: WIN, realPath: () => '\\\\nas\\share\\notes.exe' }).judge('Z:\\notes.exe'), 'never', 'a mapped drive');
+  // The answer follows the file, and a file Windows could not run says nothing.
+  const whole = fs.readFileSync(copy);
+  for (const bytes of [Buffer.alloc(0), Buffer.from('MZ'), whole.subarray(0, 4096), Buffer.concat([whole.subarray(0, 300), Buffer.alloc(9000, 0xff)])]) {
+    fs.writeFileSync(copy, bytes);
+    assert.equal(programOriginalName(copy), '');
+  }
+  assert.equal(programOriginalName(path.join(dir, 'missing.exe')), '');
 });
 
 test('an ordinary program is grantable and allows input', () => {
   assert.equal(kind('D:\\Work\\demo-game\\target\\release\\client.exe'), 'grantable');
   assert.equal(kind('C:\\Program Files\\WindowsApps\\Microsoft.WindowsCalculator_11.2_x64__8wekyb3d8bbwe\\CalculatorApp.exe'), 'grantable');
-  assert.equal(kind('\\\\server\\share\\tools\\viewer.exe'), 'grantable');
   assert.equal(allowsInput('grantable'), true);
   assert.equal(allowsInput('never'), false);
 });
@@ -91,8 +135,8 @@ test('the Windows folder defaults to SystemRoot', () => {
   const saved = process.env.SystemRoot;
   process.env.SystemRoot = 'D:\\Win';
   try {
-    assert.equal(programKind('D:\\Win\\explorer.exe'), 'never');
-    assert.equal(programKind('C:\\Windows\\explorer.exe'), 'grantable');
+    assert.equal(programKind('D:\\Win\\fodhelper.exe'), 'never');
+    assert.equal(programKind('D:\\Other\\fodhelper.exe'), 'grantable');
   } finally {
     if (saved === undefined) delete process.env.SystemRoot;
     else process.env.SystemRoot = saved;

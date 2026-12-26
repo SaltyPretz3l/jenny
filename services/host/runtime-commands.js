@@ -39,12 +39,17 @@ function createRuntimeCommandDispatcher({ applicationService: app, authorization
   // lane and resource counts are host-wide, so they go; an unscoped cursor's
   // offset and a Runs row's queue position count hidden rows, so they go.
   // `truncated` passes through: hidden rows may have used the window.
+  // A blocker the caller cannot see loses its id and, for a helper, its title.
+  function scrubWait(row, command, context) {
+    const blocking = row?.admission_wait?.blocking_session_id;
+    if (!blocking || sees(command, context, blocking)) return row;
+    const { blocking_helper_title: _title, ...wait } = row.admission_wait;
+    return { ...row, admission_wait: { ...wait, blocking_session_id: null } };
+  }
   function scopeSnapshot(value, command, context) {
     const rows = Array.isArray(value.work) ? value.work : [];
     const work = rows.filter((row) => sees(command, context, row?.session_id)).map((row) => {
-      const blocking = row.admission_wait?.blocking_session_id;
-      const shown = blocking && !sees(command, context, blocking)
-        ? { ...row, admission_wait: { ...row.admission_wait, blocking_session_id: null } } : row;
+      const shown = scrubWait(row, command, context);
       return Object.hasOwn(shown, 'queue_position') ? { ...shown, queue_position: null } : shown;
     });
     const scoped = typeof command.params?.session_id === 'string';
@@ -61,7 +66,9 @@ function createRuntimeCommandDispatcher({ applicationService: app, authorization
     }
     if (command.session_id) ownedWork(command, detail);
     const sameRead = method === 'getWork' && detail && Object.keys(command.params).length === 1;
-    return sameRead ? detail : app[method](command.params);
+    const result = sameRead ? detail : app[method](command.params);
+    return teamHost && method === 'getWork' && result?.work
+      ? { ...result, work: scrubWait(result.work, command, context) } : result;
   }
   function ownedWork(command, detail = app.getWork({ work_id: command.params.work_id })) {
     if (detail?.work?.session_id !== command.session_id) {

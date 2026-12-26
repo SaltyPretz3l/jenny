@@ -59,6 +59,25 @@
 }
 .file-diff-basename { flex: 0 0 auto; color: var(--text-primary); }
 
+/* The two-line row (`stacked`): the name leads and the folder sits under it. Read by the Changes page and the phone. */
+.file-diff--stacked .file-diff-path {
+  display: grid;
+  grid-template-areas: "base" "dir";
+}
+.file-diff--stacked .file-diff-basename {
+  grid-area: base;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.file-diff--stacked .file-diff-directory {
+  grid-area: dir;
+  direction: ltr;
+  font-family: var(--font-family-body);
+  font-size: var(--font-size-caption);
+  line-height: 1.35;
+}
+
 .file-diff-counts {
   display: inline-flex;
   flex: 0 0 auto;
@@ -107,9 +126,9 @@
 .file-diff-open:focus-visible { outline: 2px solid var(--focus-ring-color); outline-offset: -2px; }
 
 .file-diff-body {
+  direction: ltr;
   padding: var(--space-2) 0;
-  overflow-x: auto;
-  overflow-y: hidden;
+  overflow: auto hidden;
   border: 0;
   border-radius: var(--tl-radius-panel);
   background: var(--tl-code-bg);
@@ -129,7 +148,7 @@
   flex: 0 0 auto;
   min-width: 4ch;
   padding-right: var(--space-3); /* rtl:physical */
-  color: var(--text-decorative);
+  color: var(--tok-comment);
   font-size: var(--tl-font-meta);
   text-align: right; /* rtl:physical */
   user-select: none;
@@ -158,7 +177,7 @@
   font-size: var(--tl-font-meta);
 }
 /* Row 206, the Changes page: a run of unmodified lines is a quiet text button that opens them in place; a changed
-   file or a failed read says so beside its own button. The This chat label only says where to read them. */
+   file or a failed read says so beside its own button. This chat's label only says where to read them. */
 .file-diff-body .diff-gap-button {
   padding-block: 0;
   padding-inline: 1.5ch 0;
@@ -176,7 +195,7 @@
 .file-diff-body .diff-gap-button:hover { color: var(--text-primary); }
 .file-diff-body .diff-gap-button:disabled { color: var(--text-muted); cursor: progress; }
 .file-diff-body .diff-gap-button:focus-visible { outline: 2px solid var(--focus-ring-color); outline-offset: 2px; }
-/* The changed words of an isolated removed/added pair read stronger than the line wash. */
+/* Changed words of a lone removed/added pair read stronger than the line wash. */
 .file-diff-body mark.diff-word { border-radius: 2px; color: inherit; }
 .file-diff-body .diff-line-add mark.diff-word { background: color-mix(in srgb, var(--tl-status-ok) 26%, transparent); }
 .file-diff-body .diff-line-remove mark.diff-word { background: color-mix(in srgb, var(--tl-status-error) 26%, transparent); }

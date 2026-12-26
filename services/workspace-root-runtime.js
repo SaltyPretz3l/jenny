@@ -147,7 +147,7 @@ function createWorkspaceRootRuntime({
         );
       }
       const result = await dialog.showOpenDialog(getOwnerWindow(), {
-        title: t('main.dialog.workspaceRoot.choose', 'Choose Workspace Root'),
+        title: t('main.dialog.workspaceRoot.chooseFolder', 'Choose a project folder'),
         properties: ['openDirectory'],
       });
       const selectedPath = Array.isArray(result?.filePaths) ? result.filePaths[0] : '';

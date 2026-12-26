@@ -18,7 +18,7 @@ const {
 const {
   CONTEXT_LENGTH_STEPS,
 } = require('../services/shell-config-compaction-tuning');
-const { isToolsWorktreeEnabled, normalizeWindowUiSettings } = require('../services/shell-config-state');
+const { isToolsWorktreeEnabled, normalizeWindowUiSettings, serializeState } = require('../services/shell-config-state');
 const { PROACTIVE_ERROR_CODES } = require('../services/backend/error-codes');
 const {
   cleanupTrackedResources,
@@ -539,8 +539,16 @@ test('shell config service migrates chat UI settings into v12 defaults', () => {
   assert.deepEqual(service.getChatUiState(), {
     zoomPercent: 100, defaultRunMode: 'ask', uiLanguage: 'en', use24HourTime: false,
     safetyMode: 'normal', autoApproveStreakCap: 250, unattendedGuardMinutes: 0, transcriptViewDefault: 'thinking',
-    digestQuietStart: '22:00', digestQuietEnd: '07:00', browserOnInNewChats: false, browserUseActionCues: true, drawingInstructions: 'short',
+    digestQuietStart: '22:00', digestQuietEnd: '07:00', browserOnInNewChats: false, browserUseActionCues: true, helpersWakeJenny: true, helpersModelResume: true, helpersWrite: true, helpersMessage: true, specialistMemoryReview: false, drawingInstructions: 'short',
   });
+});
+
+test('row 257 1E: helpersWakeJenny defaults on and is stored false only when turned off', () => {
+  assert.equal(normalizeState({}).helpersWakeJenny, true);
+  assert.equal(normalizeState({ helpersWakeJenny: 'no' }).helpersWakeJenny, true, 'only an explicit false turns it off');
+  const off = serializeState(normalizeState({ helpersWakeJenny: false }));
+  assert.equal(off.helpersWakeJenny, false);
+  assert.equal(normalizeState(off).helpersWakeJenny, false, 'a stored off survives a reload');
 });
 
 test('shell config service clamps and persists chat UI zoom updates', () => {
@@ -555,7 +563,7 @@ test('shell config service clamps and persists chat UI zoom updates', () => {
   assert.deepEqual(service.getChatUiState(), {
     zoomPercent: 135, defaultRunMode: 'ask', uiLanguage: 'en', use24HourTime: false,
     safetyMode: 'normal', autoApproveStreakCap: 1000, unattendedGuardMinutes: 0, transcriptViewDefault: 'thinking',
-    digestQuietStart: '22:00', digestQuietEnd: '07:00', browserOnInNewChats: false, browserUseActionCues: true, drawingInstructions: 'short',
+    digestQuietStart: '22:00', digestQuietEnd: '07:00', browserOnInNewChats: false, browserUseActionCues: true, helpersWakeJenny: true, helpersModelResume: true, helpersWrite: true, helpersMessage: true, specialistMemoryReview: false, drawingInstructions: 'short',
   });
 
   service.updateChatUiSettings({
@@ -565,14 +573,14 @@ test('shell config service clamps and persists chat UI zoom updates', () => {
   assert.deepEqual(service.getChatUiState(), {
     zoomPercent: 85, defaultRunMode: 'ask', uiLanguage: 'en', use24HourTime: false,
     safetyMode: 'normal', autoApproveStreakCap: 1000, unattendedGuardMinutes: 0, transcriptViewDefault: 'thinking',
-    digestQuietStart: '22:00', digestQuietEnd: '07:00', browserOnInNewChats: false, browserUseActionCues: true, drawingInstructions: 'short',
+    digestQuietStart: '22:00', digestQuietEnd: '07:00', browserOnInNewChats: false, browserUseActionCues: true, helpersWakeJenny: true, helpersModelResume: true, helpersWrite: true, helpersMessage: true, specialistMemoryReview: false, drawingInstructions: 'short',
   });
 
   const reloaded = new ShellConfigService({ userDataPath });
   assert.deepEqual(reloaded.getChatUiState(), {
     zoomPercent: 85, defaultRunMode: 'ask', uiLanguage: 'en', use24HourTime: false,
     safetyMode: 'normal', autoApproveStreakCap: 1000, unattendedGuardMinutes: 0, transcriptViewDefault: 'thinking',
-    digestQuietStart: '22:00', digestQuietEnd: '07:00', browserOnInNewChats: false, browserUseActionCues: true, drawingInstructions: 'short',
+    digestQuietStart: '22:00', digestQuietEnd: '07:00', browserOnInNewChats: false, browserUseActionCues: true, helpersWakeJenny: true, helpersModelResume: true, helpersWrite: true, helpersMessage: true, specialistMemoryReview: false, drawingInstructions: 'short',
   });
 });
 

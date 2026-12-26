@@ -18,6 +18,7 @@ const {
   isSensitiveAttachmentPath,
 } = require('../attachment-service');
 const { readJson, writeJson } = require('./durable-json');
+const { countedRecords, memberHasRoom } = require('./asset-member-quota');
 const { isRecord } = require('../value-utils');
 
 const SCHEMA_VERSION = 1;
@@ -117,6 +118,7 @@ function normalizeStoredRecord(value) {
   return {
     id: value.id,
     device_id: value.device_id,
+    ...(boundedId(value.member_id) ? { member_id: value.member_id } : {}),
     kind: value.kind,
     created_at: value.created_at,
     expires_at: value.expires_at,
@@ -208,7 +210,7 @@ function retainedRuntimeAttachments(backend, userDataPath) {
   return attachments;
 }
 
-function createAssetCommands({ backend, userDataPath } = {}) {
+function createAssetCommands({ backend, userDataPath, isActiveMember = null } = {}) {
   const metadataPath = path.join(String(userDataPath || '').trim(), 'host-attachments.json');
   const store = backend?.attachmentAssetStore || null;
   const textStore = createAttachmentContentStore(userDataPath);
@@ -310,10 +312,11 @@ function createAssetCommands({ backend, userDataPath } = {}) {
     return records.filter((record) => record.expires_at > now);
   }
 
-  function upload({ deviceId, bytes, displayName, mimeType: requestedMimeType } = {}) {
+  function upload({ deviceId, memberId, bytes, displayName, mimeType: requestedMimeType } = {}) {
     const unusable = ensureUsable({ requireStore: true });
     if (unusable) return unusable;
     const owner = boundedId(deviceId);
+    const member = boundedId(memberId);
     const buffer = asBuffer(bytes);
     const type = mimeType(requestedMimeType);
     const name = normalizeDisplayName(displayName, type);
@@ -329,10 +332,11 @@ function createAssetCommands({ backend, userDataPath } = {}) {
       return errorResult('invalid', 'image_signature_invalid');
     }
     try { pruneExpired(); } catch { return errorResult('persistence', 'asset_cleanup_failed'); }
-    const current = activeRecords();
+    const current = countedRecords(activeRecords(), isActiveMember);
     if (current.length >= MAX_RECORDS || current.reduce((total, item) => total + item.size_bytes, 0) + buffer.length > MAX_TOTAL_BYTES) {
       return errorResult('limit', 'staged_attachment_capacity');
     }
+    if (member && !memberHasRoom(current, member, buffer.length)) return errorResult('limit', 'staged_attachment_member_quota');
 
     let built;
     try {
@@ -362,6 +366,7 @@ function createAssetCommands({ backend, userDataPath } = {}) {
     records = [...current, {
       id: attachment.id,
       device_id: owner,
+      ...(member ? { member_id: member } : {}),
       kind: attachment.kind,
       created_at: now,
       expires_at: now + STAGED_TTL_MS,

@@ -12,6 +12,7 @@ const {
   normalizeLinkedTaskId,
 } = require('./session-store-migrations');
 const { isPrimaryRole } = require('./primary-session');
+const { isHelperSession } = require('./session-type');
 
 const listSummaryMethods = {
   listSessions() {
@@ -25,10 +26,28 @@ const listSummaryMethods = {
     }));
   },
 
+  // Row 257: the helper rows only, newest first, shared by reference (read-only). No per-row
+  // normalization, so a profile with no helpers pays one pass over the index.
+  listHelperSummaries() {
+    const helpers = Object.values(this._backend.getIndexSnapshot().sessions || {}).filter(isHelperSession);
+    return helpers.sort((left, right) => String(right.updated_at || '').localeCompare(String(left.updated_at || '')));
+  },
+
+  // Row 257 2F: the chats opened from one chat's helpers, by their breadcrumb, in one pass over the index (read-only).
+  listPromotedFrom(originSessionId) {
+    const id = String(originSessionId || '').trim();
+    if (!id) return [];
+    return Object.values(this._backend.getIndexSnapshot().sessions || {})
+      .filter((summary) => !isHelperSession(summary) && summary?.promoted_from?.origin_session_id === id);
+  },
+
   // Index summary reads: peek (hot paths) shares the summary by reference and must only be read.
   peekSessionSummary(sessionId) {
-    const id = String(sessionId || '').trim(), sessions = this._backend.getIndexSnapshot().sessions;
-    const summary = id && sessions && Object.hasOwn(sessions, id) ? sessions[id] : null;
+    const id = String(sessionId || '').trim();
+    if (!id) return null;
+    const backend = this._backend;
+    const sessions = typeof backend.peekIndexSummary === 'function' ? null : backend.getIndexSnapshot().sessions;
+    const summary = sessions ? (Object.hasOwn(sessions, id) ? sessions[id] : null) : backend.peekIndexSummary(id);
     return summary && typeof summary === 'object' && !Array.isArray(summary) ? summary : null;
   },
   getSessionSummary(sessionId) {
@@ -39,6 +58,8 @@ const listSummaryMethods = {
   setSessionWorktreePath(sessionId, worktreePath, { durable = true } = {}) {
     const next = worktreePath == null ? null : normalizeSessionWorktreePath(worktreePath);
     if (worktreePath != null && !next) return null;
+    // Row 257 Wave 4: a helper works where the app put it; it never moves to another worktree.
+    if (next && isHelperSession(this.peekSessionSummary(sessionId))) return null;
     const updated = this._updateSessionRecord(sessionId, { worktree_path: next }, { bumpUpdatedAt: false });
     if (updated && durable) this.flushSession(sessionId);
     return updated;

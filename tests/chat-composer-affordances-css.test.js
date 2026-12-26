@@ -25,13 +25,9 @@ test('chat composer affordance CSS loads after the base composer stylesheet', ()
   assert.equal(imports[composerIndex + 5], 'styles/chat-composer-shell-v2.css');
 });
 
-test('chat composer meta and wayfinder selectors live in their focused stylesheet', () => {
-  for (const selector of [
-    '.composer-meta',
-  ]) {
-    assert.ok(hasRule(selector, META), `${selector} should live in chat-composer-meta-affordances.css`);
-    assert.equal(hasRule(selector, COMPOSER), false, `${selector} should not remain in chat-composer.css`);
-  }
+test('the composer meta row is gone, and its styles with it', () => {
+  assert.equal(hasRule('.composer-meta', META), false);
+  assert.equal(hasRule('.composer-meta', COMPOSER), false);
 });
 
 test('chat composer V2 status and chip selectors live in their focused stylesheet', () => {
@@ -108,5 +104,6 @@ test('the retired mode-chip CSS and its collapse guard stay gone (run-mode rail 
   assert.ok(hasRule('.composer-mode-chips', V2), 'the meta row rule exists');
   assert.deepEqual(css.values('.composer-mode-chips', 'margin-bottom', V2), [], 'no bottom offset');
   assertDeclares(css, '.composer-mode-chips', { margin: 'var(--space-2) 0 0' }, V2); // a top margin and no bottom offset
+  assertDeclares(css, '.composer-mode-chips:not(:has(.composer-loading-line))', { height: '0' }, V2); // the turn timer never moves the box
   assert.equal(css.values('.composer-run-mode-hint', 'width', COMPOSER).includes('100%'), false);
 });

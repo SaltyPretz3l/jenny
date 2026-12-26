@@ -20,18 +20,20 @@ from sidecar.ai.container_lifecycle import (
     _close_replaced_stack,
     _close_stack_resource,
 )
-from sidecar.ai.container_mcp_connect import (
-    MCPConnectPlan,
-    _replan_mcp_connect,
-    _start_mcp_connect,
-)
-from sidecar.ai.container_mcp_connect import (
-    _mcp_connect_plan as _build_mcp_connect_plan,
-)
+from sidecar.ai.container_mcp_connect import MCPConnectPlan, _replan_mcp_connect, _start_mcp_connect
+from sidecar.ai.container_mcp_connect import _mcp_connect_plan as _build_mcp_connect_plan
 from sidecar.ai.container_mcp_servers import (  # noqa: F401 - _argv_safe_url is a stable test re-export.
     _argv_safe_url,
     _default_mcp_servers,
 )
+from sidecar.ai.container_slots import (
+    SECOND_SLOT,
+    bound_slot,
+    configure_second,
+    retire_second_unless_current,
+    slot_not_ready,
+)
+from sidecar.ai.container_slots import resolve_workspace_root as _resolve_workspace_root
 from sidecar.ai.context.builder import ContextBuilder, SkillScope
 from sidecar.ai.context.builder_skills import resolve_skill_scopes
 from sidecar.ai.engines.base import BaseEngine
@@ -162,14 +164,6 @@ def _enforce_hosted_probe_policy(config: RuntimeConfig) -> RuntimeConfig:
     return config
 
 
-def _resolve_workspace_root(config: RuntimeConfig) -> Path | None:
-    """Resolve an explicitly configured workspace root for tool execution."""
-    raw_workspace = config.tools_workspace_root or config.agent_workspace_root
-    if raw_workspace is None:
-        return None
-    return Path(raw_workspace).expanduser()
-
-
 def _mcp_connect_plan(config: RuntimeConfig, workspace_root: Path | None) -> MCPConnectPlan:
     return _build_mcp_connect_plan(config, workspace_root, servers_builder=_default_mcp_servers)
 
@@ -196,6 +190,7 @@ _BRAIN_CONTAINER_REQUEST_BOUNDARY_ALLOWED_ATTRS: frozenset[str] = frozenset(
         "_desktop_execution_policy_invalid",
         "_desktop_execution_policy_latched",
         "_resource_ledger",
+        "_second_generations",
         "_stack",
         "_stack_generations",
         "_subprocess_manager",
@@ -208,8 +203,10 @@ class BrainContainer:
         self._stack: BrainStack | None = None
         # Created by the first configure; it counts the generations sharing each resource.
         self._resource_ledger: Any = None
-        self._stack_generations = StackGenerationOwner(
-            lambda stack: _close_replaced_stack(stack, self._resource_ledger)
+        # container_slots decides which of the two a request reads.
+        self._stack_generations, self._second_generations = (
+            StackGenerationOwner(lambda stack: _close_replaced_stack(stack, self._resource_ledger))
+            for _slot in range(2)
         )
         # Request dispatch must not infer hosted policy from a stack that can be
         # absent while the first initialize or a generation replacement is in
@@ -300,7 +297,12 @@ class BrainContainer:
         # open and context build; the plan is re-checked once the effective
         # config is known (container_mcp_connect).
         previous_stack = self._stack
-        reuse_from = previous_stack.mcp_client if previous_stack is not None else None
+        # A second stack shares the first one's client whole or builds its own: servers it adopted
+        # would close under the first stack when the second is released.
+        reuse_from = (
+            None if previous_stack is None or bound_slot() == SECOND_SLOT
+            else previous_stack.mcp_client
+        )
         # Lazy: the reuse bookkeeping is configure-time only, so it stays off the import graph.
         from sidecar.ai.container_reuse import (
             ResourceLedger,
@@ -480,6 +482,11 @@ class BrainContainer:
         omits each engine's brokered credential for other engines, so absence
         IS the revocation signal.
         """
+        if bound_slot() == SECOND_SLOT:
+            return configure_second(
+                self, raw_config, secrets=secrets, progress_callback=progress_callback,
+                load_failure_callback=load_failure_callback,
+            )
         with ExitStack() as staged:
             candidate = self._build_candidate_stack(
                 raw_config,
@@ -513,6 +520,7 @@ class BrainContainer:
             self._desktop_execution_policy_invalid = False
             self._desktop_execution_policy_latched = True
             staged.pop_all()
+            retire_second_unless_current(self, candidate)
             return candidate
 
     def latch_host_policy(self, raw_config: Any) -> None:
@@ -569,13 +577,17 @@ class BrainContainer:
         return self._chat_workspace_session_handoff
 
     def _stack_generation_owner(self) -> StackGenerationOwner:
-        return self._stack_generations
+        return self._second_generations if bound_slot() == SECOND_SLOT else self._stack_generations
 
     @contextmanager
     def stack_lease(self, *, auto_configure: bool = True) -> Iterator[BrainStack]:
-        if self._stack is None and auto_configure:
+        owner = self._stack_generation_owner()
+        if owner is self._second_generations:
+            if owner.current_stack is None:
+                raise slot_not_ready()
+        elif self._stack is None and auto_configure:
             self.configure({})
-        with self._stack_generation_owner().lease() as stack:
+        with owner.lease() as stack:
             yield stack
 
     @property
@@ -584,9 +596,12 @@ class BrainContainer:
 
     @property
     def stack(self) -> BrainStack:
-        owned_stack = self._stack_generations.current_stack
+        owner = self._stack_generation_owner()
+        owned_stack = owner.current_stack
         if owned_stack is not None:
             return owned_stack
+        if owner is self._second_generations:
+            raise slot_not_ready()
         stack = self._stack
         if stack is None:
             stack = self.configure({})
@@ -595,6 +610,6 @@ class BrainContainer:
     def close(self) -> None:
         if self._stack is None:
             return
-        owner = self._stack_generation_owner()
         self._stack = None
-        owner.retire_all()
+        self._second_generations.retire_all()
+        self._stack_generations.retire_all()

@@ -194,6 +194,18 @@ test('collectChangedSources falls back to local main and includes working tree c
   assert.equal(calls.some((args) => args.join(' ') === 'merge-base main HEAD'), true);
 });
 
+test('collectChangedSources can include committed deletions through diffFilter', () => {
+  const runGit = (args) => {
+    if (args[0] === 'rev-parse') return 'true\n';
+    if (args.join(' ') === 'merge-base origin/main HEAD') return 'base\n';
+    if (args.join(' ') === 'diff --name-only --diff-filter=ACMRD base...HEAD') return 'native/x/src/gone.rs\n';
+    if (args[0] === 'status') return '';
+    return null;
+  };
+  const result = mut.collectChangedSources('C:/repo', { runGit, diffFilter: 'ACMRD', sourceFilter: () => true });
+  assert.deepEqual(result.sources, ['native/x/src/gone.rs']);
+});
+
 test('collectChangedSources parses committed and working-tree zero-context hunks into changed lines', () => {
   const runGit = (args) => {
     const command = args.join(' ');

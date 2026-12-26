@@ -295,7 +295,7 @@ test('teammate_asked may carry a one-line note and a tag of true only', () => {
 const PHASE5_REASONS = {
   team_policy_needs_two_writers: 'Second Eyes needs at least two writers or admins in this project. Add a writer first.',
   team_second_eyes_self_approval: 'Second Eyes is on in this project: someone other than you must allow your turn’s changes.',
-  team_second_eyes_single_writer: 'Second Eyes is on, but you are the only writer in this project. Add another writer or switch Review policy to Standard in Project Settings.',
+  team_second_eyes_single_writer: 'Second Eyes is on, but you are the only writer in this project. Add another writer, or let any writer allow changes (Changing files, in the project’s settings).',
   team_protected_path: 'That path is protected in this project, so no rule can always allow it.',
   team_protected_path_invalid: 'A protected path is a folder or file inside the project: no hidden folders (starting with a dot), no ~ short names, no .. and no absolute paths.',
   team_approval_target_changed: 'Not run: the file changed while this approval waited. Nothing was written and no GPU time was used.',
@@ -314,4 +314,11 @@ test('every Phase 5 reason word is in the project client\'s closed list and has 
     assert.equal(typeof table[word], 'function', `${word} has no sentence`);
     assert.equal(table[word](), sentence, word);
   }
+});
+
+test('gate P5-3: the answer to a waiting Allow says it is held for a team GPU, so its card stays', () => {
+  const answer = (extra) => projectAnswer('approval.resolve', { ok: true, revision: 'boot:2', ...extra });
+  assert.equal(answer({ state: 'ready_waiting_gpu' }).state, 'ready_waiting_gpu');
+  assert.equal(answer({}).ok, true);
+  assert.ok(refused(answer({ state: 'resumed' })));
 });

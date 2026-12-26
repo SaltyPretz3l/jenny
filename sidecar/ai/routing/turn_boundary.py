@@ -6,6 +6,8 @@ outcome of exactly ``propose_session`` (``awaiting_proposal``) or
 canonical ``proposal_id`` ends the turn: the unstarted rest of the batch is
 settled as not executed, no further model generation runs, and ``chat.done``
 carries ``completion_reason`` + ``proposal_id``. The first boundary wins.
+Offers that directly follow an offer in the same batch still run, up to
+``MAX_OFFERS_PER_BATCH`` cards; the turn then ends at the first one.
 
 A batch that closes on a successful ``suggest_next_step`` also ends the turn
 without another generation, but raises no boundary and adds nothing to ``chat.done``.
@@ -30,6 +32,8 @@ BOUNDARY_BY_TOOL: dict[str, str] = {
 COMPLETION_REASONS = frozenset(BOUNDARY_BY_TOOL.values())
 # Ends the turn without a wire boundary (see ends_turn_at_next_step).
 NEXT_STEP_TOOL = "suggest_next_step"
+# Cards one batch may put in front of the user before the rest is settled as not executed.
+MAX_OFFERS_PER_BATCH = 3
 PROPOSAL_ID_RE = re.compile(r"proposal_[0-9a-f]{64}")
 # Model-facing text for a call that never ran because the turn already ended.
 NOT_EXECUTED_OUTPUT = (
@@ -69,6 +73,21 @@ def detect_turn_boundary(outcome: Any) -> TurnBoundary | None:
     if not isinstance(proposal_id, str) or PROPOSAL_ID_RE.fullmatch(proposal_id) is None:
         return None
     return TurnBoundary(completion_reason=expected, proposal_id=proposal_id)
+
+
+def batch_ends_before(boundaries: list[TurnBoundary], call: Any) -> bool:
+    """True when the batch, having raised *boundaries*, must stop before running *call*.
+
+    Only another ``propose_session`` directly after an offer still runs, until the card
+    limit: any other tool, and anything after a completed handoff, does not.
+    """
+    if not boundaries:
+        return False
+    return (
+        boundaries[0].completion_reason != AWAITING_PROPOSAL
+        or BOUNDARY_BY_TOOL.get(str(getattr(call, "tool_id", "") or "")) != AWAITING_PROPOSAL
+        or len(boundaries) >= MAX_OFFERS_PER_BATCH
+    )
 
 
 def ends_turn_at_next_step(outcomes: Any, calls: Any = None) -> bool:
@@ -177,10 +196,12 @@ __all__ = [
     "AWAITING_PROPOSAL",
     "BOUNDARY_BY_TOOL",
     "COMPLETION_REASONS",
+    "MAX_OFFERS_PER_BATCH",
     "NEXT_STEP_TOOL",
     "PROPOSAL_ID_RE",
     "SESSION_HANDOFF_COMPLETED",
     "TurnBoundary",
+    "batch_ends_before",
     "boundary_loop_result",
     "detect_turn_boundary",
     "ends_turn_at_next_step",

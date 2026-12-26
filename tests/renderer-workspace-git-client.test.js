@@ -9,9 +9,9 @@ function makeWindow(workspaceGit) {
   return { jennyShell: workspaceGit ? { workspaceGit } : {} };
 }
 
-test('exposes all 25 typed pass-throughs plus getApi/isAvailable', () => {
+test('exposes all 31 typed pass-throughs plus getApi/isAvailable', () => {
   const client = createWorkspaceGitClient({ windowRef: makeWindow({}) });
-  assert.equal(GIT_METHODS.length, 25);
+  assert.equal(GIT_METHODS.length, 31);
   for (const method of ['getFileAtIndex', 'getFileAtCommit', 'getCommitFiles', 'listStashes', 'getLastCommitMessage', 'deleteBranch', 'applyPatch', 'blameFile', 'discardFiles']) {
     assert.ok(GIT_METHODS.includes(method), method);
   }
@@ -91,6 +91,17 @@ test('an aborted call settles at once as reason aborted; the payload never carri
   release({ ok: true });
   assert.equal((await client.blameFile({ path: 'a.js' }, { signal: controller.signal })).reason, 'aborted', 'already aborted: no call');
   assert.equal(seen.length, 1);
+});
+
+test('onOperationProgress passes the bridge unsubscribe through and is inert without a bridge', () => {
+  const win = makeWindow(null);
+  const client = createWorkspaceGitClient({ windowRef: win });
+  assert.equal(client.onOperationProgress(() => {})(), undefined);
+  let stopped = 0;
+  win.jennyShell.workspaceGit = { onOperationProgress: (handler) => { handler({ op: 'push' }); return () => { stopped += 1; }; } };
+  const seen = [];
+  client.onOperationProgress((event) => seen.push(event.op))();
+  assert.deepEqual([seen, stopped], [['push'], 1]);
 });
 
 test('re-reads the bridge on every call (resilient to a late-arriving bridge)', async () => {

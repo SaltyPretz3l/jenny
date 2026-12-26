@@ -132,6 +132,7 @@ test('successful Undo replaces the control with an Undone marker', async (t) => 
   const marker = container.querySelector('.cal-chat__undone');
   assert.ok(marker);
   assert.equal(marker.textContent, 'Undone');
+  assert.equal(bindings.isUndoneJournalEntry('journal-live'), true, 'the next render of the receipt says it too');
   assert.equal(bindings.hasLiveJournalEntry('journal-live'), false);
 });
 
@@ -181,7 +182,9 @@ test('journal snapshots gate Undo visibility and pushes refresh the live set', a
   assert.equal(bindings.hasLiveJournalEntry('journal-gone'), false);
 
   onAiChanged({ journal: { entries: [{ id: 'journal-gone' }, { id: 'journal-live', undoneAt: 'now' }] } });
-  assert.equal(container.querySelector('[data-cal-undo-journal="journal-live"]').hidden, true);
+  assert.equal(container.querySelector('[data-cal-undo-journal="journal-live"]'), null);
+  assert.equal(container.querySelector('.cal-chat__undone').textContent, 'Undone', 'an undo made elsewhere, or before a restart, is still said');
+  assert.equal(bindings.isUndoneJournalEntry('journal-live'), true);
   assert.equal(container.querySelector('[data-cal-undo-journal="journal-gone"]').hidden, false);
 
   bindings._resetForTests();

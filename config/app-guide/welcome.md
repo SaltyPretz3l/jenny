@@ -40,7 +40,7 @@ Only things you turn on or start yourself:
 - Remote Control: when enabled in Settings > Work > Remote Control, paired phones connect to your desktop Jenny over Tailscale, your own private HTTPS address or home Wi-Fi; optional phone alerts use your phone browser's push service or your webhook. See remote-control.
 - Model downloads you start, and an update check you trigger from Settings > System > About. Jenny also does a throttled refresh of its bundled model-recommendation catalog, which is a plain file download with no user data attached.
 
-Settings > Jenny > Models > Local use has Force local inference. When it is on, cloud models are blocked, downloads stop, and Team and Remote Control are paused until you turn it off.
+Settings > Jenny > Models > Local use has Force local inference. When it is on, cloud models and the web tools are blocked, downloads stop, and Team and Remote Control are paused until you turn it off.
 
 ## Where your data lives
 

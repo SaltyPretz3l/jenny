@@ -278,3 +278,14 @@ test('managed-sidecar readers take their bounds and defaults from the schema, no
     'managed-sidecar-engine-tuning.js must not restate numeric bounds'
   );
 });
+
+test('Force local does not hand the sidecar the address of a server elsewhere (JB-536)', () => {
+  const addressFor = (apiUrl, mode) => buildManagedSidecarConfig({
+    configService: { getState: () => ({ localEngines: { openaiCompatible: { apiUrl } } }) },
+    offlineIntelligenceService: { getMode: () => mode },
+    options: { userDataPath: os.tmpdir() }, currentEngineType: 'openai-compatible', currentModel: 'served', defaultModel: 'served',
+  }).api_url;
+  assert.equal(addressFor('https://models.example.net/v1', 'local_only'), undefined);
+  assert.equal(addressFor('https://models.example.net/v1', 'disabled'), 'https://models.example.net/v1');
+  assert.equal(addressFor('http://127.0.0.1:8080/v1', 'local_only'), 'http://127.0.0.1:8080/v1');
+});

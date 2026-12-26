@@ -51,6 +51,7 @@
         if (
           candidate
           && String(candidate.role || '') === 'assistant'
+          && String(candidate.kind || '') !== 'tool_use'
           && !isCompleteStatus(candidate.status)
           && readMessageAssociatedStreamId(candidate) === normalizedStreamId
         ) {

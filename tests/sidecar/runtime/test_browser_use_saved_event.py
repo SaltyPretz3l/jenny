@@ -85,6 +85,19 @@ def test_helper_keeps_the_step_summary_for_browser_and_the_output_for_others() -
     assert saved_tool_output("read_file", PAGE, {"step_summary": STEP}) == PAGE
 
 
+def test_run_view_results_keep_their_one_line_as_electron_does() -> None:
+    line = "The build failed (exit code 1). Last output:"
+    for tool_name in ("run_view_look", "run_view_restart"):
+        assert saved_tool_output(tool_name, PAGE, {"step_summary": line}) == line
+        payload = _serialized(tool_name, {"result_kind": tool_name, "step_summary": line})
+        assert payload["tool_output_summary"] == line
+        assert MARKER not in repr(payload)
+    for metadata in (None, {}, {"step_summary": "  "}, "text"):
+        assert saved_tool_output("run_view_look", PAGE, metadata) == "Live picture."
+        assert saved_tool_output("run_view_restart", PAGE, metadata) == "Live restart finished."
+    assert saved_tool_output("run_view_restart", PAGE, {"failure_class": "x"}) == "Live restart failed."
+
+
 def test_serialized_loop_event_holds_the_summary_and_not_the_page() -> None:
     payload = _serialized("browser", {"result_kind": "browser", "step_summary": STEP})
     assert payload["tool_output_summary"] == STEP

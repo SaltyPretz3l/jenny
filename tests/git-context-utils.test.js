@@ -26,6 +26,11 @@ const {
 // Helpers
 // ---------------------------------------------------------------------------
 
+// The PC's own Git settings do not leak in.
+const emptyGitConfig = path.join(os.tmpdir(), `jenny-git-ctx-empty-config-${process.pid}`);
+fs.writeFileSync(emptyGitConfig, '');
+process.env.GIT_CONFIG_GLOBAL = process.env.GIT_CONFIG_SYSTEM = emptyGitConfig;
+after(() => fs.rmSync(emptyGitConfig, { force: true }));
 function makeTempDir(label) {
   return fs.mkdtempSync(path.join(os.tmpdir(), `jenny-git-ctx-${label}-`));
 }
@@ -542,6 +547,54 @@ describe('getGitContextForChat — configured helpers are not executed', () => {
     } finally {
       git(['config', '--remove-section', 'filter.jenny'], tempDir);
       fs.rmSync(path.join(tempDir, '.gitattributes'), { force: true });
+    }
+  });
+
+  test('JB-426: nothing a submodule configures runs, also when the config asks for its diff inline', async () => {
+    const [clean, textconv] = ['sub-clean', 'sub-textconv'].map(writeMarkerHelper);
+    const sub = path.join(tempDir, 'mod');
+    fs.mkdirSync(sub);
+    gitInit(sub);
+    writeFile(sub, '.gitattributes', '*.txt filter=sub diff=sub\n');
+    writeFile(sub, 's.txt', 'one\n');
+    git(['add', '.'], sub);
+    git(['commit', '-m', 'sub'], sub);
+    git(['add', 'mod'], tempDir); // the parent now holds `mod` as a submodule
+    git(['commit', '-m', 'link'], tempDir);
+    writeFile(sub, 's.txt', 'two\n');
+    git(['commit', '-am', 'moved on'], sub);
+    git(['config', 'filter.sub.clean', clean.command], sub);
+    git(['config', 'diff.sub.textconv', textconv.command], sub);
+    writeFile(sub, 's.txt', 'six\n');
+    git(['config', 'diff.submodule', 'diff'], tempDir);
+    const result = await getGitContextForChat(tempDir);
+    assert.equal(fs.existsSync(clean.marker), false, 'submodule clean filter ran');
+    assert.equal(fs.existsSync(textconv.marker), false, 'submodule textconv ran');
+    assert.match(result, /\+Subproject commit /);
+  });
+});
+
+// Row 214: this text goes to the model on every message, with no approval.
+describe('getGitContextForChat — credential files', () => {
+  test('a changed .env is named, and none of its lines are sent', async () => {
+    const dir = makeTempDir('env');
+    try {
+      gitInit(dir);
+      fs.mkdirSync(path.join(dir, 'app'));
+      writeFile(dir, '.env', 'KEY=old-value\nPORT=1\n');
+      writeFile(dir, 'app/.env.local', 'OTHER=old-other\n');
+      writeFile(dir, 'notes.txt', 'one\n');
+      git(['add', '-f', '.'], dir);
+      git(['commit', '-m', 'initial'], dir);
+      writeFile(dir, '.env', 'KEY=old-value\nPORT=2\nNEW=new-value\n');
+      git(['mv', '-f', 'app/.env.local', 'app/plain.txt'], dir);
+      writeFile(dir, 'notes.txt', 'one\ntwo\n');
+      const text = await getGitContextForChat(dir);
+      assert.match(text, /diff --git a\/\.env b\/\.env\n\[diff omitted: credentials or key file\]\n/);
+      assert.doesNotMatch(text, /old-value|new-value|PORT=|old-other/);
+      assert.match(text, /\+two/, 'the other files keep their diff');
+    } finally {
+      removeTempDir(dir);
     }
   });
 });

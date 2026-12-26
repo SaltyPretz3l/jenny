@@ -272,7 +272,7 @@ test('Delete all chats needs the typed count, sends it, and reloads the sidebar'
   h.row('chats').querySelector('[data-action="storage-clear"]').click();
   await flush();
   assert.equal(h.modalEl().querySelector('.inv-step-modal-title').textContent, 'Delete all 85 chats?');
-  assert.match(h.modalEl().querySelector('.inv-step-modal-summary').textContent, /attachments, artifacts and chat memories/);
+  assert.match(h.modalEl().querySelector('.inv-step-modal-summary').textContent, /attachments, artifacts, chat memories and any files Jenny made/);
   assert.match(h.modalEl().querySelector('.inv-step-modal-summary').textContent, /This cannot be undone\. Chats that are working are stopped\.$/);
   assert.match(h.modalEl().querySelector('.data-clear-keep').textContent, /Kept: The Jenny chat\. Make an archive first/);
   const confirm = h.modalAction('confirm');

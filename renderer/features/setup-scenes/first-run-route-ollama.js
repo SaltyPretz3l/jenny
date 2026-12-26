@@ -271,6 +271,18 @@
         + (picked.others ? '' : button('more', jt('setup.firstRun.ollama.seeOther', 'See other models'), { variant: 'ghost' }));
     }
 
+    // Ollama's own message can hold paths and addresses, so only its known causes are put into words.
+    function pullProblem(pull) {
+      var cause = String(pull.message || '');
+      if (/no space|not enough (?:disk )?space|disk (?:is )?full|ENOSPC/i.test(cause)) {
+        return jt('setup.firstRun.ollama.downloadNoSpace', 'Not enough free space to download {model}. Free some space, then try again.', { model: pull.tag });
+      }
+      if (/newer version of ollama/i.test(cause)) {
+        return jt('setup.firstRun.ollama.downloadNeedsUpdate', '{model} needs a newer version of Ollama. Update Ollama, then try again.', { model: pull.tag });
+      }
+      return jt('setup.firstRun.ollama.downloadFailed', 'The download of {model} stopped. Check your internet connection, then try again.', { model: pull.tag });
+    }
+
     function detailFor(s) {
       var v = model.view;
       var lo = isLocalOnly();
@@ -288,7 +300,7 @@
       } else if (s === 'downloading') {
         body = downloadingHtml();
       } else if (s === 'dlfailed') {
-        body = problem(jt('setup.firstRun.ollama.downloadFailed', 'The download of {model} stopped. Check your internet connection, then try again.', { model: activePull().tag }))
+        body = problem(pullProblem(activePull()))
           + otherLines() + localOnlyNote(lo)
           + actions(button('download', jt('setup.firstRun.ollama.tryAgain', 'Try again'), { variant: 'primary', disabled: lo, title: lo ? localOnlyText() : '' })
             + (picked.others ? '' : button('more', jt('setup.firstRun.ollama.seeOther', 'See other models'), { variant: 'ghost' })));

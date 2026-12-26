@@ -251,8 +251,11 @@ class ToolResourceOperations {
     }
     let resources;
     try {
-      resources = buildOperationResources({ operationType: operationType(params.tool_name),
-        workspacePath: this.identity.workspacePath || '',
+      const type = operationType(params.tool_name);
+      // A General chat has no project root: its file tools claim the chat's own folder, which the policy check just resolved.
+      const ownFolder = type === 'filesystem' ? this.executionAuthority.currentRootPath?.(this.binding) : '';
+      resources = buildOperationResources({ operationType: type,
+        workspacePath: this.identity.workspacePath || ownFolder || '',
         sandboxCommands: this.sandboxCommands && params.tool_name === 'run_command',
         pathResolver: this.pathResolver });
       if (validatePreparation) resources = Object.freeze(resources.filter(resource => (
@@ -501,6 +504,7 @@ class ToolResourceOperations {
 }
 
 module.exports = {
+  rejectOperation: (operationId, reason) => response(operationId, 'rejected', reason),
   MAX_REQUEST_OPERATIONS,
   ToolResourceOperations,
   getHeldToolResourceLease,

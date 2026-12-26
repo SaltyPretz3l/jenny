@@ -9,6 +9,9 @@ upgrade certainty.
 
 from __future__ import annotations
 
+import json
+from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 
 from sidecar.ai.routing.router import ToolExecutionOutcome
@@ -59,3 +62,37 @@ def test_envelope_renders_unknown_for_external_mcp_despite_forged_claim() -> Non
     content = str(message["content"])
     assert "effects: unknown" in content
     assert "effects: committed" not in content
+
+
+_MANIFEST = json.loads(
+    (Path(__file__).resolve().parents[4] / "services/tools/tool-manifest.json").read_text("utf-8")
+)["tools"]
+# Not side effecting for permissions, but the call still does or shows something: "none" would be untrue.
+_ACTS_WITHOUT_A_CARD = {
+    "workspace_present", "run_view_look", "preview_test", "exit_plan_mode",
+    "suggest_next_step", "propose_git_action", "propose_command", "propose_session", "app_view",
+    "complete_session_handoff",
+}
+
+
+def _effects(tool: str, **tool_input: object) -> str:
+    return _derive_effects(tool, replace(_outcome(tool, None), tool_input=dict(tool_input)))
+
+
+def test_every_electron_tool_that_only_reads_renders_none() -> None:
+    """A new Electron tool or action lands in one list or the other, never silently in "unknown"."""
+    electron = [tool for tool in _MANIFEST if tool["owner"] == "electron"]
+    flat = {tool["name"] for tool in electron if not tool.get("actions") and not tool["side_effecting"]}
+    assert {name for name in flat if _effects(name) != "none"} == _ACTS_WITHOUT_A_CARD
+    for tool in electron:
+        for action, spec in (tool.get("actions") or {}).items():
+            expected = "unknown" if spec["side_effecting"] else "none"
+            assert _effects(tool["name"], action=action) == expected, (tool["name"], action)
+    assert _effects("memory", action="recall") == _effects("web_search") == "none"
+
+
+def test_a_write_or_an_unnamed_action_stays_unknown() -> None:
+    assert _effects("settings_change") == "unknown"
+    assert _effects("delegate") == "unknown", "a helper can write files"
+    assert _effects("home") == "unknown"
+    assert _effects("home", action=["calendar_list"]) == "unknown"

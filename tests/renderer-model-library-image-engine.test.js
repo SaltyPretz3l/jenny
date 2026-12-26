@@ -138,6 +138,15 @@ test('install sends the opt-in payload only and a failure reason becomes a plain
   assert.match(h.text(), /did not match the expected fingerprint/);
 });
 
+test('an install refused by Local only says so', async (t) => {
+  const h = createHarness(t, { install: () => ({ ok: false, reason: 'local_only' }) });
+  h.controller.bind();
+  await flush();
+  h.click('install');
+  await flush();
+  assert.match(h.text(), /Local only is on, so Jenny downloads nothing\./);
+});
+
 test('installing: progress row, cancel button and no remove', async (t) => {
   const h = createHarness(t, { state: { status: 'installing', install: { phase: 'downloading', downloaded_bytes: 118 * 1048576, total_bytes: 322 * 1048576, asset_index: 0, asset_count: 1 } } });
   h.controller.bind();

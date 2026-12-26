@@ -198,6 +198,7 @@ def run_loop_or_pause_round(
         return run_loop(**loop)
     from sidecar.ai.routing import tool_loop as _tl_hub
     from sidecar.ai.routing.quota_runtime import freeze_runtime_quota
+    from sidecar.ai.routing.tool_execution_snapshots import freeze_for_approval
 
     runtime, kernel, context = loop["runtime"], loop["kernel"], loop["request_context"]
     runtime.raise_if_cancelled()
@@ -205,7 +206,8 @@ def run_loop_or_pause_round(
     request_id = str(loop["request_id"])
     call_id = str(carry.approval.tool_call_id or "").strip()
     frozen_inputs = tuple(
-        kernel._freeze_effective_execution_inputs(
+        freeze_for_approval(
+            kernel,
             call,
             session_id=loop["session_id"],
             read_snapshot_cache=loop["read_snapshot_cache"],
@@ -214,6 +216,8 @@ def run_loop_or_pause_round(
             read_only=loop["read_only"],
             execution_context=getattr(context, "execution_context", None),
             turn_id=getattr(runtime, "logical_turn_id", None) or request_id,
+            request_context=context,
+            request_outcomes=outcomes,
         )
         for call in carry.calls
     )

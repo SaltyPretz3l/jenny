@@ -239,6 +239,7 @@ DEFAULT_ALLOWED_TOOL_FAMILIES = ("filesystem", "git", "code_intelligence")
 READ_ONLY_DISABLED_TOOLS = (
     "subagent_run", "subagent_batch", "delegate",
     "worktree_create", "worktree_select", "worktree_delete", "memory",
+    "report_findings",  # a card only the chat's owner sees: a helper's findings go in its report
 )
 
 
@@ -319,6 +320,8 @@ def _delegation_contract_for_research(
     if write:
         return _delegation_contract.write_contract_payload(
             mode=parent_context.mode, answer_chars=answer_chars,
+            helper=getattr(parent_context.runtime_helper, "write", None),
+            extra=_delegation_contract.helper_boundaries(parent_context),
         )
     return build_delegation_contract_payload(
         goal="Read-only research for the parent agent using bounded tool access.",
@@ -329,6 +332,7 @@ def _delegation_contract_for_research(
             "Read-only research; no file mutation, shell execution, browser control, or writes.",
             "Do not add renderer surfaces, JSON-RPC notifications, or persisted event kinds.",
             "Respect one-level sub-agent nesting and request-scoped ephemeral state.",
+            *_delegation_contract.helper_boundaries(parent_context),
         ),
         tasks=(
             "Inspect only the explicitly delegated question.",
@@ -375,6 +379,18 @@ def _format_delegation_contract_overlay(contract: dict[str, Any]) -> str:
         f"Verification: {list(contract.get('verification', ()))}\n"
         f"Return format: {contract.get('return_format', '')}"
     )
+
+
+def _child_contract_overlay(
+    parent_context: ChatRequestContext, *, report_mode: str, config: Any, write: bool = False,
+) -> str:
+    """The delegation contract overlay text a child runs under."""
+    return _format_delegation_contract_overlay(_delegation_contract_for_research(
+        parent_context=parent_context,
+        report_mode=report_mode,
+        answer_chars=_delegation_contract.delegate_answer_chars(config),
+        write=write,
+    ))
 
 
 def _child_loop_runtime(  # noqa: PLR0913 - explicit isolated child runtime dependencies.
@@ -478,6 +494,9 @@ def helper_write_admission(parent_admission: Any, write_context: Any) -> Any:
     acquire = getattr(parent_admission, "acquire_resource", None)
     if callable(acquire):
         _admit.acquire_resource = acquire  # type: ignore[attr-defined]
+    hook = getattr(parent_admission, "tool_hook", None)
+    if callable(hook):  # row 244: a helper is no way round the owner's guards
+        _admit.tool_hook = hook  # type: ignore[attr-defined]
     return _admit
 
 
@@ -786,15 +805,14 @@ def invoke_sub_agent(  # noqa: PLR0913
                 message="Stopped by user.",
                 completion_reason=stop_reason or "owner_stopped",
             )
-    delegation_contract = _delegation_contract_for_research(
-        parent_context=parent_context,
-        report_mode=child_context.sub_agent_report_mode,
-        answer_chars=_delegation_contract.delegate_answer_chars(getattr(router, "_config", None)),
-        write=write_context is not None,
-    )
     child_context = replace(
         child_context,
-        sub_agent_delegation_contract=_format_delegation_contract_overlay(delegation_contract),
+        sub_agent_delegation_contract=_child_contract_overlay(
+            parent_context,
+            report_mode=child_context.sub_agent_report_mode,
+            config=getattr(router, "_config", None),
+            write=write_context is not None,
+        ),
     )
     child_runtime = _child_loop_runtime(
         parent_runtime=runtime,

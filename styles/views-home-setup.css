@@ -117,15 +117,18 @@
 .first-run-columns {
   display: grid;
   grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
-  gap: var(--space-8, 32px);
+  grid-template-rows: auto 1fr;
+  column-gap: var(--space-6);
 }
-.first-run-columns > :first-child {
-  padding-inline-end: var(--space-6);
-  border-inline-end: 1px solid var(--border-subtle);
+.first-run-columns > .first-run-routes-column {
+  grid-row: 1 / -1;
+  grid-column: 2;
+  padding-inline-start: var(--space-8, 32px);
+  border-inline-start: 1px solid var(--border-subtle);
 }
 @media (max-width: 760px) {
-  .first-run-columns { grid-template-columns: minmax(0, 1fr); gap: var(--space-6); }
-  .first-run-columns > :first-child { padding-inline-end: 0; border-inline-end: 0; }
+  .first-run-columns { grid-template-rows: none; grid-template-columns: minmax(0, 1fr); gap: var(--space-6); }
+  .first-run-columns > .first-run-routes-column { grid-row: auto; grid-column: auto; padding-inline-start: 0; border-inline-start: 0; }
 }
 
 .first-run-section-title {
@@ -146,6 +149,9 @@
   line-height: 1.5;
 }
 .first-run-points li strong { color: var(--text-primary); font-weight: 500; }
+/* The memory checkbox: its label wraps beside the box, never under it. */
+.first-run-memory-label { display: flex; align-items: flex-start; gap: var(--space-3); margin-block-start: var(--space-4); }
+.first-run-memory-label input { flex: none; margin: 0; margin-block-start: 4px; }
 .first-run-changed-note { margin: 0 0 var(--space-4); color: var(--text-muted); font-size: var(--font-size-base); }
 
 /* A row is a choice: the open one shows its detail; one that cannot be chosen is greyed. */
@@ -201,6 +207,8 @@
 .first-run-reason--problem { color: var(--state-danger); }
 @media (max-width: 760px) { .first-run-reason { text-align: start; } }
 .first-run-sheet--single .first-run-reason { text-align: start; }
+/* The narrow sheet: the cloud line yields so "Close" and "Start chatting" share one row. */
+.first-run-sheet--single .first-run-foot-note { flex: 1 1 12rem; }
 .first-run-foot-note {
   margin-inline-end: auto;
   max-width: 46ch;

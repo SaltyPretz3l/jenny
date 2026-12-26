@@ -121,13 +121,11 @@ function noteJustOverResumeCap(collector) {
   }
 }
 
-test('a dependency or decision park whose events exceed the resume cap is refused at park', t => {
-  for (const proof of [{ validateDependency: () => true }, { validateDecision: () => true }]) {
-    const f = fixture(t);
-    noteJustOverResumeCap(f.collector);
-    assert.throws(() => persistRuntimeContinuationPrefix({ ...f.args, ...proof }), /prefix_capacity/);
-    assert.equal(f.store.getSession('session_1').turn_events.length, 0);
-  }
+test('a decision park whose events exceed the resume cap is refused at park', t => {
+  const f = fixture(t);
+  noteJustOverResumeCap(f.collector);
+  assert.throws(() => persistRuntimeContinuationPrefix({ ...f.args, validateDecision: () => true }), /prefix_capacity/);
+  assert.equal(f.store.getSession('session_1').turn_events.length, 0);
 });
 
 test('a plain park keeps the larger park cap for the same events', t => {

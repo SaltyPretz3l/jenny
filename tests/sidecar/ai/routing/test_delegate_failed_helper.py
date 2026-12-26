@@ -22,7 +22,9 @@ from sidecar.ai.routing.router import ChatDecision, ToolExecutionOutcome
 from sidecar.ai.routing.sub_agent_invocation import SubAgentInvocationResult
 from sidecar.ai.routing.subagent_scheduler import DelegateSchedule, ScheduledInvocation
 from sidecar.runtime.chat_models import ChatRequestContext
+from sidecar.runtime.helper_batch_admission import HelperFailure
 from sidecar.runtime.multiplexer import SubAgentSlotAllocator
+from tests.sidecar.ai.routing.test_delegate_runtime import FakeElectron, _delegate, _runtime
 
 
 def _failed_report(ordinal: int, message: str = "Provider timed out.", **extra: Any) -> dict:
@@ -278,3 +280,66 @@ def test_execute_delegate_reports_a_failed_helper_as_error_and_keeps_the_rich_ca
     rich_task = outcome.metadata["subagent_batch_report"]["tasks"][1]
     assert rich_task["error"]["message"] == "Provider timed out."
     assert rich_task["summary"] == "Provider timed out."
+
+
+class _FailingElectron(FakeElectron):
+    """A failed helper's settled state also says why, when the app knows."""
+
+    failure: HelperFailure | None = None
+
+    def _one(self, helper_id: str) -> Any:
+        state = super()._one(helper_id)
+        state.failure = self.failure if state.status == "failed" else None
+        return state
+
+
+@pytest.mark.parametrize(("failure", "code", "message"), [
+    (HelperFailure("CMP-AI-0005", "The model stopped."), "CMP-AI-0005", "The model stopped."),
+    (HelperFailure("", "No model was loaded."), "CMP-TOOL-0008", "No model was loaded."),
+    (None, "CMP-TOOL-0008", "The helper failed before it produced an answer."),
+])
+def test_a_failed_runtime_helper_says_why_and_keeps_an_empty_answer(
+    failure: HelperFailure | None, code: str, message: str,
+) -> None:
+    electron = _FailingElectron({1: ("failed", "half an answer", None)})
+    electron.failure = failure
+
+    outcome = _delegate({"tasks": ["one"]}, _runtime(electron))
+
+    [item] = json.loads(outcome.output)["results"]
+    assert (item["status"], item["answer"], item["error"]) == ("failed", "", message)
+    assert "half an answer" not in outcome.output
+    [task] = outcome.metadata["subagent_batch_report"]["tasks"]
+    assert (task["error"]["code"], task["error"]["message"]) == (code, message)
+
+
+@pytest.mark.parametrize("answer", [
+    "PARTIAL: read half.",
+    "**PARTIAL:** read half.",
+    "> *Partial*: read half.",
+    "## partial : read half.",
+    "`PARTIAL`: read half.",
+])
+def test_a_partial_line_counts_inside_markdown_emphasis_and_stays_in_the_answer(
+    answer: str,
+) -> None:
+    outcome = _delegate({"tasks": ["one"]}, _runtime(FakeElectron({1: ("completed", answer, None)})))
+
+    [item] = json.loads(outcome.output)["results"]
+    assert (item["status"], item["answer"]) == ("partial", answer)
+
+
+@pytest.mark.parametrize("answer", ["The partial: field is unused.", "Partially read: two files."])
+def test_an_ordinary_answer_is_not_partial(answer: str) -> None:
+    outcome = _delegate({"tasks": ["one"]}, _runtime(FakeElectron({1: ("completed", answer, None)})))
+
+    assert json.loads(outcome.output)["results"][0]["status"] == "completed"
+
+
+def test_a_runtime_helper_is_spawned_under_the_title_the_model_gave_it() -> None:
+    electron = FakeElectron()
+
+    _delegate({"tasks": [{"prompt": "Read every file.", "title": "Survey the code"}]},
+              _runtime(electron))
+
+    assert electron.calls[0]["title"] == "Survey the code"

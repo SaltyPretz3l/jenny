@@ -2,16 +2,15 @@
  * status chrome, split out of renderer-ide-source-control-panel.js at its size
  * ceiling:
  *
- *   header     the clickable branch button (local ahead/behind pill, no network),
- *              Refresh and the "More" menu (switch branch, undo last commit,
- *              shelve / restore, delete branch)
+ *   header     the clickable branch button, the next network step's button (built by
+ *              renderer-ide-scm-network.js), Refresh and the "More" menu
  *   states     Checking, subfolder-of-a-repo, unverified config and status-read
  *              failures, instead of "Source control isn't available"
  *   banner     an in-progress merge / rebase / cherry-pick / revert
  *   commit     the typed commit-failure diagnosis with its collapsed Git output,
- *              the live "Committing…" line, the success receipt and the stage cue
+ *              the success receipt and the stage cue; the "Write message" run
  *
- * Pure markup builders plus one small menu controller; the panel owns state and
+ * Markup builders plus three small controllers (menu, commit feedback, message writer); the panel owns state and
  * routes the data-ide-scm-action clicks. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
@@ -37,13 +36,6 @@
 
   const dot = (kind) => `<span class="ide-scm-dot ide-scm-dot--${kind}" aria-hidden="true"></span>`;
 
-  // Local tracking pill: "↑2", "↓1" or "↑2 ↓1" (from the last fetch; no network call).
-  function syncText(snapshot) {
-    const ahead = Math.max(0, Number(snapshot && snapshot.ahead) || 0);
-    const behind = Math.max(0, Number(snapshot && snapshot.behind) || 0);
-    return [ahead ? `↑${ahead}` : '', behind ? `↓${behind}` : ''].filter(Boolean).join(' ');
-  }
-
   function branchLabelMarkup(snapshot, escapeHtml) {
     if (snapshot.detached === true) {
       return { cls: ' ide-scm-branch--detached', head: 'detached',
@@ -66,11 +58,7 @@
     const escapeHtml = o.escapeHtml;
     const actionButton = o.actionButton;
     const label = branchLabelMarkup(snapshot, escapeHtml);
-    const sync = syncText(snapshot);
-    const syncPill = sync
-      ? `<span class="ide-scm-sync" title="${escapeHtml(jt('ide.sourceControl.syncTitle', 'Local tracking status (from your last fetch — no network call)'))}">${escapeHtml(sync)}</span>`
-      : '';
-    const inner = BRANCH_ICON + `<span class="ide-scm-branch-name">${escapeHtml(label.text)}</span>` + syncPill;
+    const inner = BRANCH_ICON + `<span class="ide-scm-branch-name">${escapeHtml(label.text)}</span>`;
     const actions = o.actions || {};
     if (!actionButton || !actions.switchBranch) {
       return `<div class="ide-scm-header"><div class="ide-scm-branch${label.cls}" data-git-head="${label.head}" title="${escapeHtml(label.title)}">${inner}</div></div>`;
@@ -89,7 +77,7 @@
       plain: true, className: 'ide-scm-icon-btn', title: refreshLabel, ariaLabel: refreshLabel,
       dataset: { 'ide-scm-action': 'refresh-scm' }, trustedHtml: REFRESH_ICON,
     });
-    return `<div class="ide-scm-header">${branchBtn}<div class="ide-scm-header-actions">${refresh}${buildMenuMarkup(snapshot, o)}</div></div>`;
+    return `<div class="ide-scm-header">${branchBtn}${o.network?.button || ''}<div class="ide-scm-header-actions">${refresh}${buildMenuMarkup(snapshot, o)}</div></div>`;
   }
 
   function buildMenuMarkup(snapshot, o) {
@@ -113,7 +101,7 @@
       + item('shelve', 'scm-shelve', jt('ide.sourceControl.menuShelve', 'Shelve changes'))
       + item('restoreShelved', 'scm-restore-shelved', jt('ide.sourceControl.menuRestoreShelved', 'Restore shelved changes'))
       + item('deleteBranch', 'scm-delete-branch', jt('ide.sourceControl.menuDeleteBranch', 'Delete branch…'));
-    return `<div class="ide-scm-more-wrap">${trigger}<div class="ide-scm-menu" role="menu" aria-label="${o.escapeHtml(moreLabel)}">${items}</div></div>`;
+    return `<div class="ide-scm-more-wrap">${trigger}<div class="ide-scm-menu" role="menu" aria-label="${o.escapeHtml(moreLabel)}">${o.network?.menuItems || ''}${items}</div></div>`;
   }
 
   // F4: an in-progress operation, above the file groups.
@@ -187,7 +175,7 @@
   const FAILURE_COPY = {
     nothing_to_commit: () => jt('ide.sourceControl.nothingStaged', 'Nothing staged to commit yet.'),
     nothing_to_amend: () => jt('ide.sourceControl.nothingToAmend', 'There’s no previous commit to amend yet.'),
-    timed_out: () => jt('ide.sourceControl.commitTimedOut', 'Commit timed out after 60 seconds — a repository hook (like pre-commit) is still running or stuck.'),
+    timed_out: () => jt('ide.sourceControl.commitTimedOut', 'Commit timed out after 15 minutes — a repository hook (like pre-commit) is still running or stuck.'),
     hook_failed: () => jt('ide.sourceControl.commitHookFailed', 'A repository hook blocked this commit. Open Git output below to see why, then try again.'),
     identity_missing: () => jt('ide.sourceControl.commitIdentityMissing', 'Git needs your name and email before committing. Run: git config --global user.name "Your Name" and git config --global user.email "you@example.com".'),
     lock_held: () => jt('ide.sourceControl.commitLockHeld', 'Another Git process is using this repository (.git/index.lock exists). Wait a moment and try again.'),
@@ -209,40 +197,40 @@
 
   // D1 A: one soft tray: a danger dot + the plain-English summary, then a
   // collapsed "Show Git output" toggle and "Copy output" when there is output.
+  // The network slot shows its own with an action prefix and its next steps first.
   function buildErrorBlock(errorState, opts) {
     const o = opts || {};
     const escapeHtml = o.escapeHtml;
     if (!errorState || !errorState.summary) return '';
     const detail = String(errorState.detail || '');
-    let foot = '';
+    const prefix = o.actionPrefix || '';
+    let foot = o.leadLinks ? `<div class="ide-scm-error-foot">${o.leadLinks}</div>` : '';
     if (detail && o.actionButton) {
       const toggleLabel = o.detailsOpen ? jt('ide.sourceControl.hideGitOutput', 'Hide Git output') : jt('ide.sourceControl.showGitOutput', 'Show Git output');
       const toggle = o.actionButton({
         plain: true, className: 'ide-scm-link', ariaExpanded: o.detailsOpen ? 'true' : 'false',
-        label: toggleLabel, title: toggleLabel,
+        label: toggleLabel, // no title: a tooltip repeating the label covers the failure sentence above
         trustedHtml: escapeHtml(toggleLabel)
           + '<span class="inv-disclosure-chevron inv-disclosure-chevron--trailing" aria-hidden="true"></span>',
-        dataset: { 'ide-scm-action': 'toggle-error-details' },
+        dataset: { 'ide-scm-action': `${prefix}toggle-error-details` },
       });
       const copy = o.actionButton({
         plain: true, className: 'ide-scm-link',
         label: o.copied ? jt('ide.sourceControl.copied', 'Copied') : jt('ide.sourceControl.copyOutput', 'Copy output'),
-        dataset: { 'ide-scm-action': 'copy-error-detail' },
+        dataset: { 'ide-scm-action': `${prefix}copy-error-detail` },
       });
-      foot = `<div class="ide-scm-error-foot">${toggle}${copy}</div>`
+      foot = `<div class="ide-scm-error-foot">${o.leadLinks || ''}${toggle}${copy}</div>`
         + (o.detailsOpen ? `<pre class="ide-scm-error-log">${escapeHtml(detail)}</pre>` : '');
     }
     return `<div class="ide-scm-error-block" role="status"><div class="ide-scm-error-head">${dot('danger')}<span class="ide-scm-error-summary">${escapeHtml(errorState.summary)}</span></div>${foot}</div>`;
   }
 
-  // F6: the live line while a commit runs.
-  function buildLiveStatus(escapeHtml) {
-    return `<div class="ide-scm-live-status" role="status">${dot('busy')}<span>${escapeHtml(jt('ide.sourceControl.committingStatus', 'Committing… running repository hooks if configured'))}</span></div>`;
-  }
-
   // F6: the success receipt.
   function buildSuccessReceipt(success, escapeHtml) {
     if (!success) return '';
+    if (success.stopped) {
+      return `<div class="ide-scm-commit-receipt" role="status">${dot('info')}<span>${escapeHtml(jt('ide.sourceControl.commitStopped', 'Commit stopped. Your message and staged files are kept.'))}</span></div>`;
+    }
     const sha = String(success.shortSha || '');
     let text;
     if (success.amended) {
@@ -264,12 +252,12 @@
   }
 
   // The commit box's one feedback region, between the options and the buttons:
-  // the live line while committing, else the error tray, a hint, the receipt
-  // and the stage cue. It holds no input, so the panel may replace it whole.
+  // the progress block's mount while committing, else the error tray, a hint, the
+  // receipt and the stage cue. It holds no input, so the panel may replace it whole.
   function buildCommitFeedback(state, opts) {
     const s = state || {};
     const o = opts || {};
-    if (s.committing) return buildLiveStatus(o.escapeHtml);
+    if (s.committing) return o.progressMarkup || '';
     return buildErrorBlock(s.error, { detailsOpen: s.detailsOpen, copied: s.copied, actionButton: o.actionButton, escapeHtml: o.escapeHtml })
       + (s.hint ? `<div class="ide-scm-commit-hint" role="status">${o.escapeHtml(s.hint)}</div>` : '')
       + buildSuccessReceipt(s.success, o.escapeHtml)
@@ -314,6 +302,47 @@
     return jt('ide.sourceControl.writeMessageFailed', 'Could not write a message — please try again.');
   }
 
+  /* The "Write message" run: the staged diff, one off-transcript generation, then the message
+   * or a hint. One at a time; reset() (a root switch) drops an answer still on its way. */
+  function createScmMessageWriter(deps) {
+    const { getDiff, writeMessage, rerender, onMessage, onHint, appendClientLog } = deps;
+    let writing = false;
+    let epoch = 0;
+
+    async function attempt(event, call) {
+      try {
+        return await call();
+      } catch (error) {
+        appendClientLog('WARN', event, { message: String((error && error.message) || error || '') });
+        return null;
+      }
+    }
+    async function run() {
+      if (writing || !getDiff || !writeMessage) return;
+      writing = true;
+      onHint('');
+      const mine = epoch;
+      rerender();
+      const diffResult = await attempt('ide.scm_write_message_diff_failed', getDiff);
+      if (mine !== epoch) return;
+      const diff = diffResult && typeof diffResult.diff === 'string' ? diffResult.diff : '';
+      if (diff.trim()) {
+        const result = await attempt('ide.scm_write_message_failed', () => writeMessage(diff));
+        if (mine !== epoch) return;
+        const generated = extractGeneratedMessage(result);
+        // Intentional overwrite: the click is an explicit request to generate, so a
+        // SUCCESSFUL result replaces whatever was typed; a failure keeps the draft.
+        if (generated) onMessage(generated);
+        onHint(generated ? writeTruncationNotice(result) : writeFailureHint(result));
+      } else {
+        onHint(jt('ide.sourceControl.noStagedChangesToSummarize', 'No staged changes to summarize — stage some files first.'));
+      }
+      writing = false;
+      rerender();
+    }
+    return { run, isWriting: () => writing, reset() { epoch += 1; writing = false; } };
+  }
+
   // F6/F7: the primary button's idle or busy label.
   function commitButtonLabel(state) {
     const s = state || {};
@@ -356,13 +385,21 @@
       copied = false;
       epoch += 1;
     }
+    // A commit the owner stopped is not a failure: it leaves a receipt, not a tray.
     function fail(result) {
+      if (result?.reason === 'aborted') {
+        showReceipt({ stopped: true });
+        return;
+      }
       clear();
       error = describeCommitFailure(result);
     }
     function succeed(result) {
+      showReceipt({ amended: result && result.amended === true, shortSha: String((result && result.shortSha) || '') });
+    }
+    function showReceipt(next) {
       clear();
-      success = { amended: result && result.amended === true, shortSha: String((result && result.shortSha) || '') };
+      success = next;
       successTimer = setTimeout(() => { successTimer = null; success = null; rerender(); }, 6000);
     }
     function toggleDetails() {
@@ -476,7 +513,7 @@
     buildRefreshFailedBanner,
     describeCommitFailure,
     buildErrorBlock,
-    buildLiveStatus,
+    createScmMessageWriter,
     buildSuccessReceipt,
     buildStageCue,
     buildCommitFeedback,
@@ -487,6 +524,5 @@
     commitButtonLabel,
     createScmMenuController,
     createCommitFeedback,
-    syncText,
   };
 });

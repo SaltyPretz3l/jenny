@@ -201,8 +201,14 @@
       found = found.slice(0, LIMITS.rows);
     } catch (_error) { found = []; }
     if (!found.length) return EMPTY;
-    const sum = typeof api.summarizeToolRun === 'function' ? api.summarizeToolRun(found.map((line) => line.member), 'ledger') : null;
-    const sentence = sum ? str(sum.sentence) || (sum.live ? str(sum.liveLabel) : '') : '';
+    // A finished plan step is "Proposed a plan", not the tool's name: it is counted apart from the run's own words.
+    const members = found.map((line) => line.member);
+    const plans = members.filter((m) => m.tool === 'exit_plan_mode' && !m.isError && !api.isToolRunLiveStatus(m.status));
+    const sum = typeof api.summarizeToolRun === 'function' ? api.summarizeToolRun(members.filter((m) => !plans.includes(m)), 'ledger') : null;
+    const proposed = plans.length ? jtn('team.turn.proposedPlan', plans.length, {}, 'proposed a plan', 'proposed {count} plans') : '';
+    const words = sum ? str(sum.sentence) : '';
+    const sentence = proposed ? (words ? words + jt('chat.toolRun.separator', ', ') + proposed : proposed.charAt(0).toLocaleUpperCase() + proposed.slice(1))
+      : words || (sum && sum.live ? str(sum.liveLabel) : '');
     return { count: found.length, sentence: cut(sentence, LIMITS.words), lines: sum && sum.lines ? sum.lines : null, failed: sum ? sum.failedCount : 0,
       notRun: sum && sum.notRunCount > 0 ? sum.notRun : null, rows: found.map(({ id, inner, className, status, isError }) => ({ id, inner, className, status, isError })) };
   }
@@ -237,6 +243,12 @@
     return actionButton({ plain: true, className: 'team-steps__more', ariaExpanded: Boolean(pane), ariaControls: str(popId),
       label: pane ? jt('team.conv.stepsDetailsHide', 'Hide details') : jt('team.conv.stepsDetails', 'Details'),
       title: jt('team.turn.chipTitle', 'Show what Jenny thought and did in this turn'), dataset: { 'project-action': 'turn-open', 'turn-id': str(turnId) } });
+  }
+
+  /** Row 271: beside Details while this turn writes files: opens the Live tab. Never opened by itself. */
+  function watchHtml() {
+    return actionButton({ plain: true, className: 'team-steps__more team-steps__watch', label: jt('team.conv.watchLive', 'Watch live'),
+      title: jt('team.conv.watchLiveTitle', 'See the page, picture or 3D model Jenny is working on'), dataset: { 'project-action': 'live-open' } });
   }
 
   /** The heading button of a turn with steps: { html, body }. `open`: the lines show; `notes`: Map(call id -> note
@@ -331,5 +343,5 @@
     }
   }
 
-  return { stepMessages, localSteps, slipIndex, read, noteHtml, detailsHtml, workHtml, liveWorkLineHtml, liveLineHtml, waitsHtml, asksHtml, applyNotes };
+  return { stepMessages, localSteps, slipIndex, read, noteHtml, detailsHtml, watchHtml, workHtml, liveWorkLineHtml, liveLineHtml, waitsHtml, asksHtml, applyNotes };
 });

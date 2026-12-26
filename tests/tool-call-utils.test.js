@@ -33,13 +33,23 @@ test('row labels leave clipping to the row CSS so a Wide chat width row fills (r
 
 test('display name precedence: renderer alias, then catalog name, then title case (F16)', () => {
   const { getToolDisplayName } = require('../renderer/chat/tool-call-utils');
-  assert.equal(getToolDisplayName('run_command', 'Run Command'), 'Bash');
+  assert.equal(getToolDisplayName('run_command', 'Run Command'), 'Run command');
+  for (const shell of ['cmd.exe', '/bin/sh', 'pwsh']) {
+    assert.equal(formatToolCallSummary('run_command', { command: 'git status' }, { metadata: { shell } }), shell + ' · Run git status');
+  }
   assert.equal(getToolDisplayName('read_file', 'Read File'), 'Read');
   assert.equal(getToolDisplayName('fetch_url', 'Fetch URL'), 'Fetch URL');
   assert.equal(getToolDisplayName('fetch_url'), 'Fetch Url');
   assert.equal(getToolDisplayName('python_execute', 'Python Runtime'), 'Python Runtime');
   assert.equal(getToolDisplayName('inspect_harness', '  Inspect Harness '), 'Inspect Harness');
   assert.equal(getToolDisplayName('', 'Anything'), 'Tool');
+});
+
+test('a connected tool is named "tool (server)", whatever its catalog name says', () => {
+  const { getToolDisplayName } = require('../renderer/chat/tool-call-utils');
+  assert.equal(getToolDisplayName('mcp__echosrv__echo_word'), 'echo_word (echosrv)');
+  assert.equal(getToolDisplayName('mcp__echosrv__echo_word', 'Mcp Echosrv Echo Word'), 'echo_word (echosrv)');
+  assert.equal(getToolDisplayName('mcp__echosrv'), 'Mcp Echosrv');
 });
 
 test('a collapsed failure summarizes its own failure text on one bounded line (R2-12)', () => {

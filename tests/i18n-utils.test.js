@@ -16,7 +16,7 @@ const {
 const I18N_SOURCE = fs.readFileSync(path.join(__dirname, '../shared/i18n-utils.js'), 'utf8');
 const BOOTSTRAP_SOURCE = fs.readFileSync(path.join(__dirname, '../renderer/shared/i18n-bootstrap.js'), 'utf8');
 
-function runBrowserBootstrap({ search = '', storedTag = null, throwOnWrite = false } = {}) {
+function runBrowserBootstrap({ search = '', storedTag = null, bootLocale = undefined } = {}) {
   const writes = [];
   const listeners = {};
   const values = storedTag === null ? {} : { 'jenny.ui.language': storedTag };
@@ -24,7 +24,6 @@ function runBrowserBootstrap({ search = '', storedTag = null, throwOnWrite = fal
     documentElement: {},
     readyState: 'loading',
     write(value) {
-      if (throwOnWrite) throw new Error('catalog unavailable');
       writes.push(value);
     },
     addEventListener(name, listener) {
@@ -43,6 +42,7 @@ function runBrowserBootstrap({ search = '', storedTag = null, throwOnWrite = fal
     },
   };
   const context = vm.createContext({ document, Intl, localStorage, location: { search }, URLSearchParams });
+  if (bootLocale !== undefined) context.jennyBootLocale = bootLocale;
   vm.runInContext(I18N_SOURCE, context);
   vm.runInContext(BOOTSTRAP_SOURCE, context);
   return { context, document, listeners, values, writes };
@@ -227,24 +227,38 @@ test('browser globals expose the fallback and load the catalog script contract',
   assert.equal(context.jennyI18n.t('greeting', 'Hello'), 'Hola');
 });
 
-test('bootstrap projects a normalized tag and parser-blocking catalog before DOMContentLoaded', () => {
-  const result = runBrowserBootstrap({ search: '?jennyUiLanguage=PT-pt' });
+test('bootstrap projects a normalized tag and loads the preload catalog before DOMContentLoaded', () => {
+  const result = runBrowserBootstrap({
+    search: '?jennyUiLanguage=PT-pt',
+    bootLocale: { tag: 'pt-BR', catalogJson: JSON.stringify({ greeting: 'Olá' }) },
+  });
   assert.equal(result.values['jenny.ui.language'], 'pt-BR');
   assert.equal(result.document.documentElement.lang, 'pt-BR');
   assert.equal(result.document.documentElement.dir, 'ltr');
-  assert.deepEqual(result.writes, ['<script src="locales/pt-BR.catalog.js"></script>']);
+  assert.equal(result.context.jennyI18n.tag(), 'pt-BR');
+  assert.equal(result.context.jennyI18n.t('greeting', 'Hello'), 'Olá');
+  assert.deepEqual(result.writes, [], 'no document.write');
   assert.equal(typeof result.listeners.DOMContentLoaded, 'function');
   assert.doesNotThrow(() => result.listeners.DOMContentLoaded());
 });
 
-test('bootstrap does no catalog work for English and degrades when catalog insertion fails', () => {
-  const english = runBrowserBootstrap();
+test('bootstrap does no catalog work for English and keeps English for a missing or foreign catalog', () => {
+  const english = runBrowserBootstrap({ bootLocale: { tag: 'de', catalogJson: '{"greeting":"Hallo"}' } });
   assert.deepEqual(english.writes, []);
   assert.equal(english.listeners.DOMContentLoaded, undefined);
+  assert.equal(english.context.jennyI18n.tag(), 'en');
 
-  const arabic = runBrowserBootstrap({ storedTag: 'ar', throwOnWrite: true });
-  assert.equal(arabic.document.documentElement.lang, 'ar');
-  assert.equal(arabic.document.documentElement.dir, 'rtl');
-  assert.equal(typeof arabic.listeners.DOMContentLoaded, 'function');
-  assert.doesNotThrow(() => arabic.listeners.DOMContentLoaded());
+  const missing = runBrowserBootstrap({ storedTag: 'ar' });
+  assert.equal(missing.document.documentElement.lang, 'ar');
+  assert.equal(missing.document.documentElement.dir, 'rtl');
+  assert.equal(missing.context.jennyI18n.t('greeting', 'Hello'), 'Hello');
+  assert.equal(typeof missing.listeners.DOMContentLoaded, 'function');
+  assert.doesNotThrow(() => missing.listeners.DOMContentLoaded());
+
+  const foreign = runBrowserBootstrap({ storedTag: 'ar', bootLocale: { tag: 'de', catalogJson: '{"greeting":"Hallo"}' } });
+  assert.equal(foreign.context.jennyI18n.t('greeting', 'Hello'), 'Hello');
+
+  const malformed = runBrowserBootstrap({ storedTag: 'ar', bootLocale: { tag: 'ar', catalogJson: '{not json' } });
+  assert.equal(malformed.context.jennyI18n.t('greeting', 'Hello'), 'Hello');
+  assert.deepEqual(malformed.writes, []);
 });

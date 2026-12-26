@@ -3,7 +3,7 @@
  * - Direct conversations (`kind: 'dm'`): Mark read, Mark unread, Notifications submenu (All messages / Mentions only /
  *   Muted), and Export conversation… — never channel-only items (Rename, Archive, Copy link).
  * - Channels, project channels (`kind: 'project'`) and project sub-channels (`kind: 'project_sub'`): Mark read, Mark
- *   unread, Notifications submenu, Rename channel, Edit topic (when editable), Daily brief… (when permitted), Archive /
+ *   unread, Notifications submenu, Rename channel, Edit topic (when editable), Daily summary… (when permitted), Archive /
  *   Unarchive, Export conversation…, Copy link (with toast feedback), and Delete channel… (when permitted).
  * Created by the channel menu's controller (renderer-team-channel-menu.js); every optional callback is fail-soft.
  * Names are other members' text: they reach the menu as text, never markup. */
@@ -125,7 +125,7 @@
       }
       const briefBlocked = typeof deps.briefWhy === 'function' ? deps.briefWhy(row, team) : '';
       if (typeof deps.openBrief === 'function' && !briefBlocked) {
-        items.push({ value: 'brief', label: jt('team.brief.menu', 'Daily brief…'), action: () => deps.openBrief(team, row) });
+        items.push({ value: 'brief', label: jt('team.summary.menu', 'Daily summary…'), action: () => deps.openBrief(team, row) });
       }
       items.push(archive, { separator: true });
       if (doExport) items.push({ value: 'export', label: jt('team.channels.rowMenu.export', 'Export conversation…'), action: () => doExport() });

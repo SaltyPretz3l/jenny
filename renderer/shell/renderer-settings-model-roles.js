@@ -55,18 +55,25 @@
       const entries = ENGINES.map(([id, label]) => ({ id, label, items: (Array.isArray(lists[id]) ? lists[id] : []).filter((item) => typeof item?.model === 'string' && item.model).slice(0, 64) }));
       const known = entries.flatMap((entry) => entry.items.map((item) => ({ ...item, value: `${entry.id}|${item.model}` })));
       const itemLabel = (item) => String(item.label || item.model);
+      const greyedLabel = (item, entry) => (item.reason === 'not_downloaded'
+        ? jt('settings.roles.localHelper.notDownloaded', '{label} · not downloaded', { label: itemLabel(item) })
+        : jt('settings.roles.localHelper.cannotRun', '{label} · {engine} can’t run this model', { label: itemLabel(item), engine: entry.label }));
       const groups = entries.flatMap((entry) => group(entry.label, entry.items.map((item) => (item.eligible === false
-        ? { value: `${entry.id}|${item.model}`, label: jt('settings.roles.localHelper.cannotRun', '{label} · {engine} can’t run this model', { label: itemLabel(item), engine: entry.label }), disabled: true }
+        ? { value: `${entry.id}|${item.model}`, label: greyedLabel(item, entry), disabled: true }
         : { value: `${entry.id}|${item.model}`, label: itemLabel(item) }))));
       const missing = value && !known.some((item) => item.value === value);
       const options = [{ value: '', label: jt('settings.roles.localHelper.none', 'None') }, ...groups,
         ...(missing ? [{ value, label: jt('settings.roles.localHelper.notOnPc', '{model} · not on this PC', { model }), disabled: true }] : [])];
+      const absent = known.find((item) => item.reason === 'not_downloaded');
+      const nothing = () => (absent
+        ? jt('settings.roles.localHelper.nothingDownloaded', '{model} is not downloaded. Download it in Models to use this.', { model: itemLabel(absent) })
+        : jt('settings.roles.localHelper.nothingToPick', 'No model on this PC runs on NInfer or llama-server. Add one in Models to use this.'));
       const flagOff = status.reason === 'flag_off';
       const why = flagOff ? jt('settings.roles.localHelper.flagOff', 'Switched off for this PC by a start-up setting.')
         : status.reason === 'hosted' ? jt('settings.roles.localHelper.hosted', 'Not available on a PC that hosts a team.')
           : status.reason === 'forced_local' ? jt('settings.roles.localHelper.forcedLocal', 'Force local inference is on, so no cloud model runs the chat. Turn it off to use this.')
             : toolsOff() ? jt('settings.roles.localHelper.toolsOff', 'Turn on "Delegated research" in Tools to use this.')
-              : !value && !known.some((item) => item.eligible !== false) ? jt('settings.roles.localHelper.nothingToPick', 'No model on this PC runs on NInfer or llama-server. Add one in Models to use this.') : '';
+              : !value && !known.some((item) => item.eligible !== false) ? nothing() : '';
       const found = known.find((item) => item.value === value);
       return { value, options, reason: why, disabled: Boolean(why), picked: Boolean(value), gone: status.reason === 'model_unavailable',
         tag: flagOff ? { text: jt('settings.roles.localHelper.managed', 'Managed'), tone: 'managed' } : null,
@@ -82,7 +89,7 @@
           ? jt('settings.roles.localHelper.ready', 'Ready on {engine}. Its results are sent to {provider}, the chat’s provider.', { engine, provider })
           : jt('settings.roles.localHelper.readyNoProvider', 'Ready on {engine}.', { engine }));
         case 'starting': return say('busy', jt('settings.roles.localHelper.starting', 'Starting on {engine}. It stays in graphics memory while a cloud model runs the chat.', { engine }));
-        case 'primary_local': return say('off', jt('settings.roles.localHelper.primaryLocal', 'Starts on {engine} when a cloud model runs the chat. Now the chat runs on this PC.', { engine }));
+        case 'primary_local': return !engine ? { html: '' } : say('off', jt('settings.roles.localHelper.primaryLocal', 'Starts on {engine} when a cloud model runs the chat. Now the chat runs on this PC.', { engine }));
         case 'team': return say('off', jt('settings.roles.localHelper.team', 'Not used while a team model runs the chat.'));
         case 'stopped': case 'other_model': return say('off', jt('settings.roles.localHelper.stopped', 'Stopped. It starts again with the next cloud model load.'));
         case 'crashed': return say('failed', jt('settings.roles.localHelper.crashed', 'Stopped unexpectedly. It starts again with the next cloud model load.'));
@@ -163,7 +170,7 @@
           : current ? String(models.find((model) => model.id === current)?.label || current) : jt('settings.roles.helper.whatChat', 'the chat’s own model');
         rows.push({
           id: `modelRoleHelper-${id}`, key: `helper:${id}`, label: jt('settings.roles.helper.label', 'Helpers under {provider} chats', { provider: providerLabel(id) }),
-          help: jt('settings.roles.helper.help', 'The model a {provider} chat hands side work to.', { provider: providerLabel(id) }),
+          help: jt('settings.roles.helper.help', 'The model that {provider} chats hand side work to.', { provider: providerLabel(id) }),
           options: [{ value: '', label: jt('settings.roles.helper.first', 'Same model as the chat') }, ...(current && !isLocal && !models.some((model) => model.id === current) ? [{ value: current, label: current }] : []),
             ...group(jt('settings.roles.group.cloud', 'Cloud · leaves this PC'), items), { label: jt('settings.roles.group.local', 'On this PC'), options: [localOption] }],
           value: current, unavailable: toolsOff(),
@@ -227,7 +234,7 @@
       const signature = JSON.stringify(rows.map((row) => [row.id, row.label, row.help, row.reason || '', row.tag?.text || '']));
       if (signature !== structure) {
         structure = signature;
-        list.innerHTML = rows.map((row) => settingsField({ id: `${row.id}Row`, variant: 'row', label: row.label, help: row.help, reason: row.reason, tag: row.tag, helpId: row.id + HELP,
+        list.innerHTML = rows.map((row) => settingsField({ id: `${row.id}Row`, variant: 'row', className: 'settings-field--fit-select', label: row.label, help: row.help, reason: row.reason, tag: row.tag, helpId: row.id + HELP,
           controlHtml: selectField({ id: `${row.id}Select`, ariaLabel: row.label, describedBy: row.id + HELP, dataset: { 'model-role': row.key }, options: [] }) })).join('');
         rows.forEach((row) => {
           const effective = doc.createElement('p');

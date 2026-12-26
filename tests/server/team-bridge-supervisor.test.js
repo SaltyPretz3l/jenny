@@ -103,7 +103,7 @@ test('the three admission limits may be lowered and never raised past their defa
   assert.equal(limits.max_handshakes_per_source, 1);
   assert.equal(limits.refused_cooldown_ms, 50);
   const base = { secretKey: new Uint8Array(32).fill(1), bootSecret: new Uint8Array(32).fill(2), loopbackPort: 9, admit: () => null };
-  for (const [name, value] of [['maxWaiting', 17], ['maxHandshakesPerSource', 9], ['refusedCooldownMs', 60_001]]) {
+  for (const [name, value] of [['maxWaiting', 17], ['maxHandshakesPerSource', 9], ['refusedCooldownMs', 60_001], ['dropGraceMs', 1001]]) {
     assert.throws(() => createHostBridge({ ...base, limits: { [name]: value } }), new RegExp(`limits\\.${name} must not exceed`));
   }
   for (const [name, value] of [['maxWaiting', 0], ['maxHandshakesPerSource', 1.5], ['refusedCooldownMs', -1]]) {

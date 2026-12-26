@@ -14,6 +14,7 @@ const MAX_ACTION_CACHE = 256;
 const MAX_ID_CHARS = 128;
 
 const STOP_KEYS = new Set(['sessionId', 'controlRef', 'actionId']);
+const HELPER_STOP_KEYS = new Set(['helperSessionId']);
 const MESSAGE_KEYS = new Set([
   'sessionId', 'controlRef', 'actionId', 'text', 'expectedProvider', 'expectedModel',
 ]);
@@ -146,6 +147,7 @@ function mirrorStoppingToActiveTurn(backendService, binding) {
 }
 
 module.exports = {
+  HELPER_STOP_KEYS,
   LIST_LIVE_KEYS,
   LIST_MESSAGES_KEYS,
   MAX_ACTION_CACHE,

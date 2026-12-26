@@ -270,19 +270,24 @@
       trustedHtml: '<span class="team-row__glyph" aria-hidden="true">#</span><span class="team-row__name" dir="auto">' + escapeHtml(label) + '</span>' }).replace(/^(<[a-z]+)/, '$1 aria-disabled="true"');
   }
 
-  // A conversation row's link: the title, then (running dot, approvals count) at the end; its name says what the dot shows.
+  // Jenny waits in that chat for a person: it is then never also said to run.
+  const waitsIn = (activity) => activity.approvals > 0 || activity.questions > 0;
+  const asksWords = () => jt('team.atWork.asks', 'Jenny has a question');
+
+  // A conversation row's link: the title, then (running dot, or what waits) at the end; its name says what the dot shows.
   function conversationLink(pv, row, title) {
     const activity = pv.activity[row.session_id] || null;
     const words = [];
     let trailing = '';
-    if (activity && activity.running) {
+    if (activity && activity.running && !waitsIn(activity)) {
       const running = jt('team.projects.running', 'running');
       words.push(running);
       trailing += '<span class="status-dot status-dot--active" role="img" aria-label="' + escapeHtml(running) + '"></span>';
     }
-    if (activity && activity.approvals > 0) {
-      words.push(jtn('team.projects.approvalsWaiting', activity.approvals, {}, '{count} approval waiting', '{count} approvals waiting'));
-      trailing += waitMark(activity.approvals);
+    if (activity && waitsIn(activity)) {
+      if (activity.approvals > 0) words.push(jtn('team.projects.approvalsWaiting', activity.approvals, {}, '{count} approval waiting', '{count} approvals waiting'));
+      if (activity.questions > 0) words.push(asksWords());
+      trailing += waitMark(activity.approvals || activity.questions);
     }
     words.push(...lifecycle.words(row));
     const label = words.length ? withFacts(title, words.join(', ')) : title;
@@ -310,12 +315,13 @@
 
   // What a folded project shows of its rows, and what the Projects heading adds up over every joined project: its
   // channel's unread (100 stands for "more than 99"; `mention` when that channel mentions the member), the approvals
-  // waiting over its listed conversations, and whether a turn runs.
+  // waiting over its listed conversations, the questions, and whether a turn runs that waits for nobody.
   function foldedFacts(pv, row, listed = pv.channelRowOf('chan_' + row.id)) {
     const live = pv.subsOf(row.id).live;
     const unread = unreadOf(listed) + live.reduce((sum, sub) => sum + unreadOf(sub), 0);
     const acts = lifecycle.openChats(pv.conversationsOf(row.id)).map((c) => pv.activity[c.session_id]).filter(Boolean); // a resolved chat is not counted
-    return { unread, mention: unread > 0 && (Boolean(listed && listed.mention) || live.some((sub) => sub.mention)), running: acts.some((a) => a.running), approvals: acts.reduce((sum, a) => sum + (a.approvals > 0 ? a.approvals : 0), 0) };
+    return { unread, mention: unread > 0 && (Boolean(listed && listed.mention) || live.some((sub) => sub.mention)), running: acts.some((a) => a.running && !waitsIn(a)), approvals: acts.reduce((sum, a) => sum + (a.approvals > 0 ? a.approvals : 0), 0),
+      questions: acts.reduce((sum, a) => sum + (a.questions > 0 ? a.questions : 0), 0) };
   }
   function projectTotals(pv) {
     return pv.projects.reduce((all, row) => {
@@ -378,7 +384,7 @@
     const listed = pv.channelRowOf(channelId);
     if (!open) {
       // Folded: the row carries what its rows would show (the channel's unread count, a running turn, approvals waiting).
-      const { unread, mention, running, approvals } = foldedFacts(pv, row, listed);
+      const { unread, mention, running, approvals, questions } = foldedFacts(pv, row, listed);
       if (unread > 0) {
         facts.push(unread > 99 ? jt('team.projects.channelUnreadMany', 'more than 99 unread in its channel') : jtn('team.projects.channelUnread', unread, {}, '{count} unread in its channel', '{count} unread in its channel'));
         trailing += unreadPill(unread, mention);
@@ -387,10 +393,9 @@
         facts.push(jt('team.projects.running', 'running'));
         trailing += '<span class="status-dot status-dot--active" aria-hidden="true"></span>';
       }
-      if (approvals > 0) {
-        facts.push(jtn('team.projects.approvalsWaiting', approvals, {}, '{count} approval waiting', '{count} approvals waiting'));
-        trailing += waitMark(approvals);
-      }
+      if (approvals > 0) facts.push(jtn('team.projects.approvalsWaiting', approvals, {}, '{count} approval waiting', '{count} approvals waiting'));
+      if (questions > 0) facts.push(asksWords());
+      if (approvals > 0 || questions > 0) trailing += waitMark(approvals || questions);
     }
     const label = facts.length ? withFacts(name, facts.join(', ')) : name;
     const fold = open ? jt('team.projects.fold', 'Fold {project}', { project: name }) : jt('team.projects.unfold', 'Unfold {project}', { project: name });
@@ -572,6 +577,6 @@
   // Retained for renderer-team-tab.js; create and rename fields now live in the shared modal host.
   function afterWrite() {}
 
-  return { PROJECT, CHEVRON, FOLD, PICK, CREATE_ID, RENAME_ID, TITLE_MAX, PSUB_MAX, clean, plain, button, withFacts, unreadOf, sectionHead, writeKeeping, checkName, checkFolder, checkReason, isPage, projectPage, conversationPage, idOf, viewOf, show, isFresh, settle,
+  return { PROJECT, CHEVRON, FOLD, PICK, CREATE_ID, RENAME_ID, TITLE_MAX, PSUB_MAX, clean, plain, button, withFacts, unreadOf, sectionHead, rowButton, writeKeeping, checkName, checkFolder, checkReason, isPage, projectPage, conversationPage, idOf, viewOf, show, isFresh, settle,
     toggle, anyOpen, setAllOpen, pruneFolds, resolvedOpen, toggleResolved, createOf, openCreate, closeCreate, rowOf, openRow, closeRow, clearIdle, rowMenu, forgetTeam, modalSpec, sectionHtml, waitingIn, jumpEntries, columnView, afterWrite };
 });

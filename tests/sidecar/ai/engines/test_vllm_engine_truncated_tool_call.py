@@ -225,7 +225,7 @@ def test_tool_stream_text_only_length_is_not_flagged(
     assert is_thinking_budget_checkpoint(result) is False
 
 
-def test_tool_stream_clean_stop_over_bad_json_still_raises_and_publishes_counters(
+def test_tool_stream_clean_stop_over_bad_json_flags_the_call_and_publishes_counters(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     engine = vllm_test._make_streaming_engine(monkeypatch)
@@ -242,17 +242,17 @@ def test_tool_stream_clean_stop_over_bad_json_still_raises_and_publishes_counter
         ),
     )
 
-    with pytest.raises(GenerationError, match="malformed"):
-        vllm_test._drain_stream(
-            engine.stream_with_tools(prompt="read", tools=[])
-        )
+    _chunks, result = vllm_test._drain_stream(
+        engine.stream_with_tools(prompt="read", tools=[])
+    )
 
+    (call,) = result.tool_calls
+    assert (call.tool_id, call.call_id, call.arguments) == ("read_file", "call-1", {})
+    assert call.malformed_arguments is True
+    assert result.tool_call_truncated is False, "bad JSON is not a truncation"
     counters = store.recorded("record_stream_counters")
-    assert counters, "counters must be published even when the call raises"
     assert counters[-1]["counters"]["malformed_tool_arguments_count"] == 1
     assert counters[-1]["counters"]["tool_call_incomplete_count"] == 0
-    completions = store.recorded("complete_provider_request")
-    assert completions and completions[-1].get("outcome") == "failed"
 
 
 def test_tool_stream_mixed_complete_and_truncated_calls_executes_only_the_complete_one(

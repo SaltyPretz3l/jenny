@@ -115,7 +115,7 @@ test('registers all six workspaceRecovery invoke channels', () => {
   registerWorkspaceRecoveryIpcHandlers({
     ipcMainLike,
     backendService: stubBackendService(async () => ({})),
-    ipcAuthorization: {},
+    ipcAuthorization: { authorize: () => true },
   });
   for (const methodPath of [
     'workspaceRecovery.listChangeSets',
@@ -138,7 +138,7 @@ test('listChangeSets forwards accept_version and passes the sidecar result throu
       calls.push({ method, params });
       return listResult();
     }),
-    ipcAuthorization: {},
+    ipcAuthorization: { authorize: () => true },
   });
 
   const result = await invoke(handlers, 'workspaceRecovery.listChangeSets', {});
@@ -158,7 +158,7 @@ test('preflightUndo rejects a missing/invalid change set id before calling the s
   registerWorkspaceRecoveryIpcHandlers({
     ipcMainLike,
     backendService: stubBackendService(async (method, params) => { calls.push({ method, params }); return {}; }),
-    ipcAuthorization: {},
+    ipcAuthorization: { authorize: () => true },
   });
 
   const missing = await invoke(handlers, 'workspaceRecovery.preflightUndo', { changeSetId: '' });
@@ -180,7 +180,7 @@ test('preflightUndo converts camelCase changeSetId to snake_case on the wire', a
       calls.push({ method, params });
       return preflightResult({ change_set_id: params.change_set_id });
     }),
-    ipcAuthorization: {},
+    ipcAuthorization: { authorize: () => true },
   });
 
   const result = await invoke(handlers, 'workspaceRecovery.preflightUndo', { changeSetId: CHANGE_SET_ID.toUpperCase() });
@@ -197,7 +197,7 @@ test('undoChangeSet bounds decisions: an unknown outcome is refused before the s
   registerWorkspaceRecoveryIpcHandlers({
     ipcMainLike,
     backendService: stubBackendService(async (method, params) => { calls.push({ method, params }); return {}; }),
-    ipcAuthorization: {},
+    ipcAuthorization: { authorize: () => true },
   });
 
   const result = await invoke(handlers, 'workspaceRecovery.undoChangeSet', {
@@ -226,7 +226,7 @@ test('unexpected payload keys and oversized sidecar arrays fail closed at the El
       calls.push({ method, params });
       return listResult({ change_sets: Array.from({ length: 201 }, () => listResult().change_sets[0]) });
     }),
-    ipcAuthorization: {},
+    ipcAuthorization: { authorize: () => true },
   });
 
   const extraKey = await invoke(handlers, 'workspaceRecovery.preflightUndo', {
@@ -255,7 +255,7 @@ test('undoChangeSet forwards a valid decisions map and the receipt through uncha
         outside_undo_set: outsideUndoSet({ warning: 'shell mutations excluded' }),
       });
     }),
-    ipcAuthorization: {},
+    ipcAuthorization: { authorize: () => true },
   });
 
   const result = await invoke(handlers, 'workspaceRecovery.undoChangeSet', {
@@ -277,7 +277,7 @@ test('undoChangeSet with no decisions omits the field rather than sending null/e
   registerWorkspaceRecoveryIpcHandlers({
     ipcMainLike,
     backendService: stubBackendService(async (method, params) => { calls.push({ method, params }); return undoReceipt(); }),
-    ipcAuthorization: {},
+    ipcAuthorization: { authorize: () => true },
   });
 
   await invoke(handlers, 'workspaceRecovery.undoChangeSet', { changeSetId: CHANGE_SET_ID });
@@ -291,7 +291,7 @@ test('restoreTrashEntry rejects a path-separator name before calling the sidecar
   registerWorkspaceRecoveryIpcHandlers({
     ipcMainLike,
     backendService: stubBackendService(async (method, params) => { calls.push({ method, params }); return {}; }),
-    ipcAuthorization: {},
+    ipcAuthorization: { authorize: () => true },
   });
 
   const result = await invoke(handlers, 'workspaceRecovery.restoreTrashEntry', { name: '../escape' });
@@ -310,7 +310,7 @@ test('restoreTrashEntry forwards a valid name and decision', async () => {
       calls.push({ method, params });
       return trashReceipt({ name: params.name });
     }),
-    ipcAuthorization: {},
+    ipcAuthorization: { authorize: () => true },
   });
 
   const result = await invoke(handlers, 'workspaceRecovery.restoreTrashEntry', {
@@ -334,7 +334,7 @@ test('abandonRestore forwards both ids and returns the updated change-set summar
       calls.push({ method, params });
       return changeSetSummary({ restore_status: 'not_requested' });
     }),
-    ipcAuthorization: {},
+    ipcAuthorization: { authorize: () => true },
   });
 
   const result = await invoke(handlers, 'workspaceRecovery.abandonRestore', {
@@ -359,7 +359,7 @@ function reapplyRegistry(request) {
   registerWorkspaceRecoveryIpcHandlers({
     ipcMainLike,
     backendService: stubBackendService(async (method, params) => { calls.push({ method, params }); return request(); }),
-    ipcAuthorization: {},
+    ipcAuthorization: { authorize: () => true },
   });
   return { calls, call: (payload) => invoke(handlers, 'workspaceRecovery.reapplyChangeSet', payload) };
 }
@@ -398,7 +398,7 @@ test('abandonRestore rejects a bad change-set id before calling the sidecar', as
   registerWorkspaceRecoveryIpcHandlers({
     ipcMainLike,
     backendService: stubBackendService(async (...args) => { calls.push(args); return {}; }),
-    ipcAuthorization: {},
+    ipcAuthorization: { authorize: () => true },
   });
 
   const result = await invoke(handlers, 'workspaceRecovery.abandonRestore', {
@@ -439,7 +439,7 @@ test('a missing sidecar client fails closed with a structured, non-throwing resu
   registerWorkspaceRecoveryIpcHandlers({
     ipcMainLike,
     backendService: {},
-    ipcAuthorization: {},
+    ipcAuthorization: { authorize: () => true },
   });
 
   const result = await invoke(handlers, 'workspaceRecovery.listChangeSets', {});
@@ -464,7 +464,7 @@ test('a structured sidecar RPC rejection (needs_review) surfaces its reason and 
   registerWorkspaceRecoveryIpcHandlers({
     ipcMainLike,
     backendService: stubBackendService(async () => { throw rpcError; }),
-    ipcAuthorization: {},
+    ipcAuthorization: { authorize: () => true },
   });
 
   const result = await invoke(handlers, 'workspaceRecovery.preflightUndo', { changeSetId: CHANGE_SET_ID });
@@ -490,7 +490,7 @@ test('undoChangeSet surfaces the incomplete-decisions error with the required st
   registerWorkspaceRecoveryIpcHandlers({
     ipcMainLike,
     backendService: stubBackendService(async () => { throw rpcError; }),
-    ipcAuthorization: {},
+    ipcAuthorization: { authorize: () => true },
   });
 
   const result = await invoke(handlers, 'workspaceRecovery.undoChangeSet', { changeSetId: CHANGE_SET_ID, decisions: { '1.1': 'skip' } });
@@ -516,7 +516,7 @@ test('preflightUndo rejects duplicate conflict identities instead of returning a
   registerWorkspaceRecoveryIpcHandlers({
     ipcMainLike,
     backendService: stubBackendService(async () => malformed),
-    ipcAuthorization: {},
+    ipcAuthorization: { authorize: () => true },
   });
 
   const result = await invoke(handlers, 'workspaceRecovery.preflightUndo', { changeSetId: CHANGE_SET_ID });
@@ -551,7 +551,7 @@ test('an abandoned restore status passes the summary validator on the abandon pa
   registerWorkspaceRecoveryIpcHandlers({
     ipcMainLike,
     backendService: stubBackendService(async () => changeSetSummary({ restore_status: 'abandoned' })),
-    ipcAuthorization: {},
+    ipcAuthorization: { authorize: () => true },
   });
 
   const result = await invoke(handlers, 'workspaceRecovery.abandonRestore', {
@@ -574,7 +574,7 @@ test('a worker-family cap rejection keeps the CMP code the sidecar reports under
   registerWorkspaceRecoveryIpcHandlers({
     ipcMainLike,
     backendService: stubBackendService(async () => { throw rpcError; }),
-    ipcAuthorization: {},
+    ipcAuthorization: { authorize: () => true },
   });
 
   const result = await invoke(handlers, 'workspaceRecovery.preflightUndo', { changeSetId: CHANGE_SET_ID });

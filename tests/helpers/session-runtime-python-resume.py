@@ -134,22 +134,6 @@ def main() -> None:
             router._config,
             feature_flags={**(router._config.feature_flags or {}), "resource_discipline": False},
         )
-    if "child_result" in payload:
-        router._config = replace(router._config, electron_tool_bridge_enabled=True)
-
-        def execute_child(call, **_kwargs):
-            if call.tool_id != "session_wait":
-                raise AssertionError("Only the pending saved wait may execute")
-            events.append(["tool", call.tool_id, dict(call.arguments)])
-            return ToolExecutionOutcome(
-                tool_name=call.tool_id,
-                call_id=call.call_id,
-                tool_input=dict(call.arguments),
-                success=True,
-                output=json.dumps(payload["child_result"]),
-            )
-
-        router._execute_tool = execute_child
     brain = _build_brain_container(ChatDecision(None, "unused", None, ()))
     brain.stack.router = router
     brain.stack.engine = engine

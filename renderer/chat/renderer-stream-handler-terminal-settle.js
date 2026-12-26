@@ -33,7 +33,20 @@
       chatStreamToastSource,
       // Desktop notifications: told about every settled terminal, after cleanup.
       onTerminal = () => {},
+      // A reply paused for the person's answer.
+      messageStatus = {},
+      getSessionMessages = () => [],
+      setSessionMessages = () => {},
+      setSessionTurnEventState = () => {},
+      clearSessionLiveTurnState = () => false,
+      clearChatSendLifecycle = () => false,
+      resetThinkingIndicator = () => {},
+      isSessionStreaming = () => false,
+      queueSessionRender = () => {},
+      loadMessages = async () => null,
+      dispatchQueuedSendForSession = async () => null,
     } = deps || {};
+    const pausedStreams = new Map(); // session id -> its last stream that paused for the person
 
     function cleanupTerminalStreamState(streamId) {
       clearTerminalStreamState(streamId);
@@ -144,6 +157,13 @@
       let result;
       try {
         result = await rawHandleError(payload);
+        // Stopped or discarded while it was paused: its stream ended at the pause, so the handler took this for a late
+        // terminal and left the queue to a live turn. There is none.
+        const sessionId = normalizeId(payload?.sessionId);
+        const wasPaused = pausedStreams.get(sessionId) === normalizeId(payload?.streamId) && pausedStreams.delete(sessionId);
+        if (wasPaused && !isCurrentSession(sessionId) && !isSessionStreaming(sessionId)) {
+          await dispatchQueuedSendForSession(sessionId, { preserveCurrentSessionOnDispatch: true, streamId: payload.streamId });
+        }
         return result;
       } finally {
         cleanupTerminalStreamState(payload?.streamId);
@@ -169,7 +189,47 @@
       }
     }
 
-    return { handleComplete, handleError, handleQuestionBatch };
+    // A reply paused for the person's answer carries on later, on a new stream. This one is over but its turn is not:
+    // no terminal, no notification, no queued send. The chat is then what a reopened chat with that pause is.
+    async function handleRuntimePaused(payload) {
+      const sessionId = normalizeId(payload?.sessionId);
+      const streamId = normalizeId(payload?.streamId);
+      if (!sessionId || !streamId) return { buffered: false, terminal: false };
+      try { flushPendingStreamCommit(streamId); } catch (_e) { /* defensive */ }
+      settleTerminalReasoningPhases(payload);
+      settleTerminalStreamAffordances(payload);
+      const rows = getSessionMessages(sessionId) || [];
+      const isOpen = (row) => normalizeId(row?.streamId) === streamId && row.status === messageStatus.STREAMING;
+      if (rows.some(isOpen)) {
+        setSessionMessages(sessionId, rows.map((row) => (isOpen(row)
+          ? { ...row, status: messageStatus.COMPLETE, agent_status: null, agent_status_steps: [] } : row)), `session_${sessionId}`);
+      }
+      resetThinkingIndicator(sessionId, streamId);
+      cleanupTerminalStreamState(streamId);
+      pausedStreams.set(sessionId, streamId);
+      void state?.runtimeSendController?.refreshSessionRows?.(sessionId, { fresh: true }); // what the card and the strip read
+      // A newer reply of this chat owns its lifecycle and its rows.
+      if (!isSessionStreaming(sessionId)) {
+        clearChatSendLifecycle(sessionId);
+        const turnClock = state?.turnClockBySession?.get(sessionId);
+        if (turnClock && turnClock.endedAt == null) turnClock.endedAt = Date.now();
+        const held = getSessionMessages(sessionId);
+        const stored = await Promise.resolve().then(() => loadMessages(sessionId)).catch(() => null);
+        if (Array.isArray(stored?.data) && stored.data.length > 0 && getSessionMessages(sessionId) === held) { // else: something was sent meanwhile
+          setSessionMessages(sessionId, stored.data, `session_${sessionId}`);
+          setSessionTurnEventState(sessionId, {
+            turnEventLogVersion: Number(stored.turn_event_log_version || 0),
+            turnEvents: Array.isArray(stored.turn_events) ? stored.turn_events : [],
+            activeTurn: null,
+          });
+          clearSessionLiveTurnState(sessionId);
+        }
+      }
+      queueSessionRender(sessionId, { messages: true, header: true, composer: true, composerStatus: true, sessions: true });
+      return { buffered: false, terminal: true };
+    }
+
+    return { handleComplete, handleError, handleQuestionBatch, handleRuntimePaused };
   }
 
   return { createTerminalSettleHandlers };

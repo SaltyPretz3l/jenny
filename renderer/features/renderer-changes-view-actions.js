@@ -65,7 +65,7 @@
     }
     const candidates = container.querySelectorAll(key.within || `[${key.attr}]`);
     for (const candidate of candidates) {
-      if (candidate.getAttribute(key.attr) !== key.value) continue;
+      if (candidate.getAttribute(key.attr) !== key.value || candidate.disabled) continue; // a gap that is loading cannot hold focus: its file does
       if (key.diffId && candidate.closest('.file-diff')?.getAttribute('data-diff-id') !== key.diffId) continue;
       if (key.editIndex !== undefined && (candidate.getAttribute('data-changes-edit-index') || '') !== key.editIndex) continue;
       if (typeof candidate.focus === 'function') { candidate.focus({ preventScroll: true }); return true; }

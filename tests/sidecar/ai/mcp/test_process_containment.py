@@ -7,7 +7,8 @@ from types import SimpleNamespace
 import pytest
 
 from sidecar.ai.config import MCPServerConfig
-from sidecar.ai.config_parsing import _parse_mcp_servers, mcp_env_key_rejection
+from sidecar.ai.config_parsing import _parse_mcp_servers
+from sidecar.ai.config_parsing_mcp import mcp_env_key_rejection
 from sidecar.ai.mcp import process_containment as module
 from sidecar.ai.mcp.process_containment import MCPProcessContainment
 from tests.sidecar._platform_skips import windows_only

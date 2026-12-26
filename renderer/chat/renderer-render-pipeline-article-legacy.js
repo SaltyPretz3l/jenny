@@ -219,7 +219,7 @@
       } else if (message.role === 'assistant') {
         const imageReferences = globalThis.rendererArtifactImageReferences
           || (typeof require === 'function' ? require('./renderer-artifact-image-references') : null);
-        const markdownHtml = renderMarkdown((resolveCitationChipsUtils().stripCitationMarkersForFlags || String)(message.content, state?.features?.featureFlags));
+        const markdownHtml = renderMarkdown((resolveCitationChipsUtils().stripCitationMarkersForFlags || String)(message.content, state?.features?.featureFlags), { breaks: true });
         const bodyHtml = imageReferences?.createRewriter(messages, message, getPaneSessionId(), chatTimeline?.ownerDocument || globalThis.document)(markdownHtml) ?? markdownHtml;
         messageMarkup = String(message.content || '').trim()
           ? `<div class="chat-bubble chat-bubble-markdown" dir="auto">${bodyHtml}</div>`

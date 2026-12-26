@@ -1,6 +1,7 @@
 'use strict';
 
 const { normalizeString } = require('../shared/normalize');
+const { turnView } = require('./turn-stack-slot');
 
 const MAX_MONITOR_EVENTS = 100;
 const MAX_MONITOR_EVENT_TEXT_CHARS = 2000;
@@ -238,7 +239,7 @@ function emitMessageUpdated(service, { sessionId, requestId, messageId, patch })
     type: 'message_updated',
     streamId: requestId,
     sessionId,
-    model: normalizeString(service.currentModel),
+    model: normalizeString(turnView(service, requestId).currentModel),
     messageId,
     patch,
   });

@@ -11,11 +11,13 @@
 // "these chats changed" push with `messages_changed`, and the renderer
 // re-reads that chat's rows. Nothing else about the turn is touched.
 
+// A message that waits its turn has no stream yet, so it is known by its turn.
+
 const TRACKED_MAX = 32;
 
 function createDesktopEcho({ backendService } = {}) {
   if (!backendService || typeof backendService.on !== 'function') throw new TypeError('desktop echo needs the backend service');
-  const waiting = new Map(); // stream id -> session id
+  const waiting = new Map(); // stream or turn id -> session id
   const waitingSessions = new Set(); // turns whose stream id was not returned
   let listening = false;
 
@@ -31,9 +33,10 @@ function createDesktopEcho({ backendService } = {}) {
     if (!event || typeof event !== 'object' || event.type === 'started') return;
     const streamId = typeof event.streamId === 'string' ? event.streamId : '';
     const sessionId = typeof event.sessionId === 'string' ? event.sessionId : '';
-    if (streamId && waiting.has(streamId)) {
-      const owner = waiting.get(streamId);
-      waiting.delete(streamId);
+    const key = [streamId, typeof event.turnId === 'string' ? event.turnId : ''].find((id) => id && waiting.has(id));
+    if (key) {
+      const owner = waiting.get(key);
+      waiting.delete(key);
       announce(owner);
     } else if (sessionId && waitingSessions.delete(sessionId)) {
       announce(sessionId);
@@ -41,10 +44,11 @@ function createDesktopEcho({ backendService } = {}) {
   }
 
   // Called once a phone's send has been accepted.
-  function noteTurn({ sessionId, streamId } = {}) {
+  function noteTurn({ sessionId, streamId, turnId } = {}) {
     if (!listening || typeof sessionId !== 'string' || !sessionId) return;
-    if (typeof streamId === 'string' && streamId) {
-      waiting.set(streamId, sessionId);
+    const key = streamId || turnId;
+    if (typeof key === 'string' && key) {
+      waiting.set(key, sessionId);
       while (waiting.size > TRACKED_MAX) waiting.delete(waiting.keys().next().value);
     } else {
       waitingSessions.add(sessionId);

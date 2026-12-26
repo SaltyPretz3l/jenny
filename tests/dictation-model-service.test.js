@@ -321,7 +321,9 @@ test('wireDictation hangs the service on the backend and bridges changes to the 
   const userDataPath = createTrackedTempDir('jenny-dictation-wire-');
   const backendService = {};
   const sent = [];
-  const service = wireDictation({ backendService, userDataPath, sendBridgeEvent: (...args) => sent.push(args), log: () => {} });
+  const service = wireDictation({ backendService, userDataPath, sendBridgeEvent: (...args) => sent.push(args), log: () => {},
+    isLocalOnly: () => true });
+  assert.equal(service.isLocalOnly(), true);
   assert.equal(backendService.dictation, service);
   await service.start();
   service.fetchImpl = fakeFetch();
@@ -343,4 +345,24 @@ test('the download manifest installs exactly the files the sidecar engine requir
   }
   assert.deepEqual(DICTATION_MODEL_MANIFEST.files.map(dictationFileRelativePath).sort(), required.sort());
   assert.equal(DICTATION_MODEL_MANIFEST.totalBytes, 672947357);
+});
+
+test('Local only refuses a new download without a request and stops one in flight', async () => {
+  let local = true;
+  const calls = [];
+  const refused = build({ isLocalOnly: () => local, fetchImpl: fakeFetch({ calls }) });
+  const state = await runToEnd(refused.service);
+  assert.equal(state.state, 'failed');
+  assert.deepEqual(state.error, { reason: 'local_only' });
+  assert.equal(calls.length, 0);
+  assert.equal(fs.existsSync(refused.staging), false);
+
+  local = false;
+  const mid = build({ isLocalOnly: () => local,
+    fetchImpl: fakeFetch({ chunk: 1_000, onChunk: (offset) => { if (offset >= 3_000) local = true; } }) });
+  const stopped = await runToEnd(mid.service);
+  assert.equal(stopped.state, 'failed');
+  assert.deepEqual(stopped.error, { reason: 'local_only' });
+  assert.ok(fs.existsSync(path.join(mid.staging, 'asr', 'big.bin.part')), 'the partial is kept as on cancel');
+  assert.equal(fs.existsSync(mid.finalDir), false);
 });

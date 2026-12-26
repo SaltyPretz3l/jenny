@@ -109,7 +109,7 @@ test('the third line says when it was asked, then what asked it when that is a k
 
 function harness(options = {}) {
   const { window } = new JSDOM(MARKUP, { url: 'https://jenny.local/' });
-  const calls = { answer: [], approve: [], deny: [], list: 0, rendered: 0, inboxRows: [], errors: [], logs: [] };
+  const calls = { answer: [], approve: [], deny: [], list: 0, rendered: 0, inboxRows: [], errors: [], logs: [], reread: [] };
   const bridge = { approve: (...a) => { calls.approve.push(a); return Promise.resolve(true); }, deny: (...a) => { calls.deny.push(a); return Promise.resolve(true); } };
   if (options.listParked !== null) bridge.listParked = () => { calls.list += 1; return options.listParked ? options.listParked(calls.list) : Promise.resolve({ ok: true, parked: [] }); };
   if (options.answerParked !== null) bridge.answerParked = (request) => { calls.answer.push(request); return options.answerParked ? options.answerParked(request) : Promise.resolve({ ok: true, status: 'resolved', work_id: 'w' }); };
@@ -123,7 +123,7 @@ function harness(options = {}) {
     badgeAnchor: window.document.getElementById('workbenchHealthPillSlot'), actionButton: inventoryActionButton,
     facts: { getApprovalFacts: () => [], getApprovalCommandPreview: () => '' },
     onInboxRows: (rows, quiet) => calls.inboxRows.push({ keys: rows.map((row) => row.key), quiet }),
-    callbacks: { renderChat: () => { calls.rendered += 1; }, appendClientLog: (...a) => calls.logs.push(a),
+    callbacks: { renderChat: () => { calls.rendered += 1; }, rereadChat: (id) => calls.reread.push(id), appendClientLog: (...a) => calls.logs.push(a),
       showComposerActionError: (error, title) => calls.errors.push([error.message, title]) },
   });
   return { window, state, controller, calls, listeners, unsubscribed, doc: window.document,
@@ -163,6 +163,7 @@ test('a change event lists again and replaces the same map; a failed list leaves
   for (let i = 0; i < 3; i += 1) { h.listeners[0]({ session_ids: [] }); await tick(); }
   assert.deepEqual([...map.keys()], ['p2'], 'a refusal, a rejection and a malformed reply change nothing');
   assert.equal(h.calls.list, 5);
+  assert.deepEqual(h.calls.reread, ['jenny'], 'the chat the change names is read again');
 });
 
 test('a newer list that resolves first wins over an older reply', async () => {

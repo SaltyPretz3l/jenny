@@ -132,6 +132,10 @@ test('terminal_run: a project chat that is not on the open project, or asks for 
     message: REFUSAL_SENTENCES.project_chat_runs_in_project,
   });
   assert.deepEqual(startFolder.calls, [{ session_id: 'c1', tool_call_id: 'call-2', command: 'npm test', where: 'start_folder' }]);
+  // A Never of the project the folder belongs to says so (JB-502).
+  const never = JSON.parse(await appControlCardRefusal(terminalService({ ok: false, reason: 'project_never_allows' }).service, 'terminal_run', 'p1', 'c', { command: 'x' }));
+  assert.equal(never.reason, 'project_never_allows');
+  assert.match(never.message, /never allows this command in the project/u);
   // The reasons that need no extra sentence carry none.
   assert.equal('message' in JSON.parse(await appControlCardRefusal(terminalService({ ok: false, reason: 'not_allowed' }).service, 'terminal_run', 'c1', 'c', { command: 'x' })), false);
 });

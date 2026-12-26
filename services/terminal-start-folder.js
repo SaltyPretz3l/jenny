@@ -12,6 +12,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { t } = require('./i18n-main');
 
 const MAX_FOLDER_CHARS = 512;
 
@@ -37,6 +38,16 @@ function existingFolder(candidate, fsImpl) {
   } catch (_error) {
     return '';
   }
+}
+
+/** The one line a terminal prints when its shell cannot start in `folder`: in words, never the system's error number. */
+function describeShellStartFailure(message, folder, fsImpl = fs) {
+  let isFolder = false;
+  try { isFolder = fsImpl.statSync(folder).isDirectory(); } catch (_error) { /* missing */ }
+  if (!isFolder) return t('main.workspacePty.startFolderMissing', 'The start folder is missing: {path}', { path: folder });
+  // 267 is Windows' "the directory name is invalid".
+  if (/error code: 267\b/.test(message)) return t('main.workspacePty.startFolderRefused', 'The shell cannot start in this folder: {path}', { path: folder });
+  return t('main.workspacePty.shellStartFailed', 'Could not start the terminal shell: {error}', { error: message });
 }
 
 /**
@@ -70,6 +81,7 @@ function createTerminalStartFolder({ config = () => null, downloadsDir = () => '
 module.exports = {
   cleanTerminalStartFolder,
   createTerminalStartFolder,
+  describeShellStartFailure,
   resolveTerminalStartFolder,
   terminalStartFolderPreference,
 };

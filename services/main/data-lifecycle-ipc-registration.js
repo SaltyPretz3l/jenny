@@ -17,7 +17,7 @@ const {
 } = require('../data-lifecycle/data-lifecycle-result');
 const { registerIpcInvokeHandlers } = require('../ipc-contract');
 const { t } = require('../i18n-main');
-const { getStorageRoot } = require('./storage-roots');
+const { getModelsDirectory, getStorageRoot } = require('./storage-roots');
 const { createArchiveDestinationGate } = require('./archive-destination-gate');
 const {
   createTrustedSenderAuthorizer,
@@ -322,6 +322,7 @@ function registerDataLifecycleRuntime(ipcMainLike, {
   const storageUsage = new StorageUsageService({
     userDataPath,
     storageRoot,
+    getModelsDir: () => getModelsDirectory(app, shellConfigService),
     runtimePath,
     getWorkspaceRoot: () => service.getWorkspaceRoot(),
     sessionStore: backendService.sessionStore,

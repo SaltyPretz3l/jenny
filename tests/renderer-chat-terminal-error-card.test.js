@@ -189,11 +189,9 @@ test('production `status: cancelled` payload renders the calm card treatment', a
   );
 });
 
-// Owner gate F3 polish (2026-10-02): a user Stop rendered three stacked cancel
-// notes ("Turn cancelled", "Stream cancelled.", "This turn was cancelled before
-// it completed."). The payload below is the production user-Stop shape after
-// enrichTerminalErrorPayloadForEmit (sidecar-client abort -> user_cancel).
-test('user Stop renders one turn-level cancel note, not three', async (t) => {
+// A Stop the user asked for is not a fault: the reply ends with its quiet "Stopped" footer alone. The payload below is
+// the production user-Stop shape after enrichTerminalErrorPayloadForEmit (sidecar-client abort -> user_cancel).
+test('user Stop draws no cancel card, only the Stopped footer', async (t) => {
   const { window, doc, emit } = await bootStreamedTurn(t, 'sess-tec-user-stop');
   await emit({
     type: 'error',
@@ -208,20 +206,14 @@ test('user Stop renders one turn-level cancel note, not three', async (t) => {
     recovery_title: 'Turn cancelled',
     recovery_hint: 'This turn was cancelled before it completed.',
   });
-  await waitForUiState(window, () => doc.getElementById('chatTimeline').querySelector('.chat-error-card'), {
-    timeoutMs: 5000, message: 'Cancel error card never rendered after user Stop.',
+  const timeline = doc.getElementById('chatTimeline');
+  await waitForUiState(window, () => /\bStopped\b/.test(timeline.textContent), {
+    timeoutMs: 5000, message: 'Stopped footer never rendered after user Stop.',
   });
-  const cards = doc.getElementById('chatTimeline').querySelectorAll('.chat-error-card');
-  assert.equal(cards.length, 1, 'one cancel card for the turn');
-  const card = cards[0];
-  assert.ok(card.classList.contains('chat-error-card--calm'), 'user Stop stays calm');
-  const text = card.textContent;
-  const notes = ['Turn cancelled', 'Response stopped', 'Stream cancelled.', 'This turn was cancelled before it completed.']
-    .filter((note) => text.includes(note));
-  assert.deepEqual(notes, ['Turn cancelled'], 'exactly one cancel note is visible');
-  assert.equal(card.querySelector('.chat-error-card-message'), null, 'no transport message line');
-  assert.equal(card.querySelector('.chat-error-card-hint'), null, 'no separate hint line');
-  assert.equal(card.getAttribute('data-error-code'), 'CMP-SIDECAR-0002', 'the code stays on the card');
+  assert.equal(timeline.querySelector('.chat-error-card'), null, 'no cancel card');
+  for (const note of ['Turn cancelled', 'Stream cancelled.', 'This turn was cancelled before it completed.', 'CMP-SIDECAR-0002']) {
+    assert.equal(timeline.textContent.includes(note), false, note);
+  }
 });
 
 test('camelCase terminalStatus payload spelling is still honored', async (t) => {
@@ -416,15 +408,15 @@ test('a stopped tool turn paints one row order live, at the terminal and after r
     await emitTurn({ type: 'tool_use', callId: `call-${streamId}`, toolName: 'read_file', summary: 'Read notes.md', input: { path: 'notes.md' }, status: 'running' });
   });
   await emit(USER_STOP);
-  await waitForUiState(window, () => doc.getElementById('chatTimeline').querySelector('.chat-error-card'), {
-    timeoutMs: 5000, message: 'Stop card never rendered.',
+  await waitForUiState(window, () => /\bStopped\b/.test(doc.getElementById('chatTimeline').textContent), {
+    timeoutMs: 5000, message: 'Stopped footer never rendered.',
   });
   const terminal = paintedEnding(doc);
-  assert.deepEqual(terminal.rows, [...withoutSteadyLine(live.rows), 'system_notice'], 'the terminal keeps the live rows in order and adds its card row');
-  assert.deepEqual([terminal.cards, terminal.calm], [1, true], 'one calm stop card');
+  assert.deepEqual(terminal.rows, withoutSteadyLine(live.rows), 'the terminal keeps the live rows in order and adds no card row');
+  assert.equal(terminal.cards, 0, 'no stop card');
   const reopened = await reopenEnding(t, sessionId, window);
   assert.deepEqual(reopened.rows, terminal.rows, 'the reopened chat keeps the terminal rows in order');
-  assert.deepEqual([reopened.cards, reopened.calm], [1, true], 'the reopened stop card stays one and calm');
+  assert.equal(reopened.cards, 0, 'no stop card after reopen');
 });
 
 test('a denied tool turn paints one row order live, at the terminal and after reopen', async (t) => {

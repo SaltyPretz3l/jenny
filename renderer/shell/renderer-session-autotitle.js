@@ -50,7 +50,7 @@
         ? state.messagesBySession.get(sessionId) || []
         : [];
       const firstUserMessage = messages.find((message) =>
-        String(message?.role || '') === 'user' && String(message?.content || '').trim());
+        String(message?.role || '') === 'user' && !message?.application_turn && String(message?.content || '').trim());
       return String(firstUserMessage?.content || '');
     }
 

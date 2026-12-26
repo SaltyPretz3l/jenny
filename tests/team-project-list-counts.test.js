@@ -73,6 +73,34 @@ test('live events take over from the seeded counts: a decision, a question answe
   list.stop();
 });
 
+// A card nobody answers starts to wait durably: the host withdraws the live one and sends no end of the turn (2026-12-25).
+test('a card that starts to wait stops the running dot, and its count outlives the next turn in that chat', async () => {
+  const { list, pushes, answers } = listOf('writer', [row(S1)]);
+  await list.refresh();
+  const stream = (stream_id, inner) => list.onEvent({ event_type: 'chat_stream', session_id: S1, stream_id, event: inner });
+  stream('stream_1', { type: 'started' });
+  stream('stream_1', { type: 'tool_approval_needed', approval_id: 'approval_1' });
+  assert.deepEqual(list.view().activity[S1], { approvals: 1, running: true });
+  list.onEvent({ event_type: 'decision_changed', session_id: S1, stream_id: 'stream_1', approval_id: 'approval_1', prompter_member_id: null });
+  assert.equal(pushes.filter((p) => p.kind === 'activity').at(-1).running, false);
+  answers['sessions.list'] = { ok: true, sessions: [row(S1, { approvals: 1, questions: 0 })] };
+  list.onEvent({ event_type: 'session_changed', session_id: S1, reason: 'review' });
+  for (let i = 0; i < 5; i += 1) await turn();
+  const waits = { [S1]: { approvals: 1, running: false } };
+  assert.deepEqual(list.view().activity, waits);
+  stream('stream_2', { type: 'started' });
+  stream('stream_2', { type: 'complete' });
+  assert.deepEqual(list.view().activity, waits, 'no gap while the list is read');
+  for (let i = 0; i < 5; i += 1) await turn();
+  assert.deepEqual(list.view().activity, waits);
+  assert.equal(lastWaiting(pushes, S1).count, 1);
+  // An answered card's decision leaves the running state to its turn.
+  stream('stream_3', { type: 'started' });
+  list.onEvent({ event_type: 'decision_changed', session_id: S1, stream_id: 'stream_3', approval_id: 'approval_1', prompter_member_id: null, approved: true });
+  assert.equal(list.view().activity[S1].running, true);
+  list.stop();
+});
+
 test('a resync and a reconnect clear the counts and the read that follows seeds them again', async () => {
   const { list, pushes, answers } = listOf('writer', [row(S1, { approvals: 1, questions: 0 })]);
   await list.refresh();
@@ -230,4 +258,62 @@ test('a queued ask keeps at most eight entries per conversation', async () => {
   for (let i = 0; i < 10; i += 1) { list.sending(S1); list.queued(S1, 'q_0123456789ABCDEFGHJKMNPQ0' + (i % 10), 1); }
   for (let i = 0; i < 10; i += 1) { list.onEvent(stream('started', 'stream_' + i)); list.onEvent(stream('complete', 'stream_' + i)); }
   assert.equal(notices(pushes).length, 8);
+});
+
+// A question asked mid-turn is counted from its live event (the list read is not waited for).
+const asked = (stream_id = 'stream_1') => ({ event_type: 'chat_stream', session_id: S1, stream_id,
+  event: { type: 'question_batch', call_id: 'call_q', text: 'secret question' } });
+const answered = (ref) => ({ event_type: 'decision_changed', session_id: S1, stream_id: 'stream_1', question_ref: ref, prompter_member_id: null });
+const run = (type, stream_id = 'stream_1') => ({ event_type: 'chat_stream', session_id: S1, stream_id, event: { type } });
+
+test('a live question counts at once, leaves when answered, and a second one in the same turn counts again', async () => {
+  const { list, pushes } = listOf('writer', [row(S1)]);
+  await list.refresh();
+  list.sending(S1);
+  list.onEvent(run('started'));
+  list.onEvent(asked());
+  assert.deepEqual(pushes.filter((p) => p.kind === 'activity').at(-1), { kind: 'activity', team_id: 'team_a', session_id: S1,
+    approvals: 0, running: true, questions: 1 });
+  list.onEvent(asked()); // the same question told twice is one
+  assert.equal(list.view().activity[S1].questions, 1);
+  assert.deepEqual(notices(pushes), ['question'], 'one notice for the one question');
+  assert.equal(pushes.some((p) => p.kind === 'project_waiting'), false, 'a question is not a waiting approval too');
+  list.onEvent(answered('question_1'));
+  assert.deepEqual(list.view().activity[S1], { approvals: 0, running: true });
+  list.onEvent(asked());
+  assert.equal(list.view().activity[S1].questions, 1);
+  list.onEvent(answered('question_2'));
+  assert.equal(list.view().activity[S1].questions, undefined);
+  list.stop();
+});
+
+test('a live question leaves with its turn (ended or failed), and a new turn starts with none', async () => {
+  const { list } = listOf('writer', [row(S1)]);
+  await list.refresh();
+  for (const end of ['complete', 'error', 'cancelled', 'failed']) {
+    list.onEvent(run('started'));
+    list.onEvent(asked());
+    assert.equal(list.view().activity[S1].questions, 1, end);
+    list.onEvent(run(end));
+    assert.deepEqual(list.view().activity, {}, end);
+  }
+  list.onEvent(asked()); // a turn that ended on its questions sends no end
+  list.onEvent(run('started', 'stream_2'));
+  assert.deepEqual(list.view().activity[S1], { approvals: 0, running: true });
+  list.stop();
+});
+
+test('a list read and a live question count the same question once; a read older than the question does not drop it', async () => {
+  for (const [listed, order] of [[1, 'read first'], [1, 'event first'], [0, 'event first']]) {
+    const { list, answers } = listOf('writer', [row(S1)]);
+    await list.refresh();
+    answers['sessions.list'] = { ok: true, sessions: [row(S1, { approvals: 0, questions: listed })] };
+    const read = async () => { list.onEvent({ event_type: 'session_changed', session_id: S1, reason: 'status' }); for (let i = 0; i < 5; i += 1) await turn(); };
+    list.onEvent(run('started'));
+    if (order === 'read first') { await read(); list.onEvent(asked()); } else { list.onEvent(asked()); await read(); }
+    assert.equal(list.view().activity[S1].questions, 1, `${listed} ${order}`);
+    list.onEvent(answered('question_1'));
+    assert.equal(list.view().activity[S1].questions, undefined, `${listed} ${order}: answered`);
+    list.stop();
+  }
 });
