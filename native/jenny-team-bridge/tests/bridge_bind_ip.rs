@@ -34,9 +34,9 @@ async fn a_bind_ip_that_is_not_private_is_start_invalid() {
 /// `loopback_only` wins over `bind_ip`: an address that is not loopback still binds loopback.
 #[tokio::test]
 async fn loopback_only_wins_over_bind_ip() {
-    let port = free_udp_port();
-    let (mut host, ready) = host_with_bind_ip(options(), "192.168.1.20", port).await;
-    assert_eq!(ready["t"], "ready", "{ready}");
+    let mut start = host_start(&random32(), &random32(), 9, host_limits());
+    start["bind_ip"] = json!("192.168.1.20");
+    let (mut host, port, ready) = host_on_free_port(options, start).await;
     assert_eq!(ready["addresses"], json!([format!("127.0.0.1:{port}")]));
     assert_eq!(ready["bind_ip"], 1, "the bridge says it reads bind_ip");
     host.stop_until_stopped().await;

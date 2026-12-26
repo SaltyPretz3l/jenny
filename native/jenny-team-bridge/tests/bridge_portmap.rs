@@ -33,13 +33,9 @@ fn with_mapper(fake: &Arc<FakeMapper>) -> RunOptions {
 
 async fn start_mapping_host(fake: &Arc<FakeMapper>, internet: Value) -> (Bridge, u16, FakeHttp) {
     let http = FakeHttp::start().await;
-    let port = free_udp_port();
-    let mut host = Bridge::host_with(with_mapper(fake));
     let mut start = host_start(&random32(), &random32(), http.port, host_limits());
-    start["direct_port"] = json!(port);
     start["internet"] = internet;
-    host.send(start).await;
-    host.expect("ready").await;
+    let (host, port, _) = host_on_free_port(|| with_mapper(fake), start).await;
     (host, port, http)
 }
 
@@ -211,13 +207,10 @@ async fn map_port_with_loopback_sockets_and_no_fake_is_start_invalid() {
 async fn internet_joining_counts_paths_without_a_relay() {
     let fake = FakeMapper::new(true);
     let http = FakeHttp::start().await;
-    let mut host = Bridge::host_with(with_mapper(&fake));
     let host_keys = keys();
     let mut start = host_start(&host_keys.secret, &random32(), http.port, host_limits());
-    start["direct_port"] = json!(free_udp_port());
     start["internet"] = json!({ "map_port": true });
-    host.send(start).await;
-    let ready = host.expect("ready").await;
+    let (mut host, _, ready) = host_on_free_port(|| with_mapper(&fake), start).await;
     let (mut member, member_keys, _launch) =
         start_member(&host_keys.public, &ready["addresses"], member_limits()).await;
     let question = host.wait_for("admit", |line| line["t"] == "admit").await;

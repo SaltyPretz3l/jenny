@@ -367,6 +367,30 @@ pub struct Pair {
     pub bulk_port: u16,
 }
 
+/// Starts a host with `start` on a free `direct_port`; returns it, the port and its `ready`
+/// line. Another process can take the port between the probe and the bind: then the next one.
+pub async fn host_on_free_port(
+    options: impl Fn() -> RunOptions,
+    mut start: Value,
+) -> (Bridge, u16, Value) {
+    for _ in 0..10 {
+        let port = free_udp_port();
+        start["direct_port"] = json!(port);
+        let mut host = Bridge::host_with(options());
+        host.send(start.clone()).await;
+        let line = host
+            .wait_for("ready or an error", |line| {
+                line["t"] == "ready" || line["t"] == "error"
+            })
+            .await;
+        if line["t"] == "ready" {
+            return (host, port, line);
+        }
+        assert_eq!(line["reason"], "bind_failed", "{line}");
+    }
+    panic!("no free port in ten tries");
+}
+
 /// Starts a host and returns it with its public key and addresses.
 pub async fn start_host(
     http: &FakeHttp,

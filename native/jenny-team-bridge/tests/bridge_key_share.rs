@@ -4,13 +4,14 @@
 mod common;
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use common::raw::*;
 use common::*;
 use iroh::endpoint::{Connection, RecvStream, SendStream};
 use iroh::Endpoint;
 use serde_json::{json, Value};
+use tokio::io::AsyncReadExt;
 use tokio::net::UdpSocket;
 
 /// Loopback IPv4 sources this machine can bind, `127.0.0.1` first, at most `wanted`.
@@ -260,35 +261,49 @@ async fn a_full_host_still_takes_a_member_reconnect_in_place_of_its_oldest() {
 }
 
 /// Review H11: a dropped connection that is still draining holds no connection slot, so a full
-/// host takes the next member while the drain runs out.
+/// host takes the next member while the drain runs out. The longest drain is five seconds: a
+/// try that a busy machine stretches past it proves nothing and is made again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_draining_connection_holds_no_connection_slot() {
-    let mut limits = host_limits();
-    limits["max_connections"] = json!(1);
-    limits["drop_grace_ms"] = json!(5000);
-    let (mut host, host_public, at, mut http) = host_at(limits).await;
-    let target = dial_addr(&host_public, at);
-    let dropped = keys();
-    let endpoint = client_endpoint(&dropped.secret, IpAddr::V4(Ipv4Addr::LOCALHOST)).await;
-    let (old, _) = connect(&mut host, &endpoint, &target, Some("device")).await;
-    // An open stream keeps the drain going until its deadline.
-    let (_send, _recv) = stream(&old).await;
-    let _socket = http.next_socket().await;
-    host.send(json!({ "t": "drop", "key": dropped.public }))
-        .await;
-    host.expect_log("team.bridge.dropped").await;
-    let other = client_endpoint(&random32(), IpAddr::V4(Ipv4Addr::LOCALHOST)).await;
-    let (second, _) = connect(&mut host, &other, &target, Some("device")).await;
-    let (_send2, _recv2) = stream(&second).await;
-    let _socket2 = http.next_socket().await;
-    assert!(
-        old.close_reason().is_none(),
-        "the drained one is still draining"
-    );
-    assert!(
-        !host.history_has(|line| line["t"] == "log"
-            && line["event"] == "team.bridge.connection_refused"
-            && line["fields"]["reason"] == "connection_cap"),
-        "no connection_cap refusal while the drain runs"
-    );
+    let grace = Duration::from_secs(5);
+    for _ in 0..5 {
+        let mut limits = host_limits();
+        limits["max_connections"] = json!(1);
+        limits["drop_grace_ms"] = json!(grace.as_millis() as u64);
+        let (mut host, host_public, at, mut http) = host_at(limits).await;
+        let target = dial_addr(&host_public, at);
+        let dropped = keys();
+        let endpoint = client_endpoint(&dropped.secret, IpAddr::V4(Ipv4Addr::LOCALHOST)).await;
+        let (old, _) = connect(&mut host, &endpoint, &target, Some("device")).await;
+        // An open stream keeps the drain going until its deadline.
+        let (_send, _recv) = stream(&old).await;
+        let mut socket = http.next_socket().await;
+        // The preamble and the first byte: until the host has written them the request has not
+        // begun, and a drop cancels it instead of draining it.
+        let mut begun = [0u8; 73];
+        within("the request", socket.read_exact(&mut begun))
+            .await
+            .expect("the request reaches the host's application");
+        let draining = Instant::now();
+        host.send(json!({ "t": "drop", "key": dropped.public }))
+            .await;
+        host.expect_log("team.bridge.dropped").await;
+        let other = client_endpoint(&random32(), IpAddr::V4(Ipv4Addr::LOCALHOST)).await;
+        let (second, _) = connect(&mut host, &other, &target, Some("device")).await;
+        let (_send2, _recv2) = stream(&second).await;
+        let _socket2 = http.next_socket().await;
+        let still_draining = old.close_reason().is_none();
+        if draining.elapsed() >= grace {
+            continue;
+        }
+        assert!(still_draining, "the drained one is still draining");
+        assert!(
+            !host.history_has(|line| line["t"] == "log"
+                && line["event"] == "team.bridge.connection_refused"
+                && line["fields"]["reason"] == "connection_cap"),
+            "no connection_cap refusal while the drain runs"
+        );
+        return;
+    }
+    panic!("five tries all outlasted the drain");
 }

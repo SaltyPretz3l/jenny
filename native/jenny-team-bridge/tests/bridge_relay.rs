@@ -73,32 +73,45 @@ fn assert_secret_free(lines: &[Value], url: &str) {
     }
 }
 
+/// A host and a member of it that both still show the relayed path. Both sides are on
+/// loopback, so hole punching can win before either looks (each looks twice a second): then
+/// the next pair. Gives back the member's launch secret and `online` line too.
+async fn relayed_pair(url: &str, http: &FakeHttp) -> (Bridge, Bridge, [u8; 32], Value) {
+    let field = relay_field(url, Some(TOKEN));
+    for _ in 0..8 {
+        let (mut host, host_keys) = relay_host(http, field.clone(), host_limits()).await;
+        host.wait_for("relay connected", |line| is_relay(line, "connected"))
+            .await;
+        let (mut member, member_keys, launch) =
+            relay_member(&host_keys.public, field.clone(), member_limits()).await;
+        admit(&mut host, &member_keys.public, json!("device")).await;
+        let online = member.expect_state("online").await;
+        let counted = host.stats_where("one relayed connection", |line| {
+            line["relayed_connections"] == 1
+        });
+        let counted = tokio::time::timeout(Duration::from_secs(2), counted).await;
+        if online["path"] == "relay" && counted.is_ok() {
+            return (host, member, launch, online);
+        }
+    }
+    panic!("eight pairs never showed the relayed path");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_member_with_no_working_address_connects_through_the_relay() {
     let relay = test_relay().await;
     let mut http = FakeHttp::start().await;
-    let (mut host, host_keys) =
-        relay_host(&http, relay_field(&relay.url, Some(TOKEN)), host_limits()).await;
-    host.wait_for("relay connected", |line| is_relay(line, "connected"))
-        .await;
 
     // Without a relay, the dead address is all the member has.
+    let (_reached, host_keys) =
+        relay_host(&http, relay_field(&relay.url, Some(TOKEN)), host_limits()).await;
     let (mut alone, _, _) =
         relay_member(&host_keys.public, Value::Null, fast_member_limits()).await;
     let offline = alone.expect_state("offline").await;
     assert_eq!(offline["reason"], "host_unreachable");
 
-    let field = relay_field(&relay.url, Some(TOKEN));
-    let (mut member, member_keys, launch) =
-        relay_member(&host_keys.public, field, member_limits()).await;
-    admit(&mut host, &member_keys.public, json!("device")).await;
-    let online = member.expect_state("online").await;
-    assert_eq!(online["path"], "relay", "{online}");
+    let (mut host, mut member, launch, online) = relayed_pair(&relay.url, &http).await;
     assert!(online["bulk_port"].is_u64(), "{online}");
-    host.stats_where("one relayed connection", |line| {
-        line["relayed_connections"] == 1
-    })
-    .await;
 
     let port = u16::try_from(online["port"].as_u64().expect("port")).expect("port fits");
     let mut client = client(port, &launch).await;
@@ -250,8 +263,20 @@ async fn a_relay_that_refuses_the_token_is_denied_on_both_sides() {
     .await;
     assert!(more.is_err(), "denied flapped: {more:?}");
 
-    let (mut member, _, _) = relay_member(&admitted_keys.public, wrong, member_limits()).await;
-    let offline = member.expect_state("offline").await;
+    // A busy machine can end the dial before the relay has answered; then a longer one.
+    let (mut member, _, _) =
+        relay_member(&admitted_keys.public, wrong.clone(), member_limits()).await;
+    let mut offline = member.expect_state("offline").await;
+    if offline["reason"] == "relay_unreachable" {
+        let mut limits = member_limits();
+        limits["connect_timeout_ms"] = json!(30_000);
+        (member, _, _) = relay_member(&admitted_keys.public, wrong, limits).await;
+        offline = member
+            .wait_up_to(Duration::from_secs(40), "offline", |line| {
+                line["t"] == "state" && line["state"] == "offline"
+            })
+            .await;
+    }
     assert_eq!(offline["reason"], "relay_denied", "{offline}");
 
     let mut lines = refused.stop_until_stopped().await;

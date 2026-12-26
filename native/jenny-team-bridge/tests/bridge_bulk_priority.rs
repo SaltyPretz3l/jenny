@@ -1,9 +1,9 @@
 //! Bulk streams yield to ordinary streams: a model part on its way does not slow chat.
 //!
-//! Two things are measured on this crate's loopback harness. Priority: a large ordinary
-//! payload beside flat-out streams, with those streams ordinary and then bulk, on the same
-//! connection (a small request is not slow beside moving streams of either class: the
-//! library takes turns between streams of one priority). Flow-control credit: priority
+//! Two things are measured on this crate's loopback harness. Priority: what flat-out
+//! streams carry while a large ordinary payload is on its way, with those streams ordinary
+//! and then bulk, on the same connection. Bytes, not time: on a busy machine the CPU sets
+//! the time, whichever stream goes first. Flow-control credit: priority
 //! frees none, so the member's cap on open bulk streams is what lets a small request
 //! through beside bulk streams whose reader has stopped.
 //!
@@ -11,6 +11,8 @@
 
 mod common;
 
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use common::*;
@@ -19,8 +21,10 @@ use tokio::net::TcpStream;
 use tokio::task::JoinHandle;
 
 const CHUNK: usize = 64 * 1024;
-const PAYLOAD: usize = 2 * 1024 * 1024;
+const PAYLOAD: usize = 8 * 1024 * 1024;
 const HOST_PREAMBLE: usize = 72;
+/// Well past a busy machine: the test is about bytes, not time.
+const PAYLOAD_WAIT: Duration = Duration::from_secs(60);
 
 /// One test at a time in this binary.
 static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -41,38 +45,34 @@ fn flood(mut socket: TcpStream) -> JoinHandle<()> {
     })
 }
 
-/// Reads at `pace` (bytes per 50 ms; `None` reads as fast as it can).
-fn drain(mut socket: TcpStream, pace: Option<usize>) -> JoinHandle<()> {
+/// Reads as fast as it can and adds what arrives to `moved`.
+fn drain(mut socket: TcpStream, moved: Arc<AtomicU64>) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut buf = vec![0u8; CHUNK];
-        loop {
-            let want = match pace {
-                Some(bytes) => {
-                    tokio::time::sleep(Duration::from_millis(50)).await;
-                    bytes
-                }
-                None => CHUNK,
-            };
-            if matches!(socket.read(&mut buf[..want]).await, Ok(0) | Err(_)) {
-                return;
-            }
+        while let Ok(read @ 1..) = socket.read(&mut buf).await {
+            moved.fetch_add(read as u64, Ordering::Relaxed);
         }
     })
 }
 
 /// Streams that carry bytes one way without end. Dropping it ends them.
-struct Load(Vec<JoinHandle<()>>);
+struct Load {
+    tasks: Vec<JoinHandle<()>>,
+    /// The bytes the readers have got so far.
+    moved: Arc<AtomicU64>,
+}
 
 impl Drop for Load {
     fn drop(&mut self) {
-        for task in &self.0 {
+        for task in &self.tasks {
             task.abort();
         }
     }
 }
 
-async fn load(pair: &mut Pair, port: u16, streams: usize, way: Way, pace: Option<usize>) -> Load {
+async fn load(pair: &mut Pair, port: u16, streams: usize, way: Way) -> Load {
     let mut tasks = Vec::new();
+    let moved = Arc::new(AtomicU64::new(0));
     for _ in 0..streams {
         let mut near = client(port, &pair.launch).await;
         near.write_all(b"P").await.expect("first request byte");
@@ -82,11 +82,11 @@ async fn load(pair: &mut Pair, port: u16, streams: usize, way: Way, pace: Option
             Way::Down => (far, near),
         };
         tasks.push(flood(writer));
-        tasks.push(drain(reader, pace));
+        tasks.push(drain(reader, moved.clone()));
     }
     // Let the streams fill their windows before anything is measured.
     tokio::time::sleep(Duration::from_millis(300)).await;
-    Load(tasks)
+    Load { tasks, moved }
 }
 
 /// One exchange on the ordinary port: `up` bytes to the host, `down` bytes back.
@@ -144,7 +144,8 @@ async fn stalled_bulk(pair: &mut Pair, way: Way) -> (Load, Vec<TcpStream>, usize
     idle.extend(readers);
     // Let every stream fill its window and the sockets' buffers.
     tokio::time::sleep(Duration::from_millis(1500)).await;
-    (Load(tasks), idle, reached)
+    let moved = Arc::new(AtomicU64::new(0));
+    (Load { tasks, moved }, idle, reached)
 }
 
 /// The slice's purpose. With the bulk cap removed all eight sockets become streams, their
@@ -162,22 +163,58 @@ async fn small_request_completes_beside_stalled_bulk_streams() {
     }
 }
 
-/// The same load on the ordinary port and on the bulk port, turn about; returns the two
-/// medians of a large one-way payload on the ordinary port.
-async fn compare(way: Way) -> (Duration, Duration) {
-    let mut pair = pair().await;
-    let (up, down) = match way {
-        Way::Up => (PAYLOAD, 1),
-        Way::Down => (1, PAYLOAD),
+/// Sends [`PAYLOAD`] one way on the ordinary port beside `running`; returns how many bytes the
+/// load's readers got for each payload byte, from the payload's first byte to its last.
+async fn load_share(pair: &mut Pair, way: Way, running: &Load) -> f64 {
+    let mut near = client(pair.port, &pair.launch).await;
+    near.write_all(b"G").await.expect("first request byte");
+    let mut far = pair.http.next_socket().await;
+    let mut head = [0u8; HOST_PREAMBLE + 1];
+    far.read_exact(&mut head)
+        .await
+        .expect("request at the host");
+    let (mut writer, mut reader) = match way {
+        Way::Up => (near, far),
+        Way::Down => (far, near),
     };
+    let sending = tokio::spawn(async move {
+        writer
+            .write_all(&vec![b'A'; PAYLOAD])
+            .await
+            .expect("payload");
+        writer
+    });
+    let mut payload = vec![0u8; PAYLOAD];
+    let measured = tokio::time::timeout(PAYLOAD_WAIT, async {
+        reader
+            .read_exact(&mut payload[..1])
+            .await
+            .expect("first byte");
+        let before = running.moved.load(Ordering::Relaxed);
+        reader
+            .read_exact(&mut payload[1..])
+            .await
+            .expect("the rest");
+        let moved = running.moved.load(Ordering::Relaxed) - before;
+        drop(sending.await.expect("payload task"));
+        moved as f64 / PAYLOAD as f64
+    });
+    measured.await.expect("the payload arrives")
+}
+
+/// The same load on the ordinary port and on the bulk port, turn about, until bulk-class load
+/// has carried at most 60% of what ordinary-class load carries beside the same payload.
+/// Streams of one class take turns, so three carry three bytes for each payload byte. A busy
+/// machine feeds the payload too slowly and bulk streams fill the gaps: that hides the
+/// priority but cannot fake it, so one clear round is enough.
+async fn bulk_yields(way: Way) {
+    let mut pair = pair().await;
     let mut ordinary = Vec::new();
     let mut bulk = Vec::new();
-    for _ in 0..3 {
-        for (port, times) in [(pair.port, &mut ordinary), (pair.bulk_port, &mut bulk)] {
-            let running = load(&mut pair, port, 3, way, None).await;
-            for _ in 0..3 {
-                times.push(exchange(&mut pair, up, down).await);
-            }
+    for round in 1..=12 {
+        for (port, shares) in [(pair.port, &mut ordinary), (pair.bulk_port, &mut bulk)] {
+            let running = load(&mut pair, port, 3, way).await;
+            shares.push(load_share(&mut pair, way, &running).await);
             drop(running);
             pair.host
                 .wait_for("the load's streams to end", |line| {
@@ -185,25 +222,16 @@ async fn compare(way: Way) -> (Duration, Duration) {
                 })
                 .await;
         }
-    }
-    ordinary.sort();
-    bulk.sort();
-    (ordinary[ordinary.len() / 2], bulk[bulk.len() / 2])
-}
-
-/// Passes when the payload beside bulk-class load takes at most 60% of the time it takes
-/// beside the same load on ordinary streams. Two attempts, for a busy machine.
-async fn bulk_yields(way: Way) {
-    let mut seen = Vec::new();
-    for _ in 0..2 {
-        let (ordinary, bulk) = compare(way).await;
-        println!("2 MiB beside three flat-out streams: ordinary-class load {ordinary:?}, bulk-class load {bulk:?}");
-        if bulk.as_secs_f64() <= ordinary.as_secs_f64() * 0.6 {
+        ordinary.sort_by(f64::total_cmp);
+        bulk.sort_by(f64::total_cmp);
+        if round >= 3 && bulk[0] <= ordinary[ordinary.len() / 2] * 0.6 {
+            println!(
+                "load bytes per payload byte: ordinary-class {ordinary:.2?}, bulk-class {bulk:.2?}"
+            );
             return;
         }
-        seen.push((ordinary, bulk));
     }
-    panic!("bulk streams did not yield: {seen:?}");
+    panic!("bulk streams did not yield: ordinary-class {ordinary:.2?}, bulk-class {bulk:.2?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

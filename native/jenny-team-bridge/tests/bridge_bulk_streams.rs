@@ -297,7 +297,8 @@ async fn both_ports_share_the_stream_cap() {
     streams_become(&mut pair.host, 3).await;
     // The member frees its own slot a moment after the host reports the stream gone.
     let mut passed = None;
-    for _ in 0..50 {
+    let end = tokio::time::Instant::now() + WAIT;
+    while tokio::time::Instant::now() < end {
         let mut again = client(pair.bulk_port, &pair.launch).await;
         again.write_all(b"a").await.expect("write");
         if !ends_within(&mut again, Duration::from_millis(200)).await {
@@ -335,7 +336,8 @@ async fn bulk_streams_have_their_own_cap_of_six() {
     drop(held.pop());
     streams_become(&mut pair.host, 9).await;
     let mut again = None;
-    for _ in 0..50 {
+    let end = tokio::time::Instant::now() + WAIT;
+    while tokio::time::Instant::now() < end {
         again = carried(&pair, pair.bulk_port, Duration::from_millis(200)).await;
         if again.is_some() {
             break;

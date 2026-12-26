@@ -102,8 +102,15 @@ async fn unsolicited_connection_attempts_leave_the_member_holding_nothing() {
     attempts(&flooder, &target, ATTEMPTS).await;
     flooder.close().await;
     drop(flooder);
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    let held = LIVE.load(Ordering::SeqCst) - before;
+    // A busy machine lets go a little later; a parked attempt is never let go.
+    let mut held = isize::MAX;
+    for _ in 0..40 {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        held = LIVE.load(Ordering::SeqCst) - before;
+        if held <= CEILING_BYTES {
+            break;
+        }
+    }
     eprintln!("member incoming: {ATTEMPTS} unsolicited attempts leave {held} bytes held");
     assert!(
         held <= CEILING_BYTES,
