@@ -1076,9 +1076,9 @@ pymupdf==1.27.2.2 \
     --hash=sha256:c5e3d54922db1c7da844f1208ac1db05704770988752311f81dd36694ae0a07b \
     --hash=sha256:ea8fdc3ab6671ca98f629d5ec3032d662c8cf1796b146996b7ad306ac7ed3335
     # via companion-sidecar (pyproject.toml)
-pytest==9.2.0 \
-    --hash=sha256:07acdcf88ec174f907dc01af70bf52d49b014bbab03faeeade31c96b18c2e588 \
-    --hash=sha256:97c4f3b1f3c7414aa36465e09b8220f1d03627993bd51b1282e193753c80557b
+pytest==9.0.3 \
+    --hash=sha256:2c5efc453d45394fdd706ade797c0a81091eccd1d6e4bccfcd476e2b8e0ab5d9 \
+    --hash=sha256:b86ada508af81d19edeb213c681b1d48246c1a91d304c6c81a427674c17eb91c
     # via
     #   companion-sidecar (pyproject.toml)
     #   pytest-asyncio
