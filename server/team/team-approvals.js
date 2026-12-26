@@ -27,8 +27,8 @@
 //   conversation's own project. Schema 4 entries name their approval id and tool call id, and a receipt carries each
 //   one that is set (`approval_id`, `call_id`), so the member client can put it under its turn.
 // - Answers (schema 4): `answered` writes `question_answered` after a member's answer applied: the answering member,
-//   the turn's prompter (null when the turn has no member author) and the question's call id. A declined batch
-//   writes nothing. A failed write logs ids only and never undoes the answer.
+//   the turn's prompter (null when the turn has no member author) and the question's call id. A dismissed batch
+//   writes `question_declined` (JB-594) with the same ids and leaves no receipt. A failed write logs ids only and never undoes the answer.
 //
 // - Milestones (row 223 Phase 3, the opt-in pulse): `onMilestone(listener)` hears, once each, an approved plan
 //   (`approval_decided` of `exit_plan_mode`), a file upload (`files_uploaded`, which project files append straight to
@@ -373,11 +373,12 @@ function createTeamApprovals({
     return own;
   }
 
-  // Schema 4: a member's answer to Jenny's questions applied (see the header). Ids only; never throws.
-  function answered({ sessionId, memberId, prompter, callId }) {
+  // A member's answer to Jenny's questions applied, or their dismissal of them (`declined`, JB-594), which leaves no
+  // receipt. Ids only; never throws.
+  function answered({ sessionId, memberId, prompter, callId, declined = false }) {
     const projectId = projectOf(sessionId);
     if (projectId === null) return; // a conversation in no project has no project log
-    const written = projectId === undefined ? { ok: false } : append({ kind: 'question_answered', project_id: projectId,
+    const written = projectId === undefined ? { ok: false } : append({ kind: declined ? 'question_declined' : 'question_answered', project_id: projectId,
       session_id: sessionId, actor_member_id: memberId, prompter_member_id: prompter ?? null, call_id: callId ?? null });
     if (!written.ok) say('WARN', 'team_approval.answer_unrecorded', { session_id: sessionId });
   }

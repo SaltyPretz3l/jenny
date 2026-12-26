@@ -19191,5 +19191,8 @@
   "team.turn.why.unknown": "主機發生問題。請重新傳送，或查看「詳細資料」。",
   "team.update.cancelledNothing": "更新已停止。尚未傳到任何內容。",
   "team.update.skipped": "依照你匯入時的選擇，仍未複製：{names}。",
-  "workspace.rootNudge.ownFiles": "Jenny 建立的檔案保留在此聊天中，而不是專案資料夾。"
+  "workspace.rootNudge.ownFiles": "Jenny 建立的檔案保留在此聊天中，而不是專案資料夾。",
+  "main.workspaceGit.repositoryFilter": "此專案本身的 Git 設定指定了要對其檔案執行的程式，因此 Jenny 未執行此步驟。若要允許該程式，請在你的全域 Git 設定中設定它。",
+  "team.activity.questionDeclined": "{actor} 在「{conversation}」中略過了 Jenny 的問題",
+  "team.activity.questionDeclinedHere": "{actor} 略過了 Jenny 的問題"
 }

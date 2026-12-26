@@ -159,7 +159,7 @@ function world(t, { policy = {}, writers = 2, files = {}, eligible = true, proje
     pool: () => ({ turnRoute: { eligible: () => { state.calls.eligible += 1; return state.eligible; } } }),
     publish: (type, payload) => state.published.push([type, payload]),
   });
-  const host = { sessionTurnActors: { seedResumeCaller: (...args) => { state.seeded = args; } }, parkedDecisions: {
+  const host = { sessionTurnActors: { seedResumeCaller: (...args) => { state.seeded = args; return () => { state.seeded = 'taken back'; }; } }, parkedDecisions: {
     get: (id) => state.rows.get(id) ?? null,
     list: ({ statuses }) => [...state.rows.values()].filter((row) => statuses.includes(row.status)),
   } };
@@ -532,6 +532,7 @@ test('an audited Allow that row 186 cannot apply is followed by approval_not_app
   assert.equal(reasonOf(await w.answer(1, {})), 'decision_stale');
   assert.deepEqual(w.kinds(), ['approval_decided', 'approval_not_applied']);
   assert.equal(w.state.audit[1].detail.ref_seq, 1);
+  assert.equal(w.state.seeded, 'taken back', 'the turn did not resume, so its caller is not left for a later one (JB-595)');
 });
 
 test('Resume now re-checks the role of the member who allowed it: one no longer a writer sends the card back to waiting', async (t) => {

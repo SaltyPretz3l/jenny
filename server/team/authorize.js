@@ -14,7 +14,7 @@ const {
   projectAudience, projectIdVisible, resourceProject, roleAtLeast,
 } = require('./project-visibility');
 const {
-  DEFAULT_BUCKET, EXECUTION_STATUS_EVENT, MEMBER_PROFILE_EVENT, POOL_NODES_EVENT, PRESENCE_EVENT, PROJECT_BUCKET, PROJECT_CHANGED_EVENT, SESSION_BUCKET,
+  ADMIN_ONLY_PROJECT_EVENTS, DEFAULT_BUCKET, EXECUTION_STATUS_EVENT, MEMBER_PROFILE_EVENT, POOL_NODES_EVENT, PRESENCE_EVENT, PROJECT_BUCKET, PROJECT_CHANGED_EVENT, SESSION_BUCKET,
   TEAM_RENAMED_EVENT,
 } = require('./event-scope');
 // The bucketless types: presence (sent live only), the project change, whose payload is a
@@ -274,7 +274,8 @@ function streamIdentity(directory, actor, sessionProject, participantsOf) {
       }
       if (bucket.startsWith(PROJECT_BUCKET)) {
         const id = bucket.slice(PROJECT_BUCKET.length);
-        return id !== '' && projectAccess(directory, live, id) !== null;
+        const access = id === '' ? null : projectAccess(directory, live, id);
+        return access !== null && (access.role === 'admin' || !ADMIN_ONLY_PROJECT_EVENTS.has(scope?.type));
       }
       if (bucket.startsWith(CHAT_BUCKET)) {
         return isVisible(directory, live, { kind: 'channel', id: bucket.slice(CHAT_BUCKET.length) }, undefined, undefined,

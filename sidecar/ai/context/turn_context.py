@@ -32,6 +32,7 @@ layout.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
@@ -62,6 +63,12 @@ TURN_CONTEXT_HEADER = f"{TURN_CONTEXT_HEADING}\n{TURN_CONTEXT_PREAMBLE}"
 # right after it: without a closing line a model read the request as one more diff line
 # and refused it as file content.
 TURN_CONTEXT_FOOTER = "End of the background from the runtime. The user's message follows."
+# The same words inside the row, as a project file's diff can hold them, would end it early for the
+# model and pass the lines after them off as the user's (JB-590). Any marks between the words count.
+_FOOTER_WORDS_RE = re.compile(
+    r"end[\W_]+of[\W_]+the[\W_]+background[\W_]+from[\W_]+the[\W_]+runtime", re.IGNORECASE
+)
+_FOOTER_WORDS_STAND_IN = "[words like the runtime's end line, left out here]"
 # Where the row keeps its own parts, so runtime overlays can be folded in again
 # (budget advisory, post-compaction re-insert) without stacking duplicates.
 TURN_CONTEXT_BASE_KEY = "turn_context_base"
@@ -169,7 +176,11 @@ def is_turn_context_row(message: Any) -> bool:
 
 
 def _render(base: str, runtime_parts: Sequence[str]) -> str:
-    blocks = [block for block in (base, *runtime_parts) if block]
+    blocks = [
+        _FOOTER_WORDS_RE.sub(_FOOTER_WORDS_STAND_IN, block)
+        for block in (base, *runtime_parts)
+        if block
+    ]
     return "\n\n".join([TURN_CONTEXT_HEADER, *blocks, TURN_CONTEXT_FOOTER]) if blocks else ""
 
 

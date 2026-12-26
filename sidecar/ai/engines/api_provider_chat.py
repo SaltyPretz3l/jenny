@@ -160,7 +160,7 @@ class ApiProviderChatEngine(VLLMEngine):
         if effort is not None and self._limits["reasoning"]:
             payload["reasoning_effort"] = effort
         # Row 230: OpenAI routes a conversation's requests to the same prompt cache.
-        cache_key = conversation_cache_key(self) if self._openai_endpoint else None
+        cache_key = conversation_cache_key(self, "api-key") if self._openai_endpoint else None
         if cache_key:
             payload["prompt_cache_key"] = cache_key
         if (

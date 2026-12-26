@@ -387,6 +387,9 @@ def test_jb112_jb116_jb122_ag_git_grep_diff_posix_escapes_build_dir_and_exact_cr
     assert find_sensitive_argument("echo {1..100}", root=str(root), windows=False) is None
     assert find_sensitive_argument("for i in {1..100}", root=str(root), windows=False) is None
     assert find_sensitive_argument("cat .env.{1..100}", root=str(root), windows=False) is not None
+    # JB-589: bash writes `.env` out for each of these.
+    for word in (".en{v..v..0}", "{a..foo}/../.en{v,w}", "{z/.en{v,w}", "{z{,/.en{v,w}}"):
+        assert find_sensitive_argument(f"cat {word}", root=str(root), windows=False) is not None, word
 
     assert find_sensitive_argument("cat id_ed{25500..25600}", root=str(root), windows=False) is not None
     for folder in (".ssh", ".aws", ".gnupg"):

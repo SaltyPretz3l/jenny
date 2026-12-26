@@ -19664,5 +19664,8 @@
   "team.turn.why.unknown": "होस्ट पर कुछ गड़बड़ हुई। दोबारा भेजें, या “विवरण” देखें।",
   "team.update.cancelledNothing": "अपडेट रोक दिया गया। कुछ नहीं पहुँचा था।",
   "team.update.skipped": "आयात करते समय आपके चुनाव के अनुसार अब भी कॉपी नहीं की गई: {names}।",
-  "workspace.rootNudge.ownFiles": "Jenny की बनाई फ़ाइलें इसी चैट के साथ रहती हैं, किसी प्रोजेक्ट फ़ोल्डर में नहीं।"
+  "workspace.rootNudge.ownFiles": "Jenny की बनाई फ़ाइलें इसी चैट के साथ रहती हैं, किसी प्रोजेक्ट फ़ोल्डर में नहीं।",
+  "main.workspaceGit.repositoryFilter": "इस प्रोजेक्ट की अपनी Git सेटिंग्स में इसकी फ़ाइलों पर चलने वाला एक प्रोग्राम दिया गया है, इसलिए Jenny ने यह चरण नहीं चलाया। प्रोग्राम को अनुमति देने के लिए उसे अपनी ग्लोबल Git सेटिंग्स में सेट करें।",
+  "team.activity.questionDeclined": "{actor} ने “{conversation}” में Jenny का सवाल खारिज किया",
+  "team.activity.questionDeclinedHere": "{actor} ने Jenny का सवाल खारिज किया"
 }

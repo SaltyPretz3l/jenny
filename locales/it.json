@@ -20137,5 +20137,8 @@
   "team.turn.why.unknown": "Qualcosa è andato storto sull’host. Invia di nuovo, oppure guarda Dettagli.",
   "team.update.cancelledNothing": "L’aggiornamento è stato interrotto. Non era arrivato nulla.",
   "team.update.skipped": "Ancora non copiati, come avevi scelto all’importazione: {names}.",
-  "workspace.rootNudge.ownFiles": "I file che Jenny crea restano con questa chat, non in una cartella di progetto."
+  "workspace.rootNudge.ownFiles": "I file che Jenny crea restano con questa chat, non in una cartella di progetto.",
+  "main.workspaceGit.repositoryFilter": "Le impostazioni Git proprie di questo progetto indicano un programma da eseguire sui suoi file, quindi Jenny non ha eseguito questo passaggio. Per consentire il programma, configuralo nelle tue impostazioni Git globali.",
+  "team.activity.questionDeclined": "{actor} ha ignorato la domanda di Jenny in “{conversation}”",
+  "team.activity.questionDeclinedHere": "{actor} ha ignorato la domanda di Jenny"
 }

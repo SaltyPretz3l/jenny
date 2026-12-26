@@ -205,6 +205,25 @@ test('a copy left behind can be deleted once nobody decides about it or works in
   fs.writeFileSync(path.join(at, 'app.txt'), 'edited since the menu was read\n');
   assert.equal(await refusal(first.digest), 'copy_changed');
   assert.equal(fs.readFileSync(path.join(at, 'app.txt'), 'utf8'), 'edited since the menu was read\n', 'a refusal touches nothing');
+  // A program can put the size and the modification time back; the change is still seen (JB-598).
+  const edited = await seen();
+  const before = fs.statSync(path.join(at, 'app.txt'));
+  fs.writeFileSync(path.join(at, 'app.txt'), 'EDITED since the menu was read\n');
+  fs.utimesSync(path.join(at, 'app.txt'), before.atime, before.mtime);
+  assert.equal(await refusal(edited.digest), 'copy_changed');
+  // Another branch checked out while the copy was read: refused, and that branch keeps its commit (JB-598).
+  const late = await seen();
+  const { lstat } = fs.promises;
+  let switched = null;
+  fs.promises.lstat = async (...args) => {
+    const stat = await lstat(...args);
+    switched ??= runGit(at, ['checkout', '-q', '-b', 'late-branch']);
+    await switched;
+    return stat;
+  };
+  try { assert.equal(await refusal(late.digest), 'copy_changed'); } finally { fs.promises.lstat = lstat; }
+  assert.ok(switched);
+  assert.equal(fs.readFileSync(path.join(at, 'app.txt'), 'utf8'), 'EDITED since the menu was read\n');
   // Another branch checked out in it is not the copy's to take back.
   await runGit(at, ['checkout', '-q', '-b', 'feature-x']);
   assert.deepEqual([await left(), await refusal(first.digest)], [[], 'copy_changed']);

@@ -125,7 +125,8 @@ def _program_words(segment: str, *, single: bool, backslash: bool) -> ShellWords
 
 
 _QUOTED_RE = re.compile(r"""'[^']*'|"(?:\\.|[^"\\])*"|\\.""", re.S)
-_BRACE_LIST_LEFT_RE = re.compile(r"\{[^,]*,[^}]*\}", re.S)
+# A list or a sequence still in a word after ours were written out: bash may read it as one.
+_BRACE_LIST_LEFT_RE = re.compile(r"\{[^,]*,[^}]*\}|\{[^{}.]*(?:\.(?!\.)[^{}.]*)*\.\.[^{}]*\}", re.S)
 
 
 def _with_braces_expanded(words: list[str]) -> list[str] | None:

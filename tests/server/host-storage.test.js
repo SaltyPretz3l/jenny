@@ -17,6 +17,11 @@ function fixture(t) {
   return directory;
 }
 
+// A mounted key is refused on POSIX when other users can read it (JB-249), so a test key is private.
+function writeKey(file, content) {
+  fs.writeFileSync(file, content, { mode: 0o600 });
+}
+
 test('metadata replaces atomically and rejects corrupt or oversized reads', (t) => {
   const file = path.join(fixture(t), 'metadata.json');
   assert.equal(readJson(file), null);
@@ -52,10 +57,10 @@ test('mounted credentials never fall back to arbitrary keys or files', (t) => {
   const directory = fixture(t);
   const store = new FileSecretStore({ directory });
   assert.equal(store.get('openai_compatible_api_key'), null);
-  fs.writeFileSync(path.join(directory, 'model-api-key'), 'test-only-value\n');
+  writeKey(path.join(directory, 'model-api-key'), 'test-only-value\n');
   assert.equal(store.get('openai_compatible_api_key'), 'test-only-value');
   assert.equal(store.get('../model-api-key'), null);
-  fs.writeFileSync(path.join(directory, 'model-api-key'), 'line1\nline2');
+  writeKey(path.join(directory, 'model-api-key'), 'line1\nline2');
   assert.throws(() => store.get('openai_compatible_api_key'), (error) => error.message === 'secret_unavailable');
   assert.equal(store.getStatus().readOnly, true);
 });
@@ -241,10 +246,10 @@ test('mounted secret reads reject oversized, invalid UTF-8 and changing content'
   const file = path.join(directory, 'model-api-key');
   const store = new FileSecretStore({ directory });
   for (const content of [Buffer.alloc(16_385, 65), Buffer.from([0xff])]) {
-    fs.writeFileSync(file, content);
+    writeKey(file, content);
     assert.throws(() => store.get('openai_compatible_api_key'), /secret_unavailable/);
   }
-  fs.writeFileSync(file, 'old-key');
+  writeKey(file, 'old-key');
   const read = fs.readSync;
   let changed = false;
   try {

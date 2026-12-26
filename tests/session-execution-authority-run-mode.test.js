@@ -168,8 +168,10 @@ test('the turn a pressed Commit card started asks before anything but a commit, 
   const asks = (binding, command) => authority.needsFreshApproval(binding, 'run_command', { command });
   for (const command of ['git push', 'git add a && git push origin main', 'git commit --amend --no-edit', 'git -C app rebase main',
     'git checkout --force main', 'git reset --hard', 'git pull', 'git merge x', 'git subtree push --prefix=a origin main',
-    'git send-pack origin main', 'gh pr create --fill', 'glab mr create', 'hub push origin', 'git svn dcommit', 'git p4 submit']) assert.equal(asks(commit, command), true, command);
-  for (const command of ['git status', 'git diff -- a.js', 'git add a.js', 'git commit -am "fix the push button"', 'npm test']) {
+    'git send-pack origin main', 'gh pr create --fill', 'glab mr create', 'hub push origin', 'git svn dcommit', 'git p4 submit',
+    'git send-email HEAD~1', 'git imap-send', 'git lfs push origin main', 'git review -R', 'git daemon --export-all', 'git instaweb', 'git http-push x main',
+    'git cvsexportcommit -c HEAD', 'jj git push', 'tea pr create', 'az repos pr create']) assert.equal(asks(commit, command), true, command);
+  for (const command of ['git status', 'git diff -- a.js', 'git add a.js', 'git commit -am "fix the push button"', 'git lfs track "*.bin"', 'az --version', 'npm test']) {
     assert.equal(asks(commit, command), false, command);
   }
   // The sidecar asks first, from the same rules.

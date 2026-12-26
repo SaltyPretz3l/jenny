@@ -18,7 +18,7 @@ const path = require('node:path');
 const { runGit } = require('../git-runner');
 const { createCheckoutGitExec } = require('../workspace-git-neutralize');
 const { TERMINAL } = require('../session-runtime/terminal-retention-contract');
-const { COMMIT_RE, ReviewError, copyState, git, inspectWorktree, mergeWorktree, previewMerge, reviewWorktree } = require('./helper-worktree-review');
+const { COMMIT_RE, ReviewError, copyState, git, inspectWorktree, mergeWorktree, onBranch, previewMerge, reviewWorktree } = require('./helper-worktree-review');
 const { HELPER_BRANCH_RE, MAX_KEPT_HELPER_WORKTREES, MAX_LIVE_HELPER_WORKTREES } = require('./helper-worktree-authority');
 const { helperSummaries, helpersOf } = require('./helper-session-list');
 const { isHelperSession } = require('./session-type');
@@ -207,7 +207,9 @@ function createHelperWorktrees(service) {
   async function remove(entry, base, force) {
     const at = entry.worktree_path;
     if (force) {
-      await clear(at, ['reset', '--hard', '--quiet', base]);
+      // By name, never through HEAD: a branch the owner checked out here meanwhile keeps its commits (JB-598).
+      await clear(at, ['update-ref', `refs/heads/${entry.branch}`, base]);
+      await clear(at, ['reset', '--hard', '--quiet']);
       await clear(at, ['clean', '-ffdxq']);
     } else await clear(at, ['clean', '-ffdxq', '--', '.jenny']); // the app's own state for the helper
     const removed = await worktrees().deleteWorktree({ workspaceRoot: entry.repository_root, worktreeId: entry.id });
@@ -533,6 +535,7 @@ function createHelperWorktrees(service) {
         if (!entry) return refuse('copy_in_use');
         const found = await contentOf(entry);
         if (!found || found.digest !== digest) return refuse('copy_changed');
+        if (!await onBranch(entry.worktree_path, entry.branch)) return refuse('copy_changed'); // the read takes seconds
         if (!leftCopy(root, worktreeId)) return refuse('copy_in_use'); // a chat may have moved in while it was read
         started = true;
         if (!await remove(entry, found.base, true)) return refuse('copy_half_deleted');

@@ -11,6 +11,7 @@
  * browser's consent gate does. */
 
 const fs = require('node:fs');
+const path = require('node:path');
 
 const { programOriginalName } = require('./program-original-name');
 const { allowsInput, normalizeProgramPath, programKind } = require('./program-rules');
@@ -40,6 +41,28 @@ function displayPath(programPath) {
   return text.length > MAX_PATH_CHARS ? `...${text.slice(-(MAX_PATH_CHARS - 3))}` : text;
 }
 
+const isLink = (file) => { try { return fs.lstatSync(file).isSymbolicLink(); } catch (_error) { return false; } };
+
+/**
+ * Whether a program file is on a network share: a drive letter can stand for one, and a folder can be a link to one
+ * (JB-574). Windows refuses the lookup for a Store app's folder, so then the nearest folder that can be looked up
+ * answers. A link on the way that leads nowhere we can see, or a drive that cannot be looked up, counts as a share (JB-593).
+ */
+function onShare(programPath, realPath) {
+  for (let at = path.win32.normalize(String(programPath || '')); ; at = path.win32.dirname(at)) {
+    try { return normalizeProgramPath(realPath(at)).startsWith('\\\\'); } catch (_error) { /* its folder, then */ }
+    if (isLink(at) || path.win32.dirname(at) === at) return true;
+  }
+}
+
+// Elsewhere than on Windows a Windows path cannot be looked up, and there is no such share.
+const whereItIs = process.platform === 'win32' ? fs.realpathSync.native : (file) => file;
+
+/** Whether this PC's Windows folder has a program of this name, so a copy of it elsewhere is Windows' own (JB-592). */
+function inWindowsFolder(name, windowsDir = process.env.SystemRoot || 'C:\\Windows') {
+  return path.win32.basename(name) === name && ['System32', 'SysWOW64', '.'].some((folder) => fs.existsSync(path.win32.join(windowsDir, folder, name)));
+}
+
 /**
  * @param {object} [deps]
  * @param {() => string[]} [deps.jennyPrograms] Jenny's own program files, read on every judgement
@@ -48,7 +71,7 @@ function displayPath(programPath) {
  * @param {(file: string) => string} [deps.realPath] where a file really is
  * @param {() => number} [deps.now]
  */
-function createGrantGate({ jennyPrograms = () => [process.execPath], windowsDir, readOriginalName = programOriginalName, realPath = fs.realpathSync.native, now = Date.now } = {}) {
+function createGrantGate({ jennyPrograms = () => [process.execPath], windowsDir, readOriginalName = programOriginalName, realPath = whereItIs, now = Date.now } = {}) {
   // program file (normalised) -> { program, name, kind }
   const grants = new Map();
   // programs whose file dialog a person has allowed in this chat
@@ -63,14 +86,10 @@ function createGrantGate({ jennyPrograms = () => [process.execPath], windowsDir,
     }
   }
 
-  // A drive letter can stand for a network share, and a folder can be a link to one (JB-574).
-  function onShare(programPath) {
-    try { return normalizeProgramPath(realPath(programPath)).startsWith('\\\\'); } catch (_error) { return false; }
-  }
-
   function judge(programPath) {
-    if (onShare(programPath)) return 'never';
-    return programKind(programPath, { windowsDir, jennyPrograms: readJennyPrograms(), readOriginalName });
+    if (onShare(programPath, realPath)) return 'never';
+    return programKind(programPath, { windowsDir, jennyPrograms: readJennyPrograms(), readOriginalName,
+      isWindowsProgram: (name) => inWindowsFolder(name, windowsDir) });
   }
 
   function granted(programPath) {

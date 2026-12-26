@@ -292,14 +292,15 @@ function createProjectChangesTrack({
 
   /**
    * The router's live check at an Allow: true when the card's file is no longer what it was when the card opened (or
-   * could not be read then or now, as for a card that waits). False when nothing was captured (not a file write, or the feature off).
+   * could not be read then or now, as for a card that waits). A file write whose digest is not held any more counts as
+   * changed, since nobody can tell (JB-597). False for a call that writes no file, or with the feature off.
    */
   async function targetChanged({ approvalId, projectId, toolName, input }) {
     if (!enabled || !isRuleTool(toolName) || typeof approvalId !== 'string') return false;
-    const captured = digests.get(approvalId);
-    if (!captured) return false;
-    const before = await captured;
     const target = targetOf(projectId, toolName, input);
+    const captured = digests.get(approvalId);
+    if (!captured) return target !== null;
+    const before = await captured;
     if (!before?.ok || target === null || target !== before.path) return true;
     const now = await reader.digest(projectId, target);
     return !now.ok || now.existed !== before.existed || now.sha256 !== before.sha256;

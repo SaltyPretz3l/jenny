@@ -14,8 +14,9 @@
  *   the window; the helper is never asked to click or type in it.
  * - grantable: everything else, asked for program by program.
  * A path that cannot be judged (empty, relative, not a program file) is `never`: every caller fails closed.
- * The consoles and system tools are known by the name they were built with too, so a renamed or copied one is
- * judged as what it is. Any other renamed program is judged by its file name: the card shows its path.
+ * A program is judged by its file name and by the name it was built with, whichever is stricter, so a renamed copy
+ * of a listed one is judged as what it is. One built under the name of a program of this PC's Windows folder is
+ * Windows' own wherever it is (JB-592). A renamed program on no list is judged by its file name: the card shows its path.
  * At the moment of input the helper checks again that the window belongs to the granted program and not to
  * Jenny; it does not know these lists. */
 
@@ -88,10 +89,20 @@ function isUnder(file, folder) {
 const WINDOWS_FOLDER = /^[a-z]:\\windows(?:\.old[^\\]*)?\\/;
 const DRIVE_FILE = /^[a-z]:\\.*\.exe$/s;
 
-/** The name to judge: a console or system tool's own when the file was built as one, else the file's. */
-function judgedName(file, readOriginalName) {
-  const original = readOriginalName ? String(readOriginalName(file) || '') : '';
-  return SYSTEM_NAMES.has(original) || WINDOWS_VIEW_ONLY.has(original) ? original : path.win32.basename(file);
+// Many apps keep the name of the kit they were built with, so it says nothing about them.
+const KIT_NAMES = new Set(['electron.exe']);
+
+/** The kind the lists give a name, or '' for a name on none. */
+function listedKind(name) {
+  if (WINDOWS_VIEW_ONLY.has(name) || VIEW_ONLY_NAMES.has(name)) return 'view_only';
+  return NEVER_NAMES.has(name) || SYSTEM_NAMES.has(name) ? 'never' : '';
+}
+
+/** What the name a program was built with says about it, or ''. */
+function builtKind(original, isWindowsProgram) {
+  if (!original || KIT_NAMES.has(original)) return '';
+  const listed = listedKind(original);
+  return listed || (!WINDOWS_ALLOWLIST.has(original) && isWindowsProgram?.(original) ? 'never' : '');
 }
 
 /**
@@ -101,16 +112,18 @@ function judgedName(file, readOriginalName) {
  * @param {string} [options.windowsDir] the Windows folder (default `%SystemRoot%`, then `C:\Windows`)
  * @param {string[]} [options.jennyPrograms] Jenny's own program files (this instance's `process.execPath`)
  * @param {(file: string) => string} [options.readOriginalName] the name a file was built with, lower case
+ * @param {(name: string) => boolean} [options.isWindowsProgram] whether the Windows folder has a program of this name
  * @returns {'never'|'view_only'|'grantable'}
  */
-function programKind(programPath, { windowsDir, jennyPrograms = [], readOriginalName } = {}) {
+function programKind(programPath, { windowsDir, jennyPrograms = [], readOriginalName, isWindowsProgram } = {}) {
   const file = normalizeProgramPath(programPath);
   if (!DRIVE_FILE.test(file)) return 'never';
   if (file.split('\\').some((part) => part === '..' || part === '.')) return 'never';
   if (jennyPrograms.some((jenny) => normalizeProgramPath(jenny) === file)) return 'never';
-  const name = judgedName(file, readOriginalName);
-  if (NEVER_NAMES.has(name) || SYSTEM_NAMES.has(name) || INSTALLER_NAME.test(name.slice(0, -4))) return 'never';
-  if (WINDOWS_VIEW_ONLY.has(name) || VIEW_ONLY_NAMES.has(name)) return 'view_only';
+  const name = path.win32.basename(file);
+  const kinds = [listedKind(name), builtKind(String(readOriginalName?.(file) || ''), isWindowsProgram)];
+  if (kinds.includes('never') || INSTALLER_NAME.test(name.slice(0, -4))) return 'never';
+  if (kinds.includes('view_only')) return 'view_only';
   const inWindows = WINDOWS_FOLDER.test(file) || isUnder(file, windowsDir || process.env.SystemRoot || 'C:\\Windows');
   return inWindows && !WINDOWS_ALLOWLIST.has(name) ? 'never' : 'grantable';
 }

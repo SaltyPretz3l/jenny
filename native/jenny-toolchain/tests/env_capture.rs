@@ -486,17 +486,18 @@ fn a_slow_script_times_out_and_its_whole_tree_ends() {
         )
     };
     need!(sh, "timeout");
-    let started = Instant::now();
-    let result = run(
-        &project,
-        sh,
-        file,
-        script.as_bytes(),
-        &[],
-        Duration::from_secs(3),
-    );
-    assert_eq!(code(result), "timeout");
-    assert!(started.elapsed() < Duration::from_secs(15));
+    // A slow machine can reach the limit before the shell has started the child; then the
+    // same script gets a longer limit. Every attempt must still end as a timeout.
+    for seconds in [3, 10, 30] {
+        let limit = Duration::from_secs(seconds);
+        let started = Instant::now();
+        let result = run(&project, sh, file, script.as_bytes(), &[], limit);
+        assert_eq!(code(result), "timeout");
+        assert!(started.elapsed() < limit + Duration::from_secs(12));
+        if std::fs::read_to_string(&pid_file).is_ok_and(|text| !text.trim().is_empty()) {
+            break;
+        }
+    }
     let pid: u32 = std::fs::read_to_string(&pid_file)
         .expect("the script reported its child")
         .trim()

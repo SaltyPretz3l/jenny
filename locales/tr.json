@@ -19664,5 +19664,8 @@
   "team.turn.why.unknown": "Sunucuda bir sorun oluştu. Yeniden gönderin veya Ayrıntılar'a bakın.",
   "team.update.cancelledNothing": "Güncelleme durduruldu. Henüz hiçbir şey ulaşmamıştı.",
   "team.update.skipped": "İçe aktarırken seçtiğiniz gibi hâlâ kopyalanmadı: {names}.",
-  "workspace.rootNudge.ownFiles": "Jenny'nin oluşturduğu dosyalar bir proje klasöründe değil, bu sohbetle kalır."
+  "workspace.rootNudge.ownFiles": "Jenny'nin oluşturduğu dosyalar bir proje klasöründe değil, bu sohbetle kalır.",
+  "main.workspaceGit.repositoryFilter": "Bu projenin kendi Git ayarları, dosyaları üzerinde çalıştırılacak bir program belirtiyor; bu yüzden Jenny bu adımı çalıştırmadı. Programa izin vermek için onu genel (global) Git ayarlarınızda tanımlayın.",
+  "team.activity.questionDeclined": "{actor}, “{conversation}” konuşmasında Jenny'nin sorusunu kapattı",
+  "team.activity.questionDeclinedHere": "{actor} Jenny'nin sorusunu kapattı"
 }

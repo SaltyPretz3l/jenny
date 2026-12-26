@@ -436,12 +436,18 @@ class ChatGPTSubscriptionEngine(BaseEngine):
         _ = (max_tokens, reasoning_effort)
         return payload
 
+    _prompt_cache_route = "chatgpt"
+
     def _sends_prompt_cache_key(self) -> bool:
         """The ChatGPT backend takes a per-conversation cache key (row 230)."""
         return True
 
     def _with_prompt_cache_key(self, payload: dict[str, Any]) -> dict[str, Any]:
-        cache_key = conversation_cache_key(self) if self._sends_prompt_cache_key() else None
+        cache_key = (
+            conversation_cache_key(self, self._prompt_cache_route)
+            if self._sends_prompt_cache_key()
+            else None
+        )
         if cache_key:
             payload["prompt_cache_key"] = cache_key
         return payload

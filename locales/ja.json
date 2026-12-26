@@ -19191,5 +19191,8 @@
   "team.turn.why.unknown": "ホストで問題が発生しました。もう一度送信するか、「詳細」を確認してください。",
   "team.update.cancelledNothing": "更新を停止しました。何も届いていません。",
   "team.update.skipped": "インポート時に選んだとおり、引き続きコピーしていないもの: {names}。",
-  "workspace.rootNudge.ownFiles": "Jenny が作成するファイルは、プロジェクトフォルダーではなくこのチャットに保存されます。"
+  "workspace.rootNudge.ownFiles": "Jenny が作成するファイルは、プロジェクトフォルダーではなくこのチャットに保存されます。",
+  "main.workspaceGit.repositoryFilter": "このプロジェクト自体の Git 設定で、ファイルに対して実行するプログラムが指定されているため、Jenny はこの手順を実行しませんでした。プログラムを許可するには、グローバルの Git 設定で設定してください。",
+  "team.activity.questionDeclined": "{actor} が「{conversation}」で Jenny の質問を閉じました",
+  "team.activity.questionDeclinedHere": "{actor} が Jenny の質問を閉じました"
 }

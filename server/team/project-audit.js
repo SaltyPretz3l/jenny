@@ -2,7 +2,7 @@
 
 // Bounded, append-only audit of what happened inside shared projects
 // (TEAM_PROJECTS_SPEC, Approvals and Audit log): team-project-audit.json,
-// schema 4, read with a 4 MiB cap and written through
+// schema 7, read with a 4 MiB cap and written through
 // `services/host/durable-json.js`. The strict load, the file and `floor_seq`
 // are the shared mechanics in `bounded-log.js`; the bound is the share below.
 //
@@ -16,7 +16,7 @@
 // Schema 4 (row 175 item 11) adds three optional keys, each null on every kind
 // that does not name it and on every older entry: `approval_id` (the backend's
 // scoped approval id) and `call_id` (the tool call it belongs to) on the three
-// approval kinds, `call_id` on `question_answered`, and `plan_decision` (one of
+// approval kinds, `call_id` on `question_answered` and `question_declined`, and `plan_decision` (one of
 // three words, exit_plan_mode only) on a decided or not-applied approval. An id
 // is a bounded printable word; no answer, question or feedback text has a key.
 // Each kind states which keys must be set and which must be null (the table
@@ -52,8 +52,8 @@ const {
 
 const PROJECT_AUDIT_FILE = 'team-project-audit.json';
 // Schema 1 (no `project_floors`), schema 2 (no `board_id` on an entry) and schema 3 (no `approval_id`, `call_id` or
-// `plan_decision`) are read and upgraded in memory; the next append writes schema 4.
-const PROJECT_AUDIT_SCHEMA_VERSION = 6;
+// `plan_decision`) are read and upgraded in memory; the next append writes the current one. Schemas 5, 6 and 7 added kinds only.
+const PROJECT_AUDIT_SCHEMA_VERSION = 7;
 const PROJECT_AUDIT_LIMITS = Object.freeze({
   MAX_ENTRIES: 10_000,
   MAX_BYTES: 4 * 1024 * 1024,
@@ -107,6 +107,10 @@ function lifecycleKind() {
 // (row 223 Phase 5: a decided approval carries `guidance_chars` only when the denial came with guidance).
 // `approval_expired` means "ended unanswered by a timeout": the approval's own 10-minute wait, or the
 // turn's timeout that ended the wait (the backend reports both as `timeout`).
+const QUESTION_RULE = Object.freeze({
+  session_id: true, board_id: false, actor_member_id: true, prompter_member_id: OPTIONAL, tool_name: false,
+  decision: false, call_id: OPTIONAL, detail: null,
+});
 const PROJECT_AUDIT_KIND_RULES = Object.freeze({
   approval_decided: Object.freeze({
     session_id: true, board_id: false, actor_member_id: true, prompter_member_id: true, tool_name: true, decision: true,
@@ -128,10 +132,9 @@ const PROJECT_AUDIT_KIND_RULES = Object.freeze({
   }),
   // Schema 4: a member answered Jenny's questions (the answering member, the turn's prompter when the turn has a member
   // author, the question's call id). No question, option or answer text is in any key.
-  question_answered: Object.freeze({
-    session_id: true, board_id: false, actor_member_id: true, prompter_member_id: OPTIONAL, tool_name: false,
-    decision: false, call_id: OPTIONAL, detail: null,
-  }),
+  question_answered: QUESTION_RULE,
+  // Schema 7 (JB-594): a member dismissed Jenny's questions, so her turn went on without an answer.
+  question_declined: QUESTION_RULE,
   files_uploaded: Object.freeze({
     session_id: false, board_id: false, actor_member_id: true, prompter_member_id: false, tool_name: false,
     decision: false, detail: Object.freeze(['files', 'bytes', 'skipped']),
@@ -216,7 +219,7 @@ const PROJECT_AUDIT_KIND_RULES = Object.freeze({
 });
 // The schema that added a kind: a file of an older schema holding it is not of its schema, so it is refused.
 const KIND_SINCE = Object.freeze({ execution_mode_changed: 5, env_prepare_started: 5, env_prepare_finished: 5,
-  ticket_deleted: 6, ticket_restored: 6, ticket_suggestion_accepted: 6 });
+  ticket_deleted: 6, ticket_restored: 6, ticket_suggestion_accepted: 6, question_declined: 7 });
 // The detail keys bounded below a count's own range: the mode's three values and the outcome's two.
 const DETAIL_MAX = Object.freeze({ mode: 2, ok: 1 });
 // Not the membership log's `PROJECT_AUDIT_KINDS` (audit-log.js), a different list.
@@ -308,8 +311,8 @@ function liftEntries(entries, version) {
 }
 
 // The document to hold, or null to refuse the file. A schema 1 file is upgraded with no project floors, and a
-// schema 1, 2 or 3 file with each key a later schema added null on every entry; a schema 4 file needs no new key (schema
-// 5 added kinds only). A newer schema is refused.
+// schema 1, 2 or 3 file with each key a later schema added null on every entry; a later file needs no new key
+// (schemas 5, 6 and 7 added kinds only). A newer schema is refused.
 function parseDocument(stored) {
   if (!isPlainObject(stored)) return null;
   const version = stored.schema_version;
@@ -319,7 +322,7 @@ function parseDocument(stored) {
   }
   if (!Object.hasOwn(stored, 'project_floors')) return null;
   const { project_floors: floors, ...rest } = stored;
-  const older = version === 2 || version === 3 || version === 4 || version === 5;
+  const older = version >= 2 && version < PROJECT_AUDIT_SCHEMA_VERSION && Number.isInteger(version);
   const base = older ? { ...rest, entries: liftEntries(rest.entries, version) } : rest;
   if (!validBase(base, older ? version : PROJECT_AUDIT_SCHEMA_VERSION) || !validFloors(floors, base)) return null;
   return older ? { ...base, schema_version: PROJECT_AUDIT_SCHEMA_VERSION, project_floors: floors } : stored;

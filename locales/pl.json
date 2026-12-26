@@ -20610,5 +20610,8 @@
   "team.turn.why.unknown": "Coś poszło nie tak na hoście. Wyślij ponownie albo zajrzyj w Szczegóły.",
   "team.update.cancelledNothing": "Aktualizację zatrzymano. Nic jeszcze nie dotarło.",
   "team.update.skipped": "Nadal nie skopiowano, zgodnie z Twoim wyborem przy imporcie: {names}.",
-  "workspace.rootNudge.ownFiles": "Pliki tworzone przez Jenny zostają przy tym czacie, a nie w folderze projektu."
+  "workspace.rootNudge.ownFiles": "Pliki tworzone przez Jenny zostają przy tym czacie, a nie w folderze projektu.",
+  "main.workspaceGit.repositoryFilter": "Własne ustawienia Git tego projektu wskazują program uruchamiany na jego plikach, więc Jenny nie wykonała tego kroku. Aby zezwolić na ten program, skonfiguruj go w swoich globalnych ustawieniach Git.",
+  "team.activity.questionDeclined": "{actor} odrzucił(a) pytanie Jenny w „{conversation}”",
+  "team.activity.questionDeclinedHere": "{actor} odrzucił(a) pytanie Jenny"
 }

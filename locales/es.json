@@ -20137,5 +20137,8 @@
   "team.turn.why.unknown": "Algo salió mal en el anfitrión. Vuelve a enviar, o mira en Detalles.",
   "team.update.cancelledNothing": "La actualización se detuvo. No había llegado nada.",
   "team.update.skipped": "Siguen sin copiarse, como elegiste al importar: {names}.",
-  "workspace.rootNudge.ownFiles": "Los archivos que crea Jenny se quedan con este chat, no en una carpeta de proyecto."
+  "workspace.rootNudge.ownFiles": "Los archivos que crea Jenny se quedan con este chat, no en una carpeta de proyecto.",
+  "main.workspaceGit.repositoryFilter": "La configuración de Git propia de este proyecto indica un programa que se ejecuta sobre sus archivos, así que Jenny no realizó este paso. Para permitir el programa, configúralo en tus ajustes globales de Git.",
+  "team.activity.questionDeclined": "{actor} descartó la pregunta de Jenny en «{conversation}»",
+  "team.activity.questionDeclinedHere": "{actor} descartó la pregunta de Jenny"
 }

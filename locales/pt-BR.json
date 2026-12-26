@@ -20137,5 +20137,8 @@
   "team.turn.why.unknown": "Algo deu errado no host. Envie de novo ou veja os Detalhes.",
   "team.update.cancelledNothing": "A atualização foi interrompida. Nada tinha chegado.",
   "team.update.skipped": "Ainda não copiados, como você escolheu ao importar: {names}.",
-  "workspace.rootNudge.ownFiles": "Os arquivos que a Jenny cria ficam com este chat, não em uma pasta de projeto."
+  "workspace.rootNudge.ownFiles": "Os arquivos que a Jenny cria ficam com este chat, não em uma pasta de projeto.",
+  "main.workspaceGit.repositoryFilter": "As configurações de Git deste próprio projeto indicam um programa para executar nos arquivos dele, então a Jenny não executou esta etapa. Para permitir o programa, configure-o nas suas configurações globais do Git.",
+  "team.activity.questionDeclined": "{actor} dispensou a pergunta da Jenny em “{conversation}”",
+  "team.activity.questionDeclinedHere": "{actor} dispensou a pergunta da Jenny"
 }

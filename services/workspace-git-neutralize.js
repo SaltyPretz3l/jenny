@@ -24,6 +24,9 @@
  * writes included, through this wrapper with `ignoreSubmodules: 'all'`: no
  * repository program runs on the host for a sandboxed command's restore point.
  *
+ * Jenny's own checkpoints, Undo and Redo keep content filters too, but only the owner's own and the stock Git LFS and
+ * git-crypt ones: `createCheckpointGitExec` below (JB-588).
+ *
  * A checkout Jenny makes herself (a helper's worktree, taking one back, the merge preview) is no write of the
  * user's either: `createCheckoutGitExec` below (JB-501).
  */
@@ -88,6 +91,15 @@ const OWNER_SCOPES = new Set(['system', 'global']);
 // repository that sets anything but these goes without LFS.
 const PLAIN_LFS_KEY = /^lfs\.(?:repositoryformatversion|url|pushurl|fetchinclude|fetchexclude|locksverify|concurrenttransfers|skipdownloaderrors|.+\.(?:access|locksverify))$/is;
 
+// What `git lfs install --skip-smudge` writes instead: the files stay pointers.
+const LFS_SKIP = Object.freeze({ 'filter.lfs.smudge': 'git-lfs smudge --skip -- %f', 'filter.lfs.process': 'git-lfs filter-process --skip' });
+const GIT_CRYPT_KEY = /^filter\.git-crypt(?:-([A-Za-z0-9_-]+))?\.(clean|smudge)$/;
+const FILTER_COMMAND_KEY = /^(filter\..*)\.(?:clean|smudge|process)$/is;
+const SCOPED_LISTING_ARGS = Object.freeze(['config', '--list', '-z', '--show-scope']);
+
+// The LFS settings that name a program. A checkpoint, which cannot go without LFS, is refused for these alone.
+const LFS_PROGRAM_KEY = /^lfs\.(?:(?:extension|customtransfer)\.|(?:.*\.)?standalonetransferagent$)/is;
+
 const CONFIG_KEYS_TTL_MS = 30_000;
 const CONFIG_KEYS_CACHE_LIMIT = 64;
 const GIT_POINTER_MAX_BYTES = 8 * 1024;
@@ -116,16 +128,22 @@ function unneutralizableReason(keys) {
   return null;
 }
 
-// Whether this listing (`scope\0key\nvalue\0` ...) leaves the owner's stock git-lfs as the only program in play.
-function ownerLfsIsStock(listing) {
-  const owned = {};
+// The settings of a scoped listing (`scope\0key\nvalue\0` ...), and whether each is the owner's own.
+function scopedSettings(listing) {
   const fields = listing.split('\0');
+  const settings = [];
   for (let at = 0; at + 1 < fields.length; at += 2) {
     const [key, ...value] = fields[at + 1].split('\n');
-    if (!OWNER_SCOPES.has(fields[at])) {
-      if (/^lfs\./i.test(key) && !PLAIN_LFS_KEY.test(key)) return false;
-    } else if (Object.hasOwn(STOCK_LFS, key)) owned[key] = value.join('\n');
+    settings.push({ key, value: value.join('\n'), owned: OWNER_SCOPES.has(fields[at]) });
   }
+  return settings;
+}
+
+// Whether this listing leaves the owner's stock git-lfs as the only program in play.
+function ownerLfsIsStock(listing) {
+  const settings = scopedSettings(listing);
+  if (settings.some(({ key, owned }) => !owned && /^lfs\./i.test(key) && !PLAIN_LFS_KEY.test(key))) return false;
+  const owned = Object.fromEntries(settings.filter((setting) => setting.owned).map(({ key, value }) => [key, value]));
   return Object.entries(STOCK_LFS).every(([key, command]) => owned[key] === command);
 }
 
@@ -305,12 +323,42 @@ function createCheckoutGitExec(exec, { ownerLfs = true, ...options } = {}) {
     { ...options, ignoreSubmodules: 'all', ownerLfs });
 }
 
-// Checkpoint transactions share one executor for reads and writes; their writes
-// (CHECKPOINT_WRITE_VERBS, after the `-c user.*` identity prefix) keep the
-// repository's filters like any other write, so restored content matches what
-// `git add` would have stored. Its hooks and file monitor never shape content, and Jenny takes a checkpoint
-// before an edit without being asked, so those stay off in the writes too (2026-12-25).
-const FIXED_OVERRIDES = Object.freeze(neutralizingConfigArguments([]));
+// Checkpoint transactions share one executor for reads and writes. Their writes (CHECKPOINT_WRITE_VERBS, after the
+// `-c user.*` identity prefix) keep content filters, so restored content is what the owner had and not the stored bytes.
+// Hooks and the file monitor never shape content, and Jenny takes a checkpoint before an edit without being asked, so
+// those stay off (2026-12-25). For the same reason a program that only the repository's own config names does not run
+// (JB-588): a filter of the owner's settings runs as it is, Git LFS and git-crypt run as this PC's own commands (they
+// write themselves into a repository's config), and with any other the step is refused rather than run or left out.
+const CHECKPOINT_OVERRIDES = Object.freeze([...neutralizingConfigArguments([]), '-c', 'submodule.recurse=false']);
+const FILTER_VERBS = new Set(['stash', 'restore', 'hash-object']);
+
+// The command to run for a filter the repository's config defines, or '' for one that is neither LFS nor git-crypt.
+function knownFilterCommand(key, value) {
+  if (Object.hasOwn(STOCK_LFS, key)) return value === LFS_SKIP[key] ? value : STOCK_LFS[key];
+  const [, name, verb] = GIT_CRYPT_KEY.exec(key) || [];
+  return verb ? `"git-crypt" ${verb}${name ? ` --key-name=${name}` : ''}` : '';
+}
+
+// The overrides for a listing, or null when a program the repository names would run.
+function checkpointFilterOverrides(listing) {
+  const settings = scopedSettings(listing);
+  // The last value of a key is the one Git takes; an empty command runs nothing.
+  const filters = [...new Map(settings.filter(({ key }) => FILTER_COMMAND_KEY.test(key)).map((setting) => [setting.key, setting])).values()]
+    .filter(({ value }) => value !== '');
+  if (filters.some(({ key }) => key.startsWith('filter.lfs.')) && settings.some(({ key, owned }) => !owned && LFS_PROGRAM_KEY.test(key))) return null;
+  const overrides = [];
+  for (const { key, value } of filters.filter(({ owned }) => !owned)) {
+    const command = knownFilterCommand(key, value);
+    if (!command) return null;
+    overrides.push('-c', `${key}=${command}`, '-c', `${FILTER_COMMAND_KEY.exec(key)[1]}.required=true`);
+  }
+  return overrides;
+}
+
+const repositoryFilterRefusal = () => ({
+  success: false, reason: 'repository_filter', stdout: '', stderr: '',
+  message: t('main.workspaceGit.repositoryFilter', "This project's own Git settings name a program to run on its files, so Jenny did not run this step. To allow the program, set it up in your global Git settings."),
+});
 
 function checkpointVerb(args) {
   let index = 0;
@@ -320,16 +368,28 @@ function checkpointVerb(args) {
 
 function createCheckpointGitExec({ read, write }) {
   return async (root, args, options) => {
-    if (!CHECKPOINT_WRITE_VERBS.has(checkpointVerb(args))) return read(root, args, options);
-    return withoutOverridesInMessage(await write(root, [...FIXED_OVERRIDES, ...args], options), FIXED_OVERRIDES);
+    const verb = checkpointVerb(args);
+    if (!CHECKPOINT_WRITE_VERBS.has(verb)) return read(root, args, options);
+    let overrides = CHECKPOINT_OVERRIDES;
+    // Text on stdin (a link's target) has no path, so Git filters nothing.
+    if (FILTER_VERBS.has(verb) && !args.includes('--stdin')) {
+      const listed = await write(root, [...SCOPED_LISTING_ARGS], { signal: options?.signal || null });
+      if (!listed?.success) return listed;
+      const filters = listed.truncated === true ? null : checkpointFilterOverrides(String(listed.stdout));
+      if (!filters) return repositoryFilterRefusal();
+      overrides = [...CHECKPOINT_OVERRIDES, ...filters];
+    }
+    return withoutOverridesInMessage(await write(root, [...overrides, ...args], options), overrides);
   };
 }
 
 module.exports = {
   ALWAYS_NEUTRAL_CONFIG,
+  CHECKPOINT_OVERRIDES,
   CONFIG_KEYS_TTL_MS,
   DISCOVERY_ARGS,
   READ_FLAGS_BY_VERB,
+  SCOPED_LISTING_ARGS,
   createCheckoutGitExec,
   createCheckpointGitExec,
   createReadOnlyGitExec,

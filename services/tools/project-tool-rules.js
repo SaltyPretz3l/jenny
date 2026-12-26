@@ -92,9 +92,10 @@ const UNAVAILABLE_RULES = Object.freeze([...[...COMMAND_TOOLS].map((tool) => ({ 
 
 // What the prompt of a pressed Commit card forbids (services/chat-proposal-continuation.js). The user agreed to a commit
 // and to nothing else, so these ask in every run mode, whatever is allowed.
-// `git subtree`, `git send-pack`, the bridges to other systems and the hosts' own tools send work away too (JB-565, JB-587).
+// `git subtree`, `git send-pack`, the bridges to other systems and the hosts' own tools send work away too (JB-565, JB-587, JB-591).
 const COMMIT_ONLY_RULES = Object.freeze(['git push', 'git pull', 'git merge', 'git rebase', 'git reset', 'git commit --amend', 'git --force',
-  'git subtree', 'git send-pack', 'git svn', 'git p4', 'gh', 'glab', 'hub']
+  'git subtree', 'git send-pack', 'git http-push', 'git svn', 'git p4', 'git cvsexportcommit', 'git send-email', 'git imap-send', 'git lfs push',
+  'git review', 'git daemon', 'git instaweb', 'gh', 'glab', 'hub', 'tea', 'az repos', 'jj git push']
   .map((command, index) => Object.freeze({ id: `commit-only:${index}`, decision: 'ask', fresh_approval: true,
     reason: 'the user pressed Commit, which covers a commit and nothing else', match: Object.freeze({ command_start: command }) })));
 

@@ -19664,5 +19664,8 @@
   "team.turn.why.unknown": "Er is iets misgegaan op de host. Verstuur opnieuw, of kijk bij Details.",
   "team.update.cancelledNothing": "De update is gestopt. Er was niets aangekomen.",
   "team.update.skipped": "Nog steeds niet gekopieerd, zoals je koos bij het importeren: {names}.",
-  "workspace.rootNudge.ownFiles": "Bestanden die Jenny maakt, blijven bij deze chat, niet in een projectmap."
+  "workspace.rootNudge.ownFiles": "Bestanden die Jenny maakt, blijven bij deze chat, niet in een projectmap.",
+  "main.workspaceGit.repositoryFilter": "De eigen Git-instellingen van dit project noemen een programma dat op de bestanden wordt uitgevoerd, dus heeft Jenny deze stap niet uitgevoerd. Stel het programma in je algemene Git-instellingen in om het toe te staan.",
+  "team.activity.questionDeclined": "{actor} heeft Jenny's vraag in ‘{conversation}’ gesloten",
+  "team.activity.questionDeclinedHere": "{actor} heeft Jenny's vraag gesloten"
 }

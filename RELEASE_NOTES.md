@@ -6,7 +6,7 @@ Jenny 1.15.0 gives her helpers that can keep working, edit in their own copy of
 a project and run as specialists you approve. A paired phone can now do far
 more, Team projects get tickets and a live view, and the Git panel can fetch,
 pull and push. It also includes the December reliability and security fixes
-through JB-587.
+through JB-602.
 
 ### Changelog
 
@@ -52,8 +52,10 @@ through JB-587.
 
 **Fixes**
 
-- Tightened guards for Git, shell commands, private files such as `.env`, Team
-  invitations and Remote Control.
+- Tightened guards for Git, shell commands, private files such as `.env`,
+  Computer Use, Team invitations and Remote Control.
+- Checkpoints, Undo and Redo no longer run a program that only a project's own
+  Git settings name. Git LFS and git-crypt keep working.
 - Fixed saved chats that could not send again after 1,024 messages, approvals
   that were lost across a restart, and model switches that failed or showed the
   wrong model.
@@ -64,11 +66,14 @@ through JB-587.
 
 - Canonical sessions migrate from 30 to 31 and memory from 10 to 11. Desktop File
   access rules migrate from 1 to 2. Team audit logs move from 8 to 9 and project
-  audit logs from 5 to 6, and Team tickets add a new store. Shell configuration
+  audit logs from 5 to 7, and Team tickets add a new store. Shell configuration
   stays at 64, tool permissions at 3, and the sidecar `API_VERSION` remains
   `2026-10-15`.
 - Back up your profile before you update. Jenny 1.14.5 cannot write to chats or
   memory that 1.15.0 has migrated, so do not downgrade with the same profile.
+- A project whose own Git settings define another content filter, such as a
+  local `nbstripout`, gets no checkpoints or Undo until you move that filter to
+  your global Git settings.
 - Update every PC in a Team together. A 1.14.5 member on a 1.15.0 host has not
   been tested.
 - Windows is the supported desktop platform. Linux x64 and Apple Silicon

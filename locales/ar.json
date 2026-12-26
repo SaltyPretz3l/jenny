@@ -21556,5 +21556,8 @@
   "team.turn.why.unknown": "حدث خطأ على المضيف. أرسل مجددًا، أو انظر في «التفاصيل».",
   "team.update.cancelledNothing": "أُوقف التحديث. لم يصل شيء.",
   "team.update.skipped": "ما تزال غير منسوخة، كما اخترت عند استيرادها: {names}.",
-  "workspace.rootNudge.ownFiles": "الملفات التي تنشئها Jenny تبقى مع هذه المحادثة، لا في مجلد مشروع."
+  "workspace.rootNudge.ownFiles": "الملفات التي تنشئها Jenny تبقى مع هذه المحادثة، لا في مجلد مشروع.",
+  "main.workspaceGit.repositoryFilter": "تحدّد إعدادات Git الخاصة بهذا المشروع برنامجًا يعمل على ملفاته، لذلك لم تنفّذ Jenny هذه الخطوة. للسماح بالبرنامج، أضِفه إلى إعدادات Git العامة لديك.",
+  "team.activity.questionDeclined": "تجاهل {actor} سؤال Jenny في «{conversation}»",
+  "team.activity.questionDeclinedHere": "تجاهل {actor} سؤال Jenny"
 }

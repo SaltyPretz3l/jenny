@@ -45,6 +45,8 @@ const BOARD_VIEWERS_EVENT = 'team_board_viewers';
 const BOARD_CURSOR_EVENT = 'team_board_cursor';
 const BOARD_LOCK_EVENT = 'team_board_lock';
 const BOARD_PROPOSALS_EVENT = 'team_board_proposals_changed';
+// A project's bucket holds these for its admins only; the stream asks for the role again on every delivery (JB-596).
+const ADMIN_ONLY_PROJECT_EVENTS = Object.freeze(new Set([RULE_REQUESTS_EVENT]));
 // A drop is logged once per (event type, reason) and counted after that; an
 // unlisted type is caller-chosen text, so the table holds at most this many keys.
 const MAX_DROP_KEYS = 64;
@@ -123,6 +125,7 @@ function createEventScope({ sessionScope, logger } = {}) {
 }
 
 module.exports = {
+  ADMIN_ONLY_PROJECT_EVENTS,
   BOARD_CHANGED_EVENT, BOARD_CURSOR_EVENT, BOARD_LIST_EVENT, BOARD_LOCK_EVENT, BOARD_PROPOSALS_EVENT, BOARD_VIEWERS_EVENT,
   DEFAULT_BUCKET, EXECUTION_STATUS_EVENT, MEMBER_PROFILE_EVENT, POOL_NODES_EVENT, PRESENCE_EVENT, PROJECT_BUCKET, PROJECT_CHANGED_EVENT, SESSION_BUCKET,
   RULE_ANSWERED_EVENT, RULE_REQUESTS_EVENT, RULES_CHANGED_EVENT, TEAM_RENAMED_EVENT, createEventScope,

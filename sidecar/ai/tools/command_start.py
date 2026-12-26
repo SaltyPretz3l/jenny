@@ -40,7 +40,8 @@ _STARTS_PROGRAMS_RE = re.compile(
     r"|\bfrom\s+os\s+import\b(?!\s+(?:path|environ|getcwd|listdir|walk)\s*$)"
     r"|\bgetattr\s*\(\s*os\b|\bcreate_subprocess_"
     r"|\b(?:pexpect|wexpect|plumbum|win32api|win32process|ShellExecute\w*|WScript)\b"
-    r"|^[^\S\r\n]*(?:import\s+(?:[\w.]+\s*,\s*)*|from\s+)(?:git|sh|invoke|fabric)\b"
+    r"|(?:^|[;:])[^\S\r\n]*(?:import\s+(?:[\w.]+(?:\s+as\s+\w+)?\s*,\s*)*|from\s+)"
+    r"(?:git|sh|invoke|fabric)\b"
     r"|\b(?:Deno|Bun)\s*\.\s*(?:Command|run|spawn|\$)"
     r"|['\"](?:simple-git|shelljs|zx|cross-spawn|node-pty)['\"]",
     re.IGNORECASE | re.MULTILINE | re.ASCII,

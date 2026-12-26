@@ -196,6 +196,7 @@ fn spawn_failed(protocol: Protocol) -> Failure {
     )
 }
 
+#[cfg(windows)]
 fn not_contained(protocol: Protocol) -> Failure {
     Failure::new(
         "server_unavailable",

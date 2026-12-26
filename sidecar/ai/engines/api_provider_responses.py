@@ -160,6 +160,8 @@ class ApiProviderResponsesEngine(ChatGPTSubscriptionEngine):
 
     # -- request shaping --------------------------------------------------
 
+    _prompt_cache_route = "api-key"
+
     def _sends_prompt_cache_key(self) -> bool:
         """Only OpenAI's own host is known to take ``prompt_cache_key``."""
         return self._openai_endpoint

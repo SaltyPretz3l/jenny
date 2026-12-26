@@ -61,20 +61,26 @@ pub fn public_key(text: &str) -> PublicKey {
 
 /// The host's IPv4 loopback address from its `ready` addresses.
 pub fn ipv4_address(addresses: &Value) -> SocketAddr {
+    address_for(addresses, IpAddr::V4(Ipv4Addr::LOCALHOST))
+}
+
+/// The host's first address in the family of `source`: a socket reaches only its own family.
+pub fn address_for(addresses: &Value, source: IpAddr) -> SocketAddr {
     addresses
         .as_array()
         .expect("addresses array")
         .iter()
         .filter_map(|item| item.as_str()?.parse::<SocketAddr>().ok())
-        .find(SocketAddr::is_ipv4)
-        .expect("an IPv4 address")
+        .find(|address| address.is_ipv4() == source.is_ipv4())
+        .expect("an address in the source's family")
 }
 
 pub fn dial_addr(host_public: &str, at: SocketAddr) -> EndpointAddr {
     EndpointAddr::from_parts(public_key(host_public), [TransportAddr::Ip(at)])
 }
 
-/// A second loopback source address: `127.0.0.2` where the OS routes it, else `::1`.
+/// A second loopback source address: `127.0.0.2` where the OS routes it, else `::1` (macOS).
+/// Send from it to [`address_for`] it.
 pub async fn other_loopback_source() -> IpAddr {
     let candidate = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2));
     if UdpSocket::bind((candidate, 0)).await.is_ok() {

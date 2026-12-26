@@ -8,6 +8,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
+const { streamIdentity } = require('../../server/team/authorize');
+const { PROJECT_BUCKET } = require('../../server/team/event-scope');
 const { ProjectAudit } = require('../../server/team/project-audit');
 const { PROJECT_RULES_FILE, ProjectRulesStore } = require('../../server/team/project-rules-store');
 const { writeJson: durableWrite } = require('../../services/host/durable-json');
@@ -228,6 +230,14 @@ test('events: the change reaches every row holder, the count the admins only, th
   const changed = frames(streams.rae, 'team_project_rules_changed').map((frame) => frame.revision);
   assert.deepEqual(changed, [1, 2, 3]);
   assert.equal(JSON.stringify(Object.values(streams).map((r) => r.frames)).includes(SECRET_REASON), false);
+  // A stream asks the role again on every delivery: a member who is no admin any more gets no late count (JB-596).
+  const { directory } = s.h.store;
+  const may = (who, type) => {
+    const { member_id, device_id } = s.h.seats[who];
+    const actor = { member_id, device_id };
+    return streamIdentity(directory, actor).mayReceive(actor.member_id, { type, bucket: `${PROJECT_BUCKET}${s.P}` });
+  };
+  assert.deepEqual(['alice', 'carl'].map((who) => [may(who, 'team_project_rule_requests'), may(who, 'team_project_rules_changed')]), [[true, true], [false, true]]);
 });
 
 test('cleanup: delete and its reconcile drop the project; a removed member\'s requests go; a removed admin\'s rules stay', BOUNDED, async (t) => {

@@ -159,6 +159,8 @@ def posix(monkeypatch: pytest.MonkeyPatch) -> None:
         "sort {-o,out} f", "awk {-f,x.awk} f", "sort -{r,o}out f", "echo {1..9}{1..9}{1..9}",
         "echo " + "{a..a}" * 2000,
         "{rm,-rf,x}", "find . {a},-delete}", "sort {x},-o} f", "find . {a..foo}{x,y},-delete}",
+        # JB-589: a sequence inside a brace that is only text, one with a step of zero, one we cannot read.
+        "uniq {{a..b}}", "uniq {x..y..0}", "uniq {a..foo}", "uniq {1..2..+-1}",
     ],
 )
 def test_a_brace_list_is_judged_as_bash_writes_it_out(command: str) -> None:
@@ -171,7 +173,8 @@ def test_a_deletion_is_seen_in_a_brace_list_and_a_plain_list_still_runs() -> Non
     for command in ("find . {-delete,-print}", "sed {-i,-e} p f", "{rm,x}", "echo {1..9}{1..9}{1..9}"):
         assert find_destructive_executable(command) is not None, command
     assert find_destructive_executable("rm {1..9}{1..9}{1..9}") == "rm"
-    for command in ("cat src/{a,b}.py", "find . -name {}", "echo a{b}c,d", "grep -rn {foo,src}", "echo {1..100}", "grep '{a,-b}' f"):
+    for command in ("cat src/{a,b}.py", "find . -name {}", "echo a{b}c,d", "grep -rn {foo,src}", "echo {1..100}", "grep '{a,-b}' f",
+                    "grep '{a..b}' f", "git log {a}..{b}", "cat {{a,b}}"):
         assert _allowed(command), command
         assert find_destructive_executable(command) is None, command
 

@@ -170,6 +170,9 @@ async function inspectWorktree(root, base) {
   return { changed: tracked.length > 0 || files > 0 || commits > 0 || ignored > 0, files, commits, ignored };
 }
 
+/** Whether `branch` is what is checked out in this worktree. */
+const onBranch = async (root, branch) => (await git(root, ['rev-parse', '--symbolic-full-name', 'HEAD'])).trim() === `refs/heads/${branch}`;
+
 /**
  * What a copy on `branch` holds, for the owner who may delete it: `{ files, ignored, digest }`, or null when something
  * else is checked out there. `files` is null for a change without a file. The digest moves when any of it does.
@@ -180,7 +183,9 @@ async function copyState(root, branch, base) {
   const tracked = await trackedChanges(root, base);
   const changes = [...tracked, ...await untrackedOf(root)];
   const ignored = await ignoredOf(root);
-  const stamp = async name => fsp.lstat(path.join(root, name)).then(at => `${at.size}:${at.mtimeMs}`, () => 'gone');
+  // The change time too: a program can put a file's size and modification time back, not that one (JB-598).
+  const stamp = async name => fsp.lstat(path.join(root, name), { bigint: true })
+    .then(at => `${at.ino}:${at.size}:${at.mtimeNs}:${at.ctimeNs}`, () => 'gone');
   const parts = await Promise.all([...changes.map(async item => [item.path, item.status, item.mode, await stamp(item.path)]),
     ...ignored.map(async name => [name, 'ignored', '', await stamp(name)])]);
   const files = changes.filter(ours).length;
@@ -410,4 +415,4 @@ async function mergeWorktree(projectRoot, root, base, { digest, acceptUnseen = f
   return { files, written: writes.length, paths: writes.map(row => row.change.path), diverged };
 }
 
-module.exports = { COMMIT_RE, ReviewError, copyState, git, inspectWorktree, listChanges, mergeWorktree, previewMerge, reviewWorktree };
+module.exports = { COMMIT_RE, ReviewError, copyState, git, inspectWorktree, listChanges, mergeWorktree, onBranch, previewMerge, reviewWorktree };

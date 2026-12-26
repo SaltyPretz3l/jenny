@@ -150,7 +150,8 @@ test('an answered question leaves an answered receipt; no question, option or an
   const receipts = await receiptsOf(s, 'rae', s.sP);
   assert.deepEqual(receipts.map(({ decided_at: _at, ...rest }) => rest), [{ seq: 1, session_id: s.sP, outcome: 'answered',
     tool_name: null, approver_member_id: s.member('carl'), prompter_member_id: s.member('alice'), call_id: 'call_q9' }]);
-  assert.deepEqual(s.entries(s.P).map((entry) => entry.kind), ['question_answered'], 'a declined batch writes nothing');
+  assert.deepEqual(s.entries(s.P).map((entry) => [entry.kind, entry.actor_member_id, entry.prompter_member_id]),
+    ['question_answered', 'question_declined'].map((kind) => [kind, s.member('carl'), s.member('alice')]), 'a declined batch is audited and leaves no receipt (JB-594)');
   const text = auditText(s);
   // The question id as a JSON value: a bare 'q1' turns up by chance in the random base64url member ids.
   for (const word of ['Secret question', 'Hidden option', 'Secret answer', 'question_9', '"q1"']) {

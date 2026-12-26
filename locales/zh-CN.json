@@ -19191,5 +19191,8 @@
   "team.turn.why.unknown": "主机上出了点问题。请重新发送，或查看“详情”。",
   "team.update.cancelledNothing": "更新已停止。尚未传入任何内容。",
   "team.update.skipped": "按照你导入时的选择，仍未复制：{names}。",
-  "workspace.rootNudge.ownFiles": "Jenny 创建的文件随此聊天保存，而不是放在项目文件夹中。"
+  "workspace.rootNudge.ownFiles": "Jenny 创建的文件随此聊天保存，而不是放在项目文件夹中。",
+  "main.workspaceGit.repositoryFilter": "此项目自身的 Git 设置指定了一个要对其文件运行的程序，因此 Jenny 未执行此步骤。若要允许该程序，请在你的全局 Git 设置中配置它。",
+  "team.activity.questionDeclined": "{actor} 在“{conversation}”中忽略了 Jenny 的问题",
+  "team.activity.questionDeclinedHere": "{actor} 忽略了 Jenny 的问题"
 }

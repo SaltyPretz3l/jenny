@@ -111,6 +111,8 @@
         return d.ok === 1 ? jt('team.activity.depsReady', 'The packages {actor} asked for are ready', { actor }) : jt('team.activity.depsFailed', 'The packages {actor} asked for could not be prepared', { actor });
       case 'question_answered':
         return title ? jt('team.activity.questionAnswered', '{actor} answered Jenny’s question in “{conversation}”', params) : jt('team.activity.questionAnsweredHere', '{actor} answered Jenny’s question', params);
+      case 'question_declined':
+        return title ? jt('team.activity.questionDeclined', '{actor} dismissed Jenny’s question in “{conversation}”', params) : jt('team.activity.questionDeclinedHere', '{actor} dismissed Jenny’s question', params);
       case 'approval_target_changed':
         return title ? jt('team.activity.targetChanged', '{actor} allowed {tool} in “{conversation}”, but the file had changed, so nothing was done', params)
           : jt('team.activity.targetChangedHere', '{actor} allowed {tool}, but the file had changed, so nothing was done', params);

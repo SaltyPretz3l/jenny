@@ -161,7 +161,7 @@ test('ticket kinds: the actor and the ticket number; an accepted suggestion also
   assert.throws(() => accepted({}), TypeError);
 });
 
-test('an older file opens and is written as schema 6; a file holding a kind newer than its schema is refused and kept', (t) => {
+test('an older file opens and is written as schema 7; a file holding a kind newer than its schema is refused and kept', (t) => {
   const { audit, file } = openAudit(t);
   audit.append(policyEntry());
   const doc = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -169,7 +169,7 @@ test('an older file opens and is written as schema 6; a file holding a kind newe
   const older = new ProjectAudit({ filePath: file });
   assert.deepEqual(older.read({ projectId: P }).entries.map((entry) => entry.kind), ['review_policy_changed']);
   assert.deepEqual(older.append(execEntry('execution_mode_changed', { mode: 1 })), { ok: true, seq: 2 });
-  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).schema_version, 6);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).schema_version, 7);
   const bytes = JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), schema_version: 4 });
   fs.writeFileSync(file, bytes);
   const refused = new ProjectAudit({ filePath: file });
@@ -179,5 +179,10 @@ test('an older file opens and is written as schema 6; a file holding a kind newe
   fs.writeFileSync(file, bytes.replace('"schema_version":4', '"schema_version":5'));
   assert.deepEqual(new ProjectAudit({ filePath: file }).append(execEntry('ticket_deleted', { ticket: 1 })), { ok: true, seq: 3 });
   fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), schema_version: 5 }));
+  assert.equal(new ProjectAudit({ filePath: file }).append(policyEntry()).ok, false);
+  // Schema 6: the same for a question a member dismissed (JB-594).
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), schema_version: 6 }));
+  assert.deepEqual(new ProjectAudit({ filePath: file }).append(execEntry('question_declined', null, { session_id: SESSION, call_id: 'call_1' })), { ok: true, seq: 4 });
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), schema_version: 6 }));
   assert.equal(new ProjectAudit({ filePath: file }).append(policyEntry()).ok, false);
 });

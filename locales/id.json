@@ -19191,5 +19191,8 @@
   "team.turn.why.unknown": "Terjadi kesalahan di host. Kirim lagi, atau lihat Detail.",
   "team.update.cancelledNothing": "Pembaruan dihentikan. Belum ada yang masuk.",
   "team.update.skipped": "Tetap tidak disalin, sesuai pilihan Anda saat mengimpornya: {names}.",
-  "workspace.rootNudge.ownFiles": "File yang dibuat Jenny tetap bersama chat ini, bukan di folder proyek."
+  "workspace.rootNudge.ownFiles": "File yang dibuat Jenny tetap bersama chat ini, bukan di folder proyek.",
+  "main.workspaceGit.repositoryFilter": "Pengaturan Git milik proyek ini menyebutkan program yang dijalankan pada file-filenya, jadi Jenny tidak menjalankan langkah ini. Untuk mengizinkan program tersebut, atur di pengaturan Git global Anda.",
+  "team.activity.questionDeclined": "{actor} mengabaikan pertanyaan Jenny di “{conversation}”",
+  "team.activity.questionDeclinedHere": "{actor} mengabaikan pertanyaan Jenny"
 }

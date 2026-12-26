@@ -35,7 +35,7 @@ const TARGET_CHANGED_GUIDANCE = 'The team host did not run this change: the file
  * author cannot have its approval answered (`approval_prompter_unknown`). A conversation in no project
  * (the owner's General) has no project log: its decisions are not audited. Row 175 item 11 (audit schema 4): the
  * entry names the approval id and the tool call id, and an answer that applied writes `question_answered` after it
- * (ids only; a failed write never undoes it). A declined batch writes nothing. Every `decision_changed` on a team host
+ * (ids only; a failed write never undoes it); a batch a member declined writes `question_declined` the same way (JB-594). Every `decision_changed` on a team host
  * carries `prompter_member_id`.
  *
  * Row 175 (D14): `approval.resolve` may carry `plan_decision` (approved | accepted | rejected) and `feedback` for an
@@ -250,19 +250,19 @@ function createDecisionHandlers({
         return approvals.review ? parkedSettled(command, context, approvals.review.resume)
           : hostFailure('conflict', 'team_approval_not_ready', command.request_id);
       }
-      if (command.operation === 'questions.answer') return answerAudited(command, context);
-      return settle(command, apply(command), approvals.prompterOf(command.session_id));
+      return answerAudited(command, context);
     });
   }
 
-  // Row 175 item 11: an answer that applied writes `question_answered` (see the header).
+  // Row 175 item 11: an answer or a decline that applied is audited (see the header).
   function answerAudited(command, context) {
     const { session_id: sessionId, params } = command;
     const waiting = decisionAdapter.peekQuestions({ sessionId, streamId: params.stream_id, questionRef: params.question_ref });
     const prompter = approvals.prompterOf(sessionId);
     const settled = settle(command, apply(command), prompter);
     if (settled.ok === true && waiting) {
-      approvals.answered?.({ sessionId, memberId: trustedAuthor(context)?.member_id, prompter, callId: waiting.callId });
+      approvals.answered?.({ sessionId, memberId: trustedAuthor(context)?.member_id, prompter, callId: waiting.callId,
+        declined: command.operation === 'questions.decline' });
     }
     return settled;
   }

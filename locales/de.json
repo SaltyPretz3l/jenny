@@ -19664,5 +19664,8 @@
   "team.turn.why.unknown": "Auf dem Host ist etwas schiefgelaufen. Sende erneut oder sieh dir die Details an.",
   "team.update.cancelledNothing": "Die Aktualisierung wurde gestoppt. Es war noch nichts angekommen.",
   "team.update.skipped": "Weiterhin nicht kopiert, wie beim Import gewählt: {names}.",
-  "workspace.rootNudge.ownFiles": "Dateien, die Jenny erstellt, bleiben bei diesem Chat, nicht in einem Projektordner."
+  "workspace.rootNudge.ownFiles": "Dateien, die Jenny erstellt, bleiben bei diesem Chat, nicht in einem Projektordner.",
+  "main.workspaceGit.repositoryFilter": "Die eigenen Git-Einstellungen dieses Projekts geben ein Programm an, das auf seine Dateien angewendet wird, daher hat Jenny diesen Schritt nicht ausgeführt. Um das Programm zu erlauben, richte es in deinen globalen Git-Einstellungen ein.",
+  "team.activity.questionDeclined": "{actor} hat Jennys Frage in „{conversation}“ verworfen",
+  "team.activity.questionDeclinedHere": "{actor} hat Jennys Frage verworfen"
 }

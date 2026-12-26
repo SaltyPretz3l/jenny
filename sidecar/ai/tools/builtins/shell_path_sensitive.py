@@ -17,6 +17,9 @@ MAX_BRACE_EXPANSIONS = 64
 _MAX_UNICODE_CODEPOINT = 0x10FFFF
 _MAX_IGNORE_FILE_BYTES = 65_536
 _BRACE_SEQ_STEP_PARTS = 3
+# Each brace read as text reads the rest of the word again, so a longer word is not worked out.
+_MAX_LITERAL_BRACE_CHARS = 1024
+_BRACE_SEQ_NUMBER_RE = re.compile(r"[+-]?[0-9]+")
 _RG_HIDDEN_UNRESTRICTED_COUNT = 2
 DIR_SEARCH_TOOLS = frozenset({"grep", "egrep", "fgrep", "rg", "ag", "findstr", "diff"})
 _SHELL_CREDENTIAL_BASENAMES = frozenset(
@@ -132,16 +135,16 @@ def _expand_brace_sequence(body: str) -> list[str] | None:
     start_s, end_s = parts[0], parts[1]
     step = 1
     if len(parts) == _BRACE_SEQ_STEP_PARTS:
-        if not parts[2].lstrip("+-").isdigit() or int(parts[2]) == 0:
+        if not _BRACE_SEQ_NUMBER_RE.fullmatch(parts[2]):
             return None
-        step = abs(int(parts[2]))
+        step = abs(int(parts[2])) or 1  # bash counts by one for a step of zero (JB-589)
     if len(start_s) == 1 and len(end_s) == 1 and start_s.isalpha() and end_s.isalpha():
         a, b = ord(start_s), ord(end_s)
         delta = step if a <= b else -step
         if abs(b - a) // step + 1 > MAX_BRACE_EXPANSIONS:
             return []
         return [chr(code) for code in range(a, b + (1 if delta > 0 else -1), delta)]
-    if start_s.lstrip("+-").isdigit() and end_s.lstrip("+-").isdigit():
+    if _BRACE_SEQ_NUMBER_RE.fullmatch(start_s) and _BRACE_SEQ_NUMBER_RE.fullmatch(end_s):
         a, b = int(start_s), int(end_s)
         delta = step if a <= b else -step
         return (
@@ -178,10 +181,13 @@ def _find_first_brace_group(value: str) -> tuple[int, int, list[int]] | None:
         elif ch == "}" and depth > 0:
             depth -= 1
             if depth == 0:
-                if commas or ".." in value[start + 1 : idx]:
+                body = value[start + 1 : idx]
+                if commas or ".." in body or "{" in body:
                     return start, idx, commas
                 start = -1
         idx += 1
+    if depth > 0 and "{" in value[start + 1 :]:
+        return start, length, []  # never closed, so it is text, and a list after it still counts
     return None
 
 
@@ -200,12 +206,12 @@ def _safe_numeric_brace_endpoints(body: str, prefix: str, suffix: str) -> list[s
     if len(parts) not in (2, _BRACE_SEQ_STEP_PARTS):
         return None
     start_s, end_s = parts[0], parts[1]
-    if start_s.lstrip("+-").isdigit() and end_s.lstrip("+-").isdigit():
+    if _BRACE_SEQ_NUMBER_RE.fullmatch(start_s) and _BRACE_SEQ_NUMBER_RE.fullmatch(end_s):
         return [f"{prefix}{int(start_s)}{suffix}", f"{prefix}{int(end_s)}{suffix}"]
     return None
 
 
-def expand_posix_braces(value: str) -> list[str] | None:
+def expand_posix_braces(value: str, *, _literal: int = 0) -> list[str] | None:
     """Expand unquoted POSIX ``{a,b}`` and ``{a..z}`` brace expressions; ``None`` on overflow."""
     found = _find_first_brace_group(value) if ("{" in value and "}" in value) else None
     if found is None:
@@ -213,7 +219,12 @@ def expand_posix_braces(value: str) -> list[str] | None:
     start, end, commas = found
     options = _brace_group_options(value, start, end, commas)
     if options is None:
-        return [value]
+        # No list of its own: bash keeps this brace as text and still writes out what is in it
+        # and after it, so `{{a..b}}` is `{a} {b}` (JB-589).
+        if _literal >= MAX_BRACE_EXPANSIONS or len(value) > _MAX_LITERAL_BRACE_CHARS:
+            return None
+        rest = expand_posix_braces(value[start + 1 :], _literal=_literal + 1)
+        return None if rest is None else [f"{value[: start + 1]}{option}" for option in rest]
     prefix, suffix = value[:start], value[end + 1 :]
     if not options:
         return None if commas else _safe_numeric_brace_endpoints(

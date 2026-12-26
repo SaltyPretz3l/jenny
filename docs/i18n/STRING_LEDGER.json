@@ -2,7 +2,7 @@
   "schema": 1,
   "totals": {
     "pending": 111,
-    "migrated": 22960,
+    "migrated": 22963,
     "excluded": 18169,
     "by_kind": {
       "config_copy": {
@@ -57,7 +57,7 @@
       },
       "translation": {
         "pending": 0,
-        "migrated": 22683,
+        "migrated": 22686,
         "excluded": 0
       }
     },
@@ -104,12 +104,12 @@
       },
       "renderer/app": {
         "pending": 4,
-        "migrated": 5161,
+        "migrated": 5163,
         "excluded": 3377
       },
       "services": {
         "pending": 0,
-        "migrated": 395,
+        "migrated": 396,
         "excluded": 1585
       }
     }
@@ -285229,6 +285229,14 @@
       "disposition": "migrated"
     },
     {
+      "id": "renderer/team/renderer-team-project-activity.js|translation|729bbbe50ea7|1",
+      "file": "renderer/team/renderer-team-project-activity.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "{actor} dismissed Jenny’s question",
+      "disposition": "migrated"
+    },
+    {
       "id": "renderer/team/renderer-team-project-activity.js|translation|747b58d741ce|1",
       "file": "renderer/team/renderer-team-project-activity.js",
       "kind": "translation",
@@ -285386,6 +285394,14 @@
       "kind": "translation",
       "via": "literal",
       "text": "{actor} changed how reviews work: second eyes on, {n} protected path",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/team/renderer-team-project-activity.js|translation|c0d0695b39b8|1",
+      "file": "renderer/team/renderer-team-project-activity.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "{actor} dismissed Jenny’s question in “{conversation}”",
       "disposition": "migrated"
     },
     {
@@ -326074,6 +326090,14 @@
       "kind": "translation",
       "via": "literal",
       "text": "The repository's Git configuration could not be verified, so the read-only command was not run.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "services/workspace-git-neutralize.js|translation|f6f3226157c8|1",
+      "file": "services/workspace-git-neutralize.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "This project's own Git settings name a program to run on its files, so Jenny did not run this step. To allow the program, set it up in your global Git settings.",
       "disposition": "migrated"
     },
     {

@@ -8,12 +8,15 @@
 // built it. tests/workspace-git-neutralize.test.js pins the real prefix and flags.
 
 const {
+  CHECKPOINT_OVERRIDES,
   DISCOVERY_ARGS,
   READ_FLAGS_BY_VERB,
+  SCOPED_LISTING_ARGS,
   neutralizingConfigArguments,
 } = require('../../services/workspace-git-neutralize');
 
-const PREFIX = neutralizingConfigArguments([]);
+const PREFIXES = [CHECKPOINT_OVERRIDES, neutralizingConfigArguments([])]; // the longer first
+const LISTINGS = [DISCOVERY_ARGS, SCOPED_LISTING_ARGS];
 
 function startsWith(args, prefix) {
   return prefix.every((value, index) => args[index] === value);
@@ -28,10 +31,11 @@ function stripReadFlags(args) {
 
 function plainGitReads(exec) {
   return async (cwd, args, options) => {
-    if (args.length === DISCOVERY_ARGS.length && startsWith(args, DISCOVERY_ARGS)) {
+    if (LISTINGS.some((listing) => args.length === listing.length && startsWith(args, listing))) {
       return { success: true, stdout: '', stderr: '' };
     }
-    const plain = startsWith(args, PREFIX) ? stripReadFlags(args.slice(PREFIX.length)) : args;
+    const prefix = PREFIXES.find((candidate) => startsWith(args, candidate));
+    const plain = prefix ? stripReadFlags(args.slice(prefix.length)) : args;
     return exec(cwd, plain, options);
   };
 }

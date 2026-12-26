@@ -19191,5 +19191,8 @@
   "team.turn.why.unknown": "Máy chủ gặp sự cố. Gửi lại, hoặc xem Chi tiết.",
   "team.update.cancelledNothing": "Đã dừng cập nhật. Chưa có gì đến.",
   "team.update.skipped": "Vẫn chưa được sao chép, theo lựa chọn của bạn khi nhập: {names}.",
-  "workspace.rootNudge.ownFiles": "Tệp Jenny tạo sẽ nằm cùng cuộc trò chuyện này, không nằm trong thư mục dự án."
+  "workspace.rootNudge.ownFiles": "Tệp Jenny tạo sẽ nằm cùng cuộc trò chuyện này, không nằm trong thư mục dự án.",
+  "main.workspaceGit.repositoryFilter": "Cài đặt Git riêng của dự án này chỉ định một chương trình chạy trên các tệp của dự án, nên Jenny đã không thực hiện bước này. Để cho phép chương trình đó, hãy thiết lập nó trong cài đặt Git toàn cục của bạn.",
+  "team.activity.questionDeclined": "{actor} đã bỏ qua câu hỏi của Jenny trong “{conversation}”",
+  "team.activity.questionDeclinedHere": "{actor} đã bỏ qua câu hỏi của Jenny"
 }

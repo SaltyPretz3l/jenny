@@ -3,7 +3,7 @@
 /* services/computer-use/program-original-name.js: the name a program file was built with (row 196, JB-574).
  *
  * A copy of cmd.exe saved as notes.exe still says `Cmd.Exe` in its version resource. program-rules.js asks for
- * that name so a renamed console or system tool is judged as what it is. Every read is bounded, nothing is run,
+ * that name so a renamed copy of a listed program or a Windows tool is judged as what it is. Every read is bounded, nothing is run,
  * and the answer is kept until the file changes. A file that says nothing answers ''. */
 
 const fs = require('node:fs');

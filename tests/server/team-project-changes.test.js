@@ -246,7 +246,8 @@ test('the card digest: an Allow finds the file changed since its card opened', a
   assert.equal(await h.changes.targetChanged(ask), false);
   h.put('a.txt', 'two');
   assert.equal(await h.changes.targetChanged(ask), true);
-  assert.equal(await h.changes.targetChanged({ ...ask, approvalId: 'approval_unknown' }), false);
+  assert.equal(await h.changes.targetChanged({ ...ask, approvalId: 'approval_unknown' }), true, 'a digest that was dropped is not allowed blind (JB-597)');
+  assert.equal(await h.changes.targetChanged({ ...ask, approvalId: 'approval_unknown', input: {} }), false, 'a call without a file');
   assert.equal(await h.changes.targetChanged({ ...ask, input: { path: 'b.txt' } }), true, 'a target nobody read at card open is not allowed blind');
 });
 

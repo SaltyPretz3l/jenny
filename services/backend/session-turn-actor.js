@@ -228,8 +228,18 @@ class SessionTurnActorRegistry {
     const held = this._callers.get(normalizeId(sessionId));
     return held && (held.userMessageId === null || held.userMessageId === userMessageId) ? held.memberId : null;
   }
-  // A host that recorded the caller of a turn it parked names it before the turn resumes, also after a restart.
-  seedResumeCaller(sessionId, memberId) { this._noteCaller(normalizeId(sessionId), null, memberId, false); }
+  // A host that recorded the caller of a turn it parked names it before the turn resumes, also after a restart. The
+  // answer takes that back when the turn did not resume, unless a turn has taken the name since (JB-595).
+  seedResumeCaller(sessionId, memberId) {
+    const id = normalizeId(sessionId);
+    const before = this._callers.get(id);
+    this._noteCaller(id, null, memberId, false);
+    const seeded = this._callers.get(id);
+    return () => {
+      if (this._callers.get(id) !== seeded || typeof seeded?.userMessageId === 'string') return;
+      if (before) this._callers.set(id, before); else this._callers.delete(id);
+    };
+  }
   _noteCaller(sessionId, userMessageId, memberId, resumed) {
     const held = this._callers.get(sessionId);
     if (!memberId && resumed) {

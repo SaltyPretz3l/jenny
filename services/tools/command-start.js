@@ -22,7 +22,7 @@ const MAX_WORDS = 2048;
 const COMMAND_TOOLS = Object.freeze(new Set(['run_command', 'monitor', 'terminal_run', 'run_temp_script', 'python_execute']));
 const OTHER_SCRIPT_LANGUAGES = new Set(['python', 'javascript']);
 // The usual ways such code starts a program. Code that hides one is not found: these rules are not a sandbox.
-const STARTS_PROGRAMS_RE = /\b(?:subprocess|popen\w*|pty|ctypes|child_process|execa|startfile|posix_spawnp?|__import__|importlib)\b|\bos\s*\.\s*(?:system|exec|spawn)|\bfrom\s+os\s+import\b(?!\s+(?:path|environ|getcwd|listdir|walk)\s*$)|\bgetattr\s*\(\s*os\b|\bcreate_subprocess_|\b(?:pexpect|wexpect|plumbum|win32api|win32process|ShellExecute\w*|WScript)\b|^[^\S\r\n]*(?:import\s+(?:[\w.]+\s*,\s*)*|from\s+)(?:git|sh|invoke|fabric)\b|\b(?:Deno|Bun)\s*\.\s*(?:Command|run|spawn|\$)|['"](?:simple-git|shelljs|zx|cross-spawn|node-pty)['"]/imu;
+const STARTS_PROGRAMS_RE = /\b(?:subprocess|popen\w*|pty|ctypes|child_process|execa|startfile|posix_spawnp?|__import__|importlib)\b|\bos\s*\.\s*(?:system|exec|spawn)|\bfrom\s+os\s+import\b(?!\s+(?:path|environ|getcwd|listdir|walk)\s*$)|\bgetattr\s*\(\s*os\b|\bcreate_subprocess_|\b(?:pexpect|wexpect|plumbum|win32api|win32process|ShellExecute\w*|WScript)\b|(?:^|[;:])[^\S\r\n]*(?:import\s+(?:[\w.]+(?:\s+as\s+\w+)?\s*,\s*)*|from\s+)(?:git|sh|invoke|fabric)\b|\b(?:Deno|Bun)\s*\.\s*(?:Command|run|spawn|\$)|['"](?:simple-git|shelljs|zx|cross-spawn|node-pty)['"]/imu;
 // Python and JavaScript do not agree on which line ends `^` stands after, and Python reads `\u017f` in a name as `s`
 // (JB-576): both runtimes look at the same plain form.
 const plainCode = (code) => code.normalize('NFKC').replace(/\r\n?|[\u2028\u2029]/gu, '\n').replace(/[\u1680\ufeff]/gu, ' ');

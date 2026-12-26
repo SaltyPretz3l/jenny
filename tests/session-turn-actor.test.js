@@ -494,6 +494,23 @@ test('failed continuation replacement restores the prior token and leaves no gho
   assert.equal(retry.identity.generation, 3);
 });
 
+test('JB-595: a caller seeded for a resume that failed is taken back, unless a turn took it', () => {
+  const registry = createRegistry();
+  registry.seedResumeCaller('s1', 'member_a');
+  registry.seedResumeCaller('s1', 'member_b')();
+  assert.equal(registry.callerOf('s1', 'any'), 'member_a', 'the one before stands again');
+  const undo = registry.seedResumeCaller('s1', 'member_b');
+  registry.seedResumeCaller('s1', 'member_c');
+  undo();
+  assert.equal(registry.callerOf('s1', 'any'), 'member_c', 'a later one is left alone');
+  const claimed = registry.seedResumeCaller('s2', 'member_a');
+  registry._noteCaller('s2', 'u1', null, true);
+  claimed();
+  assert.equal(registry.callerOf('s2', 'u1'), 'member_a');
+  registry.seedResumeCaller('s3', 'member_a')();
+  assert.equal(registry.callerOf('s3', 'any'), null);
+});
+
 test('continuation validation rejects a tampered batch snapshot before consuming the token', () => {
   const store = new FakeStore({ s1: {} });
   const registry = createRegistry();

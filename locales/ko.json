@@ -19191,5 +19191,8 @@
   "team.turn.why.unknown": "호스트에서 문제가 발생했어요. 다시 보내거나 ‘세부 정보’를 확인하세요.",
   "team.update.cancelledNothing": "업데이트를 중지했어요. 아무것도 도착하지 않았어요.",
   "team.update.skipped": "가져올 때 선택한 대로 여전히 복사하지 않음: {names}.",
-  "workspace.rootNudge.ownFiles": "Jenny가 만든 파일은 프로젝트 폴더가 아닌 이 채팅에 보관돼요."
+  "workspace.rootNudge.ownFiles": "Jenny가 만든 파일은 프로젝트 폴더가 아닌 이 채팅에 보관돼요.",
+  "main.workspaceGit.repositoryFilter": "이 프로젝트의 자체 Git 설정에 파일에 대해 실행할 프로그램이 지정되어 있어 Jenny가 이 단계를 실행하지 않았습니다. 프로그램을 허용하려면 전역 Git 설정에서 설정하세요.",
+  "team.activity.questionDeclined": "{actor}님이 “{conversation}”에서 Jenny의 질문을 닫았어요",
+  "team.activity.questionDeclinedHere": "{actor}님이 Jenny의 질문을 닫았어요"
 }

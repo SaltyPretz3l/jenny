@@ -60,6 +60,8 @@ const SHRINK_DEN: u64 = 5;
 
 /// Read BGRA rows of `row_pitch` bytes (the GPU's padded stride) into tightly packed RGBA.
 /// `None` when the source is too short for the stated size or the pitch is under one row.
+/// Only the Windows capture reads GPU rows; the tests run everywhere.
+#[cfg(any(windows, test))]
 pub fn bgra_to_rgba(src: &[u8], width: u32, height: u32, row_pitch: usize) -> Option<Vec<u8>> {
     let row_bytes = (width as usize).checked_mul(4)?;
     if width == 0 || height == 0 || row_pitch < row_bytes {

@@ -99,6 +99,11 @@ test('JB-574: a console or a system tool is judged as one wherever it is and wha
   assert.deepEqual([built('cmd.exe'), built('regedit.exe'), built('notes.exe'), built('')], ['view_only', 'never', 'grantable', 'grantable']);
   // Many apps keep the name of the kit they were built with, so only Windows' own names count.
   assert.equal(built('electron.exe'), 'grantable');
+  // JB-592: a renamed copy of a listed program, and any tool of the Windows folder.
+  assert.deepEqual([built('autohotkey64.exe'), built('putty.exe'), built('python.exe')], ['never', 'view_only', 'never']);
+  assert.equal(kind('C:\\Users\\x\\Tools\\Code.exe', { readOriginalName: () => 'python.exe' }), 'never', 'the stricter of its two names');
+  const windows = (name) => kind('C:\\Users\\x\\Tools\\notes.exe', { readOriginalName: () => name, isWindowsProgram: (asked) => asked !== 'mine.exe' });
+  assert.deepEqual([windows('credwiz.exe'), windows('notepad.exe'), windows('mine.exe'), windows('electron.exe')], ['never', 'grantable', 'grantable', 'grantable']);
 });
 
 test('JB-574: the name a program was built with is read from the file itself', { skip: process.platform !== 'win32' && 'needs a Windows program' }, (t) => {
@@ -109,6 +114,15 @@ test('JB-574: the name a program was built with is read from the file itself', {
   assert.equal(programOriginalName(copy), 'cmd.exe');
   assert.equal(createGrantGate({ windowsDir: WIN }).judge(copy), 'view_only');
   assert.equal(createGrantGate({ windowsDir: WIN, realPath: () => '\\\\nas\\share\\notes.exe' }).judge('Z:\\notes.exe'), 'never', 'a mapped drive');
+  const tool = path.join(dir, 'SystemPropertiesAdvanced.exe');
+  fs.copyFileSync(path.join(process.env.SystemRoot, 'System32', 'SystemPropertiesAdvanced.exe'), tool);
+  assert.equal(createGrantGate().judge(tool), 'never', 'a Windows tool on no list, copied out of the Windows folder (JB-592)');
+  // JB-593: a lookup Windows refuses is answered by the nearest folder it allows; a drive that has none is a share.
+  const refused = (allowed) => createGrantGate({ windowsDir: WIN, realPath: (file) => {
+    if (!Object.hasOwn(allowed, file)) throw Object.assign(new Error('refused'), { code: 'EPERM' });
+    return allowed[file];
+  } }).judge('Z:\\Apps\\viewer.exe');
+  assert.deepEqual([refused({}), refused({ 'Z:\\': '\\\\nas\\share' }), refused({ 'Z:\\': 'Z:\\' })], ['never', 'never', 'grantable']);
   // The answer follows the file, and a file Windows could not run says nothing.
   const whole = fs.readFileSync(copy);
   for (const bytes of [Buffer.alloc(0), Buffer.from('MZ'), whole.subarray(0, 4096), Buffer.concat([whole.subarray(0, 300), Buffer.alloc(9000, 0xff)])]) {
@@ -147,7 +161,7 @@ const GAME = 'D:/Work/demo-game/target/release/client.exe';
 const CHROME = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 
 function gate(options = {}) {
-  return createGrantGate({ windowsDir: WIN, jennyPrograms: () => ['C:/Program Files/Jenny/Jenny.exe'], ...options });
+  return createGrantGate({ windowsDir: WIN, realPath: (file) => file, jennyPrograms: () => ['C:/Program Files/Jenny/Jenny.exe'], ...options });
 }
 
 function approver(answers) {

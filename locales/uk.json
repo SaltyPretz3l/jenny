@@ -20610,5 +20610,8 @@
   "team.turn.why.unknown": "Щось пішло не так на хості. Надішліть знову або перегляньте «Подробиці».",
   "team.update.cancelledNothing": "Оновлення зупинено. Нічого не надійшло.",
   "team.update.skipped": "Досі не скопійовано, як ви вибрали під час імпорту: {names}.",
-  "workspace.rootNudge.ownFiles": "Файли, які створює Jenny, залишаються з цим чатом, а не в папці проєкту."
+  "workspace.rootNudge.ownFiles": "Файли, які створює Jenny, залишаються з цим чатом, а не в папці проєкту.",
+  "main.workspaceGit.repositoryFilter": "Власні налаштування Git цього проєкту вказують програму, яка запускається для його файлів, тому Jenny не виконала цей крок. Щоб дозволити програму, задайте її у своїх глобальних налаштуваннях Git.",
+  "team.activity.questionDeclined": "{actor} відхиляє запитання Jenny в «{conversation}»",
+  "team.activity.questionDeclinedHere": "{actor} відхиляє запитання Jenny"
 }

@@ -20137,5 +20137,8 @@
   "team.turn.why.unknown": "Un problème est survenu sur l’hôte. Renvoyez, ou consultez les Détails.",
   "team.update.cancelledNothing": "La mise à jour a été arrêtée. Rien n’était arrivé.",
   "team.update.skipped": "Toujours pas copiés, comme vous l’avez choisi à l’importation : {names}.",
-  "workspace.rootNudge.ownFiles": "Les fichiers créés par Jenny restent avec ce chat, pas dans un dossier de projet."
+  "workspace.rootNudge.ownFiles": "Les fichiers créés par Jenny restent avec ce chat, pas dans un dossier de projet.",
+  "main.workspaceGit.repositoryFilter": "Les réglages Git propres à ce projet désignent un programme à exécuter sur ses fichiers ; Jenny n'a donc pas effectué cette étape. Pour autoriser ce programme, configurez-le dans vos réglages Git globaux.",
+  "team.activity.questionDeclined": "{actor} a ignoré la question de Jenny dans « {conversation} »",
+  "team.activity.questionDeclinedHere": "{actor} a ignoré la question de Jenny"
 }

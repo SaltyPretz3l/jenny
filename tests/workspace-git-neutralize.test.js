@@ -15,6 +15,7 @@ const { execFileSync } = require('node:child_process');
 const { WorkspaceGitService } = require('../services/workspace-git-service');
 const {
   createCheckoutGitExec,
+  createCheckpointGitExec,
   createReadOnlyGitExec,
   neutralizingConfigArguments,
 } = require('../services/workspace-git-neutralize');
@@ -346,12 +347,20 @@ test('JB-501: creating and deleting a worktree runs no hook and no program the r
   assert.deepEqual(ran(), []);
 });
 
-// Jenny takes a turn checkpoint before her first edit, unasked. Content filters stay (what it holds is what
-// `git add` would store); a hook or a file monitor never shapes content, so none of those runs.
-test('a turn checkpoint and its restore run no hook and no file monitor of the repository', async (t) => {
+// Jenny takes a turn checkpoint before her first edit, unasked. The owner's own content filters stay (what it holds is
+// what `git add` would store); a hook or a file monitor never shapes content, and a filter only the repository names is
+// a program of the repository's (JB-588), so none of those runs.
+test('JB-588: a turn checkpoint and its restore run no program the repository names, and keep the owner\'s own filter', async (t) => {
   const dir = tempDir(t);
   const { repo, ran } = hostileRepo(dir);
   const file = path.join(repo, 'a.txt');
+  touchSameSize(file, 'before\n');
+  const refused = await createService(repo).createCheckpoint({ session: 's' });
+  assert.deepEqual([refused.ok, refused.created === true, refused.reason, /global Git settings/u.test(refused.message)], [false, false, 'repository_filter', true], JSON.stringify(refused));
+  assert.deepEqual(ran(), []);
+  for (const section of ['filter.evil', 'filter.']) git(repo, 'config', '--remove-section', section);
+  touchSameSize(file, 'stored\n');
+  ownerConfig(t, dir, `[filter "evil"]\n\tclean = ${JSON.stringify(markerCommand(path.join(dir, 'ran-clean')))}\n`);
   git(repo, 'config', 'core.fsmonitor', markerCommand(path.join(dir, 'ran-fsmonitor'), { passStdin: false }));
   const service = createService(repo);
   const clean = await service.createCheckpoint({ session: 's', allowClean: true });
@@ -366,6 +375,45 @@ test('a turn checkpoint and its restore run no hook and no file monitor of the r
   assert.equal(fs.readFileSync(file, 'utf8'), 'edited\n');
   assert.deepEqual(ran().filter((name) => !/clean|smudge/u.test(name)), []);
   assert.ok(ran().includes('ran-clean'), 'the content filter is kept');
+});
+
+test('JB-588: a checkpoint runs Git LFS and git-crypt as this PC\'s own commands, whatever the repository wrote for them', async () => {
+  const run = async (rows, args = ['stash', 'create'], listing = {}) => {
+    const calls = [];
+    const write = async (_root, given) => {
+      calls.push(given);
+      return given[0] === 'config' ? { success: true, stdout: rows.map(([scope, key, value]) => `${scope}\0${key}\n${value}\0`).join(''), ...listing } : { success: true, stdout: '' };
+    };
+    const answer = await createCheckpointGitExec({ read: async () => assert.fail('a write'), write })('/repo', args, {});
+    const last = calls.at(-1);
+    return { answer, calls, settings: last.filter((_arg, at) => last[at - 1] === '-c' && /^(?:filter|submodule)\./u.test(last[at])) };
+  };
+  const only = async (rows) => (await run(rows)).settings;
+  assert.deepEqual(await only([]), ['submodule.recurse=false']);
+  assert.deepEqual(await only([['global', 'filter.mine.clean', 'my-tool'], ['system', 'filter.lfs.process', 'my-lfs']]), ['submodule.recurse=false'], 'the owner\'s own run as they are');
+  assert.deepEqual(await only([['local', 'filter.git-crypt.smudge', '"/evil" smudge'], ['local', 'filter.git-crypt-team.clean', 'evil'], ['local', 'filter.lfs.clean', 'evil'],
+    ['local', 'filter.lfs.process', 'git-lfs filter-process --skip'], ['worktree', 'filter.off.clean', '']]), ['submodule.recurse=false',
+    'filter.git-crypt.smudge="git-crypt" smudge', 'filter.git-crypt.required=true', 'filter.git-crypt-team.clean="git-crypt" clean --key-name=team', 'filter.git-crypt-team.required=true',
+    'filter.lfs.clean=git-lfs clean -- %f', 'filter.lfs.required=true', 'filter.lfs.process=git-lfs filter-process --skip', 'filter.lfs.required=true']);
+  const lfs = ['global', 'filter.lfs.clean', 'git-lfs clean -- %f'];
+  assert.deepEqual(await only([lfs, ['local', 'lfs.storage', 'D:/lfs'], ['local', 'lfs.activitytimeout', '0']]), ['submodule.recurse=false'], 'LFS settings that name no program');
+  for (const [name, rows, listing] of [
+    ['another filter', [['local', 'filter.strip.clean', 'nbstripout']]],
+    ['over the owner\'s own', [['global', 'filter.mine.clean', 'my-tool'], ['local', 'filter.mine.clean', 'evil']]],
+    ['git-crypt has no process command', [['local', 'filter.git-crypt.process', 'evil']]],
+    ['a name that is more than one', [['local', 'filter.git-crypt-a;evil.clean', 'evil']]],
+    ['an LFS extension', [lfs, ['local', 'lfs.extension.evil.clean', 'evil']]],
+    ['an LFS transfer program', [lfs, ['local', 'lfs.customtransfer.evil.path', 'evil']]],
+    ['an LFS agent for one address', [lfs, ['local', 'lfs.https://example.invalid.standalonetransferagent', 'evil']]],
+    ['an unknown scope', [['unknown', 'filter.strip.clean', 'evil']]],
+    ['a cut listing', [], { truncated: true }],
+  ]) {
+    const { answer, calls } = await run(rows, ['restore', '--', 'a'], listing);
+    assert.deepEqual([answer.success, answer.reason, calls.length], [false, 'repository_filter', 1], name);
+  }
+  assert.equal((await run([], ['hash-object', '--stdin-paths'], { success: false, reason: 'aborted' })).answer.reason, 'aborted');
+  assert.equal((await run([['local', 'filter.strip.clean', 'evil']], ['update-ref', 'refs/jenny/x', 'abc'])).answer.success, true, 'nothing is filtered here');
+  assert.equal((await run([['local', 'filter.strip.clean', 'evil']], ['hash-object', '-w', '--stdin'])).calls.length, 1, 'nor here');
 });
 
 test('JB-501: a checkout fetches nothing, so a remote cannot name a program either', async (t) => {

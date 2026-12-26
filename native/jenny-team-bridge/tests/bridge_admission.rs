@@ -45,8 +45,9 @@ async fn one_source_flood_leaves_a_member_able_to_connect() {
     limits["max_handshakes_per_source"] = json!(4);
     let (mut host, host_public, addresses) = start_host(&http, &random32(), limits).await;
     let at = ipv4_address(&addresses);
+    let source = other_loopback_source().await;
     let (_proxy, mut flood) =
-        stalled_flood(&host_public, at, other_loopback_source().await, 200).await;
+        stalled_flood(&host_public, address_for(&addresses, source), source, 200).await;
 
     // The stall holds before the member dials and none of its handshakes has finished (no
     // admit line). JB-237: the source holds only its share of the 6 slots in flight (one), and
@@ -174,13 +175,9 @@ async fn handshakes_past_the_cap_are_counted_in_the_summary() {
     let mut limits = host_limits();
     limits["max_handshakes"] = json!(1);
     let (mut host, host_public, addresses) = start_host(&http, &random32(), limits).await;
-    let (_proxy, mut flood) = stalled_flood(
-        &host_public,
-        ipv4_address(&addresses),
-        other_loopback_source().await,
-        3,
-    )
-    .await;
+    let source = other_loopback_source().await;
+    let (_proxy, mut flood) =
+        stalled_flood(&host_public, address_for(&addresses, source), source, 3).await;
     let summary = host
         .wait_for("a handshake_cap count", |line| {
             is_summary(line) && line["fields"]["handshake_cap"].as_u64().unwrap_or(0) > 0
