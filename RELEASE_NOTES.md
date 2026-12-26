@@ -82,6 +82,33 @@ through JB-602.
 - Team was tested with a simulated second PC, not on two physical machines.
   Installed upgrades with an existing Windows profile, Git sign-in windows and
   installation on Apple Silicon hardware remain unverified.
+- The tagged release workflow built and verified all three platforms. Its first
+  attempt stopped on one Linux test and on GitHub having no free Mac machine;
+  the rerun of the same commit passed. [Tagged release workflow](https://github.com/SaltyPretz3l/jenny/actions/runs/51900950018)
+- Known issue, also in 1.14.5: a Team host that maps a router port can miss
+  announcing its internet address when the router answers almost at once. It is
+  rare, and fixed for the next version.
+
+### Download checksums
+
+Published 2026-12-26 from public `2fb5722c` and private `93037334f` (tag `v1.15.0`).
+
+<!-- JENNY_RELEASE_SHA256_MANIFEST_START -->
+| File | SHA256 |
+| --- | --- |
+| dist/Jenny-Setup-x64.exe | 1c8614506ce9fa22c2bbb4981ce09241023fb0a644b45f686f9a5c2d35d0c3b3 |
+| dist/Jenny-Setup-x64.exe.blockmap | c14ae970d616dd318530645f76203dd11e4a420833f0411c4d15de85d443e3fe |
+| dist/Jenny-amd64.deb | 076a857919a2fc06c3388ee021e29849c92894dc93d4763ea1bc521b9e430475 |
+| dist/Jenny-arm64.dmg | 2fc0a437737482b17b02b34c32f3092faeef24645197db2ae56fb8c2d8bda04e |
+| dist/Jenny-arm64.zip | d49504d19d27d858401c826949223e589e9cbdc38919a44409fdc6e0a3c036f5 |
+| dist/Jenny-x86_64.AppImage | 7fb3fa68001f3c2add7b3b78ea427d529e2d62d9d0dfc9534d7df6a83cc0a2b7 |
+| dist/SHA256SUMS-linux.txt | 6495c1a26b17cd7022bdf5cef8eeb4113e80873b5f33f2073e5230787a537813 |
+| dist/SHA256SUMS-mac.txt | 19020be00f311e7a4f8ad11f78cf1e64af6ece034bf20da81d6979789556d6b4 |
+| dist/SHA256SUMS-windows.txt | 372fd0ac4e59d8be1c2a46d7a4f8fa75f22029c50ae04f24402f87635f628aab |
+| dist/latest-linux.yml | 26da3e3b3a976d3a6901788b68a370bd60f160d0223d8e3b59af085b303ba5e1 |
+| dist/latest-mac.yml | 69fe473797543f10714176f84aee4ba4a87efc4be6c106ba960e5c2ec6669920 |
+| dist/latest.yml | 4313954472d22210372fada0d161ea4c87b48104348f39d17889a23b3b72c99b |
+<!-- JENNY_RELEASE_SHA256_MANIFEST_END -->
 
 ## 1.14.5 - 2026-12-19
 
@@ -125,7 +152,6 @@ the December reliability and security fixes through JB-216.
 
 Published 2026-12-19 from public `74f90fc4` and private `fc7c9bc59` (tag `v1.14.5`).
 
-<!-- JENNY_RELEASE_SHA256_MANIFEST_START -->
 | File | SHA256 |
 | --- | --- |
 | dist/Jenny-Setup-x64.exe | 33eed079d1ed06196a547dfc890ff28079fa4972416b743b7e424e870c32b118 |
@@ -140,7 +166,6 @@ Published 2026-12-19 from public `74f90fc4` and private `fc7c9bc59` (tag `v1.14.
 | dist/latest-linux.yml | 2a57053a7cad964948503f6595ea161dbb757f2fa42a25bf9e380b68de3ca3d3 |
 | dist/latest-mac.yml | 8e757a6a3d42986e97ab85425391d508adef1c0881f07d13e28a0bcfadee79b2 |
 | dist/latest.yml | 6e13b0c9a4f7d4da12edf61c477bbe8684c9d73f6046c0d7670e7dfe9d6cfc17 |
-<!-- JENNY_RELEASE_SHA256_MANIFEST_END -->
 
 ## 1.14.3 - 2026-12-17
 
