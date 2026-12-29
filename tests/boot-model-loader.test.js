@@ -418,7 +418,7 @@ test('F12 & F13: startupModelLoad=false sets defer_engine_probe on desktop, forc
   const desktopService = createBootTestService({ startupModelLoad: false, hostMode: 'desktop' });
   desktopService._deferEngineProbeForInit = true;
   desktopService._deferEngineBindForInit = true;
-  const desktopCfg = buildManagedSidecarConfig(desktopService, { telemetrySettings: {} });
+  const desktopCfg = buildManagedSidecarConfig(desktopService);
   assert.equal(desktopCfg.defer_engine_probe, true);
   assert.equal(desktopCfg.model, '');
 
@@ -426,7 +426,7 @@ test('F12 & F13: startupModelLoad=false sets defer_engine_probe on desktop, forc
   hostedService._deferEngineProbeForInit = true;
   hostedService._deferEngineBindForInit = true;
   hostedService.options.modelEndpoint = { engine: 'openai-compatible', model: 'm1', apiUrl: 'http://127.0.0.1:8033' };
-  const hostedCfg = buildManagedSidecarConfig(hostedService, { telemetrySettings: {} });
+  const hostedCfg = buildManagedSidecarConfig(hostedService);
   assert.equal(hostedCfg.defer_engine_probe, false, 'hosted server must always fail closed');
 });
 

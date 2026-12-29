@@ -295,3 +295,32 @@ test('the facts are one line, and the folded reason opens under its button', () 
   assert.equal(doc.querySelector('[data-approval-why]'), null, 'no stock reason, no button');
   assert.equal(cardLayout.factsMarkup([], '', escapeHtml), '');
 });
+
+test('the dock tells its caller about each card it builds and about what it holds after a change', () => {
+  const link = (markup, ref) => markup.replace('<div class="tool-approval-actions">',
+    `<button type="button" data-approval-explain="${ref}">Explain this</button><div class="tool-approval-actions">`);
+  const extra = [{ callId: 'h1', markup: link(cardMarkup('h1', 'Allow h1?'), 'p-h1') }];
+  const dom = new JSDOM('<!doctype html><body><div class="chat-timeline"></div><div class="composer-wrap"></div></body>');
+  const doc = dom.window.document;
+  const drawn = [];
+  const changed = [];
+  const dock = approvalDock.createApprovalDock({
+    chatTimeline: doc.querySelector('.chat-timeline'), doc, composerWrap: doc.querySelector('.composer-wrap'), extraCards: () => extra,
+    onCardDrawn: (node, held) => drawn.push({ id: node.getAttribute('data-call-id'), connected: node.isConnected, held }),
+    onCardsChanged: (refs) => changed.push(refs),
+  });
+  assert.deepEqual(drawn, [{ id: 'h1', connected: true, held: null }]);
+  assert.deepEqual(changed, [['p-h1']]);
+  dock.sync();
+  assert.equal(changed.length, 1, 'nothing changed');
+
+  const held = dock.element.querySelector('[data-approval-explain]');
+  held.focus();
+  extra[0] = { callId: 'h1', markup: link(cardMarkup('h1', 'Allow h1 now?'), 'p-h1') };
+  dock.sync();
+  assert.equal(drawn[1].held, held, 'the control that held the keyboard in the card that was replaced');
+  extra.length = 0;
+  dock.sync();
+  assert.deepEqual(changed.at(-1), []);
+  dock.dispose();
+});

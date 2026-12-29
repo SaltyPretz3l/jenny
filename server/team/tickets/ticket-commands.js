@@ -47,6 +47,7 @@ const {
 const PREFIX = 'team.project.tickets.';
 const MINE = 'team.tickets.mine';
 const SOURCES = 'team.tickets.sources';
+const MARKS = new Set(['seen', 'follow'].map((name) => `${PREFIX}${name}`));
 const READS = new Set([...['list', 'get', 'activity', 'seen', 'follow', 'trash'].map((name) => `${PREFIX}${name}`), MINE, SOURCES]);
 const WRITES = new Set(['comment', 'comment_edit', 'comment_delete', 'create', 'update', 'suggestion', 'delete', 'restore'].map((name) => `${PREFIX}${name}`));
 const CHANGED_EVENT = 'team_project_tickets_changed';
@@ -177,8 +178,13 @@ function createTicketCommands({
     if (outcome.change === null) return { ok: true, ticket }; // nothing to change: no write, no event
     ticket.rev += 1;
     ticket.updated_at = nowIso();
-    if (outcome.audit && !audited(outcome.audit, project.projectId, number, by)) return auditFailed();
-    const written = project.put(ticket);
+    // Soft-delete may grow a ticket slightly with the deleted stamp; never trap a full store from deleting.
+    // Audit runs inside `before` after storage/shape checks pass, so a refused write leaves no phantom audit row.
+    const written = project.put(ticket, {
+      by,
+      bypassCap: outcome.change === 'deleted',
+      before: outcome.audit ? () => (audited(outcome.audit, project.projectId, number, by) ? null : auditFailed()) : undefined,
+    });
     if (!written.ok) return written;
     announce({ projectId: project.projectId, number, rev: ticket.rev, change: outcome.change, by, told: outcome.told });
     log('INFO', 'team_tickets.changed', { project_id: project.projectId, number, rev: ticket.rev, change: outcome.change });
@@ -223,7 +229,7 @@ function createTicketCommands({
       const ticket = newTicket({ projectId: project.projectId, number, ...fields, source }, who);
       told = setAssignee(ticket, assignee, who);
       return ticket;
-    }, prompter === null ? undefined : (number) => (audited({ kind: 'ticket_suggestion_accepted', ...prompter }, project.projectId, number, by) ? null : auditFailed()));
+    }, prompter === null ? undefined : (number) => (audited({ kind: 'ticket_suggestion_accepted', ...prompter }, project.projectId, number, by) ? null : auditFailed()), { by });
     if (!made.ok) return made;
     announce({ projectId: project.projectId, number: made.ticket.number, rev: 1, change: 'created', by, told: toldAll(told, 'assigned') });
     log('INFO', 'team_tickets.changed', { project_id: project.projectId, number: made.ticket.number, rev: 1, change: 'created' });
@@ -249,7 +255,7 @@ function createTicketCommands({
     const got = standingTicket(answer.project, call.params.number);
     if (!got.ok) return got;
     if (change(got.ticket) === false) return { ok: true };
-    return answer.project.put(got.ticket);
+    return answer.project.put(got.ticket, { by: call.actor.member_id });
   }
 
   function ownComment(ticket, seq, by) {
@@ -482,8 +488,8 @@ function createTicketCommands({
     enabled,
     handles: (operation) => READS.has(operation) || WRITES.has(operation),
     isRead: (operation) => READS.has(operation),
-    // The list reads count with the team's other list reads, changes on a counter of their own (team-commands.js).
-    writeLimit: (operation) => WRITES.has(operation),
+    // The list reads count with the team's other list reads; changes and file-writing marks count on the ticket limiter (JB-730).
+    writeLimit: (operation) => WRITES.has(operation) || MARKS.has(operation),
     dispatch, complete,
     /** Work on this (ticket-work.js), the change copies (project-changes-track.js) and Jenny's suggestions (team-collab-host.js). */
     work, noteChange, suggest: proposals.record, mayRead,

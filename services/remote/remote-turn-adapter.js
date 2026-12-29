@@ -12,7 +12,7 @@
 // chat, so a phone cannot reach a chat it cannot see by guessing an id.
 const crypto = require('node:crypto');
 const { remoteError, isRemoteError } = require('./remote-errors');
-const { PHONE_OFF_FAMILIES, usesDesktopOnlyFamily, mayDrivePc } = require('./remote-policy');
+const { PHONE_OFF_FAMILIES, usesDesktopOnlyFamily, activeTurnMayDrivePc, workMayDrivePc } = require('./remote-policy');
 const { NO_AUTHORITY, PC_TOOLS, RAISES_RUN_MODE } = require('./remote-authority');
 const { replayOfLatest, replayOfEdit } = require('./remote-replay');
 const { assertChatStartIpcPayload } = require('../main/ipc-registration/chat-ipc');
@@ -229,7 +229,7 @@ function createRemoteTurnAdapter({
 
   async function steer(actor, params, { authority = NO_AUTHORITY } = {}) {
     const summary = sessionAccess.requireVisible(params.session_id);
-    if (usesDesktopOnlyFamily(summary)) authority.demand(PC_TOOLS, summary.id);
+    if (usesDesktopOnlyFamily(summary) || activeTurnMayDrivePc(backendService, summary.id)) authority.demand(PC_TOOLS, summary.id);
     const ids = Array.isArray(params.attachment_ids) ? params.attachment_ids : [];
     if (!params.text.trim() && ids.length === 0) throw remoteError('invalid_request', 'empty_prompt');
     const prepared = ids.length ? await assets.take(actor, ids, summary.id, { imagesOnly: true }) : null;
@@ -292,9 +292,7 @@ function createRemoteTurnAdapter({
   // Whether the run was saved with the browser or the computer on, whatever the chat's switches say by now. An accepted
   // command has no tools of its own.
   function savedForPc(workId) {
-    let input = null;
-    try { input = backendService.sessionRuntime.store.get(workId).input; } catch { /* unknown counts as yes */ }
-    return input?.kind !== 'command_proposal' && mayDrivePc(input?.request);
+    return workMayDrivePc(backendService, workId, { failClosed: true });
   }
 
   function runtimeRefusal(answer, verb) {

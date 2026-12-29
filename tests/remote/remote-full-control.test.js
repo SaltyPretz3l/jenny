@@ -92,7 +92,7 @@ test('every command has one level, and one without a level cannot load', () => {
     'questions.answer', 'questions.decline', 'remote.bootstrap', 'sessions.create', 'sessions.list', 'sessions.preferences', 'sessions.snapshot']);
   assert.deepEqual(which((need) => need.check), [
     'chats.delete', 'connections.add', 'connections.approve', 'connections.remove', 'connections.test', 'edits.undo', 'files.create', 'files.move', 'files.put',
-    'files.save', 'files.trash', 'full_auto.arm', 'git.commit', 'git.discard', 'git.pull', 'git.push', 'git.switch', 'projects.delete', 'projects.set_folder', 'rules.remove',
+    'files.save', 'files.trash', 'full_auto.arm', 'git.commit', 'git.discard', 'git.fetch', 'git.pull', 'git.push', 'git.stage', 'git.switch', 'projects.delete', 'projects.set_folder', 'rules.remove',
     'team.member.admit', 'team.member.remove', 'team.member.set_role', 'team.project.conversation.delete', 'team.project.delete',
     'team.project.member_set', 'team.project.rules.add', 'team.project.rules.answer',
     'terminal.open', 'terminal.read', 'terminal.resize', 'terminal.write']);

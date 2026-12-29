@@ -52,7 +52,7 @@ const FULL_OPERATIONS = Object.freeze([
   'models.load', 'models.unload', 'models.set_default', 'models.restart_engine',
   'models.download', 'models.download_cancel', 'models.hf_download', 'models.hf_cancel',
   'connections.set_enabled',
-  'git.stage', 'git.unstage', 'git.fetch', 'git.stop',
+  'git.unstage', 'git.stop',
   'terminal.close',
   'memory.update', 'memory.forget', 'memory.undo', 'memory.decide',
   'home.loop_add', 'home.loop_edit', 'home.loop_move', 'home.loop_delete', 'home.note_save',
@@ -81,8 +81,8 @@ const CHECKED_OPERATIONS = Object.freeze([
   'connections.test', 'connections.approve', 'connections.add', 'connections.remove',
   'rules.remove',
   'files.save', 'files.create', 'files.move', 'files.trash', 'files.put', 'edits.undo',
-  // A commit runs the repository's hooks, a program on the PC (JB-514).
-  'git.commit',
+  // Commit runs repo hooks (JB-514); fetch runs hooks, helpers and sshCommand; stage runs clean filters (JB-729).
+  'git.commit', 'git.fetch', 'git.stage',
   // Each may change files of the project; the last sends work away.
   'git.discard', 'git.switch', 'git.pull', 'git.push',
   'terminal.open',

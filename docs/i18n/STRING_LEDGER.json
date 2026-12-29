@@ -2,8 +2,8 @@
   "schema": 1,
   "totals": {
     "pending": 111,
-    "migrated": 23607,
-    "excluded": 18643,
+    "migrated": 23634,
+    "excluded": 18653,
     "by_kind": {
       "config_copy": {
         "pending": 6,
@@ -23,7 +23,7 @@
       "dom_identity": {
         "pending": 0,
         "migrated": 0,
-        "excluded": 7721
+        "excluded": 7730
       },
       "dom_text": {
         "pending": 2,
@@ -53,11 +53,11 @@
       "structural": {
         "pending": 0,
         "migrated": 0,
-        "excluded": 6087
+        "excluded": 6088
       },
       "translation": {
         "pending": 0,
-        "migrated": 23330,
+        "migrated": 23357,
         "excluded": 0
       }
     },
@@ -74,8 +74,8 @@
       },
       "renderer/chat": {
         "pending": 20,
-        "migrated": 4002,
-        "excluded": 3702
+        "migrated": 4031,
+        "excluded": 3712
       },
       "renderer/features/setup-scenes": {
         "pending": 0,
@@ -84,7 +84,7 @@
       },
       "renderer/features": {
         "pending": 68,
-        "migrated": 5836,
+        "migrated": 5835,
         "excluded": 4905
       },
       "renderer/shared": {
@@ -109,7 +109,7 @@
       },
       "services": {
         "pending": 0,
-        "migrated": 421,
+        "migrated": 420,
         "excluded": 1671
       }
     }
@@ -11677,6 +11677,14 @@
       "disposition": "migrated"
     },
     {
+      "id": "renderer/chat/renderer-approval-card-layout.js|translation|1734e7c01e6e|1",
+      "file": "renderer/chat/renderer-approval-card-layout.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Explain this",
+      "disposition": "migrated"
+    },
+    {
       "id": "renderer/chat/renderer-approval-card-layout.js|translation|19e352c8290d|1",
       "file": "renderer/chat/renderer-approval-card-layout.js",
       "kind": "translation",
@@ -11757,6 +11765,14 @@
       "disposition": "migrated"
     },
     {
+      "id": "renderer/chat/renderer-approval-card-layout.js|translation|d5204784fb77|1",
+      "file": "renderer/chat/renderer-approval-card-layout.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Ask Jenny what this does, what it affects and what happens if you allow it",
+      "disposition": "migrated"
+    },
+    {
       "id": "renderer/chat/renderer-approval-card-layout.js|translation|f0094cb60c43|1",
       "file": "renderer/chat/renderer-approval-card-layout.js",
       "kind": "translation",
@@ -11834,6 +11850,14 @@
       "kind": "dom_identity",
       "via": "template",
       "text": "[data-approval-dock-nav=\"{expr}\"]",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/chat/renderer-approval-dock.js|dom_identity|30000763170d|1",
+      "file": "renderer/chat/renderer-approval-dock.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": "[data-approval-explain]",
       "disposition": "excluded:dom_identity"
     },
     {
@@ -12146,6 +12170,286 @@
       "kind": "translation",
       "via": "literal",
       "text": "Edit {index} of {count}",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/chat/renderer-approval-explain.js|dom_identity|108ec23a9a58|1",
+      "file": "renderer/chat/renderer-approval-explain.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": "[data-approval-explain-control=\"stop\"]",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/chat/renderer-approval-explain.js|dom_identity|2f101bb5eaac|1",
+      "file": "renderer/chat/renderer-approval-explain.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": ".approval-gap-row",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/chat/renderer-approval-explain.js|dom_identity|2f101bb5eaac|2",
+      "file": "renderer/chat/renderer-approval-explain.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": ".approval-gap-row",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/chat/renderer-approval-explain.js|dom_identity|62511323483e|1",
+      "file": "renderer/chat/renderer-approval-explain.js",
+      "kind": "dom_identity",
+      "via": "template",
+      "text": "[data-approval-explain-control=\"{expr}\"]",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/chat/renderer-approval-explain.js|dom_identity|62511323483e|2",
+      "file": "renderer/chat/renderer-approval-explain.js",
+      "kind": "dom_identity",
+      "via": "template",
+      "text": "[data-approval-explain-control=\"{expr}\"]",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/chat/renderer-approval-explain.js|dom_identity|7983535ee498|1",
+      "file": "renderer/chat/renderer-approval-explain.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": ":scope > .tool-approval-scope-note, :scope > .tool-approval-actions",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/chat/renderer-approval-explain.js|dom_identity|e80d2ea32984|1",
+      "file": "renderer/chat/renderer-approval-explain.js",
+      "kind": "dom_identity",
+      "via": "template",
+      "text": ".approval-gap-row {expr}",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/chat/renderer-approval-explain.js|dom_identity|f8de9bd9b719|1",
+      "file": "renderer/chat/renderer-approval-explain.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": ".tool-approval-block",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/chat/renderer-approval-explain.js|translation|014934c1c58a|1",
+      "file": "renderer/chat/renderer-approval-explain.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Read the first part of this request and the last few steps · {model} on this PC · Only you see this, and it is not added to the chat.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/chat/renderer-approval-explain.js|translation|042c862e4467|1",
+      "file": "renderer/chat/renderer-approval-explain.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Try again",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/chat/renderer-approval-explain.js|translation|10566fbc3e4e|1",
+      "file": "renderer/chat/renderer-approval-explain.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "(Jenny can’t use a team model to explain this)",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/chat/renderer-approval-explain.js|translation|3148f38e6c22|1",
+      "file": "renderer/chat/renderer-approval-explain.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "(This chat’s model isn’t loaded, so Jenny can’t explain this now)",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/chat/renderer-approval-explain.js|translation|34d8b60fe253|1",
+      "file": "renderer/chat/renderer-approval-explain.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Hide",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/chat/renderer-approval-explain.js|translation|387c47ffd791|1",
+      "file": "renderer/chat/renderer-approval-explain.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Jenny’s explanation",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/chat/renderer-approval-explain.js|translation|387c47ffd791|2",
+      "file": "renderer/chat/renderer-approval-explain.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Jenny’s explanation",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/chat/renderer-approval-explain.js|translation|6ae054f00c4e|1",
+      "file": "renderer/chat/renderer-approval-explain.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "(a helper is using the model)",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/chat/renderer-approval-explain.js|translation|71322d6720fc|1",
+      "file": "renderer/chat/renderer-approval-explain.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Jenny can’t use a team model to explain this.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/chat/renderer-approval-explain.js|translation|7e2af5ef13dc|1",
+      "file": "renderer/chat/renderer-approval-explain.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Force local is on, so a cloud model can’t explain this.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/chat/renderer-approval-explain.js|translation|8720d18f2d25|1",
+      "file": "renderer/chat/renderer-approval-explain.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "A helper is using the model. Try again when it is done.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/chat/renderer-approval-explain.js|translation|8bc8c3c60179|1",
+      "file": "renderer/chat/renderer-approval-explain.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Jenny is writing an explanation",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/chat/renderer-approval-explain.js|translation|959f062634f6|1",
+      "file": "renderer/chat/renderer-approval-explain.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Read this request and the last few steps · {model} at {provider} · Only you see this, and it is not added to the chat.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/chat/renderer-approval-explain.js|translation|9e253470c876|1",
+      "file": "renderer/chat/renderer-approval-explain.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Stop",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/chat/renderer-approval-explain.js|translation|aa1006383b28|1",
+      "file": "renderer/chat/renderer-approval-explain.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Read this request and the last few steps · {model} on this PC · Only you see this, and it is not added to the chat.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/chat/renderer-approval-explain.js|translation|b8ab554997b6|1",
+      "file": "renderer/chat/renderer-approval-explain.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "(another chat is using the model)",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/chat/renderer-approval-explain.js|translation|c1949ce3b5a2|1",
+      "file": "renderer/chat/renderer-approval-explain.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "What it affects",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/chat/renderer-approval-explain.js|translation|c9a65ba9c9de|1",
+      "file": "renderer/chat/renderer-approval-explain.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "(Force local is on, so a cloud model can’t explain this)",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/chat/renderer-approval-explain.js|translation|ca032b5844df|1",
+      "file": "renderer/chat/renderer-approval-explain.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "What it does",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/chat/renderer-approval-explain.js|translation|cec36da74b19|1",
+      "file": "renderer/chat/renderer-approval-explain.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Jenny couldn’t write an explanation. The request is still waiting for you.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/chat/renderer-approval-explain.js|translation|d6198956ce38|1",
+      "file": "renderer/chat/renderer-approval-explain.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "If you allow it",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/chat/renderer-approval-explain.js|translation|d85d060f2c46|1",
+      "file": "renderer/chat/renderer-approval-explain.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Jenny’s explanation is ready",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/chat/renderer-approval-explain.js|translation|d8df56e3c9f3|1",
+      "file": "renderer/chat/renderer-approval-explain.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "(This chat is locked to this PC, so a cloud model can’t explain this)",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/chat/renderer-approval-explain.js|translation|f047e89b89b3|1",
+      "file": "renderer/chat/renderer-approval-explain.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Read the first part of this request and the last few steps · {model} at {provider} · Only you see this, and it is not added to the chat.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/chat/renderer-approval-explain.js|translation|f6d452d9aaa5|1",
+      "file": "renderer/chat/renderer-approval-explain.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Another chat is using the model. Try again when it is done.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/chat/renderer-approval-explain.js|translation|fce407c57fbe|1",
+      "file": "renderer/chat/renderer-approval-explain.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "This chat is locked to this PC, so a cloud model can’t explain this.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/chat/renderer-approval-explain.js|translation|ffff9953fc55|1",
+      "file": "renderer/chat/renderer-approval-explain.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "This chat’s model isn’t loaded, so Jenny can’t explain this now.",
       "disposition": "migrated"
     },
     {
@@ -15059,6 +15363,14 @@
       "via": "literal",
       "text": "This approval request was already resolved or is no longer active.",
       "disposition": "excluded:invariant"
+    },
+    {
+      "id": "renderer/chat/renderer-chat-approval-card-bindings.js|structural|b615ae777ba8|1",
+      "file": "renderer/chat/renderer-chat-approval-card-bindings.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "approval.explain",
+      "disposition": "excluded:wire"
     },
     {
       "id": "renderer/chat/renderer-chat-approval-card-bindings.js|translation|0c422e1bcf89|1",
@@ -43589,14 +43901,6 @@
       "disposition": "migrated"
     },
     {
-      "id": "renderer/chat/renderer-runtime-refusals.js|translation|d621a5bef613|1",
-      "file": "renderer/chat/renderer-runtime-refusals.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "Force local works only with an installed Ollama model chosen as the local default. Choose one, or turn Force local off in Settings, then send again.",
-      "disposition": "migrated"
-    },
-    {
       "id": "renderer/chat/renderer-runtime-refusals.js|translation|e0b5c2496718|1",
       "file": "renderer/chat/renderer-runtime-refusals.js",
       "kind": "translation",
@@ -43650,6 +43954,14 @@
       "kind": "translation",
       "via": "literal",
       "text": "Reason: {reason}",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/chat/renderer-runtime-refusals.js|translation|f2c8d926fb7a|1",
+      "file": "renderer/chat/renderer-runtime-refusals.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Force local works only with a model on this PC chosen as the local default. Choose one, or turn Force local off in Settings, then send again.",
       "disposition": "migrated"
     },
     {
@@ -142533,6 +142845,14 @@
       "disposition": "migrated"
     },
     {
+      "id": "renderer/features/renderer-offline-utils.js|translation|1640738d5a93|1",
+      "file": "renderer/features/renderer-offline-utils.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Blocks every cloud model. Pick a local model as the local default.",
+      "disposition": "migrated"
+    },
+    {
       "id": "renderer/features/renderer-offline-utils.js|translation|26563efc2a04|1",
       "file": "renderer/features/renderer-offline-utils.js",
       "kind": "translation",
@@ -142586,22 +142906,6 @@
       "kind": "translation",
       "via": "literal",
       "text": "Cancel",
-      "disposition": "migrated"
-    },
-    {
-      "id": "renderer/features/renderer-offline-utils.js|translation|824942e09283|1",
-      "file": "renderer/features/renderer-offline-utils.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "Blocks every cloud model. Not usable with {model} yet: it runs on {engine}.",
-      "disposition": "migrated"
-    },
-    {
-      "id": "renderer/features/renderer-offline-utils.js|translation|9621ad9f32c0|1",
-      "file": "renderer/features/renderer-offline-utils.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "Blocks every cloud model. Pick an Ollama model as the local default.",
       "disposition": "migrated"
     },
     {
@@ -238061,19 +238365,19 @@
       "disposition": "migrated"
     },
     {
-      "id": "renderer/shell/renderer-settings-field-copy.js|translation|20b06b2b099b|1",
-      "file": "renderer/shell/renderer-settings-field-copy.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "Also turns off web search, page fetch, the browser tool, remote MCP servers and downloads. Commands, local extensions, sign-in and update checks may still use the network. It needs an Ollama model as the local default.",
-      "disposition": "migrated"
-    },
-    {
       "id": "renderer/shell/renderer-settings-field-copy.js|translation|21164de54b80|1",
       "file": "renderer/shell/renderer-settings-field-copy.js",
       "kind": "translation",
       "via": "literal",
       "text": "quick capture",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-field-copy.js|translation|2257b3228ee4|1",
+      "file": "renderer/shell/renderer-settings-field-copy.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Also turns off web search, page fetch, the browser tool, remote MCP servers and downloads. Commands, local extensions, sign-in and update checks may still use the network. It needs a model on this PC as the local default.",
       "disposition": "migrated"
     },
     {
@@ -328626,14 +328930,6 @@
       "kind": "translation",
       "via": "literal",
       "text": "Force local inference is on. Jenny will use {model} for model inference.",
-      "disposition": "migrated"
-    },
-    {
-      "id": "services/offline-intelligence-service.js|translation|d90f97aec96c|1",
-      "file": "services/offline-intelligence-service.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "Force local inference cannot use {model} yet: it runs on {engine}. Pick an Ollama model as the local default.",
       "disposition": "migrated"
     },
     {

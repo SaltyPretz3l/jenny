@@ -137,12 +137,12 @@ Workspace `.jenny` removal is a separate option and is off by default. See
 With a local model, inference and desktop conversation storage stay on your
 computer. A configured remote model or approved network tool sends the data
 needed for that request to its endpoint. Browser hosting keeps canonical data
-on the host you configure. There is no telemetry or analytics; crash reporting
-is **opt-in and off by default**. Other network activity includes: model downloads
-you start, tools you enable and approve (web search, web browsing, remote
-MCP servers), an update check you trigger from Settings, and a throttled
-refresh of the bundled model-recommendation catalog (a plain file download
-with no user data attached).
+on the host you configure. There is no telemetry, analytics or crash reporting,
+and no code for them. Other network activity includes: model downloads you start, tools you enable and approve (web search, web browsing, remote
+MCP servers), an update check you trigger from Settings, and one automatic
+download: the model-recommendation list from GitHub, at most once a day (a plain
+file with no user data attached; GitHub sees your IP address). **Force local
+inference** turns that download off.
 
 ### Does Jenny work offline?
 
@@ -150,10 +150,12 @@ Yes, once a model is pulled. The local engines run without a network. Tools
 that need the network (web search, web browsing, remote MCP) fail when it is
 unavailable, and the core chat loop is unaffected. **Settings → Models → Local use**
 (**Force local inference**) forces local inference so optional cloud routes
-(ChatGPT, Codex CLI, and configured API-key providers) are not used, and pauses
-Team and Remote Control. This setting confines inference and peer/remote
-networking; it does not disable all network tools, model downloads or explicit
-update checks.
+(ChatGPT, Codex CLI, and configured API-key providers) are not used. It works
+with Ollama, vLLM, and the llama-server and NInfer models Jenny runs herself. It
+also turns off web search, page fetch, the browser tool, remote MCP servers and
+all model and engine downloads, and pauses Team and Remote Control. It is not a
+firewall: commands, local MCP servers, sign-in and update checks you start can
+still reach the network.
 
 ### Where does Jenny store my data?
 

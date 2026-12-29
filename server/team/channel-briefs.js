@@ -250,7 +250,9 @@ function createChannelBriefs({
     if (refused) return refused;
     const briefs = readAll();
     if (!briefs) return unavailable();
-    if (!briefs.some((brief) => brief.channel_id === channelId)) return invalid();
+    const brief = briefs.find((entry) => entry.channel_id === channelId);
+    // An off brief skips save-time checks, so Run now refuses it too (JB-732).
+    if (!brief || brief.on !== true) return invalid();
     if (pending.has(channelId)) return hostFailure('conflict', 'team_brief_busy', '', true);
     const by = attempt(() => directory.liveActor(deviceId))?.member_id;
     enqueue({ channelId, trigger: 'now', day: localDay(clock()), by: typeof by === 'string' ? by : null });
@@ -417,7 +419,7 @@ function createChannelBriefs({
   async function attemptRun(job) {
     const brief = (readAll() ?? []).find((entry) => entry.channel_id === job.channelId);
     if (!brief || !enabled || disposed || !attempt(pool)) return;
-    if (job.trigger !== 'now' && (brief.on !== true || brief.paused === true)) return; // turned off or paused while it waited
+    if (brief.on !== true || (job.trigger !== 'now' && brief.paused === true)) return; // turned off, or paused while a timer waited
     // 1. The channel still exists and is open.
     if (!channelOpen(brief)) return;
     if (job.trigger !== 'now') update(brief.channel_id, { last_day: job.day });
@@ -507,7 +509,7 @@ function createChannelBriefs({
     if (disposed || !channelOpen(brief)) return false;
     // Saved again, turned off or removed while this run worked: the run ends and posts nothing.
     const current = (readAll() ?? []).find((entry) => entry.channel_id === brief.channel_id);
-    if (!current || current.rev !== brief.rev || (job.trigger !== 'now' && current.on !== true)) return false;
+    if (!current || current.rev !== brief.rev || current.on !== true) return false;
     const readers = audienceOf(brief.channel_id);
     if (readers.size === 0) throw fail('team_brief_source_forbidden');
     if (!setterMay(brief.set_by, brief.channel_id)) {

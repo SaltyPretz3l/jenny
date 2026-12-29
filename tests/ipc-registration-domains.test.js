@@ -115,7 +115,8 @@ const CASES = [
     + ' compaction.getTuning compaction.setTuning chat.getNextTurnContextSummary'],
   [toolsIpc.registerToolIpcHandlers, 'ipcAuthorization', {},
     'tools.list tools.approve tools.buildAcceptedPlan tools.deny tools.getPermissions tools.clearPermission'
-    + ' tools.removePermissionRule tools.listParked tools.answerParked tools.listFileAccessRules'
+    + ' tools.removePermissionRule tools.listParked tools.answerParked tools.explainApproval'
+    + ' tools.cancelApprovalExplain tools.approvalExplainStatus tools.listFileAccessRules'
     + ' tools.pickFileAccessTarget tools.saveFileAccessRule tools.removeFileAccessRule'
     + ' tools.saveFileAccessExclusion tools.removeFileAccessExclusion tools.listProjectToolRules'
     + ' tools.previewProjectToolRule tools.saveProjectToolRule tools.removeProjectToolRule tools.restoreProjectToolRule'],

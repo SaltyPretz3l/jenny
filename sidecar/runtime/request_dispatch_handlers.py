@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, Callable
 from sidecar.ai.engines.catalog import resolve_ollama_base_url
 from sidecar.ai.error_codes import CMP_PROTO_VERSION_MISMATCH
 from sidecar.protocol import (
+    APPROVAL_EXPLAIN_METHOD,
     CHAT_COMPACT_METHOD,
     COMMIT_GENERATE_MESSAGE_METHOD,
     HANDOFF_GENERATE_NOTE_METHOD,
@@ -296,6 +297,12 @@ def _resolve_inference_family_handler(
         )
 
         handler = process_project_recap_method
+    elif method == APPROVAL_EXPLAIN_METHOD:
+        from sidecar.runtime.request_dispatch_approval_explain import (
+            process_approval_explain_method,
+        )
+
+        handler = process_approval_explain_method
     elif method == SKILLS_DRAFT_FROM_CHAT_METHOD:
         from sidecar.runtime.request_dispatch_skill_draft import (
             process_skill_draft_method,

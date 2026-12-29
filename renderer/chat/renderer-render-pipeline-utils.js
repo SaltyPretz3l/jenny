@@ -318,6 +318,8 @@
           return globalThis.rendererApprovalBlock?.resolveApprovalCardState?.(state, ref) || null;
         },
         isApprovalDocked: () => globalThis.rendererChatApprovalCardBindings?.ensureDockFor?.(chatTimeline) === true, // row 206 C11: this pane's dock
+        isApprovalExplainable: () => state?.features?.featureFlags?.approval_explain !== false && typeof globalThis.jennyShell?.tools?.explainApproval === 'function'
+          && globalThis.rendererChatApprovalCardBindings?.ensureDockFor?.(chatTimeline) === true, // row 289: "Explain this"
       })
       : null;
     const {

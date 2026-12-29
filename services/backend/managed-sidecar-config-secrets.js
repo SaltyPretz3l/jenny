@@ -10,7 +10,6 @@ const {
   WEB_SEARCH_PROVIDER_KEY_IDS,
 } = require('./secure-store');
 const {
-  getConfiguredTelemetrySettings,
   getHostedModelEndpoint,
 } = require('./managed-sidecar-config-readers');
 const {
@@ -135,7 +134,7 @@ function getCredentialStoreStatusForLog(secureStore) {
   }
 }
 
-function buildManagedSidecarSecrets(service, { telemetrySettings = null } = {}) {
+function buildManagedSidecarSecrets(service) {
   if (service.hostMode === 'server') {
     const endpoint = getHostedModelEndpoint(service);
     if (endpoint?.engine !== 'openai-compatible') return {};
@@ -145,26 +144,6 @@ function buildManagedSidecarSecrets(service, { telemetrySettings = null } = {}) 
     return key ? { openai_compatible_api_key: String(key).trim() } : {};
   }
   const secrets = {};
-  if (
-    (telemetrySettings || getConfiguredTelemetrySettings(service)).crashReportingOptIn === true
-    && !forcedLocalInference(service) // a report's exception text can quote a chat
-    && service.secureStore
-    && typeof service.secureStore.getSentryDsn === 'function'
-  ) {
-    try {
-      const dsn = String(service.secureStore.getSentryDsn() || '').trim();
-      if (dsn) {
-        secrets.telemetry_dsn = dsn;
-      }
-    } catch (error) {
-      if (typeof service._emitServiceLog === 'function') {
-        service._emitServiceLog('WARN', 'telemetry.dsn_read_failed', {
-          errorName: String(error?.name || 'Error'),
-          credentialStore: getCredentialStoreStatusForLog(service.secureStore),
-        });
-      }
-    }
-  }
   if (service.currentEngineType === 'chatgpt' && chatgptModelsEnabled(service.configService)
     && service._chatgptLegacyChoicePending !== true && !forcedLocalInference(service)) {
     secrets.chatgpt_access_token = service.chatgptAuthService?.getCachedAccessToken?.() || '';

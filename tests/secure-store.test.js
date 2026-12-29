@@ -80,9 +80,9 @@ test('secure store fails loudly when isSafeStorageReady predicate is missing', (
   assert.equal(status.ready, false);
   assert.equal(status.encryptionAvailable, false);
 
-  assert.throws(() => store.get('sentry_dsn'), /safeStorage is not ready/i);
-  assert.throws(() => store.set('sentry_dsn', 'value'), /safeStorage is not ready/i);
-  assert.throws(() => store.delete('sentry_dsn'), /safeStorage is not ready/i);
+  assert.throws(() => store.get('mcp_auth_token:mcp:remote-tools'), /safeStorage is not ready/i);
+  assert.throws(() => store.set('mcp_auth_token:mcp:remote-tools', 'value'), /safeStorage is not ready/i);
+  assert.throws(() => store.delete('mcp_auth_token:mcp:remote-tools'), /safeStorage is not ready/i);
 });
 
 test('secure store reports encrypted credential storage readiness', () => {
@@ -234,7 +234,7 @@ test('a transient decryption failure neither deletes nor rewrites the ciphertext
       },
     }),
   });
-  store.setSentryDsn('https://synthetic@example.invalid/1');
+  store.setWebSearchProviderKey('brave', 'synthetic-key');
   const before = fs.readFileSync(filePath, 'utf8');
   let writes = 0;
   for (const method of ['write', 'writeImmediate']) {
@@ -242,11 +242,11 @@ test('a transient decryption failure neither deletes nor rewrites the ciphertext
     store.store[method] = (...args) => { writes += 1; return original(...args); };
   }
 
-  const error = captureThrown(() => store.getSentryDsn());
+  const error = captureThrown(() => store.getWebSearchProviderKey('brave'));
   assert.equal(error?.code, 'storage_unavailable');
   assert.equal(error.message.includes('synthetic'), false);
   assert.equal(error.message.includes('keychain'), false);
-  assert.equal(store.getSentryDsn(), 'https://synthetic@example.invalid/1');
+  assert.equal(store.getWebSearchProviderKey('brave'), 'synthetic-key');
   assert.equal(writes, 0);
   assert.equal(fs.readFileSync(filePath, 'utf8'), before);
 });
@@ -267,60 +267,54 @@ test('secure store rejects plaintext records and removes them from disk', () => 
   assert.equal(payload.jwt_secret, undefined);
 });
 
-test('secure store keeps Sentry DSN encrypted and exposes only display-safe audit metadata', () => {
-  const dsn = 'https://public@o123.ingest.sentry.io/456';
+test('secure store keeps a token encrypted and stores only display-safe metadata beside it', () => {
+  const plain = 'synthetic-bearer-value';
+  const key = 'mcp_auth_token:mcp:remote-tools';
   const { filePath, store } = createSecureStoreFixture({
-    prefix: 'jenny-secure-store-sentry-dsn-',
+    prefix: 'jenny-secure-store-audit-metadata-',
     nowProvider: () => new Date('2026-05-06T12:00:00.000Z'),
   });
 
-  store.setSentryDsn(dsn);
+  store.setMcpAuthToken('mcp:remote-tools', plain);
 
   const payload = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-  assert.equal(payload.sentry_dsn.encrypted, true);
-  assert.equal(payload.sentry_dsn.secretType, 'sentry_dsn');
-  assert.equal(payload.sentry_dsn.updatedAt, '2026-05-06T12:00:00.000Z');
-  assert.notEqual(payload.sentry_dsn.value, dsn);
-  assert.equal(store.getSentryDsn(), dsn);
+  assert.equal(payload[key].encrypted, true);
+  assert.equal(payload[key].secretType, 'mcp_auth_token');
+  assert.equal(payload[key].updatedAt, '2026-05-06T12:00:00.000Z');
+  assert.notEqual(payload[key].value, plain);
+  assert.equal(store.getMcpAuthToken('mcp:remote-tools'), plain);
 
-  const audit = store.getCredentialAudit();
-  assert.equal(audit.sentryDsn.configured, true);
-  assert.equal(audit.sentryDsn.secretType, 'sentry_dsn');
-  assert.equal(audit.sentryDsn.updatedAt, '2026-05-06T12:00:00.000Z');
-  assert.match(audit.sentryDsn.fingerprint, /^sha256:[0-9a-f]{12}$/);
-  assert.doesNotMatch(JSON.stringify(audit), /public@o123/);
-
-  const status = store.getStatus();
-  assert.equal(status.audit.sentryDsn.configured, true);
-  assert.doesNotMatch(JSON.stringify(status), /public@o123/);
+  assert.match(payload[key].fingerprint, /^sha256:[0-9a-f]{12}$/);
+  assert.doesNotMatch(JSON.stringify(payload), /synthetic-bearer/);
+  assert.doesNotMatch(JSON.stringify(store.getStatus()), /synthetic-bearer/);
 });
 
-test('secure store can clear Sentry DSN while encryption is unavailable after readiness', () => {
+test('secure store can clear a key while encryption is unavailable after readiness', () => {
   const { filePath, store } = createSecureStoreFixture({
-    prefix: 'jenny-secure-store-sentry-clear-unavailable-',
+    prefix: 'jenny-secure-store-clear-unavailable-',
     safeStorage: createSafeStorageStub({
       isEncryptionAvailable: () => false,
     }),
     isSafeStorageReady: () => true,
     seed: {
-      sentry_dsn: {
+      'web_search_provider_key:brave': {
         encrypted: true,
-        value: Buffer.from('encrypted-dsn', 'utf8').toString('base64'),
-        secretType: 'sentry_dsn',
+        value: Buffer.from('encrypted-key', 'utf8').toString('base64'),
+        secretType: 'web_search_provider_key',
       },
     },
   });
 
-  assert.doesNotThrow(() => store.setSentryDsn(''));
+  assert.doesNotThrow(() => store.setWebSearchProviderKey('brave', ''));
 
   const payload = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-  assert.equal(payload.sentry_dsn, undefined);
+  assert.equal(payload['web_search_provider_key:brave'], undefined);
 });
 
-test('secure store clears Sentry DSN without probing encryption availability', () => {
+test('secure store clears a key without probing encryption availability', () => {
   let availabilityProbeCount = 0;
   const { filePath, store } = createSecureStoreFixture({
-    prefix: 'jenny-secure-store-sentry-clear-no-probe-',
+    prefix: 'jenny-secure-store-clear-no-probe-',
     safeStorage: createSafeStorageStub({
       isEncryptionAvailable: () => {
         availabilityProbeCount += 1;
@@ -329,19 +323,19 @@ test('secure store clears Sentry DSN without probing encryption availability', (
     }),
     isSafeStorageReady: () => true,
     seed: {
-      sentry_dsn: {
+      'web_search_provider_key:brave': {
         encrypted: true,
-        value: Buffer.from('encrypted-dsn', 'utf8').toString('base64'),
-        secretType: 'sentry_dsn',
+        value: Buffer.from('encrypted-key', 'utf8').toString('base64'),
+        secretType: 'web_search_provider_key',
       },
     },
   });
 
-  assert.doesNotThrow(() => store.setSentryDsn(''));
+  assert.doesNotThrow(() => store.setWebSearchProviderKey('brave', ''));
 
   const payload = JSON.parse(fs.readFileSync(filePath, 'utf8'));
   assert.equal(availabilityProbeCount, 0);
-  assert.equal(payload.sentry_dsn, undefined);
+  assert.equal(payload['web_search_provider_key:brave'], undefined);
 });
 
 test('secure store round-trips web search provider keys under prefixed key names', () => {
@@ -515,28 +509,6 @@ test('secure store stores MCP auth tokens for distinct secret_refs independently
   const payload = JSON.parse(fs.readFileSync(filePath, 'utf8'));
   assert.ok(payload['mcp_auth_token:mcp:remote-tools']);
   assert.ok(payload['mcp_auth_token:mcp:other-server']);
-});
-
-test('secure store audit ignores tampered display metadata', () => {
-  const { store } = createSecureStoreFixture({
-    prefix: 'jenny-secure-store-audit-tamper-',
-    seed: {
-      sentry_dsn: {
-        encrypted: true,
-        value: Buffer.from('ciphertext', 'utf8').toString('base64'),
-        secretType: 'https://public@o123.ingest.sentry.io/456',
-        updatedAt: 'not-a-date',
-        fingerprint: 'https://public@o123.ingest.sentry.io/456',
-      },
-    },
-  });
-
-  const audit = store.getCredentialAudit();
-  assert.equal(audit.sentryDsn.configured, true);
-  assert.equal(audit.sentryDsn.secretType, 'sentry_dsn');
-  assert.equal(audit.sentryDsn.updatedAt, '');
-  assert.equal(audit.sentryDsn.fingerprint, '');
-  assert.doesNotMatch(JSON.stringify(audit), /ingest\.sentry\.io/);
 });
 
 test('the pairing record Remote Control left behind is purged without touching other secrets', () => {

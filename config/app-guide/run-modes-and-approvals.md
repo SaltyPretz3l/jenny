@@ -43,6 +43,17 @@ When several approvals wait in the same turn, a banner offers Allow all once (en
 
 Approval is bound to the exact request. If the tool call, its arguments, the model or the surrounding context changes between the request and your answer, Jenny shows what changed and asks again. Truncated tool arguments are never repaired into a side-effecting call.
 
+### Explain this
+
+Not sure what a request does? Press Explain this on its card. The chat's own model reads the request, your last message and the last few steps, and says in a few plain sentences what the request does, what it affects and what happens if you allow it.
+
+- It runs only when you press it. It cannot allow, deny or change anything, and it never becomes part of the chat.
+- It can be wrong. The card's own facts come from Jenny's app, the explanation comes from the model, and the decision is yours.
+- You do not have to wait for it. Allow or Deny at any time and the explanation stops.
+- It never loads or switches a model. If the chat's model is busy or not loaded, the card says so.
+- With a cloud model, the request is sent to that provider, as the chat itself is. In a locked chat only a model on this PC can explain.
+- Browser and computer-use cards do not offer it.
+
 ### Approvals that wait for you
 
 An approval you do not answer is not lost. After about ten minutes, or at once when a scheduled check or a wake asks while you are away, the turn pauses and the request waits for you:

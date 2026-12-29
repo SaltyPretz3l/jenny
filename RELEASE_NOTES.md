@@ -1,5 +1,58 @@
 # Release Notes
 
+## 1.16.1 - 2026-12-29
+
+Jenny 1.16.1 makes Force local work with llama-server models, removes unused
+crash-reporting code, and adds "Explain this" to permission requests. It also
+tightens Remote Control and Team.
+
+### Changelog
+
+**Features**
+
+- **Explain this.** When Jenny asks for permission, press "Explain this" to read
+  what the request does, what it affects and what happens if you allow it. Only
+  you see the answer, and it is not added to the chat. It can be wrong, so still
+  read the request.
+
+**Reworks**
+
+- **Force local works with llama-server and NInfer.** It accepted only Ollama and
+  vLLM models. Now it also runs a model on a server Jenny starts, including a
+  downloaded model you have not loaded yet. While it is on, prompts for those
+  models go only to a server Jenny started, never to a saved server address.
+- **No crash reporting.** Jenny contained crash-reporting code (Sentry) that was
+  never connected. It is gone, along with its settings. The FAQ now names the one
+  thing Jenny downloads on her own: a model list from GitHub, at most once a day.
+
+**Fixes**
+
+- The line above a draft no longer says "Nothing was saved" for a moment after you
+  allow a new file.
+- With Force local on and Ollama not running, messages no longer wait about two
+  seconds before they start.
+- Fetching and staging from a paired phone ask for a fresh passkey check.
+- A turn that uses the browser or Computer Use stays limited to phones with Full
+  control, even after you switch those tools off in the chat.
+- A page Jenny made can no longer open a WebRTC connection through a nested frame
+  on the phone.
+- Team tickets count toward the project's storage limit, and a daily brief that is
+  switched off no longer runs from "Run now".
+
+### Migration and qualification
+
+- No saved data changes format: sessions stay at 32, usage history at 5, memory at
+  11, shell configuration at 64, tool permissions at 3, and the sidecar
+  `API_VERSION` remains `2026-10-15`. An old crash-reporting choice is dropped when
+  the settings load.
+- Coming from 1.15.0 or earlier, read the 1.16.0 notes below first and back up your
+  profile.
+- Force local was tested with a real llama-server model. NInfer was covered by
+  automated tests only.
+- Windows is the supported desktop platform. Linux x64 and Apple Silicon
+  downloads are experimental. The Windows installer is unsigned, and the Apple
+  Silicon build is not signed or notarized.
+
 ## 1.16.0 - 2026-12-28
 
 Jenny 1.16.0 finds words inside old chats, reads an offline copy of Wikipedia,

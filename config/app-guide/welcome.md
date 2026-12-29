@@ -28,7 +28,7 @@ Next to the Jenny wordmark, a small health indicator shows whether the engine an
 With a local model, inference and your conversation history stay on your computer. Jenny supports Ollama, a managed llama-server, vLLM, and any OpenAI-compatible server you point it at. A local model needs no cloud account and no API key.
 
 - Conversations are stored as local JSON files in Jenny's data folder. Credentials use the operating system's protected storage (Electron safeStorage); the conversation files themselves are not encrypted by it, so protect the profile with your operating system and use the encrypted archive option when you export.
-- There is no telemetry or analytics. Crash reporting is opt-in and off by default.
+- There is no telemetry, analytics or crash reporting.
 
 ## What can leave the machine
 
@@ -38,7 +38,7 @@ Only things you turn on or start yourself:
 - Tools you enable and approve that use the network: web search, fetching pages, and remote MCP servers.
 - Team: hosting or joining a team shares team channels, project chats, files and turns with the team's host and whichever member's PC serves a turn. See team and team-collaboration.
 - Remote Control: when enabled in Settings > Work > Remote Control, paired phones connect to your desktop Jenny over Tailscale, your own private HTTPS address or home Wi-Fi; optional phone alerts use your phone browser's push service or your webhook. See remote-control.
-- Model downloads you start, and an update check you trigger from Settings > System > About. Jenny also does a throttled refresh of its bundled model-recommendation catalog, which is a plain file download with no user data attached.
+- Model downloads you start, and an update check you trigger from Settings > System > About. Jenny also downloads its model-recommendation list from GitHub on its own, at most once a day: a plain file, with no user data attached. Force local inference turns that off.
 
 Settings > Jenny > Models > Local use has Force local inference. When it is on, cloud models and the web tools are blocked, downloads stop, and Team and Remote Control are paused until you turn it off.
 

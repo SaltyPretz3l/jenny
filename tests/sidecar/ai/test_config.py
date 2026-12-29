@@ -258,15 +258,6 @@ def test_parse_runtime_config_reads_model_identity_overlay_enabled_false() -> No
     assert config.model_identity_overlay_enabled is False
 
 
-def test_parse_runtime_config_accepts_crash_reporting_opt_in() -> None:
-    """The Electron-threaded consent key parses as a known field (no
-    ai.config.unknown_keys drift warning for a key we deliberately send)."""
-    assert parse_runtime_config({}).crash_reporting_opt_in is False
-    assert parse_runtime_config({"crash_reporting_opt_in": True}).crash_reporting_opt_in is True
-    # Non-bool fails closed.
-    assert parse_runtime_config({"crash_reporting_opt_in": "yes"}).crash_reporting_opt_in is False
-
-
 def test_parse_runtime_config_preserves_explicit_blank_ollama_model() -> None:
     config = parse_runtime_config(
         {

@@ -272,6 +272,26 @@ test('forced local inference rejects openai-compatible endpoints even when readi
   assert.equal(dispatchCount, 0);
 });
 
+test('forced local inference runs a model of a server Jenny starts, whatever the Ollama catalog says', async () => {
+  for (const selectedManagedEngine of ['llama-server', 'ninfer']) {
+    const calls = [];
+    const service = withActorHarness({
+      isManagedSidecarMode: true,
+      sessionStore: { getSession: () => ({}) },
+      offlineIntelligenceService: {
+        getState: async () => ({
+          mode: 'local_only', preferredLocalModel: 'model.gguf', selectedLocalEngineType: 'openai-compatible',
+          selectedManagedEngine, localCatalog: { available: false }, localChatReady: true, localVisionReady: false,
+        }),
+      },
+      _startManagedSidecarChatStream: (args) => { calls.push(args); return 'LOCAL_STREAM'; },
+    });
+    assert.equal(await startLocalEngineChatStream(service, baseParams({ attachments: [] })), 'LOCAL_STREAM');
+    assert.equal(calls[0].runtimePreferredModel, 'model.gguf');
+    assert.equal(calls[0].runtimePreferredEngineType, 'openai-compatible');
+  }
+});
+
 test('forced local inference rejects stale readiness when the current local catalog probe failed', async () => {
   let dispatchCount = 0;
   const service = withActorHarness({

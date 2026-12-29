@@ -742,34 +742,6 @@ test('shell config service retires the hidden Mermaid preference', () => {
   assert.equal(reloaded.getState().tools.mermaid, undefined);
 });
 
-test('normalizeState reads legacy telemetry consent and drops DSN-shaped metadata', () => {
-  const normalized = normalizeState({
-    telemetry: {
-      crash_reporting_opt_in: true,
-      telemetry_dsn: 'https://public@o123.ingest.sentry.io/456',
-    },
-  });
-
-  assert.deepEqual(normalized.telemetry, {
-    crashReportingOptIn: true,
-  });
-});
-
-test('normalizeState lets canonical telemetry opt-out override legacy opt-in fields', () => {
-  const normalized = normalizeState({
-    crashReportingOptIn: true,
-    crash_reporting_opt_in: true,
-    telemetry: {
-      crashReportingOptIn: false,
-      telemetry_dsn: 'https://public@o123.ingest.sentry.io/456',
-    },
-  });
-
-  assert.deepEqual(normalized.telemetry, {
-    crashReportingOptIn: false,
-  });
-});
-
 test('shell config service persists and normalizes maxBudgetUsd', () => {
   const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-shell-config-max-budget-'));
   trackDirectory(userDataPath);

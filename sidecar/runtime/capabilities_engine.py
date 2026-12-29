@@ -52,7 +52,7 @@ def initialize_second_result(
 ) -> dict[str, Any]:
     """Load the second stack (row 212) and describe its engine only.
 
-    The policy latches, negotiated chat capabilities, helper control, logging, telemetry and owned
+    The policy latches, negotiated chat capabilities, helper control, logging and owned
     process settings are the process's own; they follow the first stack and are left alone here.
     """
     from sidecar.runtime.capabilities import _runtime_initialize_config, initialize_secrets

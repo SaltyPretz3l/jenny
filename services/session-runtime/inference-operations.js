@@ -33,7 +33,8 @@ function refusalReason(error) {
 class InferenceOperations {
   constructor({ lanes, route, requestId, sessionId, authorityRevision, getAuthorityRevision = null, assertCurrent,
     maxOperations = MAX_REQUEST_OPERATIONS, budget = null, initialLease = null,
-    fallbackRoutes = [], helperRoutes = [], assertRouteCurrent = () => {}, background = null } = {}) {
+    fallbackRoutes = [], helperRoutes = [], assertRouteCurrent = () => {}, background = null,
+    holderSessionId = null } = {}) {
     // Row 179: a cloud turn's delegate children may run on one local helper
     // route. It never widens a local turn, and it never shadows the primary.
     const helpersValid = Array.isArray(helperRoutes) && helperRoutes.length <= 1
@@ -43,7 +44,7 @@ class InferenceOperations {
     if (!lanes || typeof lanes.tryAcquireInference !== 'function'
       || typeof lanes.release !== 'function' || !isRuntimeRoute(route)
       || ![requestId, authorityRevision].every(value => typeof value === 'string' && TOKEN.test(value))
-      || (sessionId !== null && (typeof sessionId !== 'string' || !TOKEN.test(sessionId)))
+      || ![sessionId, holderSessionId].every(value => value === null || (typeof value === 'string' && TOKEN.test(value)))
       || typeof assertCurrent !== 'function' || (budget !== null && (!isInferenceBudget(budget)
         || budget.providerId !== route.provider_id))
       || (initialLease !== null && lanes.ownsInferenceLease?.(initialLease, route) !== true)
@@ -57,6 +58,9 @@ class InferenceOperations {
       throw new TypeError('runtime_inference_binding_invalid');
     }
     Object.assign(this, { lanes, route, requestId, sessionId, authorityRevision, assertCurrent, maxOperations, budget });
+    // The chat the lanes count this under when the wire names none (row 289): a chat that goes first
+    // is not kept waiting behind itself. It grants nothing.
+    this.holderSessionId = sessionId ?? holderSessionId;
     this._getAuthorityRevision = getAuthorityRevision;
     // () -> { group, wake } while this turn is background work (lanes.js), else null; read per request
     // because a helper can move to the background mid-turn.
@@ -81,7 +85,7 @@ class InferenceOperations {
     try {
       this.assertCurrent();
       const admission = this.lanes.tryAcquireInference({ ownerId: this.requestId, route: this.route,
-        sessionId: this.sessionId, background: this._background?.() || null });
+        sessionId: this.holderSessionId, background: this._background?.() || null });
       if (admission.status !== 'granted') return admission;
       lease = admission.lease;
       this.assertCurrent();
@@ -147,7 +151,7 @@ class InferenceOperations {
         this.initialLease = null;
       }
       const admission = this.initialLease ? { status: 'granted', lease: this.initialLease }
-        : this.lanes.tryAcquireInference({ ownerId: this.requestId, route, sessionId: this.sessionId, queue: true,
+        : this.lanes.tryAcquireInference({ ownerId: this.requestId, route, sessionId: this.holderSessionId, queue: true,
           background: this._background?.() || null });
       if (admission.status !== 'granted') {
         this.operations.delete(id);

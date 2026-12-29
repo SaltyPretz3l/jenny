@@ -18,6 +18,7 @@
     ['renderer/chat/renderer-approval-edit-diff.js', 'rendererApprovalEditDiff'],
     ['renderer/chat/renderer-approval-card-layout.js', 'rendererApprovalCardLayout'],
     ['renderer/chat/renderer-helper-approval-card.js', 'rendererHelperApprovalCard'],
+    ['renderer/chat/renderer-approval-explain.js', 'rendererApprovalExplain'], // row 289: "Explain this" on a waiting card
     ['renderer/chat/renderer-approval-dock.js', 'rendererApprovalDock'],
     // Row 206 wave 3: the Session column's Environment, Outputs, Changes and Background tasks; the model resolves it at call time.
     ['renderer/chat/renderer-session-rail-sections.js', 'rendererSessionRailSections'],

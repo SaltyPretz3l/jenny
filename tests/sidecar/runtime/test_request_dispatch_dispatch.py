@@ -26,10 +26,8 @@ from sidecar.ai.routing.loop_events import (
     PhaseStartedEvent,
     ToolCallDeltaEvent,
 )
-from sidecar.runtime import telemetry
 from sidecar.runtime.approval import ApprovalResolution
 from sidecar.runtime.chat_models import ChatRequestError
-from sidecar.runtime.telemetry import TelemetryStatus
 from sidecar.runtime.turn_retry import InnerRetryableTurnError
 
 
@@ -45,21 +43,6 @@ class _RecordingWriter:
     @property
     def methods(self) -> list[str]:
         return [str(m.get("method")) for m in self.messages]
-
-
-# ---------------------------------------------------------------------------
-# FIX 1: telemetry isolation — reset module globals before and after each test
-# so that _apply_telemetry_config tests are order-independent.
-# ---------------------------------------------------------------------------
-
-
-@pytest.fixture(autouse=True)
-def _reset_telemetry_globals(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(telemetry, "_sentry_initialized", False)
-    monkeypatch.setattr(telemetry, "_last_status", TelemetryStatus())
-    yield
-    monkeypatch.setattr(telemetry, "_sentry_initialized", False)
-    monkeypatch.setattr(telemetry, "_last_status", TelemetryStatus())
 
 
 # ---------------------------------------------------------------------------
@@ -469,63 +452,6 @@ def test_validate_chat_send_semantics_correlation_ids_propagated() -> None:
     assert error.request_id == "rq-x"
     assert error.trace_id == "tr-x"
     assert error.session_id == "ss-x"
-
-
-# ---------------------------------------------------------------------------
-# _apply_telemetry_config
-# ---------------------------------------------------------------------------
-
-
-def test_apply_telemetry_config_non_dict_params_returns_status() -> None:
-    status = rd._apply_telemetry_config(None)
-    assert isinstance(status, dict)
-    assert "status" in status
-
-
-def test_apply_telemetry_config_missing_config_returns_status() -> None:
-    status = rd._apply_telemetry_config({"config": "not-a-dict"})
-    assert isinstance(status, dict)
-    assert "status" in status
-
-
-def test_apply_telemetry_config_opt_out_disables_telemetry() -> None:
-    status = rd._apply_telemetry_config(
-        {
-            "config": {"crash_reporting_opt_in": False, "telemetry_dsn": "https://x@y/1"},
-            "client_version": "9.9.9",
-        }
-    )
-    assert status["initialized"] is False
-    assert status["status"] == "disabled"
-
-
-def test_apply_telemetry_config_opt_in_without_dsn_is_disabled() -> None:
-    # opt_in but DSN missing -> telemetry stays disabled with a failure reason.
-    status = rd._apply_telemetry_config(
-        {
-            "config": {"crash_reporting_opt_in": True},
-            "client_version": "1.0.0",
-        }
-    )
-    assert status["initialized"] is False
-    assert status["status"] == "disabled"
-
-
-def test_apply_telemetry_config_reads_dsn_from_secrets_over_config() -> None:
-    # secrets.telemetry_dsn takes precedence; opt_out still disables, but the
-    # secrets branch is exercised. An invalid DSN with opt_in is rejected.
-    status = rd._apply_telemetry_config(
-        {
-            "config": {"crash_reporting_opt_in": True, "telemetry_dsn": "config-dsn"},
-            "secrets": {"telemetry_dsn": "not-a-valid-dsn"},
-            "client_version": "2.0.0",
-        }
-    )
-    assert status["initialized"] is False
-    # The secrets DSN must take precedence: the invalid DSN is rejected, not
-    # silently ignored in favour of 'disabled'.  'disabled' here would mean the
-    # precedence check never reached the secrets branch at all.
-    assert status["status"] == "invalid_dsn"
 
 
 # ---------------------------------------------------------------------------

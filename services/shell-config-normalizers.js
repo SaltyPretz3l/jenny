@@ -45,9 +45,6 @@ const DEFAULT_TIPS = Object.freeze({
   historyByTipId: {},
 });
 const DEFAULT_TOOLS = DEFAULT_TOOL_SETTINGS;
-const DEFAULT_TELEMETRY = Object.freeze({
-  crashReportingOptIn: false,
-});
 const DEFAULT_FEATURE_OVERRIDES = Object.freeze({});
 // Memory v2 (row 58): global saving/recall switches. A missing section is
 // normal (no CONFIG_VERSION bump); the retired v41 captureSuggestions drops.
@@ -185,31 +182,6 @@ function normalizeWorkspaceRoot(value) {
 
 function hasOwnConfigField(source, key) {
   return Object.prototype.hasOwnProperty.call(source, key);
-}
-
-function normalizeTelemetrySettings(value = undefined, legacyState = {}) {
-  const hasSource = value && typeof value === 'object' && !Array.isArray(value);
-  const source = hasSource ? value : {};
-  if (hasOwnConfigField(source, 'crashReportingOptIn')) {
-    return {
-      crashReportingOptIn: source.crashReportingOptIn === true,
-    };
-  }
-  if (hasOwnConfigField(source, 'crash_reporting_opt_in')) {
-    return {
-      crashReportingOptIn: source.crash_reporting_opt_in === true,
-    };
-  }
-  if (hasSource) {
-    return {
-      crashReportingOptIn: false,
-    };
-  }
-  return {
-    crashReportingOptIn:
-      legacyState.crashReportingOptIn === true
-      || legacyState.crash_reporting_opt_in === true,
-  };
 }
 
 // Range comes from the engine-tuning schema (the single bounds table) so the
@@ -500,7 +472,6 @@ module.exports = {
   DEFAULT_FEATURE_OVERRIDES,
   DEFAULT_MEMORY,
   DEFAULT_SKILLS,
-  DEFAULT_TELEMETRY,
   DEFAULT_TIPS,
   DEFAULT_TOOLS,
   DEFAULT_WORKSPACE_STATE,
@@ -522,7 +493,6 @@ module.exports = {
   applyMemorySettingsPatch,
   normalizeMemorySettings,
   normalizeSkillSettings,
-  normalizeTelemetrySettings,
   normalizeTipHistoryById,
   normalizeTipsSettings,
   normalizeToolsSettings,

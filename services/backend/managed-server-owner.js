@@ -9,6 +9,7 @@
 // from managed-sidecar-config.js, so that file keeps one concern.
 
 const { sameLocalOrigin } = require('../local-origin');
+const { forcedLocalInference } = require('./api-provider-sidecar-config');
 
 // A managed server's origin while its manager is `ready`, '' otherwise: the
 // sidecar is pointed at NInfer (`http://127.0.0.1:8034`) or Strata (`:8035`)
@@ -31,6 +32,13 @@ function ninferManagedOrigin(service) {
 
 function strataManagedOrigin(service) {
   return readyManagedOrigin(service?.options?.getStrataManager?.() || null);
+}
+
+// The origin of the server Jenny runs that takes the endpoint whatever address is saved, '' when none does.
+// llama-server takes it only under Force local: otherwise a saved address stays the user's choice.
+function ownServerOrigin(service) {
+  return strataManagedOrigin(service) || ninferManagedOrigin(service)
+    || (forcedLocalInference(service) ? readyManagedOrigin(service?.options?.getLlamaServerManager?.() || null) : '');
 }
 
 // The manager whose tracked server shares `apiUrl`'s local origin, as
@@ -75,6 +83,7 @@ module.exports = {
   managedServerAlias,
   managedServerApiKey,
   ninferManagedOrigin,
+  ownServerOrigin,
   resolveManagedServerOwner,
   strataManagedOrigin,
 };

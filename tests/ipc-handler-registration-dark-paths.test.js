@@ -372,6 +372,21 @@ describe('approval requests that wait for the owner (row 186)', () => {
       assert.deepEqual([result.ok, result.reason, /^CMP-[A-Z]+-\d{4}$/.test(result.code)], [false, 'unavailable', true], method);
     }
   });
+
+  test('explaining a request forwards only its id, and the backend gets the service its answer paths cancel through', async () => {
+    const backendService = {};
+    const { deps, ipcMain } = buildDeps({ backendService });
+    registerMainIpcHandlers(deps);
+    assert.equal(typeof backendService.approvalExplainService.cancelForRequest, 'function');
+    const calls = [];
+    for (const name of ['explain', 'cancel', 'status']) backendService.approvalExplainService[name] = (...args) => { calls.push([name, ...args]); return { ok: true }; };
+    for (const method of ['tools.explainApproval', 'tools.cancelApprovalExplain', 'tools.approvalExplainStatus']) {
+      assert.deepEqual(await ipcMain.invoke.get(invokeChannel(method))({}, { ref: 'approval_1', decision: 'approve' }), { ok: true });
+    }
+    assert.deepEqual(calls, [['explain', 'approval_1'], ['cancel', 'approval_1'], ['status', 'approval_1']]);
+    backendService.approvalExplainService = null;
+    assert.deepEqual(await ipcMain.invoke.get(invokeChannel('tools.explainApproval'))({}, null), { ok: false, reason: 'feature_disabled' });
+  });
 });
 
 describe('sessions.exportSession handler (lines 228-233)', () => {

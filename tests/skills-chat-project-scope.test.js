@@ -152,7 +152,7 @@ test('Force local with a model it cannot use is named to the person who sent', a
   const result = await new RuntimeApplicationService({ getRuntime: () => runtime }).submit({
     session_id: 'session_1', idempotency_key: 'durable_2', prompt: 'hello',
   });
-  assert.match(describeRuntimeRefusal(result).hint, /Ollama model/);
+  assert.match(describeRuntimeRefusal(result).hint, /model on this PC chosen as the local default/);
 });
 
 test('the slash picker asks for the focused chat scope and refetches when the chat changes', async () => {

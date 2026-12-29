@@ -55,7 +55,6 @@ from sidecar.runtime.server_shutdown import (
 )
 from sidecar.runtime.stack_slot_requests import refuse_unusable_slot
 from sidecar.runtime.subprocess_manager import SubprocessManager
-from sidecar.runtime.telemetry import capture_exception
 
 logger = logging.getLogger(__name__)
 
@@ -354,7 +353,6 @@ def main() -> None:
                 continue
             except Exception as error:
                 logger.exception("fatal error in sidecar main loop")
-                capture_exception(error)
                 message_id = None
                 try:
                     message_id = message.get("id") if isinstance(message, dict) else None

@@ -458,3 +458,48 @@ test('a sidecar that drops mid-command cancels the job once, writes a terminal r
   assert.equal(script.worlds.length, 2);
   assert.equal(script.worlds[1].cancels, 0);
 });
+
+test('JB-731: executeElectronToolRequest refuses a tool switched off mid-turn even without an approval card', async () => {
+  const { SessionExecutionAuthority } = require('../services/backend/session-execution-authority');
+  const { TOOL_ERROR_CODES } = require('../services/backend/error-codes');
+  const captured = { project_id: 'p1', root_path: null, root_id: null, root_revision: 0, device_id: null, inode: null };
+  const authority = new SessionExecutionAuthority({
+    projectAuthority: { captureSession: () => captured, requireCurrent: () => captured },
+    permissionStore: { getSnapshot: () => ({ version: 1, legacy_policies: {}, rules: [] }) },
+    knowledgeService: { getSidecarConfig: () => ({ roots: [] }) },
+    resolveProjectWorkspaceServices: () => ({}),
+  });
+  const binding = authority.captureSession('sess-jb731', {
+    requestId: 'req-jb731',
+    mode: 'auto',
+    toolPreferences: { disabled_tools: [] },
+  });
+  assert.equal(authority.hasLiveTurnWithTools('sess-jb731', ['browser', 'computer']), true);
+  authority.disableToolsForSession('sess-jb731', ['browser', 'computer']);
+  let called = 0;
+  const result = await executeElectronToolRequest({
+    sessionExecutionAuthority: authority,
+    toolExecutor: { executePreApproved: async () => { called += 1; return { isError: false, output: 'ran' }; } },
+  }, {
+    params: { tool_name: 'browser', tool_call_id: 'c1', arguments: { action: 'screenshot' } },
+    sessionId: 'sess-jb731',
+    streamId: 'req-jb731',
+    executionAuthority: binding,
+  });
+  assert.equal(result.success, false);
+  assert.equal(result.error_code, TOOL_ERROR_CODES.POLICY_DENIED);
+  assert.equal(called, 0, 'switched-off tool never reaches executePreApproved');
+  authority.close(binding);
+  assert.equal(authority.hasLiveTurnWithTools('sess-jb731', ['browser', 'computer']), false);
+  // A binding captured with toolPreferences: null while browser/computer are already disabled does not false-positive.
+  const quietAuthority = new SessionExecutionAuthority({
+    projectAuthority: { captureSession: () => captured, requireCurrent: () => captured },
+    permissionStore: { getSnapshot: () => ({ version: 1, legacy_policies: {}, rules: [] }) },
+    knowledgeService: { getSidecarConfig: () => ({ roots: [] }) },
+    resolveProjectWorkspaceServices: () => ({}),
+    resolveSessionDisabledTools: () => ['browser', 'computer'],
+  });
+  const quietBinding = quietAuthority.captureSession('sess-quiet', { requestId: 'req-quiet', mode: 'ask', toolPreferences: null });
+  assert.equal(quietAuthority.hasLiveTurnWithTools('sess-quiet', ['browser', 'computer']), false);
+  quietAuthority.close(quietBinding);
+});

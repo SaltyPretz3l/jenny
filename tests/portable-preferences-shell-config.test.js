@@ -126,7 +126,6 @@ function populatedLiveState() {
     },
     // EXCLUDED values below.
     toolsWorkspaceRoot: 'C:\\fake-root\\workspace',
-    telemetry: { crashReportingOptIn: true },
     setup: { setupComplete: true, steps: { workspaceRoot: 'done' } },
     offlineIntelligence: { mode: 'local_only', preferredLocalModel: 'fake-offline-model' },
     localEngines: {

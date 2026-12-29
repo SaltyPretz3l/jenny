@@ -329,7 +329,6 @@ _STATE_FIELDS: dict[str, Callable[[Any], Any]] = {
     "memory_db_path": _as_nullable_string,
     "background_runtime_root": _as_nullable_string,
     "operation_ledger_root": _as_nullable_string,
-    "crash_reporting_opt_in": partial(_as_bool, default=False),
 }
 
 

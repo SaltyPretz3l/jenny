@@ -40,7 +40,7 @@ function assertClientTakes(operation, params, answer) {
   for (const key of Object.keys(answer)) if (key !== 'request_id') assert.ok(Object.hasOwn(taken, key), `${operation} answers ${key}, which the client drops`);
 }
 
-function createTicketsFixture(t, { env = {}, profile = null, now = START, ticketLimit = null } = {}) {
+function createTicketsFixture(t, { env = {}, profile = null, now = START, ticketLimit = null, listLimit = null, storageLimits = null } = {}) {
   const dir = profile ?? fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-tickets-')));
   if (!profile) t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const cast = createCollabCast();
@@ -66,10 +66,11 @@ function createTicketsFixture(t, { env = {}, profile = null, now = START, ticket
     authorize: cast.authorize, publish, backend: () => backend,
     chat: () => ({ getMessage: (channel, id) => (messages.has(`${channel}/${id}`) ? { ok: true, message: messages.get(`${channel}/${id}`) } : { ok: false }) }),
     channelAudience: (id) => channelAudience(directory, id), sessionAudience: (id) => projectAudience(directory, sessions[id]?.project_id),
-    nameOf: (id) => names[id] ?? null, logger: (level, event, fields) => lines.push([level, event, fields]), clock: () => state.now, env,
+    nameOf: (id) => names[id] ?? null, logger: (level, event, fields) => lines.push([level, event, fields]), clock: () => state.now, env, storageLimits,
   });
   t.after(() => host.dispose());
   const commands = createTeamCommands({ store: { snapshot: () => null, rename: () => null }, invites: { create: () => null }, directory, settings: host.commands,
+    ...(listLimit ? { listLimiter: createRateLimiter(listLimit) } : {}),
     ticketLimiter: createRateLimiter(ticketLimit ?? { ...TEAM_TICKET_LIMIT, limit: 100_000 }) });
   const receipts = new CommandReceipts({ filePath: path.join(dir, `receipts-${process.hrtime.bigint()}.json`), now: () => state.now });
 

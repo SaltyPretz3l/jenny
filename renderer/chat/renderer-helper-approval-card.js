@@ -37,12 +37,12 @@
     return '';
   }
 
-  function cardMarkup(view) {
+  function cardMarkup(view, explainable) {
     const helper = view.helper || {};
     const origin = view.origin && typeof view.origin === 'object' ? view.origin : {};
     const where = whereText(helper);
     return block()?.renderApprovalBlock?.({
-      mode: 'inline', cardState: 'parked', toolCallId: text(view.call_id), toolName: text(view.tool_name), displayToolName: toolNameOf(text(view.tool_name)),
+      mode: 'inline', cardState: 'parked', explainable: explainable === true, toolCallId: text(view.call_id), toolName: text(view.tool_name), displayToolName: toolNameOf(text(view.tool_name)),
       reason: helper.reason, commandText: text(view.preview) === text(view.tool_name) ? '' : view.preview,
       exactApproval: view.exact_approval && typeof view.exact_approval === 'object' ? view.exact_approval : undefined,
       facts: where ? [{ kind: 'helper', label: where }] : [],
@@ -53,7 +53,11 @@
   }
 
   /** What the dock of a chat adds after the chat's own cards: `{ callId, markup }` per waiting helper request. */
-  const dockCards = (state, parentSessionId) => cardsOf(state, parentSessionId).map((view) => ({ callId: text(view.call_id), markup: cardMarkup(view) }));
+  // Row 289: the dock's cards offer "Explain this" under the flag and the bridge; the helper's detail does not.
+  const dockCards = (state, parentSessionId) => {
+    const explainable = state?.features?.featureFlags?.approval_explain !== false && typeof globalThis.jennyShell?.tools?.explainApproval === 'function';
+    return cardsOf(state, parentSessionId).map((view) => ({ callId: text(view.call_id), markup: cardMarkup(view, explainable) }));
+  };
 
   /** Allow or Deny clicked on a card outside a chat pane (the helper's detail). True when the click was one.
       ctx: { windowRef, state, announce, log }. */

@@ -6,7 +6,8 @@ const net = require('node:net');
 const { REMOTE_LIMITS } = require('./remote-limits');
 const { remoteError, toWireError } = require('./remote-errors');
 const { readBodyBytes } = require('../host/http-primitives');
-const { HTML_ARTIFACT_FRAME_CSP, HTML_ARTIFACT_NO_WEBRTC_SCRIPT } = require('../../shared/html-artifact-csp');
+const { HTML_ARTIFACT_FRAME_CSP } = require('../../shared/html-artifact-csp');
+const { PHONE_PAGE_FRAME_GUARD_SCRIPT, hasBlockedFrameTag, neutralizeFrameTags } = require('./remote-page-frame-guard');
 
 const LOOPBACK = '127.0.0.1';
 const COOKIE_HTTPS = '__Host-jenny-remote';
@@ -30,8 +31,9 @@ const PAGE_FRAME_HEADERS = Object.freeze({
   'Content-Security-Policy': `${HTML_ARTIFACT_FRAME_CSP}; sandbox allow-scripts; frame-ancestors 'self'`,
 });
 
-// The page with the script that takes WebRTC away, before any script of its own. It goes after a leading doctype, which
-// must stay first to count. Doctype and comments end where an HTML parser ends them, so no script of the page is passed.
+// The page with the script that takes WebRTC and nested frames away, before any script of its own (JB-722).
+// It goes after a leading doctype, which must stay first to count. Doctype and comments end where an HTML parser
+// ends them, so no script of the page is passed.
 const COMMENT = '<!--(?!-?>)(?:(?!--!?>)[^])*--!?>';
 const LEADING_DOCTYPE = new RegExp(`^(?:\\xef\\xbb\\xbf)?(?:\\s*${COMMENT})*\\s*<!doctype[^>]*>`, 'i');
 
@@ -40,7 +42,10 @@ function pageFrameBody(source) {
   const wide = { fffe: 'utf-16le', feff: 'utf-16be' }[source.toString('hex', 0, 2)];
   const bytes = wide ? Buffer.from(new TextDecoder(wide).decode(source)) : source;
   const at = LEADING_DOCTYPE.exec(bytes.toString('latin1', 0, 4096))?.[0].length || 0;
-  return Buffer.concat([bytes.subarray(0, at), Buffer.from(HTML_ARTIFACT_NO_WEBRTC_SCRIPT), bytes.subarray(at)]);
+  const tail = bytes.subarray(at);
+  const tailText = tail.toString('utf8');
+  const safeTail = hasBlockedFrameTag(tailText) ? Buffer.from(neutralizeFrameTags(tailText), 'utf8') : tail;
+  return Buffer.concat([bytes.subarray(0, at), Buffer.from(PHONE_PAGE_FRAME_GUARD_SCRIPT), safeTail]);
 }
 
 function baseHeaders() {
@@ -156,6 +161,6 @@ function declaredLength(request) {
 }
 
 module.exports = {
-  COOKIE_HTTPS, COOKIE_HTTP, LOOPBACK, PAGE_FRAME_HEADERS, baseHeaders, pageFrameBody, clientAddressOf, cookieNameFor, declaredLength, decodeName,
+  COOKIE_HTTPS, COOKIE_HTTP, LOOPBACK, PAGE_FRAME_HEADERS, PHONE_PAGE_FRAME_GUARD_SCRIPT, baseHeaders, pageFrameBody, clientAddressOf, cookieNameFor, declaredLength, decodeName,
   header, isJsonRequest, parseJsonBody, readBody, readCookie, sendError, sendJson, sessionCookie,
 };

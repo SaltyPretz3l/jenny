@@ -520,7 +520,8 @@
     // buttons stay clickable while the size counts up.
     function syncStrip() {
       const entry = onEditorStage() ? byTabId.get(getIde().activeTabPath) : null;
-      if (!entry || entry.state === 'dismissed') {
+      // A written draft has nothing left to say: it shows only until the real file has opened.
+      if (!entry || entry.state === 'dismissed' || entry.call.phase === 'written') {
         if (strip) strip.classList.add('hidden');
         return;
       }

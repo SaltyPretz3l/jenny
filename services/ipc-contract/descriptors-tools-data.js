@@ -32,6 +32,10 @@ module.exports = Object.freeze({
   'tools.listParked': invokeMethod('tools:list-parked'),
   'tools.answerParked': invokeMethod('tools:answer-parked'),
   'tools.onParkedChanged': subscribeMethod('tools:parked-changed'),
+  // Row 289: what a waiting request does, in Jenny's words. Answers nothing and stores nothing.
+  'tools.explainApproval': invokeMethod('tools:explain-approval'),
+  'tools.cancelApprovalExplain': invokeMethod('tools:cancel-approval-explain'),
+  'tools.approvalExplainStatus': invokeMethod('tools:approval-explain-status'),
   'templates.list': invokeMethod('templates:list'),
   'templates.save': invokeMethod('templates:save'),
   'templates.delete': invokeMethod('templates:delete'),

@@ -142,9 +142,6 @@
           "deviceId": ""
         }
       },
-      "telemetry": {
-        "crashReportingOptIn": false
-      },
       "featureOverrides": {},
       "setup": {
         "seen": false,
@@ -610,9 +607,6 @@
         "dictation": {
           "deviceId": ""
         }
-      },
-      "telemetry": {
-        "crashReportingOptIn": false
       },
       "featureOverrides": {},
       "setup": {
@@ -1085,9 +1079,6 @@
           "deviceId": ""
         }
       },
-      "telemetry": {
-        "crashReportingOptIn": false
-      },
       "featureOverrides": {},
       "setup": {
         "seen": false,
@@ -1535,9 +1526,6 @@
         "dictation": {
           "deviceId": ""
         }
-      },
-      "telemetry": {
-        "crashReportingOptIn": false
       },
       "featureOverrides": {},
       "setup": {
@@ -1990,9 +1978,6 @@
         "dictation": {
           "deviceId": ""
         }
-      },
-      "telemetry": {
-        "crashReportingOptIn": false
       },
       "featureOverrides": {},
       "setup": {
@@ -2466,9 +2451,6 @@
         "dictation": {
           "deviceId": ""
         }
-      },
-      "telemetry": {
-        "crashReportingOptIn": false
       },
       "featureOverrides": {},
       "setup": {
@@ -2947,9 +2929,6 @@
           "deviceId": ""
         }
       },
-      "telemetry": {
-        "crashReportingOptIn": false
-      },
       "featureOverrides": {},
       "setup": {
         "seen": false,
@@ -3390,9 +3369,6 @@
         "dictation": {
           "deviceId": ""
         }
-      },
-      "telemetry": {
-        "crashReportingOptIn": false
       },
       "featureOverrides": {},
       "setup": {
@@ -3838,9 +3814,6 @@
           "deviceId": ""
         }
       },
-      "telemetry": {
-        "crashReportingOptIn": false
-      },
       "featureOverrides": {},
       "setup": {
         "seen": false,
@@ -4268,9 +4241,6 @@
         "dictation": {
           "deviceId": ""
         }
-      },
-      "telemetry": {
-        "crashReportingOptIn": false
       },
       "featureOverrides": {},
       "setup": {
@@ -4702,9 +4672,6 @@
         "dictation": {
           "deviceId": ""
         }
-      },
-      "telemetry": {
-        "crashReportingOptIn": false
       },
       "featureOverrides": {},
       "setup": {
@@ -5142,9 +5109,6 @@
         "dictation": {
           "deviceId": ""
         }
-      },
-      "telemetry": {
-        "crashReportingOptIn": false
       },
       "featureOverrides": {},
       "setup": {
@@ -5587,9 +5551,6 @@
           "deviceId": ""
         }
       },
-      "telemetry": {
-        "crashReportingOptIn": false
-      },
       "featureOverrides": {},
       "setup": {
         "seen": false,
@@ -6014,9 +5975,6 @@
         "dictation": {
           "deviceId": ""
         }
-      },
-      "telemetry": {
-        "crashReportingOptIn": false
       },
       "featureOverrides": {},
       "setup": {

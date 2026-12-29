@@ -422,6 +422,7 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
         return;
       }
       settled = true;
+      service.approvalExplainService?.cancelForRequest(approvalId); // row 289: the reply needs the model
       detachDecision?.();
       _clearTimeout(timeoutId);
       _clearTimeout(graceTimer);
@@ -606,6 +607,7 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
           if (settled || controller.signal.aborted
             || service.pendingToolApprovals.get(approvalId)?.resolve !== finish) return false;
           settled = true;
+          service.approvalExplainService?.cancelForRequest(approvalId);
           _clearTimeout(timeoutId);
           _clearTimeout(graceTimer);
           controller.signal.removeEventListener('abort', handleAbort);

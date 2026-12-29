@@ -147,6 +147,7 @@ function pushToolPermissionUpdate(backendService) {
   }
 }
 
+const explainUnavailable = () => ({ ok: false, reason: 'feature_disabled' });
 const parkedUnavailable = () => ({ ok: false, code: PARKED_APPROVAL_ERROR_CODES.UNAVAILABLE, reason: 'unavailable' });
 
 function registerToolIpcHandlers(ipcMainLike, {
@@ -233,6 +234,10 @@ function registerToolIpcHandlers(ipcMainLike, {
     'tools.answerParked': (_, answer) => (typeof backendService?.answerParkedApproval === 'function'
       ? backendService.answerParkedApproval({ parked_id: answer?.parked_id, decision: answer?.decision })
       : parkedUnavailable()),
+    // Row 289: only the request's id crosses; the service finds the request itself.
+    'tools.explainApproval': (_, request) => backendService?.approvalExplainService?.explain(request?.ref) ?? explainUnavailable(),
+    'tools.cancelApprovalExplain': (_, request) => backendService?.approvalExplainService?.cancel(request?.ref) ?? explainUnavailable(),
+    'tools.approvalExplainStatus': (_, request) => backendService?.approvalExplainService?.status(request?.ref) ?? explainUnavailable(),
     // Row 252: file access rules, Settings only.
     ...fileAccessHandlers({ toolPermissionStore, backendService, pickFile }),
     ...projectToolRuleHandlers({ toolPermissionStore, backendService, mcpDiscoveryService,

@@ -68,7 +68,6 @@ test('a v50 shell-config gains v51 skill policy defaults without losing other st
     toolsWorkspaceRoot: 'C:\\work\\jenny',
     preferredEngineType: 'ollama',
     skills: { bundledEnabled: true, userEnabled: true, projectEnabled: false },
-    telemetry: { crashReportingOptIn: true },
   });
 
   assert.ok(state.version >= 51, `expected version >= 51, got ${state.version}`);
@@ -81,5 +80,4 @@ test('a v50 shell-config gains v51 skill policy defaults without losing other st
   });
   assert.equal(state.toolsWorkspaceRoot, 'C:\\work\\jenny');
   assert.equal(state.preferredEngineType, 'ollama');
-  assert.equal(state.telemetry.crashReportingOptIn, true);
 });

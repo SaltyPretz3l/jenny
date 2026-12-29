@@ -161,6 +161,48 @@ test('managed sidecar preflights Ollama before sending an Ollama-backed chat tur
   );
 });
 
+test('Force local restarts a crashed llama-server before it judges the turn, and sends nothing to a saved address', async () => {
+  for (const outcome of ['recovers', 'stays down', 'dies again while the turn is prepared']) {
+    const recovers = outcome !== 'stays down';
+    let state = 'crashed';
+    let sends = 0;
+    const service = createManagedChatServiceStub({ engineType: 'openai-compatible', model: 'glimmer' });
+    service.currentEngineType = 'openai-compatible';
+    service.currentModel = 'glimmer';
+    service._managedApiUrl = 'http://127.0.0.1:4000/v1';
+    service._resolveModel = async () => 'glimmer';
+    service.offlineIntelligenceService = { getMode: () => 'local_only' };
+    const managed = { enabled: true, lastUsedTag: 'glimmer', perModel: { glimmer: { engine: 'llama-server', modelPath: 'D:/models/glimmer.gguf', tag: 'glimmer' } } };
+    service.configService = { ...(service.configService || {}), getState: () => ({}),
+      getLocalEngines: () => ({ openaiCompatible: { apiUrl: 'http://127.0.0.1:4000/v1', managed } }) };
+    service.options = { ...(service.options || {}), getLlamaServerManager: () => ({
+      getStatus: () => ({ state }),
+      getBaseUrl: () => (state === 'ready' ? 'http://127.0.0.1:8033/v1' : ''),
+      ensureRunning: async () => {
+        // The real manager hands the sidecar the new address before this resolves (managed-server-wiring.js).
+        if (recovers) { state = 'ready'; service._managedApiUrl = 'http://127.0.0.1:8033'; }
+        return { state: recovers ? 'ready' : state, lastError: recovers ? '' : 'still down' };
+      },
+    }) };
+    service.sidecarClient = { connected: true, async chatSend(_params, options = {}) {
+      sends += 1;
+      options.onNotification({ method: 'chat.token', params: { delta: 'Back.' } });
+      options.onNotification({ method: 'chat.done', params: {} });
+      return { status: 'completed' };
+    } };
+    if (outcome.startsWith('dies')) {
+      const log = service._emitServiceLog;
+      service._emitServiceLog = (level, event, ...rest) => { if (event === 'chat.context_assembly_completed') state = 'crashed'; return log.call(service, level, event, ...rest); };
+    }
+    const stream = await startManagedSidecarChatStream(service, buildManagedChatRequest({
+      sessionId: `session_forced_restart_${outcome.replaceAll(' ', '_')}`, prompt: 'Still there?',
+      runtimePreferredModel: 'glimmer', runtimePreferredEngineType: 'openai-compatible',
+    }));
+    await service.activeStreams.get(stream.streamId)?._pendingPromise;
+    assert.equal(sends, outcome === 'recovers' ? 1 : 0, outcome);
+  }
+});
+
 test('managed sidecar fails before context assembly when Ollama preflight cannot recover', async () => {
   const service = createManagedChatServiceStub();
   let chatSendCount = 0;

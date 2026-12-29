@@ -520,3 +520,47 @@ test('a new reply asks the same again; building an accepted plan in Auto needs t
   fx.state.rows = [];
   assert.equal((await refusal(fx.h['chat.regenerate'](PHONE, { session_id: 's1' }, { authority: FULL }))).detail, 'cannot_regenerate');
 });
+
+test('JB-731: a running or parked turn started with browser/computer stays desktop-only after the chat switch is turned off', async () => {
+  const { createRemoteDecisionAdapter } = require('../../services/remote/remote-decision-adapter');
+  const { buildExactApprovalPresentation } = require('../../services/backend/chat-stream-exact-approval');
+  const fx = setup();
+  // Chat switches are OFF now, but the running work was started with browser enabled.
+  fx.sessions.set('s1', { ...fx.sessions.get('s1'), tool_category_overrides: { browser_use: false, computer_use: false } });
+  fx.state.saved = { kind: 'immediate_chat', request: { toolPreferences: { disabled_tools: ['computer'] } } };
+  fx.state.work = [{ work_id: 'w_live', session_id: 's1', status: 'running', revision: 1 }];
+  const steerErr = await refusal(fx.h['chat.steer'](PHONE, { session_id: 's1', text: 'keep going' }));
+  assert.equal(`${steerErr.reason}/${steerErr.detail}`, 'desktop_only/computer_use');
+  // Also enforced on live approvals and parked approvals for a turn saved with PC tools.
+  const exact = buildExactApprovalPresentation('run_command', { command: 'ls' });
+  fx.backend.pendingToolApprovals = new Map([['ap1', {
+    approvalId: 'ap1', streamId: 'st1', sessionId: 's1', callId: 'c1', toolName: 'run_command',
+    toolInput: { command: 'ls' }, summary: 'Run ls', exactApproval: exact, exactApprovalSha256: exact.sha256,
+  }]]);
+  fx.backend.pendingUserQuestions = new Map();
+  fx.backend.approveToolCall = () => true;
+  fx.backend.denyToolCall = () => true;
+  fx.backend.listParkedApprovals = () => ({ ok: true, parked: [{
+    parked_id: 'pk1', kind: 'tool_approval', status: 'parked', session_id: 's1', work_id: 'w_live', call_id: 'pc1',
+    tool_name: 'run_command', preview: 'Run ls', parked_at: 1, expires_at: 9e12,
+    exact_approval: { schema_version: 1, fields: [{ name: 'command', text: 'ls' }], bytes: 2, sha256: 'b'.repeat(64) },
+  }] });
+  fx.backend.answerParkedApproval = async () => ({ ok: true, status: 'denied' });
+  const decisions = createRemoteDecisionAdapter({ backendService: fx.backend, sessionAccess: createSessionAccess({ backendService: fx.backend }) });
+  const pending = decisions.listPending('s1');
+  assert.equal(pending.approvals[0].can_allow, false);
+  assert.equal(pending.parked[0].can_allow, false);
+  const liveErr = await refusal(decisions.handlers['approval.resolve'](PHONE, {
+    session_id: 's1', stream_id: 'st1', approval_id: 'ap1', call_id: 'c1', decision_revision: pending.approvals[0].decision_revision,
+    input_digest: pending.approvals[0].input_digest, decision: 'approve_once',
+  }));
+  assert.equal(`${liveErr.reason}/${liveErr.detail}`, 'desktop_only/computer_use');
+  const parkedErr = await refusal(decisions.handlers['parked.resolve'](PHONE, {
+    parked_id: 'pk1', call_id: 'pc1', input_digest: 'b'.repeat(64), decision: 'approve_once',
+  }));
+  assert.equal(`${parkedErr.reason}/${parkedErr.detail}`, 'desktop_only/computer_use');
+  // Deny still works from a standard phone.
+  assert.equal((await decisions.handlers['parked.resolve'](PHONE, {
+    parked_id: 'pk1', call_id: 'pc1', input_digest: 'b'.repeat(64), decision: 'deny',
+  })).resolved, true);
+});

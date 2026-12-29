@@ -92,7 +92,7 @@ function readerView({ files, authorize }) {
 function createTeamCollabHost({
   config, store, authorize, approvals, chat, files, pool, folders, publish, logger = null, clock = Date.now,
   guide = () => attempt(getAppGuideService), env = process.env, backend = () => null, sessionAudience = () => new Set(),
-  execution = null,
+  execution = null, diskRoots = null, statfs = null,
 }) {
   const directory = store.directory;
   const settingsStore = createProjectSettingsStore({ userDataPath: config.userDataPath, logger });
@@ -116,7 +116,7 @@ function createTeamCollabHost({
   const roleOf = (live, projectId) => activeProjectRole(directory, live, projectId);
   const tickets = createTicketHost({ userDataPath: config.userDataPath, members: store, audit: (entry) => approvals.append(entry), authorize, publish,
     chat: () => chat()?.store ?? null, backend, channelAudience: (channelId) => chat()?.channelAudience?.(channelId) ?? new Set(), sessionAudience,
-    nameOf, logger, clock, env });
+    nameOf, logger, clock, env, storage: config.team?.storage ?? null, diskRoots, statfs });
   // Row 223 Phase 5: review policies and the durable approval wait (review-wiring.js).
   const reviewWiring = createReviewWiring({ config, settings, writersOf, isWriter, approvals, nameOf, folders, pool, backend, publish, clock,
     logger, env, directory, authorize, single: () => attempt(() => files()?.single ?? null), onChangeRecorded: tickets.noteChange });

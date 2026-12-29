@@ -2,7 +2,7 @@ const {
   buildRecallQuery,
   inferEngineTypeFromModel,
 } = require('./backend-service-utils');
-const { resolveSessionLockdownRequest } = require('./session-lockdown-gate');
+const { ensureForceLocalServes, resolveSessionLockdownRequest } = require('./session-lockdown-gate');
 const { inspectContextPreferences } = require('./context-preferences');
 const { resolveSessionTranscriptAnswer } = require('./session-transcript-queries');
 const { applySessionTitleAtSend, prepareManagedSession } = require('./managed-sidecar-session-preflight');
@@ -411,6 +411,7 @@ async function startManagedSidecarChatStream(service, {
       await ensureManagedEnginesReadyForChat(service, {
         engineType, sessionId: resolvedSessionId, streamId, traceId: requestTraceId, second: turnStack.second,
       });
+      await ensureForceLocalServes(service, { engineType, model });
 
       // The first turn's handoff row (fail-closed) joins only a brand-new model turn; queued mail also joins a failure
       // retry, whose failed attempt may have died before admission (a model load). A resume or edit reuses its rows.

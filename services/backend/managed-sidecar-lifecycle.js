@@ -15,7 +15,6 @@ const {
 const {
   buildManagedSidecarConfig,
   buildManagedSidecarSecrets,
-  getConfiguredTelemetrySettings,
   getConfiguredToolsWorkspaceRoot,
 } = require('./managed-sidecar-config');
 const {
@@ -129,11 +128,12 @@ async function initializeManagedSidecar(
   if (service.hostMode === 'server') service._hostedPolicyProcess = null;
   const desktopSandboxEnabled = service.configService?.getState?.()?.commandSandbox?.enabled === true;
   service._desktopPolicyProcess = null;
-  const telemetrySettings = getConfiguredTelemetrySettings(service);
-  const config = buildManagedSidecarConfig(service, { telemetrySettings });
+  const config = buildManagedSidecarConfig(service);
+  // The endpoint the sidecar holds, for assertForceLocalServes; unknown while a change of it is unanswered.
+  if (service._managedApiUrl !== config.api_url) service._managedApiUrl = '';
   const payload = await service.sidecarClient.initialize({
     config,
-    secrets: buildManagedSidecarSecrets(service, { telemetrySettings }),
+    secrets: buildManagedSidecarSecrets(service),
     clientVersion: service.appVersion,
     chatWorkspaceCapabilities: REQUESTED_CHAT_WORKSPACE_CAPABILITIES,
     ...(service.hostMode === 'server'
@@ -144,6 +144,7 @@ async function initializeManagedSidecar(
     timeoutMs,
     onProgress,
   });
+  service._managedApiUrl = config.api_url || '';
   service._managedWorkspaceRoot = config.tools_workspace_root; // a root changed during a reply reaches it later
   if (service.hostMode === 'server') {
     const expectedVersion = Number(

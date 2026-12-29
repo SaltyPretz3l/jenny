@@ -25,7 +25,6 @@
   "mcp_servers": [],
   "diagnostics_log_level": "info",
   "diagnostics_capture_mode": "redacted",
-  "crash_reporting_opt_in": false,
   "app_profile": "",
   "feature_flags": {
     "token_budget": true,

@@ -80,14 +80,10 @@ def test_secret_config_keys_is_superset_of_archived_cloud_secret_keys() -> None:
     assert _ARCHIVED_CLOUD_SECRET_KEYS <= SECRET_CONFIG_KEYS
     assert "chatgpt_access_token" in SECRET_CONFIG_KEYS
     assert "tools_web_search_provider_keys" in SECRET_CONFIG_KEYS
-    assert "telemetry_dsn" in SECRET_CONFIG_KEYS
 
 
-def test_brokered_keys_are_a_strict_subset_that_excludes_telemetry_dsn() -> None:
-    # telemetry_dsn is read straight off params["secrets"] by
-    # _apply_telemetry_config; it must never enter a config dict.
+def test_brokered_keys_are_a_strict_subset() -> None:
     assert BROKERED_SECRET_KEYS < SECRET_CONFIG_KEYS
-    assert "telemetry_dsn" not in BROKERED_SECRET_KEYS
     assert BROKERED_SECRET_KEYS == {
         "chatgpt_access_token",
         "openai_compatible_api_key",

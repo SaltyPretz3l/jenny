@@ -21,9 +21,7 @@ SECURITY CONTRACT
     ``SECRET_CONFIG_KEYS`` is the scrub denylist and must stay a SUPERSET of the
     archived cloud secret keys that ``sidecar/runtime/capabilities.py`` used to
     strip on its own. ``BROKERED_SECRET_KEYS`` is the strictly smaller set the
-    parent will forward onward to a worker; ``telemetry_dsn`` is deliberately
-    absent from it because ``_apply_telemetry_config`` reads that value straight
-    off ``params["secrets"]`` and it must never enter a config dict at all.
+    parent will forward onward to a worker.
 """
 
 from __future__ import annotations
@@ -49,7 +47,6 @@ SECRET_CONFIG_KEYS: frozenset[str] = frozenset(
         "openai_compatible_api_key",
         "api_provider_key",
         "local_subagent_api_key",
-        "telemetry_dsn",
         "tools_web_search_provider_keys",
     }
 )

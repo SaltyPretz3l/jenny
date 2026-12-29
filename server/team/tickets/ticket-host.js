@@ -26,9 +26,9 @@ function newestReply(rows, author = null) {
 }
 
 /** members: the member store. chat(): the chat store. backend(): the host's backend. The rest as ticket-commands.js takes them. */
-function createTicketHost({ userDataPath, members, audit, authorize, publish, chat, backend, channelAudience, sessionAudience, nameOf, logger, clock, env }) {
+function createTicketHost({ userDataPath, members, audit, authorize, publish, chat, backend, channelAudience, sessionAudience, nameOf, logger, clock, env, storage = null, storageLimits = null, diskRoots = null, statfs = null }) {
   const enabled = ticketsEnabled(env);
-  const store = createTicketStore({ userDataPath, logger, clock, validateDrafts });
+  const store = createTicketStore({ userDataPath, logger, clock, validateDrafts, storage, limits: storageLimits, diskRoots, statfs });
   const sessions = () => backend()?.sessionStore ?? null;
   const commands = createTicketCommands({ store, directory: members.directory, audit, authorize, publish, chat, sessions, channelAudience, sessionAudience,
     projects: () => (members.snapshot()?.projects ?? []).filter((row) => row.state === 'active').map((row) => row.project_id), logger, clock, enabled });

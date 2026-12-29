@@ -31,6 +31,7 @@ const { PLAN_DECISIONS } = require('../tools/builtin/exit-plan-mode-tool');
 const {
   LOCKDOWN_REMOTE_ENGINE,
   assertSessionLockdownAllowsEngine,
+  ensureForceLocalServes,
   isSessionOfflineLockdownActive,
   openAiCompatibleUrlFromService,
 } = require('./session-lockdown-gate');
@@ -167,6 +168,11 @@ async function prepareSessionHistoryRequest(service, sessionId, { logEvent = 'ch
     });
   } catch (_lockdownError) {
     return refuse('session_offline_lockdown');
+  }
+  try {
+    await ensureForceLocalServes(service, { engineType: service.currentEngineType, model: service.currentModel });
+  } catch (error) {
+    return fail('model_unavailable', String(error.message));
   }
   // A loaded team model carries a chat's text off this PC: only for the chat that chose it, and only
   // while it is still usable (the same check resolveModel makes on every send).

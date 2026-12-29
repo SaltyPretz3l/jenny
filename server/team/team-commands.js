@@ -66,14 +66,15 @@ const LIST_READS = new Set(['team.members.list', 'team.invite.list', 'team.devic
   'team.project.audit.read', 'team.project.members.list', 'team.project.unjoined', 'team.project.rules.list',
   // Row 175 wave 5: the reader view's pages and file reads.
   'team.project.files.list', 'team.project.files.read',
-  // Row 272: the tickets' lists, a ticket and its marks, read again after each push.
-  'team.project.tickets.list', 'team.project.tickets.get', 'team.project.tickets.activity', 'team.project.tickets.seen',
-  'team.project.tickets.follow', 'team.tickets.mine', 'team.tickets.sources']);
+  // Row 272: the tickets' lists and reads, read again after each push; seen and follow write the ticket file so they count on the ticket limiter (JB-730).
+  'team.project.tickets.list', 'team.project.tickets.get', 'team.project.tickets.activity', 'team.tickets.mine', 'team.tickets.sources']);
 // Row 272: ticket changes and comments count on their own, 120 a member a minute (a board of tickets is dragged card by card).
 const TEAM_TICKET_LIMIT = Object.freeze({ limit: LIMITS.TICKET_WRITES_PER_MINUTE, windowMs: 60_000, maxKeys: 64 });
+// Row 271 (JB-733): raw project file reads return up to 4 MiB as base64 synchronously, so they take a tighter limit than list reads.
+const TEAM_FILE_RAW_LIMIT = Object.freeze({ limit: 30, windowMs: 60_000, maxKeys: 64 });
 
 function createTeamCommands({
-  store, invites, directory, addresses = () => [], internet = () => null, settle = null, limiter = null, listLimiter = null, ticketLimiter = null, clock = Date.now,
+  store, invites, directory, addresses = () => [], internet = () => null, settle = null, limiter = null, listLimiter = null, rawReadLimiter = null, ticketLimiter = null, clock = Date.now,
   logger = null, chat = null, projects = null, nodes = null, usage = () => null, projectAudit = () => null,
   files = null, models = null, rules = null, boards = null, admitChatBoard = null, settings = null, carriedNames = null,
 } = {}) {
@@ -300,7 +301,8 @@ function createTeamCommands({
     // A family's fixed refusal (model sharing off or stopped) costs no rate-limit token.
     const refused = owner?.preflight ? owner.preflight() : null;
     if (refused) return withRequestId(refused, requestId);
-    const apart = LIST_READS.has(operation) ? listLimiter : owner?.writeLimit?.(operation) ? ticketLimiter : null;
+    const rawRead = operation === 'team.project.files.read' && command.params?.raw === true;
+    const apart = rawRead ? rawReadLimiter : LIST_READS.has(operation) ? listLimiter : owner?.writeLimit?.(operation) ? ticketLimiter : null;
     const counter = apart ?? limiter;
     if (counter && counter.take(live.member_id) !== true) {
       log('WARN', 'team_command.rate_limited', { operation });
@@ -351,4 +353,4 @@ function createTeamCommands({
     ...(typeof admitChatBoard === 'function' ? { admitChatBoard } : {}) });
 }
 
-module.exports = { createTeamCommands, TEAM_LIST_LIMIT, TEAM_TICKET_LIMIT };
+module.exports = { createTeamCommands, TEAM_FILE_RAW_LIMIT, TEAM_LIST_LIMIT, TEAM_TICKET_LIMIT };

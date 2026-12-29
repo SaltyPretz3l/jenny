@@ -11,6 +11,7 @@ from sidecar.ai.error_codes import CMP_PROTO_INVALID_ENVELOPE
 from sidecar.protocol import (
     ALLOWED_NOTIFICATION_METHODS,
     API_VERSION,
+    APPROVAL_EXPLAIN_METHOD,
     CATALOG_INDEX_STEP_METHOD,
     CATALOG_PURGE_METHOD,
     CATALOG_SEARCH_METHOD,
@@ -452,6 +453,8 @@ AUXILIARY_FAMILY_BY_METHOD: dict[str, str] = {
     HANDOFF_GENERATE_NOTE_METHOD: "inference",
     # Row 280 personal project recap: one generation, preemptible through chat.cancel.
     PROJECT_GENERATE_RECAP_METHOD: "inference",
+    # Row 289 explanation of a waiting request: one generation, preemptible through chat.cancel.
+    APPROVAL_EXPLAIN_METHOD: "inference",
     # Row 281 chat-to-skill draft: one generation, preemptible through chat.cancel.
     SKILLS_DRAFT_FROM_CHAT_METHOD: "inference",
     # Background reflection (row 58 W2): preemptible through chat.cancel.

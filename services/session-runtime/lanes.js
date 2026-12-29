@@ -224,6 +224,15 @@ class RuntimeLaneAdmission {
     return confirmed;
   }
 
+  /** The chats that keep this PC's model from `sessionId` now ('' for a request that names none); empty when it could start. */
+  localInferenceHolders(sessionId) {
+    const running = [...this.leases.values()].filter(record => record.kind === 'inference' && record.key === 'local');
+    if (running.length >= this.limits.local.inference_requests) return running.map(record => record.sessionId || '');
+    const first = this._firstOn('local');
+    return first && first.picker !== sessionId && !this._inFirstTask(first, sessionId) && this._firstHeldUntil(first, 'local')
+      ? [first.sessionId] : [];
+  }
+
   snapshot() {
     const lanes = new Map();
     let quarantined = 0;

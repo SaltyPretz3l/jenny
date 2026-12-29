@@ -27,6 +27,9 @@ const { normalizeImagePromptPin, storedImagePromptPin } = require('./image-promp
 const { normalizeMessageAuthor } = require('./message-author');
 const { resolveBoardStamp } = require('../boards/board-turn-stamp');
 const LOCAL_INFERENCE_ENGINE_TYPES = new Set(['ollama', 'vllm']);
+// Servers Jenny starts herself. An openai-compatible model is forced only onto one of these, never onto a saved
+// address; ensureForceLocalServes checks the endpoint again once the server is up.
+const OWN_SERVER_ENGINES = new Set(['llama-server', 'ninfer']);
 const SKILL_INVOCATION_ID_PATTERN = /^(bundled|user|project)\/[A-Za-z0-9_][A-Za-z0-9._-]*(\/[A-Za-z0-9_][A-Za-z0-9._-]*){0,7}$/;
 
 // Proposal decision correlation (row 59 checkpoint 3, D8): a closed record the
@@ -143,12 +146,15 @@ async function resolveForcedLocalRoute(service, { hasImageAttachments = false } 
   ) {
     return null;
   }
-  const offlineState = await offlineIntelligence.getState();
+  const offlineState = await offlineIntelligence.getState({ forTurn: true });
   if (offlineState.mode !== 'local_only') return null;
   if (!offlineState.preferredLocalModel) {
     throw forceLocalRefusal('Force local inference requires a model selected in Model Library.');
   }
-  if (offlineState.localCatalog?.available !== true || !offlineState.localChatReady) {
+  const engineType = String(offlineState.selectedLocalEngineType || '').trim().toLowerCase();
+  const ownServer = engineType === 'openai-compatible' && OWN_SERVER_ENGINES.has(offlineState.selectedManagedEngine);
+  // The catalog is Ollama's and vLLM's: it says nothing about a model Jenny's own server runs.
+  if ((!ownServer && offlineState.localCatalog?.available !== true) || !offlineState.localChatReady) {
     throw forceLocalRefusal(
       String(offlineState.unavailableReason || 'Forced local inference is unavailable right now.')
     );
@@ -161,8 +167,7 @@ async function resolveForcedLocalRoute(service, { hasImageAttachments = false } 
       )
     );
   }
-  const engineType = String(offlineState.selectedLocalEngineType || '').trim().toLowerCase();
-  if (!LOCAL_INFERENCE_ENGINE_TYPES.has(engineType)) {
+  if (!ownServer && !LOCAL_INFERENCE_ENGINE_TYPES.has(engineType)) {
     throw forceLocalRefusal('Force local inference blocked a model without a verified local inference provider.');
   }
   return { model: String(offlineState.preferredLocalModel || '').trim(), engineType };

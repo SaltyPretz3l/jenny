@@ -29,6 +29,7 @@
   const dockModule = () => globalThis.rendererApprovalDock || (canRequire ? require('./renderer-approval-dock') : null);
   const cardLayout = () => globalThis.rendererApprovalCardLayout || (canRequire ? require('./renderer-approval-card-layout') : null);
   const helperCards = () => globalThis.rendererHelperApprovalCard || (canRequire ? require('./renderer-helper-approval-card') : null);
+  const explainModule = () => globalThis.rendererApprovalExplain || (canRequire ? require('./renderer-approval-explain') : null);
   const dockMakers = new WeakMap(); // pane timeline -> the bindings' ensureDock
   const dockSyncs = new WeakMap(); // pane timeline -> the bindings' syncHelperCards
 
@@ -143,10 +144,14 @@
     let dockBatch = null;
     let disposed = false;
     const onDockClick = (event) => { if (!dock.handleClick(event)) handleApprovalClick(event); };
+    let explain = null; // row 289: this pane's explanations, made on first need
+    const explainer = () => explain || (disposed ? null : (explain = explainModule()?.createApprovalExplain?.({ doc, bridge: windowRef?.jennyShell?.tools, timeline: chatTimeline,
+      announce: (message) => windowRef?.rendererLiveAnnouncerInstance?.announce?.(message, { key: 'approval.explain', dedupe: false }) }) || null));
     function ensureDock() {
       if (dock || disposed) return Boolean(dock);
       const composerWrap = chatTimeline ? findComposerWrap(chatTimeline) : null;
-      dock = (composerWrap && dockModule()?.createApprovalDock?.({ chatTimeline, doc, composerWrap, extraCards: () => helperCards()?.dockCards(state, getSessionId()) || [] })) || null;
+      dock = (composerWrap && dockModule()?.createApprovalDock?.({ chatTimeline, doc, composerWrap, extraCards: () => helperCards()?.dockCards(state, getSessionId()) || [],
+        onCardDrawn: (card, held) => explainer()?.decorate(card, held), onCardsChanged: (refs) => explain?.release(refs), onRowsTouched: () => explain?.redrawRows() })) || null;
       if (!dock) return false;
       dock.element.addEventListener('click', onDockClick);
       dockBatch = approvalBatchUtils.bindApprovalBatchUx?.({
@@ -249,6 +254,7 @@
         event.preventDefault();
         return true;
       }
+      if (explainer()?.handleClick(event)) return true; // row 289: it answers nothing either
       const parkedAnswer = event.target.closest('[data-action="approve-parked"], [data-action="deny-parked"]');
       if (parkedAnswer) {
         event.preventDefault();
@@ -374,6 +380,7 @@
         approvalReconciliation.dispose(); approvalBatch?.dispose();
         if (chatTimeline) { dockMakers.delete(chatTimeline); dockSyncs.delete(chatTimeline); }
         dockBatch?.dispose();
+        explain?.dispose();
         dock?.element.removeEventListener('click', onDockClick);
         dock?.dispose();
         dock = null;

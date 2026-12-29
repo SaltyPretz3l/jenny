@@ -12,7 +12,7 @@ const {
 } = require('../../services/backend/managed-sidecar-config');
 
 function makeFakeService({
-  engineType, model, chatgptAuthService, secureStore, lastChatgptModel, catalogModels,
+  engineType, model, chatgptAuthService, lastChatgptModel, catalogModels,
 } = {}) {
   return {
     currentEngineType: engineType,
@@ -23,7 +23,7 @@ function makeFakeService({
     featureFlags: {},
     providerIntegrationRegistry: { getManagedConfigPatch: () => ({}) },
     skillsService: null,
-    secureStore: secureStore || null,
+    secureStore: null,
     chatgptAuthService: chatgptAuthService || null,
     ...(catalogModels === undefined ? {} : {
       chatgptModelCatalogService: { snapshot: () => ({ models: catalogModels }) },
@@ -185,19 +185,4 @@ test('the chatgpt access token never leaks into the non-secrets config JSON', ()
       assert.doesNotMatch(JSON.stringify(value ?? null), /sk-secret-token/, moduleExport);
     }
   }
-});
-
-test('managed sidecar treats crash-reporting opt-out independently of the chatgpt secret', () => {
-  const fake = makeFakeService({
-    engineType: 'chatgpt',
-    chatgptAuthService: {
-      getCachedAccessToken: () => 'sk-secret-token',
-    },
-    secureStore: {
-      getSentryDsn: () => 'https://public@o123.ingest.sentry.io/456',
-    },
-  });
-  const secrets = buildManagedSidecarSecrets(fake);
-  assert.equal(secrets.telemetry_dsn, undefined);
-  assert.equal(secrets.chatgpt_access_token, 'sk-secret-token');
 });

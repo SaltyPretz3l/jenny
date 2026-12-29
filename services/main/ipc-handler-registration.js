@@ -8,6 +8,7 @@ const { getStorageRoot } = require('./storage-roots');
 const { registerAuxiliaryIpcHandlers } = require('../auxiliary-ipc-handlers');
 const { ModelTuningService } = require('../model-tuning-service');
 const { EngineTuningService } = require('../engine-tuning-service');
+const { ApprovalExplainService } = require('../approval-explain-service');
 const { ProjectRecapService } = require('../project-recap-service');
 const { createWindowExitGuard } = require('./window-exit-guard');
 const {
@@ -280,6 +281,12 @@ function registerMainIpcHandlers({
   const recapShutdownLifecycle = typeof getMainLifecycle === 'function' ? getMainLifecycle() : null;
   if (projectRecapService && typeof recapShutdownLifecycle?.registerShutdownTask === 'function') {
     recapShutdownLifecycle.registerShutdownTask(() => projectRecapService.dispose());
+  }
+  // Row 289: "Explain this" on a waiting permission card. The approval paths cancel it through the backend.
+  if (backendService) {
+    const approvalExplainService = new ApprovalExplainService({ backendService, logger: log });
+    backendService.approvalExplainService = approvalExplainService;
+    recapShutdownLifecycle?.registerShutdownTask?.(() => approvalExplainService.dispose());
   }
   if (backendService?.skillsDraftService && typeof recapShutdownLifecycle?.registerShutdownTask === 'function') {
     recapShutdownLifecycle.registerShutdownTask(() => backendService.skillsDraftService.dispose());

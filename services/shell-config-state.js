@@ -18,7 +18,6 @@ const {
   DEFAULT_FEATURE_OVERRIDES,
   DEFAULT_MEMORY,
   DEFAULT_SKILLS,
-  DEFAULT_TELEMETRY,
   DEFAULT_TOOLS,
   DEFAULT_WORKSPACE_STATE,
   SAFETY_MODES,
@@ -35,7 +34,6 @@ const {
   normalizeMaxBudgetUsd,
   normalizeMemorySettings,
   normalizeSkillSettings,
-  normalizeTelemetrySettings,
   normalizeToolsSettings,
   normalizeSafetyMode,
   normalizeUiLanguage,
@@ -158,7 +156,6 @@ function normalizeState(value = {}, options = {}) {
   const reminders = Array.isArray(proactive.reminders) ? proactive.reminders : [];
   const tools = normalizeToolsSettings(source.tools, source);
   const chatUi = normalizeChatUiSettings(source.chatUi || source.chat_ui, source);
-  const telemetry = normalizeTelemetrySettings(source.telemetry || source.telemetry_settings, source);
   const featureOverrides = normalizeFeatureOverrides(
     source.featureOverrides || source.feature_overrides
   );
@@ -205,7 +202,6 @@ function normalizeState(value = {}, options = {}) {
     webSearch: normalizeWebSearchSettings(source.webSearch || source.web_search),
     chatUi,
     windowUi: normalizeWindowUiSettings(source.windowUi || source.window_ui, source),
-    telemetry,
     featureOverrides,
     setup,
     assistantIdentity,
@@ -284,9 +280,6 @@ function cloneState(state) {
     },
     windowUi: {
       ...state.windowUi,
-    },
-    telemetry: {
-      ...state.telemetry,
     },
     featureOverrides: cloneFeatureOverrides(state.featureOverrides),
     setup: {
@@ -380,7 +373,6 @@ function serializeState(state) {
     webSearch: normalizeWebSearchSettings(state.webSearch),
     chatUi: normalizeChatUiSettings(state.chatUi, state),
     windowUi: normalizeWindowUiSettings(state.windowUi, state),
-    telemetry: normalizeTelemetrySettings(state.telemetry, state),
     featureOverrides: cloneFeatureOverrides(state.featureOverrides),
     setup: normalizeSetupState(state.setup),
     assistantIdentity: normalizeAssistantIdentity(state.assistantIdentity),
@@ -475,7 +467,6 @@ module.exports = {
   DEFAULT_SETUP,
   DEFAULT_SETUP_STEPS,
   DEFAULT_SKILLS,
-  DEFAULT_TELEMETRY,
   DEFAULT_TOOLS,
   DEFAULT_WORKSPACE_IDE,
   DEFAULT_WORKSPACE_STATE,
@@ -534,7 +525,6 @@ module.exports = {
   normalizeVllmLaunchArgs,
   normalizeReminder,
   normalizeSkillSettings,
-  normalizeTelemetrySettings,
   normalizeState,
   normalizeToolsSettings,
   normalizeAutoApproveStreakCap,

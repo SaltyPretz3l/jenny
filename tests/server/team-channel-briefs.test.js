@@ -489,3 +489,38 @@ test('nobody can open or close a brief_source block from inside: messages, chats
   assert.ok(got.transcript.includes(' first\nsecond line'), 'the lines stay as they were typed');
   assert.ok(got.transcript.includes('</channel_message>'), 'the envelopes inside are untouched');
 });
+
+test('JB-732: Run now refuses an off brief, and a queued Run now stops if turned off before running', async (t) => {
+  let releaseFirst;
+  const firstWaiting = new Promise((resolve) => { releaseFirst = resolve; });
+  const fx = await setup(t, {
+    acquire: async (input) => {
+      if (input.channelId === ALPHA) await firstWaiting;
+      return { lease: { lease_id: 'lease_1', model: 'qwen-brief' }, servedBy: 'member_b', release: () => {} };
+    },
+  });
+  // Saved off with unvalidated model/sources/PC: save succeeds, Run now refuses.
+  const off = await fx.call('owner', 'set', fx.custom, {
+    ...SETTINGS, on: false, model: 'not-offered', runs_on: 'member_gone',
+    covers: { ...SETTINGS.covers, projects: ['project_alpha'] },
+  });
+  assert.equal(reason(off), 'ok');
+  await fx.say(fx.custom);
+  assert.equal(reason(fx.call('owner', 'run', fx.custom)), 'team_brief_invalid');
+  await fx.briefs.idle();
+  assert.equal(fx.lines(fx.custom).length, 0);
+  assert.equal(fx.acquired.length, 0);
+  // Turned off while a Run now job is queued behind another running brief: nothing runs for it.
+  assert.equal(reason(await fx.call('admin', 'set', ALPHA, PROJECT_SETTINGS)), 'ok');
+  assert.equal(reason(await fx.call('owner', 'set', 'chan_team', SETTINGS)), 'ok');
+  await fx.say(ALPHA);
+  await fx.say('chan_team');
+  assert.equal(reason(fx.call('admin', 'run', ALPHA)), 'ok');
+  assert.equal(reason(fx.call('owner', 'run', 'chan_team')), 'ok');
+  assert.equal(reason(await fx.call('owner', 'set', 'chan_team', { ...SETTINGS, expected_rev: 1, on: false })), 'ok');
+  releaseFirst();
+  await fx.briefs.idle();
+  assert.equal(fx.lines(ALPHA).length, 1);
+  assert.equal(fx.lines('chan_team').length, 0, 'queued Run now stopped after brief was turned off');
+  assert.deepEqual(fx.acquired.map((input) => input.channelId), [ALPHA]);
+});

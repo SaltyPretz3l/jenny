@@ -17,6 +17,10 @@
  * `extraCards()` adds cards that are no row of the chat, after the chat's own: a helper's waiting
  * request (row 257 Wave 4). The pane calls sync() when those change.
  *
+ * The explanation of a card (row 289, renderer-approval-explain.js) is told through three optional
+ * calls: `onCardDrawn(card, held)` for a card just built (`held` had the keyboard in the card it
+ * replaced), `onCardsChanged(refs)` after a change, `onRowsTouched()` when a chat row changed.
+ *
  * One instance per pane timeline, created and disposed by the pane's approval card bindings. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
@@ -243,10 +247,12 @@
       for (const entry of docked) {
         let card = cardFor(entry.callId);
         if (!card || sourceByCard.get(card) !== entry.markup) {
+          const held = card && card.contains(doc.activeElement) ? doc.activeElement : null;
           const fresh = buildCard(entry.markup);
           if (!fresh) { if (card) card.remove(); continue; }
           if (card) { carryOpenState(card, fresh); card.replaceWith(fresh); } else list.insertBefore(fresh, anchor ? anchor.nextSibling : list.firstChild);
           card = fresh;
+          opts.onCardDrawn?.(card, held);
         } else if ((anchor ? anchor.nextSibling : list.firstChild) !== card) {
           list.insertBefore(card, anchor ? anchor.nextSibling : list.firstChild);
         }
@@ -257,6 +263,7 @@
       group.setAttribute(DOCK_TURN_ATTRIBUTE, docked.length ? docked[0].turnId || 'current' : '');
       show(order.includes(shownId) ? shownId : successor(previousOrder));
       keepPlace(following);
+      opts.onCardsChanged?.(cards().map((card) => card.querySelector('[data-approval-explain]')?.getAttribute('data-approval-explain')).filter(Boolean));
     }
 
     function step(direction) {
@@ -286,7 +293,7 @@
     }
 
     if (Observer) {
-      observer = new Observer((records) => { if (records.some(touchesApprovals)) sync(); });
+      observer = new Observer((records) => { if (records.some(touchesApprovals)) { sync(); opts.onRowsTouched?.(); } });
       observer.observe(chatTimeline, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-approval-status', DOCKED_CARD_ATTRIBUTE] });
     }
     sync();

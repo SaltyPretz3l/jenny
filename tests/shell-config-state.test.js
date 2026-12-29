@@ -113,7 +113,6 @@ test('v51 skill policy migration adds defaults without rewriting other sections'
     version: 50,
     skills: { bundledEnabled: false, userEnabled: true, projectEnabled: true },
     companion: { mode: 'planner' },
-    telemetry: { crashReportingOptIn: true },
   });
 
   assert.equal(migrated.version, CONFIG_VERSION);
@@ -125,7 +124,6 @@ test('v51 skill policy migration adds defaults without rewriting other sections'
     autoIndex: 'auto',
   });
   assert.equal(migrated.companion.mode, 'planner');
-  assert.equal(migrated.telemetry.crashReportingOptIn, true);
 });
 
 test('v45 folds the two legacy tips switches into one Home preference', () => {
@@ -570,4 +568,16 @@ test('digest quiet hours default to 22:00-07:00, keep half-hour times and round 
   assert.deepEqual([normalizeState(saved).digestQuietStart, normalizeState(saved).digestQuietEnd], ['23:30', '06:00']);
   const junk = normalizeState({ digestQuietStart: '22:15', digestQuietEnd: 7 });
   assert.deepEqual([junk.digestQuietStart, junk.digestQuietEnd], ['22:00', '07:00']);
+});
+
+test('a saved crash-reporting choice is dropped without a version bump', () => {
+  for (const stored of [{ telemetry: { crashReportingOptIn: true } }, { crash_reporting_opt_in: true }]) {
+    const state = normalizeState({ version: CONFIG_VERSION, companion: { mode: 'planner' }, ...stored });
+    for (const saved of [state, serializeState(state)]) {
+      assert.equal(Object.hasOwn(saved, 'telemetry'), false);
+      assert.equal(Object.hasOwn(saved, 'crash_reporting_opt_in'), false);
+      assert.equal(saved.version, CONFIG_VERSION);
+      assert.equal(saved.companion.mode, 'planner');
+    }
+  }
 });

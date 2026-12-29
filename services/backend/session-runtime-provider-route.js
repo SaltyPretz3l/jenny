@@ -233,7 +233,7 @@ function bindProviderState(state, engineType, model = null) {
 // selected candidate is validated and branded when the request is normalized.
 function captureSessionRuntimeProviderSelection(service, selectedEngineType, model = null) {
   const candidates = new Map();
-  for (const engine of new Set([selectedEngineType, 'ollama', 'vllm'])) {
+  for (const engine of new Set([selectedEngineType, 'ollama', 'vllm', 'openai-compatible'])) {
     try { candidates.set(engine, { state: canonicalJson(resolveProviderState(service, engine, routeModel(engine, model))) }); }
     catch (error) { candidates.set(engine, { error }); }
   }

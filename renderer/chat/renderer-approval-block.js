@@ -379,7 +379,11 @@
     if (sendsMessage) {
       chips.push({ field: 'send', label: jt('approval.block.sessionMessageFact', 'Sends a message to another chat') });
     }
-    const factsMarkup = layout ? layout.factsMarkup(chips, why, escapeHtml) : `<ul class="tool-approval-facts">`
+    // Row 289: "Explain this", for a card that waits, can be allowed and shows the model's words. Only where the caller asks.
+    const parkedId = normalizeText(source.parkedId);
+    const explainRef = source.explainable === true && mode === 'inline' && (cardState === 'live' || cardState === 'parked')
+      && !modelFree && !withholdsAllow && source.parkedAnswered !== true ? (cardState === 'parked' ? parkedId : approvalId) : '';
+    const factsMarkup = layout ? layout.factsMarkup(chips, why, escapeHtml, explainRef) : `<ul class="tool-approval-facts">`
       + chips.map((chip) => `<li class="tool-approval-fact"`
         + ` data-approval-fact="${escapeHtml(chip.field)}">${escapeHtml(chip.label)}</li>`).join('')
       + `</ul>`;
@@ -508,7 +512,6 @@
     // Row 186: a request kept for the owner. Allow once and Deny only, answered by the waiting request's own
     // id: no approval id, so the live click path never picks them up. Never Always allow, a round or a remember
     // offer. A card that withholds Allow keeps withholding it.
-    const parkedId = normalizeText(source.parkedId);
     const parkedButton = cardState === 'parked' ? resolveActionButton() : null;
     const parkedAnswered = source.parkedAnswered === true; // allowed; the turn is picking the answer up
     const parkedNote = cardState === 'parked' ? parkedNoteText({ askedAt: source.parkedAskedAt, expiresAt: source.parkedExpiresAt, origin: source.parkedOrigin }, source.now) : '';

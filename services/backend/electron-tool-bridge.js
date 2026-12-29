@@ -470,6 +470,10 @@ async function executeElectronToolRequest(
       TOOL_ERROR_CODES.UNKNOWN
     );
   }
+  // A tool switched off mid-turn (e.g. Browser Use or Computer Use) cannot run even without a fresh approval card (JB-731).
+  if (executionAuthority && service?.sessionExecutionAuthority?.isToolSwitchedOff?.(executionAuthority, toolName) === true) {
+    return bridgeFailure(toolName, 'Tool was switched off for this chat.', TOOL_ERROR_CODES.POLICY_DENIED);
+  }
 
   const toolExecutor = service?.toolExecutor;
   if (!toolExecutor || typeof toolExecutor.executePreApproved !== 'function') {

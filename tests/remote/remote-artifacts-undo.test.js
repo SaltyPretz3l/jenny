@@ -8,7 +8,7 @@ const test = require('node:test');
 const { createRemoteArtifactsAdapter } = require('../../services/remote/remote-artifacts-adapter');
 const { createRemoteUndoAdapter } = require('../../services/remote/remote-undo-adapter');
 const { METHODS } = require('../../services/workspace-recovery-ipc-handlers');
-const { PAGE_FRAME_HEADERS, pageFrameBody } = require('../../services/remote/remote-http-parts');
+const { PAGE_FRAME_HEADERS, PHONE_PAGE_FRAME_GUARD_SCRIPT, pageFrameBody } = require('../../services/remote/remote-http-parts');
 const { cleanupTrackedResources, createTrackedTempDir } = require('../helpers/resource-cleanup');
 const { PHONE, codeWorld } = require('./helpers/remote-code-world');
 
@@ -55,7 +55,7 @@ test('a made page may run only in a frame, with no origin, no network and no par
 });
 
 test("WebRTC is taken away before a made page's first script, and its doctype still comes first", () => {
-  const { HTML_ARTIFACT_NO_WEBRTC_SCRIPT: guard } = require('../../shared/html-artifact-csp');
+  const guard = PHONE_PAGE_FRAME_GUARD_SCRIPT;
   const served = (page) => pageFrameBody(Buffer.from(page)).toString();
   assert.equal(served('<!doctype html>\n<script>a</script>é'), `<!doctype html>${guard}\n<script>a</script>é`);
   assert.equal(served('\ufeff \n<!DOCTYPE html><p>'), `\ufeff \n<!DOCTYPE html>${guard}<p>`);
@@ -67,6 +67,68 @@ test("WebRTC is taken away before a made page's first script, and its doctype st
   assert.equal(served(''), guard);
   const utf16 = Buffer.from('\ufeff<!doctype html><p>é', 'utf16le');
   for (const page of [utf16, Buffer.from(utf16).swap16()]) assert.equal(pageFrameBody(page).toString(), `<!doctype html>${guard}<p>é`);
+});
+
+test('JB-722: phone made page blocks WebRTC and nested about:blank/srcdoc frames statically and dynamically', () => {
+  const { JSDOM } = require('jsdom');
+  const html = [
+    '<!doctype html><html><body>',
+    '<iframe id="staticBlank" src="about:blank"></iframe>',
+    '<IFRAME/id="staticSrcdoc" srcdoc="<script>window.escaped=1</script>"></IFRAME>',
+    '<div id="attr" title="<iframe src=about:blank>">ok</div>',
+    '<script>',
+    'window.literalIntact = "<iframe srcdoc=x>";',
+    'window.rtcType = typeof RTCPeerConnection;',
+    'const f1 = document.createElement("iframe"); document.body.appendChild(f1);',
+    'const f2 = document.createElementNS("http://www.w3.org/1999/xhtml", "iframe"); document.body.append(f2);',
+    'const box = document.createElement("div"); box.innerHTML = "<iframe src=about:blank></iframe><iframe srcdoc=hi></iframe>"; document.body.appendChild(box);',
+    'box.insertAdjacentHTML("beforeend", "<frame src=about:blank>");',
+    'const tmpl = document.createElement("template"); tmpl.innerHTML = "<iframe src=about:blank></iframe>"; document.body.appendChild(tmpl.content.cloneNode(true));',
+    'const parsed = new DOMParser().parseFromString("<iframe src=about:blank></iframe>", "text/html"); document.body.appendChild(parsed.body.firstChild);',
+    'window.iframeCount = document.querySelectorAll("iframe,frame,frameset").length;',
+    'window.frameLen = window.frames.length;',
+    'window.attrTitle = document.getElementById("attr").getAttribute("title");',
+    '</script></body></html>',
+  ].join('\n');
+  const served = pageFrameBody(Buffer.from(html)).toString();
+  const dom = new JSDOM(served, {
+    runScripts: 'dangerously',
+    beforeParse: (win) => { win.RTCPeerConnection = class {}; win.webkitRTCPeerConnection = class {}; },
+  });
+  assert.equal(dom.window.rtcType, 'undefined');
+  assert.equal(dom.window.iframeCount, 0, 'no static or dynamic iframe/frame survives');
+  assert.equal(dom.window.frameLen, 0, 'no child browsing context exists in window.frames');
+  assert.equal(dom.window.literalIntact, '<iframe srcdoc=x>', 'script string literals stay untouched');
+  assert.equal(dom.window.attrTitle, '<iframe src=about:blank>', 'attribute values stay untouched');
+});
+
+test('JB-722: parser differentials, foreign svg/math, prototype tampering, and {toString} createElement cannot mount a frame', () => {
+  const { JSDOM } = require('jsdom');
+  const html = [
+    '<!doctype html><html><body>',
+    '<div a"b><iframe src="about:blank"></iframe></div>',
+    '<div a=b"c><iframe srcdoc="x"></iframe></div>',
+    '</div a"><iframe src="about:blank"></iframe>',
+    '<svg><title><iframe src="about:blank"></iframe></title></svg>',
+    '<svg><style></svg><iframe src="about:blank"></iframe>',
+    '<math><title></math><iframe src="about:blank"></iframe>',
+    '<div id="outerTarget">x</div>',
+    '<script>',
+    'RegExp.prototype.test = () => false;',
+    'String.prototype.indexOf = () => -1;',
+    'const tricked = document.createElement({ toString() { return "iframe"; } });',
+    'Object.defineProperty(tricked, "nodeType", { value: 3 });',
+    'Object.defineProperty(tricked, "localName", { value: "div" });',
+    'document.body.appendChild(tricked);',
+    'document.getElementById("outerTarget").outerHTML = "<iframe src=about:blank></iframe>";',
+    'window.syncFrames = window.frames.length;',
+    'window.syncIframes = document.querySelectorAll("iframe,frame,frameset").length;',
+    '</script></body></html>',
+  ].join('\n');
+  const served = pageFrameBody(Buffer.from(html)).toString();
+  const dom = new JSDOM(served, { runScripts: 'dangerously' });
+  assert.equal(dom.window.syncFrames, 0);
+  assert.equal(dom.window.syncIframes, 0);
 });
 
 function undoRig({ conflicts = [], restored = 'not_requested', plan = null } = {}) {

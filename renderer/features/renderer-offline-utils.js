@@ -15,9 +15,6 @@
 
   const escapeStatusText = (globalThis.stringUtils || (nodeRequire ? nodeRequire('../../shared/string-utils') : null)).escapeHtml;
 
-  // The engine names a model can be blocked on (selectedManagedEngine from the main process).
-  const MANAGED_ENGINE_LABELS = { 'llama-server': 'llama-server', ninfer: 'NInfer' };
-
   function getStatusChipUtils() {
     return windowRef.rendererStatusChipUtils
       || (nodeRequire ? nodeRequire('../shell/renderer-status-chip-utils') : null);
@@ -86,12 +83,8 @@
   // copy (before the first payload, or when nothing more is known).
   function readinessSentence(offlineState) {
     const model = offlineState.preferredLocalModel;
-    const engine = MANAGED_ENGINE_LABELS[offlineState.selectedManagedEngine];
     if (offlineState.resolved === false) return '';
-    if (model && engine) {
-      return jt('offline.status.forceLocalEngine', 'Blocks every cloud model. Not usable with {model} yet: it runs on {engine}.', { model, engine });
-    }
-    if (!model) return jt('offline.status.forceLocalNoModel', 'Blocks every cloud model. Pick an Ollama model as the local default.');
+    if (!model) return jt('offline.status.forceLocalNoModel', 'Blocks every cloud model. Pick a local model as the local default.');
     if (offlineState.localChatReady) return jt('offline.status.forceLocalReady', 'Blocks every cloud model. Ready with {model}.', { model });
     const reason = offlineState.unavailableReason || offlineState.summary;
     return reason ? jt('offline.status.forceLocalReason', 'Blocks every cloud model. {reason}', { reason }) : '';
@@ -199,7 +192,6 @@
           phase: String(managedSidecarSource.phase || '').trim() || 'stopped',
           ready: managedSidecarSource.ready === true,
         },
-        selectedManagedEngine: String(source.selectedManagedEngine || '').trim().toLowerCase(),
         currentEngine: String(source.currentEngine || '').trim(),
         currentModel: String(source.currentModel || '').trim(),
         engineFallback:

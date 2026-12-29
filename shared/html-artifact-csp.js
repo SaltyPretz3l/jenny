@@ -19,7 +19,7 @@
     + "img-src data: blob:; connect-src 'none'; font-src data:; base-uri 'none'; form-action 'none'";
 
   // First in every such page: no content policy stops WebRTC, so its constructors go before page code runs.
-  // A frame the page nests has its own; the desktop's preload.js takes those away, a phone's browser cannot.
+  // A frame the page nests has its own; desktop's preload.js takes those away, and phone pages block nested frames (remote-page-frame-guard.js).
   const HTML_ARTIFACT_NO_WEBRTC_SCRIPT =
     "<script>['RTCPeerConnection','webkitRTCPeerConnection'].forEach(function (name) { "
     + 'Object.defineProperty(window, name, { value: undefined, writable: false, configurable: false }); });</script>';

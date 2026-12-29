@@ -194,3 +194,24 @@ test('Force local judges a waiting turn by its model too: an Ollama cloud model 
   target.offlineIntelligenceService = { getMode: () => 'disabled' };
   assert.doesNotThrow(() => admit('gpt-oss:120b-cloud'));
 });
+
+test("Force local admits a waiting turn on a model of Jenny's own llama-server, whatever address is loaded or saved", () => {
+  const target = service();
+  Object.assign(target, {
+    currentEngineType: 'openai-compatible',
+    offlineIntelligenceService: { getMode: () => 'local_only' },
+    configService: { getState: () => ({}), getLocalEngines: () => ({ openaiCompatible: { apiUrl: 'https://models.example.net/v1', managed: {
+      enabled: true, perModel: { glimmer: { engine: 'llama-server', modelPath: 'D:/models/glimmer.gguf' } },
+    } } }) },
+  });
+  const admit = (model) => assertChatTurnAdmissible(target, 'chat-session', route('openai-compatible', 'local', true), { model });
+  assert.doesNotThrow(() => admit('glimmer'));
+  assert.throws(() => admit('someone-elses'), { code: 'force_local_inference' });
+  assert.throws(() => admit(''), { code: 'force_local_inference' });
+});
+
+test('a chat on a cloud model can be bound to a server Jenny runs when Force local moves it', () => {
+  const { captureSessionRuntimeProviderSelection } = require('../services/backend/session-runtime-provider-route');
+  const bind = captureSessionRuntimeProviderSelection({ configService: { getState: () => ({}) } }, 'codex-cli');
+  assert.equal(bind('openai-compatible').engine_type, 'openai-compatible');
+});

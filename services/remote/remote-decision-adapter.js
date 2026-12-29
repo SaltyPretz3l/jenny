@@ -18,7 +18,7 @@ const { createDecisionAdapter } = require('../../server/decision-adapter');
 const { guidedDenyTool } = require('../backend/chat-stream-tool-approval');
 const { REMOTE_LIMITS } = require('./remote-limits');
 const { remoteError } = require('./remote-errors');
-const { isDesktopOnlyTool, usesDesktopOnlyFamily } = require('./remote-policy');
+const { isDesktopOnlyTool, usesDesktopOnlyFamily, activeTurnMayDrivePc, workMayDrivePc } = require('./remote-policy');
 const { NO_AUTHORITY, PC_TOOLS, FULL_TOOL } = require('./remote-authority');
 const { createApprovalText } = require('./remote-approval-text');
 const {
@@ -194,11 +194,12 @@ function createRemoteDecisionAdapter({
       return { approvals: [], questions: [], parked: [] };
     }
     const deskOnly = usesDesktopOnlyFamily(summary);
+    const liveDeskOnly = deskOnly || activeTurnMayDrivePc(backendService, sessionId);
     return {
-      approvals: liveApprovals(sessionId, deskOnly, full),
+      approvals: liveApprovals(sessionId, liveDeskOnly, full),
       questions: liveQuestions(sessionId),
       parked: waitingParked({ session_id: sessionId })
-        .filter((row) => row.session_id === sessionId).map((row) => parkedView(row, deskOnly, full)),
+        .filter((row) => row.session_id === sessionId).map((row) => parkedView(row, deskOnly || workMayDrivePc(backendService, row.work_id), full)),
     };
   }
 
@@ -252,12 +253,13 @@ function createRemoteDecisionAdapter({
       if (items.length >= INBOX_MAX) break;
       if (!live.has(summary.id)) continue;
       const base = { session_id: summary.id, session_title: titles.get(summary.id) };
-      for (const row of liveApprovals(summary.id, deskOnly.has(summary.id), full)) items.push({ kind: 'approval', ...base, ...row });
+      const liveDeskOnly = deskOnly.has(summary.id) || activeTurnMayDrivePc(backendService, summary.id);
+      for (const row of liveApprovals(summary.id, liveDeskOnly, full)) items.push({ kind: 'approval', ...base, ...row });
       for (const row of liveQuestions(summary.id)) items.push({ kind: 'question', ...base, ...row });
     }
     const parked = waitingParked({})
       .filter((row) => titles.has(row.session_id))
-      .map((row) => ({ kind: 'parked', session_id: row.session_id, session_title: titles.get(row.session_id), ...parkedView(row, deskOnly.has(row.session_id), full) }))
+      .map((row) => ({ kind: 'parked', session_id: row.session_id, session_title: titles.get(row.session_id), ...parkedView(row, deskOnly.has(row.session_id) || workMayDrivePc(backendService, row.work_id), full) }))
       .sort((a, b) => (b.parked_at || 0) - (a.parked_at || 0));
     let team;
     try {
@@ -283,9 +285,9 @@ function createRemoteDecisionAdapter({
 
   // An answer that moves a turn on in a chat whose turns may drive this PC, or that allows a tool which does: only with
   // Full control and its check. Any other phone hears what it heard before Full control existed.
-  function demandFor(authority, summary, toolName, decision) {
+  function demandFor(authority, summary, toolName, decision, { turnDrivesPc = false } = {}) {
     if (decision === 'deny') return;
-    if (usesDesktopOnlyFamily(summary)) authority.demand(PC_TOOLS, summary.id);
+    if (usesDesktopOnlyFamily(summary) || turnDrivesPc) authority.demand(PC_TOOLS, summary.id);
     if (decision !== 'deny_guided' && isDesktopOnlyTool(toolName)) authority.demand(FULL_TOOL);
   }
 
@@ -328,7 +330,7 @@ function createRemoteDecisionAdapter({
     const summary = sessionAccess.requireVisible(params.session_id);
     const live = requireLive(params);
     if (live.toolName === PLAN_TOOL) throw remoteError('invalid_request', 'use_plan_decide');
-    demandFor(authority, summary, live.toolName, params.decision);
+    demandFor(authority, summary, live.toolName, params.decision, { turnDrivesPc: activeTurnMayDrivePc(backendService, summary.id) });
     let outcome;
     if (params.decision === 'approve_once' || (params.decision === 'always_allow' && authority.isFull())) {
       outcome = allowLive(actor, params, live, authority);
@@ -450,7 +452,10 @@ function createRemoteDecisionAdapter({
   // As on Desktop, a stored request offers no Always allow.
   async function resolveParked(actor, params, { authority = NO_AUTHORITY } = {}) {
     const row = await requireParked(params);
-    demandFor(authority, sessionAccess.requireVisible(row.session_id), row.tool_name, params.decision);
+    const hasRuntime = typeof backendService?.sessionRuntime?.store?.get === 'function';
+    demandFor(authority, sessionAccess.requireVisible(row.session_id), row.tool_name, params.decision, {
+      turnDrivesPc: workMayDrivePc(backendService, row.work_id, { failClosed: hasRuntime }),
+    });
     let decision = 'deny';
     let guidance = '';
     if (params.decision === 'approve_once') {

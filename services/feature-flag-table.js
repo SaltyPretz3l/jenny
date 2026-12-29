@@ -423,6 +423,8 @@ const FEATURE_FLAG_ROWS = [
   { key: 'save_skill', env: 'SAVE_SKILL', default: true, forceDeny: true },
   // Row 284: point at an element in the Workspace HTML preview to inspect its HTML/CSS source and ask Jenny for a change; =0 hides it.
   { key: 'preview_point_to_edit', env: 'PREVIEW_POINT_TO_EDIT', default: true, forceDeny: true },
+  // Row 289: "Explain this" on a waiting permission card, a side request that never enters the chat; =0 hides it.
+  { key: 'approval_explain', env: 'APPROVAL_EXPLAIN', default: true, forceDeny: true },
 ];
 
 const FEATURE_FLAG_TABLE = Object.freeze(FEATURE_FLAG_ROWS.map((row) => Object.freeze(row)));

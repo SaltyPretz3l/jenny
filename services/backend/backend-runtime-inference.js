@@ -12,7 +12,8 @@ const { retainRuntimeSettlementHandler } = require('./sidecar-client-request-rpc
 const { RUNTIME_ERROR_CODES } = require('./error-codes');
 const { preemptAuxiliaryInference, registerPreemptibleAuxiliary } = require('./auxiliary-preemption');
 const {
-  assertForceLocalAllows, assertSessionLockdownAllowsEngine, isLocalEngine, isSessionOfflineLockdownActive, openAiCompatibleUrlFromService,
+  assertForceLocalAllows, assertForceLocalServes, assertSessionLockdownAllowsEngine, isChatOrParentLocked, isLocalEngine, isSessionOfflineLockdownActive,
+  openAiCompatibleUrlFromService,
 } = require('./session-lockdown-gate');
 const { liveTeamSelection, otherChatRefusal } = require('./team-engine-models');
 const { SECOND_SLOT } = require('./turn-stack-slot');
@@ -21,7 +22,7 @@ const { noteSecondStackMissing, secondStackHolds } = require('./second-model-sta
 
 const METHODS = new Set([
   'suggestions.generate', 'commit.generate_message', 'chat.compact', 'memory.reflect', 'handoff.generate_note',
-  'session.generate_title', 'prompt.enhance', 'project.generate_recap', 'skills.draft_from_chat',
+  'session.generate_title', 'prompt.enhance', 'project.generate_recap', 'skills.draft_from_chat', 'approval.explain',
 ]);
 // Session-scoped methods hold the session's turn lease and captured authority.
 const SCOPED_METHODS = new Set(['chat.compact', 'memory.reflect', 'handoff.generate_note']);
@@ -29,7 +30,10 @@ const SCOPED_METHODS = new Set(['chat.compact', 'memory.reflect', 'handoff.gener
 // which check that themselves); reflection and naming are refused by the local-only route check below.
 const TEAM_CHAT_METHODS = new Set(['chat.compact', 'handoff.generate_note', 'memory.reflect', 'session.generate_title']);
 // What may run on a chat's own model instead of the loaded one.
-const SECOND_STACK_METHODS = new Set(['chat.compact', 'handoff.generate_note']);
+const SECOND_STACK_METHODS = new Set(['chat.compact', 'handoff.generate_note', 'approval.explain']);
+// Read one chat's text while that chat's own turn holds its lease, so they cannot be scoped (row 289). They must
+// name the chat: its lock is checked as a scoped call's is, and the lanes count the request as that chat's.
+const CHAT_READING_METHODS = new Set(['approval.explain']);
 const unsettledRequests = new WeakMap();
 
 function admissionError(reason) {
@@ -58,13 +62,16 @@ async function requestRuntimeInference(service, method, params, {
 } = {}) {
   if (!METHODS.has(method)) throw new TypeError('runtime_auxiliary_method_invalid');
   const scoped = SCOPED_METHODS.has(method);
+  const readsChat = CHAT_READING_METHODS.has(method);
   // Reflection is the only caller that pins its route to a captured engine.
   const reflect = method === 'memory.reflect';
   // Background reflection and chat naming read a chat's text: it never leaves the machine.
   const localOnly = reflect || method === 'session.generate_title';
   if (typeof consumeResult !== 'function' || (engineType !== null && !reflect) || (stack && !SECOND_STACK_METHODS.has(method)) || (scoped
     ? typeof sessionId !== 'string' || !sessionId.trim() || params?.session_id !== sessionId
-    : sessionId !== null)) throw new TypeError('runtime_auxiliary_scope_invalid');
+    : sessionId !== null) || (readsChat && !(typeof usageSessionId === 'string' && usageSessionId.trim()))) {
+    throw new TypeError('runtime_auxiliary_scope_invalid');
+  }
   if (stack && !service?.sessionRuntime) throw admissionError('runtime_unavailable');
   if (!TEAM_CHAT_METHODS.has(method) && liveTeamSelection(service)) throw otherChatRefusal();
   const runtime = service?.sessionRuntime;
@@ -72,7 +79,7 @@ async function requestRuntimeInference(service, method, params, {
   if (!runtime) {
     // Reflection's consent re-check needs the session lease only the runtime grants,
     // and a local-only request needs the route check only the runtime can make.
-    if (localOnly || Object.hasOwn(service?.featureFlags || {}, 'session_runtime')) {
+    if (localOnly || readsChat || Object.hasOwn(service?.featureFlags || {}, 'session_runtime')) {
       throw admissionError('runtime_unavailable');
     }
     // Embedded legacy adapters without application composition retain their
@@ -112,6 +119,12 @@ async function requestRuntimeInference(service, method, params, {
     if (!session) throw admissionError('runtime_session_unavailable');
     return JSON.stringify([session.session_incarnation || '', session.created_at || '']);
   };
+  // Lockdown may have gone on since the caller chose the route (JB-682).
+  const assertLockAllows = (active) => assertSessionLockdownAllowsEngine({
+    active,
+    engineType: route.engine_type, openAiCompatibleApiUrl: openAiCompatibleUrlFromService(service),
+    model: stack?.model || service.currentModel,
+  });
   const assertCurrent = () => {
     if (runtime.scheduler?.closing === true || runtime.shutdownRequest) throw admissionError('runtime_closing');
     if (signal?.aborted || client.process !== sourceProcess) throw admissionError('runtime_request_stale');
@@ -121,14 +134,16 @@ async function requestRuntimeInference(service, method, params, {
     if (scoped && readSessionIdentity() !== sessionIdentity) throw admissionError('runtime_session_stale');
     assertChatTurnAdmissible(service, sessionId, route);
     // The route names the engine only; Ollama can have a hosted model loaded.
-    assertForceLocalAllows(service, { engineType: route.engine_type, model: stack?.model || service.currentModel });
+    const loaded = { engineType: route.engine_type, model: stack?.model || service.currentModel };
+    assertForceLocalAllows(service, loaded);
+    assertForceLocalServes(service, loaded);
+    if (readsChat) {
+      const chat = service.sessionStore.peekSessionSummary(usageSessionId);
+      if (!chat) throw admissionError('runtime_session_unavailable');
+      assertLockAllows(isChatOrParentLocked(service, chat));
+    }
     if (scoped) {
-      // Lockdown may have gone on since the caller chose the route (JB-682).
-      assertSessionLockdownAllowsEngine({
-        active: isSessionOfflineLockdownActive(service.featureFlags, service.sessionStore.getSession(sessionId)),
-        engineType: route.engine_type, openAiCompatibleApiUrl: openAiCompatibleUrlFromService(service),
-        model: stack?.model || service.currentModel,
-      });
+      assertLockAllows(isSessionOfflineLockdownActive(service.featureFlags, service.sessionStore.getSession(sessionId)));
       assertSessionAdmissible(service, { sessionId, store: service.sessionStore });
     }
   };
@@ -162,7 +177,7 @@ async function requestRuntimeInference(service, method, params, {
     }
     const authorityRevision = trusted?.authorityRevision || randomUUID();
     gateway = new InferenceOperations({ lanes: runtime.lanes, route, requestId,
-      sessionId, authorityRevision, assertCurrent });
+      sessionId, authorityRevision, assertCurrent, holderSessionId: readsChat ? usageSessionId : null });
     assertCurrent();
     const reservation = gateway.reserveInitial();
     if (reservation.status !== 'granted') throw admissionError(reservation.reason);

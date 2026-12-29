@@ -42,7 +42,7 @@ test('renderer Offline card shows the forced-inference boundary and selected-mod
   assert.equal(document.getElementById('offlineBadge'), null);
   assert.equal(helpOf(document), 'Blocks every cloud model. Ready with llava:7b.');
   const detail = document.querySelector('#offlineLocalOnlyList .settings-field-detail');
-  assert.match(detail.getAttribute('data-tooltip'), /^Also turns off web search, page fetch, the browser tool, remote MCP servers and downloads\. Commands, local extensions, sign-in and update checks may still use the network\. It needs an Ollama model as the local default\.$/);
+  assert.match(detail.getAttribute('data-tooltip'), /^Also turns off web search, page fetch, the browser tool, remote MCP servers and downloads\. Commands, local extensions, sign-in and update checks may still use the network\. It needs a model on this PC as the local default\.$/);
   for (const id of ['offlineSummary', 'offlineStatus', 'offlineModelStatus']) assert.equal(document.getElementById(id), null, id);
   // Row 133: the group sits on Models beside the library, so the shortcut button is gone.
   assert.equal(document.getElementById('offlineModelActions'), null);
@@ -113,16 +113,16 @@ test('Offline reads a Model Library GGUF served by llama-server as the installed
     },
   });
   const document = await openSettings(window);
-  // The model is named once, in the row's help line, with the engine that blocks it.
+  // The model is named once, in the row's help line.
   const help = helpOf(document);
-  assert.equal(help, 'Blocks every cloud model. Not usable with ternary-bonsai-2-27b-pq2_0 yet: it runs on llama-server.');
+  assert.equal(help, 'Blocks every cloud model. Ready with ternary-bonsai-2-27b-pq2_0.');
   assert.doesNotMatch(help, /not installed|not available in the local catalog/i);
   const group = document.querySelector('.settings-card[data-settings-section="models"] [data-settings-merged-section="offline"]');
   assert.equal(group.querySelector('[data-i18n="settings.offline.description"]'), null, 'the boundary is behind the row\'s ?, not group copy');
   assert.equal(group.querySelectorAll('.settings-field--row').length, 2, 'two switch rows: Force local inference and Load model at startup');
 });
 
-test('Offline names NInfer as the engine, and says what to pick when no model is selected', async (t) => {
+test('Offline reads an NInfer model as ready, and says what to pick when no model is selected', async (t) => {
   const state = (overrides) => ({ shell: { offline: { state: {
     mode: 'disabled', preferredLocalModel: 'qwen3.8-27b-nvfp4',
     localCatalog: { available: true, reason: '', models: [] },
@@ -132,9 +132,9 @@ test('Offline names NInfer as the engine, and says what to pick when no model is
     unavailableReason: '', visionUnavailableReason: '', summary: '', ...overrides,
   } } } });
   const ninfer = await loadOfflineApp(t, state());
-  assert.equal(helpOf(await openSettings(ninfer.window)), 'Blocks every cloud model. Not usable with qwen3.8-27b-nvfp4 yet: it runs on NInfer.');
+  assert.equal(helpOf(await openSettings(ninfer.window)), 'Blocks every cloud model. Ready with qwen3.8-27b-nvfp4.');
   const none = await loadOfflineApp(t, state({ preferredLocalModel: '', selectedManagedEngine: '', selectedLocalModelInstalled: false, localChatReady: false }));
-  assert.equal(helpOf(await openSettings(none.window)), 'Blocks every cloud model. Pick an Ollama model as the local default.');
+  assert.equal(helpOf(await openSettings(none.window)), 'Blocks every cloud model. Pick a local model as the local default.');
 });
 
 test('Offline shows unavailable selected-model remediation without exposing engine details', async (t) => {

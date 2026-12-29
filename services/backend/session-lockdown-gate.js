@@ -149,6 +149,13 @@ function isSessionOfflineLockdownActive(featureFlags, session) {
   return featureFlags?.session_offline_lockdown === true && session?.lockdown === true;
 }
 
+/** Whether `chat` (a session summary) is locked; a helper's chat follows the chat it works for, too. */
+function isChatOrParentLocked(service, chat) {
+  const parentId = chat?.helper_meta?.parent_session_id;
+  return [chat, parentId ? service.sessionStore.peekSessionSummary(parentId) : null]
+    .some(session => isSessionOfflineLockdownActive(service.featureFlags, session));
+}
+
 function isToolAvailableDuringSessionLockdown(toolName, active) {
   if (!active) return true;
   return TOOL_NETWORK_CLASSIFICATION[String(toolName || '').trim()] === NETWORK_NONE;
@@ -233,14 +240,56 @@ function loadedEngineIsLocal(service) {
 }
 
 const forceLocalBlocks = (service, engineType, model = '') => forcedLocalInference(service)
-  && !isLocalEngine(engineType, openAiCompatibleUrlFromService(service), model);
+  && !isLocalEngine(engineType, openAiCompatibleUrlFromService(service, model), model);
+
+const forceLocalError = (message) => Object.assign(new Error(message), {
+  code: 'force_local_inference', error_code: AI_ERROR_CODES.ENGINE_CONNECTION, category: 'setup', retryable: false,
+});
 
 /** Force local, for a route already picked: a queued, paused or background request keeps the one it was given. */
 function assertForceLocalAllows(service, { engineType, model = '' }) {
   if (!forceLocalBlocks(service, engineType, model)) return;
-  throw Object.assign(new Error('Force local inference is on, so only a model on this PC can be used.'), {
-    code: 'force_local_inference', error_code: AI_ERROR_CODES.ENGINE_CONNECTION, category: 'setup', retryable: false,
-  });
+  throw forceLocalError('Force local inference is on, so only a model on this PC can be used.');
+}
+
+/** Whether Force local runs `model` on a server Jenny starts herself (llama-server, NInfer, Strata). */
+const forcedOntoOwnServer = (service, engineType, model) => forcedLocalInference(service)
+  && String(engineType || '').trim().toLowerCase() === 'openai-compatible'
+  && Boolean(require('./ninfer-load-path').managedServerKindForModel(service, model, { routing: true }));
+
+/** The same for `model`, or the one the sidecar has or is getting: a saved address is then not its endpoint, up or down. */
+const savedUrlIsBarred = (service, model = '') => forcedOntoOwnServer(service, 'openai-compatible',
+  model || service._managedPendingModel || service.currentModel || service.defaultModel);
+
+/**
+ * Force local, for a turn whose model may not be served yet. For a model of Jenny's own servers the endpoint in use
+ * is still the one the load or restart replaces, so assertForceLocalServes judges it once that is done.
+ */
+function assertForceLocalAdmits(service, { engineType, model = '' }) {
+  if (!forcedOntoOwnServer(service, engineType, model)) assertForceLocalAllows(service, { engineType, model });
+}
+
+/**
+ * Force local, before a prompt goes to a model of Jenny's own servers: the address the sidecar holds
+ * (initializeManagedSidecar) must be that server, running. Another address on this PC is not enough, because what
+ * listens there may pass the prompt on.
+ */
+function assertForceLocalServes(service, { engineType, model = '' }) {
+  if (!forcedOntoOwnServer(service, engineType, model)) return;
+  const owner = require('./managed-server-owner').resolveManagedServerOwner(service, service._managedApiUrl);
+  if (owner && owner.kind !== 'team-engine' && owner.status.state === 'ready') return;
+  throw forceLocalError("Force local inference is on, and Jenny's own model server is not running this model.");
+}
+
+/** The same check for a turn: a sidecar that still holds an older address is given the running server's first. */
+async function ensureForceLocalServes(service, route) {
+  try {
+    assertForceLocalServes(service, route);
+  } catch (error) {
+    if (!require('./managed-server-owner').ownServerOrigin(service)) throw error;
+    await Promise.resolve(service.refreshManagedConfig?.('force_local_changed')).catch(() => null); // logs its own failure
+    assertForceLocalServes(service, route);
+  }
 }
 
 /** Whether an MCP server is a program on this PC. One reached by an address counts as elsewhere, a local address too (JB-404). */
@@ -277,14 +326,14 @@ function readConfigValue(service, getter, ...keys) {
 
 // The OpenAI-compatible endpoint the sidecar really talks to, in the same order as
 // resolveOpenAICompatibleApiUrl (managed-sidecar-config-model.js): a hosted server's endpoint, a team
-// model, managed Strata or NInfer while it is ready (its own loopback origin, whatever URL is saved), then the saved URL.
-function openAiCompatibleUrlFromService(service) {
+// model, a server of Jenny's own that takes the endpoint (ownServerOrigin), then the saved URL.
+function openAiCompatibleUrlFromService(service, model = '') {
   const hosted = require('./managed-sidecar-config-readers').getHostedModelEndpoint(service);
   if (hosted?.engine === 'openai-compatible' && hosted.apiUrl) return String(hosted.apiUrl).trim();
   if (liveTeamSelection(service)) return TEAM_ENGINE_REMOTE_URL;
-  const { ninferManagedOrigin, strataManagedOrigin } = require('./managed-server-owner');
-  const managedOrigin = strataManagedOrigin(service) || ninferManagedOrigin(service);
+  const managedOrigin = require('./managed-server-owner').ownServerOrigin(service);
   if (managedOrigin) return managedOrigin;
+  if (savedUrlIsBarred(service, model)) return '';
   const engines = readConfigValue(service, 'getLocalEngines', 'localEngines', 'local_engines') || {};
   const settings = engines.openaiCompatible || engines.openai_compatible || {};
   return String(settings.apiUrl || settings.api_url || '').trim();
@@ -310,12 +359,14 @@ function resolveSessionLockdownRequest(service, session, { requestedEngine, requ
   // A team model is remote whatever engine it names; with Team on, fail closed on any `team/...` id, well formed or not
   // (with Team off the prefix is reserved by nothing: E71).
   if (active && isReservedTeamModelId(service, model)) throw lockdownRemoteEngineError('openai-compatible');
-  const openAiCompatibleApiUrl = openAiCompatibleUrlFromService(service);
+  // Force local puts a model of Jenny's own servers on that server, never on the address in use now.
+  const urlFor = (engineType, id) => (forcedOntoOwnServer(service, engineType, id) ? '' : openAiCompatibleUrlFromService(service, id));
+  const openAiCompatibleApiUrl = urlFor(pinned, model);
   for (const engineType of candidates.length ? candidates : ['']) {
     assertSessionLockdownAllowsEngine({ active, engineType, openAiCompatibleApiUrl, model });
   }
   // An unpinned turn is judged once its model is resolved: the model loaded now may be the cloud one it is leaving.
-  if (pinned) assertForceLocalAllows(service, { engineType: pinned, model });
+  if (pinned) assertForceLocalAdmits(service, { engineType: pinned, model });
   return {
     active,
     toolPreferences: applySessionLockdownToToolPreferences(toolPreferences, active),
@@ -323,8 +374,8 @@ function resolveSessionLockdownRequest(service, session, { requestedEngine, requ
       const loaded = { engineType: String(service?.currentEngineType || '').trim().toLowerCase(), model: service?.currentModel };
       // Lockdown may have gone on while the model was being chosen or loaded (JB-435).
       const lockedNow = active || isSessionOfflineLockdownActive(service?.featureFlags, service?.sessionStore?.getSessionSummary?.(session?.id));
-      assertSessionLockdownAllowsEngine({ active: lockedNow, ...loaded, openAiCompatibleApiUrl: openAiCompatibleUrlFromService(service) });
-      assertForceLocalAllows(service, loaded);
+      assertSessionLockdownAllowsEngine({ active: lockedNow, ...loaded, openAiCompatibleApiUrl: urlFor(loaded.engineType, loaded.model) });
+      assertForceLocalAdmits(service, loaded); // its server may be down: ensureForceLocalServes judges it once it is brought back
     },
   };
 }
@@ -335,17 +386,22 @@ module.exports = {
   NETWORK_POSSIBLE,
   TOOL_NETWORK_CLASSIFICATION,
   applySessionLockdownToToolPreferences,
+  assertForceLocalAdmits,
   assertForceLocalAllows,
+  assertForceLocalServes,
+  ensureForceLocalServes,
   forceLocalBlocks,
   assertSessionLockdownAllowsEngine,
   forceLocalDeniedTools,
   forceLocalRefusesMcpServer,
+  isChatOrParentLocked,
   isLocalEngine,
   isSessionOfflineLockdownActive,
   isToolAvailableDuringSessionLockdown,
   loadedEngineIsLocal,
   mcpServerRunsHere,
   openAiCompatibleUrlFromService,
+  savedUrlIsBarred,
   remoteMcpToolNames,
   resolveSessionLockdownRequest,
 };

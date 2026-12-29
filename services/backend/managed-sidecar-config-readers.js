@@ -1,5 +1,5 @@
 // Config-state readers for the managed sidecar initialize payload: tool
-// toggles, web search, loop limits, diagnostics, telemetry, local-engine
+// toggles, web search, loop limits, diagnostics, local-engine
 // state, compaction/generation tuning and the assistant identity. Split out of
 // managed-sidecar-config.js (the public entry point, which re-exports the
 // readers its consumers use); no SecureStore reads live here.
@@ -9,7 +9,6 @@ const {
 } = require('./managed-sidecar-engine-tuning');
 const {
   isToolsWorktreeEnabled,
-  normalizeTelemetrySettings,
 } = require('../shell-config-state');
 const {
   ASSISTANT_AGENT_NAME_MAX_CHARS,
@@ -242,14 +241,6 @@ function getConfiguredDiagnosticsCaptureMode(service) {
     : 'redacted';
 }
 
-function getConfiguredTelemetrySettings(service) {
-  if (service.configService && typeof service.configService.getState === 'function') {
-    const state = service.configService.getState() || {};
-    return normalizeTelemetrySettings(state.telemetry, state);
-  }
-  return { crashReportingOptIn: false };
-}
-
 function getConfiguredOllamaRequestTimeoutSeconds(service) {
   return getConfiguredWithDefault(service, 'ollamaRequestTimeoutSeconds');
 }
@@ -361,7 +352,6 @@ module.exports = {
   getConfiguredModelLoadGraceSeconds,
   getConfiguredOllamaRequestTimeoutSeconds,
   getConfiguredStreamInactivity,
-  getConfiguredTelemetrySettings,
   getConfiguredToolPolicySnapshot,
   getConfiguredToolsImageReadEnabled,
   getConfiguredToolsLspEnabled,

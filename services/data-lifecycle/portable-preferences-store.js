@@ -99,7 +99,6 @@ const SHELL_CONFIG_PORTABILITY = deepFreeze({
     primaryChat: 'Jenny chat pause state and standing launch permissions belong to this machine.',
     apiProviders: 'API-key provider instances are bound to keys in the secure store of this machine; restored without keys they would be dead providers.',
     toolsWorkspaceRoot: 'Absolute workspace root path.',
-    telemetry: 'Crash-reporting consent is given per install.',
     setup: 'Onboarding progress, including the machine-bound workspace and model steps.',
     offlineIntelligence: 'Offline mode names a locally installed model.',
     localEngines: 'Engine ports, model and runtime paths, managed servers and GPU watchdog.',

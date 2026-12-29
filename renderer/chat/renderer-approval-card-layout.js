@@ -94,14 +94,22 @@
 
   /**
    * The facts as one line, then the folded reason. `chips` is [{ field, label }]; `why` is the
-   * sentence for a stock reason, or '' when there is nothing to fold.
+   * sentence for a stock reason, or '' when there is nothing to fold. `explainRef` adds "Explain this" last
+   * (row 289; renderer-approval-explain.js opens its answer).
    */
-  function factsMarkup(chips, why, escapeHtml) {
+  function factsMarkup(chips, why, escapeHtml, explainRef) {
     const items = chips.map((chip) => `<li class="tool-approval-fact"`
       + ` data-approval-fact="${escapeHtml(chip.field)}">${escapeHtml(chip.label)}</li>`);
     if (why) {
       items.push(`<li class="tool-approval-fact" data-approval-fact="why">${actionButton({
         plain: true, className: 'tool-approval-why-btn', label: jt('approval.why.button', 'Why Jenny asks'), ariaExpanded: false, dataset: { 'approval-why': '' },
+      })}</li>`);
+    }
+    if (explainRef) {
+      items.push(`<li class="tool-approval-fact" data-approval-fact="explain">${actionButton({
+        plain: true, className: 'tool-approval-why-btn', label: jt('approval.explain.link', 'Explain this'),
+        title: jt('approval.explain.linkTitle', 'Ask Jenny what this does, what it affects and what happens if you allow it'),
+        dataset: { 'approval-explain': explainRef },
       })}</li>`);
     }
     return (items.length ? `<ul class="tool-approval-facts">${items.join('')}</ul>` : '')

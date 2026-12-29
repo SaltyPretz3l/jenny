@@ -103,6 +103,7 @@
         mode: 'inline',
         // Row 206 C11: a live card of a pane that has a permission dock is drawn there, not in the chat.
         docked: !resolved && typeof settings.isApprovalDocked === 'function' && settings.isApprovalDocked() === true,
+        explainable: !resolved && typeof settings.isApprovalExplainable === 'function' && settings.isApprovalExplainable() === true,
         cardState: cardState.state,
         resumeKey: cardState.resumeKey,
         parkedId: cardState.parkedId,

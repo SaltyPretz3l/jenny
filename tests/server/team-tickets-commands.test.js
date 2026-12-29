@@ -230,6 +230,28 @@ test('changes have a counter of their own, and no event or log line holds words'
   assert.equal(/secret/iu.test(JSON.stringify([fx.events, fx.lines])), false);
 });
 
+test('JB-730: seen and follow count on the ticket limiter, not the list limiter', async (t) => {
+  const fx = createTicketsFixture(t, {
+    ticketLimit: { limit: 2, windowMs: 60_000, maxKeys: 8 },
+    listLimit: { limit: 10, windowMs: 60_000, maxKeys: 8 },
+  });
+  assert.equal((await fx.ticket('writer', 'create', { title: 'One', text: '' })).ok, true);
+  assert.equal((await fx.ticket('read_only', 'follow', { number: 1, on: true })).ok, true);
+  assert.equal((await fx.ticket('read_only', 'seen', { number: 1 })).ok, true);
+  assert.equal(fx.reasonOf(await fx.ticket('read_only', 'follow', { number: 1, on: false })), 'team_rate_limit');
+  assert.equal((await fx.ticket('read_only', 'get', { number: 1 })).ok, true, 'reads still use the list limiter');
+});
+
+test('JB-730: a capped creator never blocks teammates on their ticket, and admins can always soft-delete at cap', async (t) => {
+  const fx = createTicketsFixture(t, { storageLimits: { projectBytes: 6000, teamBytes: 6000, memberBytes: 1500 } });
+  assert.equal((await fx.ticket('writer', 'create', { title: 'Filled', text: 'a'.repeat(900) })).ok, true);
+  assert.equal(fx.reasonOf(await fx.ticket('writer', 'create', { title: 'Over', text: 'b'.repeat(900) })), 'team_ticket_limit');
+  // Another member can still comment on the capped creator's ticket and follow it.
+  assert.equal((await fx.ticket('reader', 'comment', { number: 1, text: 'Teammate note' })).ok, true);
+  // Soft-deleting succeeds even when the ticket's creator is over their member share or the project is full.
+  assert.equal((await fx.ticket('admin', 'delete', { number: 1, expected_rev: 2 })).ok, true);
+});
+
 test('switched off: every operation says so, nothing is read, and the project list carries the flag', async (t) => {
   const on = createTicketsFixture(t);
   assert.equal(on.commands.projectListExtras({ deviceId: 'device_a1' }).tickets, true);

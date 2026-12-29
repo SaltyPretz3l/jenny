@@ -379,7 +379,7 @@ class SessionExecutionAuthority {
       generalScratchToolAllowed: (name) => Boolean(allowed?.isToolAllowedInScratch?.(name)),
       approved: new Map(), autoRun: approvalMode === 'auto_run',
       capturedRunMode: runState?.runMode || '', authorityRevision, binding, closed: false,
-      liveDisabledTools: new Set(), lockedDown: this._isSessionLockedDown(normalizedSessionId) === true, executionContext, mode: capturedMode, nonPlanMode,
+      initialDisabledTools: new Set(), liveDisabledTools: new Set(), lockedDown: this._isSessionLockedDown(normalizedSessionId) === true, executionContext, mode: capturedMode, nonPlanMode,
       planApprovals: new Map(), readOnlyCommandGrants: new Map(), nonPlanReadOnly: readOnly === true,
       proposeMode: capturedPropose, readOnly: capturedReadOnly, requestId: normalizedRequestId,
       sessionId: normalizedSessionId, signal,
@@ -396,7 +396,9 @@ class SessionExecutionAuthority {
     let currentlyDisabled = [];
     try { currentlyDisabled = this._resolveSessionDisabledTools?.(normalizedSessionId) || []; }
     catch (_error) { /* the request's captured preferences still apply */ }
-    addLiveDisabledTools(bindingStates.get(binding), currentlyDisabled);
+    const capturedState = bindingStates.get(binding);
+    for (const name of currentlyDisabled) if (typeof name === 'string' && name) capturedState.initialDisabledTools.add(name);
+    addLiveDisabledTools(capturedState, currentlyDisabled);
     return binding;
   }
 
@@ -427,6 +429,26 @@ class SessionExecutionAuthority {
   isToolSwitchedOff(binding, toolName) {
     const state = bindingStates.get(binding);
     return Boolean(state && !state.closed && isTakenAway(state, toolName));
+  }
+
+  // Whether any live binding for `sessionId` was captured with any of `toolNames` enabled, even if switched off since (JB-731).
+  hasLiveTurnWithTools(sessionId, toolNames) {
+    const bindings = this._sessionBindings.get(sessionId);
+    if (!bindings || !Array.isArray(toolNames) || !toolNames.length) return false;
+    for (const binding of bindings) {
+      const state = bindingStates.get(binding);
+      if (!state || state.closed) continue;
+      // Non-tool bindings (e.g. command_proposal or read-only inference with toolPreferences: null) do not run PC tools.
+      const disabled = state.toolPreferences?.disabled_tools;
+      const allowlist = Array.isArray(state.toolPreferences?.enabled_tools) && state.toolPreferences.enabled_tools.length
+        ? state.toolPreferences.enabled_tools : null;
+      for (const name of toolNames) {
+        if (state.initialDisabledTools.has(name)) continue;
+        if (allowlist && !allowlist.includes(name)) continue;
+        if (!Array.isArray(disabled) || !disabled.includes(name)) return true;
+      }
+    }
+    return false;
   }
 
   // Row 252: does an "Ask before" rule from Settings cover this call? Then only the person answers its card.

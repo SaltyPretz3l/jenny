@@ -72,7 +72,6 @@ def test_runtime_initialize_config_strips_every_credential_bearing_key() -> None
             "config": {
                 "engine_type": "chatgpt",
                 "chatgpt_access_token": _SENTINEL,
-                "telemetry_dsn": "https://key@sentry.test/1",
                 "tools_web_search_provider_keys": {"brave": "brave-key"},
                 "openai_api_key": "archived",
             }
@@ -91,7 +90,6 @@ def test_initialize_secrets_returns_only_brokered_keys() -> None:
             "secrets": {
                 "chatgpt_access_token": _SENTINEL,
                 "tools_web_search_provider_keys": {"brave": "brave-key"},
-                "telemetry_dsn": "https://key@sentry.test/1",
                 "openai_api_key": "archived",
             }
         }
@@ -101,9 +99,6 @@ def test_initialize_secrets_returns_only_brokered_keys() -> None:
         "chatgpt_access_token": _SENTINEL,
         "tools_web_search_provider_keys": {"brave": "brave-key"},
     }
-    # telemetry_dsn is consumed straight off params["secrets"] by
-    # _apply_telemetry_config; brokering it would put it back in a config dict.
-    assert "telemetry_dsn" not in secrets
 
 
 def test_initialize_secrets_stringifies_the_access_token_and_skips_none() -> None:

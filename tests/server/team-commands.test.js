@@ -553,3 +553,31 @@ test('a new invite waits for the mapping to settle and is still made when the wa
   const failing = await createTeamCommandsFixture(t, { addresses: ['10.0.0.5:4455'], settle: () => Promise.reject(new Error('x')) });
   assert.equal((await failing.send(failing.seats.owner, 'team.invite.create', { role: 'member' })).ok, true);
 });
+
+test('JB-733: raw project file reads use a smaller dedicated rate limit apart from list reads', async (t) => {
+  const { createTeamCommands, TEAM_FILE_RAW_LIMIT, TEAM_LIST_LIMIT } = require('../../server/team/team-commands');
+  assert.ok(TEAM_FILE_RAW_LIMIT.limit < TEAM_LIST_LIMIT.limit, 'raw read limit is strictly tighter than list reads');
+  const f = await createTeamCommandsFixture(t);
+  const files = {
+    handles: (op) => op === 'team.project.files.read',
+    isRead: () => true,
+    dispatch: async (_cmd, call) => ({ ok: true, path: call.params.path, raw: call.params.raw === true }),
+  };
+  const commands = createTeamCommands({
+    store: f.store, invites: f.invites, directory: f.store.directory, files,
+    listLimiter: createRateLimiter({ limit: 10, windowMs: 60_000, maxKeys: 8 }),
+    rawReadLimiter: createRateLimiter({ limit: 2, windowMs: 60_000, maxKeys: 8 }),
+  });
+  const ctx = { deviceId: f.seats.rae.device_id };
+  let n = 0;
+  const read = (raw) => commands.dispatch({
+    api_version: 1, operation: 'team.project.files.read', request_id: `req_raw_${n += 1}`,
+    params: { project_id: 'project_a', path: 'site/app.js', ...(raw ? { raw: true } : {}) },
+  }, ctx);
+  assert.equal((await read(true)).ok, true);
+  assert.equal((await read(true)).ok, true);
+  const limited = await read(true);
+  assert.equal(limited.ok, false);
+  assert.equal(limited.error.reason, 'team_rate_limit');
+  assert.equal((await read(false)).ok, true, 'ordinary reader-view reads still use listLimiter');
+});

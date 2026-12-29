@@ -381,6 +381,13 @@ function buildOfflineCapabilities(service, modelId, { hasProjector = false, fsIm
   return Object.keys(capabilities).length > 0 ? capabilities : null;
 }
 
+/** Whether a model the managed llama-server runs from `modelPath` takes pictures: what it last reported, else a projector beside it. */
+function llamaServerModelHasVision(service, modelId, modelPath, { fsImpl = fs } = {}) {
+  return buildOfflineCapabilities(service, modelId, {
+    hasProjector: Boolean(resolveProjectorPath({ modelPath, fsImpl })), fsImpl,
+  })?.vision === true;
+}
+
 function resolveScannedLlamaServerModel(service, modelId, { fsImpl = fs, platform = process.platform } = {}) {
   const token = managedModelKey(modelId);
   if (!token || ENGINE_ANCHORED_TAG.test(String(modelId || '').trim())) return null;
@@ -492,6 +499,7 @@ function llamaServerModelEntries(service, { existingEntries = [], fsImpl = fs, p
 module.exports = {
   llamaServerCatalogKey,
   llamaServerModelEntries,
+  llamaServerModelHasVision,
   offlineLocalThinkingCapabilities,
   readObservedCapabilities,
   rememberObservedCapabilities,

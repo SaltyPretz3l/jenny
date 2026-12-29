@@ -146,6 +146,8 @@ PROMPT_ENHANCE_METHOD = "prompt.enhance"
 HANDOFF_GENERATE_NOTE_METHOD = "handoff.generate_note"
 # Row 280: one-shot, off-transcript personal project recap (desktop only).
 PROJECT_GENERATE_RECAP_METHOD = "project.generate_recap"
+# Row 289: one-shot, off-transcript explanation of a waiting permission request (desktop only).
+APPROVAL_EXPLAIN_METHOD = "approval.explain"
 # Row 281: one-shot, off-transcript chat-to-skill draft (desktop only).
 SKILLS_DRAFT_FROM_CHAT_METHOD = "skills.draft_from_chat"
 HARDWARE_PROFILE_METHOD = "hardware.profile"
@@ -243,6 +245,7 @@ INBOUND_VERSIONED_REQUEST_METHODS: frozenset[str] = frozenset(
         PROMPT_ENHANCE_METHOD,
         HANDOFF_GENERATE_NOTE_METHOD,
         PROJECT_GENERATE_RECAP_METHOD,
+        APPROVAL_EXPLAIN_METHOD,
         SKILLS_DRAFT_FROM_CHAT_METHOD,
         HARDWARE_PROFILE_METHOD,
         HARDWARE_VRAM_USAGE_METHOD,

@@ -302,7 +302,7 @@
       buildToolMarkerBannerMarkup,
       renderApprovalBlock,
       getFeatureFlags,
-      getApprovalCardState: settings.getApprovalCardState, isApprovalDocked: settings.isApprovalDocked,
+      getApprovalCardState: settings.getApprovalCardState, isApprovalDocked: settings.isApprovalDocked, isApprovalExplainable: settings.isApprovalExplainable,
       mode: settings.mode,
       allowPathChips: settings.allowPathChips,
       skipLazyDetailRegistration: settings.skipLazyDetailRegistration,

@@ -43,6 +43,7 @@ const {
 const { createModelWaitClock, createModelWaitNotice } = require('./managed-sidecar-model-wait');
 const { computeInterruptedTurnReceipts } = require('./interrupted-turn-receipts');
 const { buildChatSendOptionalFields } = require('./chat-send-optional-fields');
+const { assertForceLocalServes } = require('./session-lockdown-gate');
 const { retainRuntimeSettlementHandler } = require('./sidecar-client-request-rpc');
 const {
   assertRuntimeOperationsProtocol, assertRuntimeBudgetProtocol,
@@ -264,6 +265,7 @@ async function sendManagedChatTurnRequest(service, {
       assertBeforeSend: () => {
         runtimeAssertCurrent?.(); continuationSend?.assertProtocol();
         if (runtimeOperationGateway) assertTurnProtocol();
+        if (!turnStack.second) assertForceLocalServes(service, { engineType, model: service.currentModel }); // its server may have gone while the turn was prepared
         setImmediate(() => service.backgroundJobWake?.onTurnStarted?.(resolvedSessionId)); // after this frame, before the first step
       },
       log: service._emitServiceLog.bind(service),

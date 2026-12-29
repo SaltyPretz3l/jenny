@@ -2,7 +2,7 @@
 
 // Exclusive-GPU and session-type admission for chat-turn entry points.
 
-const { assertForceLocalAllows } = require('./session-lockdown-gate');
+const { assertForceLocalAdmits } = require('./session-lockdown-gate');
 const { isHelperSession, sessionAllowsChatSend } = require('./session-type');
 const { AI_ERROR_CODES } = require('./error-codes');
 const { isRuntimeRoute } = require('../session-runtime/lanes');
@@ -108,7 +108,7 @@ function assertChatTurnAdmissible(service, sessionId, route = null, { helperWork
   // A turn queued or paused before Force local went on still holds the route it was submitted with. A proposed
   // command has a route of its own and asks no model.
   if (route && route.engine_type !== 'command') {
-    assertForceLocalAllows(service, { engineType: route.engine_type, model: model || capturedRouteModel(route) || '' });
+    assertForceLocalAdmits(service, { engineType: route.engine_type, model: model || capturedRouteModel(route) || '' });
   }
   assertChatgptCredentialAdmissible(service, route);
   assertApiProviderAdmissible(service, route, route ? capturedRouteModel(route) : null);

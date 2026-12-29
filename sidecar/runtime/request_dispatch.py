@@ -74,7 +74,6 @@ from sidecar.runtime.rpc import (
     validate_method_version,
 )
 from sidecar.runtime.stack_slot_requests import slot_error_response
-from sidecar.runtime.telemetry import configure_telemetry, telemetry_status
 from sidecar.runtime.turn_retry import (
     InnerRetryableTurnError,  # noqa: F401
 )
@@ -219,26 +218,6 @@ def _unload_stack_engine_under_lease(brain_container: Any) -> str:
         return _unload_engine_model(leased_stack)
 
 
-def _apply_telemetry_config(params: Any) -> dict[str, Any]:
-    if not isinstance(params, dict):
-        return telemetry_status()
-    config = params.get("config")
-    if not isinstance(config, dict):
-        return telemetry_status()
-    secrets = params.get("secrets")
-    dsn = ""
-    if isinstance(secrets, dict) and secrets.get("telemetry_dsn") is not None:
-        dsn = str(secrets.get("telemetry_dsn", ""))
-    else:
-        dsn = str(config.get("telemetry_dsn", ""))
-    configure_telemetry(
-        dsn=dsn,
-        consent="opt_in" if config.get("crash_reporting_opt_in") else "opt_out",
-        app_version=str(params.get("client_version", "")),
-    )
-    return telemetry_status()
-
-
 def _build_initialize_payload(
     message_id: Any,
     params: Any,
@@ -357,10 +336,6 @@ def _handle_initialize(
             ),
         )
 
-    if not second:
-        telemetry_payload = _apply_telemetry_config(params)
-        if isinstance(initialize_payload.get("result"), dict):
-            initialize_payload["result"]["telemetry"] = telemetry_payload
     log_event(
         logger,
         logging.INFO,

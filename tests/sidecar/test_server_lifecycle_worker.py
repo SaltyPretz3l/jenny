@@ -469,7 +469,6 @@ def test_jb078_fatal_read_error_does_not_reply_with_previous_message_id(
     monkeypatch.setattr(server, "configure_logging", lambda: None)
     monkeypatch.setattr(server, "shutdown_sidecar_logging", lambda: None)
     monkeypatch.setattr(server, "start_parent_death_watchdog", lambda **_kw: None)
-    monkeypatch.setattr(server, "capture_exception", lambda _err: None)
 
     server.main()
 

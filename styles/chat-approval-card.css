@@ -94,6 +94,79 @@
   display: none;
 }
 
+/* "Explain this" (row 289): Jenny's words inside the card they are about, under the facts and above the
+   buttons. A long answer scrolls in its own list, so the buttons never leave the screen. */
+.tool-approval-explain {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  padding-block-start: var(--space-3);
+  border-block-start: 1px solid var(--tl-panel-border);
+  font-size: var(--tl-font-detail);
+  line-height: 1.5;
+  container-type: inline-size;
+}
+
+.tool-approval-explain-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--text-muted);
+}
+
+.tool-approval-explain-head > .tool-approval-why-btn {
+  margin-inline-start: auto;
+}
+
+.tool-approval-explain-list {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-2) var(--space-5);
+  margin: 0;
+  max-height: calc(1.5em * 12);
+  overflow: auto;
+}
+
+.tool-approval-explain-list dt {
+  color: var(--text-muted);
+}
+
+.tool-approval-explain-list dd {
+  margin: 0;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.tool-approval-explain-list code {
+  font-family: var(--font-family-mono);
+}
+
+.tool-approval-explain-foot,
+.tool-approval-explain-line {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.tool-approval-why-btn[aria-disabled="true"] {
+  color: var(--text-muted);
+  text-decoration: none;
+  cursor: default;
+}
+
+/* A tall card scrolls inside the dock: with an explanation open, the answer buttons stay at its lower edge. */
+.approval-dock .tool-approval-explain ~ .tool-approval-actions {
+  position: sticky;
+  inset-block-end: calc(-1 * var(--space-4));
+  margin-block-end: calc(-1 * var(--space-4));
+  padding-block-end: var(--space-4);
+  background: var(--bg-surface);
+}
+
+@container (max-width: 520px) {
+  .tool-approval-explain-list { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .tool-approval-explain-list dd { margin-block-end: var(--space-2); }
+}
+
 /* The one box on the card: exactly what will run or change, whole (C13). Three to eight lines where that
    room is known, six elsewhere; more scrolls inside the box (C14). */
 .tool-approval-payload {

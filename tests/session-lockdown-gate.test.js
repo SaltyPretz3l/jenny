@@ -425,6 +425,68 @@ test('Force local judges the pinned route, then the model that is really loaded;
     { code: LOCKDOWN_REMOTE_ENGINE });
 });
 
+// Force local on a model of the managed llama-server. `apiUrl` is a saved address, `state` the server's.
+// `held` is the address the sidecar last accepted.
+function ownServerService({ state = 'ready', apiUrl = '', mode = 'local_only', loaded = 'glimmer', held = 'http://127.0.0.1:8033' } = {}) {
+  const localEngines = { openaiCompatible: { port: 8033, apiUrl, managed: {
+    enabled: true, perModel: { glimmer: { engine: 'llama-server', modelPath: 'D:/models/glimmer.gguf', tag: 'glimmer' } },
+  } } };
+  return {
+    _managedApiUrl: held,
+    currentEngineType: 'openai-compatible', currentModel: loaded, featureFlags: {},
+    offlineIntelligenceService: { getMode: () => mode },
+    options: { userDataPath: 'D:/profile', getLlamaServerManager: () => ({
+      getStatus: () => ({ state, alias: state === 'ready' ? 'glimmer' : '' }),
+      getBaseUrl: () => (state === 'ready' ? 'http://127.0.0.1:8033/v1' : ''),
+    }) },
+    configService: { getState: () => ({ localEngines }), getLocalEngines: () => localEngines },
+  };
+}
+
+const ROUTE = { engineType: 'openai-compatible', model: 'glimmer' };
+
+test("Force local sends a llama-server model's prompt only to the server Jenny runs", async () => {
+  const { ensureForceLocalServes, openAiCompatibleUrlFromService } = require('../services/backend/session-lockdown-gate');
+  const { buildManagedSidecarConfig } = require('../services/backend/managed-sidecar-config');
+  const refused = { code: 'force_local_inference', retryable: false };
+  const ask = (service) => resolveSessionLockdownRequest(service, {}, { requestedEngine: 'openai-compatible', requestedModel: 'glimmer' }, null);
+  for (const apiUrl of ['', 'http://127.0.0.1:4000/v1', 'https://models.example.net/v1']) {
+    // A saved address, elsewhere or a proxy on this PC, neither stops the load nor receives the prompt.
+    const serving = ownServerService({ apiUrl });
+    assert.equal(ask(serving).assertResolvedEngine(), undefined, apiUrl);
+    await ensureForceLocalServes(serving, ROUTE);
+    assert.match(openAiCompatibleUrlFromService(serving), /^(http:\/\/127\.0\.0\.1:8033)?$/);
+    assert.equal(buildManagedSidecarConfig(serving).api_url, 'http://127.0.0.1:8033', apiUrl);
+    // A server that is down does not stop the turn before the restart step. Still down after it, the turn is refused,
+    // never sent to the saved address or to whatever holds the port.
+    for (const state of ['stopped', 'starting', 'crashed']) {
+      const down = ownServerService({ apiUrl, state });
+      assert.equal(buildManagedSidecarConfig(down).api_url, 'http://127.0.0.1:8033', 'the sidecar is never given the saved address');
+      assert.equal(ask(down).assertResolvedEngine(), undefined, `${apiUrl} ${state}`);
+      await assert.rejects(ensureForceLocalServes(down, ROUTE), refused, `${apiUrl} ${state}`);
+    }
+    // The sidecar still holds the address it had before Force local: it is given the server's first, or the turn stops.
+    const stale = ownServerService({ apiUrl, held: 'http://127.0.0.1:4000/v1' });
+    stale.refreshManagedConfig = async () => { throw new Error('refresh failed'); };
+    await assert.rejects(ensureForceLocalServes(stale, ROUTE), refused);
+    stale.refreshManagedConfig = async (reason) => { assert.equal(reason, 'force_local_changed'); stale._managedApiUrl = 'http://127.0.0.1:8033'; };
+    await ensureForceLocalServes(stale, ROUTE);
+  }
+  // A team model still loaded does not stop the move to this PC, and is refused if the move did not happen.
+  const team = { ...ownServerService({ loaded: 'team/t1/m' }), _teamEngineSelection: { id: 'team/t1/m', teamId: 't1', modelId: 'm' } };
+  const admitted = ask(team);
+  assert.throws(() => admitted.assertResolvedEngine(), refused);
+  // A model of no server of Jenny's keeps the old rule: a saved address elsewhere is refused before anything loads.
+  assert.throws(() => resolveSessionLockdownRequest(ownServerService({ state: 'stopped', apiUrl: 'https://models.example.net/v1' }), {},
+    { requestedEngine: 'openai-compatible', requestedModel: 'someone-elses' }, null), refused);
+});
+
+test('with Force local off a saved address still wins over the managed llama-server', () => {
+  const { openAiCompatibleUrlFromService } = require('../services/backend/session-lockdown-gate');
+  const service = ownServerService({ mode: 'disabled', apiUrl: 'http://127.0.0.1:4000/v1' });
+  assert.equal(openAiCompatibleUrlFromService(service), 'http://127.0.0.1:4000/v1');
+});
+
 test('an allowlist lockdown empties matches nothing, an empty one is no allowlist, and applying it twice changes nothing (JB-436)', () => {
   const marker = [DIGEST_NO_TOOLS_MARKER];
   for (const enabled of [marker, ['web_search', 'fetch_url'], ['mcp__docs__search']]) {

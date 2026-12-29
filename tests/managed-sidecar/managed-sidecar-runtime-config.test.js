@@ -22,7 +22,7 @@ test('managed sidecar refreshManagedConfig forwards no archived provider secrets
 
   const service = createManagedServiceWithConfig(userDataPath, {
     getState() {
-      return {};
+      return { telemetry: { crashReportingOptIn: true } };
     },
   });
   service.providerIntegrationRegistry = {
@@ -42,14 +42,17 @@ test('managed sidecar refreshManagedConfig forwards no archived provider secrets
 
   const originalInitialize = service.sidecarClient.initialize.bind(service.sidecarClient);
   const capturedSecrets = [];
+  const sentKeys = [];
   service.sidecarClient.initialize = async (payload) => {
     capturedSecrets.push(payload?.secrets);
+    sentKeys.push(...Object.keys(payload.config), ...Object.keys(payload.secrets));
     return originalInitialize(payload);
   };
 
   await service.refreshManagedConfig('archived_provider_secrets_ignored');
 
   assert.deepEqual(capturedSecrets, [{}]);
+  assert.deepEqual(sentKeys.filter((key) => /telemetry|crash/.test(key)), []);
 
   await service.stop();
 });
@@ -421,118 +424,6 @@ test('buildManagedSidecarConfig omits api_url for openai-compatible when state e
   const config = buildManagedSidecarConfig(fake);
   assert.equal(config.engine_type, 'openai-compatible');
   assert.equal(config.api_url, undefined);
-});
-
-test('managed sidecar sends Sentry DSN through secrets while config carries only consent', () => {
-  const dsn = 'https://public@o123.ingest.sentry.io/456';
-  const fake = makeFakeService({
-    engineType: 'ollama',
-    model: 'qwen3.5:9b',
-    configState: {
-      telemetry: {
-        crashReportingOptIn: true,
-      },
-    },
-    secureStore: {
-      getSentryDsn: () => dsn,
-    },
-  });
-
-  const config = buildManagedSidecarConfig(fake);
-  const secrets = buildManagedSidecarSecrets(fake);
-
-  assert.equal(config.crash_reporting_opt_in, true);
-  assert.equal(config.telemetry_dsn, undefined);
-  assert.equal(secrets.telemetry_dsn, dsn);
-  assert.doesNotMatch(JSON.stringify(config), /ingest\.sentry\.io/);
-});
-
-test('managed sidecar omits Sentry DSN secrets when crash reporting is disabled', () => {
-  let readCount = 0;
-  const fake = makeFakeService({
-    engineType: 'ollama',
-    model: 'qwen3.5:9b',
-    configState: {
-      telemetry: {
-        crashReportingOptIn: false,
-      },
-    },
-    secureStore: {
-      getSentryDsn: () => {
-        readCount += 1;
-        return 'https://public@o123.ingest.sentry.io/456';
-      },
-    },
-  });
-
-  const config = buildManagedSidecarConfig(fake);
-  const secrets = buildManagedSidecarSecrets(fake);
-
-  assert.equal(config.crash_reporting_opt_in, false);
-  assert.deepEqual(secrets, {});
-  assert.equal(readCount, 0);
-});
-
-test('managed sidecar treats canonical telemetry opt-out as authoritative over legacy fields', () => {
-  let readCount = 0;
-  const fake = makeFakeService({
-    engineType: 'ollama',
-    model: 'qwen3.5:9b',
-    configState: {
-      crashReportingOptIn: true,
-      crash_reporting_opt_in: true,
-      telemetry: {
-        crashReportingOptIn: false,
-      },
-    },
-    secureStore: {
-      getSentryDsn: () => {
-        readCount += 1;
-        return 'https://public@o123.ingest.sentry.io/456';
-      },
-    },
-  });
-
-  const config = buildManagedSidecarConfig(fake);
-  const secrets = buildManagedSidecarSecrets(fake);
-
-  assert.equal(config.crash_reporting_opt_in, false);
-  assert.deepEqual(secrets, {});
-  assert.equal(readCount, 0);
-});
-
-test('managed sidecar omits Sentry DSN secrets when credential status lookup fails', () => {
-  const logs = [];
-  const fake = makeFakeService({
-    engineType: 'ollama',
-    model: 'qwen3.5:9b',
-    configState: {
-      telemetry: {
-        crashReportingOptIn: true,
-      },
-    },
-    secureStore: {
-      getSentryDsn: () => {
-        throw new Error('safeStorage is not ready');
-      },
-      getStatus: () => {
-        throw new Error('status probe failed');
-      },
-    },
-  });
-  fake._emitServiceLog = (level, event, details) => logs.push({ level, event, details });
-
-  assert.deepEqual(buildManagedSidecarSecrets(fake), {});
-  assert.deepEqual(logs, [
-    {
-      level: 'WARN',
-      event: 'telemetry.dsn_read_failed',
-      details: {
-        errorName: 'Error',
-        credentialStore: null,
-      },
-    },
-  ]);
 });
 
 /* ── Multi-provider web search: getConfiguredTools* getters + config wiring ── */

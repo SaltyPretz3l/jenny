@@ -3,6 +3,7 @@ const { isBackendRuntimeReady } = require('./backend/backend-observed-status');
 const { normalizeString } = require('./backend/path-utils');
 const { assertLocalDefaultModel } = require('./backend/backend-service-utils');
 const { managedModelKey } = require('./shell-config-engines');
+const { llamaServerModelHasVision, resolveScannedLlamaServerModel } = require('./backend/llama-server-model-entries');
 const { t } = require('./i18n-main');
 const { releaseSecondStack } = require('./backend/second-model-stack');
 const { cancelCloudReplies } = require('./backend/turn-stack-slot');
@@ -10,7 +11,6 @@ const { forceLocalDeniedTools, remoteMcpToolNames } = require('./backend/session
 const { buildModelFitEstimates } = require('./model-fit-diagnostics');
 
 const DIAGNOSTICS_CACHE_TTL_MS = 5000;
-const MANAGED_ENGINE_LABELS = { 'llama-server': 'llama-server', ninfer: 'NInfer' };
 const VISION_MODEL_PREFIXES = [
   'llava',
   'bakllava',
@@ -144,9 +144,9 @@ function findModelCatalogEntry(models, modelId) {
 }
 
 // A Model Library model a managed server serves here: installed and local, though the Ollama/vLLM catalog never
-// lists it. It loads through the openai-compatible engine, which force-local routing does not trust
-// (services/backend/local-engine-requests.js), so it never makes forced local inference ready.
-function findManagedLibraryModel(configService, modelId) {
+// lists it. `managedEngine` is what lets Force local use it: it loads through the openai-compatible engine, which can
+// also be an address elsewhere (services/backend/local-engine-requests.js).
+function findManagedLibraryModel(configService, modelId, backend = null) {
   const id = normalizeString(modelId);
   if (!id || !configService || typeof configService.getLocalEngines !== 'function') {
     return null;
@@ -158,10 +158,15 @@ function findManagedLibraryModel(configService, modelId) {
     return null;
   }
   const entry = managed?.enabled === true ? managed.perModel?.[managedModelKey(id)] : null;
-  if (!entry || entry.engine !== 'llama-server' || !normalizeString(entry.modelPath)) {
+  // A file in a model folder that was never loaded has no entry yet; its first load makes one.
+  const modelPath = entry
+    ? entry.engine === 'llama-server' && normalizeString(entry.modelPath)
+    : resolveScannedLlamaServerModel(backend, id)?.modelPath;
+  if (!modelPath) {
     return null;
   }
-  return { id, engineType: 'openai-compatible', capabilities: {}, managedEngine: 'llama-server' };
+  const vision = llamaServerModelHasVision(backend, id, modelPath);
+  return { id, engineType: 'openai-compatible', capabilities: { vision }, managedEngine: 'llama-server' };
 }
 
 // NInfer serves its own pinned artifacts, not perModel entries: a pin the model names, present on disk.
@@ -175,14 +180,17 @@ async function findNinferLibraryModel(backend, modelId) {
     return null;
   }
   const resolved = await Promise.resolve().then(() => artifacts.resolveArtifactPath(pin.id)).catch(() => null);
-  return resolved?.ok === true ? { id, engineType: 'openai-compatible', capabilities: {}, managedEngine: 'ninfer' } : null;
+  if (resolved?.ok !== true) return null;
+  const vision = backend.configService?.getLocalEngines?.()?.ninfer?.vision !== false;
+  return { id, engineType: 'openai-compatible', capabilities: { vision }, managedEngine: 'ninfer' };
 }
 
 function isVisionCapableLocalModel(entry, fallbackModelId) {
   if (entry?.capabilities?.vision === true) {
     return true;
   }
-  return isLikelyVisionCapableLocalModel(entry?.id || fallbackModelId);
+  // A managed server's model answers for itself; its name says nothing about a missing projector.
+  return !entry?.managedEngine && isLikelyVisionCapableLocalModel(entry?.id || fallbackModelId);
 }
 
 function buildDisabledSummary({ localChatReady, preferredLocalModel, unavailableReason }) {
@@ -202,8 +210,6 @@ function buildUnavailableReason({
   selectedLocalModelInstalled,
   catalogReason,
   ollamaFallback,
-  forcedRouteBlocked = false,
-  managedEngine = '',
 }) {
   if (runtimeReady === false || (runtimeReady === undefined && backendPhase !== 'ready')) {
     return t('main.backend.sidecarNotReady', 'Managed sidecar is not ready yet.');
@@ -215,13 +221,6 @@ function buildUnavailableReason({
     return catalogReason
       ? t('main.offlineIntelligence.selectInstalled', '{reason} Select an installed local model to continue.', { reason: catalogReason })
       : t('main.offlineIntelligence.notInstalled', 'Preferred local model {model} is not installed locally.', { model: preferredLocalModel });
-  }
-  if (forcedRouteBlocked) {
-    return t(
-      'main.offlineIntelligence.managedEngineNotForced',
-      'Force local inference cannot use {model} yet: it runs on {engine}. Pick an Ollama model as the local default.',
-      { model: preferredLocalModel, engine: MANAGED_ENGINE_LABELS[managedEngine] || managedEngine }
-    );
   }
   if (ollamaFallback) {
     return ollamaFallback.reason;
@@ -426,7 +425,9 @@ class OfflineIntelligenceService {
     }
   }
 
-  async getState() {
+  // `forTurn`: a chat turn is waiting. For a model one of Jenny's own servers runs, the last catalog is used: asking
+  // Ollama again takes 2 s while it is not running, and its answer does not matter.
+  async getState({ forTurn = false } = {}) {
     const requestGeneration = ++this.stateRequestGeneration;
     const settings = this._getSettings();
     const backend = this.backendService;
@@ -444,7 +445,10 @@ class OfflineIntelligenceService {
       currentStatus = await backend.refreshStatusSnapshot().catch(() => currentStatus);
     }
 
-    const localCatalog = await this._probeLocalCatalog();
+    const last = forTurn ? this.lastState : null;
+    const localCatalog = last?.selectedManagedEngine && last.preferredLocalModel === settings.preferredLocalModel
+      ? last.localCatalog
+      : await this._probeLocalCatalog();
     const currentEngine = normalizeString(currentStatus?.engine).toLowerCase();
     const currentModel = normalizeString(currentStatus?.model);
     const engineFallback = normalizeEngineFallback(currentStatus?.engine_fallback);
@@ -457,20 +461,18 @@ class OfflineIntelligenceService {
     // The Ollama/vLLM catalog wins; a Model Library model counts only when the catalog does not install it.
     const libraryEntry = catalogInstalled
       ? null
-      : findManagedLibraryModel(this.configService, preferredLocalModel)
+      : findManagedLibraryModel(this.configService, preferredLocalModel, backend)
         || await findNinferLibraryModel(backend, preferredLocalModel);
     const selectedModelEntry = libraryEntry || catalogEntry;
     const selectedLocalEngineType = libraryEntry ? libraryEntry.engineType : catalogEngineType;
     const selectedLocalModelInstalled = catalogInstalled || Boolean(libraryEntry);
-    const forcedRouteBlocked = Boolean(libraryEntry) && settings.mode === 'local_only';
     // An Ollama fallback says nothing about a model a managed server serves.
     const ollamaFallback = engineFallback && engineFallback.requestedEngine === 'ollama' && !libraryEntry
       ? engineFallback
       : null;
     const localChatReady = managedSidecar.ready
       && selectedLocalModelInstalled
-      && !ollamaFallback
-      && !forcedRouteBlocked;
+      && !ollamaFallback;
     const localVisionReady = localChatReady
       && isVisionCapableLocalModel(selectedModelEntry, preferredLocalModel);
     const unavailableReason = buildUnavailableReason({
@@ -480,8 +482,6 @@ class OfflineIntelligenceService {
       selectedLocalModelInstalled,
       catalogReason: localCatalog.reason,
       ollamaFallback,
-      forcedRouteBlocked,
-      managedEngine: libraryEntry?.managedEngine || '',
     });
     const visionUnavailableReason = buildVisionUnavailableReason({
       localChatReady,

@@ -235,14 +235,6 @@ backed by Electron `safeStorage` and the app user-data file
 plaintext shell config. `secure-state.json` stores encrypted values only; any
 legacy plaintext record is rejected and removed on read.
 
-**Sentry DSN placement.** The telemetry DSN uses the SecureStore key
-`sentry_dsn`. The encrypted record may carry display-safe audit metadata
-(`secretType`, `updatedAt`, and a short SHA-256 fingerprint), and
-`BackendStatus.credentialStore.audit.sentryDsn` may expose that metadata
-without decrypting or returning the DSN value. The managed sidecar receives the
-DSN through `initialize.secrets.telemetry_dsn` only when crash reporting consent
-is enabled.
-
 **Readiness contract.** `main.js` passes an `app.isReady()` predicate through
 `BackendService` into `SecureStore`. `SecureStore.get()`, `set()`, and
 `delete()` throw before Electron safeStorage readiness instead of attempting a
@@ -274,8 +266,8 @@ profile returns to that automatic profile. Named-profile password records and
 all actual credentials remain `SecureStore`-only and continue to fail closed
 when protected storage is unavailable.
 
-**Sensitive settings.** Sentry DSNs, MCP credentials, OAuth tokens, and future
-API keys must either live in `SecureStore` or use a documented encrypted store
+**Sensitive settings.** MCP credentials, OAuth tokens, and future API keys
+must either live in `SecureStore` or use a documented encrypted store
 that reports the same readiness/status semantics. Shell config may keep
 display-safe metadata such as consent, "configured", source labels,
 fingerprints, or timestamps, but not the secret value.
@@ -700,9 +692,7 @@ ten LRU root-local buckets keyed by a stable root identity. Open tabs, active
 tab, expanded directories, stage surface, and preview target are root-local;
 layout and editor preferences remain global. A v35 flat slice is promoted into
 the configured root bucket. If no root was configured, path-bearing state is
-dropped instead of being attributed to a future root. Schema v14's
-`telemetry.crashReportingOptIn` remains consent metadata only; no Sentry DSN is
-persisted in shell config.
+dropped instead of being attributed to a future root.
 
 Schemas v37–v41 normalize the Workspace IDE store, retire superseded
 Settings controls. V38 preserves the prior effective workspace auto-save choice
@@ -828,7 +818,7 @@ defaults must be booleans, malformed optional metadata fails manifest
 validation, and duplicate field keys are accepted only when the display
 definition matches exactly and the duplicate merely contributes additional
 `tool_ids`. Password-style fields are rejected until a SecureStore-backed
-storage mode exists and is documented here. Sentry DSNs, API keys, OAuth tokens,
+storage mode exists and is documented here. API keys, OAuth tokens,
 and other secret values still follow the
 [credential storage policy](#credential-storage-policy).
 

@@ -39,7 +39,7 @@ from sidecar.runtime.provider_capabilities import (
 from sidecar.runtime.schema_versions import get_all_schema_versions
 from sidecar.runtime.worker_secrets import BROKERED_SECRET_KEYS, SECRET_CONFIG_KEYS
 
-SERVER_VERSION = "1.16.0"
+SERVER_VERSION = "1.16.1"
 
 _ARCHIVED_CLOUD_ENGINE_TYPES = frozenset({"anthropic", "openai", "gemini"})
 _INSPECTABLE_ENGINE_TYPES = frozenset({"ollama", "openai-compatible"})
@@ -520,8 +520,7 @@ def _normalized_engine_type(params: Any) -> str:
 def _runtime_initialize_config(params: Any) -> dict[str, Any]:
     """Copy ``params["config"]`` minus every credential-bearing key.
 
-    Reads ``params`` without mutating it: the caller's request object is shared
-    with ``_apply_telemetry_config``, which still needs the untouched original.
+    Reads ``params`` without mutating it.
     """
     config: dict[str, Any] = {}
     if isinstance(params, dict):
@@ -536,11 +535,7 @@ def _runtime_initialize_config(params: Any) -> dict[str, Any]:
 
 
 def initialize_secrets(params: Any) -> dict[str, Any]:
-    """Return only the brokered secrets an initialize request may forward.
-
-    ``telemetry_dsn`` is deliberately NOT brokered: ``_apply_telemetry_config``
-    reads it straight off ``params["secrets"]`` and it must never enter a config.
-    """
+    """Return only the brokered secrets an initialize request may forward."""
     if not isinstance(params, dict):
         return {}
     raw_secrets = params.get("secrets")

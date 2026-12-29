@@ -1,11 +1,17 @@
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
+const { cleanupTrackedResources, trackDirectory } = require('./helpers/resource-cleanup');
 const {
   OfflineIntelligenceService,
   normalizeOfflineIntelligence,
   normalizeModelRecommendation,
 } = require('../services/offline-intelligence-service');
+
+test.afterEach(() => cleanupTrackedResources());
 
 function createConfigService(offlineIntelligence) {
   let current = {
@@ -705,21 +711,59 @@ test('a Model Library GGUF stays installed while Ollama cannot be listed', async
   assert.doesNotMatch(state.summary, /not installed|Ollama is not running/);
 });
 
-test('force local inference stays blocked for a llama-server GGUF and says why', async () => {
-  // local-engine-requests.js routes forced inference to ollama/vllm only, so a
-  // ready status here would promise a turn the route then refuses.
+test('force local inference is ready with a llama-server GGUF, also while Ollama cannot be listed', async () => {
+  for (const listModelsForEngine of [undefined, async () => ({ available: false, reason: 'Ollama is not running.', data: [] })]) {
+    const state = await new OfflineIntelligenceService({
+      configService: createLibraryConfigService({ mode: 'local_only', preferredLocalModel: LIBRARY_GGUF }),
+      backendService: createBackendService(listModelsForEngine ? { listModelsForEngine } : {}),
+    }).getState();
+    assert.equal(state.localChatReady, true);
+    assert.equal(state.selectedLocalEngineType, 'openai-compatible');
+    assert.equal(state.selectedManagedEngine, 'llama-server');
+    assert.equal(state.summary, `Force local inference is on. Jenny will use ${LIBRARY_GGUF} for model inference.`);
+  }
+});
+
+test('a chat turn on a model of Jenny\'s own server does not ask Ollama again', async () => {
+  let asked = 0;
   const service = new OfflineIntelligenceService({
     configService: createLibraryConfigService({ mode: 'local_only', preferredLocalModel: LIBRARY_GGUF }),
-    backendService: createBackendService(),
+    backendService: createBackendService({ listModelsForEngine: async () => { asked += 1; return { available: false, data: [] }; } }),
   });
+  for (const [options, expected] of [[{ forTurn: true }, 1], [{ forTurn: true }, 1], [undefined, 2]]) {
+    assert.equal((await service.getState(options)).localChatReady, true);
+    assert.equal(asked, expected);
+  }
+});
 
-  const state = await service.getState();
-  assert.equal(state.selectedLocalModelInstalled, true);
-  assert.equal(state.localChatReady, false);
-  assert.equal(state.localVisionReady, false);
-  assert.match(state.unavailableReason, /runs on llama-server/);
-  assert.equal(state.summary, state.unavailableReason);
-  assert.doesNotMatch(state.summary, /not installed/);
+test('a downloaded GGUF that was never loaded counts as installed', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-offline-scan-'));
+  trackDirectory(dir);
+  fs.mkdirSync(path.join(dir, 'models', 'fresh-7b'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'models', 'fresh-7b', 'fresh-7b.gguf'), 'x');
+  const configService = createLibraryConfigService({ mode: 'local_only', preferredLocalModel: 'fresh-7b' }, { enabled: false, perModel: {} });
+  const state = await new OfflineIntelligenceService({
+    configService,
+    backendService: { ...createBackendService(), configService, options: { storageRoot: dir, userDataPath: dir, getLlamaServerManager: () => ({}) } },
+  }).getState();
+  assert.equal(state.selectedManagedEngine, 'llama-server');
+  assert.equal(state.localChatReady, true);
+});
+
+test('a llama-server GGUF takes pictures only with a projector beside its file, whatever its name says', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-offline-vision-'));
+  trackDirectory(dir);
+  const modelPath = path.join(dir, 'gemma3-12b.gguf');
+  fs.writeFileSync(modelPath, 'x');
+  const read = () => new OfflineIntelligenceService({
+    configService: createLibraryConfigService({ mode: 'local_only', preferredLocalModel: 'gemma3-12b' }, {
+      perModel: { 'gemma3-12b': { engine: 'llama-server', modelPath, tag: 'gemma3-12b' } },
+    }),
+    backendService: createBackendService(),
+  }).getState();
+  assert.equal((await read()).localVisionReady, false);
+  fs.writeFileSync(path.join(dir, 'mmproj-gemma3-12b.gguf'), 'x');
+  assert.equal((await read()).localVisionReady, true);
 });
 
 test('only an enabled llama-server library entry with a model file counts as installed', async () => {
@@ -781,20 +825,16 @@ test('a pinned NInfer model present on this PC counts as installed and is not re
   assert.doesNotMatch(`${state.unavailableReason} ${state.summary}`, /not installed/);
 });
 
-test('force local inference still refuses a NInfer model and names NInfer as the reason', async () => {
-  const service = new OfflineIntelligenceService({
-    configService: createConfigService({ mode: 'local_only', preferredLocalModel: NINFER_PIN.model_id }),
-    backendService: createNinferBackendService(),
-  });
-
-  const state = await service.getState();
-  assert.equal(state.selectedLocalModelInstalled, true);
-  assert.equal(state.localChatReady, false);
-  assert.equal(
-    state.unavailableReason,
-    `Force local inference cannot use ${NINFER_PIN.model_id} yet: it runs on NInfer. Pick an Ollama model as the local default.`
-  );
-  assert.equal(state.summary, state.unavailableReason);
+test('force local inference is ready with a NInfer model, which takes pictures unless that is turned off', async () => {
+  for (const vision of [true, false]) {
+    const state = await new OfflineIntelligenceService({
+      configService: createConfigService({ mode: 'local_only', preferredLocalModel: NINFER_PIN.model_id }),
+      backendService: { ...createNinferBackendService(), configService: { getLocalEngines: () => ({ ninfer: { vision } }) } },
+    }).getState();
+    assert.equal(state.localChatReady, true);
+    assert.equal(state.selectedManagedEngine, 'ninfer');
+    assert.equal(state.localVisionReady, vision);
+  }
 });
 
 test('a NInfer pin whose file is missing is not installed', async () => {
@@ -809,18 +849,7 @@ test('a NInfer pin whose file is missing is not installed', async () => {
   assert.equal(state.unavailableReason, `Preferred local model ${NINFER_PIN.model_id} is not installed locally.`);
 });
 
-test('the blocked reason names the llama-server engine for a llama-server GGUF and avoids naming a page', async () => {
-  const service = new OfflineIntelligenceService({
-    configService: createLibraryConfigService({ mode: 'local_only', preferredLocalModel: LIBRARY_GGUF }),
-    backendService: createBackendService(),
-  });
-  const state = await service.getState();
-  assert.equal(state.selectedManagedEngine, 'llama-server');
-  assert.equal(
-    state.unavailableReason,
-    `Force local inference cannot use ${LIBRARY_GGUF} yet: it runs on llama-server. Pick an Ollama model as the local default.`
-  );
-
+test('the reason with no default model avoids naming a page', async () => {
   const empty = await new OfflineIntelligenceService({
     configService: createConfigService({ mode: 'local_only', preferredLocalModel: '' }),
     backendService: createBackendService(),

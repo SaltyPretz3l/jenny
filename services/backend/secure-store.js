@@ -4,8 +4,6 @@ const { CredentialFileStore } = require('./secure-store-file-health');
 
 const SECURE_STORE_SOURCE = 'electron_safe_storage';
 const BASIC_TEXT_STORAGE_BACKEND = 'basic_text';
-const SENTRY_DSN_KEY = 'sentry_dsn';
-const SECRET_TYPE_SENTRY_DSN = 'sentry_dsn';
 const SECRET_TYPE_WEB_SEARCH_PROVIDER_KEY = 'web_search_provider_key';
 const SECRET_TYPE_MCP_AUTH_TOKEN = 'mcp_auth_token';
 const SECRET_TYPE_MODEL_PROVIDER_OAUTH = 'model_provider_oauth';
@@ -60,7 +58,6 @@ function buildStatus({
   detail = '',
   recoveryTitle = '',
   recoveryHint = '',
-  audit = {},
   cause = null,
 }) {
   return {
@@ -73,7 +70,6 @@ function buildStatus({
     detail,
     recoveryTitle,
     recoveryHint,
-    audit,
     cause,
   };
 }
@@ -93,7 +89,6 @@ function buildUnavailableStatus({
   detail = '',
   storageBackend = '',
   recoveryHint = UNAVAILABLE_RECOVERY.recoveryHint,
-  audit = {},
   cause = null,
 } = {}) {
   return buildStatus({
@@ -105,7 +100,6 @@ function buildUnavailableStatus({
     detail,
     recoveryTitle: UNAVAILABLE_RECOVERY.recoveryTitle,
     recoveryHint,
-    audit,
     cause,
   });
 }
@@ -153,7 +147,6 @@ const RETIRED_SECRET_KEY_PREFIXES = Object.freeze([
 ]);
 
 const KNOWN_SECRET_TYPES = Object.freeze([
-  SECRET_TYPE_SENTRY_DSN,
   SECRET_TYPE_WEB_SEARCH_PROVIDER_KEY,
   SECRET_TYPE_MCP_AUTH_TOKEN,
   SECRET_TYPE_MODEL_PROVIDER_OAUTH,
@@ -177,11 +170,6 @@ function webSearchProviderKeyName(providerKeyId) {
     throw new Error('SecureStore: unknown web search provider key id.');
   }
   return `${WEB_SEARCH_PROVIDER_KEY_PREFIX}${token}`;
-}
-
-function normalizeFingerprint(value) {
-  const token = String(value || '').trim().toLowerCase();
-  return /^sha256:[0-9a-f]{12}$/.test(token) ? token : '';
 }
 
 // MCP auth tokens are keyed by the server's opaque `auth.secret_ref` (e.g.
@@ -244,26 +232,24 @@ class SecureStore {
       encryptionAvailable = this.safeStorage.isEncryptionAvailable() === true;
     } catch (_error) {
       return buildUnavailableStatus({
-        audit: this.getCredentialAudit(),
         detail: 'safeStorage availability check failed.',
       });
     }
 
     const storageBackend = this._getSelectedStorageBackend();
-    const audit = this.getCredentialAudit();
     if (isUnavailableStorageBackend(storageBackend)) {
       return buildUnavailableStatus({
-        audit,
         storageBackend,
         recoveryHint: 'Jenny will not save credentials while Electron is using unprotected basic_text storage.',
         cause: this.platform === 'linux' ? 'keyring_missing' : null,
       });
     }
 
+    this.store.read({}); // a damaged file is found by reading it
     const detail = this.store.damagedDetail();
     if (!encryptionAvailable || detail) {
       const locked = this.platform === 'linux' && !encryptionAvailable; // a real keyring that is locked or not running
-      return buildUnavailableStatus({ audit, storageBackend, detail, cause: locked ? 'keyring_locked' : null });
+      return buildUnavailableStatus({ storageBackend, detail, cause: locked ? 'keyring_locked' : null });
     }
 
     return buildStatus({
@@ -272,7 +258,6 @@ class SecureStore {
       appReady: true,
       encryptionAvailable: true,
       storageBackend,
-      audit,
     });
   }
 
@@ -349,27 +334,6 @@ class SecureStore {
     };
   }
 
-  _auditRecord(payload, key, fallbackSecretType) {
-    const record = payload && typeof payload === 'object' ? payload[key] : null;
-    const encrypted = record?.encrypted === true;
-    return {
-      key,
-      source: SECURE_STORE_SOURCE,
-      secretType: normalizeSecretType(record?.secretType, fallbackSecretType),
-      configured: encrypted && Boolean(String(record?.value || '').trim()),
-      encrypted,
-      updatedAt: normalizeIsoTimestamp(record?.updatedAt),
-      fingerprint: normalizeFingerprint(record?.fingerprint),
-    };
-  }
-
-  getCredentialAudit() {
-    const payload = this.store.read({});
-    return {
-      sentryDsn: this._auditRecord(payload, SENTRY_DSN_KEY, SECRET_TYPE_SENTRY_DSN),
-    };
-  }
-
   get(key) {
     this._assertAppReady();
     const payload = this.store.read({});
@@ -433,20 +397,6 @@ class SecureStore {
     const payload = this.store.read({});
     delete payload[key];
     this.store.write(payload);
-  }
-
-  getSentryDsn() {
-    return this.get(SENTRY_DSN_KEY);
-  }
-
-  setSentryDsn(value) {
-    return this.set(SENTRY_DSN_KEY, String(value || '').trim(), {
-      secretType: SECRET_TYPE_SENTRY_DSN,
-    });
-  }
-
-  deleteSentryDsn() {
-    return this.delete(SENTRY_DSN_KEY);
   }
 
   getWebSearchProviderKey(providerKeyId) {

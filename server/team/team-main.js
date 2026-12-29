@@ -40,7 +40,7 @@ const { safeLogger } = require('./safe-logger');
 const { createStandaloneHostLogger } = require('./standalone-log');
 const { writeReadyMarker, removeReadyMarker } = require('./ready-marker');
 const { createTeamApprovals } = require('./team-approvals');
-const { createTeamCommands, TEAM_LIST_LIMIT, TEAM_TICKET_LIMIT } = require('./team-commands');
+const { createTeamCommands, TEAM_FILE_RAW_LIMIT, TEAM_LIST_LIMIT, TEAM_TICKET_LIMIT } = require('./team-commands');
 const { createTeamCollabHost } = require('./team-collab-host');
 const { createExecutionWiring } = require('./execution/execution-wiring');
 const { createProjectAnnouncer, createTeamProjectCommands, subscribeProjectChanges } = require('./team-project-commands');
@@ -477,7 +477,7 @@ async function startTeamHost(configPath, parent, options = {}) {
     // Row 145 E1: commands in Docker (off until the owner turns it on); the collab host and the folders are read lazily.
     const execution = createExecutionWiring({ config, store, publish, logger, clock, collab: () => collab, locate: (id) => folders.locate(id),
       projectAudit: (entry) => approvals.append(entry) });
-    const collab = createTeamCollabHost({ execution, config, store, authorize, approvals, chat: () => chat, files: () => files, pool: () => pool, folders: { carried: (id) => folders.carried(id), locate: (id) => folders.locate(id), readListed: (...args) => folders.readListed(...args), writeFile: (...args) => folders.writeFile(...args), removeFile: (...args) => folders.removeFile(...args), stageFile: (bytes) => folders.stageFile(bytes), dropStaged: (staged) => folders.dropStaged(staged), sweepWrites: () => folders.sweepWrites(), serialized: (fn) => projects.serialized(fn) }, publish, logger, clock, backend: () => core?.composition?.backend ?? null, sessionAudience: (id) => sessionScope.audience(id) });
+    const collab = createTeamCollabHost({ execution, config, store, authorize, approvals, chat: () => chat, files: () => files, pool: () => pool, folders: { carried: (id) => folders.carried(id), locate: (id) => folders.locate(id), readListed: (...args) => folders.readListed(...args), writeFile: (...args) => folders.writeFile(...args), removeFile: (...args) => folders.removeFile(...args), stageFile: (bytes) => folders.stageFile(bytes), dropStaged: (staged) => folders.dropStaged(staged), sweepWrites: () => folders.sweepWrites(), serialized: (fn) => projects.serialized(fn) }, publish, logger, clock, backend: () => core?.composition?.backend ?? null, sessionAudience: (id) => sessionScope.audience(id), diskRoots: diskRootsFor(config), statfs: options.statfs });
     chat = createTeamChatHost({ profileDir: config.userDataPath, directory: store.directory, logger, jenny: collab.jenny, roleOf: collab.roleOf, authorize,
       maxResponseBytes: config.resourceLimits?.maxResponseBytes, roster: chatRoster(store), audit: chatAudit(store), publish });
     // Shared projects (slice 3-4a): the application project service and the chat store are read
@@ -520,7 +520,7 @@ async function startTeamHost(configPath, parent, options = {}) {
     let usageLog = null;
     const models = createTeamModelSharing({ flowing: config.team.modelRelayFlowing, store, authorize, publish, logger, clock });
     const teamCommands = createTeamCommands({ store, invites, directory: store.directory, logger, internet: internetSetting, settle: mappingSettled,
-      addresses, limiter: createRateLimiter(TEAM_COMMAND_LIMIT), listLimiter: createRateLimiter(TEAM_LIST_LIMIT), ticketLimiter: createRateLimiter(TEAM_TICKET_LIMIT), chat: chat.commands, projects, nodes: nodeCommands,
+      addresses, limiter: createRateLimiter(TEAM_COMMAND_LIMIT), listLimiter: createRateLimiter(TEAM_LIST_LIMIT), rawReadLimiter: createRateLimiter(TEAM_FILE_RAW_LIMIT), ticketLimiter: createRateLimiter(TEAM_TICKET_LIMIT), chat: chat.commands, projects, nodes: nodeCommands,
       usage: () => usageLog, projectAudit: approvals.audit, files: files.commands, rules: rules.commands, models: models.commands, boards: boards.commands,
       admitChatBoard: boards.admitChat, settings: collab.settings, carriedNames: collab.carriedNames });
     // The pool (slice 4a-4), only with a `pool` block: its gateway is the backend's model endpoint, a

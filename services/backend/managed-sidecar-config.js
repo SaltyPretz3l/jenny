@@ -53,7 +53,6 @@ const {
   getConfiguredModelLoadGraceSeconds,
   getConfiguredOllamaRequestTimeoutSeconds,
   getConfiguredStreamInactivity,
-  getConfiguredTelemetrySettings,
   getConfiguredToolPolicySnapshot,
   getConfiguredToolsComputerUseEnabled,
   getConfiguredToolsDatasetEnabled,
@@ -151,7 +150,7 @@ function hostedRootBoundaryConfig(service, hasWorkspaceRoot) {
 
 // `workspaceRoot`: the root the loaded stack already has, for the second one, which must share it (row 212).
 function buildManagedSidecarConfig(service, {
-  telemetrySettings = null, workspaceRoot = guardedConfiguredWorkspaceRootForSidecar(service, 'managed_sidecar_config'),
+  workspaceRoot = guardedConfiguredWorkspaceRootForSidecar(service, 'managed_sidecar_config'),
 } = {}) {
   const hasWorkspaceRoot = Boolean(workspaceRoot);
   const chatUiState = service.configService && typeof service.configService.getChatUiState === 'function'
@@ -342,9 +341,6 @@ function buildManagedSidecarConfig(service, {
     background_runtime_root: path.join(service.options.userDataPath, 'background-memory'),
     diagnostics_log_level: getConfiguredDiagnosticsLogLevel(service),
     diagnostics_capture_mode: getConfiguredDiagnosticsCaptureMode(service),
-    crash_reporting_opt_in: (
-      telemetrySettings || getConfiguredTelemetrySettings(service)
-    ).crashReportingOptIn === true,
     assistant_identity: assistantIdentity,
   };
   if (
@@ -491,7 +487,6 @@ module.exports = {
   getConfiguredToolsWebSearchProviderKeys,
   getConfiguredToolsWebSearxngUrl,
   getConfiguredToolsWorkspaceRoot,
-  getConfiguredTelemetrySettings,
   getConfiguredContextLengthOverride,
   buildManagedSidecarConfig,
   buildManagedSidecarSecrets,

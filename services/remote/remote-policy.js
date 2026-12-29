@@ -141,6 +141,35 @@ function mayDrivePc(request) {
   return !Array.isArray(off) || PC_TOOL_NAMES.some((name) => !off.includes(name));
 }
 
+function workMayDrivePc(backendService, workId, { failClosed = false } = {}) {
+  if (!workId || typeof backendService?.sessionRuntime?.store?.get !== 'function') return failClosed;
+  let input;
+  try { input = backendService.sessionRuntime.store.get(workId)?.input ?? null; } catch { return true; }
+  if (!input) return failClosed;
+  return input.kind !== 'command_proposal' && mayDrivePc(input.request);
+}
+
+// Whether a running turn in `sessionId` was started with browser or Computer Use enabled,
+// even if the chat's switches were turned off mid-turn (JB-731).
+function activeTurnMayDrivePc(backendService, sessionId) {
+  if (!sessionId || !backendService) return false;
+  try {
+    if (backendService.sessionExecutionAuthority?.hasLiveTurnWithTools?.(sessionId, PC_TOOL_NAMES) === true) return true;
+  } catch {
+    return true;
+  }
+  const runtime = backendService.runtimeApplicationService;
+  if (typeof runtime?.getSnapshot !== 'function' || typeof backendService.sessionRuntime?.store?.get !== 'function') return false;
+  try {
+    const snap = runtime.getSnapshot({ session_id: sessionId, limit: 20 });
+    if (!snap || snap.ok !== true || !Array.isArray(snap.work)) return false;
+    return snap.work.some((row) => row && row.session_id === sessionId && row.status === 'running'
+      && workMayDrivePc(backendService, row.work_id));
+  } catch {
+    return true;
+  }
+}
+
 function usesDesktopOnlyFamily(summary) {
   const overrides = summary && typeof summary === 'object' ? summary.tool_category_overrides : null;
   return Boolean(overrides && typeof overrides === 'object' && PHONE_OFF_FAMILIES.some((family) => overrides[family] === true));
@@ -208,8 +237,11 @@ module.exports = {
   PHONE_OFF_FAMILIES,
   COMMAND_TOOLS,
   FILE_TOOLS,
+  PC_TOOL_NAMES,
   usesDesktopOnlyFamily,
   mayDrivePc,
+  workMayDrivePc,
+  activeTurnMayDrivePc,
   runModeIntent,
   runModeWord,
   isSessionVisible,

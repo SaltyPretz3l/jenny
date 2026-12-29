@@ -110,11 +110,11 @@ test('a healthy credential file still round trips and a missing one starts empty
   const { dir, filePath, store } = createFixture(t);
 
   assert.equal(store.getStatus().ready, true);
-  assert.equal(store.getSentryDsn(), '');
-  store.setSentryDsn('https://synthetic@example.invalid/1');
-  assert.equal(store.getSentryDsn(), 'https://synthetic@example.invalid/1');
-  store.deleteSentryDsn();
-  assert.equal(store.getSentryDsn(), '');
+  assert.equal(store.getWebSearchProviderKey('brave'), '');
+  store.setWebSearchProviderKey('brave', 'synthetic-key');
+  assert.equal(store.getWebSearchProviderKey('brave'), 'synthetic-key');
+  store.deleteWebSearchProviderKey('brave');
+  assert.equal(store.getWebSearchProviderKey('brave'), '');
   assert.deepEqual(JSON.parse(fs.readFileSync(filePath, 'utf8')), {});
   assert.deepEqual(preservedCopies(dir), []);
 });

@@ -430,3 +430,28 @@ test('while the loaded model reloads, only a turn on the second stack keeps what
   client.process = { pid: 9 };
   assert.throws(() => assertRuntimeContinuationProtocol(turnProtocolClient(service, view)), undefined, 'a new process agreed to nothing');
 });
+
+test('an explanation of a waiting request goes to the chat\'s own model on the second slot, live or stored, never to the loaded one', async () => {
+  const { ApprovalExplainService } = require('../services/approval-explain-service');
+  const { service, sent } = localService();
+  const view = await ensureSecondStack(service, chatgpt);
+  const asked = [];
+  const explain = new ApprovalExplainService({ backendService: service, requestInference: async (_service, _method, _params, options) => {
+    asked.push(options.stack);
+    return { status: 'ok', explanation: { does: 'a', affects: 'b', if_allowed: 'c' } };
+  } });
+  service.sessionStore.peekSessionSummary = id => ({ id, preferred_model: CLOUD });
+  service._modelEngineHints = new Map([[CLOUD, 'chatgpt']]); // as the model list leaves it
+  service.activeStreams.set('stream_x', { stackSlot: 'second', turnView: view });
+  service.pendingToolApprovals = new Map([['approval_x', { approvalId: 'approval_x', streamId: 'stream_x', sessionId: 'chat_x', callId: 'call_x', toolName: 'run_command', toolInput: { command: 'dir' } }]]);
+  const live = await explain.explain('approval_x');
+  assert.deepEqual([live.ok, live.model, live.provider, live.local], [true, CLOUD, 'ChatGPT', false]);
+  service.activeStreams.delete('stream_x'); // no running turn: the chat's own pick decides
+  assert.equal((await explain.explain('approval_x')).ok, true);
+  assert.deepEqual(asked, [chatgpt, chatgpt]);
+  const loads = sent.filter(entry => entry.kind === 'load').length;
+  releaseSecondStack(service, { reason: 'test' });
+  await settle();
+  assert.deepEqual(await explain.explain('approval_x'), { ok: false, reason: 'model_not_loaded' });
+  assert.equal(sent.filter(entry => entry.kind === 'load').length, loads, 'an explanation loads nothing');
+});

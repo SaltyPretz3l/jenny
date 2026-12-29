@@ -257,6 +257,18 @@ function listedView(service, record, rowsBySession) {
   return { ...view, exact_approval: exact };
 }
 
+/** One request that waits, with the stored call it is about: null once it is answered, or when the call changed since (row 289). */
+function parkedRequest(service, parkedId) {
+  if (!parkedApprovalsEnabled(service)) return null;
+  const record = service.parkedDecisions.get(parkedId);
+  if (record?.status !== 'parked') return null;
+  const toolCall = toolRowFor(service, record)?.tool_call;
+  if (!toolCall?.input) return null;
+  // A hidden sensitive write keeps the real input's digest beside its stored row.
+  const digest = toolCall.sensitive_write?.input_sha256 || visibleInputDigest(toolCall.input);
+  return digest === record.visible_input_sha256 ? { record, toolCall } : null;
+}
+
 // Row 257 Wave 4: a helper's own chat is hidden, so its card names the helper, the chat it works for and why it asks.
 function withHelper(service, record, view, withReason = false) {
   const helper = helperCardOwner(service, record.session_id);
@@ -436,6 +448,7 @@ async function answerParkedApproval(service, { parked_id: parkedId, decision, gu
   let record;
   try { record = store.get(parkedId); } catch (_error) { return failure('unavailable'); }
   if (!record || record.status !== 'parked') return failure('not_found');
+  service.approvalExplainService?.cancelForRequest(parkedId); // row 289: the reply needs the model
   if (now() >= record.expires_at) {
     await closeParked(service, record, 'expired', now);
     return failure('not_found');
@@ -641,6 +654,7 @@ module.exports = {
   parkToolApproval,
   parkWaitingCardsForStream,
   parkedApprovalCounts,
+  parkedRequest,
   sweepParkedApprovals,
   turnAwaitsApproval,
 };

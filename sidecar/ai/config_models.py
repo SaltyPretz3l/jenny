@@ -489,10 +489,6 @@ class RuntimeConfig:
     operation_ledger_root: str | None = None
     diagnostics_log_level: str = "info"
     diagnostics_capture_mode: str = "redacted"
-    # Electron threads the user's crash-reporting consent so sidecar-side
-    # telemetry (none today) can honor it; accepting the key also keeps it out
-    # of the ai.config.unknown_keys drift warning on every managed launch.
-    crash_reporting_opt_in: bool = False
     fallback_models: tuple[FallbackModelConfig, ...] = ()
     feature_flags: dict[str, bool] | None = None
     app_profile: str = ""

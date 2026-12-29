@@ -454,6 +454,50 @@ test('compactContextNow brings up the chat model before the sidecar call, and st
   service.dispose();
 });
 
+test("compactContextNow under Force local summarizes only on Jenny's own server, never on a saved address", async () => {
+  const { service } = createMinimalService();
+  let compacted = 0;
+  let state = 'ready';
+  service.sidecarManager.getStatus = () => ({ phase: 'ready' });
+  service.sidecarClient = {
+    chatCompact: async () => { compacted += 1; return { status: 'error', reason: 'no_active_turn' }; },
+    dispose: () => {},
+    off: () => {},
+  };
+  service.currentEngineType = 'openai-compatible';
+  service.currentModel = 'glimmer';
+  service.sessionStore.getSession = () => ({ id: 'sess-forced', preferred_model: 'gpt-5.1' });
+  service.sessionStore.getSessionMessages = () => [{ id: 'm1', role: 'user', content: 'hello' }];
+  service.offlineIntelligenceService = {
+    getMode: () => 'local_only',
+    getState: async () => ({ mode: 'local_only', preferredLocalModel: 'glimmer', selectedLocalEngineType: 'openai-compatible',
+      selectedManagedEngine: 'llama-server', localCatalog: { available: false }, localChatReady: true }),
+  };
+  service.configService = { getState: () => ({}), getLocalEngines: () => ({ openaiCompatible: { apiUrl: 'http://127.0.0.1:4000/v1', managed: {
+    enabled: true, perModel: { glimmer: { engine: 'llama-server', modelPath: 'D:/models/glimmer.gguf' } } } } }) };
+  service.options.getLlamaServerManager = () => ({
+    getStatus: () => ({ state }), getBaseUrl: () => (state === 'ready' ? 'http://127.0.0.1:8033/v1' : ''),
+  });
+  // The sidecar is moved off the saved address before the chat is read.
+  service._managedApiUrl = 'http://127.0.0.1:4000/v1';
+  service.refreshManagedConfig = async () => { service._managedApiUrl = 'http://127.0.0.1:8033'; };
+  await service.compactContextNow('sess-forced');
+  assert.equal(compacted, 1);
+  assert.equal(service._managedApiUrl, 'http://127.0.0.1:8033');
+  state = 'crashed';
+  assert.deepEqual(await service.compactContextNow('sess-forced'), { status: 'error', reason: 'model_unavailable' });
+  assert.equal(compacted, 1, 'nothing reaches the server at the saved address');
+  // A locked chat keeps the local model that is loaded, so that one is judged, not the default.
+  service.featureFlags = { ...(service.featureFlags || {}), session_offline_lockdown: true };
+  service.currentEngineType = 'ollama';
+  service.currentModel = 'qwen3.5:4b';
+  service.sessionStore.getSession = () => ({ id: 'sess-forced', lockdown: true });
+  await service.compactContextNow('sess-forced');
+  assert.equal(compacted, 2);
+  service.sidecarClient = null;
+  service.dispose();
+});
+
 test('compactContextNow never loads a model for a locked session', async () => {
   const { service } = createMinimalService();
   const resolved = [];

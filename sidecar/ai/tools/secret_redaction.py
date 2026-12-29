@@ -63,7 +63,7 @@ _SIGNATURE_RE = re.compile(
 _BEARER_RE = re.compile(r"(?i)\bBearer[ \t]+([A-Za-z0-9._~+/=-]{8,})\b")
 # A name whose last part is a password, secret or key holds the secret itself
 # (`DB_PASSWORD`, `client_secret`, `aws_secret_access_key`); `API_KEY_FILE_PREFIX`
-# and `SECRET_TYPE_SENTRY_DSN` name something else.
+# and `SECRET_TYPE_WEBHOOK_TOKEN_ID` name something else.
 _STRONG_NAME_RE = re.compile(r"(?i)(?:pass(?:wd|word)?|secret|key)$")
 # Words that mark a value as code or a constant naming the credential, not holding it.
 _CODE_STEM_RE = re.compile(r"(?i)pass|pwd|secret|key|token|cred|auth|dsn")
@@ -71,7 +71,7 @@ _CODE_STEM_RE = re.compile(r"(?i)pass|pwd|secret|key|token|cred|auth|dsn")
 _IDENTIFIER_CHAIN_RE = re.compile(r"[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)*")
 # Numbers, `1_000_000`, ranges, times, dates, versions, percentages (`1-128`, `09:00`, `36%`).
 _NUMERIC_RE = re.compile(r"[-+]?(?:0[xX][0-9a-fA-F_]+|[\d_.:,/%-]+(?:[eE][-+]?\d+)?)")
-# Plain words joined by separators: `chat.token`, `sentry_dsn`, `CMP-MESSAGE-0003`.
+# Plain words joined by separators: `chat.token`, `webhook_token_id`, `CMP-MESSAGE-0003`.
 _WORD_CHAIN_RE = re.compile(r"[._:/-]*(?:[A-Za-z]+|\d+)(?:[._:/-]+(?:[A-Za-z]+|\d+))*[._:/-]?")
 _PLACEHOLDER_RE = re.compile(
     r"\$\{\w*\}|\$[A-Z_][A-Z0-9_]*|%\w+%|<[^>]*>?|\*+|(?i:x{3,})|\.{3,}|\{\{.*"
@@ -140,7 +140,7 @@ def _quoted_is_credential(value: str, strong: bool) -> bool:
     if not _WORD_CHAIN_RE.fullmatch(value):
         return True  # `hunter2xx`, `Tr0ub4dor&3`
     if strong:
-        # `"swordfish"`, `'django-insecure-abcdef'` are secrets; `'sentry_dsn'` and
+        # `"swordfish"`, `'django-insecure-abcdef'` are secrets; `'webhook_token_id'` and
         # snake_case values such as `'unknown_server_fields'` are identifier constants.
         return "_" not in value and not _CODE_STEM_RE.search(value)
     return value.isalpha() and len(value) >= _MIN_LONG_RUN

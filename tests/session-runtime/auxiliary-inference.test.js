@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { RuntimeLaneAdmission } = require('../../services/session-runtime/lanes');
+const { RuntimeLaneAdmission, captureRuntimeRoute } = require('../../services/session-runtime/lanes');
 const { requestRuntimeInference } = require('../../services/backend/backend-runtime-inference');
 const { beginRuntimeInferenceInitialization, completeRuntimeInferenceInitialization } = require('../../services/session-runtime/inference-protocol');
 
@@ -110,4 +110,58 @@ test('same-process initialization invalidates admission between auxiliary attemp
   };
   await assert.rejects(setup.request(), error => error.reason === 'runtime_inference_protocol_required');
   assert.equal(setup.client.runtimeOperationHandlers.size, 0);
+});
+
+// Row 289: an explanation reads one chat's text while that chat's own turn holds its lease.
+function explainFixture(chat, parent = {}) {
+  const setup = fixture();
+  Object.assign(setup.service, { featureFlags: { session_offline_lockdown: true }, sessionStore: { peekSessionSummary: id => [chat, parent].find(entry => entry.id === id) || null } });
+  setup.explain = options => requestRuntimeInference(setup.service, 'approval.explain', { packet: {} }, { usageSessionId: chat.id, ...options });
+  return setup;
+}
+
+test('an explanation must name its chat, and a chat that is gone sends nothing', async () => {
+  const setup = explainFixture({ id: 'chat_1' });
+  assert.deepEqual(await setup.explain(), { message: 'done' });
+  assert.equal(setup.calls[0].params.inference_context.session_id, null);
+  await assert.rejects(setup.explain({ usageSessionId: '' }), /runtime_auxiliary_scope_invalid/);
+  await assert.rejects(setup.explain({ usageSessionId: 'gone' }), error => error.reason === 'runtime_session_unavailable');
+  assert.equal(setup.calls.length, 1);
+});
+
+test('a locked chat is explained by a model on this PC only, also when the lock goes on after the request was sent', async () => {
+  const chat = { id: 'chat_1', lockdown: true };
+  const setup = explainFixture(chat);
+  const engine = (type, url, { service } = setup) => Object.assign(service, { currentEngineType: type, currentModel: 'some-model',
+    configService: { getState: () => ({ openAiCompatibleApiUrl: url, localEngines: { openaiCompatible: { apiUrl: url } } }) } });
+  engine('ollama', '');
+  assert.deepEqual(await setup.explain(), { message: 'done' });
+  engine('openai-compatible', 'https://models.example.com/v1');
+  await assert.rejects(setup.explain(), error => error.reason === 'lockdown_remote_engine');
+  assert.equal(setup.calls.length, 1, 'nothing left this PC');
+  // A helper's chat follows the chat it works for.
+  const parent = { id: 'parent', lockdown: true };
+  const helper = explainFixture({ id: 'chat_1', helper_meta: { parent_session_id: 'parent' } }, parent);
+  engine('openai-compatible', 'https://models.example.com/v1', helper);
+  await assert.rejects(helper.explain(), error => error.reason === 'lockdown_remote_engine');
+  assert.equal(helper.calls.length, 0);
+  chat.lockdown = false;
+  setup.client.run = async ({ handler, base }) => {
+    chat.lockdown = true;
+    handler({ ...base, phase: 'settle', status: 'succeeded', cleanup: 'confirmed', consumption: 'unknown', charge_consumption: true });
+    assert.equal(handler({ ...base, operation_id: 'inference_2', phase: 'admit', engine_type: 'openai-compatible' }).status, 'rejected');
+  };
+  await assert.rejects(setup.explain(), error => error.reason === 'lockdown_remote_engine');
+});
+
+test('a chat that goes first can explain its own request; a side request that names no chat still waits', async () => {
+  const setup = explainFixture({ id: 'chat_1' });
+  const { lanes } = setup.service.sessionRuntime;
+  const route = captureRuntimeRoute({ engine_type: 'ollama', provider_id: 'ollama', configuration_revision: 'r1', requires_gpu: true, resource_class: 'local' });
+  Object.assign(setup.service, { currentEngineType: 'ollama', currentModel: 'some-model' });
+  lanes.tryAcquireTurn({ sessionId: 'chat_1', route });
+  lanes.setFirstSession('chat_1');
+  lanes.release(lanes.tryAcquireInference({ ownerId: 'turn', route, sessionId: 'chat_1' }).lease, { producerSettled: true });
+  await assert.rejects(setup.request(), error => error.reason === 'lane_capacity');
+  assert.deepEqual(await setup.explain(), { message: 'done' });
 });

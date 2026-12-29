@@ -54,6 +54,8 @@ const REQUEST_TIMEOUT_MS_BY_METHOD = Object.freeze({
   'project.generate_recap': 120_000,
   // Row 281: one bounded off-transcript chat-to-skill draft generation.
   'skills.draft_from_chat': 120_000,
+  // Row 289: one short explanation of a waiting permission request.
+  'approval.explain': 60_000,
   'hardware.profile': 10_000,
   'hardware.vram_usage': 5_000,
   'models.resident': 3_000,

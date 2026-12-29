@@ -78,6 +78,7 @@ function makeHarness(overrides = {}) {
   };
   const openFile = async (path, options) => {
     calls.opened.push([path, options]);
+    await env.openGate;
     ideStateUtils.openTab(ide, path, { transientPreview: options?.preview === true });
     renderTabs();
     return true;
@@ -268,6 +269,20 @@ test('written: the showing draft gives way to the real file, a background draft 
   await flush();
   assert.equal(ideStateUtils.getTab(h.ide, draftId('c2')), null);
   assert.equal(h.calls.opened.length, 1, 'nothing opens for a draft that was not showing');
+});
+
+test('a written draft says nothing while the real file is still opening', async () => {
+  const h = makeHarness();
+  let opened;
+  h.env.openGate = new Promise((resolve) => { opened = resolve; });
+  await note(h, delta('c1', '{"path":"src/a.js","content":"x"}'));
+  assert.equal(h.stripShown(), true);
+  await note(h, result('c1'));
+  assert.equal(h.ide.activeTabPath, draftId('c1'), 'the draft still shows until the file is open');
+  assert.equal(h.stripShown(), false, 'a saved file is never called stopped or unsaved');
+  opened();
+  await flush();
+  assert.equal(h.ide.activeTabPath, 'src/a.js');
 });
 
 test('a waiting draft says it is not saved yet; denied, failed and stopped drafts stay with Close draft', async () => {

@@ -179,3 +179,47 @@ test('the oldest changes go past the cap, never a comment or the creation, and t
   assert.equal(validateTicket(ticket, 'project_beta', 1).ok, false);
   assert.equal(validateTicket(ticket, P, 2).ok, false);
 });
+
+test('JB-730: storage preset bounds project, team, member share and disk reserve; shrinking writes still fit', async (t) => {
+  const fx = fixture(t);
+  let freeBytes = 1e12;
+  const openWith = (limits) => createTicketStore({
+    userDataPath: fx.profile, logger: (...line) => fx.lines.push(line), clock: () => fx.clock.now,
+    timers: fx.timers, validateDrafts, limits, statfs: () => ({ bavail: freeBytes, bsize: 1 }),
+  });
+  // Per-member share: member_reader commenting on member_a's ticket hits their own share, not member_a's.
+  const store = openWith({ projectBytes: 20_000, teamBytes: 20_000, memberBytes: 3500 });
+  const alpha = (await store.open(P)).project;
+  const t1 = alpha.add((n) => newTicket({ projectId: P, number: n, title: 'T1', text: 'base' }, WHO), undefined, { by: 'member_a' }).ticket;
+  const readerWho = { by: 'member_reader', at: WHO.at };
+  const big = 'c'.repeat(2500);
+  addComment(t1, big, readerWho);
+  assert.equal(alpha.put(t1, { by: 'member_reader' }).ok, true);
+  addComment(t1, big, readerWho);
+  assert.equal(alpha.put(t1, { by: 'member_reader' }).error?.reason, 'team_ticket_limit', 'reader exceeds own share');
+  // Another member can still add a comment to the same ticket (re-read clean ticket first).
+  const fresh = alpha.get(1).ticket;
+  addComment(fresh, 'small note', { by: 'member_b', at: WHO.at });
+  assert.equal(alpha.put(fresh, { by: 'member_b' }).ok, true, 'other member still has their own share');
+  // Deleting a comment shrinks the ticket and frees the reader's share.
+  const shrunk = alpha.get(1).ticket;
+  const own = shrunk.activity.find((entry) => entry.kind === 'comment' && entry.by === 'member_reader');
+  own.text = '';
+  own.gone = true;
+  assert.equal(alpha.put(shrunk, { by: 'member_reader' }).ok, true, 'shrinking write succeeds');
+  addComment(shrunk, big, readerWho);
+  assert.equal(alpha.put(shrunk, { by: 'member_reader' }).ok, true, 'freed share accepts a new comment');
+  // Checkpoint persists usage across restarts; team total counts cold projects on disk.
+  store.dispose();
+  const restarted = openWith({ projectBytes: 20_000, teamBytes: 4000, memberBytes: 20_000 });
+  const beta = (await restarted.open('project_beta')).project;
+  const overTeam = beta.add((n) => newTicket({ projectId: 'project_beta', number: n, title: 'T2', text: 'x'.repeat(2000) }, { by: 'member_b', at: WHO.at }), undefined, { by: 'member_b' });
+  assert.equal(overTeam.error?.reason, 'team_ticket_limit', 'team cap includes cold project alpha on disk');
+  // Disk pressure refuses growing writes with disk_pressure while allowing shrinking ones.
+  freeBytes = 0;
+  const alphaAgain = (await restarted.open(P)).project;
+  const grown = alphaAgain.get(1).ticket;
+  addComment(grown, 'new text', { by: 'member_b', at: WHO.at });
+  assert.equal(alphaAgain.put(grown, { by: 'member_b' }).error?.reason, 'disk_pressure');
+  restarted.dispose();
+});
