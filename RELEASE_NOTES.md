@@ -80,6 +80,30 @@ December reliability and security fixes through JB-702.
 - The packaged Windows app opened a small 1.15.0 profile with its chats, settings
   and usage history intact. Running the installer over an installed 1.15.0 has
   not been tested.
+- The tagged release workflow built and verified all three platforms. GitHub had
+  no free Mac machine twice; the third attempt on the same commit passed.
+  [Tagged release workflow](https://github.com/SaltyPretz3l/jenny/actions/runs/52429213210)
+
+### Download checksums
+
+Published 2026-12-28 from public `d5526269` and private `e5774dd94` (tag `v1.16.0`).
+
+<!-- JENNY_RELEASE_SHA256_MANIFEST_START -->
+| File | SHA256 |
+| --- | --- |
+| dist/Jenny-Setup-x64.exe | 0e0a7a244ffe5d53d9182826e6eaf3c260d2ebd4919bcd55ac21e96fc9732221 |
+| dist/Jenny-Setup-x64.exe.blockmap | 99a873b04d73e261d8c1ce33b39c309a5acef2a16404a33ba8cae229fda48dda |
+| dist/Jenny-amd64.deb | 7bfa049511b58fb69bfe0a0a6496563cd52ff84764371adb8fd7148c2b6e98fb |
+| dist/Jenny-arm64.dmg | e0ea0820d11589827bd6f1b9c3e2bf0e818e2f3adf34171e6a17ff49279d6e56 |
+| dist/Jenny-arm64.zip | 29ebdeb4f162269d34b05e722b63f72c845bd025ec23bbd1226060ae45db0920 |
+| dist/Jenny-x86_64.AppImage | 2ed7b2a4751b961ad58788290d3542412369e8eb66f2903679edf86418f45e0b |
+| dist/SHA256SUMS-linux.txt | a4f5b1717c38568740e9880e3db7e951726867445fe6acdfec03e7d35ae7699b |
+| dist/SHA256SUMS-mac.txt | 308f8ff0239e2014686e9256e592cbcb7d07771b0f906310c345d13408879e5b |
+| dist/SHA256SUMS-windows.txt | 430e948ec741ee4e4d193633314c8132349bac9aea10966aa30b5ab71373cf88 |
+| dist/latest-linux.yml | 78ae85d79e363e763561c9da9f44e455543a37af9e4096b1afdb64f89cc17877 |
+| dist/latest-mac.yml | b77091bf80330393a71cbcea89865bc43c125811f2105b86882d17cb0f6e9a0a |
+| dist/latest.yml | bfc59919498b4602ec159811eb463bfa182c2e4dea20fdcea3dcd6bc14f69f61 |
+<!-- JENNY_RELEASE_SHA256_MANIFEST_END -->
 
 ## 1.15.0 - 2026-12-25
 
@@ -174,7 +198,6 @@ through JB-602.
 
 Published 2026-12-26 from public `2fb5722c` and private `93037334f` (tag `v1.15.0`).
 
-<!-- JENNY_RELEASE_SHA256_MANIFEST_START -->
 | File | SHA256 |
 | --- | --- |
 | dist/Jenny-Setup-x64.exe | 1c8614506ce9fa22c2bbb4981ce09241023fb0a644b45f686f9a5c2d35d0c3b3 |
@@ -189,7 +212,6 @@ Published 2026-12-26 from public `2fb5722c` and private `93037334f` (tag `v1.15.
 | dist/latest-linux.yml | 26da3e3b3a976d3a6901788b68a370bd60f160d0223d8e3b59af085b303ba5e1 |
 | dist/latest-mac.yml | 69fe473797543f10714176f84aee4ba4a87efc4be6c106ba960e5c2ec6669920 |
 | dist/latest.yml | 4313954472d22210372fada0d161ea4c87b48104348f39d17889a23b3b72c99b |
-<!-- JENNY_RELEASE_SHA256_MANIFEST_END -->
 
 ## 1.14.5 - 2026-12-19
 
