@@ -126,16 +126,16 @@
 
   const MAX_HELPER_ROWS = 64; // listHelpers' own limit: a full list may have left a merged helper out
 
-  // The chat's own paths plus what merges of its helpers wrote; null when any part of that is not known.
+  // The chat's own paths plus what its helpers wrote in the project (merges, the folder itself, helpers deleted since); null when any part of that is not known.
   function withMergedPaths(own, answer) {
     // 'disabled' is a host without helpers, so no merge happened there.
     if (answer?.ok !== true) return answer?.reason === 'disabled' ? own : null;
     const rows = Array.isArray(answer.helpers) ? answer.helpers : [];
-    if (rows.length >= MAX_HELPER_ROWS) return null;
-    const all = new Set(own);
+    if (rows.length >= MAX_HELPER_ROWS || answer.deletedPathsCut) return null;
+    const all = new Set([...own, ...(Array.isArray(answer.deletedPaths) ? answer.deletedPaths : [])]);
     for (const row of rows) {
       if (row.editsUnknown) return null;
-      if (row.write?.outcome !== 'merged') continue;
+      if (row.write?.outcome !== 'merged' && !(row.write?.kind === 'shared' && row.write.confirmed)) continue;
       if (!Array.isArray(row.write.paths) || row.write.pathsCut) return null;
       for (const path of row.write.paths) all.add(path);
     }

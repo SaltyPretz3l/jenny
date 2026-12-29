@@ -112,6 +112,8 @@ def approval_with_recovery(
     """
     import sidecar.ai.routing.tool_loop as _tl_hub
     from sidecar.ai.routing import tool_call_execution as _tce
+    from sidecar.ai.routing.helper_command_policy import require_helper_command
+    from sidecar.ai.routing.tool_execution_snapshots import refuse_unread_overwrite
 
     kernel = loop.kernel
     prevalidated: list[Any] = []
@@ -144,6 +146,7 @@ def approval_with_recovery(
     surviving: list[Any] = []
     for index, call in enumerate(prevalidated):
         try:
+            require_helper_command(loop.request_context, call.tool_id, call.arguments)
             approval = kernel._approval_if_needed(
                 (call,),
                 mode=loop.mode_policy.mode,
@@ -159,6 +162,8 @@ def approval_with_recovery(
                 approval_mode=str(getattr(loop.request_context, "approval_mode", "prompt")),
                 execution_context=getattr(loop.request_context, "execution_context", None),
             ) or _shared_folder_card(loop, call)
+            if approval is not None:
+                refuse_unread_overwrite(loop, call, prevalidated[:index])
         except _tl_hub.ToolExecutionFailure as exc:
             failure_message = str(exc.message or "the harness refused the call")
             _tl_hub.log_event(

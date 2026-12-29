@@ -32,6 +32,7 @@ module.exports = Object.freeze({
   // never name a path (see JENNY_PRELOAD_INTERNAL_DESCRIPTORS).
   'attachments.prepareDroppedFiles': localMethod('prepareDroppedFiles'),
   'attachments.saveImageAsset': invokeMethod('attachments:save-image-asset'),
+  'attachments.readPicture': invokeMethod('attachments:read-picture'),
   'attachments.makePictureSmaller': invokeMethod('attachments:make-picture-smaller'),
   'attachments.releaseAssets': invokeMethod('attachments:release-assets'),
   // spellcheck.*: composer spellcheck bridge (services/main/spellcheck-menu-bridge.js).

@@ -206,6 +206,13 @@ test('JB-338: files the review did not show are named, and Merge sends nothing u
     assert.deepEqual(r.calls.filter(([name]) => name === 'mergeHelperEdits').map(([, request]) => request),
       yes ? [{ sessionId: 'chat-a', helperSessionId: 'helper-1', reviewed: 'd1', confirmedUnseen: true }] : []);
   }
+  const said = [];
+  const left = rig({ review: { ...REVIEW, merge: { ...REVIEW.merge, unseen: { hidden: [], partial: [], unlisted: 0, left: true } } },
+    confirm: async (options) => { said.push(options); return true; } });
+  left.render(); await settle();
+  left.click('[data-subagent-edits="merge"]'); await settle();
+  assert.match(`${said[0].title} ${said[0].message}`, /^Merge without these files\?.*deleted with its copy\. To save them, choose Keep/);
+  assert.equal(left.calls.find(([name]) => name === 'mergeHelperEdits')[1].confirmedUnseen, true);
   const spoken = [];
   const gone = rig({ review: { ok: false, reason: 'worktree_missing' }, confirm: async (options) => { spoken.push(options.message); return false; } });
   gone.render(); await settle();

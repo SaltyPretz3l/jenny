@@ -227,6 +227,12 @@ async function renameSession(service, sessionId, title) {
   };
 }
 
+// Row 278: { on, name, created_at } -> { ok, session } or { ok: false, reason }.
+async function setMessageBookmark(service, sessionId, messageId, change) {
+  if (service.featureFlags?.message_bookmarks === false) return { ok: false, reason: 'disabled' };
+  return service.sessionStore.setMessageBookmark(sessionId, messageId, change && typeof change === 'object' ? change : {});
+}
+
 function collectMessageAssetPaths(messages) {
   return (Array.isArray(messages) ? messages : [])
     .flatMap((message) => collectAssetPaths(message?.attachments));
@@ -808,6 +814,7 @@ module.exports = {
   setSessionPreferences,
   pauseSessionAutoRun,
   setSessionMeta,
+  setMessageBookmark,
   sweepEmptySessions,
   updateSessionMessage,
   editUserMessageAndTruncate,

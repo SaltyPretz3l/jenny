@@ -23,7 +23,7 @@ test.afterEach(async () => {
   await cleanupTrackedResources();
 });
 
-const PID_FILES = ['llama-server.pid', 'ninfer-serve.pid', 'strata-serve.pid', 'embedding-server.pid'];
+const PID_FILES = ['llama-server.pid', 'ninfer-serve.pid', 'strata-serve.pid', 'embedding-server.pid', 'kiwix-serve.pid'];
 // The emergency exit also sweeps the record of a vLLM server Jenny started (JB-538).
 const EMERGENCY_FILES = [...PID_FILES, 'vllm-process.json'];
 
@@ -70,14 +70,14 @@ test('one throwing pid-file entry never stops the others, and the exit reads unc
   controller.runEmergencyRuntimeShutdownSync();
   assert.deepEqual(swept, EMERGENCY_FILES);
   const sweeps = logs.filter(({ event }) => event === 'runtime.pid_file_sweep');
-  assert.equal(sweeps.length, 5, 'one line per file');
+  assert.equal(sweeps.length, 6, 'one line per file');
   assert.deepEqual(sweeps.find(({ fields }) => fields.kind === 'ninfer').fields, { kind: 'ninfer', code: 'error' });
   assert.equal(JSON.stringify(sweeps).includes('secret'), false, 'no path, no error text');
   const final = logs.find(({ fields }) => fields.stage === 'emergency_fallback');
   assert.equal(final.fields.confirmed, false);
 });
 
-test('the registry names exactly the four managed pid files', () => {
+test('the registry names exactly the managed pid files', () => {
   assert.deepEqual(MANAGED_PID_FILES.map((entry) => entry.fileName), PID_FILES);
 });
 
@@ -219,6 +219,7 @@ test('sweepManagedPidFilesSync logs one code per file, never a path, and reports
     'ninfer-serve.pid': { hadState: false, killed: false, pid: 0 },
     'strata-serve.pid': { hadState: true, killed: false, pid: 6, retained: true },
     'embedding-server.pid': { hadState: true, killed: false, pid: 7, skipped: 'identity_unconfirmed' },
+    'kiwix-serve.pid': { hadState: false, killed: false, pid: 0 },
   };
   const outcome = sweepManagedPidFilesSync({
     userDataPath: 'C:/secret-user-data',
@@ -232,6 +233,7 @@ test('sweepManagedPidFilesSync logs one code per file, never a path, and reports
     ['INFO', { kind: 'ninfer', code: 'no_record' }],
     ['WARN', { kind: 'strata', code: 'kill_unconfirmed' }],
     ['WARN', { kind: 'embedding', code: 'identity_unconfirmed' }],
+    ['INFO', { kind: 'kiwix', code: 'no_record' }],
   ]);
   assert.equal(JSON.stringify(logs).includes('secret'), false);
 

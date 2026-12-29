@@ -149,6 +149,17 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
   turnEventCollector, executionAuthority, persistTerminalApprovalResult) {
   const toolName = String(params.tool_name || '').trim();
   const callId = resolveApprovalCallId(toolName, params.tool_call_id);
+  const approvalId = buildScopedApprovalId({ sessionId, streamId, callId });
+  // A second request for a live approval id never replaces the first waiter: the duplicate is denied and the
+  // original keeps its resolve. Asked before anything is spent, so the original keeps its grants too (JB-689).
+  const isDuplicate = () => {
+    if (!service.pendingToolApprovals.has(approvalId)) return false;
+    service?._emitServiceLog?.('WARN', 'chat.tool_approval_duplicate_denied', {
+      approvalId, sessionId, streamId, callId, toolName,
+    });
+    return true;
+  };
+  if (isDuplicate()) return false;
   const policyDecisionId = String(
     params.policy_decision_id || params.policyDecisionId || ''
   ).trim();
@@ -193,7 +204,6 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
     : persistedInputSnapshot.input;
   const exactApprovalFields = exactApproval ? { exact_approval: exactApproval } : {};
   const summary = sanitizeToolSummary(summarizeToolPayload(toolName, input));
-  const approvalId = buildScopedApprovalId({ sessionId, streamId, callId });
   const toolUseMessageId = buildToolUseMessageId(streamId, callId);
   const noteTurnEvent = makeNoteTurnEvent(turnEventCollector, streamId);
   const planApproval = planDocuments.preparePlanApproval({ toolName, service, sessionId, streamId, callId, input, approvalId, turnEventCollector });
@@ -242,21 +252,21 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
   // before the duplicate check below, which stays synchronous with the waiter's registration.
   const stopFields = adapter?.prepareFields ? await adapter.prepareFields(service, sessionId, callId, input) : {};
   // Missing exact-content presentation must fail closed; never ask over a clipped preview.
-  if (adapter?.requiredMessageField && !messageFields[adapter.requiredMessageField]) return false;
+  if (adapter?.requiredMessageField && !messageFields[adapter.requiredMessageField]) {
+    noteRefusedToolUse();
+    persistTerminalApprovalResult({
+      service, sessionId, streamId, callId, toolName, summary, model: turnView(service, streamId).currentModel, approvalState: 'denied',
+      inputSnapshot: persistedInputSnapshot, policyDecisionId, turnEventCollector, output: approvalTerminalOutput(toolName, 'not_shown'),
+    });
+    return false;
+  }
   const rememberOffer = toolName === 'session_message' ? linkedChildrenOffer(service, sessionId, turnEventCollector?.turnId || streamId, messageFields) : '';
 
   if (planDocuments.denyUnrenderablePlan(planApproval, persistTerminalApprovalResult, {
     service, sessionId, streamId, callId, toolName, summary, model: turnView(service, streamId).currentModel,
     inputSnapshot: persistedInputSnapshot, policyDecisionId, turnEventCollector,
   })) return false;
-  // A second request for a live approval id never replaces the first waiter: the
-  // duplicate is denied and the original keeps its resolve.
-  if (service.pendingToolApprovals.has(approvalId)) {
-    service?._emitServiceLog?.('WARN', 'chat.tool_approval_duplicate_denied', {
-      approvalId, sessionId, streamId, callId, toolName,
-    });
-    return false;
-  }
+  if (isDuplicate()) return false; // one that came while this one waited above
   const autoAnswer = resolveAutoAnswer({
     service, toolName, sessionId, callId, input, rawToolInput: params.tool_input,
     oneOffOnly, executionAuthority, controller, roundGranted, chatGrantable, parkedGrant, parkedGuidance,
@@ -388,6 +398,16 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
     ...stopFields,
   });
 
+  // What a decision comes to. An unknown one, or one that is not this tool's own consent, resolves to
+  // 'denied' and fails closed, and so does an Allow of an input that is not what was shown.
+  const outcomeOf = (approved, approvalState) => {
+    let resolvedState = planDocuments.resolvePlanApprovalState(Boolean(approved), approvalState);
+    if (approved && !approvalExecutes(toolName, resolvedState)) resolvedState = 'denied';
+    const exactInputDenied = Boolean(approved) && resolvedState !== 'denied' && Boolean(exactApproval)
+      && !exactInputStillShown(toolName, params, exactApprovalSha256, sensitiveOptions);
+    return { exactInputDenied, resolvedState: exactInputDenied ? 'denied' : resolvedState };
+  };
+
   // The settled flag + abort handler ordering is safe because JavaScript is
   // single-threaded: finish() cannot be re-entered, and the abort listener
   // registration cannot race with the early-abort check.
@@ -414,13 +434,7 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
       if (!controller.signal.aborted && approvalState !== 'timeout' && approvalState !== 'cancelled') {
         controller.unattendedPauseRequested = false;
       }
-      // An unknown decision, or a decision that is not this tool's own consent,
-      // resolves to 'denied' and fails closed.
-      let resolvedState = planDocuments.resolvePlanApprovalState(Boolean(approved), approvalState);
-      if (approved && !approvalExecutes(toolName, resolvedState)) resolvedState = 'denied';
-      const exactInputDenied = Boolean(approved) && resolvedState !== 'denied' && exactApproval
-        && !exactInputStillShown(toolName, params, exactApprovalSha256, sensitiveOptions);
-      if (exactInputDenied) resolvedState = 'denied';
+      const { exactInputDenied, resolvedState } = outcomeOf(approved, approvalState);
       let normalizedApproved = Boolean(approved) && resolvedState !== 'denied';
       // Row 257 Wave 4: a Deny of a helper's card refuses that call only; the helper goes on.
       if (!approved && approvalState === 'denied' && !feedback && guidedDenyTool(toolName)) {
@@ -525,6 +539,8 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
       ...(exactApproval ? { exactApproval, exactApprovalSha256 } : {}),
       messageId: rowMessageId,
       resolve: finish,
+      // Asked before an Always is saved, so a call that will be refused leaves no grant (JB-683).
+      wouldRun: (decision) => outcomeOf(true, decision).resolvedState !== 'denied',
       requireExactRef: Boolean(controller._runtimeDecisionControl && params.runtime_decision),
       policyDecisionId,
       ...(reason ? { reason } : {}),

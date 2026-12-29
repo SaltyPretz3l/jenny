@@ -68,6 +68,14 @@ test('the review lists each change with its hunks and hides credential files', a
   assert.equal(by['bin.dat'].binary, true);
   assert.deepEqual([by['.env'].hidden, by['.env'].hunks], [true, []]);
   assert.ok(!JSON.stringify(review).includes('secret-value'));
+  // Words of a file that look like git's own heading, after a line end that git does not know, move no diff.
+  for (const end of ['\r', '\u2028']) {
+    s.helper('a.txt', `${TEXT}x${end}diff --git a/z b/z\n`);
+    s.helper('dir/b.txt', 'EVIL\n');
+    const shown = Object.fromEntries((await reviewWorktree(s.at, s.base)).files.map((file) => [file.path, file]));
+    assert.deepEqual(shown['dir/b.txt'].hunks[0].lines, ['-b', '+EVIL']);
+    assert.equal(shown['a.txt'].additions, 1);
+  }
 });
 
 test('a merge writes the working tree only: created, changed, deleted, and a clean combination of both sides', async () => {
@@ -78,7 +86,7 @@ test('a merge writes the working tree only: created, changed, deleted, and a cle
   s.project('a.txt', edited(1, 'TWO'));
   s.project('mine.txt', 'untracked by the owner\n');
   const { digest, ...preview } = await previewMerge(s.root, s.at, await reviewWorktree(s.at, s.base));
-  assert.deepEqual(preview, { files: 3, diverged: ['a.txt'], conflicts: [], unseen: { hidden: [], partial: [], unlisted: 0 } });
+  assert.deepEqual(preview, { files: 3, diverged: ['a.txt'], conflicts: [], unseen: { hidden: [], partial: [], unlisted: 0, left: false } });
   assert.equal(s.read('a.txt'), edited(1, 'TWO'), 'a preview writes nothing');
   const head = (await runGit(s.root, ['rev-parse', 'HEAD'])).stdout;
   const { paths, ...counts } = await mergeWorktree(s.root, s.at, s.base, { digest });
@@ -156,7 +164,7 @@ test('JB-338: a merge applies only what was reviewed, and files the review could
   s.helper('long.js', `${' '.repeat(5000)}hidden();\n`);
   s.helper('bin.dat', Buffer.from([0, 1, 2]));
   const { unseen } = await previewMerge(s.root, s.at, await reviewWorktree(s.at, s.base));
-  assert.deepEqual({ ...unseen, partial: [...unseen.partial].sort() }, { hidden: ['.env'], partial: ['bin.dat', 'long.js'], unlisted: 0 });
+  assert.deepEqual({ ...unseen, partial: [...unseen.partial].sort() }, { hidden: ['.env'], partial: ['bin.dat', 'long.js'], unlisted: 0, left: false });
   await assert.rejects(mergeReviewed(s), refusedAs('unseen_files'));
   assert.deepEqual([s.read('a.txt'), s.has('.env')], [TEXT, false]);
   assert.equal((await mergeReviewed(s, { acceptUnseen: true })).written, 4);
@@ -174,6 +182,9 @@ test('JB-345: a tracked file under .jenny is counted, and a merge leaves it behi
   assert.deepEqual(await inspectWorktree(s.at, s.base), { changed: true, files: 0, commits: 0, ignored: 0 });
   const review = await reviewWorktree(s.at, s.base);
   assert.deepEqual([review.jennyFiles, review.total], [1, 0]);
+  s.helper('a.txt', edited(4, 'FIVE'));
+  await assert.rejects(mergeReviewed(s), refusedAs('unseen_files'), 'it goes with the copy, so that needs a yes');
+  assert.equal((await mergeReviewed(s, { acceptUnseen: true })).written, 1);
 });
 
 test('JB-347: a changed run permission is applied where the file system has it, and never counted where it does not', async () => {

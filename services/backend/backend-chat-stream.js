@@ -15,12 +15,13 @@ const {
   isCompactionSnapshotEnabled,
 } = require('./session-compaction-snapshot');
 const { buildCompactPayload } = require('./backend-compact-payload');
+const { withoutDebugResults } = require('./debug-read-tool-gate');
 const { nextRequestOverheadTokens } = require('./context-preview');
 const { contextCalibrationSendField } = require('./session-context-usage');
 const { teamSpeakersFor } = require('./team-speakers');
 const { GUIDED_DENY_SCOPE } = require('./chat-stream-tool-approval');
-const { requestRuntimeInference } = require('./backend-runtime-inference');
-const { SECOND_SLOT, countPrimaryStreams, chooseStackSlot, engineOfModel } = require('./turn-stack-slot');
+const { isBusyRefusal, requestRuntimeInference } = require('./backend-runtime-inference');
+const { SECOND_SLOT, countPrimaryStreams, chooseStackSlot, createTurnView, engineOfModel } = require('./turn-stack-slot');
 const { ensureSecondStack } = require('./second-model-stack');
 const { resolveForcedLocalRoute } = require('./local-engine-requests');
 const { assertTeamModelUsable, liveTeamSelection } = require('./team-engine-models');
@@ -28,6 +29,7 @@ const { NEVER_PERSIST_ALWAYS_ALLOW } = require('../tools/tool-permission-store')
 const { CHAT_PYTHON_SCOPE, isPythonRequest, noteChatPythonGrant } = require('./chat-python-grant-gate');
 const { PLAN_DECISIONS } = require('../tools/builtin/exit-plan-mode-tool');
 const {
+  LOCKDOWN_REMOTE_ENGINE,
   assertSessionLockdownAllowsEngine,
   isSessionOfflineLockdownActive,
   openAiCompatibleUrlFromService,
@@ -117,7 +119,10 @@ async function prepareSessionHistoryRequest(service, sessionId, { logEvent = 'ch
   // A locked session's transcript must not be summarised by a remote engine;
   // the lockdown gate covers compaction and handoff as well as chat.send.
   const session = service.sessionStore.getSession?.(normalizedSessionId) || null;
-  const lockdownActive = isSessionOfflineLockdownActive(service.featureFlags, session);
+  // Read again after every wait below: it may go on while a route or model is made ready (JB-682).
+  const lockedNow = () => isSessionOfflineLockdownActive(
+    service.featureFlags, service.sessionStore.getSession?.(normalizedSessionId) || session
+  );
   // The summary is sized and written by the engine's active model, so bring
   // up the model the chat's next send would use first (CMC-4 / F22): Force
   // local inference overrides the chat's pick, a locked chat never loads a
@@ -128,7 +133,7 @@ async function prepareSessionHistoryRequest(service, sessionId, { logEvent = 'ch
   } catch (error) {
     return fail('model_unavailable', String(error?.message || error || '').slice(0, 300));
   }
-  const secondEngine = lockdownActive ? '' : secondStackEngine(service, target);
+  const secondEngine = lockedNow() ? '' : secondStackEngine(service, target);
   if (secondEngine) {
     // Row 212: a cloud chat's own model beside the loaded one, which stays loaded.
     for (const stream of service.activeStreams?.values?.() || []) {
@@ -141,9 +146,10 @@ async function prepareSessionHistoryRequest(service, sessionId, { logEvent = 'ch
     } catch (error) {
       return fail('model_unavailable', String(error?.message || error || '').slice(0, 300));
     }
-    return { ok: true, ...sessionHistoryPayload(service, normalizedSessionId, session), stack: { engineType: secondEngine, model: target.model } };
+    if (lockedNow()) return refuse('session_offline_lockdown'); // the second stack is always a cloud one
+    return { ok: true, ...sessionHistoryPayload(service, normalizedSessionId, session, createTurnView(service, { engineType: secondEngine, model: target.model })), stack: { engineType: secondEngine, model: target.model } };
   }
-  if (target.model && target.model !== service.currentModel && !lockdownActive
+  if (target.model && target.model !== service.currentModel && !lockedNow()
     && typeof service._resolveModel === 'function') {
     if (countPrimaryStreams(service.activeStreams) > 0) return fail('session_busy');
     try {
@@ -154,7 +160,7 @@ async function prepareSessionHistoryRequest(service, sessionId, { logEvent = 'ch
   }
   try {
     assertSessionLockdownAllowsEngine({
-      active: lockdownActive,
+      active: lockedNow(),
       engineType: service.currentEngineType,
       openAiCompatibleApiUrl: openAiCompatibleUrlFromService(service),
       model: service.currentModel,
@@ -179,7 +185,8 @@ function secondStackEngine(service, target) {
   return chooseStackSlot(service, { engineType, model: target.model }) === SECOND_SLOT ? engineType : '';
 }
 
-function sessionHistoryPayload(service, sessionId, session) {
+// `engine`: whose model reads it, the second stack's or the loaded one (row 282: debugger values stay on this PC).
+function sessionHistoryPayload(service, sessionId, session, engine = service) {
   const rawMessages = service.sessionStore.getSessionMessages(sessionId);
   const canonicalMessages = Array.isArray(rawMessages) ? rawMessages : [];
   const persistedSnapshot = session?.compaction_snapshot || null;
@@ -187,6 +194,7 @@ function sessionHistoryPayload(service, sessionId, session) {
     snapshot: isCompactionSnapshotEnabled(service.featureFlags, persistedSnapshot) ? persistedSnapshot : null,
     speakers: teamSpeakersFor(service, session?.project_id),
   });
+  payload.messages = withoutDebugResults(engine, payload.messages);
   return { session, canonicalMessages, messages: payload.messages, payload };
 }
 
@@ -282,6 +290,9 @@ async function compactContextNow(service, sessionId) {
       // model passes (sidecar compaction_passes.py), so this outlasts two slow ones.
     }, { sessionId: normalizedSessionId, timeoutMs: 300_000, consumeResult, stack: prepared.stack });
   } catch (error) {
+    // A reply that started after the check above: nothing failed, it only has to wait.
+    if (isBusyRefusal(error)) return { status: 'error', reason: 'session_busy' };
+    if (error?.reason === LOCKDOWN_REMOTE_ENGINE) return { status: 'error', reason: 'session_offline_lockdown' };
     service._emitServiceLog('WARN', 'chat.compact_now_result', {
       sessionId: normalizedSessionId,
       reason: 'compaction_failed',
@@ -295,7 +306,9 @@ async function compactContextNow(service, sessionId) {
   }
 }
 
-function resolvePendingApprovalEntry(service, approvalRef) {
+// `sessionId`: the chat the answered card is in. A bare call id is that chat's only, since local engines
+// use the same ones again (`call_0`) in every chat (JB-688).
+function resolvePendingApprovalEntry(service, approvalRef, sessionId = '') {
   const normalizedRef = String(approvalRef || '').trim();
   if (!normalizedRef || !(service?.pendingToolApprovals instanceof Map)) {
     return null;
@@ -304,11 +317,13 @@ function resolvePendingApprovalEntry(service, approvalRef) {
   if (exact) {
     return { key: normalizedRef, pending: exact };
   }
+  const chat = typeof sessionId === 'string' ? sessionId.trim() : '';
   const matches = [];
   for (const [key, pending] of service.pendingToolApprovals.entries()) {
     if (
       String(pending?.approvalId || '').trim() === normalizedRef
-      || (pending?.requireExactRef !== true && String(pending?.callId || '').trim() === normalizedRef)
+      || (pending?.requireExactRef !== true && String(pending?.callId || '').trim() === normalizedRef
+        && (!chat || String(pending?.sessionId || '').trim() === chat))
     ) {
       matches.push({ key, pending });
     }
@@ -447,7 +462,7 @@ function watchDeferredPermissionRefresh(service) {
 }
 
 function approveToolCall(service, approvalRef, options = {}) {
-  const entry = resolvePendingApprovalEntry(service, approvalRef);
+  const entry = resolvePendingApprovalEntry(service, approvalRef, options?.sessionId);
   if (!entry) {
     return false;
   }
@@ -467,9 +482,8 @@ function approveToolCall(service, approvalRef, options = {}) {
   }
   // The always-allow grant lands before the waiter settles so the resolution
   // records `always` only when the policy really persisted; a grant failure
-  // only logs and the approval resolves `once`. The waiter's resolve runs in
-  // its `finally`, so a settlement throw can no longer leave it hanging with
-  // the policy flipped (the SP-13 ordering concern this replaces).
+  // only logs and the approval resolves `once`. The waiter is asked first whether
+  // it will run the call: one it is about to refuse grants nothing (JB-683).
   const requestedDecision = String(options?.decision || 'approved').trim();
   if (!PLAN_DECISIONS.includes(requestedDecision)) {
     // Fail closed: an unrecognized decision denies instead of executing.
@@ -483,12 +497,13 @@ function approveToolCall(service, approvalRef, options = {}) {
     return true;
   }
   const decision = requestedDecision;
+  const runs = typeof entry.pending.wouldRun !== 'function' || entry.pending.wouldRun(decision) === true;
   const feedback = String(options?.feedback || '').trim().slice(0, 800);
   // Recorded on the resolution so the chat's receipt can say "Always allowed"
   // (HB-038 H2) only for a grant that persisted.
   let granted = false;
   try {
-    granted = maybeApplyAlwaysAllowPolicy(service, entry.pending, options) === true;
+    granted = runs && maybeApplyAlwaysAllowPolicy(service, entry.pending, options) === true;
   } catch (error) {
     if (typeof service?._emitServiceLog === 'function') {
       service._emitServiceLog('WARN', 'tool_permission.always_allow_apply_failed', {
@@ -503,7 +518,7 @@ function approveToolCall(service, approvalRef, options = {}) {
   // D10: "Allow all" on a card that offered a round of edits; the waiter honours it only on its own offer.
   const round = options?.round === true && Array.isArray(entry.pending.roundOffer) && entry.pending.roundOffer.length > 0;
   // D1: "Always for this chat" on a Python card records an in-memory grant for this chat and root.
-  const chatPython = options?.alwaysAllow === true && noteChatPythonGrant(service, {
+  const chatPython = runs && options?.alwaysAllow === true && noteChatPythonGrant(service, {
     toolName: entry.pending.toolName, input: entry.pending.toolInput, sessionId: entry.pending.sessionId,
     executionAuthority: entry.pending.executionAuthority, oneOffOnly: entry.pending.oneOffOnly === true,
   });
@@ -516,8 +531,8 @@ function approveToolCall(service, approvalRef, options = {}) {
 // Row 223 Phase 5: `guidance` (a team host's Deny with guidance, already bounded and labelled by the host) reaches the
 // waiter as its feedback with the 'guided' scope: the waiter hands it to the model as the call's result and the turn
 // goes on (chat-stream-tool-approval.js). Without it a Deny ends the turn as before.
-function denyToolCall(service, approvalRef, { guidance } = {}) {
-  const entry = resolvePendingApprovalEntry(service, approvalRef);
+function denyToolCall(service, approvalRef, { guidance, sessionId } = {}) {
+  const entry = resolvePendingApprovalEntry(service, approvalRef, sessionId);
   if (!entry) {
     return false;
   }

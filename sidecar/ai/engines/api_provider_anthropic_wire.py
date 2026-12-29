@@ -43,6 +43,7 @@ from sidecar.ai.engines.base import (
 )
 from sidecar.ai.engines.chatgpt_subscription_request import pair_tool_rows
 from sidecar.ai.engines.vision_input import VisionImage
+from sidecar.ai.tools.models import provider_tool_name, with_branch_properties
 
 ANTHROPIC_VERSION = "2026-10-21"
 THINKING_BETA = "thinking-binding-controls-2026-08-01"
@@ -86,9 +87,6 @@ def static_headers() -> dict[str, str]:
         "anthropic-version": ANTHROPIC_VERSION,
         "content-type": "application/json",
         "accept": "text/event-stream",
-        # The stream is read as raw bytes; the API compresses it when a client offers
-        # to accept that, and httpx offers by default.
-        "accept-encoding": "identity",
     }
 
 
@@ -230,7 +228,7 @@ def _call_fields(raw: Any) -> tuple[str, str, dict[str, Any]] | None:
             arguments = json.loads(arguments)
         except (ValueError, RecursionError):
             arguments = {}
-    return name, call_id, arguments if isinstance(arguments, dict) else {}
+    return provider_tool_name(name), call_id, arguments if isinstance(arguments, dict) else {}
 
 
 def _assistant_blocks(
@@ -418,7 +416,7 @@ def _input_schema(tool: Mapping[str, Any]) -> tuple[dict[str, Any], str]:
     description; the call is still checked against the full schema before it runs.
     """
     schema = tool.get("parameters")
-    input_schema = dict(schema) if isinstance(schema, dict) else {}
+    input_schema = dict(with_branch_properties(schema)) if isinstance(schema, dict) else {}
     input_schema.setdefault("type", "object")
     description = str(tool.get("description") or "").strip()
     input_schema.pop("allOf", None)
@@ -438,7 +436,7 @@ def build_tools(tools: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
         input_schema, description = _input_schema(tool)
         payload.append(
             {
-                "name": name,
+                "name": provider_tool_name(name),
                 "description": description,
                 "input_schema": input_schema,
                 "eager_input_streaming": True,

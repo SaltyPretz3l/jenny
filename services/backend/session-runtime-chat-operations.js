@@ -5,7 +5,23 @@ const { RuntimeOperations } = require('../session-runtime/operations');
 const { captureSessionRuntimeProviderRoute, assertSessionRuntimeProviderRouteCurrent } = require('./session-runtime-provider-route');
 const { assertNotNested, assertSpecialistOn, helperGate, narrowSpecialistPreferences } = require('../specialists/specialist-service');
 const { PEER_MESSAGE_TOOL, offersPeerMessages } = require('../session-runtime/helper-peers');
+const { noteTypedEdit } = require('./helper-typed-edits');
+const { helperWebGate, helperWebNames, helperWebTools } = require('../session-runtime/helper-web');
+const { helperCommandGate, helperCommandNames, helperMayRunCommands } = require('../session-runtime/helper-commands');
 const { bindRuntimeInferenceBudget, assertRuntimeWork, childAccess } = require('../session-runtime/runtime-work-authority');
+
+// Row 286 B1: a worktree helper's file edits are recorded before they run, so its leftovers can be told from its work.
+function typedEditGate(service, request) {
+  if (!request?.runtimeHelper || request.runtimeChildWrite !== 'worktree') return null;
+  return (toolName, args) => (noteTypedEdit(service.sessionStore.getSessionWorktreePath(request.sessionId), toolName, args)
+    ? '' : 'Jenny could not record this edit, so it did not run. Try it again.');
+}
+
+// Asked before every call of a helper: its specialist's gate, then the web's and the commands' (row 286), then its edit record.
+function callGateFor(service, request) {
+  const gates = [helperGate(service, request), helperWebGate(service, request), helperCommandGate(service, request), typedEditGate(service, request)].filter(Boolean);
+  return gates.length ? (toolName, args) => gates.reduce((refusal, gate) => refusal || gate(toolName, args), '') : null;
+}
 
 // A row 86 digest turn's authority is read-only and limited to the digest's read tools.
 // Row 257 Wave 5: a specialist's helper is held to its own tool list, and its gate is asked before every call.
@@ -17,8 +33,8 @@ function executionOptionsFor(request, cancellation, service = null) {
     mode: planMode ? 'plan' : 'assist',
     readOnly: request.runtimeChildReadOnly === true || digest,
     toolPreferences: narrowSpecialistPreferences(digest ? narrowDigestToolPreferences(request.toolPreferences) : request.toolPreferences,
-      request.runtimeHelperSpecialist),
-    callGate: helperGate(service, request),
+      request.runtimeHelperSpecialist, [...helperWebNames(request), ...helperCommandNames(request)]),
+    callGate: callGateFor(service, request),
     keepsNotes: Boolean(request.runtimeHelperSpecialist?.memory),
     approvalMode: request.approvalMode,
     handoffPreparation: request.sessionHandoffPreparation,
@@ -43,7 +59,8 @@ function localHelperRoutes(service, route) {
 function helperWriteOf(service, work) {
   if (work.input.kind !== 'child_chat' || childAccess(work.input.request) === 'read') return null;
   const write = service.sessionStore.getSessionSummary(work.session_id)?.helper_meta?.write;
-  return write ? { schema_version: 1, kind: write.kind, branch: write.branch || '', parent_dirty: write.parent_dirty === true } : null;
+  return write ? { schema_version: 1, kind: write.kind, branch: write.branch || '', parent_dirty: write.parent_dirty === true,
+    ...(helperMayRunCommands(service, work.input.request) ? { commands: true } : {}) } : null; // row 286
 }
 
 // Row 257 Wave 6: the message tool is offered to a helper with others in its run, unless a specialist's list leaves it out.
@@ -82,6 +99,7 @@ function createRuntimeChatOperations(adapter, { work, route, context, assertCurr
     helperWrite: helperWriteOf(adapter.service, work), helperSpecialist: specialist,
     helperFork: context.request.runtimeHelperFork === true,
     helperPeers: mayMessagePeers(adapter.service, work, context.request),
+    helperWeb: work.input.kind === 'child_chat' && helperWebTools(adapter.service, context.request).length > 0,
     sharedEditAllowed: () => Boolean(adapter.service.sessionStore.peekSessionSummary(work.session_id)?.helper_write_state?.confirmed_at),
     children: adapter.service.sessionRuntime?.children?.bind({ work, context, assertCurrent }), inference: {
     lanes: adapter.lanes,

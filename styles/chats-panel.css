@@ -513,6 +513,16 @@
   margin-top: var(--space-3);
 }
 
+/* The Bookmarks tab (row 278): its word, or the ribbon alone where three words do not fit on the line. */
+.chats-scope-control .inv-segmented-icon { display: none; }
+.chats-scope-control .inv-segmented-icon svg { display: block; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; }
+
+@container viewpanel (max-width: 309px) {
+  .chats-scope-control .inv-segmented-icon { display: inline-block; }
+  .chats-scope-control .inv-segmented-icon + .inv-segmented-option-label { display: none; }
+  .chats-scope-control .inv-segmented-option:has(.inv-segmented-icon)::after { content: none; }
+}
+
 @container viewpanel (max-width: 279px) {
   .sidebar-top {
     padding-inline: var(--space-7);

@@ -213,3 +213,29 @@ test('the box readout stays quiet after a send', async (t) => {
   await flush();
   assert.doesNotMatch(box(m), /could not|Not sent/);
 });
+
+test('Retry never sends a picture that was marked up after the ask failed (row 279)', async (t) => {
+  const send = later();
+  const asked = [];
+  globalThis.rendererPictureMarkupController = { markUpBlob: async (request) => { asked.push(request); return true; } };
+  t.after(() => { delete globalThis.rendererPictureMarkupController; });
+  let uploads = 0;
+  const m = mount(t, { open: open(), gpus: READY, answers: { conversationSend: send.answer,
+    chatAttachPick: { ok: true, files: [{ name: 'bank.png', type: 'image/png', size: 3, bytes: [1, 2, 3] }] },
+    conversationAttach: () => ({ ok: true, attachment: { id: 'att_' + (uploads += 1) } }) } });
+  await flush();
+  click(m, m.q('[data-project-action="attach"]'));
+  await flush();
+  enter(m, 'What is this?', true);
+  await flush(); // the picture uploads now (JB-662)
+  type(m, 'new words');
+  assert.deepEqual(m.sent('conversationSend')[0].attachment_ids, ['att_1']);
+  await send.give({ ok: false, error: { reason: 'team_not_connected' } });
+  click(m, m.q('[data-project-action="attach-markup"]'));
+  await asked[0].onDone({ blob: new Blob([new Uint8Array([9])], { type: 'image/png' }), name: 'Picture.png', mimeType: 'image/png', marks: [{ type: 'cover' }] });
+  await flush();
+  click(m, m.q('[data-project-action="outbox-retry"]'));
+  await flush();
+  assert.equal(m.sent('conversationSend').length, 1, 'the uncovered picture is not sent');
+  assert.match(m.root.textContent, /Not sent: its files have changed/);
+});

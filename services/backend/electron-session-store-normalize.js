@@ -11,6 +11,7 @@ const {
   normalizeMessageFields,
   normalizeSkillInvocationMetadata,
 } = require('./message-normalization');
+const { bookmarkFields } = require('./session-bookmarks');
 const { normalizeContextPreferences } = require('./context-preferences');
 const {
   normalizeActiveTurn,
@@ -28,6 +29,7 @@ const { normalizeAndSortTurnEvents } = require('./session-turn-events');
 const {
   createOfficialImagePluginSession,
   enforcePluginOperationMetadataBudget,
+  normalizeHelperPaths,
   normalizeHelperWriteState,
   normalizeHelperMeta,
   normalizePluginSession,
@@ -128,6 +130,7 @@ function normalizeSession(sessionId, input = {}, { reuseTaggedMessages = false }
     : null;
   // Row 257 2F: a chat that was a helper keeps its origin breadcrumb; an invalid one is dropped, never thrown.
   const helperWriteState = sessionType === 'helper' ? normalizeHelperWriteState(input.helper_write_state) : null;
+  const helperPaths = sessionType === 'chat' ? normalizeHelperPaths(input.helper_paths) : null;
   const promotedFrom = sessionType === 'chat' ? normalizePromotedFrom(input.promoted_from) : null;
   return {
     id: sessionId,
@@ -142,6 +145,7 @@ function normalizeSession(sessionId, input = {}, { reuseTaggedMessages = false }
     ...(sessionType === 'helper' && isIsoStamp(input.helper_pruned_at) ? { helper_pruned_at: input.helper_pruned_at } : {}),
     // Row 257 Wave 4: what became of a writing helper's edits (only setHelperWriteState writes it).
     ...(helperWriteState ? { helper_write_state: helperWriteState } : {}),
+    ...(helperPaths ? { helper_paths: helperPaths } : {}),
     ...(promotedFrom ? { promoted_from: promotedFrom } : {}),
     ...normalizeDiagnosticMetadata(input),
     created_at: createdAt,
@@ -163,6 +167,7 @@ function normalizeSession(sessionId, input = {}, { reuseTaggedMessages = false }
     lockdown: input.lockdown === true,
     session_role: normalizeSessionRole(input.session_role),
     pinned: input.pinned === true,
+    ...bookmarkFields(input.bookmarks, Array.isArray(input.messages) ? messageList : null),
     archived_at: input.archived_at ? String(input.archived_at) : null,
     context_preferences: normalizeContextPreferences(input.context_preferences),
     tool_category_overrides: normalizeToolCategoryOverrides(input.tool_category_overrides),

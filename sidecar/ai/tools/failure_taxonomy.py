@@ -52,6 +52,7 @@ TAXONOMY: Mapping[str, str] = {
     # Malformed inputs and validation failures.
     error_codes.CMP_TOOL_INVALID_PATH: "bad_arguments",
     error_codes.CMP_TOOL_DATASET_REFUSED: "bad_arguments",
+    error_codes.CMP_TOOL_WIKIPEDIA_INVALID: "bad_arguments",
     # A SQL error by default; the time, memory and size limits override it per call.
     error_codes.CMP_TOOL_DATASET_QUERY_FAILED: "bad_arguments",
     error_codes.CMP_TOOL_COERCED_ARGS_REJECTED: "bad_arguments",
@@ -141,6 +142,7 @@ TAXONOMY: Mapping[str, str] = {
     error_codes.CMP_TOOL_PDF_ADDON_MISSING: "unavailable",
     error_codes.CMP_TOOL_RESOURCE_ADMISSION: "unavailable",
     error_codes.CMP_TOOL_DATASET_UNAVAILABLE: "unavailable",
+    error_codes.CMP_TOOL_WIKIPEDIA_UNAVAILABLE: "unavailable",
     error_codes.CMP_MCP_SSE_DISABLED: "unavailable",
     error_codes.CMP_CFG_WORKSPACE_MISSING: "unavailable",
     error_codes.CMP_ROUTE_TOOL_DISABLED: "unavailable",

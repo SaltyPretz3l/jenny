@@ -284,7 +284,7 @@
         const more = left.get(rootId) || 0;
         if (!files.length && !more) return '';
         return '<div class="attachment-tray team-staged" role="group" aria-label="' + escapeHtml(jt('team.thread.filesLabel', 'Files for this reply')) + '">'
-          + files.map((f) => attach.chipHtml(f, { attr: 'thread-action', retry: false })).join('') + '</div>'
+          + files.map((f) => attach.chipHtml(f, { attr: 'thread-action', retry: false, markUp: true })).join('') + '</div>'
           + (more ? '<p class="team-staged__note" role="status">' + escapeHtml(jtn('team.thread.filesFull', more, {}, 'A reply can carry up to 4 files. {count} was not added.', 'A reply can carry up to 4 files. {count} were not added.')) + '</p>' : '');
       },
       addItems(rootId, items, extraNotAdded = 0) {
@@ -314,6 +314,9 @@
         this.addItems(rootId, items, Number(answer.not_added) || 0);
       },
       remove(rootId, uploadId) { const held = helds.get(rootId); if (held) { left.delete(rootId); held.remove(uploadId); } },
+      markUp(rootId, uploadId, control) { helds.get(rootId)?.markUp(uploadId, control, 'thread-action'); },
+      startOver(rootId, uploadId, control) { helds.get(rootId)?.startOver(uploadId, control, 'thread-action'); },
+      release: (rootId) => (helds.has(rootId) ? helds.get(rootId).release() : null),
       ids: (rootId) => (helds.has(rootId) ? helds.get(rootId).ids() : []),
       clearSent(rootId, sent) { const held = helds.get(rootId); if (held) { left.delete(rootId); held.clearSent(sent); } },
       // Why the reply cannot carry its files yet, or '' (the Project Chat box's words).

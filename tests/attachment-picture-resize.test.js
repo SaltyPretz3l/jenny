@@ -50,6 +50,7 @@ test('only a picture of the app\'s own store can be made smaller', async (t) => 
   fs.writeFileSync(outside, PNG);
   const handlers = createAttachmentIpcHandlers({ attachmentAssetStore: new AttachmentAssetStore({ rootDir: path.join(dir, 'store') }), log: () => {} });
   await assert.rejects(async () => handlers['attachments.makePictureSmaller'](null, { id: 'image_1', assetPath: outside, maxEdge: 512 }), /unavailable/);
+  await assert.rejects(async () => handlers['attachments.readPicture'](null, { id: 'image_1', assetPath: outside }), /unavailable/);
 });
 
 test('JB-397: with project access on but nobody to ask whose picture it is, none is made smaller', async (t) => {
@@ -59,6 +60,7 @@ test('JB-397: with project access on but nobody to ask whose picture it is, none
   const saved = store.saveImageBuffer(PNG, { displayName: 'Picture 1.png' });
   const handlers = createAttachmentIpcHandlers({ attachmentAssetStore: store, backendService: { projectAuthority: {} }, log: () => {} });
   await assert.rejects(async () => handlers['attachments.makePictureSmaller'](null, { id: saved.id, assetPath: saved.assetPath, maxEdge: 512 }), /unavailable/);
+  await assert.rejects(async () => handlers['attachments.readPicture'](null, { id: saved.id, assetPath: saved.assetPath }), /unavailable/);
 });
 
 test('a picture another chat attached is not made smaller for this one', (t) => {
@@ -73,4 +75,18 @@ test('a picture another chat attached is not made smaller for this one', (t) => 
   assert.equal(authority.importedInScope(authority.captureImportScope('a'), saved), true);
   assert.equal(authority.importedInScope(authority.captureImportScope('b'), saved), false);
   assert.equal(authority.importedInScope(authority.captureImportScope(''), saved), false);
+});
+
+test('Mark up reads a queued picture\'s bytes, and refuses one too large to decode', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-markup-read-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = new AttachmentAssetStore({ rootDir: dir });
+  const saved = store.saveImageBuffer(PNG, { displayName: 'Picture 1.png' });
+  const handlers = createAttachmentIpcHandlers({ attachmentAssetStore: store, log: () => {} });
+  const read = () => handlers['attachments.readPicture'](null, { id: saved.id, assetPath: saved.assetPath });
+  const { bytes, mimeType } = await read();
+  assert.deepEqual([Buffer.compare(bytes, PNG), mimeType], [0, 'image/png']);
+  const huge = Buffer.from(PNG); huge.writeUInt32BE(60000, 16); huge.writeUInt32BE(60000, 20);
+  fs.writeFileSync(saved.assetPath, huge);
+  await assert.rejects(read, /cannot be opened/);
 });

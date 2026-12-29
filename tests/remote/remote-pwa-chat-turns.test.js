@@ -382,14 +382,14 @@ test('the choices depend on whose message it is, and a row the PC does not mark 
   await r.menu('A steer');
   assert.deepEqual(choices(), []);
   await r.menu('Fix the rounding.');
-  assert.deepEqual(choices(), ['copy', 'edit', 'branch']);
+  assert.deepEqual(choices(), ['copy', 'edit', 'branch', 'bookmark']);
   await r.click('[data-choice="copy"]');
   assert.deepEqual(r.world.copied, ['Fix the rounding.']);
   await r.menu('Long one');
-  assert.deepEqual(choices(), ['copy', 'branch']);
+  assert.deepEqual(choices(), ['copy', 'branch', 'bookmark']);
   await r.click('[data-action="sheet-close"]');
   await r.click('[data-action="msg-more"]');
-  assert.deepEqual(choices(), ['copy', 'regenerate', 'branch']);
+  assert.deepEqual(choices(), ['copy', 'regenerate', 'branch', 'bookmark']);
 });
 
 test('while a reply runs only Copy can be used', async () => {

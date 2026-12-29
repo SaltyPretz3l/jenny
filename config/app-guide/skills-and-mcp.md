@@ -36,9 +36,12 @@ The bundled skills include:
 
 Settings > Extensions > Skills has Enable user skills, Enable project skills, a switch per skill, and an automatic-index control. On local engines (Ollama, vLLM, OpenAI-compatible) the automatic skills overlay is hidden by default, so ask for a skill by command or by name.
 
-### Writing a skill
+### Writing or saving a skill
 
-Create a folder with a SKILL.md. The command is the folder name lowercased unless you set command: a letter followed by up to 31 lowercase letters, digits or hyphens. A SKILL.md can be at most 15 KB, and Jenny reads at most 128 skill files across scopes. A skill with allowedTools lists the tools it expects. Unknown keys are ignored, and frontmatter that uses YAML anchors or aliases is rejected.
+- From any finished personal chat, open the chat's `...` menu and choose **Save as skill...**, type `/save-skill` in the composer, or pick **Save chat as skill...** in `Ctrl+K`. When a model is loaded, Jenny drafts a reusable skill off-transcript (with a **Stop** button); when no model is ready or a locked chat is on a cloud route, you can still write and save it by hand.
+- From **Settings > Extensions > Skills**, press **New skill** to author one from scratch, or **Edit** / **Delete** (with an **Undo** toast) on any Personal or Project skill.
+- Saved skills write `autoIndex: false` by default so they are never added to every turn: they run only when you invoke `/command` or pick them in `Ctrl+K` (unless you opt in under **More options**). Saving into an off Personal or Project folder turns that folder on automatically and tells you above **Save skill**. Project skills are one switch for every project: once on, each project's own `.jenny/skills` loads in its chats. A skill saved from a locked chat is not locked: other chats can load it, also with a cloud model.
+- You can still add or edit files directly on disk under `~/.companion/skills` or `.jenny/skills` in the project folder: create a folder with a `SKILL.md`. The command is the folder name lowercased unless you set `command`: a letter followed by up to 31 lowercase letters, digits or hyphens. A `SKILL.md` can be at most 15 KB, and Jenny reads at most 128 skill files across scopes. A skill with `allowedTools` lists the tools it expects. Unknown keys are ignored, and frontmatter that uses YAML anchors or aliases is rejected.
 
 ## MCP servers
 

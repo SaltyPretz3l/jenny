@@ -29,9 +29,14 @@ function registerSessionIpcHandlers(ipcMain, {
     'sessions.rename': (_, sessionId, title) => backendService.renameSession(sessionId, title),
     'sessions.delete': (_, sessionId, options) => backendService.deleteSession(sessionId, options),
     'sessions.getMessages': (_, sessionId) => backendService.getSessionMessages(sessionId),
+    'sessions.searchMessages': (_, payload) => {
+      const { searchMessagesForList } = require('../../backend/chat-message-search');
+      return searchMessagesForList(backendService, payload);
+    },
     'sessions.setPreferences': (_, sessionId, preferences) =>
       backendService.setSessionPreferences(sessionId, preferences),
     'sessions.setMeta': (_, sessionId, meta) => backendService.setSessionMeta(sessionId, meta),
+    'sessions.setBookmark': (_, sessionId, messageId, change) => backendService.setMessageBookmark(sessionId, messageId, change),
     'sessions.sweepEmpty': (_, options) => backendService.sweepEmptySessions(options),
     'sessions.editAndTruncate': (_, sessionId, messageId, payload) =>
       backendService.editUserMessageAndTruncate(sessionId, messageId, payload),

@@ -5,6 +5,7 @@ const { normalizeSpawnedFrom, isCoordinationContainerFrozen } = require('./sessi
 const { countFailedOutbox, countUnreadInbox } = require('./session-mail-records');
 const { normalizeSessionRole } = require('./primary-session');
 const { normalizeSessionWorktreePath } = require('./session-normalizers');
+const { bookmarkFields } = require('./session-bookmarks');
 const { applyTeamSessionFields } = require('./team-message-fields');
 
 // A merge's file list stays on the record: it is large, and only the helper's own row hands it on.
@@ -67,6 +68,8 @@ function buildSessionSummary(session) {
     pre_plan_run_mode: session.pre_plan_run_mode,
     lockdown: session.lockdown === true,
     pinned: session.pinned === true,
+    // Row 278: present only when the chat has some; the Bookmarks tab reads them here.
+    ...bookmarkFields(session.bookmarks),
     archived_at: session.archived_at || null,
     context_preferences: session.context_preferences,
     tool_category_overrides: session.tool_category_overrides,

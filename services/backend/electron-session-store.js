@@ -21,6 +21,7 @@ const {
 } = require('./session-normalizers');
 const { normalizeProjectId } = require('../projects/project-schema');
 const { buildSessionPreferencesPatch } = require('./session-preferences-patch');
+const { changeBookmarks } = require('./session-bookmarks');
 const { firstTaskRow, ownMessages } = require('./helper-session-list');
 const { lastTurnId } = require('./session-report-records');
 const { normalizeCompactionSnapshot } = require('./session-compaction-snapshot');
@@ -425,7 +426,7 @@ class ElectronSessionStore {
     // Only their own seams write these: the role (row 69), the team host's allowed nodes and row 172 fields (setSessionPreferences), row 223's status and pin.
     // Row 257: the session type and helper lineage are fixed at creation (createSessionWithId); no generic patch moves them.
     // 2F: nor the breadcrumb that makes an opened helper a chat everywhere (only promoteHelperToChat writes it).
-    for (const key of ['runtime_continuations', 'suggested_changes', 'session_role', 'allowed_nodes', 'team_tool_switches', 'preference_log', 'team_status', 'team_pinned', 'team_queue', 'session_type', 'helper_meta', 'promoted_from', 'helper_pruned_at', 'helper_write_state']) delete safePatch[key];
+    for (const key of ['runtime_continuations', 'suggested_changes', 'session_role', 'allowed_nodes', 'team_tool_switches', 'preference_log', 'team_status', 'team_pinned', 'team_queue', 'session_type', 'helper_meta', 'promoted_from', 'helper_pruned_at', 'helper_write_state', 'helper_paths', 'bookmarks']) delete safePatch[key];
     if (safePatch.worktree_path !== null) delete safePatch.worktree_path;
     stripCoordinationFields(safePatch);
     return this._updateSessionRecord(sessionId, safePatch, { bumpUpdatedAt });
@@ -448,6 +449,17 @@ class ElectronSessionStore {
       return session ? this._toSummary(session) : null;
     }
     return this._updateSessionRecord(sessionId, patch, { bumpUpdatedAt: false });
+  }
+
+  // Row 278: the one writer of a chat's bookmarks. Not a change to the chat itself: its place in the list and the
+  // message index stay as they are. -> { ok, session } or { ok: false, reason }.
+  setMessageBookmark(sessionId, messageId, change = {}) {
+    const session = this.getSession(String(sessionId || '').trim());
+    if (!session) return { ok: false, reason: 'chat_not_found' };
+    const next = changeBookmarks(session, String(messageId || ''), change);
+    if (!next.ok) return next;
+    const summary = this._updateSessionRecord(session.id, { bookmarks: next.bookmarks }, { bumpUpdatedAt: false });
+    return summary ? { ok: true, session: summary } : { ok: false, reason: 'not_saved' };
   }
 
   _updateSessionRecord(sessionId, patch = {}, { bumpUpdatedAt = true, persist = true } = {}) {
@@ -517,6 +529,15 @@ class ElectronSessionStore {
     const next = normalizeHelperWriteState({ ...current.helper_write_state, ...patch });
     const updated = next && this._updateSessionRecord(sessionId, { helper_write_state: next }, { bumpUpdatedAt: false });
     return updated && this.flushSession(sessionId) === true ? updated : null;
+  }
+
+  // What a helper wrote in the project, kept on its chat before the helper goes. -> true when kept.
+  addHelperPaths(sessionId, { paths = [], pathsCut = false } = {}) {
+    const current = this._backend.peekSession(sessionId);
+    if (!current) return false;
+    const kept = current.helper_paths || {};
+    return Boolean(this._updateSessionRecord(sessionId, { helper_paths: { paths: [...new Set([...(kept.paths || []), ...paths])],
+      ...(pathsCut || kept.paths_cut ? { paths_cut: true } : {}) } }, { bumpUpdatedAt: false })) && this.flushSession(sessionId) === true;
   }
 
   _preferencesPatch(preferences = {}, record = {}) {

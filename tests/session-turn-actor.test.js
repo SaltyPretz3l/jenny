@@ -496,19 +496,68 @@ test('failed continuation replacement restores the prior token and leaves no gho
 
 test('JB-595: a caller seeded for a resume that failed is taken back, unless a turn took it', () => {
   const registry = createRegistry();
-  registry.seedResumeCaller('s1', 'member_a');
-  registry.seedResumeCaller('s1', 'member_b')();
-  assert.equal(registry.callerOf('s1', 'any'), 'member_a', 'the one before stands again');
-  const undo = registry.seedResumeCaller('s1', 'member_b');
-  registry.seedResumeCaller('s1', 'member_c');
+  const seeded = (session) => registry.callerOf(session, null, 't1');
+  registry.seedResumeCaller('s1', 'member_a', 't1');
+  registry.seedResumeCaller('s1', 'member_b', 't1')();
+  assert.equal(seeded('s1'), 'member_a', 'the one before stands again');
+  const undo = registry.seedResumeCaller('s1', 'member_b', 't1');
+  registry.seedResumeCaller('s1', 'member_c', 't1');
   undo();
-  assert.equal(registry.callerOf('s1', 'any'), 'member_c', 'a later one is left alone');
+  assert.equal(seeded('s1'), 'member_c', 'a later one is left alone');
   const claimed = registry.seedResumeCaller('s2', 'member_a');
   registry._noteCaller('s2', 'u1', null, true);
   claimed();
   assert.equal(registry.callerOf('s2', 'u1'), 'member_a');
-  registry.seedResumeCaller('s3', 'member_a')();
-  assert.equal(registry.callerOf('s3', 'any'), null);
+  registry.seedResumeCaller('s3', 'member_a', 't1')();
+  assert.equal(seeded('s3'), null);
+});
+
+test('JB-612: when two resumes in one chat overlap, one that failed never comes back through the other', () => {
+  const registry = createRegistry();
+  registry._noteCaller('s1', 'u1', 'member_before', false);
+  const seeded = (session) => registry.callerOf(session, null, 't1');
+  const first = registry.seedResumeCaller('s1', 'member_a', 't1');
+  const second = registry.seedResumeCaller('s1', 'member_b', 't1');
+  first();
+  assert.equal(seeded('s1'), 'member_b', 'the other still stands');
+  second();
+  assert.equal(seeded('s1'), null);
+  assert.equal(registry.callerOf('s1', 'u1'), 'member_before');
+  registry.seedResumeCaller('s1', null, 't1')();
+  assert.equal(registry.callerOf('s1', 'u1'), 'member_before', 'also when no member was named');
+  const [third, fourth] = ['member_a', 'member_b'].map((member) => registry.seedResumeCaller('s2', member, 't1'));
+  fourth();
+  assert.equal(seeded('s2'), 'member_a');
+  third();
+  assert.equal(seeded('s2'), null);
+});
+
+test('JB-636: a caller named for a parked turn does not answer for the turn that is running', () => {
+  const registry = createRegistry();
+  registry._noteCaller('s1', 'u_a', 'member_a', false, 'turn_a');
+  registry.seedResumeCaller('s1', 'member_c', 'turn_c');
+  assert.equal(registry.callerOf('s1', 'u_a', 'turn_a'), 'member_a', 'the running turn keeps its own');
+  assert.equal(registry.callerOf('s1', null, 'turn_c'), 'member_c', 'the one it was named for has it before it claims it');
+  registry.seedResumeCaller('s2', 'member_c', 'turn_c');
+  assert.equal(registry.callerOf('s2', 'u_a', 'turn_a'), null, 'nobody was noted, so its message says who started it');
+  assert.equal(registry.callerOf('s2', null), null);
+});
+
+test('JB-631: of two resumes that overlap, each turn gets the caller that was named for it', () => {
+  const registry = createRegistry();
+  registry._noteCaller('s1', 'u0', 'member_before', false);
+  registry.seedResumeCaller('s1', 'member_a', 'turn_a');
+  const undo = registry.seedResumeCaller('s1', 'member_b', 'turn_b');
+  registry._noteCaller('s1', 'u_a', null, true, 'turn_a');
+  assert.deepEqual([registry.callerOf('s1', 'u_a'), registry.callerOf('s1', 'u_b')], ['member_a', null]);
+  registry._noteCaller('s1', 'u_c', null, false, 'turn_c');
+  assert.equal(registry.callerOf('s1', 'u_c'), null, 'a new turn nobody was named for takes no seed');
+  registry._noteCaller('s1', 'u_b', null, true, 'turn_b');
+  undo();
+  assert.equal(registry.callerOf('s1', 'u_b'), 'member_b', 'claimed, so it is not taken back');
+  registry.seedResumeCaller('s1', 'member_a', 'turn_a');
+  registry._noteCaller('s1', 'u_d', null, true, 'turn_d');
+  assert.equal(registry.callerOf('s1', 'u_d'), null, 'a resumed turn takes no seed of another');
 });
 
 test('continuation validation rejects a tampered batch snapshot before consuming the token', () => {

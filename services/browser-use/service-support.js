@@ -70,6 +70,7 @@ const CLOSED_STATE = Object.freeze({
   target: '',
   asking: false,
   waiting: false,
+  only_me: null,
   closed_reason: '',
 });
 

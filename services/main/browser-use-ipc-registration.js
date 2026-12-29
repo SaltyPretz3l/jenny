@@ -61,6 +61,7 @@ const REQUEST_PARSERS = Object.freeze({
   removeSite: (rest) => (hasExactKeys(rest, ['site']) && isShortText(rest.site, MAX_SITE_CHARS) ? { site: rest.site } : null),
   setAdBlock: (rest) => (hasExactKeys(rest, ['enabled']) && typeof rest.enabled === 'boolean' ? { enabled: rest.enabled } : null),
   setActionCues: (rest) => (hasExactKeys(rest, ['enabled']) && typeof rest.enabled === 'boolean' ? { enabled: rest.enabled } : null),
+  setPageLock: (rest) => (hasExactKeys(rest, ['locked']) && typeof rest.locked === 'boolean' ? { locked: rest.locked } : null),
   configure(rest) {
     if (!hasExactKeys(rest, ['background', 'labels', 'reducedMotion', 'cueLabels'])) return null;
     if (typeof rest.background !== 'string' || !COLOR.test(rest.background) || typeof rest.reducedMotion !== 'boolean') return null;
@@ -155,6 +156,7 @@ function registerBrowserUseIpc(ipcMain, { getService, authorization, isEnabled =
     'browserUse.toggleSound': simple('toggleSound'),
     'browserUse.setAdBlock': request('setAdBlock', (service, sessionId, { enabled }) => service.setAdBlock(sessionId, enabled)),
     'browserUse.setActionCues': request('setActionCues', (service, sessionId, { enabled }) => service.setActionCues(sessionId, enabled)),
+    'browserUse.setPageLock': request('setPageLock', (service, sessionId, { locked }) => service.setPageLock(sessionId, locked)),
   }, authorization);
 }
 

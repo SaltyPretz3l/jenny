@@ -35,6 +35,10 @@
     ? jt('browserUse.more.blockAdsOnNote', 'Also presses Skip on video ads. If a site breaks, turn this off.')
     : jt('browserUse.more.blockAdsOffNote', 'Off for this chat. The page reloaded.'));
 
+  const onlyMeNote = (on) => (on
+    ? jt('browserUse.more.onlyMeOnNote', "Jenny can't read this page or press anything on it.")
+    : jt('browserUse.more.onlyMeOffNote', 'Jenny can use this page until you close the app.'));
+
   function createBrowserUseBar({ windowRef, element }) {
     const inventory = () => windowRef.inventory;
     let bar = null;
@@ -100,7 +104,7 @@
 
     function sync(page, lastUrl) {
       if (!bar) return;
-      syncAdRow(page);
+      syncMenu(page);
       const open = page?.open === true;
       const loading = open && page.loading === true;
       setButton('nav-back', !open || page.can_back !== true);
@@ -125,8 +129,8 @@
       if (parts.full) bar.dataset.address = parts.full; else delete bar.dataset.address;
     }
 
-    // The More popover stays open, so its row follows the page in place (a re-render would drop focus).
-    function syncAdRow(page) {
+    // The More popover stays open, so its rows follow the page in place (a re-render would drop focus).
+    function syncMenu(page) {
       const menu = bar.ownerDocument.querySelector('.bu-pop-more');
       const trackOf = (action) => menu?.querySelector(`.bu-menu-switch[data-browser-use-action="${action}"] [role="switch"]`);
       const ads = trackOf('toggle-ads');
@@ -136,8 +140,19 @@
         const note = menu.querySelector('.bu-ad-note');
         if (note) note.textContent = adNote(on);
       }
+      syncOnlyMeRow(menu, trackOf('toggle-only-me'), page?.only_me);
       const cues = trackOf('toggle-cues');
       if (cues) toggleModule?.setChecked?.(cues, page?.action_cues !== false);
+    }
+
+    function syncOnlyMeRow(menu, track, onlyMe) {
+      const local = typeof onlyMe === 'boolean';
+      // From a website to a local page or back, the open menu is for the other kind of page.
+      if (Boolean(track) !== local) inventory().popover.close(menu);
+      else if (local) {
+        toggleModule?.setChecked?.(track, onlyMe);
+        menu.querySelector('.bu-only-me-note').textContent = onlyMeNote(onlyMe);
+      }
     }
 
     function startEditing() {
@@ -160,6 +175,9 @@
     const zoom = Math.round((Number(page?.zoom) || 1) * 100);
     const renderSwitch = toggleModule?.toggleSwitch;
     const adsOn = page?.ad_block !== false;
+    const onlyMe = renderSwitch && typeof page?.only_me === 'boolean'
+      ? `<div class="bu-menu-switch" data-browser-use-action="toggle-only-me"><span id="buOnlyMeLabel">${escapeText(jt('browserUse.more.onlyMe', 'Only me'))}</span>${renderSwitch({ bare: true, checked: page.only_me, labelledBy: 'buOnlyMeLabel' })}</div><p class="bu-menu-note bu-only-me-note">${escapeText(onlyMeNote(page.only_me))}</p>`
+      : '';
     const ads = renderSwitch
       ? `<div class="bu-menu-switch" data-browser-use-action="toggle-ads"><span id="buAdLabel">${escapeText(jt('browserUse.more.blockAds', 'Block ads'))}</span>${renderSwitch({ bare: true, checked: adsOn, labelledBy: 'buAdLabel' })}</div><p class="bu-menu-note bu-ad-note">${escapeText(adNote(adsOn))}</p>`
       : '';
@@ -168,18 +186,21 @@
       : '';
     return `${button('open-find', `<span>${escapeText(jt('browserUse.more.find', 'Find in page'))}</span><kbd>${escapeText(jt('browserUse.more.findKey', 'Ctrl F'))}</kbd>`, 'bu-menu-item')}`
       + `<div class="bu-menu-zoom"><span>${escapeText(jt('browserUse.more.zoom', 'Zoom'))}</span><span class="bu-zoom-controls">${button('zoom-out', '−', 'bu-zoom-step', jt('browserUse.more.zoomOut', 'Zoom out'))}<span class="bu-zoom-value">${zoom}%</span>${button('zoom-in', '+', 'bu-zoom-step', jt('browserUse.more.zoomIn', 'Zoom in'))}</span></div>`
-      + `${ads}${cues}<hr class="bu-menu-rule">${button('forget', `<span>${escapeText(jt('browserUse.closeForget', 'Close this page and forget it'))}</span>`, 'bu-menu-forget')}`;
+      + `${onlyMe}${ads}${cues}<hr class="bu-menu-rule">${button('forget', `<span>${escapeText(jt('browserUse.closeForget', 'Close this page and forget it'))}</span>`, 'bu-menu-forget')}`;
   }
 
   function siteHtml({ page, sites, button }) {
     const parts = statusModule.addressParts(page?.url);
     const connection = parts.secure ? jt('browserUse.site.secure', 'The connection to this site is encrypted.') : jt('browserUse.site.insecure', 'The connection to this site is not encrypted.');
+    const rules = page?.only_me === true
+      ? jt('browserUse.site.onlyMe', "Only you can use this page. Jenny can't read it or press anything on it.")
+      : jt('browserUse.site.rules', 'Jenny asks before going to a new site, or doing something that looks like buying, sending or deleting. Jenny never types passwords or card numbers.');
     const list = sites.length
       ? `<p class="bu-pop-head">${escapeText(jt('browserUse.site.allowed', 'Jenny can also use these in this chat'))}</p><ul class="bu-pop-sites">${sites.map((site) => `<li><span>${escapeText(site)}</span>${button('remove-site', escapeText(jt('browserUse.site.remove', 'Remove')), 'composer-chat-link', '', { site })}</li>`).join('')}</ul>`
       : '';
     return `<h4>${escapeText(parts.host)}</h4><p class="bu-pop-sub">${escapeText(connection)}</p>`
       + `<p>${escapeText(statusModule.privacyLine())}</p>`
-      + `<p>${escapeText(jt('browserUse.site.rules', 'Jenny asks before going to a new site, or doing something that looks like buying, sending or deleting. Jenny never types passwords or card numbers.'))}</p>`
+      + `<p>${escapeText(rules)}</p>`
       + `${list}${button('forget', `<span>${escapeText(jt('browserUse.closeForget', 'Close this page and forget it'))}</span>`, 'bu-menu-forget')}`;
   }
 
@@ -314,6 +335,9 @@
       void actOnPage('setActionCues', getSession(), { enabled: getPage()?.action_cues === false });
     }
 
+    // Row 285. The main process applies it to the page showing; the panel follows the state it sends back.
+    const keepToMe = (locked) => void actOnPage('setPageLock', getSession(), { locked });
+
     function removeSite(site) {
       void actOnPage('removeSite', getSession(), { site }).then(() => {
         closePopovers();
@@ -334,6 +358,9 @@
       'site-info': () => void openSiteInfo(),
       'toggle-ads': toggleAds,
       'toggle-cues': toggleCues,
+      'let-in': () => keepToMe(false),
+      'keep-mine': () => keepToMe(true),
+      'toggle-only-me': () => keepToMe(getPage()?.only_me !== true),
       more: openMore,
       'open-find': openFind,
       'find-next': () => runFind(true),

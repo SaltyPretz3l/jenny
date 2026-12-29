@@ -1,34 +1,7 @@
 /**
- * renderer/features/renderer-html-artifact-frame-utils.js — sandboxed
- * executable-HTML artifact frame factory (HTML Artifact Preview;
- * also the workspace Preview stage). Clones
- * createMermaidFrame (renderer-mermaid-utils.js): the assembled document is
- * staged in the main process (artifactFrame.stage ->
- * services/artifact-frame-protocol.js) and loaded via a single-use
- * jenny-artifact:// URL on iframe.src.
- *
- * Transport rationale (2026-07-10 RCA): the document must NOT be delivered
- * via iframe.srcdoc — srcdoc (like data:/blob:) documents inherit the parent
- * window's CSP, whose `script-src 'self'` blocks every inline script,
- * including the frame's own height/rendered handshake, so a srcdoc frame
- * always dead-ends in the boot timeout. A real-URL document carries only the
- * strict CSP served with it. The opaque origin the isolation depends on comes
- * from sandbox="allow-scripts" (NO allow-same-origin) on the iframe, which
- * pins it regardless of the URL scheme.
- *
- * Sizing defaults to `content`, where bounded child height reports resize the
- * iframe. `fill` stretches the iframe to its host and scrolls inside the frame;
- * it ignores child height reports, while the unchanged init script keeps
- * posting them without a feedback loop. All three preview surfaces (chat-rail
- * file preview, IDE preview stage, artifact panel) mount in fill mode.
- *
- * The assembled document = strict CSP meta (verbatim html-artifact-frame.html
- * profile, and byte-identical to the jenny-artifact:// response header) +
- * renderer/frames/html-artifact-frame-init.js inlined via
- * Function.prototype.toString() (default-src 'none' blocks external script
- * files) + the artifact body. The artifact body is embedded as-is AFTER the
- * head: CSP only accumulates, so nothing the artifact contains can widen or
- * un-apply the head profile, and base-uri 'none' blocks <base> retargeting.
+ * renderer/features/renderer-html-artifact-frame-utils.js — sandboxed HTML
+ * preview frame factory. Stages documents via single-use jenny-artifact://
+ * (never srcdoc) with sandbox="allow-scripts", strict CSP, and inlined init.
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
@@ -40,18 +13,9 @@
   'use strict';
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
 
-  // Verbatim strict profile — canonical source in shared/html-artifact-csp.js
-  // (must match html-artifact-frame.html byte for byte, pinned by tests).
-  let HTML_ARTIFACT_FRAME_CSP =
-    (typeof globalThis !== 'undefined' && globalThis.jennyHtmlArtifactCsp && globalThis.jennyHtmlArtifactCsp.HTML_ARTIFACT_FRAME_CSP) || '';
-  if (!HTML_ARTIFACT_FRAME_CSP && typeof require === 'function') {
-    try { HTML_ARTIFACT_FRAME_CSP = require('../../shared/html-artifact-csp').HTML_ARTIFACT_FRAME_CSP; } catch (_error) { /* fallback below */ }
-  }
-  if (!HTML_ARTIFACT_FRAME_CSP) {
-    HTML_ARTIFACT_FRAME_CSP =
-      "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-      + "img-src data: blob:; connect-src 'none'; font-src data:; base-uri 'none'; form-action 'none'";
-  }
+  // No fallback copy: without these no page may be built.
+  const { HTML_ARTIFACT_FRAME_CSP, HTML_ARTIFACT_NO_WEBRTC_SCRIPT } =
+    globalThis.jennyHtmlArtifactCsp || require('../../shared/html-artifact-csp');
   const HTML_ARTIFACT_FRAME_FILL_CLASS = 'html-artifact-frame-fill';
 
   const HOST_DISPOSE_KEY = '__jennyHtmlArtifactFrameDispose';
@@ -84,6 +48,10 @@
       : '';
   }
 
+  function pickToken(value) {
+    return typeof value === 'string' ? value.trim().replace(/[^a-zA-Z0-9_-]+/g, '').slice(0, 48) : '';
+  }
+
   function sanitizeToken(value, fallback) {
     const normalized = String(value || '')
       .trim()
@@ -104,6 +72,17 @@
     return null;
   }
 
+  // The script that links picks to a page's source; only the workspace preview brings rules, and the file with it.
+  function sourcePickScript(cssRules) {
+    let sourcePick = globalThis.rendererHtmlArtifactFrameSourcePick || null;
+    if (!sourcePick && typeof require === 'function') {
+      try { sourcePick = require('../frames/html-artifact-frame-source-pick'); } catch (_error) { /* unavailable */ }
+    }
+    return sourcePick
+      ? `(${sourcePick.initSourcePick.toString()})(${JSON.stringify(sourcePick.sanitizePickCssRules(cssRules)).replace(/</g, '\\u003c')})`
+      : '';
+  }
+
   function buildHtmlArtifactDocument(htmlBody, requestId, documentOptions) {
     const frameInit = resolveFrameInit();
     const initFn = frameInit && typeof frameInit.initHtmlArtifactFrame === 'function'
@@ -112,10 +91,6 @@
     if (!initFn) {
       return '';
     }
-    // Self-defending embed: JSON.stringify alone does NOT neutralize
-    // "</script>" inside a string, so the requestId is re-sanitized here to
-    // [a-z0-9_-] rather than trusting the caller — an unsanitized id could
-    // otherwise close the inline init script tag.
     const safeRequestId = String(requestId || '').replace(/[^a-zA-Z0-9_-]+/g, '-');
     const restoreRaw = documentOptions && documentOptions.restoreScrollY;
     const restoreY = typeof restoreRaw === 'number' && Number.isFinite(restoreRaw) && restoreRaw > 0
@@ -124,14 +99,20 @@
     // The page's own scheme, when it must sit on the chat's background: a frame whose scheme is not its host element's is
     // painted on an opaque white sheet.
     const scheme = SCHEMES.has(documentOptions && documentOptions.colorScheme) ? documentOptions.colorScheme : '';
-    const initOptions = { ...(restoreY ? { restoreScrollY: restoreY } : {}), ...(documentOptions && documentOptions.pick === true ? { pick: true } : {}) };
+    const pickEnabled = Boolean(documentOptions && documentOptions.pick === true);
+    const sourcePick = pickEnabled && Array.isArray(documentOptions.pickCssRules) ? sourcePickScript(documentOptions.pickCssRules) : '';
+    const initOptions = {
+      ...(restoreY ? { restoreScrollY: restoreY } : {}),
+      ...(pickEnabled ? { pick: true } : {}),
+    };
     const initArgs = Object.keys(initOptions).length
-      ? `${JSON.stringify(safeRequestId)}, ${JSON.stringify(initOptions)}`
+      ? `${JSON.stringify(safeRequestId)}, ${JSON.stringify(initOptions).replace(/</g, '\\u003c')}`
       : JSON.stringify(safeRequestId);
     return '<!DOCTYPE html>\n<html>\n<head>\n<meta charset="UTF-8">\n'
       + `<meta http-equiv="Content-Security-Policy" content="${HTML_ARTIFACT_FRAME_CSP}">\n`
+      + `${HTML_ARTIFACT_NO_WEBRTC_SCRIPT}\n`
       + `<style>${scheme ? `:root { color-scheme: ${scheme}; } ` : ''}html, body { margin: 0; padding: 0; background: transparent; }</style>\n`
-      + `<script>(${initFn.toString()})(${initArgs});</script>\n`
+      + `<script>(${initFn.toString()})(${initArgs}${sourcePick ? `, ${sourcePick}` : ''});</script>\n`
       + '</head>\n<body>\n'
       + String(htmlBody || '')
       + '\n</body>\n</html>';
@@ -227,7 +208,7 @@
     }
 
     const requestId = `html-artifact-frame-${++requestSequence}-${sanitizeToken(options.requestKey || '', 'preview')}`;
-    const documentHtml = buildHtmlArtifactDocument(body, requestId, { restoreScrollY: options.restoreScrollY, pick: Boolean(onPick), colorScheme: options.colorScheme });
+    const documentHtml = buildHtmlArtifactDocument(body, requestId, { restoreScrollY: options.restoreScrollY, pick: Boolean(onPick), pickCssRules: options.pickCssRules, colorScheme: options.colorScheme });
     if (!documentHtml) {
       return failedHandle(jt('artifacts.htmlFrame.initUnavailable', 'HTML preview frame init is unavailable.'));
     }
@@ -242,9 +223,6 @@
     const minHeight = clampHeight(options.minHeight, DEFAULT_MIN_HEIGHT_PX);
     const timeoutMs = Math.max(Math.floor(toFiniteNumber(options.timeoutMs, DEFAULT_TIMEOUT_MS)), 1);
     const sizing = options.sizing === 'fill' ? 'fill' : 'content';
-    // Sandboxed preview frames intentionally omit allow-same-origin, so the
-    // child runs at an opaque origin and can only be addressed as '*' over
-    // postMessage (mirrors renderer-mermaid-utils.js createMermaidFrame).
     const iframeSandbox = 'allow-scripts';
     let disposed = false;
     let renderSettled = false;
@@ -359,7 +337,23 @@
         return;
       }
       if (payload.type === 'pick' || payload.type === 'pick-cancel') {
-        onPick?.(payload.type === 'pick' ? { element: pickText(payload.element), inside: pickText(payload.inside), text: pickText(payload.text) } : null);
+        if (payload.type === 'pick') {
+          const cssRuleIds = Array.isArray(payload.cssRuleIds)
+            ? payload.cssRuleIds.slice(0, 20).map(pickToken).filter(Boolean)
+            : [];
+          const srcId = pickToken(payload.srcId);
+          const containerSrcId = pickToken(payload.containerSrcId);
+          onPick?.({
+            element: pickText(payload.element),
+            inside: pickText(payload.inside),
+            text: pickText(payload.text),
+            ...(srcId ? { srcId } : {}),
+            ...(containerSrcId ? { containerSrcId } : {}),
+            ...(cssRuleIds.length ? { cssRuleIds } : {}),
+          });
+        } else {
+          onPick?.(null);
+        }
         return;
       }
       if (payload.type === 'scroll') {

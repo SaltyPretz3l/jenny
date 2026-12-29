@@ -260,6 +260,9 @@ module.exports = Object.freeze({
   // Row 175 F6: the conversation box's unsent text, kept on this PC (services/team/project-drafts.js).
   'team.projectDraftGet': invokeMethod('team:project-draft-get'),
   'team.projectDraftSet': invokeMethod('team:project-draft-set'),
+  // The member's private bookmarks, kept on this PC (services/team/team-bookmarks.js).
+  'team.bookmarksList': invokeMethod('team:bookmarks-list'),
+  'team.bookmarkSet': invokeMethod('team:bookmark-set'),
   // Slice 3-10: "Always allowed" (team.project.rules.*).
   'team.projectRules': invokeMethod('team:project-rules'),
   'team.projectRuleAdd': invokeMethod('team:project-rule-add'),

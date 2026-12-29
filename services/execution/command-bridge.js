@@ -1,7 +1,7 @@
 'use strict';
 const { TOOL_ERROR_CODES } = require('../backend/error-codes');
 const { evaluatePolicy } = require('../tools/tool-policy-evaluator');
-const { digest, sandboxError } = require('./sandbox-errors');
+const { digest, runEndNote, sandboxError } = require('./sandbox-errors');
 const { captureSandboxAuthority } = require('./sandbox-project-authority');
 const { createToolResourceClaim, projectToolResourceWait } = require('../tools/tool-resource-execution');
 const { getTrustedExecutionBinding } = require('../backend/session-execution-authority');
@@ -11,10 +11,10 @@ const { fitEnv } = require('./worker-protocol');
 // Electron-owned tools that touch no host shell pass through the sandbox bridge unchanged.
 // Seam 17 for a new manifest tool: tests/desktop-command-sandbox-approval.test.js pins this set.
 const ALLOWED = new Set(['run_command', 'ask_user', 'suggest_next_step', 'exit_plan_mode', 'home', 'task_board', 'project_notes', 'propose_command',
-  'propose_session', 'complete_session_handoff', 'conversations_recent', 'conversation_open', 'conversations_search',
+  'propose_session', 'propose_helper_merge', 'complete_session_handoff', 'conversations_recent', 'conversation_open', 'conversations_search',
   'sessions_list', 'session_status', 'session_transcript', 'session_stop', 'session_prioritize', 'jenny_help',
   'settings_get', 'settings_change', 'chat_organize', 'chat_configure', 'project_create', 'projects_list', 'app_view', 'schedule_list', 'schedule_change', 'away_digest',
-  'session_export', 'terminal_read', 'browser', 'run_view_look', 'view_picture']); // row 94 P4: not terminal_run, which types into a real shell;
+  'session_export', 'terminal_read', 'browser', 'run_view_look', 'view_picture', 'debug_read']); // row 94 P4: not terminal_run, which types into a real shell;
 // row 197: not run_view_restart, which starts a program on the desktop
 // What the model reads for a refusal it cannot fix by retrying; other reasons keep the plain form.
 const SNAPSHOT_LIMITS = require('./desktop-workspace-snapshot').LIMITS;
@@ -253,7 +253,7 @@ async function executeSandboxCommand(service, { input, sessionId, streamId, call
     return {
       tool_name: 'run_command', success, content_type: 'text', generated_artifacts: [],
       output: [revoked.signal.aborted && RULE_REMOVED_NOTICE, stopped && STOPPED_NOTICE,
-        result.status === 'timed_out' && `Stopped after ${args.timeoutSeconds} s, its time limit.`, result.stdout, result.stderr,
+        runEndNote(result, args.timeoutSeconds), result.stdout, result.stderr,
         omittedNotice(result.omitted_count, result.omitted), result.synced && writeBackNotice(writeBack), ...report.notes]
         .filter(Boolean).join('\n'),
       error_code: success ? null : stopped ? TOOL_ERROR_CODES.COMMAND_ABORTED : TOOL_ERROR_CODES.EXECUTION_FAILED,

@@ -31,7 +31,9 @@
   const PROBLEM_MS = 6000;
   const CONTINUE_MESSAGE = () => jt('browserUse.continueMessage', "I'm done with the page. Please continue.");
 
-  const LINE_ENDS = Object.freeze({ take: 'take-over', back: 'hand-back', continue: 'continue', show: 'show-download' });
+  const LINE_ENDS = Object.freeze({ take: 'take-over', back: 'hand-back', continue: 'continue', show: 'show-download', let: 'let-in', keep: 'keep-mine' });
+  // Each undoes the other, so the keyboard moves from one to the other and never onto a button that means something else.
+  const LINE_PAIRS = Object.freeze({ back: 'take', take: 'back', keep: 'let', let: 'keep' });
 
   const showsPage = (page) => page?.open === true && !page.failed && !page.crashed;
 
@@ -138,7 +140,7 @@
       });
       const findField = windowRef.inventoryTextField({ ariaLabel: jt('browserUse.find.label', 'Find in page'), placeholder: jt('browserUse.find.label', 'Find in page'), className: 'bu-find-field' });
       host.innerHTML = '<div class="bu-shell"><div class="bu-status" data-quiet="true"><div class="bu-line"><span class="bu-dot" aria-hidden="true"></span>'
-        + `<span class="bu-status-text" role="status"></span><span class="bu-line-end">${lineButton('take-over', jt('browserUse.takeOver', 'Take over'))}${lineButton('hand-back', jt('browserUse.handBack', 'Hand back to Jenny'))}${lineButton('continue', jt('browserUse.continue', 'Tell Jenny to continue'))}${lineButton('show-download', jt('browserUse.showDownload', 'Show'))}</span></div>`
+        + `<span class="bu-status-text" role="status"></span><span class="bu-line-end">${lineButton('take-over', jt('browserUse.takeOver', 'Take over'))}${lineButton('hand-back', jt('browserUse.handBack', 'Hand back to Jenny'))}${lineButton('continue', jt('browserUse.continue', 'Tell Jenny to continue'))}${lineButton('show-download', jt('browserUse.showDownload', 'Show'))}${lineButton('let-in', jt('browserUse.letIn', 'Let Jenny use this page'))}${lineButton('keep-mine', jt('browserUse.keepMine', 'Keep it to me'))}</span></div>`
         + `<div class="bu-line bu-find hidden">${findField}<span class="bu-line-end"><span class="bu-find-count"></span>${lineButton('find-next', jt('browserUse.find.next', 'Next'), true)}${lineButton('find-done', jt('browserUse.find.done', 'Done'), true)}</span></div></div>`
         + '<span class="bu-load hidden" aria-hidden="true"></span><div class="bu-stage"><div class="bu-message hidden"><strong></strong><span></span>' + inventoryButton()({ plain: true, className: 'composer-chat-link hidden', label: jt('browserUse.action.retry', 'Try again'), dataset: { 'browser-use-action': 'retry' } }) + '</div><img class="bu-frozen hidden" alt=""></div>'
         + `${windowRef.inventory.popover({ className: 'bu-pop bu-pop-more', ariaLabel: jt('browserUse.bar.more', 'More') })}${windowRef.inventory.popover({ className: 'bu-pop bu-pop-site', ariaLabel: jt('browserUse.bar.about', 'About this page') })}</div>`;
@@ -188,7 +190,9 @@
     }
 
     function swapFocus(from, to) {
-      if (from && to && doc.activeElement === from) to.focus({ preventScroll: true });
+      if (!from || !to || doc.activeElement !== from) return;
+      to.classList.remove('hidden'); // a hidden button cannot take the keyboard
+      to.focus({ preventScroll: true });
     }
 
     function panelTitle() {
@@ -229,11 +233,9 @@
       line.dataset.quiet = String(status.quiet === true);
       setText(shell.querySelector('.bu-status-text'), status.text);
       const lineAction = (name) => shell.querySelector(`.bu-line-action[data-browser-use-action="${name}"]`);
-      const take = lineAction('take-over');
-      const back = lineAction('hand-back');
       // Before the hide, so a keyboard user is not dropped on the page body.
-      if (status.end === 'back') swapFocus(take, back);
-      if (status.end === 'take') swapFocus(back, take);
+      const pair = LINE_PAIRS[status.end];
+      if (pair) swapFocus(lineAction(LINE_ENDS[pair]), lineAction(LINE_ENDS[status.end]));
       for (const [end, action] of Object.entries(LINE_ENDS)) lineAction(action).classList.toggle('hidden', status.end !== end);
       shell.querySelector('.bu-line:not(.bu-find)').classList.toggle('hidden', actions.isFindOpen());
       shell.querySelector('.bu-find').classList.toggle('hidden', !actions.isFindOpen());

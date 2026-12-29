@@ -164,6 +164,13 @@
     return label.replace(/\s+/gu, ' ').trim();
   }
 
+  /* A one-line notice of a Markdown message: its first line that is not a fence, rule or table border. */
+  function markdownPreviewLine(value) {
+    var line = String(value == null ? '' : value).split(/\r?\n/)
+      .find((text) => !/^\s*(?:```|~~~)|^[\s|:*_=-]*$/.test(text));
+    return stripInlineMarkdownLabel(String(line || '').slice(0, 1000));
+  }
+
   /* Linked-session recall (services/backend/linked-session-recall.js) reads at
    * most LINKED_RECALL_LIMIT linked chats: each counted once, in the active
    * chat's project (no project matches no project), newest first. The rail's
@@ -326,6 +333,7 @@
     escapeRegExp,
     sanitizeToken,
     stripInlineMarkdownLabel,
+    markdownPreviewLine,
     stripIpcErrorPrefix,
     resolveDefaultTitle,
     selectLinkedRecallSessions,

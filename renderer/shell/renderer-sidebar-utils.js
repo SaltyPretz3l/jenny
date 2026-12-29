@@ -182,6 +182,7 @@
      * session (pane 1 peeks; pane 0 drops a skill no pane shows), and the drop highlight lights the
      * pane's own root (#chatPane0 for pane 0), never the whole view. */
     function renderAttachmentTray(target) {
+      globalThis.rendererPictureMarkupController?.settle?.(); // an original whose picture was sent or removed goes now
       const scoped = target && typeof target === 'object' && target.tray ? target : null;
       if (scoped) {
         renderPaneAttachmentTray(scoped);
@@ -344,9 +345,21 @@
       }, true);
     }
 
+    // Row 279: the Mark up pencil, always shown on a picture that was marked up.
+    const MARKUP_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19h4L19 9l-4-4L5 15z"/><path d="m13 7 4 4"/></svg>';
+    function markupButtonHtml(entry, name) {
+      const markup = globalThis.rendererPictureMarkupController;
+      if (!markup?.available?.()) return '';
+      const marked = markup.isMarked(entry.id);
+      return actionButton({ plain: true, className: 'composer-attachment-markup', dataset: { 'attachment-markup': String(entry.id || ''), changed: String(marked) },
+        ariaLabel: jt('sidebar.attachments.markupLabel', 'Mark up {name}', { name }),
+        title: marked ? jt('sidebar.attachments.markupChange', 'Marked up. Change it') : jt('sidebar.attachments.markup', 'Mark up'), trustedHtml: MARKUP_ICON });
+    }
+
     function imageItemHtml(entry, overLimit, block) {
       const name = String(entry?.displayName || '');
-      const caption = imageCaption(entry);
+      const plain = imageCaption(entry);
+      const caption = globalThis.rendererPictureMarkupController?.isMarked?.(entry.id) ? jt('sidebar.attachments.markedCaption', '{caption} · marked up', { caption: plain }) : plain;
       const title = jt('sidebar.attachments.imageTitle', '{name} · {caption}', { name, caption });
       const reason = blockedReason(block, 'image');
       const tip = reason !== null ? reason : overLimit ? jt('sidebar.attachments.noRoomTitle', '{title} · no room for this one', { title }) : title;
@@ -355,7 +368,7 @@
           dataset: { 'attachment-open': String(entry?.id || ''), 'attachment-title': name, 'attachment-caption': caption },
           ariaLabel: jt('sidebar.attachments.openLabel', 'Open {name}', { name }),
           trustedHtml: `<img src="${escapeHtml(toImageAssetUrl(entry.assetPath))}" alt="" decoding="async" draggable="false">` })
-        + removeButtonHtml(entry) + '</div>';
+        + markupButtonHtml(entry, name) + removeButtonHtml(entry) + '</div>';
     }
 
     function fileItemHtml(entry, kind, block) {

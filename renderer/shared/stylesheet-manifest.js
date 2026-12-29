@@ -15,7 +15,9 @@
  * Groups: `team` (renderer-team-tab-gate.js ensureTeamAssets, Settings > Team), `palettes` (only the active
  * palette loads at boot, from theme-bootstrap.js; a switch waits for its sheet), `katex` (the first formula,
  * renderer-katex-runtime-loader.js), `terminal` (xterm.css, with the xterm runtime), `helpers` (the Helpers list, launcher and navigator, with
- * their lazy modules), `runs` (a reply's timeline page, with the Runs panel), and the views in
+ * their lazy modules), `runs` (a reply's timeline page, with the Runs panel), `chats-search`
+ * (the Chats sidebar's search results, on the first use of its box), `image-viewer` (the picture viewer and Mark up,
+ * with their lazy modules), and the views in
  * VIEW_GROUPS, each held hidden until its sheets load (and loaded under the curtain when a profile restores
  * into it). A sheet a boot surface reads stays in boot, or hands those rules to a named boot sheet just before it.
  */
@@ -227,7 +229,6 @@
       'styles/chat-session-bar.css',
       'styles/chat-session-bar-menu.css',
       'styles/chat-session-rail-performance.css',
-      'styles/image-viewer.css',
       'styles/task-rail.css',
       'styles/background-tasks-panel.css',
       'styles/chat-terminal-panel.css',
@@ -248,7 +249,11 @@
       'styles/activity.css',
       'styles/settings-model-library.css',
     ]),
+    lazy('styles/image-viewer.css', 'image-viewer', 'after-model-library'), // the picture viewer and Mark up (row 279)
+    lazy('styles/chats-panel-search.css', 'chats-search', 'after-model-library'), // row 278: results in the Chats sidebar
     lazy('styles/run-timeline.css', 'runs', 'after-model-library'), // row 270: a reply's timeline page in Runs
+    lazy('styles/project-recap-rail.css', 'project-recap', 'after-model-library'), // row 280: personal project Recap rail
+    lazy('styles/skill-authoring-dialog.css', 'skill-authoring', 'after-model-library'), // row 281: Save as skill review dialog
     ...lazyRun('settings', 'after-model-library', [
       'styles/settings-knowledge-folders.css',
       'styles/settings-model-library-folders.css',

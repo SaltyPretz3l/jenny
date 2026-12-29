@@ -175,12 +175,16 @@ test('every panel row is 36px and leaves the drawer controls their room', () => 
   panel.insertAdjacentHTML('beforeend', '<div class="artifact-panel-v2-scroll"><section class="task-rail-surface"><div class="project-tab-head"></div></section>'
     + '<div class="subagent-monitor-shell"><div class="subagent-monitor-header"></div></div></div>');
   rig.rail.open('tasks');
-  for (const selector of ['.artifact-panel-header', '.project-tab-head', '.subagent-monitor-header']) {
+  for (const selector of ['.artifact-panel-header', '.subagent-monitor-header']) {
     const style = rig.win.getComputedStyle(panel.querySelector(selector));
     assert.equal(style.blockSize, 'var(--drawer-header-height)', selector);
     assert.equal(style.minBlockSize, 'var(--drawer-header-height)', selector);
     assert.match(style.paddingInlineEnd, /var\(--chat-drawer-controls-inline-size/, selector);
   }
+  const projectHeadStyle = rig.win.getComputedStyle(panel.querySelector('.project-tab-head'));
+  assert.equal(projectHeadStyle.blockSize, 'auto', '.project-tab-head grows when wrapped');
+  assert.equal(projectHeadStyle.minBlockSize, 'var(--drawer-header-height)', '.project-tab-head');
+  assert.match(projectHeadStyle.paddingInlineEnd, /var\(--chat-drawer-controls-inline-size/, '.project-tab-head');
 });
 
 test('Activity: its head is the row; its own Close gives way to the drawer\'s Close', async () => {

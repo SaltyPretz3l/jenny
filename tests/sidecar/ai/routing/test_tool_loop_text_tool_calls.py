@@ -365,3 +365,30 @@ def test_tools_stripped_wind_down_never_persists_markup(caplog) -> None:
         "reason": "tools_stripped",
         "shape": "qwen_xml",
     }
+
+
+def test_a_text_call_with_the_shortened_name_is_typed_and_recovered_under_the_full_one() -> None:
+    from types import SimpleNamespace
+
+    from sidecar.ai.routing.tool_loop_wind_down import recover_text_tool_calls
+    from sidecar.ai.tools.models import provider_tool_name
+
+    name = "mcp__a_connected_server_with_a_long_name__" + "x" * 60
+    schema = {"type": "object", "properties": {"count": {"type": "integer"}}}
+    entry = SimpleNamespace(descriptor=SimpleNamespace(name=name, input_schema=schema))
+    loop = SimpleNamespace(
+        kernel=SimpleNamespace(_config=SimpleNamespace(engine_type="vllm")),
+        runtime=LoopRuntime(request_id="req"),
+        streamed_event_types=set(),
+        tool_payload=[{"name": name}],
+        tool_contract=SimpleNamespace(
+            entries=(entry,), entry={name: entry}.get
+        ),
+        request_id="req",
+        session_id="session",
+    )
+    text = f"<tool_call>\n<function={provider_tool_name(name)}>\n<parameter=count>\n3\n</parameter>\n</function>\n</tool_call>"
+
+    result = recover_text_tool_calls(loop, GenerationResult(content=text, finish_reason="stop"))
+
+    assert [(call.tool_id, call.arguments) for call in result.tool_calls] == [(name, {"count": 3})]

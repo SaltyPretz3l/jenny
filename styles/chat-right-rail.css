@@ -224,7 +224,6 @@
    (name, Tasks | Notes); the side panel's row stays hidden there (chat-workbench.css). A helper's page in Runs: the
    monitor's back row. Activity: its own head. Each is one 36px row that leaves the drawer's controls their room. */
 .chat-right-drawer[data-own-header="true"] .artifact-review-panel > .artifact-panel-header,
-.chat-right-drawer[data-own-header="true"] .artifact-review-panel .project-tab-head,
 .chat-right-drawer[data-own-header="true"] .artifact-review-panel .subagent-monitor-header,
 .chat-right-drawer[data-own-header="true"] .chat-context-panel .activity-panel-header {
   box-sizing: border-box;
@@ -232,6 +231,17 @@
   block-size: var(--drawer-header-height);
   min-block-size: var(--drawer-header-height);
   padding-block: 0;
+  padding-inline-end: calc(var(--chat-drawer-controls-inline-size, 0px) + var(--space-2));
+}
+
+/* Project tab holds the project name + 3-way Tasks | Notes | Recap switch: stay 36px on one line,
+   and grow naturally instead of overlapping the body below when narrow widths wrap to two lines. */
+.chat-right-drawer[data-own-header="true"] .artifact-review-panel .project-tab-head {
+  box-sizing: border-box;
+  flex: 0 0 auto;
+  block-size: auto;
+  min-block-size: var(--drawer-header-height);
+  padding-block: var(--space-1);
   padding-inline-end: calc(var(--chat-drawer-controls-inline-size, 0px) + var(--space-2));
 }
 

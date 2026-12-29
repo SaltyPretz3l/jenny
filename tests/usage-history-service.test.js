@@ -36,14 +36,14 @@ function usage(overrides = {}) {
   };
 }
 
-test('usage history creates schema v3, discards undated legacy aggregates, and restarts', () => {
+test('usage history creates schema v4, discards undated legacy aggregates, and restarts', () => {
   withTempDir((userDataPath) => {
     fs.writeFileSync(path.join(userDataPath, 'cost-tracker.json'), JSON.stringify({ total_cost_usd: 9 }));
     const nowMs = Date.parse('2026-08-17T12:00:00.000Z');
     const service = new UsageHistoryService({ userDataPath, now: () => nowMs });
     assert.equal(fs.existsSync(path.join(userDataPath, 'cost-tracker.json')), false);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(userDataPath, 'usage-history.json'), 'utf8')), {
-      schema_version: 3,
+      schema_version: 5,
       updated_at: '2026-08-17T12:00:00.000Z',
       turns: [],
     });
@@ -259,7 +259,7 @@ test('stream identity deduplicates retries and session deletion removes retained
 test('future schema is unavailable and read-only without overwrite', () => {
   let writes = 0;
   const store = {
-    readWithStatus: () => ({ missing: false, corrupted: false, value: { schema_version: 4, turns: [] } }),
+    readWithStatus: () => ({ missing: false, corrupted: false, value: { schema_version: 6, turns: [] } }),
     writeImmediate: () => { writes += 1; },
   };
   const service = new UsageHistoryService({ store });
@@ -300,7 +300,7 @@ test('schema v1 rows migrate to current defaults without changing retained token
   assert.equal(row.outcome, 'complete');
   assert.equal(row.outcome_detail, '');
   assert.equal(row.estimated, false);
-  assert.equal(writes.at(-1).schema_version, 3);
+  assert.equal(writes.at(-1).schema_version, 5);
 });
 
 test('canonical outcomes, bounded details, speed samples, and per-model aggregates are normalized', () => {

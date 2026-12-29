@@ -20,7 +20,8 @@
 
   const showInvisible = (text) => (approvalFacts?.showInvisible ? approvalFacts.showInvisible(text) : String(text));
   const FIELD_IDS = Object.freeze({ build: 'lvBuild', program: 'lvProgram', args: 'lvArgs', cwd: 'lvCwd', env: 'lvEnv', watch: 'lvWatch' });
-  const MULTILINE = Object.freeze({ args: true, env: true });
+  // The two fields whose lines are values, and how each is checked for a stray space.
+  const MULTILINE = Object.freeze({ args: 'lines', env: 'env' });
 
   // The field each store refusal concerns; the rest are about the command as a whole ('form').
   const REASON_FIELD = Object.freeze({
@@ -122,7 +123,7 @@
   function fieldsHtml(textField, values) {
     return fieldSpecs().map((spec) => `<div class="lv-field">${textField({
       id: FIELD_IDS[spec.name], label: spec.label, value: values[spec.name] || '', hint: spec.hint,
-      multiline: MULTILINE[spec.name] === true, rows: 2, spellcheck: false, disabled: spec.disabled === true, dataset: { 'lv-field': spec.name },
+      multiline: Boolean(MULTILINE[spec.name]), edgeSpaces: MULTILINE[spec.name], rows: 2, spellcheck: false, disabled: spec.disabled === true, dataset: { 'lv-field': spec.name },
     })}<p class="lv-field-error hidden" role="alert" data-lv-error="${spec.name}"></p></div>`).join('');
   }
 
@@ -155,6 +156,7 @@
       const why = view.command.status === 'needs_confirmation' ? againLine(view.command.reason) : '';
       if (why) card.append(ui.el('p', 'lv-note', why));
       const form = ui.el('div', 'lv-form');
+      ui.windowRef.inventoryTextField.initEdgeSpaceHandlers?.(ui.windowRef.document);
       form.innerHTML = fieldsHtml(ui.windowRef.inventoryTextField, view.values || valuesFromCommand(saved));
       const formError = ui.el('p', ['lv-field-error', 'hidden']);
       formError.dataset.lvError = 'form';

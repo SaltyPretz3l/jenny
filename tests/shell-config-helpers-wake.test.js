@@ -89,12 +89,11 @@ test('row 257 Wave 4: helpersWrite is on by default, saves off only for an expli
   assert.equal(state.helpersWrite, false);
 });
 
-test('row 257 Wave 6: helpersMessage is on by default and saves off only for an explicit false', () => {
+for (const key of ['helpersMessage', 'helpersWeb', 'helpersCommands']) test(`rows 257 Wave 6 and 286: ${key} is on by default and saves off only for an explicit false`, () => {
   const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-shell-config-helpers-message-'));
   trackDirectory(userDataPath);
   const service = new ShellConfigService({ userDataPath, env: {} });
   const { createExternalSettingsSync } = require('../renderer/shell/renderer-settings-support');
-  const key = 'helpersMessage';
   assert.equal(service.getChatUiState()[key], true, key);
   assert.equal(service.updateChatUiSettings({ [key]: false })[key], false, key);
   assert.equal(new ShellConfigService({ userDataPath, env: {} }).getChatUiState()[key], false, key);

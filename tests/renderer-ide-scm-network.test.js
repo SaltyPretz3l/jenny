@@ -319,6 +319,7 @@ describe('refusals', () => {
 
   test('a branch name never becomes shell syntax in the copied command', () => {
     assert.equal(mergeCommand('origin', 'feat/a.b-1'), 'git pull --no-rebase origin feat/a.b-1');
-    for (const name of ['a;calc', 'x&calc', "a'b", 'a\u2019b', '$(x)']) assert.equal(mergeCommand('origin', name), '', name);
+    for (const name of ['a;calc', 'x&calc', "a'b", 'a\u2019b', '$(x)', '--upload-pack', '-x']) assert.equal(mergeCommand('origin', name), '', name);
+    assert.equal(mergeCommand('--upload-pack', './x.sh'), '');
   });
 });

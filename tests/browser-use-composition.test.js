@@ -103,3 +103,28 @@ test('browsing is off under Force local for every chat and under lockdown for th
   assert.equal(isBrowsingOffline(backend, 'open'), true);
   assert.equal(isBrowsingOffline(null, 'open'), true, 'no answer is a refusal');
 });
+
+test('row 285: the lazy holder hands the saved locks to the service and saves new ones', async (t) => {
+  const Module = require('node:module');
+  const { createFakeElectron } = require('./helpers/fake-browser-use-electron');
+  const fake = createFakeElectron();
+  const app = Object.assign(new EventEmitter(), { commandLine: { getSwitchValue: () => '' } });
+  const electron = { app, session: { fromPartition: fake.sessionFromPartition }, WebContentsView: function WebContentsView(options) { return fake.createView(options); } };
+  const load = Module._load;
+  Module._load = function patched(request, ...rest) { return request === 'electron' ? electron : load.call(this, request, ...rest); };
+  t.after(() => { Module._load = load; });
+  const backend = {
+    featureFlags: { tools_browser_use_enabled: true }, options: {}, offlineIntelligenceService: { getMode: () => 'disabled' },
+    sessionStore: { peekSession: () => ({ tool_category_overrides: { browser_use: true } }) }, configService: { getState: () => ({}) },
+  };
+  const saves = [];
+  const lazy = createLazyBrowserUse({
+    getMainWindow: fake.getMainWindow, getBackendService: () => backend, getSafetyMode: () => 'normal', sendBridgeEvent() {},
+    loadLockedPorts: () => [8737], saveLockedPorts: (ports) => saves.push(ports),
+  });
+  const service = lazy.get();
+  assert.deepEqual(service.navigate('chat-a', { url: 'localhost:8738' }), { ok: true });
+  assert.deepEqual(saves, [[8737, 8738]]);
+  assert.equal(service.getState('chat-a').only_me, true);
+  await lazy.dispose();
+});

@@ -74,6 +74,8 @@ async function executeResolvedTool(executor, call, context, {
       workspaceTargetsService: scopedServices ? scopedServices.workspaceTargetsService || null : null,
       // The language servers of exactly the session's project root (row 224 C8c); no unscoped fallback.
       workspaceLspService: scopedServices ? scopedServices.workspaceLspService || null : null,
+      // The paused debugger of the session's project root (row 282); no unscoped fallback.
+      workspaceDebugService: scopedServices ? scopedServices.workspaceDebugService || null : null,
       workspacePresentationService: scopedServices
         ? executor._workspacePresentationService?.forSessionAuthority?.(
           trustedExecution.authority, trustedExecution.sessionId

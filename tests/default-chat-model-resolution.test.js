@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { defaultChatLocalFallback, resolveDefaultChatModel, resolveModel } = require('../services/backend/backend-chat-model-resolution');
+const { defaultChatLocalFallback, firstLocalChatModel, resolveDefaultChatModel, resolveModel } = require('../services/backend/backend-chat-model-resolution');
 const { prepareLocalEngineChatRequest } = require('../services/backend/local-engine-requests');
 
 // 2026-10-27 live incident: the primary chat sat on "Default" ('') while a
@@ -74,6 +74,21 @@ test('no default under a cloud engine: a Default chat takes the built-in default
   const prepared = await prepareLocalEngineChatRequest(cloud(), { sessionId: 'sess_a', prompt: 'hi', preferredModel: '', contextPreferences: {} });
   assert.equal(prepared.runtimePreferredModel, 'ornith-1.5-9b');
   assert.equal(prepared.normalizedPreferences.preferred_model, '', 'the chat stays on Default');
+});
+
+test('no servable built-in default: a Default chat takes the first chat model on this PC, never a cloud, team or embedding row', () => {
+  const service = fakeService({ preferredLocalModel: '', currentModel: 'gpt-6' });
+  Object.assign(service, { currentEngineType: 'chatgpt', defaultModel: 'ornith-1.5-9b' });
+  service._firstLocalChatModel = firstLocalChatModel(service, [
+    { id: 'gpt-6', engine_type: 'chatgpt' }, { id: 'glm-5:cloud', engine_type: 'ollama' }, { id: 'qwen4:480b-cloud', engine_type: 'ollama' },
+    { id: 'nomic-embed-text:latest', engine_type: 'ollama' }, { id: 'gone:7b', engine_type: 'ollama', available: false },
+    { id: 'remote-model', engine_type: 'openai-compatible' }, { id: 'glimmer-1.5', engine_type: 'openai-compatible', managed: 'llama-server' }, { id: 'qwen3:8b', engine_type: 'ollama' },
+  ]);
+  assert.equal(service._firstLocalChatModel, 'glimmer-1.5');
+  assert.equal(resolveDefaultChatModel(service), 'glimmer-1.5');
+  assert.equal(defaultChatLocalFallback(service), 'glimmer-1.5', 'the pill names the same model');
+  assert.equal(defaultChatLocalFallback({ ...service, hostMode: 'server' }), '');
+  assert.equal(firstLocalChatModel(service, [{ id: 'gpt-6', engine_type: 'chatgpt' }]), '');
 });
 
 test('hosted servers keep their pinned model', () => {

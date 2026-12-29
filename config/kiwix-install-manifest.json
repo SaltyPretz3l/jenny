@@ -1,0 +1,24 @@
+{
+  "version": "4.0.0",
+  "archiveUrl": "https://download.kiwix.org/release/kiwix-tools/kiwix-tools_win-x86_64-4.0.0.zip",
+  "originUrl": "https://master.download.kiwix.org/release/kiwix-tools/kiwix-tools_win-x86_64-4.0.0.zip",
+  "archiveBytes": 18350233,
+  "sha256": "cb825b9207b59932787901fed21f9dae3af0aaef98e61d3dfba27d8f98bad168",
+  "extractedBytes": 45210952,
+  "executable": "kiwix-serve.exe",
+  "files": {
+    "icudt74.dll": "ce6f56b89f3c7163a166210977642559c87033b579ff129c61443de57fbd771b",
+    "icuin74.dll": "a80efbe7966ecd99a86b9f1694bad6995c8b43febc1b42fbff5a3f5e9a6e36ff",
+    "icuio74.dll": "febda93002c9e70a2dee1da316a799b5416a6ec5430fa88aa9af82bba3ada0a6",
+    "icutu74.dll": "e533bd62973d215f5306b24c2bd473cc3b161c7f88819812284ee18132ca9560",
+    "icuuc74.dll": "0e3ec2d0d821b6244b78129334aed0e7ebe3cde51f00d2ff77170c4900af7f67",
+    "kiwix-manage.exe": "968d9e28602cfe5f7622d31a590161860f88d4ae59c89e5e9867b8d7b4549200",
+    "kiwix-search.exe": "c7400440d4c23b4a579c1b8a9b53c575cc47c5a38792bbf8b256f1cf75d5e5b6",
+    "kiwix-serve.exe": "58d961f8d0e772edd88a6c894a6b82fc1051d87a6791633e22bae47084ad2335"
+  },
+  "systemLibraries": ["msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll"],
+  "manualUrl": "https://download.kiwix.org/release/kiwix-tools/",
+  "source": "download.kiwix.org",
+  "license": "GPL-3.0-or-later",
+  "pinnedAt": "2026-12-26"
+}

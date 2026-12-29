@@ -30,8 +30,8 @@ const {
 
 const FIXTURE_ROOT = path.join(__dirname, 'fixtures');
 const APP_VERSION = require('../../package.json').version;
-const EXPECTED_APP_VERSION = '1.15.0';
-const EXPECTED_SCHEMA_VERSION = 31;
+const EXPECTED_APP_VERSION = '1.16.0';
+const EXPECTED_SCHEMA_VERSION = 32;
 const FIXTURE_DIRS = [
   'userdata-v3', 'userdata-v4', 'userdata-v5', 'userdata-v6', 'userdata-v7',
   'userdata-v9-current',
@@ -51,7 +51,7 @@ const FIXTURE_DIRS = [
   'userdata-v24-current',
   'userdata-v24-journal-recovery',
   'userdata-v25-current', 'userdata-v26-current',
-  'userdata-v27-current', 'userdata-v28-current', 'userdata-v29-current', 'userdata-v30-current', 'userdata-v31-current',
+  'userdata-v27-current', 'userdata-v28-current', 'userdata-v29-current', 'userdata-v30-current', 'userdata-v31-current', 'userdata-v32-current',
 ];
 
 test.afterEach(async () => {
@@ -727,12 +727,12 @@ test('release-compat: v22 migrates to the journal layout and settles an interrup
   );
 });
 
-// ---- v31 current: chat = base + append-only journal, index = base + journal ----
-// userdata-v31-current is userdata-v30-current at schema 31 (row 257 added the durable helper type; the fixture holds none and only its bases changed); userdata-v30-current is userdata-v29-current at schema 30 (same chat ids; v26 made `sess_v23_second` the pinned primary chat, v27 gave `b_user_1`
+// ---- v32 current: chat = base + append-only journal, index = base + journal ----
+// userdata-v32-current is userdata-v31-current at schema 32 plus one chat and one index delta that bookmark `b_assistant_1` (row 278); userdata-v31-current is userdata-v30-current at schema 31 (row 257 added the durable helper type; the fixture holds none and only its bases changed); userdata-v30-current is userdata-v29-current at schema 30 (same chat ids; v26 made `sess_v23_second` the pinned primary chat, v27 gave `b_user_1`
 // a member author, v28 saved `allowed_nodes`, v29 stamped `b_user_1` with a `board_id`) plus one chat journal delta and one index delta that append the
-// `team_message` row `b_team_1` and set `team_status` / `team_pinned` (row 223; tests/team-message-fields.test.js reads them); v30 to v24 (and v23) are migration sources.
+// `team_message` row `b_team_1` and set `team_status` / `team_pinned` (row 223; tests/team-message-fields.test.js reads them); v31 to v24 (and v23) are migration sources.
 
-const [JOURNAL_CHAT, FIXTURE_BOARD] = ['sess_v23_journaled', 'board_0f1e2d3c-4b5a-4697-8899-aabbccddeeff'];
+const [JOURNAL_CHAT, FIXTURE_BOARD, FIXTURE_BOOKMARKS] = ['sess_v23_journaled', 'board_0f1e2d3c-4b5a-4697-8899-aabbccddeeff', [{ message_id: 'b_assistant_1', name: 'Greeting', excerpt: 'Hello back', role: 'assistant', message_at: '2026-10-05T12:00:05.000Z', created_at: '2026-10-05T12:00:21.000Z' }]];
 const SECOND_CHAT = 'sess_v23_second';
 const RECOVERY_CHAT = 'sess_v23_lost_rename';
 const JOURNAL_DAMAGE_EVENT = /session_journal_damaged|journal_corrupt|journal_ignored|session_journal_quarantine/;
@@ -789,8 +789,8 @@ function assertJournalFixtureContent(store, { secondIds = ['b_user_1', 'b_assist
   );
 }
 
-test('release-compat: v31 current fixture holds un-compacted base + journal state on disk', () => {
-  const { sessionsPath } = loadFixture('userdata-v31-current');
+test('release-compat: v32 current fixture holds un-compacted base + journal state on disk', () => {
+  const { sessionsPath } = loadFixture('userdata-v32-current');
   const base = rawChatBase(sessionsPath, JOURNAL_CHAT);
   assert.equal(base.schema_version, EXPECTED_SCHEMA_VERSION);
   assert.ok(base.journal_epoch >= 2, 'the fixture chat base is at epoch 2 or later');
@@ -806,14 +806,14 @@ test('release-compat: v31 current fixture holds un-compacted base + journal stat
   assert.ok(fs.statSync(path.join(sessionsDir, '_index.1.journal')).size > 0);
 });
 
-test('release-compat: v31 current profile loads every journaled message, title and turn event', () => {
-  const { sessionsPath } = loadFixture('userdata-v31-current');
+test('release-compat: v32 current profile loads every journaled message, title and turn event', () => {
+  const { sessionsPath } = loadFixture('userdata-v32-current');
   const logs = createLogCollector();
   const store = new ElectronSessionStore(sessionsPath, { logger: logs.logger, sessionJournal: true });
   assert.equal(store.hasPendingMigrations(), false);
   assert.deepEqual([store.hasNewerSchema(), store.getSessionSummary(SECOND_CHAT).session_role, store.getSession(SECOND_CHAT).session_role,
-    store.getSession(SECOND_CHAT).allowed_nodes, store.getSessionSummary(SECOND_CHAT).allowed_nodes, store.getSessionSummary(JOURNAL_CHAT).allowed_nodes ?? null],
-  [false, 'primary', 'primary', ['node_fixture_v28'], ['node_fixture_v28'], null]); // the saved allowed-node list survives the load
+    store.getSession(SECOND_CHAT).allowed_nodes, store.getSessionSummary(SECOND_CHAT).allowed_nodes, store.getSessionSummary(JOURNAL_CHAT).allowed_nodes ?? null, store.getSession(SECOND_CHAT).bookmarks, store.getSessionSummary(SECOND_CHAT).bookmarks],
+  [false, 'primary', 'primary', ['node_fixture_v28'], ['node_fixture_v28'], null, FIXTURE_BOOKMARKS, FIXTURE_BOOKMARKS]); // the saved allowed-node list and bookmark survive the load
   assertJournalFixtureContent(store, { secondIds: ['b_user_1', 'b_assistant_1', 'b_team_1'] });
   // Slice 3-5 and row 150: the journaled member author and board stamp on one user row survive the load; no other row has either.
   assert.deepEqual([JOURNAL_CHAT, SECOND_CHAT].flatMap((chat) => store.getSession(chat).messages.map((message) => [message.id, message.author?.member_id, message.board_id])).filter(([, member, board]) => member !== undefined || board !== undefined), [['b_user_1', 'member_fixture_v27', FIXTURE_BOARD], ['b_team_1', 'member_fixture_v30', undefined]]); // row 223 adds b_team_1
@@ -822,8 +822,8 @@ test('release-compat: v31 current profile loads every journaled message, title a
   assertCleanJournalLogs(logs);
 });
 
-test('release-compat: v31 current profile loads without writing a byte', () => {
-  const { tmpRoot, sessionsPath } = loadFixture('userdata-v31-current');
+test('release-compat: v32 current profile loads without writing a byte', () => {
+  const { tmpRoot, sessionsPath } = loadFixture('userdata-v32-current');
   const before = snapshotFiles(tmpRoot);
   const logs = createLogCollector();
   const store = new ElectronSessionStore(sessionsPath, { logger: logs.logger, sessionJournal: true });
@@ -839,8 +839,8 @@ test('release-compat: v31 current profile loads without writing a byte', () => {
   assertCleanJournalLogs(logs);
 });
 
-test('release-compat: v31 current profile keeps earlier content after one more write', () => {
-  const { sessionsPath } = loadFixture('userdata-v31-current');
+test('release-compat: v32 current profile keeps earlier content after one more write', () => {
+  const { sessionsPath } = loadFixture('userdata-v32-current');
   const logs = createLogCollector();
   const store = new ElectronSessionStore(sessionsPath, { logger: logs.logger, sessionJournal: true });
   assert.ok(store.appendMessage(JOURNAL_CHAT, {
@@ -854,15 +854,15 @@ test('release-compat: v31 current profile keeps earlier content after one more w
   assert.equal(reopenedChat.title, 'Journal chat (renamed)');
   assert.equal(reopenedChat.turn_events.length, 2);
   assert.deepEqual([reopened.getSession(SECOND_CHAT).messages.map((message) => message.id), reopened.getSession(SECOND_CHAT).allowed_nodes,
-    reopened.getSession(SECOND_CHAT).messages[0].board_id], [['b_user_1', 'b_assistant_1', 'b_team_1'], ['node_fixture_v28'], FIXTURE_BOARD]);
+    reopened.getSession(SECOND_CHAT).messages[0].board_id, reopened.getSession(SECOND_CHAT).bookmarks.length], [['b_user_1', 'b_assistant_1', 'b_team_1'], ['node_fixture_v28'], FIXTURE_BOARD, 1]);
   assert.equal(reopened.listSessions().find((entry) => entry.id === JOURNAL_CHAT).message_count, 7);
   assertCleanJournalLogs(logs);
   store.dispose();
   reopened.dispose();
 });
 
-test('release-compat: v31 current profile opens with the journal kill switch and writes whole files', () => {
-  const { sessionsPath } = loadFixture('userdata-v31-current');
+test('release-compat: v32 current profile opens with the journal kill switch and writes whole files', () => {
+  const { sessionsPath } = loadFixture('userdata-v32-current');
   const logs = createLogCollector();
   const store = new ElectronSessionStore(sessionsPath, { logger: logs.logger, sessionJournal: false });
   assert.equal(store.hasPendingMigrations(), false);
@@ -929,8 +929,8 @@ test('release-compat: v24 lost base rename recovers the state at the end of the 
   reopened.dispose();
 });
 
-test('release-compat: v31 current profile loads journaled suggested changes and workspace view', () => {
-  const { sessionsPath } = loadFixture('userdata-v31-current');
+test('release-compat: v32 current profile loads journaled suggested changes and workspace view', () => {
+  const { sessionsPath } = loadFixture('userdata-v32-current');
   const store = new ElectronSessionStore(sessionsPath, { sessionJournal: true });
   const record = store.getSession(JOURNAL_CHAT).suggested_changes;
   assert.equal(record.schema_version, 1);
@@ -973,24 +973,24 @@ test('release-compat: v23 migrates to the current schema with an empty suggested
 
 const DEFAULT_WORKSPACE_VIEW = { schema_version: 1, rail_visible: null, disclosures: {}, children_expanded: null };
 
-for (const from of [24, 25, 26, 27, 28, 29, 30]) {
-  test(`release-compat: v${from} current migrates to v31 with coordination and role defaults, no new author, list, board stamp or team message, keeping its journals`, async () => {
+for (const from of [24, 25, 26, 27, 28, 29, 30, 31]) {
+  test(`release-compat: v${from} current migrates to v32 with coordination and role defaults, no new author, list, board stamp or team message, keeping its journals`, async () => {
     const { sessionsPath } = loadFixture(`userdata-v${from}-current`);
     const logs = createLogCollector();
     const store = new ElectronSessionStore(sessionsPath, { logger: logs.logger, sessionJournal: true });
-    assert.equal(store.hasPendingMigrations(), true, `a v${from} fixture queues the v${from} -> v31 migration`);
+    assert.equal(store.hasPendingMigrations(), true, `a v${from} fixture queues the v${from} -> v32 migration`);
     const result = await store.runPendingMigrations({ batchSize: 1 });
     assert.deepEqual([result.ran, result.success, store.hasPendingMigrations()], [true, true, false]);
     assert.ok(logs.entries.find((entry) => entry.event === 'session_store.split_schema_migration_completed'));
     assert.equal(readPersistedPayload(sessionsPath).schema_version, EXPECTED_SCHEMA_VERSION);
     assert.equal(readChat(sessionsPath, JOURNAL_CHAT).value.schema_version, EXPECTED_SCHEMA_VERSION);
-    assertJournalFixtureContent(store, from === 30 ? { secondIds: ['b_user_1', 'b_assistant_1', 'b_team_1'] } : {});
+    assertJournalFixtureContent(store, from >= 30 ? { secondIds: ['b_user_1', 'b_assistant_1', 'b_team_1'] } : {});
     for (const chat of [JOURNAL_CHAT, SECOND_CHAT]) {
       const [migrated, role, listed] = [store.getSession(chat), from >= 26 && chat === SECOND_CHAT ? 'primary' : null, from >= 28 && chat === SECOND_CHAT];
       assert.deepEqual([migrated.session_role, store.getSessionSummary(chat).session_role, Object.hasOwn(migrated, 'allowed_nodes'),
         Object.hasOwn(store.getSessionSummary(chat), 'allowed_nodes')], [role, role, listed, listed], `a v${from} chat keeps its role and gains no list (v28 keeps its)`);
-      assert.deepEqual(['author', 'board_id', 'mentions'].map((key) => migrated.messages.some((message) => Object.hasOwn(message, key))), [from >= 27 && chat === SECOND_CHAT, from >= 29 && chat === SECOND_CHAT, from === 30 && chat === SECOND_CHAT], 'no author added (v27 on keep theirs); no board stamp (v29 on keep theirs); no team message (v30 keeps its)');
-      assert.equal(Object.hasOwn(migrated, 'helper_meta'), false, 'no helper meta is added by the v31 step');
+      assert.deepEqual(['author', 'board_id', 'mentions'].map((key) => migrated.messages.some((message) => Object.hasOwn(message, key))), [from >= 27 && chat === SECOND_CHAT, from >= 29 && chat === SECOND_CHAT, from >= 30 && chat === SECOND_CHAT], 'no author added (v27 on keep theirs); no board stamp (v29 on keep theirs); no team message (v30 on keep theirs)');
+      assert.deepEqual(['helper_meta', 'bookmarks'].filter((key) => Object.hasOwn(migrated, key)), [], 'no helper meta is added by the v31 step, no bookmark by the v32 step');
       if (from === 24) assert.deepEqual([migrated.workspace_view, migrated.coordination_revision, migrated.spawned_from], [DEFAULT_WORKSPACE_VIEW, 0, null]);
     }
     assertCleanJournalLogs(logs);

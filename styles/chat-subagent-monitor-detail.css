@@ -103,7 +103,7 @@
 }
 
 .subagent-brief-row:hover {
-  background: var(--surface-tray, var(--surface-elevated));
+  background: var(--bg-surface-2);
 }
 
 .subagent-brief-row:focus-visible,
@@ -501,7 +501,7 @@
   padding-inline: var(--space-4);
   border: 1px solid var(--border-subtle, var(--border-default));
   border-radius: var(--radius-pill, 999px);
-  background: var(--surface-tray, var(--surface-elevated));
+  background: var(--bg-surface-2);
   color: var(--text-secondary);
   font-size: var(--font-size-caption);
   line-height: 1.3;
@@ -538,7 +538,7 @@
   padding-inline: var(--space-4);
   margin-block: var(--space-2);
   border-radius: var(--radius-sm);
-  background: var(--surface-tray, var(--surface-elevated));
+  background: var(--bg-surface-2);
 }
 
 .subagent-message-receipt-head {

@@ -405,6 +405,18 @@
     description: jt('settings.chat.helpersMessage.description', 'Helpers working on the same request can send each other short messages. Each one treats them as information, not as instructions.'),
     keywords: [jt('settings.chat.helpersMessage.keywords.helpers', 'helpers'), jt('settings.chat.helpersMessage.keywords.message', 'message'), jt('settings.chat.helpersMessage.keywords.send', 'send'), jt('settings.chat.helpersMessage.keywords.subagents', 'subagents')],
   } });
+  // Row 286: the web for helpers that only read.
+  bool('helpersWebToggle', 'chat', 'chatUi', 'helpersWeb', true, { copy: {
+    label: jt('settings.chat.helpersWeb.label', 'Let helpers use the web'),
+    description: jt('settings.chat.helpersWeb.description', 'A helper that only reads can search the web and open pages when its chat can. Helpers that edit files never do.'),
+    keywords: [jt('settings.chat.helpersWeb.keywords.helpers', 'helpers'), jt('settings.chat.helpersWeb.keywords.web', 'web'), jt('settings.chat.helpersWeb.keywords.search', 'search'), jt('settings.chat.helpersWeb.keywords.internet', 'internet'), jt('settings.chat.helpersWeb.keywords.subagents', 'subagents')],
+  } });
+  // Row 286: commands for helpers that edit files in their own worktree.
+  bool('helpersCommandsToggle', 'chat', 'chatUi', 'helpersCommands', true, { copy: {
+    label: jt('settings.chat.helpersCommands.label', 'Let helpers run commands'),
+    description: jt('settings.chat.helpersCommands.description', 'A helper that edits files in its own Git worktree can run commands and tests there, under the chat\'s approval rules. Not while commands run in the Docker sandbox.'),
+    keywords: [jt('settings.chat.helpersCommands.keywords.helpers', 'helpers'), jt('settings.chat.helpersCommands.keywords.commands', 'commands'), jt('settings.chat.helpersCommands.keywords.tests', 'tests'), jt('settings.chat.helpersCommands.keywords.terminal', 'terminal'), jt('settings.chat.helpersCommands.keywords.subagents', 'subagents')],
+  } });
   // Row 257 Wave 5: the row sits under the list in Settings > Extensions > Specialists.
   bool('specialistMemoryReviewToggle', 'extensions', 'chatUi', 'specialistMemoryReview', false, { copy: {
     label: jt('settings.specialists.memoryReview.label', 'Check specialist notes first'),

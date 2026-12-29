@@ -7,12 +7,14 @@ filter; the caller passes the already-validated values in.
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
 from sidecar.ai.error_codes import CMP_TOOL_INVALID_PATH
 from sidecar.ai.tools.argument_coercion import BoolArgumentError, extract_bool_argument
 from sidecar.ai.tools.contracts import ToolExecutionFailure
+from sidecar.ai.tools.workspace_path_identity import link_leads_to_other_pc
 
 DEFAULT_LOG_COUNT = 20
 MAX_LOG_COUNT = 100
@@ -215,6 +217,17 @@ def _extract_ref_blob_path(ref: str) -> str | None:
     return None
 
 
+def _where(target: Path, root: Path) -> tuple[Path, bool]:
+    """Where *target* really is, and whether a link takes it to another PC.
+
+    Such a path stays as written: looking it up would sign in there (JB-635). Git never follows it
+    either, so what it shows is the link's own text or what the project has under that name.
+    """
+    if link_leads_to_other_pc(target, root):
+        return Path(os.path.abspath(target)), True
+    return target.resolve(strict=False), False
+
+
 def refuse_sensitive_git_path(
     path_filter: str, *, base: Path, workspace_root: Path, requested: str = ""
 ) -> None:
@@ -222,10 +235,10 @@ def refuse_sensitive_git_path(
 
     if not guard_enabled():
         return
-    target = (base / path_filter).resolve(strict=False)
+    target, elsewhere = _where(base / path_filter, workspace_root)
     shown = requested or path_filter
     refuse_sensitive_read(target, workspace_root, shown)
-    if target.is_dir():
+    if elsewhere or target.is_dir():
         refuse_sensitive_read(target / "x", workspace_root, f"{shown.rstrip('/')}/x")
 
 
@@ -250,7 +263,7 @@ def refuse_sensitive_git_ref_path(
     if cwd not in bases:
         bases.append(cwd)
     for base in bases:
-        target = (base / cleaned).resolve(strict=False)
+        target, _elsewhere = _where(base / cleaned, workspace_root)
         refuse_sensitive_read(target, workspace_root, raw_path)
         refuse_sensitive_read(target / "x", workspace_root, f"{raw_path.rstrip('/')}/x")
 
@@ -265,7 +278,7 @@ def filter_sensitive_untracked_names(
     return [
         name
         for name in names
-        if not is_sensitive_read((cwd / name).resolve(strict=False), workspace_root, name)
+        if not is_sensitive_read(_where(cwd / name, workspace_root)[0], workspace_root, name)
     ]
 
 
@@ -302,15 +315,14 @@ def redact_sensitive_git_patch(
     out: list[str] = []
     block: list[str] | None = None
 
+    def is_sensitive(rel: str) -> bool:
+        target = Path(rel)
+        if repo_root is not None:
+            target, _elsewhere = _where(repo_root / rel, workspace_root or repo_root)
+        return is_sensitive_read(target, workspace_root, rel)
+
     def flush(current: list[str]) -> None:
-        candidates = _block_candidate_paths(current)
-        sensitive = False
-        for rel in candidates:
-            target = (repo_root / rel).resolve(strict=False) if repo_root is not None else Path(rel)
-            if is_sensitive_read(target, workspace_root, rel):
-                sensitive = True
-                break
-        if sensitive:
+        if any(is_sensitive(rel) for rel in _block_candidate_paths(current)):
             header = current[0]
             if not header.endswith("\n"):
                 header += "\n"

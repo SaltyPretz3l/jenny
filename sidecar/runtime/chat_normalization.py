@@ -526,23 +526,36 @@ def _runtime_helper_write(raw: Any, execution_context: Any) -> Any:
     if raw is None:
         return None
     if (
-        not isinstance(raw, dict) or set(raw) != _RUNTIME_HELPER_WRITE_KEYS
+        not isinstance(raw, dict) or set(raw) - {"commands"} != _RUNTIME_HELPER_WRITE_KEYS
         or type(raw["schema_version"]) is not int or raw["schema_version"] != 1
         or raw["kind"] not in ("worktree", "shared")
         or not isinstance(raw["branch"], str) or len(raw["branch"]) > _RUNTIME_HELPER_ID_CHARS
         or bool(raw["branch"]) != (raw["kind"] == "worktree")
         or not isinstance(raw["parent_dirty"], bool)
+        or raw.get("commands", True) is not True
+        or ("commands" in raw and raw["kind"] != "worktree")
     ):
         raise ValueError("runtime_helper_write fields are malformed")
     if getattr(execution_context, "root_path", None) is None:
         raise ValueError("a writing runtime helper requires a project folder")
     return RuntimeHelperWrite(
         kind=raw["kind"], branch=raw["branch"], parent_dirty=raw["parent_dirty"],
+        commands="commands" in raw,
     )
 
 
-# Row 257 Wave 6: true-or-absent marks of a helper: a copied chat, and messages within its run.
-_RUNTIME_HELPER_MARKS = ("fork", "peers")
+# True-or-absent marks of a helper: a copied chat and messages within its run (row 257 Wave 6), and
+# the web for one that only reads (row 286).
+_RUNTIME_HELPER_MARKS = ("fork", "peers", "web")
+
+
+def _runtime_helper_marks(params: Any) -> dict[str, bool]:
+    for name in _RUNTIME_HELPER_MARKS:
+        if params.get(f"runtime_helper_{name}", True) is not True:
+            raise ValueError(f"runtime_helper_{name} must be true or absent")
+    if "runtime_helper_web" in params and params.get("runtime_helper_write") is not None:
+        raise ValueError("runtime_helper_web is only for a helper that reads")
+    return {name: f"runtime_helper_{name}" in params for name in _RUNTIME_HELPER_MARKS}
 
 
 def runtime_helpers_from_params(params, execution_context):
@@ -581,9 +594,6 @@ def runtime_helpers_from_params(params, execution_context):
             not isinstance(title, str) or len(title) > _RUNTIME_HELPER_TITLE_CHARS))
     ):
         raise ValueError("runtime_helper fields are malformed")
-    for name in _RUNTIME_HELPER_MARKS:
-        if params.get(f"runtime_helper_{name}", True) is not True:
-            raise ValueError(f"runtime_helper_{name} must be true or absent")
     return False, RuntimeHelper(
         parent_request_id=_runtime_helper_text(raw["parent_request_id"]),
         parent_session_id=_runtime_helper_text(raw["parent_session_id"]),
@@ -591,7 +601,7 @@ def runtime_helpers_from_params(params, execution_context):
         ordinal=ordinal, count=count, title=title,
         write=_runtime_helper_write(params.get("runtime_helper_write"), execution_context),
         specialist=runtime_helper_specialist(params.get("runtime_helper_specialist")),
-        **{name: f"runtime_helper_{name}" in params for name in _RUNTIME_HELPER_MARKS},
+        **_runtime_helper_marks(params),
     )
 
 

@@ -44,7 +44,7 @@ const ACTION_STATES = Object.freeze(['none', 'waiting_for_source', 'queued', 'pr
 const GIT_CHOICES = ['commit', 'test_first', 'dismiss'];
 const COMMAND_CHOICES = ['run', 'dismiss'];
 const SESSION_CHOICES = ['do_it_here', 'new_session', 'dismiss'];
-const KINDS = ['git', 'command', 'session'];
+const KINDS = ['git', 'command', 'session', 'helper_merge'];
 const SETTLED_ACTIONS = Object.freeze(['succeeded', 'failed', 'cancelled']);
 const BATCH_A_ACCEPTED_ACTIONS = Object.freeze(['queued', 'admitted', ...SETTLED_ACTIONS, 'needs_attention']);
 const SESSION_ACCEPTED_ACTIONS = Object.freeze(ACTION_STATES.filter((state) => state !== 'none'));
@@ -281,6 +281,7 @@ function validCommonBinding(binding, nullableRoot = false) {
 
 function validBinding(binding, kind) {
   if (kind === 'session') return sessionRecords().validSessionBinding(binding);
+  if (kind === 'helper_merge') return mergeRecords().validMergeBinding(binding);
   if (!validCommonBinding(binding)) return false;
   const { git, command } = binding;
   if (kind === 'git') {
@@ -297,7 +298,7 @@ function validBinding(binding, kind) {
 
 function validDecision(decision, kind) {
   if (!isPlainObject(decision)) return false;
-  const choices = { git: GIT_CHOICES, command: COMMAND_CHOICES, session: SESSION_CHOICES }[kind];
+  const choices = { git: GIT_CHOICES, command: COMMAND_CHOICES, session: SESSION_CHOICES, helper_merge: ['merge', 'dismiss'] }[kind];
   const confirmed = decision.confirmed_preconditions;
   return isUuid(decision.decision_id) && isInt(decision.accepted_revision, 1) && choices.includes(decision.choice)
     && isIsoTimestamp(decision.accepted_at)
@@ -351,6 +352,7 @@ function validDispatchFields(raw) {
 function normalizeKindInput(raw) {
   if (raw.kind === 'git') return normalizeGitProposalInput(raw.normalized_input);
   if (raw.kind === 'session') return sessionRecords().normalizeSessionProposalInput(raw.normalized_input);
+  if (raw.kind === 'helper_merge') return mergeRecords().normalizeHelperMergeInput(raw.normalized_input);
   return normalizeCommandProposalInput(raw.normalized_input, {
     shell: raw.binding.command.shell, backend: raw.binding.command.backend,
   });
@@ -370,7 +372,7 @@ function normalizeProposalRecord(raw) {
   if (!DECISION_STATES.includes(raw.decision_state) || !ACTION_STATES.includes(raw.action_state)) return null;
   if (raw.decision !== null && !validDecision(raw.decision, kind)) return null;
   if (!validDispatchFields(raw)) return null;
-  if (!nullOr(raw.execution, validExecution) || (kind !== 'command' && raw.execution !== null)) return null;
+  if (!nullOr(raw.execution, validExecution) || (!['command', 'helper_merge'].includes(kind) && raw.execution !== null)) return null;
   if (!validStateCombo(raw) || (kind === 'session' && !sessionRecords().validSessionRecord(raw))) return null;
   const record = structuredClone(raw);
   if (Buffer.byteLength(JSON.stringify(record), 'utf8') > PROPOSAL_LIMITS.record_bytes) return null;
@@ -379,6 +381,7 @@ function normalizeProposalRecord(raw) {
 
 // Circular with this module (it requires us for the shared primitives), so it is resolved at call time.
 const sessionRecords = () => require('./chat-proposal-session-records');
+const mergeRecords = () => require('./chat-proposal-helper-merge-records');
 
 const pick = (source, camel, snake) => (source[snake] !== undefined ? source[snake] : source[camel]);
 

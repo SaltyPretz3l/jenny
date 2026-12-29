@@ -24,7 +24,7 @@ const FULL_CHECKED_QUIET = Object.freeze({ level: 'full', check: true, read: tru
 
 const STANDARD_OPERATIONS = Object.freeze([
   'remote.bootstrap', 'inbox.list',
-  'sessions.list', 'sessions.create', 'sessions.snapshot', 'sessions.preferences', 'chats.search',
+  'sessions.list', 'sessions.create', 'sessions.snapshot', 'sessions.preferences', 'chats.search', 'chats.bookmarks',
   'files.list', 'files.find', 'files.read', 'files.changes', 'files.change',
   'chat.send', 'chat.steer', 'chat.stop', 'chat.pause', 'chat.resume',
   // A message that waits for its turn is a message sent, no more.
@@ -44,7 +44,7 @@ const STANDARD_OPERATIONS = Object.freeze([
 ]);
 const FULL_OPERATIONS = Object.freeze([
   'full.check_options', 'full.check',
-  'chats.rename', 'chats.pin', 'chats.archive', 'chats.move', 'chats.branch', 'chats.export', 'chats.delete_undo',
+  'chats.rename', 'chats.pin', 'chats.archive', 'chats.move', 'chats.branch', 'chats.export', 'chats.delete_undo', 'chats.bookmark',
   'chat.edit', 'chat.regenerate', 'chat.compact', 'chat.helper_stop', 'chat.job_stop',
   'projects.create', 'projects.rename',
   'schedules.create', 'schedules.update', 'schedules.delete', 'schedules.run_held', 'schedules.skip_held',

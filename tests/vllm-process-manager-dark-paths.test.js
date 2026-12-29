@@ -344,42 +344,48 @@ test('stop() retains the owned record and WARNs when the exit is never confirmed
 
 // ── _pidMatchesVllm: invalid pid -> false (line 326-328) ─────────────────────
 
-test('_pidMatchesVllm returns false for non-integer pid when no impl injected', () => {
+function viaCallback(impl) {
+  return (cmd, args, opts, callback) => {
+    try { callback(null, impl(cmd, args, opts)); } catch (error) { callback(error); }
+  };
+}
+
+test('_pidMatchesVllm returns false for non-integer pid when no impl injected', async () => {
   const manager = new VLLMProcessManager({
     model: 'example-model',
-    // no pidMatchesVllmImpl -> falls through to the local execFileSync path
+    // no pidMatchesVllmImpl -> falls through to the local execFile path
   });
 
-  // SAFETY + STRENGTH: patch execFileSync so (a) no REAL subprocess can ever
+  // SAFETY + STRENGTH: patch execFile so (a) no REAL subprocess can ever
   // fire for these garbage pids, and (b) if the early-return guard (line 326-328)
-  // is removed, the method would (i) call execFileSync — caught by callCount — and
+  // is removed, the method would (i) call execFile — caught by callCount — and
   // (ii) match the injected 'vllm' output — caught by the false assertion flipping.
   // The guard MUST short-circuit before any subprocess seam is reached.
   const childProcess = require('child_process');
-  const origExecFileSync = childProcess.execFileSync;
+  const origExecFile = childProcess.execFile;
   const calls = [];
   try {
-    childProcess.execFileSync = (cmd, args, _opts) => {
+    childProcess.execFile = viaCallback((cmd, args, _opts) => {
       calls.push({ cmd, args });
       // Whatever pid was queried, pretend it IS a vllm process. This guarantees
       // that if the guard is gone, the result becomes `true` (RED), not false.
       return 'python -m vllm serve some-model\n';
-    };
+    });
 
     // Zero: Number(0) is integer but not > 0
-    const resultZero = manager._pidMatchesVllm(0);
+    const resultZero = await manager._pidMatchesVllm(0);
     assert.equal(resultZero, false, 'pid=0 must return false');
 
     // Negative
-    const resultNeg = manager._pidMatchesVllm(-1);
+    const resultNeg = await manager._pidMatchesVllm(-1);
     assert.equal(resultNeg, false, 'pid=-1 must return false');
 
     // Non-numeric string
-    const resultStr = manager._pidMatchesVllm('notapid');
+    const resultStr = await manager._pidMatchesVllm('notapid');
     assert.equal(resultStr, false, 'pid=string must return false');
 
     // NaN
-    const resultNaN = manager._pidMatchesVllm(NaN);
+    const resultNaN = await manager._pidMatchesVllm(NaN);
     assert.equal(resultNaN, false, 'pid=NaN must return false');
 
     // The guard must reject all four BEFORE reaching the subprocess seam.
@@ -388,139 +394,135 @@ test('_pidMatchesVllm returns false for non-integer pid when no impl injected', 
     assert.equal(
       calls.length,
       0,
-      `invalid pids must never reach the subprocess seam; execFileSync was called with: ${JSON.stringify(calls)}`,
+      `invalid pids must never reach the subprocess seam; execFile was called with: ${JSON.stringify(calls)}`,
     );
   } finally {
-    childProcess.execFileSync = origExecFileSync;
+    childProcess.execFile = origExecFile;
   }
 });
 
-// ── _pidMatchesVllm: non-win32 path via execFileSync mock ────────────────────
+// ── _pidMatchesVllm: non-win32 path via execFile mock ────────────────────
 // Lines 353-359: the 'else' branch (non-win32) that runs `ps`
 
-test('_pidMatchesVllm returns true on non-win32 when ps output contains vllm', () => {
+test('_pidMatchesVllm returns true on non-win32 when ps output contains vllm', async () => {
   const manager = new VLLMProcessManager({
     model: 'example-model',
     platform: 'linux',
     // No pidMatchesVllmImpl — use the fallback path
   });
 
-  // We cannot inject execFileSync directly, so we exercise the method via
-  // the pidMatchesVllmImpl seam, which is what the code defers to first.
-  // To reach lines 328-362, pidMatchesVllmImpl must be null (or not injected).
-  // On a Windows runner, the 'else' branch won't be taken. We test it by
-  // temporarily patching child_process.execFileSync through the require cache.
+  // With no pidMatchesVllmImpl the real path runs, against a patched child_process.execFile.
   const childProcess = require('child_process');
-  const origExecFileSync = childProcess.execFileSync;
+  const origExecFile = childProcess.execFile;
 
   const calls = [];
   try {
-    childProcess.execFileSync = (cmd, args, _opts) => {
+    childProcess.execFile = viaCallback((cmd, args, _opts) => {
       calls.push({ cmd, args });
       // Simulate ps output containing 'vllm'
       return '/usr/bin/python -m vllm serve my-model\n';
-    };
+    });
 
-    const result = manager._pidMatchesVllm(9876);
+    const result = await manager._pidMatchesVllm(9876);
 
     assert.equal(result, true, 'must return true when ps output contains vllm');
-    assert.equal(calls.length, 1, 'execFileSync must be called exactly once');
+    assert.equal(calls.length, 1, 'execFile must be called exactly once');
     assert.equal(calls[0].cmd, 'ps', 'must call ps');
     assert.deepEqual(calls[0].args, ['-p', '9876', '-o', 'args='], 'must pass pid and args= format');
   } finally {
-    childProcess.execFileSync = origExecFileSync;
+    childProcess.execFile = origExecFile;
   }
 });
 
-test('_pidMatchesVllm returns false on non-win32 when ps output does not contain vllm', () => {
+test('_pidMatchesVllm returns false on non-win32 when ps output does not contain vllm', async () => {
   const manager = new VLLMProcessManager({
     model: 'example-model',
     platform: 'linux',
   });
 
   const childProcess = require('child_process');
-  const origExecFileSync = childProcess.execFileSync;
+  const origExecFile = childProcess.execFile;
 
   try {
-    childProcess.execFileSync = () => '/usr/bin/python some-other-process\n';
-    const result = manager._pidMatchesVllm(9876);
+    childProcess.execFile = viaCallback(() => '/usr/bin/python some-other-process\n');
+    const result = await manager._pidMatchesVllm(9876);
     assert.equal(result, false, 'must return false when ps output does not mention vllm');
   } finally {
-    childProcess.execFileSync = origExecFileSync;
+    childProcess.execFile = origExecFile;
   }
 });
 
-test('_pidMatchesVllm returns false on non-win32 when ps throws', () => {
+test('_pidMatchesVllm returns false on non-win32 when ps throws', async () => {
   const manager = new VLLMProcessManager({
     model: 'example-model',
     platform: 'linux',
   });
 
   const childProcess = require('child_process');
-  const origExecFileSync = childProcess.execFileSync;
+  const origExecFile = childProcess.execFile;
 
   try {
-    childProcess.execFileSync = () => { throw new Error('dummy: ps not found'); };
-    const result = manager._pidMatchesVllm(9876);
-    assert.equal(result, false, 'must return false when execFileSync throws');
+    childProcess.execFile = viaCallback(() => { throw new Error('dummy: ps not found'); });
+    const result = await manager._pidMatchesVllm(9876);
+    assert.equal(result, false, 'must return false when execFile throws');
   } finally {
-    childProcess.execFileSync = origExecFileSync;
+    childProcess.execFile = origExecFile;
   }
 });
 
 // ── _pidMatchesVllm: win32 primary path (powershell) ─────────────────────────
 // Lines 333-341
 
-test('_pidMatchesVllm returns true on win32 when powershell output contains vllm', () => {
+test('_pidMatchesVllm returns true on win32 when powershell output contains vllm', async () => {
   const manager = new VLLMProcessManager({
     model: 'example-model',
     platform: 'win32',
   });
 
   const childProcess = require('child_process');
-  const origExecFileSync = childProcess.execFileSync;
+  const origExecFile = childProcess.execFile;
 
   const calls = [];
   try {
-    childProcess.execFileSync = (cmd, args, _opts) => {
+    childProcess.execFile = viaCallback((cmd, args, _opts) => {
       calls.push({ cmd, args });
       return 'python.exe vllm serve example-model\r\n';
-    };
+    });
 
-    const result = manager._pidMatchesVllm(4321);
+    const result = await manager._pidMatchesVllm(4321);
 
     assert.equal(result, true, 'must return true when powershell output contains vllm');
     assert.equal(calls.length, 1, 'powershell must be called once');
     assert.equal(calls[0].cmd, 'powershell', 'must call powershell first');
   } finally {
-    childProcess.execFileSync = origExecFileSync;
+    childProcess.execFile = origExecFile;
   }
 });
 
 // ── _pidMatchesVllm: win32 fallback path (wmic) ──────────────────────────────
 // Lines 342-350: powershell throws, wmic succeeds
 
-test('_pidMatchesVllm falls back to wmic when powershell throws and wmic returns vllm', () => {
+test('_pidMatchesVllm falls back to wmic when powershell throws and wmic returns vllm', async () => {
   const manager = new VLLMProcessManager({
     model: 'example-model',
     platform: 'win32',
   });
 
   const childProcess = require('child_process');
-  const origExecFileSync = childProcess.execFileSync;
+  const origExecFile = childProcess.execFile;
 
   const calls = [];
   try {
-    childProcess.execFileSync = (cmd, args, _opts) => {
+    childProcess.execFile = viaCallback((cmd, args, _opts) => {
       calls.push({ cmd, args });
       if (cmd === 'powershell') {
         throw new Error('dummy: powershell not available');
       }
       // wmic succeeds
       return 'CommandLine=python.exe vllm serve example-model\r\n';
-    };
+    });
 
-    const result = manager._pidMatchesVllm(5678);
+    const result = await manager._pidMatchesVllm(5678);
 
     assert.equal(result, true, 'must return true when wmic output contains vllm');
     assert.equal(calls.length, 2, 'must try powershell then wmic');
@@ -529,29 +531,29 @@ test('_pidMatchesVllm falls back to wmic when powershell throws and wmic returns
     // Verify the wmic args include the pid
     assert.ok(calls[1].args.some((a) => a.includes('5678')), 'wmic args must include the pid');
   } finally {
-    childProcess.execFileSync = origExecFileSync;
+    childProcess.execFile = origExecFile;
   }
 });
 
 // Lines 348-350: both powershell and wmic throw -> returns false
 
-test('_pidMatchesVllm returns false on win32 when both powershell and wmic throw', () => {
+test('_pidMatchesVllm returns false on win32 when both powershell and wmic throw', async () => {
   const manager = new VLLMProcessManager({
     model: 'example-model',
     platform: 'win32',
   });
 
   const childProcess = require('child_process');
-  const origExecFileSync = childProcess.execFileSync;
+  const origExecFile = childProcess.execFile;
 
   try {
-    childProcess.execFileSync = (cmd) => {
+    childProcess.execFile = viaCallback((cmd) => {
       throw new Error(`dummy: ${cmd} not found`);
-    };
-    const result = manager._pidMatchesVllm(9999);
+    });
+    const result = await manager._pidMatchesVllm(9999);
     assert.equal(result, false, 'must return false when both tools throw');
   } finally {
-    childProcess.execFileSync = origExecFileSync;
+    childProcess.execFile = origExecFile;
   }
 });
 

@@ -13,16 +13,21 @@
   'use strict';
   var jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
 
+  var jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, params); };
+
   const { escapeHtml } = (typeof globalThis !== 'undefined' && globalThis.stringUtils)
     || (typeof require === 'function' ? require('../../shared/string-utils') : null);
   var scrollUi = globalThis.rendererChatsPanelScroll || require('./renderer-chats-panel-scroll');
   var focusQuiet = scrollUi.focusQuiet;
   var PAGE_SIZE = (globalThis.rendererChatsPanelModel || require('./renderer-chats-panel-model')).PAGE_SIZE;
+  var normalizeInline = (globalThis.rendererChatsPanelTree || require('./renderer-chats-panel-tree')).normalizeInline;
   var NEW_PROJECT_SVG = '<svg class="chats-project-filter-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
     + '<path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 1.5h4.5A1.5 1.5 0 0 1 14 6v5.5A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5z"/><path d="M8 6.75v4M6 8.75h4"/></svg>';
 
+  var RIBBON_SVG = '<svg viewBox="0 0 16 16"><path d="M4.5 2.5h7v11L8 10.75 4.5 13.5Z"/></svg>';
+
   // ctx: { documentRef, dom, callbacks, actionButton, segmentedControl, projectsCtl, projectFilterName,
-  //   isCurrentWorkspaceProject, getRow, setRovingSession, canCreateProject }
+  //   isCurrentWorkspaceProject, getRow, setRovingSession, canCreateProject, bookmarksOn }
   function createChrome(ctx) {
     var documentRef = ctx.documentRef;
     var dom = ctx.dom;
@@ -34,6 +39,8 @@
     var isCurrentWorkspaceProject = ctx.isCurrentWorkspaceProject;
     var setRovingSession = ctx.setRovingSession;
     var lastScopeSignature = '';
+
+    function drawButton(host, options) { host.innerHTML = options ? actionButton(options) : ''; }
 
     // Row 251 (D2 A): "New project" sits with the project controls, icon only (a label squeezes the filter
     // name to "All…" in the default panel); its name is the tooltip and the accessible name.
@@ -53,7 +60,7 @@
       if (!dom.scopeSlot) return;
       var filterLabel = projectFilterName(model.projectId);
       var signature = JSON.stringify([model.scope, model.recentTotal, model.archivedTotal, model.projectId, model.grouping,
-        model.groupByAvailable, projectsCtl.groupMode(), filterLabel]);
+        model.groupByAvailable, projectsCtl.groupMode(), filterLabel, ctx.bookmarksOn()]);
       if (signature === lastScopeSignature) return;
       var focusedScope = documentRef.activeElement && dom.scopeSlot.contains(documentRef.activeElement)
         ? documentRef.activeElement.dataset && documentRef.activeElement.dataset.value
@@ -86,6 +93,10 @@
         value: model.scope,
         options: [
           { value: 'recent', label: jt('sidebar.chats.recent', 'Recent') },
+          ...(ctx.bookmarksOn() ? [{
+            value: 'bookmarks', label: jt('sidebar.chats.bookmarks', 'Bookmarks'), tooltip: jt('sidebar.chats.bookmarks', 'Bookmarks'),
+            ariaLabel: jt('sidebar.chats.bookmarks', 'Bookmarks'), iconHtml: RIBBON_SVG,
+          }] : []),
           { value: 'archived', label: model.archivedTotal === 0 ? jt('sidebar.chats.archived', 'Archived') : jt('sidebar.chats.archivedCount', 'Archived {count}', { count: model.archivedTotal }) },
         ],
       });
@@ -107,9 +118,73 @@
         : { label: jt('sidebar.chats.showAllProjects', 'Show all projects'), action: 'project-all' };
     }
 
+    /** What a search could not look at; '' when it looked everywhere. */
+    function searchNote(model) {
+      if (model.messageStatus === 'not_ready') return jt('sidebar.chats.search.notReady', 'Only chat names were searched. Messages can’t be searched right now.');
+      return model.messageStatus === 'off' ? jt('sidebar.chats.search.namesOnly', 'Only chat names were searched.') : '';
+    }
+
+    function renderNote(model) {
+      var note = listChild('data-chats-note');
+      var text = model.query && !model.emptyKind ? searchNote(model) : '';
+      if (!text) {
+        note && note.remove();
+        return;
+      }
+      if (!note) {
+        note = documentRef.createElement('p');
+        note.className = 'chats-search-note';
+        note.dataset.chatsNote = 'true';
+        dom.conversationGroups.prepend(note);
+      }
+      if (note.textContent !== text) note.textContent = text;
+    }
+
+    function elsewhereLabel(elsewhere) {
+      if (!elsewhere.exact) return jt('sidebar.chats.search.moreElsewhere', 'Show more matches elsewhere');
+      if (elsewhere.archivedOnly) return jt('sidebar.chats.search.moreArchived', 'Show {count} more in Archived', { count: elsewhere.count });
+      return jtn('sidebar.chats.search.elsewhere', elsewhere.count, { count: elsewhere.count }, 'Show {count} match elsewhere', 'Show {count} matches elsewhere');
+    }
+
+    function renderElsewhere(model) {
+      var host = listChild('data-chats-elsewhere');
+      var label = model.elsewhere ? elsewhereLabel(model.elsewhere) : '';
+      if (!label) {
+        host && host.remove();
+        return;
+      }
+      if (!host) {
+        host = documentRef.createElement('div');
+        host.className = 'chats-search-elsewhere';
+        host.dataset.chatsElsewhere = 'true';
+        dom.conversationGroups.appendChild(host);
+      }
+      if (host.textContent.trim() !== label) drawButton(host, { id: 'chats-search-elsewhere', label: label, variant: 'ghost', size: 'sm' });
+    }
+
+    /** Keeps the list's tail in order. An element already in place is not moved, so it keeps the focus. */
+    function settleTail() {
+      ['data-chats-pagination', 'data-chats-elsewhere', 'data-chats-empty'].reduce(function (next, attribute) {
+        var element = listChild(attribute);
+        if (!element) return next;
+        if (element.nextElementSibling !== next) dom.conversationGroups.insertBefore(element, next);
+        return element;
+      }, null);
+    }
+
     function emptyCopy(model) {
+      if (model.emptyCopy) return model.emptyCopy;
+      var typed = normalizeInline(dom.searchInput && dom.searchInput.value);
       if (model.emptyKind === 'search') {
-        return [jt('sidebar.chats.searchEmptyTitle', 'No chats match your search.'), jt('sidebar.chats.searchEmptyDescription', 'Try a different title or preview term.')];
+        return [jt('sidebar.chats.search.nothingTitle', 'Nothing found for “{query}”.', { query: typed }),
+          jt('sidebar.chats.search.nothingDescription', 'Searched chat names and messages. A new message can take a minute or two to show up here.')];
+      }
+      if (model.emptyKind === 'search-project') {
+        return [jt('sidebar.chats.search.nothingInProjectTitle', 'Nothing in {project} for “{query}”.', { project: projectFilterName(model.projectId), query: typed }),
+          jt('sidebar.chats.search.nothingInProjectDescription', 'Searched chat names and messages in this project.')];
+      }
+      if (model.emptyKind === 'search-names') {
+        return [jt('sidebar.chats.search.noNameTitle', 'No chat name matches “{query}”.', { query: typed }), searchNote(model)];
       }
       if (model.emptyKind === 'archived') {
         return [jt('sidebar.chats.archivedEmptyTitle', 'No archived chats.'), jt('sidebar.chats.archivedEmptyDescription', 'Archive a chat from its row menu and it will appear here.')];
@@ -135,11 +210,12 @@
       return null;
     }
 
-    /** What the empty state and pagination currently say: a change there shifts the list's bottom. */
+    /** What stands around the rows currently says: a change there shifts them. */
     function tailKey() {
-      var empty = listChild('data-chats-empty');
-      var pagination = listChild('data-chats-pagination');
-      return (empty ? empty.textContent : '') + '\u0000' + (pagination ? pagination.textContent : '');
+      return ['data-chats-note', 'data-chats-empty', 'data-chats-elsewhere', 'data-chats-pagination'].map(function (attribute) {
+        var element = listChild(attribute);
+        return element ? element.textContent : '';
+      }).join('\u0000');
     }
 
     function renderEmpty(model) {
@@ -161,18 +237,21 @@
       empty.querySelector('.sidebar-empty-title').textContent = copy[0];
       empty.querySelector('.sidebar-empty-copy').textContent = copy[1];
       var projectAction = model.emptyKind === 'project' ? projectEmptyAction(model) : null;
-      empty.querySelector('.sidebar-empty-action-slot').innerHTML = model.noHistory && empty.closest('.view-panel')?.querySelector('.new-chat-button:not([hidden]):not(.hidden)') ? '' : actionButton({
+      var searching = Boolean(model.query);
+      drawButton(empty.querySelector('.sidebar-empty-action-slot'), model.emptyCopy || model.noHistory && empty.closest('.view-panel')?.querySelector('.new-chat-button:not([hidden]):not(.hidden)') ? null : {
         id: 'chats-empty-action',
-        label: projectAction ? projectAction.label : (model.emptyKind === 'search'
+        label: projectAction ? projectAction.label : (searching
           ? jt('sidebar.chats.clearSearch', 'Clear search') : (model.emptyKind === 'archived' ? jt('sidebar.chats.viewRecentChats', 'View recent chats') : jt('sidebar.chats.newChat', 'New chat'))),
         variant: 'ghost', size: 'sm', className: 'sidebar-empty-action',
-        dataset: { 'chats-empty-action': projectAction ? projectAction.action : model.emptyKind },
+        dataset: { 'chats-empty-action': projectAction ? projectAction.action : (searching ? 'search' : model.emptyKind) },
       });
-      dom.conversationGroups.appendChild(empty);
     }
 
     function focusFirstNewSession(model, previousVisibleCount) {
-      if (!model.visibleSessions.length) return;
+      if (!model.visibleSessions.length) {
+        focusQuiet(dom.conversationGroups.querySelectorAll('[data-message-open]')[previousVisibleCount]);
+        return;
+      }
       var targetIndex = Math.min(
         Math.max(Number.isFinite(previousVisibleCount) ? previousVisibleCount : 0, 0),
         model.visibleSessions.length - 1
@@ -209,7 +288,7 @@
         var label = jt('sidebar.chats.loadMore', 'Load {count} more', { count: Math.min(PAGE_SIZE, model.remaining) });
         var loadMoreButton = pagination.querySelector('[data-chats-load-more]');
         if (!loadMoreButton) {
-          pagination.innerHTML = actionButton({
+          drawButton(pagination, {
             id: 'chats-load-more',
             label: label,
             variant: 'ghost',
@@ -231,16 +310,18 @@
         if (paginationHadFocus) focusTarget = pagination;
       }
       pagination.dataset.visibleCount = String(model.visibleCount);
-      if (pagination !== dom.conversationGroups.lastElementChild) {
-        dom.conversationGroups.appendChild(pagination);
-      }
       if (focusTarget && documentRef.activeElement !== focusTarget) focusQuiet(focusTarget);
     }
 
     return {
       renderScopeControl: renderScopeControl,
-      renderEmpty: renderEmpty,
-      renderPagination: renderPagination,
+      renderTail: function renderTail(model) {
+        renderNote(model);
+        renderEmpty(model);
+        renderElsewhere(model);
+        renderPagination(model);
+        settleTail();
+      },
       tailKey: tailKey,
     };
   }

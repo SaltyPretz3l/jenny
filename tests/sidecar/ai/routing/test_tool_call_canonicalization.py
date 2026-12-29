@@ -4,8 +4,9 @@ from sidecar.ai.routing.tool_call_canonicalization import (
     canonicalize_tool_call_arguments,
     canonicalize_tool_calls,
     repair_web_search_query_arguments,
+    restore_offered_tool_names,
 )
-from sidecar.ai.tools.models import ToolCallRequest
+from sidecar.ai.tools.models import GenerationResult, ToolCallRequest, provider_tool_name
 
 
 def test_tool_name_alias_uses_canonical_id_for_idless_call() -> None:
@@ -174,3 +175,51 @@ def test_batch_pins_only_inside_the_current_request_root(tmp_path) -> None:
     context.root_path = None
     result, _ = canonicalize_tool_call_batch(loop, batch, last_error_output=None)
     assert result.tool_calls[0].arguments["command"] == "git diff README.md"
+
+
+def test_an_overlong_tool_name_is_shortened_on_the_wire_and_restored_before_any_gate() -> None:
+    from sidecar.ai.engines import api_provider_anthropic_wire, chatgpt_subscription_request
+    from sidecar.runtime import vllm_engine_support
+
+    name = "mcp__a_connected_server_with_a_long_name__" + "x" * 60
+    sibling = name + "_other"
+    tools = [{"name": name, "parameters": {}}, {"name": sibling, "parameters": {}}, {"name": "read_file"}]
+    offered = [
+        [tool["name"] for tool in api_provider_anthropic_wire.build_tools(tools)],
+        [tool["name"] for tool in chatgpt_subscription_request.build_function_tools(tools)],
+        [tool["function"]["name"] for tool in vllm_engine_support._build_tools_payload(tools)],
+    ]
+    history = [{"name": name, "call_id": "c1", "arguments": {}}]
+    (replayed,) = vllm_engine_support._build_openai_compatible_tool_calls(history)
+    (item,) = chatgpt_subscription_request._function_call_items(history)
+
+    short = offered[0][0]
+    assert offered[0] == offered[1] == offered[2]
+    assert all(len(sent) <= 64 for sent in offered[0]) and len(set(offered[0])) == 3
+    assert offered[0][2] == "read_file"
+    assert replayed["function"]["name"] == item["name"] == short
+    assert api_provider_anthropic_wire._call_fields(history[0]) == (short, "c1", {})
+
+    calls = (ToolCallRequest(tool_id=short, arguments={}), ToolCallRequest(tool_id="read_file", arguments={}))
+    assert [call.tool_id for call in restore_offered_tool_names(calls, tools)] == [name, "read_file"]
+    assert restore_offered_tool_names(calls, tools[2:]) == calls
+
+
+def test_a_batch_reaches_the_gates_under_the_full_tool_name() -> None:
+    from types import SimpleNamespace
+
+    from sidecar.ai.routing.tool_loop_recovery import canonicalize_tool_call_batch
+
+    name = "mcp__a_connected_server_with_a_long_name__" + "x" * 60
+    loop = SimpleNamespace(
+        runtime=SimpleNamespace(), latest_user_content="", request_id="req", session_id="session",
+        tool_payload=[{"name": name}],
+    )
+    call = ToolCallRequest(tool_id=provider_tool_name(name), arguments={}, call_id="c1")
+
+    result, blocked = canonicalize_tool_call_batch(
+        loop, GenerationResult(content="", tool_calls=(call,)), last_error_output=None
+    )
+
+    assert blocked is False
+    assert [call.tool_id for call in result.tool_calls] == [name]

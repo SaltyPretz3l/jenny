@@ -196,7 +196,8 @@ function createTeamParked({
   async function resumeTurn(meta, by) {
     attempt(() => onAllowed({ sessionId: meta.session_id, callId: meta.call_id, memberId: by }), null);
     // The resumed turn is still the recorded prompter's, not the message author's (JB-498).
-    const unseed = attempt(() => host.sessionTurnActors?.seedResumeCaller(meta.session_id, meta.prompter_member_id), null);
+    const unseed = attempt(() => host.sessionTurnActors?.seedResumeCaller(meta.session_id, meta.prompter_member_id,
+      row186(meta.parked_id)?.turn_id), null);
     const resumed = await service.answerParkedApproval(host, { parked_id: meta.parked_id, decision: 'approve' }).catch(() => null);
     if (resumed?.ok !== true) {
       attempt(() => unseed?.()); // else a later turn would be put down to this one's prompter (JB-595)

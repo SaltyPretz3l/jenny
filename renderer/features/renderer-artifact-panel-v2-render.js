@@ -230,6 +230,7 @@
         : mode === 'code_review' ? jt('artifactPanelV2Render.changes', 'Changes')
         : mode === 'file_preview' ? (previewName || jt('ide.filePreviewLabel', 'File preview'))
         : mode === 'notes' ? jt('projectNotes.title', 'Notes')
+        : mode === 'project_recap' ? jt('projectRecap.title', 'Recap')
         : mode === 'background_tasks' ? jt('chat.workbench.view.runs', 'Runs')
         : mode === 'terminal' ? jt('chatTerminal.title', 'Terminal')
         : mode === 'browser' ? (browserHost?.panelTitle?.() || jt('composer.toolFamily.browser.label', 'Browser'))

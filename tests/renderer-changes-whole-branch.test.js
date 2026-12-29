@@ -327,7 +327,7 @@ test('a clean working tree has no pictures slot', async () => {
 test('what a merged helper wrote counts as this chat\'s; an unrecorded merge says nothing', async () => {
   const merged = (write) => ({ state: 'completed', write: { kind: 'worktree', outcome: 'merged', ...write } });
   const [first, second] = WT_FILES.map((file) => file.path);
-  const note = async (rows, chat = []) => {
+  const note = async (rows, chat = [], more = {}) => {
     const dom = new JSDOM('<!doctype html><body><div id="root"></div></body>');
     const page = createChangesWorkingTree({
       getBridge: () => ({
@@ -337,7 +337,7 @@ test('what a merged helper wrote counts as this chat\'s; an unrecorded merge say
       }),
       getSessionId: () => 'sess_owner',
       getChatChangedPaths: () => new Set(chat),
-      getHelperApi: () => ({ listHelpers: async ({ sessionId }) => (sessionId === 'sess_owner' && rows ? { ok: true, helpers: rows } : { ok: false, reason: 'unavailable' }) }),
+      getHelperApi: () => ({ listHelpers: async ({ sessionId }) => (sessionId === 'sess_owner' && rows ? { ok: true, helpers: rows, ...more } : { ok: false, reason: 'unavailable' }) }),
     });
     const root = dom.window.document.getElementById('root');
     page.mount(root);
@@ -352,6 +352,11 @@ test('what a merged helper wrote counts as this chat\'s; an unrecorded merge say
   assert.match(await note([merged({ paths: [] })]), new RegExp(`^${all} of these`), 'a file no one here wrote is counted');
   assert.equal(await note([merged({})]), '', 'no recorded paths');
   assert.equal(await note([merged({ paths: [first], pathsCut: true })]), '', 'a cut list');
+  const shared = (write) => ({ state: 'completed', write: { kind: 'shared', ...write } });
+  assert.match(await note([shared({ confirmed: true, paths: [first], pathsCut: false })]), /^1 of these/, 'a helper that edits the folder itself');
+  assert.equal(await note([shared({ confirmed: true, paths: [], pathsCut: true })]), '', 'its transcript is gone');
+  assert.match(await note([], [], { deletedPaths: [first], deletedPathsCut: false }), /^1 of these/, 'a helper deleted since');
+  assert.equal(await note([], [], { deletedPaths: [], deletedPathsCut: true }), '', 'a deleted one whose files are not known');
   assert.equal(await note([{ state: 'promoted', editsUnknown: true, write: null }]), '', 'opened as a chat after writing');
   assert.equal(await note(Array.from({ length: 64 }, () => ({ state: 'completed', write: null }))), '', 'a full list may have left one out');
   assert.equal(await note(null), '', 'the helpers could not be read');

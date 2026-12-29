@@ -27,7 +27,7 @@ const {
 } = require('./llama-server-model-entries');
 const { resolveManagedServerOwner } = require('./managed-server-owner');
 const { resolveOpenAICompatibleApiUrl } = require('./managed-sidecar-config-model');
-const { defaultChatLocalFallback } = require('./backend-chat-model-resolution');
+const { defaultChatLocalFallback, firstLocalChatModel } = require('./backend-chat-model-resolution');
 
 const MODEL_LIST_CACHE_TTL_MS = 2000;
 const MODEL_LIST_METADATA_FIELDS = ['source', 'cached_at', 'expires_at', 'last_error', 'daemon_version'];
@@ -320,6 +320,8 @@ function listModels(service) {
       return managedKind ? { ...entry, managed: managedKind } : entry;
     })), ...teamRows];
     replaceModelEngineHints(service, taggedData);
+    // Kept apart from the hints: a one-engine read replaces those with its own rows.
+    service._firstLocalChatModel = firstLocalChatModel(service, taggedData);
     return {
       ...payload,
       ...metadata,

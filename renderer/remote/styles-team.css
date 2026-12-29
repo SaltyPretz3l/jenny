@@ -58,4 +58,5 @@
 /* Eight files must leave the field on the screen. */
 .rp-tpicks { max-block-size: 30vh; overflow-y: auto; padding-inline: var(--space-4); }
 .rp-tpick .rp-quietbtn { flex: none; justify-content: center; min-inline-size: 44px; min-block-size: 44px; }
+.rp-tpick__mark[data-marked] { color: var(--accent-primary); }
 .rp-team__approval .rp-tray__acts { flex-wrap: wrap; }

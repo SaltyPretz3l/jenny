@@ -300,6 +300,45 @@
   stroke-linecap: round;
 }
 
+/* Row 279, Mark up: the pencil before Remove, accent on a picture that was marked up. */
+.team-staged__markup {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  inline-size: 24px;
+  block-size: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.team-staged__markup:hover {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--text-primary);
+}
+
+.team-staged__markup[data-changed="true"] {
+  color: var(--accent);
+}
+
+.team-staged__markup:focus-visible {
+  outline: 2px solid var(--focus-outline);
+  outline-offset: 2px;
+}
+
+.team-staged__markup svg {
+  inline-size: 13px;
+  block-size: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .team-staged__retry {
   margin-inline-start: 6px;
   padding: 0;

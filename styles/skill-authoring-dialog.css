@@ -1,0 +1,223 @@
+/* Row 281: Save what worked as a skill — centered review & edit dialog (lazy-loaded). */
+
+.sk-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal, 1100);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-5);
+  background: color-mix(in srgb, var(--bg-base) 68%, transparent);
+  backdrop-filter: blur(2px);
+}
+
+.sk-dialog {
+  display: flex;
+  flex-direction: column;
+  inline-size: min(560px, 100%);
+  max-block-size: min(88vh, 760px);
+  background: var(--bg-panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-float);
+  color: var(--text-primary);
+  overflow: hidden;
+}
+
+.sk-form-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-5) var(--space-6) var(--space-3);
+  flex: none;
+}
+
+.sk-form-head h2 {
+  margin: 0;
+  font-size: var(--font-size-heading);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.sk-dialog-body {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  overflow-y: auto;
+  padding: var(--space-2) var(--space-6) var(--space-4);
+}
+
+.sk-draft-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  margin-block-end: var(--space-4);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-2);
+  font-size: var(--font-size-footnote);
+  color: var(--text-secondary);
+}
+
+.sk-draft-bar-left {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 1 1 200px;
+  min-inline-size: 0;
+}
+
+.sk-draft-bar--error {
+  color: var(--text-danger-emphasis);
+}
+
+.sk-row-2 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-4);
+}
+
+.sk-field {
+  margin-block-end: var(--space-4);
+}
+
+.sk-field-label-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-block-end: var(--space-1);
+}
+
+.sk-field-label {
+  display: block;
+  font-size: var(--font-size-footnote);
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.sk-field-meta {
+  font-size: var(--font-size-footnote);
+  color: var(--text-muted);
+}
+
+.sk-field-meta--over {
+  color: var(--text-danger-emphasis);
+  font-weight: 500;
+}
+
+.sk-input,
+.sk-textarea {
+  inline-size: 100%;
+  box-sizing: border-box;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line-strong, var(--line));
+  border-radius: var(--radius-sm);
+  background: var(--surface-input-background);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: var(--font-size-body);
+  line-height: 1.45;
+}
+
+.sk-input:focus-visible,
+.sk-textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.sk-input[aria-invalid="true"],
+.sk-textarea[aria-invalid="true"] {
+  border-color: var(--text-danger-emphasis);
+}
+
+.sk-textarea {
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-code);
+  line-height: 1.5;
+  resize: vertical;
+  min-block-size: 136px;
+}
+
+.sk-fixed {
+  margin: var(--space-1) 0 0;
+  font-size: var(--font-size-body);
+  color: var(--text-primary);
+}
+
+.sk-help {
+  margin: var(--space-1) 0 0;
+  font-size: var(--font-size-footnote);
+  color: var(--text-muted);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.sk-error {
+  margin: var(--space-1) 0 0;
+  font-size: var(--font-size-footnote);
+  color: var(--text-danger-emphasis);
+  line-height: 1.45;
+}
+
+.sk-more {
+  border-block-start: 1px solid var(--line);
+  padding-block-start: var(--space-3);
+  margin-block-end: var(--space-2);
+}
+
+.sk-more summary {
+  cursor: pointer;
+  font-size: var(--font-size-footnote);
+  font-weight: 500;
+  color: var(--text-secondary);
+  list-style-position: inside;
+}
+
+.sk-more-body {
+  padding-block-start: var(--space-3);
+}
+
+.sk-auto-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-block-end: var(--space-3);
+}
+
+.sk-form-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-6) var(--space-4);
+  border-block-start: 1px solid var(--line);
+  flex: none;
+}
+
+.sk-foot-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-inline-start: auto;
+}
+
+@media (max-width: 560px) {
+  .sk-row-2 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sk-dialog-backdrop {
+    padding: var(--space-3);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sk-dialog-backdrop {
+    backdrop-filter: none;
+  }
+}

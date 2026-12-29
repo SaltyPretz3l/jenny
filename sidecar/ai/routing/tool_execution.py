@@ -9,6 +9,7 @@ are plain module-level functions.
 from __future__ import annotations
 
 import logging
+from functools import partial
 from typing import TYPE_CHECKING, Any, Callable
 
 from sidecar.ai.routing import delegate as _delegate
@@ -144,7 +145,10 @@ def _dispatch_tool_call(
     decision_snapshot: Any = None,
 ):
     io_mod = _io()
-    return _tool_dispatch.dispatch_tool_call(
+    from sidecar.ai.routing.helper_git_guard import run_with_git_kept
+
+    dispatch = partial(
+        _tool_dispatch.dispatch_tool_call,
         kernel=kernel, call=call, tool_arguments=tool_arguments, descriptor=descriptor,
         request_id=request_id, session_id=session_id, runtime=runtime,
         timeout_seconds=timeout_seconds, cancel_handle=cancel_handle,
@@ -159,6 +163,7 @@ def _dispatch_tool_call(
             kernel, call, descriptor, runtime
         ),
     )
+    return run_with_git_kept(getattr(runtime, "request_context", None), call.tool_id, dispatch)
 
 
 def approval_if_needed(

@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
@@ -460,4 +461,19 @@ test('the script box on the permission card is sized from room the card itself c
   const css = readRepoFile('styles/chat-approval-card.css');
   assert.match(css, /max-height: clamp\([^;]*var\(--chat-dock-room-h/);
   assert.doesNotMatch(css, /var\(--chat-thread-viewport-h/);
+});
+
+test('no style uses a name that nothing defines: without a fallback the whole declaration is dropped', () => {
+  // The skill dialog had no background at all (`--surface-1`), and only the light themes showed it.
+  const files = execFileSync('git', ['ls-files', 'styles', 'renderer', 'shared', 'index.html'], { cwd: repoRoot, encoding: 'utf8' })
+    .split('\n').filter((file) => /\.(?:css|js|html)$/.test(file) && fs.existsSync(path.join(repoRoot, file)));
+  const defined = new Set();
+  const used = [];
+  for (const file of files) {
+    const text = readRepoFile(file).replace(/\/\*[^]*?\*\//g, '');
+    for (const match of text.matchAll(/(--[\w-]+)\s*:|['"`](--[\w-]+)['"`]/g)) defined.add(match[1] || match[2]);
+    if (file.endsWith('.css')) for (const match of text.matchAll(/var\(\s*(--[\w-]+)\s*\)/g)) used.push([match[1], file]);
+  }
+  assert.ok(used.length > 1000);
+  assert.deepEqual(used.filter(([name]) => !defined.has(name)).map((use) => use.join(' in ')), []);
 });

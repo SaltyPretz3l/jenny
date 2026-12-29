@@ -353,3 +353,13 @@ test('the Git tray names what was not checked, escaped, and adds nothing without
   assert.doesNotMatch(html, /<b>app<\/b>/u, 'model text is escaped');
   assert.equal(line.parentElement.classList.contains('proposal-card'), true, 'a direct line of the card, in the existing secondary-text class');
 });
+
+test('a merge proposal row resolves to its own card and shows the summary until the record is read (row 286)', () => {
+  const row = { tool_call_id: 'c1', payload: { tool_name: 'propose_helper_merge', input: { summary: 'Rounds <each> line.' } } };
+  const paired = { payload: { metadata: { result_kind: 'helper_merge_proposal', proposal_id: PID } } };
+  assert.deepEqual(cards.resolveProposalIdentity(row, paired, []), { proposalId: PID, kind: 'helper_merge' });
+  const doc = new JSDOM(`<body>${cards.buildProposalRowMarkup(row, [], { pairedToolResultRow: paired, sessionId: SID })}</body>`).window.document;
+  assert.equal(doc.querySelector('.proposal-summary').textContent, 'Rounds <each> line.');
+  assert.equal(doc.querySelector('[data-proposal-kind]').dataset.proposalKind, 'helper_merge');
+  assert.equal(doc.querySelector('button'), null);
+});

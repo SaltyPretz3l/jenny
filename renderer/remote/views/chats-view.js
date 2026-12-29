@@ -16,6 +16,7 @@ const { showToast } = require('../remote-toast');
 const { createInboxView, noticeText, refusalText, holdFocus } = require('./inbox-view');
 const { retryButton } = require('./files-parts');
 const { createChatsSearch } = require('./chats-search');
+const { createChatsBookmarks } = require('./chats-bookmarks');
 const { createChatGroups, projectChoices, GENERAL_PROJECT_ID } = require('./chats-groups');
 const { createChatActions, removedChats } = require('./chat-actions');
 const { openArchived } = require('./archived-sheet');
@@ -41,6 +42,7 @@ function createChatsView({
   let moreButton = null;
   let loadingShown = false;
   let search = null;
+  let bookmarks = null;
   let groups = null;
   let filterButton = null;
   let newChat = null;
@@ -396,14 +398,20 @@ function createChatsView({
     });
     // Shown and focused inside the tap, so the phone opens its keyboard.
     openSearch.addEventListener('click', () => search.show());
+    const openBookmarks = button(doc, {
+      id: 'open-bookmarks', plain: true, className: 'rp-roundbtn rp-marksbtn', ariaLabel: jt('remote.pwa.bookmarks.title', 'Bookmarks'), children: [icon(doc, 'ribbon')],
+    });
+    openBookmarks.addEventListener('click', () => bookmarks.show());
     const stage = el(doc, 'div', { className: 'rp-stage' }, [
       el(doc, 'div', { className: 'rp-body rp-body--flush rp-body--float' }, [trayHost, listHost]),
-      el(doc, 'div', { className: 'rp-float' }, [newChat, openSearch]),
+      el(doc, 'div', { className: 'rp-float' }, [newChat, openBookmarks, openSearch]),
     ]);
     search = createChatsSearch({
       state, transport, nav, jt, setTimer, clearTimer,
     });
     search.mount(host, stage, openSearch);
+    bookmarks = createChatsBookmarks({ state, transport, nav, jt, now });
+    bookmarks.mount(stage, openBookmarks);
     tray = createInboxView({ state, transport, nav, jt });
     tray.mount(trayHost, {});
     actions = createChatActions({
@@ -432,6 +440,8 @@ function createChatsView({
     tray = null;
     if (search) search.unmount();
     search = null;
+    if (bookmarks) bookmarks.unmount();
+    bookmarks = null;
     closeSheet();
     if (actions) actions.close();
     actions = null;

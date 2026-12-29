@@ -409,7 +409,8 @@ def _derive_failure_class(outcome: ToolExecutionOutcome) -> str | None:
 # Not side effecting for permissions, but the call still does or shows something.
 _ACTS_WITHOUT_A_CARD = frozenset({
     "app_view", "complete_session_handoff", "delegate", "exit_plan_mode", "preview_test",
-    "propose_command", "propose_git_action", "propose_session", "run_view_look",
+    "propose_command", "propose_git_action", "propose_helper_merge", "propose_session",
+    "run_view_look",
     "suggest_next_step", "workspace_present",
 })
 

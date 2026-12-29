@@ -149,7 +149,7 @@
     const layoutOps = deps.layoutOps || globalThis.jennyWorkbenchLayoutOps || null;
     const roomStack = rightStackUtils && rightStackUtils.createRoomStack && layoutOps ? rightStackUtils.createRoomStack({
       workbench, getLayout: () => layout, commit, model: layoutModel, ops: layoutOps, jt, doc,
-      modeViews: { artifact: 'artifacts', tasks: 'project', notes: 'project', background_tasks: 'runs', subagents: 'helpers' }, near: ['helpers', 'runs', 'project', 'artifacts', 'changes', 'chat'],
+      modeViews: { artifact: 'artifacts', tasks: 'project', notes: 'project', project_recap: 'project', background_tasks: 'runs', subagents: 'helpers' }, near: ['helpers', 'runs', 'project', 'artifacts', 'changes', 'chat'],
       fixedViews: ['project'], autoRuns: () => !isTeam(), isViewAvailable,
     }) : null;
     if (roomStack) Object.assign(views, roomStack.views());

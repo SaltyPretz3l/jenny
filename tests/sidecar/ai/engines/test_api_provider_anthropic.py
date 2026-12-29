@@ -481,7 +481,7 @@ def test_request_shape_headers_url_body_and_cache_breakpoints(make_engine) -> No
     assert request.headers["anthropic-version"] == "2026-10-21"
     assert request.headers["content-type"] == "application/json"
     assert request.headers["accept"] == "text/event-stream"
-    # The stream is read raw, so the request must not invite a compressed one.
+    # httpx offers compression by default; ProviderHttpService asks for plain bytes.
     assert request.headers["accept-encoding"] == "identity"
     assert request.headers["anthropic-beta"] == "thinking-binding-controls-2026-08-01"
     body = _body(request)

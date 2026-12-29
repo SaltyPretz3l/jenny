@@ -94,6 +94,15 @@ test('render: Word converts, paths travel in the environment, and the temp direc
   assert.deepEqual(fs.readdirSync(work), []);
 });
 
+test('render: a converter is handed no key, token or variable of Jenny\'s own', async (t) => {
+  const env = { SystemRoot: String.raw`C:\Win`, OPENAI_API_KEY: 'k', MY_TOKEN: 't', JENNY_SECRET_PATH: 'p' };
+  const { renderer, calls } = windowsRenderer(t, { 'reg.exe': regFound, 'powershell.exe': wordWrites }, { options: { env } });
+  await renderer.render({ base64: DOCX });
+  const word = calls.find((call) => call.command.endsWith('powershell.exe'));
+  assert.equal(word.env.SystemRoot, env.SystemRoot);
+  for (const name of ['OPENAI_API_KEY', 'MY_TOKEN', 'JENNY_SECRET_PATH']) assert.equal(name in word.env, false, name);
+});
+
 test('render: a failed Word falls back to LibreOffice with a throwaway profile', async (t) => {
   const { renderer, calls, work } = windowsRenderer(t, { 'reg.exe': regFound, 'powershell.exe': () => ({ code: 1 }), 'soffice.exe': sofficeWrites });
   const result = await renderer.render({ base64: DOCX });

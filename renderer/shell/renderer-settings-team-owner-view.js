@@ -29,9 +29,11 @@
 
   function teamNameRow(vm, hosted) {
     const ids = { teamId: hosted.team.team_id };
-    return view.fieldRow('teamTeamNameRow', jt('settings.team.host.name', 'Team name'), jt('settings.team.host.nameHelp', 'Members see this name.'),
-      '<div class="team-set-inline">' + textInput('teamTeamName', vm.drafts.rename ?? hosted.team.team_name, jt('settings.team.host.name', 'Team name'))
-      + button(vm, 'rename', jt('settings.team.rename.save', 'Save'), { ids }) + '</div>', 'teamTeamName') + note(vm.errors.rename);
+    const id = groupId('teamTeamName', hosted);
+    const key = hosted.remote ? 'rename:' + hosted.team.team_id : 'rename';
+    return view.fieldRow(groupId('teamTeamNameRow', hosted), jt('settings.team.host.name', 'Team name'), jt('settings.team.host.nameHelp', 'Members see this name.'),
+      '<div class="team-set-inline">' + textInput(id, vm.drafts[key] ?? hosted.team.team_name, jt('settings.team.host.name', 'Team name'))
+      + button(vm, 'rename', jt('settings.team.rename.save', 'Save'), { ids, busyKey: key }) + '</div>', id) + note(vm.errors[key]);
   }
 
   // A team owned here whose server runs elsewhere gets the same groups, named after it, with its own error places.
@@ -219,10 +221,10 @@
     return html;
   }
 
-  // The owner's groups for each team run elsewhere (C3): invite, people and activity, no server control.
+  // The owner's groups for each team run elsewhere (C3): its name, invite, people and activity, no server control.
   function remoteGroups(vm, fold) {
-    return (vm.remoteOwned || []).map((hosted) => inviteGroup(vm, hosted) + peopleGroup(vm, hosted)
-      + fold(groupId('activity', hosted), activityGroup(vm, hosted))).join('');
+    return (vm.remoteOwned || []).map((hosted) => group(groupId('name', hosted), words.teamName(hosted.team), { body: teamNameRow(vm, hosted) })
+      + inviteGroup(vm, hosted) + peopleGroup(vm, hosted) + fold(groupId('activity', hosted), activityGroup(vm, hosted))).join('');
   }
 
   // `pendingRow` is shared with the Team tab's "Wants to join" (slice 1g-2).

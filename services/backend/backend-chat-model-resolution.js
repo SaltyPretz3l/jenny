@@ -8,6 +8,7 @@ const { AI_ERROR_CODES } = require('./error-codes');
 const { managedServerKindForModel } = require('./ninfer-load-path');
 const { assertTeamModelUsable, isReservedTeamModelId, liveTeamSelection, otherChatRefusal } = require('./team-engine-models');
 const { canonicalModelTransitionKey } = require('./boot-model-plan');
+const { isCloudModelName } = require('../model-size-class');
 
 const CLOUD_ENGINE_TYPES = new Set(['chatgpt', 'codex-cli', 'api-provider']);
 
@@ -85,11 +86,28 @@ function resolveDefaultChatModel(service) {
 }
 
 // With no Settings default and a cloud engine active, a Default chat takes the built-in default on this
-// PC when it can be served (owner 2026-11-26); '' when none can, and the turn keeps the loaded (cloud)
-// model, which the pill then names. The model list carries this as default_local_fallback so the
-// renderer's pill names the same route.
+// PC when it can be served, else the first chat model the last full list found here (owner 2026-11-26);
+// '' when there is none, and the turn keeps the loaded (cloud) model, which the pill then names. The
+// model list carries this as default_local_fallback so the renderer's pill names the same route.
 function defaultChatLocalFallback(service) {
   if (!service || service.hostMode === 'server') return '';
+  return servableBuiltInDefault(service) || String(service._firstLocalChatModel || '');
+}
+
+// Only a model that runs on this PC and can chat: no cloud or team row, no Ollama `-cloud` tag, no
+// embedding model, nothing listed as unavailable.
+const EMBEDDING_MODEL_RE = /(?:^|[-_/:.])(?:embed(?:ding)?s?|bge|minilm|e5|gte)(?:[-_/:.]|$)/iu;
+function firstLocalChatModel(service, entries) {
+  const row = (Array.isArray(entries) ? entries : []).find((entry) => {
+    const id = String(entry?.id || '').trim();
+    const engine = String(entry?.engine_type || '').trim().toLowerCase();
+    return id && entry.available !== false && (engine === 'ollama' || Boolean(entry.managed))
+      && !isReservedTeamModelId(service, id) && !isCloudModelName(id) && !EMBEDDING_MODEL_RE.test(id);
+  });
+  return row ? String(row.id).trim() : '';
+}
+
+function servableBuiltInDefault(service) {
   const builtIn = String(service.defaultModel || '').trim() || DEFAULT_MANAGED_SHELL_MODEL;
   if (isReservedTeamModelId(service, builtIn) || CLOUD_ENGINE_TYPES.has(inferEngineTypeFromModel(builtIn))) return '';
   const hint = String(service._modelEngineHints?.get?.(builtIn) || '').trim().toLowerCase();
@@ -331,4 +349,4 @@ async function resolveModel(service, preferredModel = '', preferredEngineType = 
 }
 
 module.exports = {
-  awaitWithTurnSignal, defaultChatLocalFallback, modelInstallState, pickInstalledDefaultModel, resolveDefaultChatModel, resolveModel };
+  awaitWithTurnSignal, defaultChatLocalFallback, firstLocalChatModel, modelInstallState, pickInstalledDefaultModel, resolveDefaultChatModel, resolveModel };

@@ -15,7 +15,7 @@ const { FileJsonStore } = require('../backend/file-json-store');
 const { isPlainObject } = require('../value-utils');
 const { normalizeProjectId } = require('../projects/project-schema');
 const { commandMatchesExact } = require('./command-prefix');
-const { COMMAND_TOOLS, isCanonicalCommandStart, normalizeCommandStart } = require('./command-start');
+const { A_BUILD_THAT_PUBLISHES, COMMAND_TOOLS, TO_A_SHARE, isCanonicalCommandStart, normalizeCommandStart } = require('./command-start');
 const { GRANT_PROTECTIONS } = require('./tool-permission-protection');
 
 const PROJECT_TOOL_RULES_SCHEMA_VERSION = 1;
@@ -95,7 +95,32 @@ const UNAVAILABLE_RULES = Object.freeze([...[...COMMAND_TOOLS].map((tool) => ({ 
 // `git subtree`, `git send-pack`, the bridges to other systems and the hosts' own tools send work away too (JB-565, JB-587, JB-591).
 const COMMIT_ONLY_RULES = Object.freeze(['git push', 'git pull', 'git merge', 'git rebase', 'git reset', 'git commit --amend', 'git --force',
   'git subtree', 'git send-pack', 'git http-push', 'git svn', 'git p4', 'git cvsexportcommit', 'git send-email', 'git imap-send', 'git lfs push',
-  'git review', 'git daemon', 'git instaweb', 'gh', 'glab', 'hub', 'tea', 'az repos', 'jj git push']
+  'git review', 'git daemon', 'git instaweb', 'gh', 'glab', 'hub', 'tea', 'az repos', 'jj git push',
+  // Other version control and review tools that publish, and the plain ways to send a file away (JB-610).
+  'hg push', 'hg email', 'sl push', 'sl pr', 'sl land', 'svn commit', 'svn ci', 'svn import', 'p4 submit', 'repo upload', 'gt submit', 'gt ss', 'ghstack',
+  'git town', 'git-town', 'arc diff', 'arc land', 'bzr push', 'brz push', 'fossil push', 'fossil sync', 'scp', 'sftp', 'ftp', 'rsync', 'curl',
+  // A commit that goes straight to a server, shelves there, or leaves by mail (JB-629).
+  'bzr commit', 'bzr ci', 'bzr send', 'brz commit', 'brz ci', 'brz send', 'fossil commit', 'fossil ci', 'cvs commit', 'cvs ci', 'cvs import',
+  'darcs push', 'darcs send', 'pijul push', 'tf checkin', 'tf shelve', 'tf vc checkin', 'tf vc shelve', 'p4 shelve', 'hg phabsend', 'sl submit', 'sl phabsend',
+  // More ways to send a file: Windows' own, the clouds' tools, plain sockets, and a copy to a share.
+  'wget', 'invoke-webrequest', 'iwr', 'invoke-restmethod', 'irm', 'start-bitstransfer', 'bitsadmin', 'certutil', 'ssh', 'pscp', 'psftp', 'plink', 'lftp',
+  'tftp', 'smbclient', 'nc', 'ncat', 'netcat', 'socat', 'telnet', 'rclone', 'aws', 'gsutil', 'gcloud storage', 'az storage', 'azcopy',
+  'copy', 'xcopy', 'robocopy', 'copy-item', 'cpi', 'net use', 'new-psdrive', 'cp', 'mv', 'move', 'move-item', 'mi',
+  'http', 'https', 'xh', 'aria2c',
+  // A package put in a registry, a mail, and a command on another PC (JB-653).
+  'npm publish', 'pnpm publish', 'yarn publish', 'yarn npm publish', 'bun publish', 'cargo publish', 'poetry publish', 'uv publish', 'flit publish',
+  'hatch publish', 'twine upload', 'gem push', 'dotnet nuget push', 'nuget push', 'docker push', 'docker image push', 'podman push', 'helm push', 'vsce publish',
+  'send-mailmessage', 'sendmail', 'mail', 'mailx', 'mutt', 'invoke-command', 'icm', 'enter-pssession', 'etsn', 'new-pssession', 'nsn', 'winrs', 'psexec', 'psexec64',
+  // More registries and image stores, and anything else written to a share (JB-666).
+  'docker build --push', 'docker buildx build --push', 'docker buildx bake --push', 'docker compose push', 'docker compose build --push',
+  'docker manifest push', 'podman manifest push', 'buildah push', 'skopeo copy', 'skopeo sync', 'crane push', 'crane copy', 'oras push', 'oras copy',
+  'python -m twine', 'python3 -m twine', 'py -m twine', 'deno publish', 'jsr publish',
+  'publish-module', 'publish-psresource', 'publish-script',
+  // The rest of the registries; an image build with an output of its own may send it to one (JB-694).
+  'podman build --push', 'docker build --output', 'docker build -o', 'docker buildx build --output', 'docker buildx build -o', 'nerdctl push',
+  'nerdctl image push', 'pdm publish', 'rye publish', 'maturin publish', 'maturin upload', 'ovsx publish', 'dart pub publish', 'flutter pub publish',
+  'hf upload', 'hf upload-large-folder', 'huggingface-cli upload', 'conda upload', 'anaconda upload', 'goreleaser', 'ko build', 'ko publish', 'ko apply',
+  'ko create', 'ko resolve', 'jib', A_BUILD_THAT_PUBLISHES, TO_A_SHARE]
   .map((command, index) => Object.freeze({ id: `commit-only:${index}`, decision: 'ask', fresh_approval: true,
     reason: 'the user pressed Commit, which covers a commit and nothing else', match: Object.freeze({ command_start: command }) })));
 

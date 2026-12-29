@@ -9,6 +9,7 @@ const projector = require('../../services/remote/remote-snapshot-projector');
 const SECRETS = {
   root_path: 'C:\\Users\\owner\\secret', root_id: 'root_1', authority_key: 'auth', assetPath: 'C:\\assets\\a.png',
   toolInput: { command: 'rm -rf /' }, exactApproval: { sha256: 'abc' }, api_key: 'sk-secret-value', digest: 'd'.repeat(64),
+  bookmarks: [{ message_id: 'm1', name: 'Kept privately', excerpt: 'words' }],
 };
 
 function keys(value) {

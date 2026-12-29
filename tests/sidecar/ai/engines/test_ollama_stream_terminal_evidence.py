@@ -433,6 +433,27 @@ class TestFallbackStreamTerminals:
         assert result.usage.total_tokens == 5
         assert chunks == ["answer"]
 
+    @pytest.mark.parametrize("done_reason", ["stop", "length"])
+    def test_a_native_call_cut_by_the_output_limit_is_reported(self, monkeypatch, done_reason) -> None:
+        engine = _build_engine()
+        arguments = '{"path": "R' if done_reason == "length" else {"path": "R"}
+        call = {"function": {"name": "read_file", "arguments": arguments}}
+        _patch_stream(
+            monkeypatch,
+            [
+                {"message": {"content": "Reading.", "tool_calls": [call]}, "done": False},
+                {"message": {}, "done": True, "done_reason": done_reason},
+            ],
+        )
+
+        _chunks, result = _drain_tool_stream(
+            engine.stream_with_tools(prompt="hi", tools=self.tools, max_tokens=8)
+        )
+
+        cut = done_reason == "length"
+        assert result.tool_call_truncated is cut
+        assert len(result.tool_calls) == int(not cut)
+
     def test_http_400_fallback_then_eof_reports_degraded_incomplete(
         self, monkeypatch
     ) -> None:

@@ -48,7 +48,7 @@ Press **Create connection**. The new row shows **Review required**: nothing runs
 
 Press **Test connection**. Jenny shows the exact command or URL it is about to run and asks you to confirm, then performs a one-time inspection: it starts the server, asks it for its tool list, and shuts it down again. The result reports how many tools were found.
 
-Press **Review** to see the advertised tools and their digests, then **Approve tools**. The badge changes to **Approved**, the connection is enabled, and Jenny's runtime picks it up without a restart.
+Press **Review** to see the advertised tools, grouped by whether the server marks them read-only (their digests are under **Technical details**), then **Approve tools**. The connection stays off until you turn on its switch in the list; Jenny's runtime then picks it up without a restart.
 
 Approval is tied to the configuration and to the advertised tool set. If you later edit the command, or the server starts advertising different tools, the row drops back to **Review required** and the server stays off until you approve it again.
 

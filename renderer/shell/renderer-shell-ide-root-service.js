@@ -256,6 +256,7 @@
         callbacks: {
           handleCreateSession: (...args) => callbacks.handleCreateSession?.(...args),
           setActiveView: (...args) => callbacks.setActiveView?.(...args),
+          openDockedChat: () => ideController?.openChatDock?.() === true,
           syncComposerInputHeight: (...args) => callbacks.syncComposerInputHeight?.(...args),
           renderComposerState: (...args) => callbacks.renderComposerState?.(...args),
           renderAll: (...args) => callbacks.renderAll?.(...args),
@@ -590,11 +591,7 @@
     bindPresentationInbox();
     if (state.ui?.activeView === 'ide') ensureIdeLoaded();
 
-    return {
-      ensureIdeController, ensureIdeLoaded,
-      workspaceRootService,
-    };
+    return { ensureIdeController, ensureIdeLoaded, workspaceRootService };
   }
-
   return { createIdeRootService, wireOutcome };
 });

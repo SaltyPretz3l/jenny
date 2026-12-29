@@ -11,6 +11,45 @@ from typing import Any, Dict, Generator, Optional, Tuple, Union
 from uuid import uuid4
 
 logger = logging.getLogger(__name__)
+MAX_PROVIDER_TOOL_NAME_CHARS = 64
+
+
+def provider_tool_name(name: str) -> str:
+    """The name a provider is sent: cloud APIs refuse a request with one over 64 characters.
+
+    Only the wire name is shortened. ``restore_offered_tool_names`` gives a call its full
+    name back, so permission rules, the request contract and the MCP client see only that.
+    """
+    if len(name) <= MAX_PROVIDER_TOOL_NAME_CHARS:
+        return name
+    digest = hashlib.sha256(name.encode("utf-8")).hexdigest()[:8]
+    return f"{name[: MAX_PROVIDER_TOOL_NAME_CHARS - 9]}_{digest}"
+
+
+def with_branch_properties(schema: dict[str, Any]) -> dict[str, Any]:
+    """Name the arguments that only a root ``anyOf``/``oneOf``/``allOf`` branch declares.
+
+    Engines that drop or ignore a root combinator would otherwise offer the model a
+    tool with no arguments. Branches that differ on one argument become its ``anyOf``.
+    """
+    own = schema.get("properties")
+    own = own if isinstance(own, dict) else {}
+    found: dict[str, list[Any]] = {}
+    for combinator in ("anyOf", "oneOf", "allOf"):
+        branches = schema.get(combinator)
+        for branch in branches if isinstance(branches, list) else []:
+            declared = branch.get("properties") if isinstance(branch, dict) else None
+            for key, value in declared.items() if isinstance(declared, dict) else ():
+                if key not in own and value not in found.setdefault(key, []):
+                    found[key].append(value)
+    if not found:
+        return schema
+    added = {
+        key: values[0] if len(values) == 1 else {"anyOf": values}
+        for key, values in found.items()
+    }
+    return {**schema, "properties": {**own, **added}}
+
 
 @dataclass(frozen=True)
 class ToolSchema:

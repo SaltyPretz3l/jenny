@@ -144,6 +144,10 @@ SESSION_GENERATE_TITLE_METHOD = "session.generate_title"
 PROMPT_ENHANCE_METHOD = "prompt.enhance"
 # Row 60 W4: one-shot, off-transcript note that seeds a new chat (/handoff).
 HANDOFF_GENERATE_NOTE_METHOD = "handoff.generate_note"
+# Row 280: one-shot, off-transcript personal project recap (desktop only).
+PROJECT_GENERATE_RECAP_METHOD = "project.generate_recap"
+# Row 281: one-shot, off-transcript chat-to-skill draft (desktop only).
+SKILLS_DRAFT_FROM_CHAT_METHOD = "skills.draft_from_chat"
 HARDWARE_PROFILE_METHOD = "hardware.profile"
 HARDWARE_VRAM_USAGE_METHOD = "hardware.vram_usage"
 HARNESS_INSPECT_METHOD = "harness.inspect"
@@ -238,6 +242,8 @@ INBOUND_VERSIONED_REQUEST_METHODS: frozenset[str] = frozenset(
         SESSION_GENERATE_TITLE_METHOD,
         PROMPT_ENHANCE_METHOD,
         HANDOFF_GENERATE_NOTE_METHOD,
+        PROJECT_GENERATE_RECAP_METHOD,
+        SKILLS_DRAFT_FROM_CHAT_METHOD,
         HARDWARE_PROFILE_METHOD,
         HARDWARE_VRAM_USAGE_METHOD,
         HARNESS_INSPECT_METHOD,
@@ -417,6 +423,16 @@ HEURISTIC_FIRE_METHOD = "heuristic.fire"
 # ``last_request_input_tokens``, ``context_window``,
 # ``compact_threshold_tokens``, ``model``, ``provider``.
 CONTEXT_USAGE_METHOD = "context.usage"
+# Usage of the calls a turn makes beside its own replies: in-process helpers, the requests that
+# summarize a chat, and one-shot suggestion, prompt and commit-message calls (row 166). EPHEMERAL:
+# never journaled, and never part of ``chat.done``'s usage or the context ring. Payload: standard
+# chat ctx + ``auxiliary_id``, ``kind`` (helper|summary|assist), ``provider``, ``model``,
+# ``calls``, ``unreported_calls``, ``input_tokens``, ``output_tokens``,
+# ``total_tokens``, the prompt-cache and ``long_prompt_*`` counters above zero, and
+# ``cost_source``/``cost_usd`` when the provider states a cost. Cumulative per ``auxiliary_id``: the
+# latest one replaces the others. ``chat.compact``, ``handoff.generate_note`` and the ``assist``
+# methods return the same records in their result's ``auxiliary_usage`` list.
+AUXILIARY_USAGE_METHOD = "usage.auxiliary"
 RUNTIME_GAP_CANDIDATE_METHOD = "runtime.gap_candidate"
 RUNTIME_PROGRESS_METHOD = "runtime.progress"
 RUNTIME_LOAD_FAILURE_METHOD = "runtime.load_failure"
@@ -460,6 +476,7 @@ ALLOWED_NOTIFICATION_METHODS: frozenset[str] = frozenset(
         CONTEXT_COMPACTED_METHOD,
         HEURISTIC_FIRE_METHOD,
         CONTEXT_USAGE_METHOD,
+        AUXILIARY_USAGE_METHOD,
         INFERENCE_PERFORMANCE_METHOD,
         CHAT_PLAN_USAGE_METHOD,
         RUNTIME_GAP_CANDIDATE_METHOD,

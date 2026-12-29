@@ -35,6 +35,23 @@ test('H20: the owner whose own device was revoked sees Get back in as the owner 
   assert.deepEqual(h.sent('removeTeam').map((c) => c.payload), [{ team_id: TEAM }]);
 });
 
+test('the owner of a team hosted elsewhere renames it: its own field, refusal and call', async (t) => {
+  const h = harness({ host: NONE, teams: [snapshot({ team_id: OTHER, team_name: 'Lab', role: 'owner', state: 'online' })], answers: { rename: { ok: true } } });
+  t.after(h.restore);
+  await flush();
+  const field = () => h.q('#teamTeamName-' + OTHER);
+  assert.equal(field().value, 'Lab');
+  const type = (value) => { field().value = value; field().dispatchEvent(new h.window.Event('input', { bubbles: true })); };
+  type('   ');
+  key(h, field(), 'Enter');
+  await flush();
+  assert.equal(h.sent('rename').length, 0);
+  type(' Lab two ');
+  key(h, field(), 'Enter');
+  await flush();
+  assert.deepEqual(h.sent('rename').map((c) => c.payload), [{ team_id: OTHER, name: 'Lab two' }]);
+});
+
 test('a revoked team hosted by someone else keeps the member’s page: no reclaim, the invite advice', async (t) => {
   const h = harness({ host: hostState(), teams: [snapshot(), memberTeam({ state: 'revoked' })] });
   t.after(h.restore);
@@ -106,7 +123,8 @@ test('C3: an owner elsewhere invites and admits in each owned team, with no serv
   t.after(h.restore);
   await flush();
   assert.ok(h.headings().includes('Invite someone to Studio') && h.headings().includes('People in Lab'));
-  for (const action of ['stop', 'rename', 'net-code', 'del-open']) assert.equal(h.q(`[data-team-action="${action}"]`), null, action);
+  assert.equal(h.qa('[data-team-action="rename"]').length, 2, 'each owned team has its name');
+  for (const action of ['stop', 'net-code', 'del-open']) assert.equal(h.q(`[data-team-action="${action}"]`), null, action);
   h.click(`[data-team-action="admit"][data-team-id="${OTHER}"]`);
   await flush();
   assert.deepEqual(h.sent('memberAdmit').map((call) => call.payload.team_id), [OTHER]);

@@ -125,6 +125,7 @@ KNOWN_TOOL_FAMILIES: frozenset[str] = frozenset(
         "shell",
         "todo",
         "web",
+        "wikipedia",
         "workspace",
     }
 )
@@ -188,6 +189,7 @@ REQUESTED_TOOL_FAMILY_KEYWORDS: dict[str, tuple[str, ...]] = {
     "python": ("python", "python runtime", "python tool", "python execution"),
     "todo": ("todo", "to-do", "task list"),
     "web": ("web search", "internet", "browse", "live search"),
+    "wikipedia": ("wikipedia", "offline wikipedia", "encyclopedia"),
     "browser_use": (
         "browser",
         "browser tool",
@@ -250,6 +252,7 @@ TOOL_ALIASES: dict[str, tuple[str, ...]] = {
         "references",
         "find references",
     ),
+    "debug_read": ("debugger", "call stack", "breakpoint", "paused program", "stack variables"),
     "memory": ("remember", "memorize", "forget"),
     "conversations_recent": ("earlier chat", "last chat", "past chats"),
     "conversation_open": ("previous conversation", "open earlier chat"),
@@ -277,6 +280,8 @@ TOOL_ALIASES: dict[str, tuple[str, ...]] = {
     "read_file": ("read file", "file reader"),
     "report_findings": ("code review", "review findings", "findings", "review my changes"),
     "web_search": ("web search", "live web search", "live web", "internet search"),
+    "wiki_search": ("wikipedia search", "search wikipedia", "offline wikipedia"),
+    "wiki_read": ("read wikipedia", "wikipedia article", "wiki article"),
     "workspace_manifest_read": ("workspace manifest", "manifest", "project manifest"),
     "browser_open": ("browser open", "open browser", "browser session"),
     "browser_screenshot": ("browser screenshot", "screenshot browser"),
@@ -350,6 +355,7 @@ TOOL_FAMILY_ALIASES: dict[str, tuple[str, ...]] = {
     "python": ("python", "python runtime", "python sandbox", "execute python"),
     "todo": ("todo", "task list"),
     "web": ("web search", "live web search", "browse the web"),
+    "wikipedia": ("wikipedia", "offline wikipedia", "wikipedia articles"),
     "browser_use": ("browser tools", "headless browser", "playwright", "browser session"),
     "computer_use": ("computer tool", "computer use", "desktop control", "mouse and keyboard"),
     "code_intelligence": (

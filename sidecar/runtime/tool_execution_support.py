@@ -55,6 +55,22 @@ def number_turn_web_citations(
 
     return _number_turn_web_citations(runtime, tool_result, messages)
 
+
+def require_known_site(runtime: Any, call: Any, messages: list[dict[str, Any]]) -> None:
+    """A reading helper opens only sites its task or a web result names (JB-619)."""
+    if call.tool_id == "fetch_url":
+        from sidecar.ai.routing.helper_web_sources import require_known_site as _require
+
+        _require(runtime, call, messages)
+
+
+def note_web_result(runtime: Any, tool_result: Any) -> None:
+    if tool_result.tool_name in {"fetch_url", "web_search"}:
+        from sidecar.ai.routing.helper_web_sources import note_web_result as _note
+
+        _note(runtime, tool_result)
+
+
 __all__ = [
     "ApprovalRequest",
     "CMP_LOOP_INVALID_TOOL_CALL",
@@ -76,7 +92,9 @@ __all__ = [
     "cmd_exe_multiline_refusal",
     "escalate_out_of_root",
     "is_feature_flag_enabled",
+    "note_web_result",
     "number_turn_web_citations",
+    "require_known_site",
     "read_snapshot_from_metadata",
     "sanitize_tool_output",
     "scan_tool_arguments",

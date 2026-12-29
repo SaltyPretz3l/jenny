@@ -48,6 +48,7 @@ const awayDigestTool = require('./builtin/away-digest-tool');
 const jennyHelpTool = require('./builtin/jenny-help-tool');
 const listBuildTargetsTool = require('./builtin/list-build-targets-tool');
 const lspTool = require('./builtin/lsp-tool');
+const debugReadTool = require('./builtin/debug-read-tool');
 const browserTool = require('./builtin/browser-tool');
 
 function createDefaultRegistry(options = {}) {
@@ -58,6 +59,7 @@ function createDefaultRegistry(options = {}) {
   registry.registerTool(withManifestSchema(proposeGitActionTool));
   registry.registerTool(withManifestSchema(proposeCommandTool));
   registry.registerTool(withManifestSchema(proposeSessionTool));
+  registry.registerTool(withManifestSchema(require('./builtin/propose-helper-merge-tool'))); // row 286; helper-merge-tool-gate.js decides per turn
   registry.registerTool(withManifestSchema(completeSessionHandoffTool));
   registry.registerTool(withManifestSchema(sessionMessageTool));
   registry.registerTool(withManifestSchema(require('./builtin/message-helper-tool'))); // row 257 Wave 6: helpers only
@@ -67,6 +69,7 @@ function createDefaultRegistry(options = {}) {
   registry.registerTool(withManifestSchema(require('./builtin/view-picture-tool')));
   // Row 224 B6: read-only, flag-less listing of the project's build, run and test targets.
   registry.registerTool(withManifestSchema(listBuildTargetsTool));
+  registry.registerTool(withManifestSchema(debugReadTool)); // row 282; debug-read-tool-gate.js decides per turn
   // Row 224 C8c: read-only language-server questions, answered from the editor's own servers.
   registry.registerTool(withManifestSchema(lspTool));
   if (options.toolsWorktreeEnabled === true) {

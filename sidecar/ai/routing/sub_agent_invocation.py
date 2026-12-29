@@ -56,6 +56,7 @@ SUBAGENT_DEADLINE_EXCEEDED_MESSAGE = (
     "Sub-agent reached the parent turn deadline before producing an answer."
 )
 _BUDGET_COMPLETION_REASONS = frozenset({"budget_exhausted", "max_iterations_summary"})
+_CUT_OFF_MESSAGE = "The answer was cut off before it finished."
 # Re-exported: the contract helpers moved to delegation_contract.
 PARTIAL_ANSWER_PREFIX = _delegation_contract.PARTIAL_ANSWER_PREFIX
 build_delegation_contract_payload = _delegation_contract.build_delegation_contract_payload
@@ -240,6 +241,7 @@ READ_ONLY_DISABLED_TOOLS = (
     "subagent_run", "subagent_batch", "delegate",
     "worktree_create", "worktree_select", "worktree_delete", "memory",
     "report_findings",  # a card only the chat's owner sees: a helper's findings go in its report
+    "debug_read",  # the owner's paused debugger is read by the chat it sits beside (row 282)
 )
 
 
@@ -462,6 +464,7 @@ def _child_loop_runtime(  # noqa: PLR0913 - explicit isolated child runtime depe
         ),
         inference_admission=child_inference_admission,
         request_context=child_context,
+        auxiliary_ledger=parent_runtime.auxiliary_usage() if parent_runtime is not None else None,
     )
 
 
@@ -719,6 +722,8 @@ def _settle_child_response(
             error_message="Sub-agent returned a blank answer.",
             error_retryable=False,
         )
+    if plain_text_mode and completion_reason == "answer_cut_off":
+        return replace(base_result, status="partial", error_message=_CUT_OFF_MESSAGE)
     status = (
         "partial"
         if plain_text_mode

@@ -126,4 +126,4 @@ function buildContextFork(service, sessionId) {
   return { messages, rows: messages.length, omitted };
 }
 
-module.exports = { buildContextFork, forkEnabled };
+module.exports = { buildContextFork, forkEnabled, redactText };

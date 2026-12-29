@@ -178,12 +178,34 @@ function conversationMessage(row, { names, me }) {
   } else {
     out = projectMessage(row);
     if (!out) return null;
+    if (out.role === 'user' && typeof row.prompt_edited_at === 'string' && row.prompt_edited_at) out.edited = true;
   }
   if (author) {
     out.author_id = author;
     out.author_name = names.get(author) || '';
   }
   return out;
+}
+
+// The messages of a snapshot. Who ran a finished turn goes on its last reply that shows words.
+function conversationRows(messages, runningTurn, ctx) {
+  const rows = [];
+  const served = new Map();
+  const lastReply = new Map();
+  for (const source of list(messages, 100)) {
+    const row = conversationMessage(source, ctx);
+    if (row) rows.push(row);
+    const turn = isRecord(source) && source.role === 'assistant' && typeof source.turn_id === 'string' ? source.turn_id : '';
+    if (!turn) continue;
+    const member = ids.member(source.served_by);
+    if (member) served.set(turn, member);
+    if (row && row.role === 'assistant' && row.text) lastReply.set(turn, row);
+  }
+  for (const [turn, row] of lastReply) {
+    const member = served.get(turn);
+    if (member && turn !== runningTurn) row.ran_on = { name: ctx.names.get(member) || '', mine: member === ctx.me };
+  }
+  return rows;
 }
 
 function approvalRow(entry, parked, ctx) {
@@ -275,6 +297,7 @@ function threadView(thread, names) {
         author_name: names.get(authorId) || '',
         text: body(reply.text, 32000),
         at: stamp(reply.created_at),
+        ...(typeof reply.edited_at === 'string' && reply.edited_at ? { edited: true } : {}),
       };
     }).filter((reply) => reply.reply_id),
   };
@@ -293,7 +316,7 @@ function projectSnapshot(raw, ctx) {
   const out = {
     session: { session_id: ctx.sessionId, project_id: ctx.projectId, title: line(session.title, 240) },
     role: ctx.role,
-    messages: list(snap.messages, 100).map((row) => conversationMessage(row, ctx)).filter(Boolean),
+    messages: conversationRows(snap.messages, running ? active.turn_id : '', ctx),
     has_more: snap.has_more === true,
     active_turn: running ? { running: true, turn_id: ids.word(active.turn_id) } : { running: false },
     queue: list(snap.queue, 8).map((entry) => ({

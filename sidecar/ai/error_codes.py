@@ -76,6 +76,9 @@ CMP_TOOL_DATASET_REFUSED = "CMP-TOOL-0052"
 CMP_TOOL_DATASET_QUERY_FAILED = "CMP-TOOL-0053"
 # Row 252: read_file of an absolute path outside the project that no file access rule allows.
 CMP_TOOL_OUTSIDE_PROJECT_FILE = "CMP-TOOL-0054"
+# Row 288: offline Wikipedia (local kiwix-serve unavailable or invalid request/redirect).
+CMP_TOOL_WIKIPEDIA_UNAVAILABLE = "CMP-TOOL-0055"
+CMP_TOOL_WIKIPEDIA_INVALID = "CMP-TOOL-0056"
 CMP_MEMORY_FAILED = "CMP-MEM-0001"
 CMP_MEMORY_FINGERPRINT_CONFLICT = "CMP-MEM-0002"
 CMP_MEMORY_INVALID_KIND = "CMP-MEM-0003"

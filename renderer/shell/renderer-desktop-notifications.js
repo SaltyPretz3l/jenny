@@ -75,14 +75,6 @@
     return characters.length > maxChars ? characters.slice(0, maxChars).join('') + '…' : normalized;
   }
 
-  function firstLine(value) {
-    var lines = String(value == null ? '' : value).split(/\r?\n/);
-    for (var i = 0; i < lines.length; i += 1) {
-      if (lines[i].trim()) return lines[i];
-    }
-    return '';
-  }
-
   function flag(value, fallback) {
     return typeof value === 'boolean' ? value : fallback;
   }
@@ -109,8 +101,12 @@
     };
   }
 
+  function stringUtils() {
+    return globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null);
+  }
+
   function isPrimarySession(sessions, sessionId) {
-    var utils = globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null);
+    var utils = stringUtils();
     return Boolean(utils && typeof utils.isPrimarySessionId === 'function' && utils.isPrimarySessionId(sessions, sessionId));
   }
 
@@ -301,7 +297,7 @@
             title: jennyTitle || jt('notifications.toast.replyReady', 'Reply ready'),
             body: sessionTitle,
           };
-          var preview = clip(firstLine((message && message.content) || payload.content), PREVIEW_MAX_CHARS);
+          var preview = clip(stringUtils().markdownPreviewLine((message && message.content) || payload.content), PREVIEW_MAX_CHARS);
           if (preview) candidate.preview = preview;
           if (jenny && turn === 'wake') candidate.group = 'updates';
           return emit(candidate);

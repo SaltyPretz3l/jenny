@@ -281,7 +281,7 @@ test('customBuild reaches both card shapes only for llama-server with a runtime 
   assert.equal(build(ownerEntry({ runtimePath: '', runtimeBuild: 10683 })), 0);
   assert.equal(build(ownerEntry({ runtimeBuild: 10683 })), 0);
   assert.equal(build(ownerEntry({ engine: 'ollama', runtimePath: FORK, runtimeBuild: 10683 })), 0);
-  assert.equal(build(ownerEntry({ runtimePath: FORK, runtimeBuild: 10683 }), { enabled: false }), 0);
+  assert.equal(build(ownerEntry({ runtimePath: FORK, runtimeBuild: 10683 }), { enabled: false }), 10683, 'a GGUF only llama-server can run uses it while the managed server is off');
   assert.equal(mergeCards({ installed: [PROJECTION] })[0].customBuild, 0);
 });
 

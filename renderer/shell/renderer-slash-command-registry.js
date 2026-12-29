@@ -120,6 +120,8 @@
         requiresSession: config.requiresSession === undefined ? action !== 'attach' : config.requiresSession !== false,
         // Row 90: listed only while the Jenny chat is current (the handler still refuses a typed one elsewhere).
         primaryOnly: config.primaryOnly === true,
+        // Its feature flag: off, it is not listed (the handler says why it does nothing).
+        featureFlag: String(config.featureFlag || ''),
         action,
         skill,
         clearPolicy: action === 'attach' || config.clearPolicy === 'never' ? 'never' : 'on_success',
@@ -139,7 +141,8 @@
       const currentSessionId = String(state.currentSessionId || '').trim();
       const hasSession = Boolean(currentSessionId);
       const isPrimary = isPrimarySessionId(state.sessions, currentSessionId);
-      return [...commands.entries()].filter(([, entry]) => !entry.primaryOnly || isPrimary).map(([name, entry]) => {
+      return [...commands.entries()].filter(([, entry]) => (!entry.primaryOnly || isPrimary)
+        && (!entry.featureFlag || state.features?.featureFlags?.[entry.featureFlag] !== false)).map(([name, entry]) => {
         const available = !entry.requiresSession || hasSession;
         return {
           name,
@@ -360,6 +363,11 @@
     // Row 60 W4: Jenny drafts a handoff note, the user edits it, a linked chat starts from it.
     registry.register('/handoff', jt('composer.slash.handoffDescription', 'Continue in a new chat with a handoff note'),
       config.handoffHandler || unavailable);
+    // Row 281: Save what worked in this personal chat as a reusable skill.
+    if (typeof config.saveSkillHandler === 'function') {
+      registry.register('/save-skill', jt('composer.slash.saveSkillDescription', 'Save what worked in this chat as a skill'),
+        config.saveSkillHandler, { featureFlag: 'save_skill' });
+    }
     // Memory v2 (row 58 W1): explicit user memory commands; the project comes from the chat.
     registry.register('/remember', jt('composer.slash.rememberDescription', 'Ask Jenny to remember something'),
       config.rememberHandler || unavailable, { action: 'insert' });

@@ -37,7 +37,7 @@ test('Test review renders discovered prompts with required argument stars and es
   h.controller.bind(); await flush();
   const drawer = openDrawer(h, 'details');
   drawer.querySelector('[data-mcp-servers-action="test"]').click(); await flush();
-  assert.match(drawer.textContent, /2 discovered prompt\(s\)/);
+  assert.ok([...drawer.querySelectorAll('h3')].some(heading => heading.textContent === 'Prompts 2'));
   assert.ok([...drawer.querySelectorAll('code')].some(code => code.textContent === '<prompt>(feature*, optional)'));
   assert.ok([...drawer.querySelectorAll('code')].some(code => code.textContent === 'plain()'));
   assert.equal(drawer.querySelector('prompt'), null);
@@ -139,7 +139,7 @@ test('pending Review opens one drawer for inspection and approval', async (t) =>
   trigger.click();
   let drawer = h.dom.window.document.getElementById('mcpServerDetailsDrawer');
   assert.equal(drawer.hidden, false);
-  assert.match(drawer.textContent, /Trust review/);
+  assert.match(drawer.querySelector('.mcp-overview').textContent, /Review required.*Test the connection to see its tools/);
   assert.equal(drawer.querySelector('[data-mcp-servers-action="approve"]').disabled, true);
   drawer.querySelector('[data-mcp-servers-action="test"]').click();
   await flush();
@@ -214,7 +214,7 @@ test('approved switch uses inv-toggle-change and removal uses shared danger conf
   assert.equal(h.dom.window.document.activeElement.dataset.invToggle, toggle.dataset.invToggle);
   h.extensionsCard.querySelector('[data-mcp-servers-action="details"]').click();
   const drawer = h.dom.window.document.getElementById('mcpServerDetailsDrawer');
-  assert.match(drawer.textContent, /Approved tool surface/);
+  assert.match(drawer.querySelector('[data-mcp-next-step]').textContent, /Its tools are approved\. Turn the connection on/);
   assert.match(drawer.textContent, new RegExp('a{64}'));
   assert.match(drawer.textContent, new RegExp('b{64}'));
   assert.match(drawer.textContent, /2026-08-17/);
@@ -469,7 +469,7 @@ test('the preset line is Windows-only, Add-only, and a blank Add carries no hidd
   assert.deepEqual(h.calls[0], ['create', { server: { name: 'docs', transport: 'stdio', command: 'node', args: [] } }]);
 });
 
-test('review tags read-only claims and the switch sends a pending row back to review', async (t) => {
+test('review groups tools by their read-only claim and the switch sends a pending row back to review', async (t) => {
   const h = harness(t, { initialState: discovery({ servers: [pendingServer()] }), bridge: {
     testServer: async () => ({ ok: true, tool_count: 2, tools_digest: 'b'.repeat(64),
       tools: [{ name: 'forecast', description: 'Get a forecast', schema_digest: 'c'.repeat(64), read_only_claim: true },
@@ -480,12 +480,11 @@ test('review tags read-only claims and the switch sends a pending row back to re
   openDrawer(h, 'details').querySelector('[data-mcp-servers-action="test"]').click();
   await flush();
   const drawer = h.dom.window.document.getElementById('mcpServerDetailsDrawer');
-  assert.match(drawer.textContent, /1 of 2 tools claim to be read-only/);
-  const claims = drawer.querySelectorAll('.mcp-tool-claim');
-  assert.equal(claims.length, 1);
-  assert.equal(claims[0].textContent, 'read-only');
-  assert.equal(claims[0].parentElement.querySelector('strong').textContent, 'forecast');
-  assert.equal(drawer.querySelector('.mcp-approval-row').closest('section').querySelector('h3').textContent, 'Approval');
+  const group = (kind) => drawer.querySelector(`[data-mcp-tool-group="${kind}"]`);
+  const names = (kind) => [...group(kind).querySelectorAll('.mcp-tool-row strong')].map((node) => node.textContent);
+  assert.deepEqual([names('other'), names('read-only')], [['alert'], ['forecast']]);
+  assert.equal(group('read-only').querySelector('h3').textContent, 'Read-only, says the server 1');
+  assert.ok(group('read-only').querySelector('.mcp-approval-row'), 'the switch sits with the tools it affects');
   const toggle = drawerSwitch(h);
   assert.equal(toggle.getAttribute('role'), 'switch');
   assert.equal(toggle.getAttribute('aria-checked'), 'false');
@@ -493,7 +492,7 @@ test('review tags read-only claims and the switch sends a pending row back to re
   await flush();
   assert.deepEqual(h.calls.find((call) => call[0] === 'update'), ['update', { name: 'weather', server: {
     name: 'weather', transport: 'stdio', command: 'weather-mcp', args: ['--stdio'], read_only_auto_allow: true } }]);
-  assert.match(h.dom.window.document.getElementById('mcpServerDetailsDrawer').textContent, /Run an inspection/);
+  assert.match(h.dom.window.document.getElementById('mcpServerDetailsDrawer').textContent, /Test the connection to see its tools/);
 });
 
 test('approved remote rows show the stored switch and flip it with the opaque credential reference', async (t) => {

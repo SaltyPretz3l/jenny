@@ -319,6 +319,68 @@ test('staged: a conversation\'s files outlive its view; an upload under way fini
   assert.equal(staged({ teamId: 'team_h', key: 'sess_1' }).s.count(), 0);
 });
 
+test('staged: Mark up on a held file swaps the upload, keeps the marks for the next view, and ends with the file', async (t) => {
+  t.after(() => attach.forgetTeam('team_h'));
+  const asked = [];
+  const made = [];
+  const revoked = [];
+  const saved = { controller: globalThis.rendererPictureMarkupController, create: URL.createObjectURL, revoke: URL.revokeObjectURL };
+  globalThis.rendererPictureMarkupController = { markUpBlob: (request) => { asked.push(request); return Promise.resolve(true); } };
+  URL.createObjectURL = () => { made.push('blob:jenny/' + (made.length + 1)); return made.at(-1); };
+  URL.revokeObjectURL = (url) => revoked.push(url);
+  t.after(() => { globalThis.rendererPictureMarkupController = saved.controller; URL.createObjectURL = saved.create; URL.revokeObjectURL = saved.revoke; });
+  const view = staged({ teamId: 'team_h', key: 'sess_mark' });
+  const chip = () => parse(view.s.trayHtml());
+  const control = () => chip().querySelector('[data-project-action="attach-markup"]');
+  const uploadId = () => chip().querySelector('.attachment-chip').dataset.teamUpload;
+  const done = { blob: new Blob([bytes(3)], { type: 'image/jpeg' }), name: 'Picture.jpg', mimeType: 'image/jpeg', marks: [{ type: 'cover' }] };
+  view.s.add([{ name: 'shot.png', type: 'image/png', bytes: bytes(2) }]);
+  await flush();
+  assert.equal(control().getAttribute('aria-label'), 'Mark up shot.png');
+  view.s.markUp(uploadId(), control());
+  const first = uploadId();
+  const original = asked[0].blob;
+  assert.equal(view.uploads.length, 0, 'JB-662: held until the ask');
+  const early = view.s.release();
+  await flush();
+  await asked[0].onDone(done); // the first upload is still under way
+  await flush();
+  assert.equal(await early, false, 'the ask that was waiting for it does not go');
+  assert.deepEqual([view.cancelled, view.s.blockReason(), view.s.ids()], [[first], '', []]);
+  const ready = view.s.release();
+  assert.equal(view.s.blockReason(), 'Waiting for 1 file to finish uploading');
+  view.uploads[0].resolve({ ok: true, attachment: { id: 'att_bare' } }); // the old one finishes late
+  await flush();
+  assert.deepEqual([view.uploads[1].file.name, view.uploads[1].file.type, view.uploads[1].file.bytes.byteLength, view.uploads[1].file.upload_id === first], ['Picture.jpg', 'image/jpeg', 3, false]);
+  view.uploads[1].resolve({ ok: true, attachment: { id: 'att_covered' } });
+  assert.equal(await ready, true);
+  assert.deepEqual([view.s.ids(), view.s.release()], [['att_covered'], null]);
+  view.s.stop();
+  const next = staged({ teamId: 'team_h', key: 'sess_mark' });
+  const again = parse(next.s.trayHtml());
+  next.s.markUp(again.querySelector('.attachment-chip').dataset.teamUpload, again.querySelector('[data-project-action="attach-markup"]'));
+  assert.deepEqual([asked[1].blob === original, asked[1].name, asked[1].marks], [true, 'shot.png', [{ type: 'cover' }]]);
+  await asked[1].onDone(null); // every mark removed
+  await flush();
+  const back = parse(next.s.trayHtml());
+  assert.deepEqual([back.querySelector('.attachment-chip-name').textContent, back.querySelector('[data-project-action="attach-start-over"]'), next.s.ids()], ['shot.png', null, []]);
+  void next.s.release();
+  await flush();
+  assert.equal(view.uploads.at(-1).file.name, 'shot.png'); // a held file keeps the upload call it was added with
+  attach.forgetTeam('team_h');
+  assert.deepEqual([asked[1].isShown(), revoked.length], [false, made.length]);
+});
+
+test('staged: a chip has a pencil only where its view asks for it (the reply box in a side thread does not)', () => {
+  const saved = globalThis.rendererPictureMarkupController;
+  globalThis.rendererPictureMarkupController = { markUpBlob: async () => true };
+  const file = { uploadId: 'up1', name: 'a.png', type: 'image/png', size: 2, blob: new Blob([bytes(2)]), url: '', state: 'ready' };
+  try {
+    assert.equal(attach.chipHtml(file, { attr: 'thread-action' }).includes('attach-markup'), false);
+    assert.equal(attach.chipHtml(file, { markUp: true }).includes('attach-markup'), true);
+  } finally { globalThis.rendererPictureMarkupController = saved; }
+});
+
 test('staged: at most eight conversations are kept; the oldest goes with its uploads cancelled; a team let go drops its lists', async (t) => {
   t.after(() => attach.forgetTeam('team_h'));
   const views = [];

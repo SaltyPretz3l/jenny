@@ -166,6 +166,7 @@ def test_a_clean_tracked_sensitive_file_is_never_fetched_from_head(tmp_path: Pat
         preimages={},
         run_git=run_git,
         diff_id_prefix="scripted:test",
+        clock=lambda: 0.0,  # a busy PC must not use up the one second a real run gets
     )
 
     by_path = {str(diff["path"]): diff for diff in diffs.diffs}
@@ -234,7 +235,7 @@ def _build_untracked(
         preimages={},
         run_git=lambda args: _run_git_raw(args, cwd=repo.resolve(), workspace=guard),
         diff_id_prefix="scripted:test",
-        **({"clock": clock} if clock is not None else {}),
+        clock=clock or (lambda: 0.0),
     )
 
 

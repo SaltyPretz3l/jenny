@@ -190,6 +190,20 @@ test('palette attach sets the chip without touching the composer draft', () => {
   assert.deepEqual(attached, h.skill);
   assert.equal(h.chatInput.value, 'please review the auth refactor');
   assert.equal(h.host.classList.contains('hidden'), false);
+  assert.notEqual(h.doc.activeElement, h.chatInput);
+  attachSkillInvocation({ state: h.state, skill: h.skill, document: h.doc, focus: true });
+  assert.equal(h.doc.activeElement, h.chatInput);
+});
+
+test('attaching from outside the composer has it draw the tray that holds the chip', () => {
+  const h = chipHarness();
+  h.host.remove();
+  let pendingAtDraw = null;
+  const slash = createSendSlashDispatch({ state: h.state, registry: h.registry, chatInput: h.chatInput,
+    renderComposerState: () => { pendingAtDraw = composerState.getPendingSkillInvocation(h.state); } });
+  attachSkillInvocation({ state: h.state, skill: h.skill, document: h.doc, focus: true });
+  assert.equal(pendingAtDraw?.id, h.skill.id);
+  slash.dispose();
 });
 
 test('a pending skill belongs to the session that attached it and the chip follows a switch', () => {

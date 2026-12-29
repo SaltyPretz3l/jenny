@@ -3,8 +3,9 @@
 const { API_VERSION } = require('./sidecar-client');
 const { isPrimaryRole } = require('./primary-session');
 const { resolvePrimaryHandoffScope } = require('./primary-handoff-scope');
-const { requestRuntimeInference } = require('./backend-runtime-inference');
+const { isBusyRefusal, requestRuntimeInference } = require('./backend-runtime-inference');
 const { prepareSessionHistoryRequest } = require('./backend-chat-stream');
+const { LOCKDOWN_REMOTE_ENGINE } = require('./session-lockdown-gate');
 
 const HANDOFF_TIMEOUT_MS = 120_000;
 const SIDECAR_ERROR_REASONS = new Set(['no_history', 'generation_failed', 'note_invalid']);
@@ -64,6 +65,14 @@ async function generateHandoffNote(service, sessionId, options = {}) {
     }, { sessionId: normalizedSessionId, timeoutMs: HANDOFF_TIMEOUT_MS, consumeResult, stack: prepared.stack });
   } catch (error) {
     const detail = String(error?.message || error || '').slice(0, 300);
+    if (error?.reason === LOCKDOWN_REMOTE_ENGINE) {
+      log('WARN', { reason: 'session_offline_lockdown' });
+      return { ok: false, reason: 'session_offline_lockdown' };
+    }
+    if (isBusyRefusal(error)) {
+      log('WARN', { reason: 'session_busy' });
+      return { ok: false, reason: 'session_busy' };
+    }
     log('WARN', { reason: 'request_failed', detail });
     return { ok: false, reason: 'request_failed', detail };
   }

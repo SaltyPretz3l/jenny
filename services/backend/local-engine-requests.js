@@ -126,6 +126,11 @@ function resolveSkillInvocation(service, invocation, sessionKey = '') {
 // Force local inference: the model and engine every inference for a chat must
 // use instead of the chat's own pick, or null when the mode is off. Throws the
 // user-facing reason when the forced route is not usable.
+// The composer names this refusal (application-service.js); the words here go to the log.
+function forceLocalRefusal(message) {
+  return Object.assign(new Error(message), { code: 'FORCE_LOCAL_UNUSABLE', submissionOutcome: 'rejected', retryable: false });
+}
+
 async function resolveForcedLocalRoute(service, { hasImageAttachments = false } = {}) {
   const offlineIntelligence = service.offlineIntelligenceService;
   // getState() lists the local model catalog (a sidecar models.list round trip,
@@ -141,10 +146,10 @@ async function resolveForcedLocalRoute(service, { hasImageAttachments = false } 
   const offlineState = await offlineIntelligence.getState();
   if (offlineState.mode !== 'local_only') return null;
   if (!offlineState.preferredLocalModel) {
-    throw new Error('Force local inference requires a model selected in Model Library.');
+    throw forceLocalRefusal('Force local inference requires a model selected in Model Library.');
   }
   if (offlineState.localCatalog?.available !== true || !offlineState.localChatReady) {
-    throw new Error(
+    throw forceLocalRefusal(
       String(offlineState.unavailableReason || 'Forced local inference is unavailable right now.')
     );
   }
@@ -158,7 +163,7 @@ async function resolveForcedLocalRoute(service, { hasImageAttachments = false } 
   }
   const engineType = String(offlineState.selectedLocalEngineType || '').trim().toLowerCase();
   if (!LOCAL_INFERENCE_ENGINE_TYPES.has(engineType)) {
-    throw new Error('Force local inference blocked a model without a verified local inference provider.');
+    throw forceLocalRefusal('Force local inference blocked a model without a verified local inference provider.');
   }
   return { model: String(offlineState.preferredLocalModel || '').trim(), engineType };
 }
@@ -285,6 +290,8 @@ async function prepareLocalEngineChatRequest(service, {
     ...handoffFields,
     ...(normalizedApplicationTurn ? { applicationTurn: normalizedApplicationTurn } : {}),
     ...(options?.remoteControl === true ? { remoteControl: true } : {}),
+    // Any paired phone, Full control included (`remoteControl` leaves those out): row 282 keeps the debugger from it.
+    ...(options?.remoteDevice === true ? { remoteDevice: true } : {}),
   };
 }
 

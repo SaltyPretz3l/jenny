@@ -584,6 +584,7 @@ module.exports = {
   MIME_TO_IMAGE_EXTENSION,
   VIDEO_EXTENSION_TO_MIME: videoGroup.VIDEO_EXTENSION_TO_MIME,
   createAttachmentId,
+  imageMimeTypeFromBytes,
   inferMimeTypeFromPath,
   normalizeRootDir,
 };

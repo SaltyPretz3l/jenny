@@ -17,7 +17,7 @@ def coerce_optional_int(value: Any) -> int | None:
 def coerce_non_negative_int(value: Any) -> int:
     try:
         parsed = int(value or 0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):  # OverflowError: Infinity (JB-607)
         return 0
     return max(parsed, 0)
 

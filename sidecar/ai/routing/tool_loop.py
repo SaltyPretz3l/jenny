@@ -30,6 +30,7 @@ from sidecar.ai.error_codes import (
     CMP_LOOP_INVALID_TOOL_CALL,
     CMP_LOOP_TOOL_INPUT_VALIDATION,  # noqa: F401
     CMP_LOOP_TOOL_INTERRUPTED,  # noqa: F401
+    CMP_TOOL_CAP_EXCEEDED,  # noqa: F401
     CMP_TOOL_POLICY_DENIED,  # noqa: F401
 )
 from sidecar.ai.feature_flags import (
@@ -54,6 +55,7 @@ from sidecar.ai.routing import (  # noqa: F401
     tool_loop_wind_down,
     user_steers,
     verify_after_write,
+    wikipedia_search_limit,
     write_progress,
 )
 from sidecar.ai.routing.auto_checkpoint import maybe_create_auto_checkpoint  # noqa: F401

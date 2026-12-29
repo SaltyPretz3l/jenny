@@ -324,8 +324,8 @@ function openFixture(name) {
   return new ElectronSessionStore(path.join(root, 'sessions.json'), { sessionJournal: true });
 }
 
-test('the v31 fixture loads its journaled team_message row and its chat status and pin; no other chat has them', () => {
-  const store = openFixture('userdata-v31-current');
+test('the v32 fixture loads its journaled team_message row and its chat status and pin; no other chat has them', () => {
+  const store = openFixture('userdata-v32-current');
   assert.equal(store.hasPendingMigrations(), false);
   const second = store.getSession('sess_v23_second');
   const row = second.messages[2];

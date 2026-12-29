@@ -338,19 +338,17 @@ test('junk input builds an empty inbox instead of throwing', () => {
 
 test('the argument preview is bounded, and the clip says how much it hid in the transcript card\'s words', () => {
   const command = 'python scripts/refresh.py ' + 'x'.repeat(500);
-  const inbox = build({
+  const show = (text) => build({
     sessions: [session('s1')],
-    pendingToolApprovals: approvalMap([liveApproval({ input: { command } })]),
-  });
-  const row = inbox.rows[0];
+    pendingToolApprovals: approvalMap([liveApproval({ input: { command: text } })]),
+  }).rows[0];
+  const row = show(command);
   assert.equal(row.preview.startsWith('python scripts/refresh.py '), true);
   assert.equal(row.preview.length < 300, true, 'a 500-character payload is not a 500-character row');
   assert.match(row.preview, /… \(\+\d+ more chars\)$/, 'the clip names the hidden length');
-  const short = build({
-    sessions: [session('s1')],
-    pendingToolApprovals: approvalMap([liveApproval({ input: { command: 'ls  -la\n\n/tmp' } })]),
-  }).rows[0];
-  assert.equal(short.preview, 'ls -la /tmp', 'a short payload is shown whole, on one line');
+  // sanitizeToolInput's cut of a much longer command: how much it hid is not known here.
+  assert.match(show(`${'x'.repeat(512)}...`).preview, /^x+…$/);
+  assert.equal(show('ls  -la\n\n/tmp').preview, 'ls -la /tmp', 'a short payload is shown whole, on one line');
 });
 
 test('an approval row carries the backend\'s scope and consequence, and a stated reason outranks the consequence', () => {

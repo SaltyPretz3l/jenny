@@ -158,7 +158,7 @@
       const helperSessionId = String(options.helperSessionId || '').trim();
       const inPane = () => sid === String(state.currentSessionId || '').trim() || (state.panes?.panes || []).some((pane) => pane?.sessionId === sid);
       const onUnavailable = () => { if (!disposed && inPane()) openList({ sessionId: sid }); }; // pruned, or its read failed
-      if (helperSessionId && inPane() && openHelper({ sessionId: sid, helperSessionId, origin: options.origin || 'helpers', onUnavailable }) === true) return true;
+      if (helperSessionId && inPane() && openHelper({ sessionId: sid, helperSessionId, origin: options.origin || 'helpers', view: options.view, onUnavailable }) === true) return true;
       const targetId = String(id || options.taskId || '').trim();
       const hit = targetId ? readHelpers(sid).find((row) => row.id === targetId) || list?.find(targetId) : null;
       return hit ? openRow(hit, sid, options.origin || 'helpers') : openList({ ...options, sessionId: sid });
@@ -536,14 +536,14 @@
   // card is drawn in the chat. Only the panes showing that chat are asked (pane 0 when none does, as before); false when
   // none of their monitors has that delegation. A `helperSessionId` target (a helper with no delegation in the chat's messages, row 257 2C)
   // opens on that helper's own session through the first of those monitors; the read is asynchronous, so the answer is only that one took it.
-  function openHelperRun({ doc, panes, sessionId, key, childKey, helperSessionId, origin = 'helpers', opener, onUnavailable }) {
+  function openHelperRun({ doc, panes, sessionId, key, childKey, helperSessionId, origin = 'helpers', opener, view, onUnavailable }) {
     const monitors = doc?.defaultView?.rendererSubagentMonitors;
     if (typeof monitors?.get !== 'function') return false;
     const showing = (Array.isArray(panes) ? panes : []).map((entry, index) => (entry?.sessionId === sessionId ? index : -1)).filter((index) => index >= 0);
     const ordered = (showing.length ? showing : [0]).map((paneId) => monitors.get(paneId));
     if (helperSessionId) {
       const bySession = ordered.find((entry) => typeof entry?.openHelperSession === 'function');
-      if (bySession) void Promise.resolve(bySession.openHelperSession(String(helperSessionId), { origin, opener })).then((ok) => { if (ok === false) onUnavailable?.(); });
+      if (bySession) void Promise.resolve(bySession.openHelperSession(String(helperSessionId), { origin, opener, view })).then((ok) => { if (ok === false) onUnavailable?.(); });
       return Boolean(bySession);
     }
     const controller = ordered.find((entry) => entry?.open?.(String(key || ''), null, { origin }) === true);

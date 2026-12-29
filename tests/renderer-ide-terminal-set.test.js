@@ -400,6 +400,9 @@ test('openTaskTerminal always starts the panel with an explicit place: start_fol
   h.set.panelFor('terminal-2').state.sessionId = '';
   await h.set.openTaskTerminal(undefined, { place: 'elsewhere' });
   assert.deepEqual(h.calls.starts[2].opts, { place: '' }, 'only the closed word start_folder is passed on');
+  h.set.panelFor('terminal-2').state.sessionId = '';
+  await h.set.openTaskTerminal(undefined, { cwd: 'build/out' });
+  assert.deepEqual(h.calls.starts[3].opts, { place: '', cwd: 'build/out' }, 'a program starts in its own folder');
 });
 
 test('a false task start exposes the panel failure through lastTaskStartFailure, and the next call resets it', async () => {

@@ -668,11 +668,8 @@ function createRuntimeShutdownController({
     try { getBackendService()?.memoryPurgeReconcile?.dispose?.(); } catch (_error) { /* best effort only */ }
     try { getBackendService()?.conversationIndexPump?.dispose?.(); } catch (_error) { /* best effort only */ }
     // Row 41: stop the catalog scheduler and its embedding server first.
-    try {
-      await runShutdownStage('semantic_catalog', async () => { getBackendService()?.performance?.dispose?.(); getBackendService()?.semanticCatalogService?.dispose?.(); }, signal);
-    } catch (_error) {
-      // runShutdownStage already logged the failure
-    }
+    try { await runShutdownStage('semantic_catalog', async () => { getBackendService()?.performance?.dispose?.(); getBackendService()?.semanticCatalogService?.dispose?.(); }, signal); } catch (_error) { /* the stage logged it */ }
+    try { await runShutdownStage('offline_wikipedia', () => getBackendService()?.offlineWikipedia?.shutdown?.(), signal); } catch (_error) { /* the stage logged it */ }
     try { await runShutdownStage('browser_use', () => getBackendService()?.toolExecutor?.browserUse?.dispose?.(), signal); } catch (_error) { /* the stage logged it */ }
     // Row 196: let go of every key and button and stop the watch, before the Live tab's stage stops the shared helper.
     try { await runShutdownStage('computer_use', () => getBackendService()?.toolExecutor?.computerUse?.dispose?.(), signal); } catch (_error) { /* the stage logged it */ }
@@ -791,6 +788,7 @@ function createRuntimeShutdownController({
       getBackendService()?.memoryPurgeReconcile?.dispose?.();
       getBackendService()?.conversationIndexPump?.dispose?.();
       getBackendService()?.semanticCatalogService?.dispose?.();
+      getBackendService()?.offlineWikipedia?.dispose?.();
     } catch (_error) {
       // best effort only
     }

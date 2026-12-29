@@ -17,6 +17,7 @@
       'post-to-team': '<path d="M3 8h9M8.5 4.5 12 8l-3.5 3.5"></path>',
       edit: '<path d="M11.5 2.5 13.5 4.5 5 13 2 13.5 2.5 10.5Z"></path><path d="M10 4 12 6"></path>',
       branch: '<path d="M4 2v3.5a3.5 3.5 0 0 0 3.5 3.5H12"></path><path d="M8.5 5.5 12 9l-3.5 3.5"></path><path d="M4 14V2"></path>',
+      bookmark: '<path d="M4.5 2.5h7v11L8 10.75 4.5 13.5Z"></path>',
       regenerate: '<path d="M13 8a5 5 0 1 1-1.43-3.49"></path><path d="M13 3v3.5H9.5"></path>',
     };
     function renderMessageActionIcon(action) {
@@ -54,7 +55,7 @@
         return '';
       }
       const disabled = config.enabled === false;
-      const description = describeAction(action);
+      const description = action === 'bookmark' ? globalThis.rendererChatMessageActionBindings.bookmarkLabel(config.on) : describeAction(action);
       const reason = String((config && config.reason) || '').trim();
       const ariaLabel = disabled && reason
         ? `${description} (${reason})`
@@ -87,6 +88,7 @@
         ariaLabel,
         title: tooltip,
         disabled: Boolean(disabled),
+        ariaPressed: action === 'bookmark' ? config.on : undefined,
         attrs: disabled ? { 'aria-disabled': 'true' } : undefined,
         trustedHtml: `${renderMessageActionIcon(action)}${word ? `<span class="chat-hover-action-word">${escapeHtml(word)}</span>` : ''}`,
       });
@@ -95,7 +97,9 @@
     function renderMessageHoverRow(message, actionOptions, metaLabel, shortMetaLabel) {
       // Pin to board (row 150 slice C5): the model is told only while the `project_boards` flag is on.
       const pinOn = globalThis.rendererChatMessageActionBindings?.pinEnabled?.() === true;
-      const actionModel = buildMessageActionModel(message, pinOn ? { ...actionOptions, pinToBoard: true } : actionOptions);
+      const bookmarked = globalThis.rendererChatMessageActionBindings?.bookmarkState?.(message);
+      const marked = typeof bookmarked === 'boolean' ? { ...actionOptions, bookmarked } : actionOptions;
+      const actionModel = buildMessageActionModel(message, pinOn ? { ...marked, pinToBoard: true } : marked);
       const unsavedReplyNotice = typeof unsavedReplyActions.renderUnsavedReplyNotice === 'function'
         ? unsavedReplyActions.renderUnsavedReplyNotice(message, actionModel)
         : '';
@@ -114,12 +118,12 @@
       // Post to Team (row 175 D5): on a Jenny answer only; the bindings say whether it is usable now, or null while Team is off.
       const toTeam = message.role === 'assistant' && actionModel.actions.copy?.visible ? globalThis.rendererChatMessageActionBindings?.postToTeamState?.(message) : null;
       const shown = toTeam ? { ...actionModel.actions, 'post-to-team': toTeam } : actionModel.actions;
-      const actions = ['edit', 'branch', 'regenerate', 'copy', 'pin', 'post-to-team', 'elaborate']
+      const actions = ['edit', 'branch', 'regenerate', 'copy', 'pin', 'post-to-team', 'elaborate', 'bookmark']
         .map((action) => renderMessageActionButton(message, action, shown[action]))
         .join('');
 
       return `${unsavedReplyNotice}
-        <div class="chat-hover-row" data-hover-row="true" data-message-id="${escapeHtml(message.id)}">
+        <div class="chat-hover-row" data-hover-row="true"${actionModel.actions.bookmark?.on ? ' data-bookmarked="true"' : ''} data-message-id="${escapeHtml(message.id)}">
           ${meta}
           <div class="chat-hover-actions">
             ${actions}

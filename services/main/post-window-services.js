@@ -18,6 +18,7 @@ function createPostWindowServiceStarters({
   pdfAddon,
   imageEngine,
   wireSemanticCatalog,
+  sendBridgeEvent = () => {},
   log = () => {},
 }) {
   // Each of these is optional: one that throws must not stop the others or the backend start after them.
@@ -37,6 +38,9 @@ function createPostWindowServiceStarters({
     guarded('image_engine', () => imageEngine.start());
     guarded('command_sandbox', () => void backendService.commandSandbox.start().catch(() => {}));
     guarded('semantic_catalog', () => wireSemanticCatalog());
+    // Row 288: with its flag off nothing is loaded.
+    guarded('offline_wikipedia', () => backendService.featureFlags?.offline_wikipedia === true
+      && require('./offline-wikipedia-wiring').startOfflineWikipedia({ service: backendService, sendBridgeEvent, log }));
   }
 
   let sidecarIdleWorkersStarted = false;

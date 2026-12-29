@@ -573,3 +573,21 @@ test('Show in folder and Open report what happened; a pan drag paints once per f
   h.click('edit'); stage.dispatchEvent(new h.dom.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 120, clientY: 70 }));
   assert.equal(h.doc.querySelector('.image-viewer-menu').style.getPropertyValue('inset-inline-start'), '120px');
 });
+
+test('Mark up and Start over show only for a waiting picture that offers them, and close the viewer first', async (t) => {
+  const h = harness(); t.after(() => h.viewer.dispose());
+  const ran = [];
+  const entry = () => h.doc.querySelector('.image-viewer-markup-entry');
+  const button = (action) => h.doc.querySelector(`[data-image-viewer-action="${action}"]`);
+  await h.viewer.open({ items: [{ kind: 'source', src: source, title: 'a.png' }] }); h.load();
+  assert.equal(entry().hidden, true);
+  h.viewer.close();
+  const markup = { open: () => ran.push(['open', Boolean(h.doc.getElementById('imageViewer'))]), startOver: null };
+  await h.viewer.open({ items: [{ kind: 'source', src: source, title: 'a.png', markup }] }); h.load();
+  assert.deepEqual([entry().hidden, button('markup').hidden, button('start-over').hidden], [false, false, true]);
+  h.click('markup');
+  assert.deepEqual(ran, [['open', false]]);
+  await h.viewer.open({ items: [{ kind: 'source', src: source, title: 'a.png', markup: { ...markup, startOver: () => ran.push(['over']) } }] }); h.load();
+  h.click('start-over');
+  assert.deepEqual(ran.at(-1), ['over']);
+});

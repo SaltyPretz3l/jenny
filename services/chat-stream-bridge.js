@@ -32,6 +32,7 @@ function createChatStreamBridge({
   log = () => {},
   usageHistory = null,
   takeInferencePerformance = () => null,
+  parentSessionOf = () => '', // the chat a helper session works for (row 166), '' for a chat
   now = () => Date.now(),
   setCoalesceTimer = (fn, ms) => setTimeout(fn, ms),
   clearCoalesceTimer = (handle) => clearTimeout(handle),
@@ -222,6 +223,7 @@ function createChatStreamBridge({
     ) {
       const usageMetadata = buildUsageMetadata(payload, type, stats, timestampMs);
       try { const perf = takeInferencePerformance(usageMetadata.streamId); if (perf) usageMetadata.inferencePerformance = perf; } catch (_error) { /* telemetry never blocks usage recording */ }
+      try { const parent = parentSessionOf(usageMetadata.sessionId); if (parent) usageMetadata.parentSessionId = parent; } catch (_error) { /* unknown parent: the row still counts on its own */ }
       const terminalUsage = payload.usage && typeof payload.usage === 'object'
         && !Array.isArray(payload.usage)
         ? payload.usage

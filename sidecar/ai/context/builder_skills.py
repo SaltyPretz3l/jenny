@@ -440,6 +440,7 @@ class _BuilderSkillsMixin:
                     when_to_use,
                     allowed_tools,
                     always,
+                    auto_index,
                 ) = _extract_frontmatter(frontmatter, skill_path=display_path)
                 skill_slug = (
                     rel_path.removesuffix("/SKILL.md")
@@ -459,6 +460,7 @@ class _BuilderSkillsMixin:
                         always=always,
                         body=body.strip(),
                         rel_path=rel_path,
+                        auto_index=auto_index,
                     )
                 )
                 loaded_paths.append(skill_path)
@@ -512,6 +514,59 @@ class _BuilderSkillsMixin:
             "`load_skill` tool is not enabled."
         )
 
+    def _render_indexed_skill_line(
+        self,
+        entry: SkillEntry,
+        *,
+        tool_statuses: list[RuntimeToolStatus] | tuple[RuntimeToolStatus, ...] | None,
+        executable_tools: set[str],
+    ) -> str:
+        import sidecar.ai.context.builder as _builder_hub
+
+        summary = entry.description or "No description provided."
+        detail_parts: list[str] = []
+        if entry.when_to_use:
+            detail_parts.append(f"When to use: {entry.when_to_use}")
+        allowed_tools = entry.allowed_tools
+        if tool_statuses is not None:
+            filtered_tools = tuple(
+                tool_name for tool_name in allowed_tools if tool_name in executable_tools
+            )
+            omitted_tools = tuple(
+                tool_name for tool_name in allowed_tools if tool_name not in executable_tools
+            )
+            if omitted_tools and first_filter_sighting(
+                entry.scope, entry.rel_path, omitted_tools
+            ):
+                _builder_hub.log_event(
+                    LOGGER,
+                    logging.INFO,
+                    component="ai.context.builder",
+                    event="ai.context.skill_tools_filtered",
+                    message=(f"Filtered non-executable tools from skill '{entry.name}'."),
+                    status="filtered",
+                    data={
+                        "scope": entry.scope,
+                        "skill": entry.name,
+                        "skill_path": entry.rel_path,
+                        "filtered_tools": list(omitted_tools),
+                    },
+                )
+            allowed_tools = filtered_tools
+        if allowed_tools:
+            detail_parts.append("Allowed tools: " + ", ".join(allowed_tools))
+        details_suffix = f" [{' | '.join(detail_parts)}]" if detail_parts else ""
+        # The loadable identifier is the complete relative skill directory,
+        # not the human-readable frontmatter name. This preserves nested
+        # catalog identities end to end.
+        # Scope is always included so the call is unambiguous when the
+        # same slug exists in more than one scope.
+        skill_slug = self._skill_id(entry).removeprefix(f"{entry.scope}/")
+        return (
+            f"- {entry.name}: {summary}{details_suffix} "
+            f'(load with load_skill(name="{skill_slug}", scope="{entry.scope}"))'
+        )
+
     def _render_skills(
         self,
         *,
@@ -532,6 +587,8 @@ class _BuilderSkillsMixin:
         inline_blocks: list[str] = []
         indexed_blocks: list[str] = []
         for entry in skill_entries:
+            if not entry.auto_index and entry.scope != "workspace":
+                continue
             # Legacy workspace-scoped skills have no corresponding load_skill
             # scope. Keep them usable by rendering them inline instead of
             # advertising an impossible tool call.
@@ -539,50 +596,14 @@ class _BuilderSkillsMixin:
                 if entry.body:
                     inline_blocks.append(f"## Skill: {entry.name}\n{entry.body}")
                 continue
-            summary = entry.description or "No description provided."
-            detail_parts: list[str] = []
-            if entry.when_to_use:
-                detail_parts.append(f"When to use: {entry.when_to_use}")
-            allowed_tools = entry.allowed_tools
-            if tool_statuses is not None:
-                filtered_tools = tuple(
-                    tool_name for tool_name in allowed_tools if tool_name in executable_tools
-                )
-                omitted_tools = tuple(
-                    tool_name for tool_name in allowed_tools if tool_name not in executable_tools
-                )
-                if omitted_tools and first_filter_sighting(
-                    entry.scope, entry.rel_path, omitted_tools
-                ):
-                    _builder_hub.log_event(
-                        LOGGER,
-                        logging.INFO,
-                        component="ai.context.builder",
-                        event="ai.context.skill_tools_filtered",
-                        message=(f"Filtered non-executable tools from skill '{entry.name}'."),
-                        status="filtered",
-                        data={
-                            "scope": entry.scope,
-                            "skill": entry.name,
-                            "skill_path": entry.rel_path,
-                            "filtered_tools": list(omitted_tools),
-                        },
-                    )
-                allowed_tools = filtered_tools
-            if allowed_tools:
-                detail_parts.append("Allowed tools: " + ", ".join(allowed_tools))
-            details_suffix = f" [{' | '.join(detail_parts)}]" if detail_parts else ""
-            # The loadable identifier is the complete relative skill directory,
-            # not the human-readable frontmatter name. This preserves nested
-            # catalog identities end to end.
-            # Scope is always included so the call is unambiguous when the
-            # same slug exists in more than one scope.
-            skill_slug = self._skill_id(entry).removeprefix(f"{entry.scope}/")
             indexed_blocks.append(
-                f"- {entry.name}: {summary}{details_suffix} "
-                f'(load with load_skill(name="{skill_slug}", scope="{entry.scope}"))'
+                self._render_indexed_skill_line(
+                    entry, tool_statuses=tool_statuses, executable_tools=executable_tools
+                )
             )
 
+        if not inline_blocks and not indexed_blocks:
+            return ""
         blocks: list[str] = []
         if inline_blocks:
             blocks.append("\n\n".join(inline_blocks))

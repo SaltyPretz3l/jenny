@@ -105,6 +105,18 @@
         case 'web_search':
           return normalizeString(args.query)
             ? [{ kind: APPROVAL_FACT_KINDS.NETWORK, label: jt('approval.facts.searchesWeb', 'Searches the web') }] : [];
+        case 'wiki_search':
+          return normalizeString(args.query)
+            ? [{ kind: APPROVAL_FACT_KINDS.READ, label: jt('approval.facts.searchesWikipedia', 'Searches offline Wikipedia') }] : [];
+        case 'wiki_read': {
+          const article = normalizeString(args.article);
+          return [{
+            kind: APPROVAL_FACT_KINDS.READ,
+            label: article
+              ? jt('approval.facts.readsWikipediaArticle', 'Reads offline Wikipedia article {article}', { article })
+              : jt('approval.facts.readsWikipedia', 'Reads an offline Wikipedia article'),
+          }];
+        }
         case 'Glob':
         case 'glob_files':
         case 'Grep':
@@ -145,6 +157,13 @@
           return normalizeString(args.url);
         case 'web_search':
           return normalizeString(args.query);
+        case 'wiki_search':
+          return normalizeString(args.query);
+        case 'wiki_read': {
+          const article = normalizeString(args.article);
+          const section = normalizeString(args.section);
+          return article && section ? article + ' · ' + section : article;
+        }
         case 'run_temp_script':
           return showInvisible(normalizeString(args.script));
         case 'Move':

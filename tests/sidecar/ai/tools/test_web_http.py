@@ -645,3 +645,32 @@ class TestWebRateLimiter:
 
         mock_monotonic.return_value = 61.0
         limiter.check()
+
+
+def _own_address() -> str:
+    """An address other machines know this PC by; skipped on a PC without a network."""
+    import socket
+
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        try:
+            probe.connect(("192.0.2.1", 9))  # sends nothing
+        except OSError:
+            pytest.skip("no network")
+        return str(probe.getsockname()[0])
+
+
+def test_a_public_address_of_this_pc_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """JB-620: what listens on every address answers there too."""
+    from sidecar.ai.tools.builtins import web_http
+
+    own = _own_address()
+    # Its address here is private; the policy is told it is public, as on a PC with IPv6.
+    monkeypatch.setattr(web_http, "address_allowed", lambda _ip, **_kwargs: True)
+    monkeypatch.setattr(
+        web_http, "_getaddrinfo", lambda *_args, **_kwargs: [(2, 1, 6, "", (own, 443))])
+    for url in (f"http://{own}:3000/", "https://evil.example/"):
+        for loopback in (False, True):
+            with pytest.raises(PermissionError):
+                validate_public_url(url, allow_loopback=loopback)
+        assert validate_public_url(url, allow_private=True)
+    assert validate_public_url("http://192.0.2.1/")

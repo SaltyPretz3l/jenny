@@ -1,0 +1,264 @@
+/* styles/project-recap-rail.css - Row 280 personal project recap rail (lazy group: project-recap).
+ * Mirrors the panel resets of styles/project-notes-rail.css; palette tokens and logical properties only. */
+
+.artifact-review-panel[data-artifact-review-mode="project_recap"] .artifact-panel-controls,
+.artifact-review-panel[data-artifact-review-mode="project_recap"] .artifact-panel-status,
+.artifact-review-panel[data-artifact-review-mode="project_recap"] > .artifact-review-header {
+  display: none;
+}
+
+.artifact-review-panel[data-artifact-review-mode="project_recap"] .artifact-panel-v2-scroll,
+.artifact-review-panel[data-artifact-review-mode="project_recap"] .artifact-review-scroll,
+.artifact-review-panel[data-artifact-review-mode="project_recap"] .artifact-review-detail-panel,
+.artifact-review-panel[data-artifact-review-mode="project_recap"] .artifact-panel-v2-content-host,
+.artifact-review-panel[data-artifact-review-mode="project_recap"] .artifact-preview-shell,
+.artifact-review-panel[data-artifact-review-mode="project_recap"] .artifact-preview-content {
+  min-block-size: 0;
+  block-size: 100%;
+}
+
+.artifact-review-panel[data-artifact-review-mode="project_recap"] .artifact-panel-v2-scroll,
+.artifact-review-panel[data-artifact-review-mode="project_recap"] .artifact-review-scroll,
+.artifact-review-panel[data-artifact-review-mode="project_recap"] .artifact-preview-content {
+  overflow: hidden;
+}
+
+.artifact-review-panel[data-artifact-review-mode="project_recap"] .artifact-review-detail-panel {
+  gap: 0;
+}
+
+.artifact-review-panel[data-artifact-review-mode="project_recap"] .artifact-preview-content {
+  padding: 0;
+}
+
+.artifact-review-panel[data-artifact-review-mode="project_recap"] {
+  background: var(--bg-base);
+  border-inline-start: 1px solid var(--line);
+}
+
+.pr-rail {
+  display: flex;
+  flex-direction: column;
+  block-size: 100%;
+  min-block-size: 0;
+  color: var(--text-primary);
+}
+
+.pr-body {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-block-size: 0;
+  padding: var(--space-3) var(--space-4) var(--space-5);
+  overflow-y: auto;
+}
+
+.pr-meta-bar {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
+}
+
+.pr-head-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.pr-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.pr-section__label {
+  font-size: var(--font-size-caption);
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.pr-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  inline-size: calc(100% + 2 * var(--space-2));
+  margin-inline: calc(-1 * var(--space-2));
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--font-size-footnote);
+  text-align: start;
+  cursor: pointer;
+}
+
+.pr-row:hover {
+  background: var(--rail-hover-bg, var(--bg-surface));
+}
+
+.pr-row:focus-visible {
+  outline: 2px solid var(--focus-outline);
+  outline-offset: -2px;
+}
+
+.pr-row--static {
+  cursor: default;
+}
+
+.pr-row--static:hover {
+  background: transparent;
+}
+
+.pr-row__text {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pr-row__meta {
+  flex: 0 0 auto;
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.pr-snags {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.pr-snags > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-inline: calc(-1 * var(--space-2));
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-footnote);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.pr-snags > summary::-webkit-details-marker {
+  display: none;
+}
+
+.pr-snags > summary:hover {
+  background: var(--rail-hover-bg, var(--bg-surface));
+  color: var(--text-primary);
+}
+
+.pr-snags > summary:focus-visible {
+  outline: 2px solid var(--focus-outline);
+  outline-offset: -2px;
+}
+
+.pr-summary {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+}
+
+.pr-summary--prompt {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+}
+
+.pr-summary__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--font-size-footnote);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.pr-summary__note {
+  font-size: var(--font-size-caption);
+  font-weight: 400;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.pr-summary__list {
+  margin: 0;
+  padding-inline-start: 1.15em;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--font-size-footnote);
+  line-height: 1.45;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.pr-summary code {
+  font-family: var(--font-family-mono);
+}
+
+.pr-summary__list strong {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.pr-live {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-size-footnote);
+  color: var(--text-secondary);
+}
+
+.pr-live__text {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+
+.pr-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--font-size-footnote);
+  color: var(--text-danger-emphasis);
+}
+
+.pr-empty,
+.pr-loading {
+  padding: var(--space-4) var(--space-1);
+  font-size: var(--font-size-footnote);
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.pr-foot {
+  flex: 0 0 auto;
+  padding: var(--space-2) var(--space-4);
+  border-block-start: 1px solid var(--border-subtle, var(--line));
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
+  line-height: 1.4;
+}

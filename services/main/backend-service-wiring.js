@@ -16,6 +16,7 @@ const { isBackendRuntimeReady } = require('../backend/backend-observed-status');
 const { getStorageRoot, hasSeparateStorageRoot } = require('./storage-roots'); // row 216
 const { shouldBroadcastFeatureState } = require('./main-process-policy');
 const { createChatStreamBridge } = require('../chat-stream-bridge');
+const { helperParentOf } = require('../backend/helper-session-list');
 const { createPostWindowServiceStarters } = require('./post-window-services');
 const { isAwaitedFeatureSettingsCommit } = require('../feature-settings-service');
 const { CompanionService } = require('../companion-service');
@@ -391,6 +392,7 @@ function createBackendServiceWithDeps({
     usageHistory,
     // Bounded terminal inference summaries ride the turn's usage record (row 59 cp6).
     takeInferencePerformance: (streamId) => backendService.inferenceIntake?.takeTerminalSummaries(streamId) || null,
+    parentSessionOf: (sessionId) => helperParentOf(backendService.sessionStore, sessionId),
   });
 
   const gpuSampleBurst = require('./trailing-call').createTrailingCall(() => { if (!backendService._disposed) void refreshGpuMemorySample({ force: true }).catch(() => null); }, 500); // one sample per burst of ready pushes
@@ -526,7 +528,7 @@ function createBackendServiceWithDeps({
 
   // Row 62: post-window starts and the sidecar-gated workers (post-window-services.js).
   const { startPostWindowServices, startSidecarIdleWorkers } = createPostWindowServiceStarters({
-    backendService, pdfAddon, imageEngine, log,
+    backendService, pdfAddon, imageEngine, sendBridgeEvent, log,
     // Row 41: idle-gated semantic catalog over the knowledge folders (inert until
     // the user picks an embedding model; JENNY_ENABLE_SEMANTIC_CATALOG=0 off).
     wireSemanticCatalog: () => require('./semantic-catalog-wiring').wireSemanticCatalog({

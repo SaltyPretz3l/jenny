@@ -130,6 +130,7 @@ const HOSTED_TOOL_CAPABILITY_POLICY = Object.freeze({
   tools_conversations_enabled: false,
   tools_rich_files_enabled: false,
   tools_knowledge_enabled: false,
+  tools_wikipedia_enabled: false,
   tools_shell_enabled: false,
   tools_web_enabled: false,
   tools_image_read_enabled: false,
@@ -371,6 +372,10 @@ function buildManagedSidecarConfig(service, {
   // model key, prompt templates). Enabled only while the embedder is ready.
   if (typeof service.semanticCatalogService?.getSidecarConfig === 'function') {
     Object.assign(config, service.semanticCatalogService.getSidecarConfig());
+  }
+  // Row 288: offline Wikipedia, only while its local server is ready (desktop only; works under Force local).
+  if (service.hostMode !== 'server') {
+    Object.assign(config, service.offlineWikipedia?.getSidecarConfig?.());
   }
   // Row 58 W4: the sidecar-owned derived index of past chats (desktop only).
   if (service.featureFlags?.memory_v2_enabled === true && service.hostMode !== 'server') {

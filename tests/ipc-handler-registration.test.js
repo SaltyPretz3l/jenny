@@ -435,7 +435,7 @@ describe('registerMainIpcHandlers', () => {
         if (prop === 'sessionStore' || prop === 'attachmentAssetStore' || prop === 'shadowStore') {
           return {};
         }
-        return target[prop];
+        return prop === 'skillsDraftService' ? null : target[prop];
       },
     });
     const deps = {

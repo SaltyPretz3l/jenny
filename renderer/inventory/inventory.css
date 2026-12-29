@@ -520,7 +520,7 @@
   padding: var(--space-7);
   border: 1px solid color-mix(in srgb, var(--accent) 18%, var(--border-default));
   border-radius: var(--radius-md);
-  background: var(--surface-popover-background, var(--surface-elevated));
+  background: var(--surface-popover-background);
   box-shadow: var(--shadow-float);
   color: var(--text-primary);
 }

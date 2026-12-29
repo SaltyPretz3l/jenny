@@ -343,6 +343,16 @@
       mountSettingRow(chatSettingsSection, 'helpersMessageToggle', state.helpersMessage !== false, { afterId: 'helpersWriteToggle', disabledReason: helperFlags.subagent_unified_runtime === false
         ? jt('settings.chat.helpers.off', 'Helpers are turned off.')
         : (helperFlags.subagent_sibling_messaging === false ? jt('settings.chat.helpers.messageOff', 'Messages between helpers are turned off.') : '') });
+      // Row 286: the web for helpers that only read, greyed too while the web tools themselves are off.
+      mountSettingRow(chatSettingsSection, 'helpersWebToggle', state.helpersWeb !== false, { afterId: 'helpersMessageToggle', disabledReason: helperFlags.subagent_unified_runtime === false
+        ? jt('settings.chat.helpers.off', 'Helpers are turned off.')
+        : (helperFlags.subagent_web === false ? jt('settings.chat.helpers.webOff', 'The web is turned off for helpers.')
+          : (state.features?.tools?.web === false ? jt('settings.chat.helpers.webToolsOff', 'Web tools are turned off in Settings > Tools.') : '')) });
+      // Row 286: commands for helpers that edit files, greyed too while helpers may not edit.
+      mountSettingRow(chatSettingsSection, 'helpersCommandsToggle', state.helpersCommands !== false, { afterId: 'helpersWebToggle', disabledReason: helperFlags.subagent_unified_runtime === false
+        ? jt('settings.chat.helpers.off', 'Helpers are turned off.')
+        : (helperFlags.subagent_write_helpers === false || state.helpersWrite === false ? jt('settings.chat.helpers.writeOff', 'Helpers that edit files are turned off.')
+          : (helperFlags.subagent_commands === false ? jt('settings.chat.helpers.commandsOff', 'Commands are turned off for helpers.') : '')) });
       mountSettingRow(chatSettingsSection?.ownerDocument, 'specialistMemoryReviewToggle', state.specialistMemoryReview === true, { disabledReason: helperFlags.subagent_unified_runtime === false || helperFlags.subagent_specialists === false
         ? jt('settings.specialists.off', 'Specialists are turned off.') : '' });
       // With sketch blocks off the model is told Mermaid whatever this says: keep the row, greyed out, with the reason.

@@ -254,6 +254,7 @@ def execute_tool_calls_sequentially(  # noqa: C901, PLR0912, PLR0913, PLR0915
                     retryable=True,
                 )
             _tool_hooks.check_start(runtime, call)  # row 244: the owner's guards, once per call
+            _tool_support.require_known_site(runtime, call, working_messages)
             if call.tool_id == TOOL_SEARCH_TOOL_NAME:
                 kernel_config = getattr(kernel, "_config", None)
                 tool_result = _preparation_blocked(call, active_request_context)
@@ -387,6 +388,7 @@ def execute_tool_calls_sequentially(  # noqa: C901, PLR0912, PLR0913, PLR0915
         tool_result = _tool_support.number_turn_web_citations(
             runtime, tool_result, working_messages
         )
+        _tool_support.note_web_result(runtime, tool_result)
         outcomes.append(tool_result)
         loop_event_emit.emit_tool_result(runtime, tool_result, call_id)
         if runtime.streaming:

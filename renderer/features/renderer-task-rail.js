@@ -38,8 +38,8 @@
     const activateWorkspaceSession = typeof d.activateWorkspaceSession === 'function' ? d.activateWorkspaceSession : noop;
     const toggleArtifactReview = typeof d.toggleArtifactReview === 'function' ? d.toggleArtifactReview : noop;
     const getProjectSwitcher = typeof d.getProjectSwitcher === 'function' ? d.getProjectSwitcher : null;
-    // Choosing Notes opens the Notes side (the entry loads its modules lazily); the strip hears of count changes.
     const openNotes = typeof d.openNotes === 'function' ? d.openNotes : () => { openArtifactRail('notes'); renderArtifactReviewPanel(); };
+    const openRecap = typeof d.openRecap === 'function' ? d.openRecap : () => { openArtifactRail('project_recap'); renderArtifactReviewPanel(); };
     const onSignalsChanged = typeof d.onSignalsChanged === 'function' ? d.onSignalsChanged : noop;
     const inventory = d.inventory || windowRef.inventory || globalRef.inventory || {};
     const companionApi = windowRef?.jennyShell?.companion || {};
@@ -216,7 +216,7 @@
       // The list re-renders wholesale (opening a row, folds, refreshes); keep its scroll.
       const scrollTop = host.querySelector?.('.task-rail-list')?.scrollTop || 0;
       host.innerHTML = typeof render.renderTaskRailSurface === 'function'
-        ? render.renderTaskRailSurface(buildRows(), ensureUiState(), { escapeHtml, scope: scopeHelper() }) : '';
+        ? render.renderTaskRailSurface(buildRows(), ensureUiState(), { escapeHtml, scope: scopeHelper(), showRecap: state.features?.featureFlags?.project_recap !== false }) : '';
       const list = host.querySelector?.('.task-rail-list');
       if (list && scrollTop) list.scrollTop = scrollTop;
       render.rememberSide?.(chatProjectId(), 'tasks', storage());
@@ -407,11 +407,11 @@
       findInPanel('[data-action="task-rail-toggle"]', 'data-task-id', pending.id)?.focus?.();
     }
 
-    async function switchToNotes() {
+    async function switchToSide(side, opener) {
       void commitPendingDelete();
-      render.rememberSide?.(chatProjectId(), 'notes', storage());
-      await Promise.resolve(openNotes());
-      if (!disposed) render.focusSide?.(panelEl, 'notes');
+      render.rememberSide?.(chatProjectId(), side, storage());
+      await Promise.resolve(opener());
+      if (!disposed) render.focusSide?.(panelEl, side);
     }
 
     function showOverflow(anchor, row) {
@@ -491,7 +491,7 @@
       if (disposed || !isTasksMode()) return;
       const { id, value } = event.detail || {};
       if (id === 'task-rail-filter') setFilter(value);
-      else if (id === 'project-tab-side' && value === 'notes') void switchToNotes();
+      else if (id === 'project-tab-side' && (value === 'notes' || value === 'project_recap')) void switchToSide(value, value === 'notes' ? openNotes : openRecap);
     }
 
     function handlePanelKeydown(event) {

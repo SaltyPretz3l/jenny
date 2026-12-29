@@ -100,7 +100,7 @@ async function confirmRestored(svc, raw) {
   const { record } = found;
   const replay = svc._gestureReplay(METHOD, req, record);
   if (replay) return replay;
-  if (record.kind === 'command') {
+  if (record.kind === 'command' || record.kind === 'helper_merge') {
     return fail('unsupported_capability', { currentRevision: record.revision, detail: 'fresh_command_proposal_required' });
   }
   if (record.revision !== req.expected_revision) return fail('stale_revision', { currentRevision: record.revision });

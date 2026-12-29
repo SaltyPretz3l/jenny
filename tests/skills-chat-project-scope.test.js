@@ -147,6 +147,14 @@ test('an unavailable skill reaches the composer as a named refusal, not the gene
   assert.match(described.hint, /skill/i);
 });
 
+test('Force local with a model it cannot use is named to the person who sent', async () => {
+  const runtime = { store: {}, submit: async () => { throw Object.assign(new Error('Pick an Ollama model.'), { code: 'FORCE_LOCAL_UNUSABLE' }); } };
+  const result = await new RuntimeApplicationService({ getRuntime: () => runtime }).submit({
+    session_id: 'session_1', idempotency_key: 'durable_2', prompt: 'hello',
+  });
+  assert.match(describeRuntimeRefusal(result).hint, /Ollama model/);
+});
+
 test('the slash picker asks for the focused chat scope and refetches when the chat changes', async () => {
   const state = { currentSessionId: 's_sandbox', ui: {}, composerSessionState: new Map(),
     sessions: [{ id: 's_sandbox', project_id: 'project_sandbox' }, { id: 's_proj2', project_id: 'project_proj2' },

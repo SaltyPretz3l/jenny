@@ -113,6 +113,7 @@
     var busy = '';
     var inspections = new Map();
     var drawerState = null;
+    var drawnKey = '';
     var disposed = false;
     var loadPromise = null;
     var pendingFocusIdentity = null;
@@ -222,7 +223,7 @@
           value: row.transport === 'sse' ? row.url || '' : row.command || '', maxLength: 2048 })
         + '<div class="mcp-editor-group" data-mcp-field-group="stdio"' + (remote ? ' hidden' : '') + '>'
         + textField({ id: 'mcpServerArgs', label: jt('mcp.servers.arguments', 'Arguments (one per line)'),
-          value: Array.isArray(row.args) ? row.args.join('\n') : '', maxLength: 4096, multiline: true })
+          value: Array.isArray(row.args) ? row.args.join('\n') : '', maxLength: 4096, multiline: true, edgeSpaces: 'lines' })
         + '</div><div class="mcp-editor-group" data-mcp-field-group="remote"' + (remote ? '' : ' hidden') + '>'
         + selectField({ id: 'mcpServerAuthKind', label: jt('mcp.servers.authentication', 'Authentication'), value: authKind,
           options: [{ value: 'none', label: jt('common.none', 'None') }, { value: 'bearer', label: jt('mcp.servers.bearerToken', 'Bearer token') },
@@ -252,72 +253,98 @@
       var id = toolToggleId(server.name, tool.name);
       var label = jt('mcp.servers.toolAllowLabel', 'Allow {tool}', { tool: tool.name });
       return '<div class="settings-field-row mcp-tool-row"><span class="settings-field-row-text"><strong>' + escapeHtml(tool.name) + '</strong>'
-        + (tool.readOnlyClaim ? ' <span class="mcp-tool-claim">' + escapeHtml(jt('mcp.servers.readOnlyClaimTag', 'read-only')) + '</span>' : '')
         + (tool.description ? '<small>' + escapeHtml(tool.description) + '</small>' : '') + '</span>'
         + '<span hidden id="' + escapeHtml(id + '_label') + '">' + escapeHtml(label) + '</span>'
         + (root.inventoryToggleSwitch?.toggleSwitch?.({ id: id, bare: true, labelledBy: id + '_label',
           checked: server.disabledTools.indexOf(tool.name) < 0,
           disabled: discovery.readOnly || Boolean(busy) || !toolNameStorable(tool.name) }) || '') + '</div>';
     }
-    function toolReviewMarkup(server) {
-      var inspection = inspections.get(server.name);
-      if (!inspection && server.trustStatus === 'approved') {
-        return '<div class="mcp-trust-review"><p><strong>' + escapeHtml(jt('mcp.servers.approvedToolSurface', 'Approved tool surface')) + '</strong></p>'
-          + (server.reviewedAt ? '<p>Reviewed ' + escapeHtml(server.reviewedAt) + '</p>' : '')
-          + '<p>' + escapeHtml(jt('mcp.servers.advertisedToolsDigest', 'Advertised tools digest')) + '</p><code>' + escapeHtml(server.toolsDigest || jt('mcp.servers.evidenceUnavailable', 'Evidence unavailable')) + '</code>'
-          + '<p>' + escapeHtml(jt('mcp.servers.configurationDigest', 'Configuration digest')) + '</p><code>' + escapeHtml(server.configurationDigest || jt('mcp.servers.evidenceUnavailable', 'Evidence unavailable'))
-          + '</code></div>';
-      }
-      if (!inspection) return '<p class="settings-note">' + escapeHtml(jt('mcp.servers.runInspectionHint', 'Run an inspection to review this connection’s advertised tools.')) + '</p>';
-      var claimed = inspection.tools.filter(function (tool) { return tool.readOnlyClaim; }).length;
-      return '<div class="mcp-trust-review"><p><strong>' + escapeHtml(jt('mcp.servers.discoveredTools', '{count} discovered tool(s)', { count: inspection.toolCount })) + '</strong></p><code>'
-        + escapeHtml(inspection.toolsDigest) + '</code>'
-        + (server.configurationDigest ? '<p>' + escapeHtml(jt('mcp.servers.configurationDigest', 'Configuration digest')) + '</p><code>'
-          + escapeHtml(server.configurationDigest) + '</code>' : '')
-        + (claimed ? '<p class="settings-note">' + escapeHtml(jt('mcp.servers.readOnlyClaimsNote', '{claimed} of {count} tools claim to be read-only. Claims are shown as the server reports them; nothing changes unless you turn on the switch below.', { claimed: claimed, count: inspection.toolCount })) + '</p>' : '')
-        + inspection.tools.map(function (tool) { return toolRowMarkup(server, tool); }).join('') + (inspection.prompts.length ? '<p>' + escapeHtml(jt('mcp.servers.discoveredPrompts', '{count} discovered prompt(s)', { count: inspection.prompts.length })) + '</p>'
-          + inspection.prompts.map(function (prompt) { return '<code>' + escapeHtml(prompt.name + '(' + (prompt.arguments || []).map(function (arg) { return arg.name + (arg.required ? '*' : ''); }).join(', ') + ')') + '</code>'; }).join(' ') : '') + '</div>';
+    function groupHeading(text, count) {
+      return '<h3>' + escapeHtml(text) + (count === null ? '' : ' <span class="mcp-group-count">' + count + '</span>') + '</h3>';
     }
-    function detailsMarkup(server) {
+    function detailRow(label, valueHtml) { return '<div><dt>' + escapeHtml(label) + '</dt><dd>' + valueHtml + '</dd></div>'; }
+    // What this connection is waiting for, in one line; nothing once it is on and its tools are listed.
+    function nextStepCopy(server, inspection) {
+      if (server.trustStatus !== 'approved') {
+        return !inspection ? jt('mcp.servers.nextTest', 'Test the connection to see its tools, then approve them.')
+          : jt('mcp.servers.nextApprove', 'Look through the tools, switch off any you do not want, then approve. You can turn the connection on after that.');
+      }
+      if (!server.enabled) return jt('mcp.servers.nextTurnOn', 'Its tools are approved. Turn the connection on in the list to use it.');
+      return inspection ? '' : jt('mcp.servers.nextListTools', 'Test the connection to list its tools and switch any off.');
+    }
+    function overviewMarkup(server, inspection) {
       var pending = server.trustStatus !== 'approved';
-      var authRow = auth.servers.find(function (row) { return row.name === server.name; });
-      var target = server.transport === 'sse' ? server.url : [server.command].concat(server.args || []).filter(Boolean).join(' ');
-      var failure = server.failure ? '<p class="mcp-servers-note mcp-servers-note--danger">'
-        + escapeHtml(mapMcpFailureMessage(server.failure.message)) + '</p>' : '';
-      return '<div class="mcp-server-details"><dl><div><dt>Transport</dt><dd>'
-        + escapeHtml(server.transport === 'sse' ? jt('mcp.servers.remoteSse', 'Remote SSE') : jt('mcp.servers.localStdio', 'Local stdio')) + '</dd></div>'
-        + '<div><dt>Target</dt><dd><code>' + escapeHtml(target || jt('mcp.servers.notConfigured', 'Not configured')) + '</code></dd></div>'
-        + '<div><dt>Tools</dt><dd>' + server.toolsCount + '</dd></div><div><dt>Status</dt><dd>'
-        + escapeHtml(resolveMcpServerBadge(server).text) + '</dd></div>'
-        + '<div><dt>' + escapeHtml(jt('mcp.servers.detailsPrompts', 'Prompts')) + '</dt><dd>' + (server.promptsCount || Number(server.readiness?.prompts) || 0) + '</dd></div>' + (server.readiness ? '<div><dt>'
-          + escapeHtml(jt('mcp.servers.readiness', 'Readiness')) + '</dt><dd>'
-          + escapeHtml(readinessCopy(server.readiness).details) + '</dd></div>' : '') + '</dl>' + failure
-        + '<section><h3>' + escapeHtml(jt('mcp.servers.trustReview', 'Trust review')) + '</h3>' + toolReviewMarkup(server) + '</section>'
-        + '<section><h3>' + escapeHtml(jt('mcp.servers.approval', 'Approval')) + '</h3>'
+      var remote = server.transport === 'sse';
+      var target = remote ? server.url : [server.command].concat(server.args || []).filter(Boolean).join(' ');
+      var count = inspection ? inspection.toolCount : server.toolsCount;
+      var facts = [remote ? jt('mcp.servers.runsRemotely', 'remote server') : jt('mcp.servers.runsLocally', 'runs on this PC')];
+      if (count || inspection) facts.unshift(count === 1 ? jt('mcp.servers.oneTool', '1 tool') : jt('mcp.servers.toolCount', '{count} tools', { count: count }));
+      // A saved argument with a stray space fails like a broken server, so the page that shows the failure says it.
+      var spaced = remote ? [] : textField?.edgeSpaces?.(server.args) || [];
+      var next = nextStepCopy(server, inspection);
+      return '<div class="mcp-overview"><p class="mcp-overview-status"><span class="mp-dot" data-tone="' + (pending ? 'warn' : DOT_TONES[resolveMcpServerStatusDot(server)]) + '" aria-hidden="true"></span><strong>'
+        + escapeHtml(pending ? jt('mcp.servers.reviewRequired', 'Review required') : resolveMcpServerBadge(server).text) + '</strong><span>' + escapeHtml(facts.join(' · ')) + '</span></p>'
+        + '<code>' + escapeHtml(target || jt('mcp.servers.notConfigured', 'Not configured')) + '</code>'
+        + (spaced.length ? '<p data-mcp-space-note>' + escapeHtml(jt('mcp.servers.argumentSpaces', 'Extra space in argument {list}. The server receives it as typed; choose Edit to remove it.',
+          { list: spaced.map(function (item) { return item.line + ' (“' + server.args[item.line - 1] + '”)'; }).join(', ') })) + '</p>' : '')
+        + (server.failure ? '<p class="mcp-servers-note mcp-servers-note--danger">' + escapeHtml(mapMcpFailureMessage(server.failure.message)) + '</p>' : '')
+        + (server.readiness ? '<p data-mcp-readiness>' + escapeHtml(readinessCopy(server.readiness).details) + '</p>' : '')
+        + (next ? '<p data-mcp-next-step>' + escapeHtml(next) + '</p>' : '') + '</div>';
+    }
+    // Tools by what the server says of them. The read-only switch sits with the tools it affects, and stays
+    // reachable without an inspection because it can be on already.
+    function toolGroupsMarkup(server, inspection) {
+      var tools = inspection ? inspection.tools : [];
+      var claimed = tools.filter(function (tool) { return tool.readOnlyClaim; });
+      var others = tools.filter(function (tool) { return !tool.readOnlyClaim; });
+      var rows = function (list) { return list.map(function (tool) { return toolRowMarkup(server, tool); }).join(''); };
+      return (others.length ? '<section data-mcp-tool-group="other">' + groupHeading(jt('mcp.servers.groupOther', 'May make changes'), others.length) + rows(others) + '</section>' : '')
+        + '<section data-mcp-tool-group="read-only">' + (inspection ? groupHeading(jt('mcp.servers.groupReadOnly', 'Read-only, says the server'), claimed.length)
+          : groupHeading(jt('mcp.servers.approval', 'Approval'), null))
         + '<div class="settings-field-row mcp-approval-row"><span class="settings-field-row-text"><strong>'
         + escapeHtml(jt('mcp.servers.readOnlyAutoAllowLabel', 'Read-only tools run without asking')) + '</strong><small>'
-        + escapeHtml(jt('mcp.servers.readOnlyAutoAllowHelp', 'Tools this server marks read-only (and neither open-world nor destructive) skip the per-call approval, retry automatically and run in Plan mode. Turn this on only for a server you trust to label its tools honestly. Changing it sends the connection back to review: Test and approve again. While it is on, a label the server changes later does the same.'))
+        + escapeHtml(jt('mcp.servers.readOnlyAutoAllowNote', 'They also retry automatically and run in Plan mode. A tool the server marks open-world or destructive still asks. Turn this on only for a server you trust to label its tools honestly. Changing it, or a label the server changes while it is on, means testing and approving again.'))
         + '</small></span>'
         + (root.inventoryToggleSwitch?.toggleSwitch?.({ id: readOnlyToggleId(server.name),
           label: jt('mcp.servers.readOnlyAutoAllowLabel', 'Read-only tools run without asking'),
           checked: server.readOnlyAutoAllow === true, disabled: discovery.readOnly || Boolean(busy),
           className: 'mcp-servers-row-toggle' }) || '')
-        + '</div></section>' + installSection.markup(server)
-        + '<div class="settings-actions">'
-        + actionButton({ label: jt('mcp.servers.testConnection', 'Test connection'), size: 'sm', disabled: Boolean(busy), dataset: {
-          'mcp-servers-action': 'test', 'mcp-server-name': server.name } })
-        + (hasReadinessProbe(server.name) ? actionButton({ label: jt('mcp.servers.checkReadiness', 'Check readiness'),
-          variant: 'ghost', size: 'sm', disabled: Boolean(busy), dataset: {
-            'mcp-servers-action': 'check-readiness', 'mcp-server-name': server.name } }) : '')
-        + (pending ? actionButton({ label: jt('mcp.servers.approveTools', 'Approve tools'), size: 'sm', disabled: Boolean(busy) || !inspections.has(server.name),
-          dataset: { 'mcp-servers-action': 'approve', 'mcp-server-name': server.name } }) : '')
-        + actionButton({ label: jt('common.edit', 'Edit'), variant: 'ghost', size: 'sm', disabled: Boolean(busy), dataset: {
-          'mcp-servers-action': 'edit', 'mcp-server-name': server.name } })
-        + (server.auth ? actionButton({ label: authRow?.configured ? jt('mcp.servers.updateCredential', 'Update credential') : jt('mcp.servers.setCredential', 'Set credential'),
-          variant: 'ghost', size: 'sm', disabled: Boolean(busy), dataset: {
-            'mcp-servers-action': 'configure-credential', 'mcp-server-name': server.name } }) : '')
-        + actionButton({ label: jt('common.remove', 'Remove'), variant: 'danger', size: 'sm', disabled: Boolean(busy), dataset: {
-          'mcp-servers-action': 'remove', 'mcp-server-name': server.name } }) + '</div></div>';
+        + '</div>' + rows(claimed) + '</section>'
+        + (inspection?.prompts.length ? '<section>' + groupHeading(jt('mcp.servers.detailsPrompts', 'Prompts'), inspection.prompts.length) + '<div class="mcp-prompt-list">'
+          + inspection.prompts.map(function (prompt) { return '<code>' + escapeHtml(prompt.name + '(' + (prompt.arguments || []).map(function (arg) { return arg.name + (arg.required ? '*' : ''); }).join(', ') + ')') + '</code>'; }).join('')
+          + '</div></section>' : '');
+    }
+    function technicalMarkup(server, inspection) {
+      var digest = function (value) { return '<code>' + escapeHtml(value || jt('mcp.servers.evidenceUnavailable', 'Evidence unavailable')) + '</code>'; };
+      var prompts = inspection ? inspection.prompts.length : server.promptsCount || Number(server.readiness?.prompts) || 0;
+      return '<details class="settings-fold" data-mcp-technical><summary>' + escapeHtml(jt('mcp.servers.technicalDetails', 'Technical details')) + '</summary><dl>'
+        + detailRow(jt('mcp.servers.transport', 'Transport'), escapeHtml(server.transport === 'sse' ? jt('mcp.servers.remoteSse', 'Remote SSE') : jt('mcp.servers.localStdio', 'Local stdio')))
+        + detailRow(jt('mcp.servers.detailsPrompts', 'Prompts'), String(prompts))
+        + (server.trustStatus === 'approved' && server.reviewedAt ? detailRow(jt('mcp.servers.reviewed', 'Reviewed'), escapeHtml(server.reviewedAt)) : '')
+        + (inspection || server.trustStatus === 'approved' ? detailRow(jt('mcp.servers.advertisedToolsDigest', 'Advertised tools digest'), digest(inspection ? inspection.toolsDigest : server.toolsDigest)) : '')
+        + detailRow(jt('mcp.servers.configurationDigest', 'Configuration digest'), digest(server.configurationDigest)) + '</dl></details>';
+    }
+    function detailsMarkup(server) {
+      var inspection = inspections.get(server.name);
+      return '<div class="mcp-server-details">' + overviewMarkup(server, inspection) + toolGroupsMarkup(server, inspection)
+        + installSection.markup(server) + technicalMarkup(server, inspection) + '</div>';
+    }
+    // The next step is the one filled button: Test until the tools are known, then Approve.
+    function detailsActions(server) {
+      var pending = server.trustStatus !== 'approved';
+      var inspected = inspections.has(server.name);
+      var authRow = auth.servers.find(function (row) { return row.name === server.name; });
+      var button = function (action, label, variant, disabled) {
+        return actionButton({ label: label, variant: variant, size: 'sm', disabled: Boolean(busy) || disabled === true,
+          dataset: { 'mcp-servers-action': action, 'mcp-server-name': server.name } });
+      };
+      var approve = pending ? button('approve', jt('mcp.servers.approveTools', 'Approve tools'), inspected ? 'primary' : 'secondary', !inspected) : '';
+      var test = button('test', inspected ? jt('mcp.servers.testAgain', 'Test again') : jt('mcp.servers.testConnection', 'Test connection'), pending && !inspected ? 'primary' : 'secondary');
+      return (inspected ? approve + test : test + approve)
+        + (hasReadinessProbe(server.name) ? button('check-readiness', jt('mcp.servers.checkReadiness', 'Check readiness'), 'ghost') : '')
+        + button('edit', jt('common.edit', 'Edit'), 'ghost')
+        + (server.auth ? button('configure-credential', authRow?.configured ? jt('mcp.servers.updateCredential', 'Update credential') : jt('mcp.servers.setCredential', 'Set credential'), 'ghost') : '')
+        + '<span class="mcp-actions-end">' + button('remove', jt('common.remove', 'Remove'), 'danger') + '</span>';
     }
     function drawDrawer() {
       if (!drawerState || disposed) return;
@@ -327,8 +354,16 @@
         : drawerState.kind === 'credential' ? jt('mcp.servers.credentialFor', 'Credential for {name}', { name: drawerState.name }) : drawerState.name;
       var body = drawerState.kind === 'editor' ? editorMarkup(drawerState.name, server)
         : drawerState.kind === 'credential' ? credentialMarkup(drawerState.name) : detailsMarkup(server);
-      drawer.open({ title: title, bodyHtml: body,
+      // A redraw of the same page (a switch, a Test) keeps the reading position and the open fold.
+      var key = drawerState.kind + ':' + drawerState.name;
+      var query = function (selector) { return documentRef.querySelector('#mcpServerDetailsDrawer ' + selector); };
+      var kept = drawer.isOpen() && key === drawnKey ? { top: query('.inv-drawer-body')?.scrollTop || 0, open: query('[data-mcp-technical]')?.open === true } : null;
+      drawnKey = key;
+      drawer.open({ title: title, bodyHtml: body, footerHtml: drawerState.kind === 'details' ? detailsActions(server) : '',
         restoreFocusTo: focusRestoreHandle(drawerState.restoreFocusIdentity) });
+      if (!kept) return;
+      if (kept.open) query('[data-mcp-technical]')?.setAttribute('open', '');
+      if (query('.inv-drawer-body')) query('.inv-drawer-body').scrollTop = kept.top;
     }
     // The editor shows only the fields its choices use: arguments for a local
     // command, authentication for a remote URL, the OAuth fields for OAuth.
@@ -428,7 +463,7 @@
       var name = documentRef.getElementById('mcpServerName')?.value?.trim() || '';
       var transport = documentRef.getElementById('mcpServerTransport')?.value || 'stdio';
       var target = documentRef.getElementById('mcpServerTarget')?.value?.trim() || '';
-      var args = String(documentRef.getElementById('mcpServerArgs')?.value || '').split(/\r?\n/).filter(Boolean);
+      var args = String(documentRef.getElementById('mcpServerArgs')?.value || '').split(/\r?\n/).filter(function (arg) { return arg.trim() !== ''; });
       var authKind = documentRef.getElementById('mcpServerAuthKind')?.value || 'none';
       var field = function (id) { return documentRef.getElementById(id)?.value?.trim() || ''; };
       var authBlock = authKind === 'none' ? null : authPayload({ kind: authKind,
@@ -608,6 +643,7 @@
     function bind() {
       if (disposed) return;
       root.inventoryToggleSwitch?.initToggleHandlers?.(documentRef);
+      textField?.initEdgeSpaceHandlers?.(documentRef);
       documentRef.addEventListener('click', handleClick);
       documentRef.addEventListener('inv-toggle-change', handleToggle);
       documentRef.addEventListener('change', handleChange);

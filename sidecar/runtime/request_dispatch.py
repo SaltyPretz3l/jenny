@@ -20,25 +20,18 @@ from sidecar.ai.mode_policy import policy_for_mode  # noqa: F401
 from sidecar.ai.tools.catalog import build_tool_catalog  # noqa: F401
 from sidecar.protocol import (
     API_VERSION,
-    CHAT_COMPACT_METHOD,
     CHAT_SEND_METHOD,
-    COMMIT_GENERATE_MESSAGE_METHOD,
     CONTEXT_PREVIEW_METHOD,
     CONTEXT_SET_AUTO_COMPACT_RATIO_METHOD,
-    HANDOFF_GENERATE_NOTE_METHOD,
     HARDWARE_PROFILE_METHOD,
     HARDWARE_VRAM_USAGE_METHOD,
     INITIALIZE_METHOD,
-    MEMORY_REFLECT_METHOD,
     MODELS_LIST_METHOD,
     MODELS_OLLAMA_BLOB_METHOD,
     MODELS_RESIDENT_METHOD,
     MODELS_UNLOAD_METHOD,
-    PROMPT_ENHANCE_METHOD,
     RUNTIME_PROGRESS_METHOD,
-    SESSION_GENERATE_TITLE_METHOD,
     SHUTDOWN_METHOD,
-    SUGGESTIONS_GENERATE_METHOD,
 )
 from sidecar.runtime.approval import request_tool_approval  # noqa: F401
 from sidecar.runtime.approval_plan import ApprovalPlanCache
@@ -68,6 +61,7 @@ from sidecar.runtime.request_dispatch_handlers import (
     _handle_models_ollama_blob,
     _handle_models_resident,
     _reply,
+    _resolve_inference_family_handler,
 )
 from sidecar.runtime.request_dispatch_harness import process_harness_method
 from sidecar.runtime.request_dispatch_mcp import process_mcp_method
@@ -649,65 +643,6 @@ def _dispatch_workspace_families(
     )
 
 
-def _dispatch_inference_families(
-    method: str,
-    message_id: Any,
-    params: Any,
-    initialized: bool,
-    brain_container: BrainContainer,
-    logger: logging.Logger,
-    write_message: Callable[[dict[str, Any]], None],
-    response_reader_factory: Callable[..., Callable[[float], dict[str, Any]]] | None,
-) -> ProcessOutcome | None:
-    """Offer the method to each family that runs model inference; None if none claims it."""
-    # Lazy per-method dispatch keeps auxiliary prompt/compaction/reflection modules
-    # off the sidecar startup import graph.
-    handler: Callable[..., ProcessOutcome | None] | None = None
-    if method == SUGGESTIONS_GENERATE_METHOD:
-        from sidecar.runtime.request_dispatch_suggestions import process_suggestions_method
-
-        handler = process_suggestions_method
-    elif method == MEMORY_REFLECT_METHOD:
-        from sidecar.runtime.request_dispatch_memory_reflection import (
-            process_memory_reflect_method,
-        )
-
-        handler = process_memory_reflect_method
-    elif method == COMMIT_GENERATE_MESSAGE_METHOD:
-        from sidecar.runtime.request_dispatch_commit import process_commit_method
-
-        handler = process_commit_method
-    elif method == SESSION_GENERATE_TITLE_METHOD:
-        from sidecar.runtime.request_dispatch_session_title import process_session_title_method
-
-        handler = process_session_title_method
-    elif method == PROMPT_ENHANCE_METHOD:
-        from sidecar.runtime.request_dispatch_prompt_enhance import process_prompt_enhance_method
-
-        handler = process_prompt_enhance_method
-    elif method == CHAT_COMPACT_METHOD:
-        from sidecar.runtime.request_dispatch_compact import process_compact_method
-
-        handler = process_compact_method
-    elif method == HANDOFF_GENERATE_NOTE_METHOD:
-        from sidecar.runtime.request_dispatch_handoff import process_handoff_method
-
-        handler = process_handoff_method
-
-    if handler is None:
-        return None
-    return handler(
-        method,
-        message_id,
-        params,
-        initialized,
-        brain_container,
-        logger,
-        write_message=write_message,
-        response_reader_factory=response_reader_factory,
-    )
-
-
 def _dispatch_hardware_and_residency(
     *,
     method: str,
@@ -790,18 +725,20 @@ def _dispatch_initialized_method(
     if outcome is not None:
         return outcome
 
-    outcome = _dispatch_inference_families(
-        method,
-        message_id,
-        params,
-        initialized,
-        brain_container,
-        logger,
-        write_message,
-        response_reader_factory,
-    )
-    if outcome is not None:
-        return outcome
+    inference_handler = _resolve_inference_family_handler(method)
+    if inference_handler is not None:
+        outcome = inference_handler(
+            method,
+            message_id,
+            params,
+            initialized,
+            brain_container,
+            logger,
+            write_message=write_message,
+            response_reader_factory=response_reader_factory,
+        )
+        if outcome is not None:
+            return outcome
 
     outcome = _dispatch_hardware_and_residency(
         method=method,

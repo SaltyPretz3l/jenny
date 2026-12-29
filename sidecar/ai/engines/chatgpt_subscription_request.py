@@ -19,6 +19,7 @@ from sidecar.ai.engines.base import (
     split_video_stills,
 )
 from sidecar.ai.engines.vision_input import VisionImage
+from sidecar.ai.tools.models import provider_tool_name
 
 _ALLOWED_REASONING_EFFORTS = frozenset({"low", "medium", "high", "xhigh", "max"})
 # Byte-identical to the joiner used by merge_consecutive_system_messages in
@@ -109,7 +110,7 @@ def _function_call_items(raw_calls: Any) -> list[dict[str, Any]]:
         items.append(
             {
                 "type": "function_call",
-                "name": name,
+                "name": provider_tool_name(name),
                 "arguments": serialized_arguments,
                 "call_id": call_id,
             }
@@ -337,7 +338,7 @@ def build_function_tools(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
         payload.append(
             {
                 "type": "function",
-                "name": name,
+                "name": provider_tool_name(name),
                 "description": description,
                 "strict": False,
                 "parameters": parameters if isinstance(parameters, dict) else {},

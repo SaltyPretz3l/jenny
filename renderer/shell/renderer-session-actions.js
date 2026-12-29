@@ -479,6 +479,11 @@
             action: () => toggleReportBack(sessionId),
           }]
         : [];
+      const su = windowRef.rendererSkillsUtils;
+      const saveSkillItems = su?.canSaveChatSkill?.(state, summary, windowRef) ? [{
+        label: jt('sidebar.sessionActions.saveAsSkill', 'Save as skill…'),
+        action: () => { void su.openSkillFromChat({ windowRef, state, sessionId, returnFocusTo: trigger || rowMenuButton(sessionId), showToastMessage }); },
+      }] : [];
       contextMenu.show({
         rootEl: windowRef.document.body,
         anchorX,
@@ -502,6 +507,7 @@
           ...primaryItems,
           ...reportItems,
           ...moveItems,
+          ...saveSkillItems,
           ...(primary ? [] : [{ label: archived ? jt('sidebar.sessionActions.unarchive', 'Unarchive') : jt('sidebar.sessionActions.archive', 'Archive'), action: () => toggleArchiveSession(sessionId) }]),
           ...rowCopyItems(summary),
           ...(primary ? [] : [

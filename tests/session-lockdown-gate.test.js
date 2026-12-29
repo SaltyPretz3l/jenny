@@ -30,7 +30,12 @@ test('lockdown classification covers every manifest tool exactly once', () => {
   const manifestNames = manifest.tools.map((tool) => tool.name).sort();
   const classifiedNames = Object.keys(TOOL_NETWORK_CLASSIFICATION).sort();
 
-  assert.equal(manifestNames.length, 92);
+  assert.equal(manifestNames.length, 96);
+  // Row 288: offline Wikipedia talks only to localhost kiwix-serve, never the internet.
+  assert.equal(TOOL_NETWORK_CLASSIFICATION.wiki_search, 'none');
+  assert.equal(TOOL_NETWORK_CLASSIFICATION.wiki_read, 'none');
+  // Row 282: it reads what the Debug tab already loaded.
+  assert.equal(TOOL_NETWORK_CLASSIFICATION.debug_read, 'none');
   // Row 257 Wave 6: it reaches only the helpers of the same chat's run.
   assert.equal(TOOL_NETWORK_CLASSIFICATION.message_helper, 'none');
   // Row 238: the dataset worker reads only the named files, with DuckDB's external access off.
@@ -53,6 +58,7 @@ test('lockdown classification covers every manifest tool exactly once', () => {
   assert.equal(TOOL_NETWORK_CLASSIFICATION.propose_git_action, 'none');
   assert.equal(TOOL_NETWORK_CLASSIFICATION.propose_command, 'none');
   assert.equal(TOOL_NETWORK_CLASSIFICATION.propose_session, 'none');
+  assert.equal(TOOL_NETWORK_CLASSIFICATION.propose_helper_merge, 'none');
   assert.equal(TOOL_NETWORK_CLASSIFICATION.complete_session_handoff, 'none');
   assert.equal(TOOL_NETWORK_CLASSIFICATION.session_message, 'possible');
   assert.equal(TOOL_NETWORK_CLASSIFICATION.conversations_recent, 'none');

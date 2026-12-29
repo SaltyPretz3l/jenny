@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import ipaddress
 import urllib.parse
+from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import dataclass
 
 _SEE_OTHER = 303
@@ -47,6 +49,20 @@ _CLOUD_METADATA_ADDRESSES = frozenset(
 # IPv4; `0000:5efe` is the form used otherwise. Both are matched — see
 # `_is_public_ip`.
 _ISATAP_INTERFACE_MARKERS = frozenset({0x00005EFE, 0x02005EFE})
+
+# Which hosts the page being fetched may redirect to; None is any. The router sets it before every
+# ``fetch_url``, which runs in the same context (JB-660).
+_REDIRECT_HOSTS: ContextVar[Callable[[str], bool] | None] = ContextVar(
+    "jenny_fetch_redirect_hosts", default=None
+)
+
+
+def limit_redirects(allowed: Callable[[str], bool] | None) -> None:
+    _REDIRECT_HOSTS.set(allowed)
+
+
+def redirect_limit() -> Callable[[str], bool] | None:
+    return _REDIRECT_HOSTS.get()
 
 
 def _is_public_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:

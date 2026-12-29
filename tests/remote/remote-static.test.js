@@ -113,6 +113,16 @@ test('every theme on disk has one closed route, and the build and the phone name
   assert.equal(assets.has('/themes/paper.css'), false, 'a theme that was not built is not served');
 });
 
+test('the Mark up script and its sheet are in the closed table, and served only when built', (t) => {
+  const dir = writeBuild(tempBase(t));
+  assert.equal(loadRemoteStaticAssets({ dir }).assets.has('/chunk-markup.js'), false);
+  fs.writeFileSync(path.join(dir, 'chunk-markup.js'), 'void 2;');
+  fs.writeFileSync(path.join(dir, 'markup.css'), '.rp-markup{}');
+  const { assets } = loadRemoteStaticAssets({ dir });
+  assert.equal(assets.get('/chunk-markup.js').contentType, 'text/javascript; charset=utf-8');
+  assert.equal(assets.get('/markup.css').contentType, 'text/css; charset=utf-8');
+});
+
 test('a missing required file is not_built', (t) => {
   for (const name of ['index.html', 'app.js', 'styles.css', 'manifest.json']) {
     const dir = writeBuild(tempBase(t), { skip: [name] });

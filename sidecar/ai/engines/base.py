@@ -16,9 +16,11 @@ Chat-mode support:
 
 import time
 from abc import ABC, abstractmethod
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from enum import Enum, auto
-from typing import TYPE_CHECKING, Any, Dict, Generator, List, Optional, Set, TypedDict
+from typing import TYPE_CHECKING, Any, Dict, Generator, Iterator, List, Optional, Set, TypedDict
 
 from sidecar.ai.context.messages import EMPTY_ASSISTANT_CONTENT_PLACEHOLDER  # noqa: F401
 from sidecar.ai.engines.engine_events import (
@@ -118,6 +120,27 @@ def clamp_timeout_to_deadline(
         return configured
     remaining = float(wall_clock_deadline) - time.monotonic()
     return max(minimum, min(configured, remaining))
+
+
+_GENERATE_USAGE: ContextVar[Optional[List[Any]]] = ContextVar("generate_usage", default=None)
+
+
+@contextmanager
+def collect_generate_usage() -> Iterator[List[Any]]:
+    """Collect the provider usage of ``generate()`` calls, which return text only (row 166)."""
+    reports: List[Any] = []
+    token = _GENERATE_USAGE.set(reports)
+    try:
+        yield reports
+    finally:
+        _GENERATE_USAGE.reset(token)
+
+
+def report_generate_usage(usage: Any) -> None:
+    """An engine's ``generate()`` hands on what its provider counted, when a caller collects it."""
+    reports = _GENERATE_USAGE.get()
+    if reports is not None and usage is not None:
+        reports.append(usage)
 
 
 class ModelModality(Enum):

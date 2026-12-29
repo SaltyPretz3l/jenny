@@ -49,6 +49,7 @@ from sidecar.ai.tools.builtins.settings import (  # noqa: F401 - re-exported set
 )
 from sidecar.ai.tools.contracts import ToolExecutionFailure
 from sidecar.ai.tools.workspace import WorkspaceGuard
+from sidecar.ai.tools.workspace_path_identity import leads_to_other_pc, link_leads_to_other_pc
 
 MAX_OUTPUT_CHARS = 32_000
 MAX_COMPARE_REF = 256
@@ -162,15 +163,7 @@ def _extract_git_ref(arguments: dict[str, object], key: str) -> str | None:
 def _resolve_git_path_filter(raw_path: str, *, cwd: Path, workspace: WorkspaceGuard) -> str:
     requested = Path(raw_path)
     target = requested if requested.is_absolute() else cwd / requested
-    try:
-        resolved = target.resolve(strict=False)
-    except OSError as error:
-        raise ToolExecutionFailure(
-            code=CMP_TOOL_INVALID_PATH,
-            message=f"failed to resolve git path filter: {error}",
-            retryable=False,
-        ) from error
-    workspace.ensure_within_root(resolved)
+    resolved = workspace.ensure_within_root(target)
     return os.path.relpath(resolved, cwd).replace("\\", "/")
 
 
@@ -178,6 +171,8 @@ def _find_git_root(start: Path, workspace_root: Path) -> Path | None:
     current = start
     while current.is_relative_to(workspace_root):
         git_entry = current / ".git"
+        if link_leads_to_other_pc(git_entry, workspace_root):
+            return None  # looking it up would sign in to that PC (JB-661)
         if git_entry.is_dir() or git_entry.is_file():
             return current
         if current == workspace_root:
@@ -258,7 +253,17 @@ def _read_git_metadata_file(path: Path, *, label: str) -> str:
         ) from error
 
 
-def _resolve_git_metadata_path(base: Path, raw_value: str, *, label: str) -> Path:
+def _require_on_this_pc(path: Path, root: Path, *, label: str) -> None:
+    """Refuse a path on another PC from its text and its links, before it is looked up (JB-661)."""
+    if leads_to_other_pc(root, str(path)):
+        raise ToolExecutionFailure(
+            code=CMP_TOOL_INVALID_PATH,
+            message=f"git {label} leads to another computer, so it is not opened",
+            retryable=False,
+        )
+
+
+def _resolve_git_metadata_path(base: Path, raw_value: str, *, label: str, root: Path) -> Path:
     token = raw_value.strip()
     if not token:
         raise ToolExecutionFailure(
@@ -268,6 +273,7 @@ def _resolve_git_metadata_path(base: Path, raw_value: str, *, label: str) -> Pat
         )
     candidate = Path(token)
     target = candidate if candidate.is_absolute() else base / candidate
+    _require_on_this_pc(target, root, label=label)
     try:
         return target.resolve(strict=True)
     except OSError as error:
@@ -300,7 +306,10 @@ def _validate_git_metadata_root(git_root: Path, workspace: WorkspaceGuard) -> No
             retryable=False,
         )
 
-    git_dir = _resolve_git_metadata_path(git_root, git_file[len(prefix) :], label="gitdir")
+    root = workspace.require_root()
+    git_dir = _resolve_git_metadata_path(
+        git_root, git_file[len(prefix) :], label="gitdir", root=root
+    )
     if not git_dir.is_dir():
         raise ToolExecutionFailure(
             code=CMP_TOOL_INVALID_PATH,
@@ -309,7 +318,7 @@ def _validate_git_metadata_root(git_root: Path, workspace: WorkspaceGuard) -> No
         )
 
     common_dir_file = git_dir / "commondir"
-    if not common_dir_file.exists():
+    if not os.path.lexists(common_dir_file):
         # Ordinary in-workspace gitfile layouts retain the original containment
         # rule. Only a mutually linked worktree layout may trust metadata outside
         # the selected checkout.
@@ -320,6 +329,7 @@ def _validate_git_metadata_root(git_root: Path, workspace: WorkspaceGuard) -> No
         git_dir,
         _read_git_metadata_file(common_dir_file, label="commondir"),
         label="commondir",
+        root=root,
     )
     if not common_dir.is_dir():
         raise ToolExecutionFailure(
@@ -328,6 +338,7 @@ def _validate_git_metadata_root(git_root: Path, workspace: WorkspaceGuard) -> No
             retryable=False,
         )
 
+    _require_on_this_pc(common_dir / "worktrees", root, label="worktrees folder")
     expected_parent = (common_dir / "worktrees").resolve(strict=False)
     actual_parent = git_dir.parent.resolve(strict=False)
     if actual_parent != expected_parent:
@@ -341,6 +352,7 @@ def _validate_git_metadata_root(git_root: Path, workspace: WorkspaceGuard) -> No
         git_dir,
         _read_git_metadata_file(git_dir / "gitdir", label="worktree backlink"),
         label="worktree backlink",
+        root=root,
     )
     expected_backlink = (git_root.resolve(strict=True) / ".git").resolve(strict=True)
     if backlink != expected_backlink:

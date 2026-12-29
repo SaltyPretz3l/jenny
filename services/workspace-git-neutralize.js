@@ -82,9 +82,10 @@ const STOCK_LFS = Object.freeze({
 // Git LFS does not read GIT_ALLOW_PROTOCOL and takes its server's address from the repository. With a transfer agent that
 // nobody defines it asks no server at all (JB-579): a file this PC has is written out, any other stays a pointer instead
 // of failing the checkout. (`lfs.fetchexclude` and GIT_LFS_SKIP_SMUDGE would leave the files it has as pointers too.)
-const LFS_ON_CONFIG = Object.freeze([...Object.entries(STOCK_LFS), ['filter.lfs.required', 'true'], ['lfs.skipdownloaderrors', 'true'],
-  ['lfs.standalonetransferagent', 'jenny-none'], ['lfs.url', 'file:///dev/null/none']]
-  .flatMap(([key, value]) => ['-c', `${key}=${value}`]));
+const configArguments = (pairs) => pairs.flatMap(([key, value]) => ['-c', `${key}=${value}`]);
+const LFS_OFFLINE = Object.freeze([['lfs.standalonetransferagent', 'jenny-none'], ['lfs.url', 'file:///dev/null/none']]);
+const LFS_ON_CONFIG = Object.freeze(configArguments([...Object.entries(STOCK_LFS), ['filter.lfs.required', 'true'],
+  ['lfs.skipdownloaderrors', 'true'], ...LFS_OFFLINE]));
 const LFS_LISTING_ARGS = Object.freeze(['config', '-z', '--show-scope', '--get-regexp', '^(filter\\.lfs|lfs)\\.']);
 const OWNER_SCOPES = new Set(['system', 'global']);
 // git-lfs runs programs its own settings name (`lfs.extension.*`, `lfs.customtransfer.*`, a transfer agent), so a
@@ -117,7 +118,7 @@ function neutralizingConfigArguments(configuredKeys) {
     ...ALWAYS_NEUTRAL_CONFIG,
     ...dynamicKeys.map((key) => [key, /\.required$/i.test(key) ? 'false' : '']),
   ];
-  return settings.flatMap(([key, value]) => ['-c', `${key}=${value}`]);
+  return configArguments(settings);
 }
 
 // Null when the listing proves the read can be neutralized, else the reason.
@@ -332,11 +333,23 @@ function createCheckoutGitExec(exec, { ownerLfs = true, ...options } = {}) {
 const CHECKPOINT_OVERRIDES = Object.freeze([...neutralizingConfigArguments([]), '-c', 'submodule.recurse=false']);
 const FILTER_VERBS = new Set(['stash', 'restore', 'hash-object']);
 
+// `git-crypt init` and `unlock` record the program's full path, quoted for the shell. One under Program Files was put
+// there by this PC's administrator, never by a repository, so it runs from there; any other must be on the PATH (JB-608).
+function gitCryptProgram(value) {
+  const quoted = /^"((?:[^"\\$`]|\\["\\$`])+)" /.exec(value);
+  const file = nodePath.win32.normalize(quoted ? quoted[1].replace(/\\(["\\$`])/g, '$1') : '');
+  const lower = file.toLowerCase();
+  const installed = /^[a-z]:\\[\w .()\\-]+\\git-crypt\.exe$/i.test(file)
+    && [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.ProgramW6432]
+      .some((folder) => folder && lower.startsWith(`${nodePath.win32.normalize(folder).toLowerCase().replace(/\\+$/, '')}\\`));
+  return installed ? file.replace(/\\/g, '/') : 'git-crypt';
+}
+
 // The command to run for a filter the repository's config defines, or '' for one that is neither LFS nor git-crypt.
 function knownFilterCommand(key, value) {
   if (Object.hasOwn(STOCK_LFS, key)) return value === LFS_SKIP[key] ? value : STOCK_LFS[key];
   const [, name, verb] = GIT_CRYPT_KEY.exec(key) || [];
-  return verb ? `"git-crypt" ${verb}${name ? ` --key-name=${name}` : ''}` : '';
+  return verb ? `"${gitCryptProgram(value)}" ${verb}${name ? ` --key-name=${name}` : ''}` : '';
 }
 
 // The overrides for a listing, or null when a program the repository names would run.
@@ -345,8 +358,10 @@ function checkpointFilterOverrides(listing) {
   // The last value of a key is the one Git takes; an empty command runs nothing.
   const filters = [...new Map(settings.filter(({ key }) => FILTER_COMMAND_KEY.test(key)).map((setting) => [setting.key, setting])).values()]
     .filter(({ value }) => value !== '');
-  if (filters.some(({ key }) => key.startsWith('filter.lfs.')) && settings.some(({ key, owned }) => !owned && LFS_PROGRAM_KEY.test(key))) return null;
-  const overrides = [];
+  const lfs = filters.some(({ key }) => key.startsWith('filter.lfs.'));
+  if (lfs && settings.some(({ key, owned }) => !owned && LFS_PROGRAM_KEY.test(key))) return null;
+  // No server is asked either (JB-608). A file this PC no longer has fails the step: Undo never puts a pointer in its place.
+  const overrides = lfs ? configArguments(LFS_OFFLINE) : [];
   for (const { key, value } of filters.filter(({ owned }) => !owned)) {
     const command = knownFilterCommand(key, value);
     if (!command) return null;

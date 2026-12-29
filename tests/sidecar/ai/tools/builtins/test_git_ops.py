@@ -918,3 +918,41 @@ def test_jb182_git_show_refuses_raw_blob_sha_and_tag_pointing_at_blob(tmp_path: 
     # Fail-closed: if cat-file -t cannot resolve the object type, git_show fails rather than printing it.
     with pytest.raises(ToolExecutionFailure):
         git_show_tool({"cwd": "repo", "ref": "0" * 40}, guard)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="a share path is Windows'")
+@pytest.mark.parametrize("pointer", ["gitdir", "commondir"])
+def test_git_metadata_on_another_pc_is_refused_before_it_is_looked_up(
+    pointer: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """JB-661: looking it up would sign in to that PC."""
+    share = r"\\jenny-no-such-pc\share\x"
+    repo = tmp_path / "repo"
+    git_dir = tmp_path / "meta"
+    repo.mkdir()
+    git_dir.mkdir()
+    named = share if pointer == "gitdir" else str(git_dir)
+    (repo / ".git").write_text(f"gitdir: {named}", encoding="utf-8")
+    (git_dir / "commondir").write_text(share, encoding="utf-8")
+    looked: list[str] = []
+    resolve = Path.resolve
+
+    def watched(self: Path, strict: bool = False) -> Path:
+        looked.append(str(self))
+        return resolve(self, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", watched)
+    with pytest.raises(ToolExecutionFailure) as exc_info:
+        git_status_tool({"cwd": "repo"}, WorkspaceGuard(str(tmp_path)))
+    assert exc_info.value.code == CMP_TOOL_INVALID_PATH
+    assert "another computer" in exc_info.value.message
+    assert not [path for path in looked if "jenny-no-such-pc" in path]
+
+
+def test_a_git_folder_that_is_a_link_to_another_pc_is_no_repository(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    (tmp_path / ".git").mkdir()
+    assert git_ops_module._find_git_root(tmp_path, tmp_path) == tmp_path
+    monkeypatch.setattr(git_ops_module, "link_leads_to_other_pc", lambda *_args: True)
+    assert git_ops_module._find_git_root(tmp_path, tmp_path) is None

@@ -30,6 +30,7 @@
       await loadSessions(); await openSession(id); ctx.setActiveView('chat');
     });
     ctx.window.rendererSettingsPdfAddonUtils?.bindPdfAddonSettings?.(ctx.window, ctx.registerRendererCleanup);
+    ctx.window.rendererSettingsOfflineWikipediaUtils?.bindOfflineWikipediaSettings?.(ctx.window, ctx.registerRendererCleanup);
     ctx.window.rendererSettingsCliPath?.bindCliPathSettings?.(ctx.window, ctx.registerRendererCleanup);
   });
   /* logRendererController */

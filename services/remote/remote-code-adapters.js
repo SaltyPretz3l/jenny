@@ -31,6 +31,7 @@ function createRemoteCodeAdapters({ backendService, sessionAccess, assets, isFil
       git.dispose();
       reading.dispose();
     },
+    idle: () => terminal.idle(),
   });
 }
 

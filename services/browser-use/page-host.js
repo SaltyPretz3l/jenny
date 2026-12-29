@@ -12,6 +12,7 @@
 const crypto = require('node:crypto');
 const path = require('node:path');
 const { createInputWatch } = require('./input-watch');
+const { createLockedReach } = require('./locked-reach');
 const { createPageExtras } = require('./page-extras');
 const { createPageFullScreen } = require('./page-fullscreen');
 const { READER_WORLD_ID } = require('./page-reader-script');
@@ -68,7 +69,8 @@ function hostOf(rawUrl) {
 const noop = () => {};
 const defaultToken = () => crypto.randomBytes(8).toString('hex');
 
-function refusalNote(reason, host) {
+function refusalNote(reason, host, url) {
+  if (reason === 'only_me') return { kind: 'blocked_only_me', host: new URL(url).host }; // a port is what tells two local pages apart
   if (reason === 'new_site') return { kind: 'blocked_site', host: String(host || '') };
   return { kind: NETWORK_REFUSALS.has(reason) ? 'blocked_network' : 'blocked_link', host: '' };
 }
@@ -105,7 +107,7 @@ function isPdfViewerRequest(details) {
 
 function createPageHost({
   createView, sessionFromPartition, getMainWindow, randomToken = defaultToken, urlGuard, consent,
-  isUserHolding = () => false, isModelActing = () => false, onUserInput, onActivity, onCrash, onChanged, forwardChord,
+  isUserHolding = () => false, isUserActing = () => false, isModelActing = () => false, isLocked = () => false, onNavigated, onUserInput, onActivity, onCrash, onChanged, forwardChord,
   onBrowserChord, onContextMenu, onDownload, logger, adBlocker = null, isAppMuted = () => false, keptSettings = null,
   now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, disposeCapMs = DISPOSE_CAP_MS,
 }) {
@@ -122,6 +124,7 @@ function createPageHost({
   const watch = createInputWatch({
     now, onTakeOver: onUserInput, onActivity, forwardChord, onBrowserChord, onUserKey: () => checkForSecretField(),
   });
+  const reach = createLockedReach({ cookies: browserSession.cookies, isLocked });
   const attached = [];
   let generation = 1;
   let blankedGeneration = 0;
@@ -158,7 +161,7 @@ function createPageHost({
       const review = isUserHolding() ? null : consent.reviewPageNavigation(url);
       const verdict = review ? { allowed: review.allow, reason: review.reason, host: review.host } : urlGuard.classify(url, { kind: 'navigation' });
       if (verdict.allowed === true) return true;
-      setNote(refusalNote(verdict.reason, verdict.host));
+      setNote(refusalNote(verdict.reason, verdict.host, url));
       return false;
     } catch (_error) {
       return false;
@@ -273,6 +276,19 @@ function createPageHost({
     return page.port === verdict.port || consent.allowsLocalRequest(verdict);
   }
 
+  // A local page only the owner may use (row 285) opens for them alone, and no other page may call or frame it. It may
+  // call what it could before, the owner's other pages included.
+  function keptFromPage(verdict, { kind, method, page, url }) {
+    if (!isLocked(verdict)) return false;
+    if (page.isLoopback && (page.port === verdict.port || (kind !== 'navigation' && isLocked(page)))) return false;
+    if (kind !== 'navigation') return true;
+    // pendingUrl is only ever an address typed by hand; its load may start while a stopped step still unwinds.
+    if (urlGuard.classify(pendingUrl).port === verdict.port) return false;
+    // A page can time its own form to the owner's click, so a click may open the page but not send it anything (JB-627),
+    // behind a `?` neither (JB-652); the owner can still type such an address. A path looks like any link they follow.
+    return !(isUserActing() && String(method || 'GET').toUpperCase() === 'GET' && new URL(url).search === '');
+  }
+
   // Only the navigation that is still under way may say why it stopped.
   function noteRefusedRequest(url, verdict, startedAt) {
     if (disposing || startedAt !== navigations) return;
@@ -280,7 +296,7 @@ function createPageHost({
     if (UNRESOLVED.has(verdict.reason)) {
       failedUrl = url;
       changed();
-    } else setNote(refusalNote(verdict.reason, verdict.host));
+    } else setNote(refusalNote(verdict.reason, verdict.host, url));
   }
 
   // A public name can answer with a private address, so the name is looked up before the request leaves (JB-431).
@@ -306,17 +322,25 @@ function createPageHost({
       const kind = details?.resourceType === 'mainFrame' ? 'navigation' : 'subresource';
       const answer = (passes) => { attempt(() => callback(passes ? {} : { cancel: true })); };
       let allowed;
-      let needsDns = false;
+      let asksFirst = false;
       try {
         const verdict = urlGuard.classify(details?.url, { kind });
-        needsDns = verdict.needsDns === true;
+        asksFirst = urlGuard.needsLookup(verdict);
         allowed = (verdict.allowed === true && (kind === 'navigation' || !verdict.isLoopback || mayReachLocal(verdict)))
           || (kind === 'subresource' && isPdfViewerRequest(details));
-        if (allowed && extras.blocksAd(details)) allowed = false;
+        const page = verdict.isLoopback ? urlGuard.classify(webContents.getURL()) : null;
+        if (allowed && keptFromPage(verdict, { kind, method: details.method, page, url: details.url })) {
+          allowed = false;
+          if (kind === 'navigation') noteRefusedRequest(details.url, { ...verdict, reason: 'only_me' }, navigations);
+        } else if (allowed && extras.blocksAd(details)) allowed = false;
+        if (page && allowed) {
+          const send = () => reach.beforeRequest(verdict, { kind, page });
+          allowed = typeof allowed.then === 'function' ? allowed.then((owned) => owned === true && send()) : send();
+        }
       } catch (_error) {
         allowed = false;
       }
-      if (allowed && needsDns) void passesLookup(details.url, kind).then(answer);
+      if (allowed && asksFirst) void passesLookup(details.url, kind).then(answer);
       else if (typeof allowed?.then === 'function') void allowed.then((owned) => answer(owned === true && !disposing), () => answer(false));
       else answer(allowed);
     });
@@ -355,8 +379,10 @@ function createPageHost({
     listen('dom-ready', () => extras.hideAds());
     listen('did-navigate', () => {
       generation += 1;
+      reach.navigated();
       extras.navigated();
       if (zoomFactor !== 1) attempt(() => webContents.setZoomFactor(zoomFactor)); // Chromium keeps zoom per site
+      onNavigated?.();
       changed();
     });
     listen('did-start-navigation', (event, ...rest) => {
@@ -561,6 +587,7 @@ function createPageHost({
     actionContents,
     browserSession,
     getGeneration: () => generation,
+    showsLocked: reach.showsLocked,
     resolveHost: (host) => browserSession.resolveHost(host),
     currentUrl: () => (isDestroyed() ? '' : String(attempt(() => webContents.getURL()) || '')),
     info: () => (isDestroyed()

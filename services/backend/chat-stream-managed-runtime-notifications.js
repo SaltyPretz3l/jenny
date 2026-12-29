@@ -64,6 +64,7 @@ const KNOWN_NOTIFICATION_METHODS = new Set([
   'context.compaction_started',
   'context.compacted',
   'context.usage',
+  'usage.auxiliary',
   'inference.performance',
   'heuristic.fire',
   'chat.plan_usage',
@@ -393,6 +394,10 @@ function handleNotification(ctx, notification, {
     const event = buildContextUsageStreamEvent(params, ctx.model);
     noteLiveContextUsage(service, resolvedSessionId, event.usage);
     emitChatStream({ ...event, ...ctx.eventBase }, { channel: 'control' });
+    return;
+  }
+  if (notification.method === 'usage.auxiliary') { // row 166: a helper's or a summary's usage, never this turn's own
+    service.usageHistory?.noteAuxiliaryUsage?.(resolvedSessionId, params, { streamId });
     return;
   }
   if (notification.method === 'chat.done') {

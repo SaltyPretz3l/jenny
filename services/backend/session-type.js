@@ -182,7 +182,7 @@ function normalizeHelperWrite(value) {
   if (source?.kind !== 'worktree' || !HELPER_ID_PATTERN.test(String(source.worktree_id || ''))
     || !HELPER_BRANCH_NAME_RE.test(String(source.branch || '')) || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u.test(String(source.base_commit || ''))) return null;
   return { kind: 'worktree', worktree_id: source.worktree_id, branch: source.branch, base_commit: source.base_commit,
-    parent_dirty: source.parent_dirty === true };
+    parent_dirty: source.parent_dirty === true, ...(source.commands === true ? { commands: true } : {}) }; // row 286: absent on an older helper
 }
 
 // The project files a merge wrote, as git names them. A list that lost an entry says so: it is then no full answer.
@@ -194,6 +194,13 @@ function normalizeMergedPaths(source) {
   const safe = source.paths.filter(isSafeMergedPath);
   const cut = source.paths_cut === true || safe.length < source.paths.length || safe.length > HELPER_MAX_MERGED_PATHS;
   return { paths: safe.slice(0, HELPER_MAX_MERGED_PATHS), ...(cut ? { paths_cut: true } : {}) };
+}
+
+// On a chat: the project files its deleted helpers had written (only addHelperPaths writes it), so Changes still counts them.
+function normalizeHelperPaths(value) {
+  const source = plainObject(value);
+  const kept = source ? normalizeMergedPaths(source) : {};
+  return kept.paths?.length || kept.paths_cut ? kept : null;
 }
 
 // What became of a writing helper's edits (helper-worktree-service.js names the states). `confirmed_at`: the owner
@@ -342,6 +349,7 @@ function attemptOf(summary) {
 }
 
 module.exports = {
+  HELPER_WRITE_OUTCOMES,
   CHAT_SESSION_TYPE,
   CHILD_WORK_ID_RE,
   attemptOf,
@@ -362,6 +370,7 @@ module.exports = {
   createOfficialImagePluginSession,
   enforcePluginOperationMetadataBudget,
   isHelperSession,
+  normalizeHelperPaths,
   isPromotedChat,
   jsonBytes,
   normalizeActivePluginOperation,

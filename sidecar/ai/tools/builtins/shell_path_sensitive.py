@@ -19,6 +19,9 @@ _MAX_IGNORE_FILE_BYTES = 65_536
 _BRACE_SEQ_STEP_PARTS = 3
 # Each brace read as text reads the rest of the word again, so a longer word is not worked out.
 _MAX_LITERAL_BRACE_CHARS = 1024
+# An end written with a leading zero pads every number to the longer end's length, sign included
+# (JB-609).
+_BRACE_SEQ_PADDED_RE = re.compile(r"-?0[0-9]+")
 _BRACE_SEQ_NUMBER_RE = re.compile(r"[+-]?[0-9]+")
 _RG_HIDDEN_UNRESTRICTED_COUNT = 2
 DIR_SEARCH_TOOLS = frozenset({"grep", "egrep", "fgrep", "rg", "ag", "findstr", "diff"})
@@ -128,6 +131,11 @@ def unquote_shell_value(value: str, *, cmd: bool, powershell: bool) -> str:
     return "".join(out)
 
 
+def _brace_number_width(start: str, end: str) -> int:
+    padded = any(_BRACE_SEQ_PADDED_RE.fullmatch(number) for number in (start, end))
+    return max(len(start), len(end)) if padded else 1
+
+
 def _expand_brace_sequence(body: str) -> list[str] | None:
     parts = body.split("..")
     if len(parts) not in (2, _BRACE_SEQ_STEP_PARTS):
@@ -146,11 +154,12 @@ def _expand_brace_sequence(body: str) -> list[str] | None:
         return [chr(code) for code in range(a, b + (1 if delta > 0 else -1), delta)]
     if _BRACE_SEQ_NUMBER_RE.fullmatch(start_s) and _BRACE_SEQ_NUMBER_RE.fullmatch(end_s):
         a, b = int(start_s), int(end_s)
+        width = _brace_number_width(start_s, end_s)
         delta = step if a <= b else -step
         return (
             []
             if abs(b - a) // step + 1 > MAX_BRACE_EXPANSIONS
-            else [str(n) for n in range(a, b + (1 if delta > 0 else -1), delta)]
+            else [f"{n:0{width}d}" for n in range(a, b + (1 if delta > 0 else -1), delta)]
         )
     return None
 
@@ -207,7 +216,8 @@ def _safe_numeric_brace_endpoints(body: str, prefix: str, suffix: str) -> list[s
         return None
     start_s, end_s = parts[0], parts[1]
     if _BRACE_SEQ_NUMBER_RE.fullmatch(start_s) and _BRACE_SEQ_NUMBER_RE.fullmatch(end_s):
-        return [f"{prefix}{int(start_s)}{suffix}", f"{prefix}{int(end_s)}{suffix}"]
+        width = _brace_number_width(start_s, end_s)
+        return [f"{int(end):0{width}d}" for end in (start_s, end_s)]
     return None
 
 

@@ -82,6 +82,8 @@ function applyRuntimeChildSendFields(params, binding, gateway, continuationSend,
     ...(gateway?.helperFork && params.execution_context ? { runtime_helper_fork: true } : {}),
     // Wave 6: it may message the other helpers of its run.
     ...(gateway?.helperPeers && params.execution_context ? { runtime_helper_peers: true } : {}),
+    // Row 286: a helper that only reads may search and read the web.
+    ...(gateway?.helperWeb && params.execution_context ? { runtime_helper_web: true } : {}),
     // Wave 5: the specialist this helper runs as.
     ...(gateway?.helperSpecialist && params.execution_context ? { runtime_helper_specialist: specialistWire(gateway.helperSpecialist) } : {}) });
   // A helper starts no helper (owner, 2026-12-22), nor does a child of an approved run. Said here and not in the child's stored

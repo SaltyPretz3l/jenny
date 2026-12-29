@@ -116,6 +116,10 @@
         "zoomPercent": 110,
         "transcriptViewDefault": "thinking"
       },
+      "wikipedia": {
+        "enabled": false,
+        "zimPath": ""
+      },
       "windowUi": {
         "appZoomPercent": 110,
         "notifications": {
@@ -268,12 +272,15 @@
       "defaultRunMode": "ask",
       "browserOnInNewChats": false,
       "browserUseActionCues": true,
+      "browserUseLockedPorts": [],
       "uiLanguage": "en",
       "use24HourTime": false,
       "helpersWakeJenny": true,
       "helpersModelResume": true,
       "helpersWrite": true,
       "helpersMessage": true,
+      "helpersWeb": true,
+      "helpersCommands": true,
       "specialistMemoryReview": false,
       "drawingInstructions": "short",
       "safetyMode": "normal",
@@ -578,6 +585,10 @@
         "zoomPercent": 110,
         "transcriptViewDefault": "thinking"
       },
+      "wikipedia": {
+        "enabled": false,
+        "zimPath": ""
+      },
       "windowUi": {
         "appZoomPercent": 110,
         "notifications": {
@@ -730,12 +741,15 @@
       "defaultRunMode": "ask",
       "browserOnInNewChats": false,
       "browserUseActionCues": true,
+      "browserUseLockedPorts": [],
       "uiLanguage": "en",
       "use24HourTime": false,
       "helpersWakeJenny": true,
       "helpersModelResume": true,
       "helpersWrite": true,
       "helpersMessage": true,
+      "helpersWeb": true,
+      "helpersCommands": true,
       "specialistMemoryReview": false,
       "drawingInstructions": "short",
       "safetyMode": "normal",
@@ -1045,6 +1059,10 @@
         "zoomPercent": 100,
         "transcriptViewDefault": "thinking"
       },
+      "wikipedia": {
+        "enabled": false,
+        "zimPath": ""
+      },
       "windowUi": {
         "appZoomPercent": 110,
         "notifications": {
@@ -1199,12 +1217,15 @@
       "defaultRunMode": "ask",
       "browserOnInNewChats": false,
       "browserUseActionCues": true,
+      "browserUseLockedPorts": [],
       "uiLanguage": "en",
       "use24HourTime": false,
       "helpersWakeJenny": true,
       "helpersModelResume": true,
       "helpersWrite": true,
       "helpersMessage": true,
+      "helpersWeb": true,
+      "helpersCommands": true,
       "specialistMemoryReview": false,
       "drawingInstructions": "short",
       "safetyMode": "normal",
@@ -1489,6 +1510,10 @@
         "zoomPercent": 100,
         "transcriptViewDefault": "thinking"
       },
+      "wikipedia": {
+        "enabled": false,
+        "zimPath": ""
+      },
       "windowUi": {
         "appZoomPercent": 110,
         "notifications": {
@@ -1643,12 +1668,15 @@
       "defaultRunMode": "ask",
       "browserOnInNewChats": false,
       "browserUseActionCues": true,
+      "browserUseLockedPorts": [],
       "uiLanguage": "en",
       "use24HourTime": false,
       "helpersWakeJenny": true,
       "helpersModelResume": true,
       "helpersWrite": true,
       "helpersMessage": true,
+      "helpersWeb": true,
+      "helpersCommands": true,
       "specialistMemoryReview": false,
       "drawingInstructions": "short",
       "safetyMode": "normal",
@@ -1937,6 +1965,10 @@
         "zoomPercent": 100,
         "transcriptViewDefault": "thinking"
       },
+      "wikipedia": {
+        "enabled": false,
+        "zimPath": ""
+      },
       "windowUi": {
         "appZoomPercent": 110,
         "notifications": {
@@ -2091,12 +2123,15 @@
       "defaultRunMode": "ask",
       "browserOnInNewChats": false,
       "browserUseActionCues": true,
+      "browserUseLockedPorts": [],
       "uiLanguage": "en",
       "use24HourTime": false,
       "helpersWakeJenny": true,
       "helpersModelResume": true,
       "helpersWrite": true,
       "helpersMessage": true,
+      "helpersWeb": true,
+      "helpersCommands": true,
       "specialistMemoryReview": false,
       "drawingInstructions": "short",
       "safetyMode": "normal",
@@ -2406,6 +2441,10 @@
         "zoomPercent": 100,
         "transcriptViewDefault": "thinking"
       },
+      "wikipedia": {
+        "enabled": false,
+        "zimPath": ""
+      },
       "windowUi": {
         "appZoomPercent": 110,
         "notifications": {
@@ -2560,12 +2599,15 @@
       "defaultRunMode": "ask",
       "browserOnInNewChats": false,
       "browserUseActionCues": true,
+      "browserUseLockedPorts": [],
       "uiLanguage": "en",
       "use24HourTime": false,
       "helpersWakeJenny": true,
       "helpersModelResume": true,
       "helpersWrite": true,
       "helpersMessage": true,
+      "helpersWeb": true,
+      "helpersCommands": true,
       "specialistMemoryReview": false,
       "drawingInstructions": "short",
       "safetyMode": "normal",
@@ -2879,6 +2921,10 @@
         "zoomPercent": 100,
         "transcriptViewDefault": "thinking"
       },
+      "wikipedia": {
+        "enabled": false,
+        "zimPath": ""
+      },
       "windowUi": {
         "appZoomPercent": 110,
         "notifications": {
@@ -3033,12 +3079,15 @@
       "defaultRunMode": "ask",
       "browserOnInNewChats": false,
       "browserUseActionCues": true,
+      "browserUseLockedPorts": [],
       "uiLanguage": "en",
       "use24HourTime": false,
       "helpersWakeJenny": true,
       "helpersModelResume": true,
       "helpersWrite": true,
       "helpersMessage": true,
+      "helpersWeb": true,
+      "helpersCommands": true,
       "specialistMemoryReview": false,
       "drawingInstructions": "short",
       "safetyMode": "normal",
@@ -3316,6 +3365,10 @@
         "zoomPercent": 100,
         "transcriptViewDefault": "thinking"
       },
+      "wikipedia": {
+        "enabled": false,
+        "zimPath": ""
+      },
       "windowUi": {
         "appZoomPercent": 110,
         "notifications": {
@@ -3470,12 +3523,15 @@
       "defaultRunMode": "ask",
       "browserOnInNewChats": false,
       "browserUseActionCues": true,
+      "browserUseLockedPorts": [],
       "uiLanguage": "en",
       "use24HourTime": false,
       "helpersWakeJenny": true,
       "helpersModelResume": true,
       "helpersWrite": true,
       "helpersMessage": true,
+      "helpersWeb": true,
+      "helpersCommands": true,
       "specialistMemoryReview": false,
       "drawingInstructions": "short",
       "safetyMode": "normal",
@@ -3756,6 +3812,10 @@
         "zoomPercent": 100,
         "transcriptViewDefault": "thinking"
       },
+      "wikipedia": {
+        "enabled": false,
+        "zimPath": ""
+      },
       "windowUi": {
         "appZoomPercent": 110,
         "notifications": {
@@ -3908,12 +3968,15 @@
       "defaultRunMode": "ask",
       "browserOnInNewChats": false,
       "browserUseActionCues": true,
+      "browserUseLockedPorts": [],
       "uiLanguage": "en",
       "use24HourTime": false,
       "helpersWakeJenny": true,
       "helpersModelResume": true,
       "helpersWrite": true,
       "helpersMessage": true,
+      "helpersWeb": true,
+      "helpersCommands": true,
       "specialistMemoryReview": false,
       "drawingInstructions": "short",
       "safetyMode": "normal",
@@ -4180,6 +4243,10 @@
         "zoomPercent": 100,
         "transcriptViewDefault": "thinking"
       },
+      "wikipedia": {
+        "enabled": false,
+        "zimPath": ""
+      },
       "windowUi": {
         "appZoomPercent": 110,
         "notifications": {
@@ -4332,12 +4399,15 @@
       "defaultRunMode": "ask",
       "browserOnInNewChats": false,
       "browserUseActionCues": true,
+      "browserUseLockedPorts": [],
       "uiLanguage": "en",
       "use24HourTime": false,
       "helpersWakeJenny": true,
       "helpersModelResume": true,
       "helpersWrite": true,
       "helpersMessage": true,
+      "helpersWeb": true,
+      "helpersCommands": true,
       "specialistMemoryReview": false,
       "drawingInstructions": "short",
       "safetyMode": "normal",
@@ -4607,6 +4677,10 @@
         "zoomPercent": 100,
         "transcriptViewDefault": "thinking"
       },
+      "wikipedia": {
+        "enabled": false,
+        "zimPath": ""
+      },
       "windowUi": {
         "appZoomPercent": 110,
         "notifications": {
@@ -4759,12 +4833,15 @@
       "defaultRunMode": "ask",
       "browserOnInNewChats": false,
       "browserUseActionCues": true,
+      "browserUseLockedPorts": [],
       "uiLanguage": "en",
       "use24HourTime": false,
       "helpersWakeJenny": true,
       "helpersModelResume": true,
       "helpersWrite": true,
       "helpersMessage": true,
+      "helpersWeb": true,
+      "helpersCommands": true,
       "specialistMemoryReview": false,
       "drawingInstructions": "short",
       "safetyMode": "normal",
@@ -5040,6 +5117,10 @@
         "zoomPercent": 100,
         "transcriptViewDefault": "thinking"
       },
+      "wikipedia": {
+        "enabled": false,
+        "zimPath": ""
+      },
       "windowUi": {
         "appZoomPercent": 110,
         "notifications": {
@@ -5192,12 +5273,15 @@
       "defaultRunMode": "ask",
       "browserOnInNewChats": false,
       "browserUseActionCues": true,
+      "browserUseLockedPorts": [],
       "uiLanguage": "en",
       "use24HourTime": false,
       "helpersWakeJenny": true,
       "helpersModelResume": true,
       "helpersWrite": true,
       "helpersMessage": true,
+      "helpersWeb": true,
+      "helpersCommands": true,
       "specialistMemoryReview": false,
       "drawingInstructions": "short",
       "safetyMode": "normal",
@@ -5477,6 +5561,10 @@
         "zoomPercent": 100,
         "transcriptViewDefault": "thinking"
       },
+      "wikipedia": {
+        "enabled": false,
+        "zimPath": ""
+      },
       "windowUi": {
         "appZoomPercent": 110,
         "notifications": {
@@ -5627,12 +5715,15 @@
       "defaultRunMode": "ask",
       "browserOnInNewChats": false,
       "browserUseActionCues": true,
+      "browserUseLockedPorts": [],
       "uiLanguage": "en",
       "use24HourTime": false,
       "helpersWakeJenny": true,
       "helpersModelResume": true,
       "helpersWrite": true,
       "helpersMessage": true,
+      "helpersWeb": true,
+      "helpersCommands": true,
       "specialistMemoryReview": false,
       "drawingInstructions": "short",
       "safetyMode": "normal",
@@ -5898,6 +5989,10 @@
         "zoomPercent": 100,
         "transcriptViewDefault": "thinking"
       },
+      "wikipedia": {
+        "enabled": false,
+        "zimPath": ""
+      },
       "windowUi": {
         "appZoomPercent": 110,
         "notifications": {
@@ -6048,12 +6143,15 @@
       "defaultRunMode": "ask",
       "browserOnInNewChats": false,
       "browserUseActionCues": true,
+      "browserUseLockedPorts": [],
       "uiLanguage": "en",
       "use24HourTime": false,
       "helpersWakeJenny": true,
       "helpersModelResume": true,
       "helpersWrite": true,
       "helpersMessage": true,
+      "helpersWeb": true,
+      "helpersCommands": true,
       "specialistMemoryReview": false,
       "drawingInstructions": "short",
       "safetyMode": "normal",

@@ -35,7 +35,7 @@ const MAX_OUTPUT_TEXT_PARSE_CHARS = 262144;
 const MAX_CITATION_NUMBER = 999;
 const MAX_ALSO_NUMBERS = 12;
 const CITATION_ID_PATTERN = /^web:(\d{1,3})$/;
-const ALLOWED_SOURCE_TYPES = new Set(['web', 'news', 'image', 'video', 'knowledge', 'page']);
+const ALLOWED_SOURCE_TYPES = new Set(['web', 'news', 'image', 'video', 'knowledge', 'page', 'wikipedia']);
 // web_fetch labels its single source `fetched_url`; the renderer calls it a page.
 const SOURCE_TYPE_ALIASES = new Map([['fetched_url', 'page']]);
 

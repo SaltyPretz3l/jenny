@@ -111,3 +111,29 @@ test('the page overlay words are the fixed set, each short enough for the main p
   }
   assert.equal(labels.opening, 'Opening {host}…', 'the host is filled in by the main process');
 });
+
+test('row 285: a page only the owner can use says so before anything Jenny was doing, and never offers Take over', () => {
+  const mine = { only_me: true };
+  const said = { quiet: true, tone: '', text: 'Only you can use this page', end: 'let' };
+  for (const extra of [{}, { asking: true }, { busy: true, action: 'scroll' }, { mode: 'user' }, { ad_block: false, ad_block_by: 'model' }]) {
+    assert.deepEqual(statusFor(page({ ...mine, ...extra }), { streaming: true, lastStep: 'Scrolling', doneOffer: true }), said, JSON.stringify(extra));
+    assert.equal(stageTone(page({ ...mine, ...extra }), { streaming: true, lastStep: 'Scrolling' }), '', JSON.stringify(extra));
+  }
+  assert.equal(statusFor(page(mine), { problem: 'No' }).text, 'No');
+  assert.equal(statusFor(page({ ...mine, note: { kind: 'saved', file: 'a.pdf' } })).end, 'show');
+  for (const gone of [{ open: false }, { failed: 'http://localhost:1/' }, { crashed: true }]) assert.equal(statusFor(page({ ...mine, ...gone })).end, '');
+});
+
+test('row 285: a local page Jenny can use says so only when there is nothing else to say; a website never does', () => {
+  const shared = { only_me: false };
+  assert.deepEqual(statusFor(page(shared)), { quiet: true, tone: '', text: 'Jenny can use this page', end: 'keep' });
+  assert.equal(statusFor(page({ ...shared, busy: true, action: 'scroll' })).end, 'take');
+  assert.equal(statusFor(page({ ...shared, mode: 'user' })).end, 'back');
+  assert.equal(statusFor(page(shared), { doneOffer: true }).end, 'continue');
+  assert.match(statusFor(page({ ...shared, ad_block: false })).text, /Ad blocking is off/u);
+  assert.equal(statusFor(page({ only_me: null })).text, 'A');
+});
+
+test('row 285: a stopped link to a page only the owner can use names that page', () => {
+  assert.equal(noteText({ kind: 'blocked_only_me', host: 'localhost:8738' }), 'This page tried to open localhost:8738, which only you can use.');
+});

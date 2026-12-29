@@ -299,7 +299,9 @@
         // no-op guard for it.
         + 'PSR:' + projectionRevisionKey
         // Row 270: the "Worked for" lines come from turn events, not messages.
-        + 'RT:' + (runTimeline?.getRunLinesKey(state, paneSessionId) || '');
+        + 'RT:' + (runTimeline?.getRunLinesKey(state, paneSessionId) || '')
+        // Row 278: a message's ribbon comes from its chat's summary.
+        + 'BM:' + (globalThis.rendererChatMessageActionBindings?.bookmarksKey(state, paneSessionId) || '');
       if (projectionContext && typeof projectionContext === 'object') {
         projectionContext.messageTokenSignature = tokenMessageSignature;
       }

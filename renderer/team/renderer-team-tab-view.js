@@ -539,7 +539,10 @@
             ? jt('team.tab.pending.copy', 'Your invite to {team} was accepted on this PC. The owner has to let you in before anything is shown. You can keep using Jenny as usual.', { team: name })
             : jt('team.tab.pending.copyUnnamed', 'Your invite to this team was accepted on this PC. The owner has to let you in before anything is shown. You can keep using Jenny as usual.'),
           key: words.ownKeyText(team),
-          button: tabButton('cancel-request', jt('settings.team.joined.cancel', 'Cancel request'), { variant: 'ghost', teamId: team.team_id, disabled: vm.isBusy('leave:' + team.team_id) }) };
+          button: tabButton('cancel-request', jt('settings.team.joined.cancel', 'Cancel request'), { variant: 'ghost', teamId: team.team_id, disabled: vm.isBusy('leave:' + team.team_id) }),
+          // Its host did not answer Cancel request: the words and the button Settings has for that.
+          ...(vm.unreachable === team.team_id ? { after: '<p>' + escapeHtml(jt('settings.team.joined.offlineRemoval', 'Removing it takes its channels, shared projects and your key for it off this PC. You stay on its member list until its owner removes you, and you can only come back with a new invite.')) + '</p>'
+            + tabButton('remove-unreachable', jt('settings.team.joined.removeAction', 'Remove from this PC'), { teamId: team.team_id, disabled: vm.isBusy('leave:' + team.team_id) }) } : {}) };
       case 'revoked':
         return { heading: jt('team.tab.revoked.heading', 'You no longer have access to {team}', { team: name }),
           copy: jt('team.tab.revoked.copy', 'This device was removed from the team. Your own chats are untouched. To come back, ask the owner for a new invite.'),
@@ -562,7 +565,7 @@
     const content = stateContent(vm);
     if (content.page) return '<div class="team-main">' + content.page + '</div>';
     return '<div class="team-main"><div class="team-state"><h2>' + escapeHtml(content.heading) + '</h2>' + (content.copy ? '<p>' + escapeHtml(content.copy) + '</p>' : '')
-      + (content.key ? '<p>' + escapeHtml(content.key) + '</p>' : '') + content.button + settingsView.note(vm.errors.state) + '</div></div>';
+      + (content.key ? '<p>' + escapeHtml(content.key) + '</p>' : '') + content.button + settingsView.note(vm.errors.state) + (content.after || '') + '</div></div>';
   }
 
   // This PC's own server is not running and the shown team is the one it serves: that row can only be offline, so the

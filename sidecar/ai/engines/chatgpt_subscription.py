@@ -13,6 +13,7 @@ from sidecar.ai.engines.base import (
     EngineMessage,
     ModelModality,
     clamp_timeout_to_deadline,
+    report_generate_usage,
 )
 from sidecar.ai.engines.chatgpt_model_catalog import normalize_chatgpt_model_catalog
 from sidecar.ai.engines.chatgpt_subscription_stream import (
@@ -225,6 +226,7 @@ class ChatGPTSubscriptionEngine(BaseEngine):
             timeout_seconds=self._timeout_seconds,
         )
         self.model_name = resolved_model
+        self._prompt_cache_account = normalized_account_id
         self._authority_check = authority_check
         self._catalog_profiles: dict[str, dict[str, Any]] = {}
         self.set_model_catalog(model_catalog)
@@ -439,12 +441,13 @@ class ChatGPTSubscriptionEngine(BaseEngine):
     _prompt_cache_route = "chatgpt"
 
     def _sends_prompt_cache_key(self) -> bool:
-        """The ChatGPT backend takes a per-conversation cache key (row 230)."""
-        return True
+        """The ChatGPT backend takes a per-conversation cache key (row 230). A sign-in without an
+        account id sends none: two of them would share one key (JB-633)."""
+        return bool(self._prompt_cache_account)
 
     def _with_prompt_cache_key(self, payload: dict[str, Any]) -> dict[str, Any]:
         cache_key = (
-            conversation_cache_key(self, self._prompt_cache_route)
+            conversation_cache_key(self, self._prompt_cache_route, self._prompt_cache_account)
             if self._sends_prompt_cache_key()
             else None
         )
@@ -672,7 +675,7 @@ class ChatGPTSubscriptionEngine(BaseEngine):
     ) -> str:
         # Drains the same stream generate_with_tools does; a cancel closes the
         # live response inside that stream.
-        return _drain_stream(
+        result = _drain_stream(
             self.stream_with_tools(
                 prompt=prompt,
                 tools=[],
@@ -685,7 +688,9 @@ class ChatGPTSubscriptionEngine(BaseEngine):
                 response_format=response_format,
                 cancel_handle=cancel_handle,
             )
-        ).content
+        )
+        report_generate_usage(result.usage)
+        return result.content
 
     def generate_with_tools(  # noqa: PLR0913 - BaseEngine transport contract.
         self,

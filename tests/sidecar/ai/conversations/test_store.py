@@ -171,10 +171,24 @@ def test_index_state_lists_at_most_the_session_cap(
         db.close()
 
 
+def test_a_vector_stays_with_a_message_whose_embedded_text_did_not_change(tmp_path: Path) -> None:
+    db = ConversationStore(tmp_path / "conversation-index.db")
+    try:
+        long = "a" * 2_000
+        db.replace_session(session("s1", [long, "two", "three"]))
+        db.store_vectors("m", [(row.rowid, [1.0, 0.0]) for row in db.messages_missing_vectors("m", 4)])
+        db.replace_session(session("s1", [long + "tail", "changed", "three"]))
+        assert [row.text for row in db.messages_missing_vectors("m", 4)] == ["changed"]
+        assert db.index_state()["vector_count"] == 2
+    finally:
+        db.close()
+
+
 # Row 236 W2.4: every public mutating method bumps write_revision (vector matrix cache upkeep).
 _CONVERSATION_READERS = {
     "cache_token", "close", "closed", "count_missing_vectors", "index_state", "lexical_rows",
     "message_rows", "messages_missing_vectors", "revision_key", "scan_vectors", "schema_version",
+    "snippets",
     "vector_model_keys", "vector_rows", "write_revision",
 }
 

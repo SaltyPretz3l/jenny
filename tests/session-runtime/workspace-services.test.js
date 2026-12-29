@@ -75,6 +75,22 @@ test('C8c: the language-server query service asks for the captured root only and
  await assert.rejects(() => lsp.query(args), /stale/i);
 });
 
+test('row 282: the debugger reader is asked for the captured root only and goes stale on rebind; none on a hosted host', async t => {
+ const { service, authority, roots, resolve } = fixture(t);
+ const asked = [];
+ service.workspaceToolchain = { debugReader: { read: (root, args) => { asked.push([root, args]); return { status: 'running' }; } } };
+ const debug = resolve(authority).workspaceDebugService;
+ assert.deepEqual(await debug.read({ action: 'status' }), { status: 'running' });
+ assert.deepEqual(asked, [[roots[0], { action: 'status' }]]);
+ service.workspaceToolchain = null;
+ assert.equal(await debug.read({ action: 'status' }), null);
+ assert.equal(service.projectService.bindRoot(authority.project_id, roots[1]).ok, true);
+ await assert.rejects(() => debug.read({ action: 'status' }), /stale/i);
+ const hosted = fixture(t);
+ hosted.service.hostMode = 'server';
+ assert.equal(hosted.resolve(hosted.authority).workspaceDebugService, null);
+});
+
 test('hosted and sandbox restrictions remain live on an already captured Git service', t => {
  const { service, authority, resolve } = fixture(t);
  const flags = resolve(authority).workspaceGitService.featureFlagProvider;

@@ -23,7 +23,8 @@ If a project's folder goes missing, the switcher marks it "folder missing" and o
 
 The Chats panel on the left of the Chat view lists your conversations. Ctrl+B collapses it to a narrow strip of up to 12 chips; Ctrl+N starts a new chat.
 
-- Search: the Search chats box matches titles and previews. It shows the first 200 matches; the panel itself shows the newest 500 chats.
+- Search: the Search chats box finds chat names and the words inside past messages. Click a match under "In messages" to open the chat at that message. It keeps to the chosen project and tab, and offers matches elsewhere below. A new message can take a minute or two to show up, and locked chats and chats kept out of memory are found by name only. In Ctrl+K, "Search messages for" does the same.
+- Bookmarks: click the ribbon under a message to keep it. Every bookmark is under Bookmarks at the top of the Chats panel, newest first; click one to open the chat at that message. Rename or remove it from its row menu. A chat holds up to 100. Bookmarks on Team messages are listed there too.
 - Project filter: Show chats from a single project, or All projects.
 - Groups: Pinned first, then Today, Yesterday, Previous 7 days, Previous 30 days and Older.
 - Archived: archive a chat from its row menu and it moves to the Archived view. Unarchive restores it.

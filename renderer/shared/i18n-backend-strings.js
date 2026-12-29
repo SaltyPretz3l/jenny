@@ -246,6 +246,8 @@
     'CMP-TOOL-0052': function () { return jt('error.tool.datasetRefused', 'The data query was refused before it ran: only one read-only SELECT over the named project files is allowed.'); },
     'CMP-TOOL-0053': function () { return jt('error.tool.datasetQueryFailed', 'The data query failed: a SQL error, or it passed its time, memory or size limit.'); },
     'CMP-TOOL-0054': function () { return jt('error.tool.outsideProjectFile', 'Outside the project folder.'); },
+    'CMP-TOOL-0055': function () { return jt('error.tool.wikipediaUnavailable', 'Local Wikipedia server is unavailable.'); },
+    'CMP-TOOL-0056': function () { return jt('error.tool.wikipediaInvalid', 'Invalid offline Wikipedia request.'); },
     'CMP-TSRCH-0002': function () { return jt('error.toolSearch.invalidQuery', 'Tool search query invalid.'); },
     'CMP-TSRCH-0003': function () { return jt('error.toolSearch.deferredTool', 'Tool requires search-then-call.'); },
     'CMP-WEB-0001': function () { return jt('error.web.privateNetworkBlocked', 'Blocked: URL resolves to private network.'); },

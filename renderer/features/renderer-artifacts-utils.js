@@ -171,6 +171,7 @@
       renderTasksSurface = null,
       renderSubagentsSurface = null,
       renderNotesSurface = null,
+      renderProjectRecapSurface = null,
       renderBackgroundTasksSurface = null, renderTerminalSurface = null,
       renderBrowserSurface = null, renderLiveSurface = null,
       panelV2 = null,
@@ -571,6 +572,11 @@
       if (mode === 'notes') {
         // Pull: the lazily loaded Notes rail paints the surface; with its module absent the mode resets (like subagents).
         if (renderNotesSurface?.(surfaces.split) === true) { panelV2?.afterRender?.(null); return; }
+        getArtifactReviewState().mode = 'artifact';
+        syncArtifactReviewLayout();
+      }
+      if (mode === 'project_recap') {
+        if (renderProjectRecapSurface?.(surfaces.split) === true) { panelV2?.afterRender?.(null); return; }
         getArtifactReviewState().mode = 'artifact';
         syncArtifactReviewLayout();
       }

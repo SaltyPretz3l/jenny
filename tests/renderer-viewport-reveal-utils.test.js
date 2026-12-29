@@ -146,3 +146,88 @@ test('revealElement centres an off-screen range in its scroll container', () => 
   reveal.revealElement(entry, { behavior: 'smooth', range: rangeAt(3700) });
   assert.equal(scroller.scrollTop, 4000, 'a smooth reveal is not refined mid-animation');
 });
+
+test('citation_jump re-centres once after scrollend if content-visibility shifted the target off-centre', () => {
+  const { dom, reveal, scrollCalls } = buildHarness();
+  const doc = dom.window.document;
+  const scroller = doc.createElement('div');
+  scroller.style.overflowY = 'auto';
+  const timeline = doc.getElementById('chatTimeline');
+  timeline.parentNode.insertBefore(scroller, timeline);
+  scroller.appendChild(timeline);
+  Object.defineProperty(scroller, 'scrollHeight', { value: 9000 });
+  Object.defineProperty(scroller, 'clientHeight', { value: 600 });
+  scroller.getBoundingClientRect = () => ({ top: 100, bottom: 700, height: 600 });
+  const entry = doc.querySelector('[data-message-id="m1"]');
+  // Simulate first scrollIntoView landing below the viewport (content-visibility drift)
+  entry.getBoundingClientRect = () => ({ top: 760, bottom: 820, height: 60 });
+
+  reveal.revealElement(entry, { reason: 'citation_jump' });
+  assert.equal(scrollCalls.length, 1);
+
+  scroller.dispatchEvent(new dom.window.Event('scrollend'));
+  assert.equal(scrollCalls.length, 2, 'scrollend refines an off-centre citation_jump target');
+  assert.equal(scrollCalls[1].options.behavior, 'auto');
+  assert.equal(scrollCalls[1].options.block, 'center');
+});
+
+test('citation_jump settle refinement cancels on user wheel input', () => {
+  const { dom, reveal, scrollCalls } = buildHarness();
+  const doc = dom.window.document;
+  const scroller = doc.createElement('div');
+  scroller.style.overflowY = 'auto';
+  const timeline = doc.getElementById('chatTimeline');
+  timeline.parentNode.insertBefore(scroller, timeline);
+  scroller.appendChild(timeline);
+  Object.defineProperty(scroller, 'scrollHeight', { value: 9000 });
+  Object.defineProperty(scroller, 'clientHeight', { value: 600 });
+  scroller.getBoundingClientRect = () => ({ top: 100, bottom: 700, height: 600 });
+  const entry = doc.querySelector('[data-message-id="m1"]');
+  entry.getBoundingClientRect = () => ({ top: 760, bottom: 820, height: 60 });
+
+  reveal.revealElement(entry, { reason: 'citation_jump' });
+  scroller.dispatchEvent(new dom.window.Event('wheel'));
+  scroller.dispatchEvent(new dom.window.Event('scrollend'));
+  assert.equal(scrollCalls.length, 1, 'user scroll cancels the settle pass');
+});
+
+test('JB-679: a scroll key and dispose cancel the settle pass, and a long smooth scroll is refined only once it is quiet', async () => {
+  const mount = () => {
+    const harness = buildHarness();
+    const doc = harness.dom.window.document;
+    const scroller = doc.createElement('div');
+    scroller.style.overflowY = 'auto';
+    const timeline = doc.getElementById('chatTimeline');
+    timeline.parentNode.insertBefore(scroller, timeline);
+    scroller.appendChild(timeline);
+    Object.defineProperty(scroller, 'scrollHeight', { value: 9000 });
+    Object.defineProperty(scroller, 'clientHeight', { value: 600 });
+    scroller.getBoundingClientRect = () => ({ top: 100, bottom: 700, height: 600 });
+    const entry = doc.querySelector('[data-message-id="m1"]');
+    entry.getBoundingClientRect = () => ({ top: 760, bottom: 820, height: 60 });
+    harness.reveal.revealElement(entry, { reason: 'citation_jump' });
+    const send = (name) => scroller.dispatchEvent(new harness.dom.window.Event(name));
+    const press = (key) => doc.body.dispatchEvent(new harness.dom.window.KeyboardEvent('keydown', { key, bubbles: true }));
+    return { ...harness, send, press };
+  };
+  const keyed = mount();
+  keyed.press('PageUp');
+  keyed.send('scrollend');
+  assert.equal(keyed.scrollCalls.length, 1, 'the reader scrolled with the keyboard');
+  const typed = mount();
+  typed.press('a');
+  typed.send('scrollend');
+  assert.equal(typed.scrollCalls.length, 2, 'any other key leaves it');
+  const closed = mount();
+  closed.reveal.dispose();
+  closed.send('scrollend');
+  assert.equal(closed.scrollCalls.length, 1);
+  const long = mount();
+  for (let step = 0; step < 6; step += 1) {
+    await new Promise((resolve) => { setTimeout(resolve, 90); });
+    long.send('scroll');
+  }
+  assert.equal(long.scrollCalls.length, 1, 'still moving after 540 ms');
+  await new Promise((resolve) => { setTimeout(resolve, 260); });
+  assert.equal(long.scrollCalls.length, 2);
+});

@@ -48,9 +48,10 @@ function createTeamThreadView({
   // ---- reading ----
 
   function rootRow(rootFromServer) {
-    const root = rootFromServer || { author_name: (params.root && params.root.author) || '', text: (params.root && params.root.text) || '' };
+    const root = rootFromServer || { ...params.root, author_name: (params.root && params.root.author) || '', text: (params.root && params.root.text) || '' };
     return {
       message_id: params.root_id, author_name: root.author_name || '', text: root.text || '', reactions: root.reactions, files: root.files,
+      edited: root.edited, ran_on: root.ran_on,
     };
   }
 
@@ -62,7 +63,7 @@ function createTeamThreadView({
         });
         if (!alive) return;
         const replies = data && data.thread && Array.isArray(data.thread.replies) ? data.thread.replies : [];
-        rows = [rootRow(null)].concat(replies.map((reply) => ({ message_id: reply.reply_id, author_name: reply.author_name || '', text: reply.text || '' })));
+        rows = [rootRow(null)].concat(replies.map((reply) => ({ message_id: reply.reply_id, author_name: reply.author_name || '', text: reply.text || '', edited: reply.edited })));
       } else {
         const data = await transport.command('team.channel.messages', { team_id: params.team_id, channel_id: params.channel_id, root_id: params.root_id });
         if (!alive) return;

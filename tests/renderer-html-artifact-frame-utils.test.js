@@ -87,11 +87,11 @@ test('buildHtmlArtifactDocument embeds the CSP, the inlined init, and the artifa
 
 test('buildHtmlArtifactDocument self-defends against a script-breaking requestId', () => {
   const doc = buildHtmlArtifactDocument('<p>x</p>', 'req</script><script>PWNED()//');
-  // The hostile id must be reduced to an inert token: exactly one script tag
-  // pair may exist in the head (the inlined init), and no tag-closing
+  // The hostile id must be reduced to an inert token: exactly two script tag
+  // pairs may exist in the head (the WebRTC guard and the inlined init), and no tag-closing
   // sequence from the id may survive inside it.
-  assert.equal((doc.match(/<script/gi) || []).length, 1, `extra script tag injected: ${doc}`);
-  assert.equal((doc.match(/<\/script>/gi) || []).length, 1);
+  assert.equal((doc.match(/<script/gi) || []).length, 2, `extra script tag injected: ${doc}`);
+  assert.equal((doc.match(/<\/script>/gi) || []).length, 2);
   assert.ok(doc.includes('"req-script-script-PWNED-"'), 'id must be sanitized to an inert token');
 });
 

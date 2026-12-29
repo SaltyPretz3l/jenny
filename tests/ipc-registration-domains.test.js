@@ -37,7 +37,7 @@ const toChannel = (entry) => (entry.includes(':') ? entry : getBridgeChannel(ent
 const CASES = [
   [sessionsIpc.registerSessionIpcHandlers, 'workspaceAuthorization', {},
     'backend.getStatus backend.retryStart auth.getState auth.updateLocalProfile sessions.list sessions.create'
-    + ' sessions.rename sessions.delete sessions.getMessages sessions.setPreferences sessions.setMeta'
+    + ' sessions.rename sessions.delete sessions.getMessages sessions.searchMessages sessions.setPreferences sessions.setMeta sessions.setBookmark'
     + ' sessions.sweepEmpty sessions.editAndTruncate sessions.exportSession sessions.forkSession templates.list'
     + ' templates.save templates.delete templates.apply'],
   [sessionsIpc.registerArtifactIpcHandlers, 'ipcAuthorization', {},
@@ -73,7 +73,7 @@ const CASES = [
   [chatIpc.registerChatStreamIpcHandlers, 'ipcAuthorization', {},
     'chat.startStream chat.editAndRegenerate chat.retryUnsavedReply chat.discardUnsavedReply'
     + ' chat.getActiveTurnState chat.cancelStream chat.offerSteer chat.withdrawSteer chat.compactNow chat.firstSession handoff.generateNote attachments.pick'
-    + ' attachments:prepare-dropped-paths attachments.prepare attachments.saveImageAsset attachments.makePictureSmaller attachments.releaseAssets'],
+    + ' attachments:prepare-dropped-paths attachments.prepare attachments.saveImageAsset attachments.readPicture attachments.makePictureSmaller attachments.releaseAssets'],
   [workspaceIpc.registerWorkspaceStateIpcHandlers, 'workspaceAuthorization', {
     app: { getPath: () => USER_DATA }, backendService: {}, shellConfigService: {},
   },
@@ -83,7 +83,8 @@ const CASES = [
     + ' backgroundJobs.clearFinished backgroundJobs.restoreFinished workspaceFs.getDocumentPageEngines workspaceFs.renderDocumentPages'],
   // knowledge_layer / semantic_catalog off: only the skills channels register.
   [guidanceIpc.registerGuidanceKnowledgeIpcHandlers, 'workspaceAuthorization', { backendService: {} },
-    'skills.getState skills.updateSettings skills.openScopeFolder'],
+    'skills.getState skills.updateSettings skills.openScopeFolder skills.readForEdit skills.save skills.delete'
+    + ' skills.undoDelete skills.prepareDraft skills.draftFromChat skills.cancelDraft'],
   [setupIpc.registerSetupIpcHandlers, 'ipcAuthorization', {},
     'setup.getState setup.updateState setup.complete setup.reset setup.factoryReset setup.validateEndpoint'
     + ' setup.saveEndpoint setup.startOllamaPull setup.cancelOllamaPull setup.detectOllama'
@@ -95,7 +96,8 @@ const CASES = [
     + ' mcpDiscovery.approveServer mcpDiscovery.setServerEnabled mcpAuth.getStatus mcpAuth.set mcpAuth.delete'],
   [homeCompanionIpc.registerHomeIpcHandlers, 'ipcAuthorization', {},
     'scheduler.getState home.getConfig home.updateConfig home.getAiJournal home.undoAiEntry projectNotes.get'
-    + ' projectNotes.save projectNotes.undo projectNotes.lease linkStatus.getState calendar.getState'
+    + ' projectNotes.save projectNotes.undo projectNotes.lease projectRecap.getFacts projectRecap.summarize'
+    + ' projectRecap.cancelSummary linkStatus.getState calendar.getState'
     + ' calendar.createEvent calendar.updateEvent calendar.deleteEvent'],
   [homeCompanionIpc.registerCompanionIpcHandlers, 'ipcAuthorization', {},
     'proactive.getState companion.getState companion.setMode companion.addFollowUp companion.updateFollowUp'

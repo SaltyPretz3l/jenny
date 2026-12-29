@@ -579,30 +579,36 @@ class _FunctionCallDeduper:
         _raise_duplicate_function_call_conflict(previous, identity)
 
 
+def _whole_count(value: Any) -> int | None:
+    """A reported count, or None; JSON as Python reads it can hold NaN and Infinity (JB-607)."""
+    if not isinstance(value, (int, float)):
+        return None
+    try:
+        return max(0, int(value))
+    except (ValueError, OverflowError):
+        return None
+
+
 def _parse_usage(response: Any, *, model: str) -> GenerationUsage | None:
     if not isinstance(response, dict) or not isinstance(response.get("usage"), dict):
         return None
     usage = response["usage"]
 
     def _token_count(key: str) -> int:
-        value = usage.get(key)
-        return max(0, int(value)) if isinstance(value, (int, float)) else 0
+        return _whole_count(usage.get(key)) or 0
 
     input_tokens = _token_count("input_tokens")
     output_tokens = _token_count("output_tokens")
     total_tokens = _token_count("total_tokens") or (input_tokens + output_tokens)
     details = usage.get("input_tokens_details")
-    cached = details.get("cached_tokens") if isinstance(details, dict) else None
+    cached = _whole_count(details.get("cached_tokens")) if isinstance(details, dict) else None
     return GenerationUsage(
         input_tokens=input_tokens,
         output_tokens=output_tokens,
         total_tokens=total_tokens,
         provider="chatgpt",
         model=model,
-        raw_usage=(
-            {"cache_read_input_tokens": max(0, int(cached))}
-            if isinstance(cached, (int, float)) else {}
-        ),
+        raw_usage={} if cached is None else {"cache_read_input_tokens": cached},
         last_request_input_tokens=input_tokens,
     )
 

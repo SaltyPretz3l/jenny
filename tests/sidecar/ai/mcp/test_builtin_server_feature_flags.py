@@ -306,6 +306,10 @@ _CONDITIONALLY_EMITTED_OPTIONS = frozenset(
         "--semantic-catalog-query-template",
         "--semantic-catalog-url",
         "--skill-disabled-id",
+        "--wikipedia-base-url",
+        "--wikipedia-book",
+        "--wikipedia-edition",
+        "--wikipedia-wiki-host",
     }
 )
 

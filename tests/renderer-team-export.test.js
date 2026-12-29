@@ -344,3 +344,26 @@ test('RC-03: project conversation export fails closed when a known side-thread c
     assert.equal(exporter.state().phase, wantPhase, label + ': expected phase ' + wantPhase);
   }
 }));
+
+test('a project conversation export marks edited prompts and says whose PC ran each finished reply; channels are as before', () => withLocale(async () => {
+  const host = (mid, role, content, turn, over = {}) => ({ id: mid, role, content, status: 'complete', turn_id: turn, timestamp: at(12, 9, 30), ...over });
+  const asked = (mid, turn, minute, over = {}) => host(mid, 'user', 'ask ' + mid, turn, { author: { kind: 'member', member_id: MAYA }, timestamp: at(12, 9, minute), ...over });
+  const reply = (mid, turn, minute, over = {}) => host(mid, 'assistant', 'answer ' + mid, turn, { timestamp: at(12, 9, minute), ...over });
+  const bridge = fakeBridge();
+  bridge.answers.conversationOpen = () => ({ ok: true, snapshot: { session: { session_id: 'sess_1', title: 'Facts' }, has_more: false, active_turn: { turn_id: 't5', status: 'running' },
+    messages: [asked('u1', 't1', 1, { prompt_edited_at: at(12, 9, 2) }), reply('a1', 't1', 2, { served_by: ME }), asked('u2', 't2', 3), reply('a2', 't2', 4, { served_by: MAYA }),
+      asked('u3', 't3', 5), reply('a3', 't3', 6, { served_by: 'member_gone' }), asked('u4', 't4', 7), reply('a4', 't4', 8), asked('u5', 't5', 9), reply('a5', 't5', 10, { served_by: MAYA })] } });
+  let saved = null;
+  const exporter = exportModule.createExporter({ call: bridge.call, teamOf: bridge.teamOf, saveFile: async (p) => { saved = p; return { canceled: false, path: 'x.md' }; } });
+  assert.equal(await exporter.start({ teamId: TEAM, scope: 'one', channelId: 'conv:sess_1' }), true);
+  const { markdown, json } = built(saved);
+  assert.deepEqual(markdown.split('\n').filter((l) => l.startsWith('**')), [
+    '**Maya** 09:01 (edited)', '**Jenny** 09:02 · Ran on your PC', '**Maya** 09:03', '**Jenny** 09:04 · Ran on Maya’s PC',
+    '**Maya** 09:05', '**Jenny** 09:06 · Ran on a teammate’s PC', '**Maya** 09:07', '**Jenny** 09:08', '**Maya** 09:09', '**Jenny** 09:10']);
+  assert.deepEqual(JSON.parse(json).conversations[0].messages.map((m) => m.ran_on).filter(Boolean), ['Ran on your PC', 'Ran on Maya’s PC', 'Ran on a teammate’s PC']);
+  assert.equal(json.includes('member_gone'), false);
+  // A channel reply from Jenny keeps its old line.
+  bridge.answers.chatHistory = () => ({ ok: true, has_more: false, messages: [msg(1, MAYA, at(11, 9, 0), 'hi', { author: { kind: 'jenny', member_id: MAYA }, served_by: MAYA })] });
+  assert.equal(await exporter.start({ teamId: TEAM, scope: 'one', channelId: 'chan_team' }), true);
+  assert.equal(built(saved).markdown.includes('Ran on') || built(saved).json.includes('ran_on'), false);
+}));

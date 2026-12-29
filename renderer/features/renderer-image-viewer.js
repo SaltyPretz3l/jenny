@@ -1,7 +1,8 @@
 /* Full-screen, view-only image overlay over one image or a gallery of artifact/source items.
  * Two optional `source` item fields only the Team tab sets (row 123 slice 2c renderer): `caption`, a line shown in
  * place of the pixel size, and `actions` { copy?, 'save-as'? }, functions that run that action for the item (only
- * those are shown; Show in folder stays hidden). Every other caller's items behave as before. */
+ * those are shown; Show in folder stays hidden). A picture waiting in a message box carries `markup` { open, startOver? }
+ * (row 279). Every other caller's items behave as before. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(require('../inventory/image-viewer'), require('./renderer-image-selection'), require('../inventory/artifact-figure'), require('./renderer-image-viewer-strip'));
@@ -57,6 +58,7 @@
       promptLabel: jt('imageViewer.promptLabel', 'Prompt'),
       avoidLabel: jt('imageViewer.avoidLabel', 'Avoid'),
       showInChat: jt('imageViewer.showInChat', 'Show in chat'),
+      markup: jt('imageViewer.markup', 'Mark up'), startOver: jt('imageViewer.startOver', 'Start over'),
       strip: jt('imageViewer.strip', 'Images in this chat'),
     };
     labels.tips = { in: withKey(labels.zoomIn, '+'), out: withKey(labels.zoomOut, '−'), actual: withKey(labels.actual, '1'), fit: withKey(labels.fit, '0'),
@@ -115,6 +117,8 @@
       const source = item.kind === 'source';
       if (action === 'prev' || action === 'next') return items.length > 1 && !editing;
       if (action === 'show-in-chat') return canChat;
+      if (action === 'markup') return Boolean(item.markup?.open);
+      if (action === 'start-over') return Boolean(item.markup?.startOver);
       if (action === 'open') return !source;
       if (action === 'open-with') return !source && openWith;
       // A file action of an item with its own actions shows only when it has one; every other control keeps its rule.
@@ -165,6 +169,7 @@
       if (view.strip) view.strip.hidden = !strip || editing;
       view.viewControls.hidden = editing;
       view.editEntry.hidden = !editAvailable;
+      view.markupEntry.hidden = !current().markup;
       view.editControls.hidden = !(editAvailable && editing);
       view.percent.disabled = !ready;
     }
@@ -314,6 +319,7 @@
     function act(action) {
       if (action === 'close') { close(); return; }
       if (action === 'show-in-chat') { const copy = { ...current() }; close(); void Promise.resolve().then(() => options.onShowInChat?.(copy)); return; }
+      if (action === 'markup' || action === 'start-over') { const run = current().markup?.[action === 'markup' ? 'open' : 'startOver']; close(); run?.(); return; }
       if (action === 'prev' || action === 'next') { step(action === 'prev' ? -1 : 1); return; }
       if (action === 'placeholder-reveal') { if (failed) void runFileAction('reveal'); return; }
       if (!ready) return;

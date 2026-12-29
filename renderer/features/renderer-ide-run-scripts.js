@@ -71,6 +71,9 @@
     php: 'php',
   };
 
+  // What Windows runs by itself. These open in their own terminal (they may ask for input), in their own folder.
+  const PROGRAM_EXTENSIONS = new Set(['exe', 'com', 'bat', 'cmd', 'ps1']);
+
   function resolveModule(globalName, requirePath) {
     if (globalRef[globalName]) {
       return globalRef[globalName];
@@ -92,8 +95,19 @@
   // Shell-aware quoting: PowerShell doubles an embedded quote ('') but POSIX
   // sh silently drops it that way ('a''b' -> ab) - see header comment.
   function quoteArg(value, isPosixShell) {
-    const escaped = String(value).replace(/'/g, isPosixShell ? "'\\''" : "''");
+    // PowerShell also ends a string at a curly single quote, which a file name may hold.
+    const escaped = isPosixShell ? String(value).replace(/'/g, "'\\''") : String(value).replace(/['\u2018-\u201b]/g, '$&$&');
     return "'" + escaped + "'";
+  }
+
+  // One line that runs a program from its own folder, then ends the shell, so the terminal is free for the next Run.
+  const SHELL_LINE_VOCABULARY = { powershell: ['& ', '; exit $LASTEXITCODE'], cmd: ['call ', ' & exit'], posix: ['', '; exit'] };
+  function programCommand(shell, name) {
+    const shellName = String(shell || '').toLowerCase();
+    const family = shellName.includes('powershell') || shellName.includes('pwsh') ? 'powershell' : (shellName.includes('cmd') ? 'cmd' : 'posix');
+    const [before, after] = SHELL_LINE_VOCABULARY[family];
+    const program = { powershell: () => quoteArg('.\\' + name, false), cmd: () => '".\\' + name + '"', posix: () => quoteArg('./' + name, true) }[family]();
+    return before + program + after;
   }
 
   function extensionOf(path) {
@@ -126,6 +140,8 @@
     const openRunPanel = typeof options.openRunPanel === 'function' ? options.openRunPanel : noop;
     // W7c: the terminal bound to the group a run started from, read before the picker takes focus.
     // Each Run carries its own target from its entry point (a later Run cannot retarget it).
+    // (options) -> a terminal handle, null when none is free, false when it would not start.
+    const openTaskTerminal = typeof options.openTaskTerminal === 'function' ? options.openTaskTerminal : null;
     const getRunTarget = typeof options.getRunTarget === 'function' ? options.getRunTarget : () => '';
     // Fired on every running-state change so the controller can re-render the
     // statusbar indicator (wired to statusBar.render()).
@@ -466,6 +482,35 @@
       return EXTENSION_RUNNERS[extensionOf(path)] || null;
     }
 
+    const isProgram = (path) => !isPosixShell && Boolean(openTaskTerminal) && PROGRAM_EXTENSIONS.has(extensionOf(path));
+
+    // Whether Run is offered for a file that need not be open (the Explorer, a tab, "cannot be shown").
+    function canRunFile(path) {
+      return Boolean(path) && !isDiffTabId(path) && !isOutsideKey(path) && (isProgram(path) || Boolean(EXTENSION_RUNNERS[extensionOf(path)]));
+    }
+
+    function runFile(path) {
+      if (!canRunFile(path)) return undefined;
+      return isProgram(path) ? runProgram(path) : runWith(EXTENSION_RUNNERS[extensionOf(path)], path, getRunTarget());
+    }
+
+    async function runProgram(path) {
+      if (editorHost?.isDirty?.(path) === true && !(await saveBeforeRun(path))) return false;
+      const name = baseNameOf(path);
+      const cwd = path.slice(0, Math.max(0, path.length - name.length - 1));
+      const terminal = await Promise.resolve(openTaskTerminal({ cwd })).catch(() => false);
+      if (disposed) return false;
+      if (!terminal) {
+        toast(terminal === null
+          ? jt('ide.runScripts.noFreeTerminal', 'All terminals are in use. Close one, then run {name} again.', { name })
+          : jt('ide.runScripts.terminalDidNotStart', 'A terminal could not start, so {name} was not run.', { name }));
+        return false;
+      }
+      const sent = await terminal.sendCommand((shell) => programCommand(shell, name)) === true;
+      if (!sent) toast(jt('ide.runScripts.programNotSent', '{name} could not be run.', { name }));
+      return sent;
+    }
+
     function runActiveFile() {
       const target = getRunTarget();
       const path = editorHost?.getActivePath?.() || '';
@@ -480,12 +525,17 @@
         toast(jt('ide.outside.notRunnable', 'Files outside the Workspace can’t be run or debugged from Jenny.'));
         return;
       }
+      if (isProgram(path)) return runProgram(path);
       const runner = runnerFor(path);
       if (!runner) {
         const ext = extensionOf(path);
         toast(ext ? jt('ide.runScripts.unsupportedExtension', "Running .{extension} files isn't supported yet.", { extension: ext }) : jt('ide.runScripts.unsupportedFileType', "Running this kind of files isn't supported yet."));
         return undefined;
       }
+      return runWith(runner, path, target);
+    }
+
+    function runWith(runner, path, target) {
       const command = `${runner} ${quoteArg(path, isPosixShell)}`;
       const label = `${runner} ${baseNameOf(path)}`;
       // The task runs the SAVED file, so persist the visible buffer first. A clean
@@ -493,16 +543,15 @@
       return editorHost?.isDirty?.(path) === true ? saveThenRun(path, command, label, target) : dispatch(command, label, path, target);
     }
 
-    async function saveThenRun(path, command, label, target = '') {
+    async function saveBeforeRun(path) {
       const saved = await Promise.resolve(saveFile(path)).then((ok) => ok === true, () => false);
-      if (disposed) {
-        return undefined;
-      }
-      if (!saved) {
-        toast(jt('ide.runScripts.saveBeforeRunFailed', 'Could not save {path}, so it was not run.', { path }));
-        return undefined;
-      }
-      return dispatch(command, label, path, target);
+      if (disposed) return false;
+      if (!saved) toast(jt('ide.runScripts.saveBeforeRunFailed', 'Could not save {path}, so it was not run.', { path }));
+      return saved;
+    }
+
+    async function saveThenRun(path, command, label, target = '') {
+      return await saveBeforeRun(path) ? dispatch(command, label, path, target) : undefined;
     }
 
     function runScript(name, target = '') {
@@ -729,6 +778,7 @@
 
     return {
       bindEvents,
+      canRunFile,
       detectScripts,
       dispose,
       getLastRun: () => taskFooter.getLastRun(),
@@ -744,6 +794,7 @@
       resetForRoot,
       runActiveFile,
       runBuildTask,
+      runFile,
       runScript,
       runTarget,
       showNotice,

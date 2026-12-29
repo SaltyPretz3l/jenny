@@ -12,6 +12,7 @@ const { ensureWorkspaceProject } = require('./workspace-project-provisioner');
 const { getConfiguredToolsWorkspaceRoot } = require('../backend/managed-sidecar-config');
 const { archiveProjectMemories } = require('../backend/backend-memory');
 const { resolveSessionToolDenyList } = require('../backend/backend-service-utils');
+const { commandOverlayFor } = require('../session-runtime/helper-commands');
 const { forceLocalDeniedTools, isSessionOfflineLockdownActive } = require('../backend/session-lockdown-gate');
 
 function isSessionBusy(service, sessionId) {
@@ -72,8 +73,7 @@ function initializeSessionExecutionAuthority(service) {
       ? null : service.worktreeService || null),
     logger: (level, event, details) => service._emitServiceLog?.(level, event, details),
     // Row 224: desktop only; a hosted or Team server never hands a command a host environment.
-    resolveCommandOverlay: (rootPath) => (service.hostMode === 'server'
-      ? null : service.workspaceToolchain?.commandOverlay?.(rootPath) || null),
+    resolveCommandOverlay: (rootPath, sessionId) => (service.hostMode === 'server' ? null : commandOverlayFor(service, rootPath, sessionId)),
     resolveTerminalRule: (sessionId, args) => service.terminalTools?.ruleFor?.(sessionId, args), // JB-502
     resolveSessionDisabledTools: (sessionId) => [...forceLocalDeniedTools(service), ...resolveSessionToolDenyList(
       typeof service.sessionStore.getSessionSummary === 'function'

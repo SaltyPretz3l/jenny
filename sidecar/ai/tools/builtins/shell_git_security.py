@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 
 from sidecar.ai.tools.builtins.shell_security_tokens import _strip_surrounding_quotes
+from sidecar.ai.tools.workspace_path_identity import leads_to_other_pc, link_leads_to_other_pc
 
 _MIN_GIT_CONFIG_GET_ARGS = 2
 
@@ -111,6 +112,8 @@ _GIT_OBJECT_ABBREV_RE = re.compile(r"[0-9a-f]{7,40}")
 
 def _contained_dir(root: str | os.PathLike[str], cwd: str | None) -> Path | None:
     """Real working directory for a command, or ``None`` when it escapes *root*."""
+    if leads_to_other_pc(root, cwd or ""):
+        return None  # looking it up would already sign in there (JB-616)
     try:
         real_root = Path(os.path.realpath(root))
         base = Path(os.path.realpath(real_root / cwd)) if cwd else real_root
@@ -165,6 +168,8 @@ def _names_existing_path_only(root: str | os.PathLike[str], cwd: str | None, tok
     if base is None:
         return False
     try:
+        if link_leads_to_other_pc(base / token, Path(root)):
+            return False
         real = Path(os.path.realpath(base / token))
         if not real.exists() or not (base == real or base in real.parents):
             return False

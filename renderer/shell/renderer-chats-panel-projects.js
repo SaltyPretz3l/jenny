@@ -457,11 +457,12 @@
       var name = group ? group.label : fallbackName(projectId);
       var switcher = deps.getSwitcher();
       var items = [{ label: jt('sidebar.chats.newChatIn', 'New chat in {name}', { name: name }), action: function () { return startChat(projectId); } }];
+      var recap = windowRef.rendererProjectRecap;
+      if (recap && typeof recap.open === 'function' && recap.isAvailable?.() !== false) {
+        items.push({ label: jt('projectRecap.menuItem', 'Where we left off'), action: function () { return attempt(function () { return recap.open(projectId); }); } });
+      }
       if (switcher && typeof switcher.openProjectAsWorkspace === 'function' && projectId !== GENERAL_PROJECT_ID && !(group && group.current)) {
-        items.push({
-          label: jt('sidebar.chats.projects.openAsWorkspace', 'Open as Workspace folder'),
-          action: function () { return attempt(function () { return switcher.openProjectAsWorkspace(projectId); }); },
-        });
+        items.push({ label: jt('sidebar.chats.projects.openAsWorkspace', 'Open as Workspace folder'), action: function () { return attempt(function () { return switcher.openProjectAsWorkspace(projectId); }); } });
       }
       items.push({ label: jt('sidebar.chats.projects.showOnly', 'Show only this project'), action: function () { showOnly(projectId); } });
       return items.concat(copyMenuItems(projectId, name), [{ separator: true }, collapseAllItem()]);
@@ -511,7 +512,8 @@
         className: 'chats-project-filter chats-group-by',
         ariaHaspopup: 'menu',
         ariaLabel: label + ': ' + modeLabel, // the visible words are part of the accessible name
-        title: label + ': ' + modeLabel,
+        title: model.scope === 'bookmarks' ? jt('sidebar.chats.groupBy.bookmarks', 'Bookmarks are listed newest first') : label + ': ' + modeLabel,
+        disabled: model.scope === 'bookmarks',
         dataset: { 'chats-group-by': mode },
         trustedHtml: GROUP_SVG + '<span class="chats-project-filter-name">' + escapeHtml(modeLabel) + '</span>' + CARET_SVG,
       });

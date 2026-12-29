@@ -19,7 +19,7 @@ from sidecar.ai.routing.provider_tool_limits import (
     tool_call_id_diagnostic_label,
 )
 from sidecar.ai.tools.contracts import ToolExecutionFailure, canonicalize_tool_arguments
-from sidecar.ai.tools.models import GenerationResult, ToolCallRequest
+from sidecar.ai.tools.models import GenerationResult, ToolCallRequest, provider_tool_name
 from sidecar.ai.tools.plan_artifact_policy import strip_plan_artifact_write_arg
 
 MODEL_TOOL_ID_ALIASES: dict[str, str] = {
@@ -54,6 +54,27 @@ def canonical_model_tool_id(raw_tool_id: str) -> str:
 
     normalized_tool_id = _strip_self_prefixed_tool_id(raw_tool_id)
     return MODEL_TOOL_ID_ALIASES.get(normalized_tool_id, normalized_tool_id)
+
+
+def restore_offered_tool_names(
+    tool_calls: tuple[ToolCallRequest, ...], tool_payload: Any
+) -> tuple[ToolCallRequest, ...]:
+    """Give a call back the full name of an offered tool whose name was shortened for the provider.
+
+    Runs before any gate, so permission rules and the request contract match the
+    name they are keyed by. A short name two offered tools share stays unresolved.
+    """
+    full_names: dict[str, str] = {}
+    for tool in tool_payload or ():
+        name = str(tool.get("name") or "").strip()
+        short = provider_tool_name(name)
+        if short != name:
+            full_names[short] = "" if full_names.get(short, name) != name else name
+    if not full_names:
+        return tool_calls
+    return tuple(
+        replace(call, tool_id=full_names.get(call.tool_id) or call.tool_id) for call in tool_calls
+    )
 
 
 def canonicalize_tool_calls(
@@ -329,5 +350,6 @@ __all__ = [
     "canonicalize_tool_call_arguments",
     "canonicalize_tool_calls",
     "repair_web_search_query_arguments",
+    "restore_offered_tool_names",
     "validate_provider_tool_call_limits",
 ]

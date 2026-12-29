@@ -26,7 +26,31 @@ const STARTS_PROGRAMS_RE = /\b(?:subprocess|popen\w*|pty|ctypes|child_process|ex
 // Python and JavaScript do not agree on which line ends `^` stands after, and Python reads `\u017f` in a name as `s`
 // (JB-576): both runtimes look at the same plain form.
 const plainCode = (code) => code.normalize('NFKC').replace(/\r\n?|[\u2028\u2029]/gu, '\n').replace(/[\u1680\ufeff]/gu, ' ');
-const startsPrograms = (code) => STARTS_PROGRAMS_RE.test(plainCode(code));
+// Python reads on after a backslash at a line's end, but not in a comment, so both forms count (JB-613).
+// Every rule asks about the same call, so the last answer is kept.
+let lastCode = { code: null, starts: false };
+const startsPrograms = (code) => {
+  if (lastCode.code !== code) {
+    const plain = plainCode(code);
+    const starts = STARTS_PROGRAMS_RE.test(plain)
+      || (plain.includes('\\\n') && STARTS_PROGRAMS_RE.test(plain.replace(/\\\n/gu, ' ')));
+    lastCode = { code, starts };
+  }
+  return lastCode.starts;
+};
+// A rule of Jenny's own, never one the user typed: a share of another PC named anywhere, as where a redirect or an
+// archive goes (`> \\host\share\x`, JB-666). In code each backslash may be written twice. Not `https://host/x`. The shell
+// may fill in the host (`\\%H%\s`), and `file://host/share` names one too (JB-692).
+const TO_A_SHARE = '\\\\';
+const SHARE_RE = /(?:(?<![\w.:/\\])[/\\]{2,4}|(?<=[\w-]{2}:)\\{2,4}|(?<=\b[Ff][Ii][Ll][Ee]:)\/{2}(?:\/{2,3})?(?!localhost\/))(?:\?[/\\]+UNC|(?:[\w.$@-]|%\w{1,80}%|!\w{1,80}!|\$env:|\$\{[^\s{}]{1,80}\}|\$\([^\s()]{1,80}\))+)[/\\]+[\w$%!]/u;
+// Another rule of Jenny's own: a build tool's publishing task, wherever it stands among the others (`gradle build
+// :lib:publish`, `mvn install deploy`, JB-694). Publishing to this PC's own Maven folder sends nothing.
+const A_BUILD_THAT_PUBLISHES = '\\publish';
+const PUBLISHES_RE = /(?<![\w-])(?:gradlew?|mvn[wd]?|sbt)(?:\.(?:bat|cmd|exe))?["']?\s[^&|;\n]{0,400}?(?<![\w./\\=-])(?:[\w-]{0,60}:){0,8}(?:publish(?!\w{0,80}ToMavenLocal\b)\w*|uploadArchives|deploy|jib)(?![\w./\\-])/i;
+// What a commit is to be called runs nothing, unless the shell fills something in.
+const COMMITS_RE = /\bgit\b[^&|;\n"']{0,200}?\bcommit\b/;
+const MESSAGE_RE = /(\s-[a-z]{0,8}m|\s--message)(?:=|\s{0,9})(?:"[^"$`]*"|'[^']*')/g;
+const OWN_RULES = new Map([[TO_A_SHARE, SHARE_RE], [A_BUILD_THAT_PUBLISHES, PUBLISHES_RE]]);
 const PART_ENDS = new Set(['&', '|', ';', '\n', '\r', '(', ')', '{', '}']);
 // cmd.exe also splits at a vertical tab and a form feed, PowerShell at every Unicode space.
 const BLANK = '[ \\t\\v\\f\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]';
@@ -345,6 +369,7 @@ function readCommand(command, lines) {
 /** @returns {'match'|'unclear'|'no'} */
 function matchCommandStart(command, start, { lines = false } = {}) {
   if (typeof command !== 'string' || !command.trim()) return 'no';
+  if (OWN_RULES.has(start)) return OWN_RULES.get(start).test(COMMITS_RE.test(command) ? command.replace(MESSAGE_RE, '$1 ') : command) ? 'match' : 'no';
   // A rule that cannot be read is a restriction whose reach is unknown.
   if (command.length > MAX_COMMAND_CHARS || !isCanonicalCommandStart(start)) return 'unclear';
   const parts = readCommand(command, lines);
@@ -363,8 +388,9 @@ function matchCommandStart(command, start, { lines = false } = {}) {
 function matchCommandCall(toolName, args, start) {
   const code = toolName === 'python_execute' ? args.code
     : toolName === 'run_temp_script' && OTHER_SCRIPT_LANGUAGES.has(args.language) ? args.script : null;
+  if (code !== null && start === TO_A_SHARE) return matchCommandStart(code, start);
   if (code !== null) return typeof code === 'string' && startsPrograms(code) ? 'unclear' : 'no';
   return toolName === 'run_temp_script' ? matchCommandStart(args.script, start, { lines: true }) : matchCommandStart(args.command, start);
 }
 
-module.exports = { COMMAND_TOOLS, isCanonicalCommandStart, matchCommandCall, matchCommandStart, normalizeCommandStart };
+module.exports = { A_BUILD_THAT_PUBLISHES, COMMAND_TOOLS, TO_A_SHARE, isCanonicalCommandStart, matchCommandCall, matchCommandStart, normalizeCommandStart };

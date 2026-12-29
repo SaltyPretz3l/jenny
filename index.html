@@ -731,7 +731,7 @@
                 <p class="settings-copy" data-i18n="settings.chat.lede">How chats look and behave. Each chat can still set its own model, run mode and tools.</p>
                 <div class="settings-note" id="contextStatus" role="status" aria-live="polite" hidden></div>
                 <div class="settings-group" role="group" aria-labelledby="chatLayoutHeading"><h4 class="settings-group-heading" id="chatLayoutHeading" data-i18n="settings.chat.layout.heading">Layout</h4><div data-setting-mount="appearanceChatWidthSelect"></div><div data-setting-mount="transcriptViewDefaultSelect"></div></div>
-                <div class="settings-group" role="group" aria-labelledby="chatSidePanelHeading"><h4 class="settings-group-heading" id="chatSidePanelHeading" data-i18n="settings.chat.sidePanel.heading">Side panel</h4><div data-setting-mount="appearanceArtifactAutoOpenToggle"></div><div data-setting-mount="changePicturesToggle"></div></div><div class="settings-group" role="group" aria-labelledby="chatHelpersHeading"><h4 class="settings-group-heading" id="chatHelpersHeading" data-i18n="settings.chat.helpers.heading">Helpers</h4><div data-setting-mount="helpersWakeJennyToggle"></div><div data-setting-mount="helpersModelResumeToggle"></div><div data-setting-mount="helpersWriteToggle"></div><div data-setting-mount="helpersMessageToggle"></div></div>
+                <div class="settings-group" role="group" aria-labelledby="chatSidePanelHeading"><h4 class="settings-group-heading" id="chatSidePanelHeading" data-i18n="settings.chat.sidePanel.heading">Side panel</h4><div data-setting-mount="appearanceArtifactAutoOpenToggle"></div><div data-setting-mount="changePicturesToggle"></div></div><div class="settings-group" role="group" aria-labelledby="chatHelpersHeading"><h4 class="settings-group-heading" id="chatHelpersHeading" data-i18n="settings.chat.helpers.heading">Helpers</h4><div data-setting-mount="helpersWakeJennyToggle"></div><div data-setting-mount="helpersModelResumeToggle"></div><div data-setting-mount="helpersWriteToggle"></div><div data-setting-mount="helpersMessageToggle"></div><div data-setting-mount="helpersWebToggle"></div><div data-setting-mount="helpersCommandsToggle"></div></div>
                 <div class="settings-flow" data-settings-merged-section="context">
                   <div class="settings-group" role="group" aria-labelledby="contextRuntimeHeading">
                     <h4 class="settings-group-heading" id="contextRuntimeHeading" data-i18n="settings.chat.longChats.heading">Long chats</h4>
@@ -1235,7 +1235,6 @@
   <script defer src="renderer/chat/renderer-primary-chat-store.js"></script>
   <script defer src="renderer/chat/renderer-primary-rules.js"></script>
   <script defer src="renderer/chat/renderer-primary-activity.js"></script>
-  <script defer src="renderer/chat/renderer-primary-reset-dialog.js"></script>
   <script defer src="renderer/chat/renderer-slash-activity-command.js"></script>
   <script defer src="renderer/shell/renderer-primary-session-menu.js"></script>
   <script defer src="renderer/chat/renderer-primary-paused-notice.js"></script>
@@ -1384,8 +1383,6 @@
 <script defer src="renderer/shell/renderer-phase-percentiles-utils.js"></script>
 <script defer src="renderer/shell/renderer-observability-markup-utils.js"></script>
 <script defer src="renderer/shell/renderer-observability-utils.js"></script>
-<script defer src="renderer/shell/renderer-usage-markup-utils.js"></script>
-<script defer src="renderer/shell/renderer-usage-controller.js"></script>
 <script defer src="renderer/shell/renderer-runtime-health-utils.js"></script>
 <script defer src="renderer/shell/renderer-health-pill-facts.js"></script>
 <script defer src="renderer/shell/renderer-health-pill-popover-patch.js"></script>

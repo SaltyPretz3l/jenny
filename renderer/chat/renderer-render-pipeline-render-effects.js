@@ -370,6 +370,7 @@
         // Expansion defaults differ per view, so a memoized root must not
         // serve another view's markup (renderer-render-pipeline-thread-dom.js key).
         transcriptView: getPaneTranscriptView(),
+        bookmarks: globalThis.rendererChatMessageActionBindings?.bookmarksKey(state, paneSessionId) || '',
       };
       // A projection-state revision bump means projection ROWS changed without
       // any message content changing (terminal reconcile consumption,

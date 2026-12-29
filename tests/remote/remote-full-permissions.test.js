@@ -268,11 +268,11 @@ test('the browser and the computer: switched per chat, kept beside the other swi
   const send = (context) => w.h['chat.send'](PHONE, { session_id: 's1', text: 'Go' }, context);
   await send(PLAIN);
   assert.equal(w.calls.start[0].payload.toolPreferences.families.browser_use, false);
-  assert.deepEqual(w.calls.start[0].options, { remoteControl: true });
+  assert.deepEqual(w.calls.start[0].options, { remoteControl: true, remoteDevice: true });
   await assert.rejects(send(FULL), { reason: 'check_needed' });
   await send(CHECKED);
   assert.equal(w.calls.start[1].payload.toolPreferences.families.browser_use, true);
-  assert.deepEqual(w.calls.start[1].options, { remoteControl: false }, 'the model is not told these tools are PC-only');
+  assert.deepEqual(w.calls.start[1].options, { remoteControl: false, remoteDevice: true }, 'the model is not told these tools are PC-only');
   await assert.rejects(w.h['chat.steer'](PHONE, { session_id: 's1', text: 'Left' }, PLAIN), { reason: 'desktop_only', detail: 'computer_use' });
   await assert.rejects(w.h['chat.steer'](PHONE, { session_id: 's1', text: 'Left' }, FULL), { reason: 'check_needed' });
 

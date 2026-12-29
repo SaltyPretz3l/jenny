@@ -16,6 +16,7 @@ const { createConsentGate, refusalMessage } = require('./consent-gate');
 const { createChordForwarder } = require('./input-watch');
 const { createPageActions, createReaderBridge } = require('./page-actions');
 const { createPageHost } = require('./page-host');
+const { createPageLock } = require('./page-lock');
 const { READER_WORLD_ID, buildReaderCall } = require('./page-reader-script');
 const { FIXED_PORTS } = require('./reserved-ports');
 const { fail, tooManyPagesMessage } = require('./result-format');
@@ -34,11 +35,13 @@ const MAX_CLOSED_NOTES = 32;
 const DEFAULT_VIEWPORT = Object.freeze({ width: 1280, height: 800 });
 const CHANGED_METHOD = 'browserUse.onChanged';
 const ACTIVITY_TOUCH_MS = 1000; // mouse moves arrive far faster than an idle timer needs
+const USER_ACTING_MS = 2000; // a click and the page it opens; a locked page (row 285) is not reached on an older one
 const USER_BROWSING_MS = 15000; // long enough for a clicked link to finish redirecting, short enough that a page cannot use a stale click
 
 function createBrowserUseService({
   createView, sessionFromPartition, getMainWindow, getReservedPorts, getRunningTurnId, isOwnedServer = null, sendBridgeEvent, logger,
   canOpenByHand, isOffline = () => false, showMenu, writeClipboard, revealFile, adBlocker = null, isAppMuted = () => false, onChatSound = noop, getActionCues = null, persistActionCues = null,
+  loadLockedPorts = null, saveLockedPorts = null,
   now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, randomToken,
   inactivityMs = 600000, maxPages = 2, maxStepsPerTurn = 30, holdIdleMs = 1800000,
 }) {
@@ -48,6 +51,7 @@ function createBrowserUseService({
   const inflight = new Map();
   const pendingDisposals = new Set();
   const downloads = createDownloadList();
+  const lock = createPageLock({ load: loadLockedPorts, save: saveLockedPorts });
   let disposed = false;
   let disposePromise = null;
   const forwardChord = createChordForwarder(getMainWindow);
@@ -70,14 +74,67 @@ function createBrowserUseService({
     try { return isOffline(sessionId) !== false; } catch (_error) { return true; }
   };
 
+  // ---- pages only the owner may use (row 285) ----
+
+  // The address asked for, then the page still showing: the old page works until the new one arrives, or stays if it never does.
+  const pageVerdicts = ({ url, pending_url: pending, failed }) => [pending, failed, url].filter(Boolean).map((address) => classifyUrl(address));
+  const isOnlyMe = (entry, info = entry.host.info()) => pageVerdicts(info).some(lock.isLocked) || entry.host.showsLocked();
+  const onlyMeState = (entry, info) => isOnlyMe(entry, info) || (pageVerdicts(info)[0]?.isLoopback === true ? false : null);
+  const onlyMeRefusal = () => fail('refused', refusalMessage('only_me'));
+
+  function stopStep({ current }) {
+    if (!current) return;
+    current.reason = current.reason || 'user';
+    current.controller.abort();
+  }
+
+  // The model has nothing left to do here: a running step stops, and one waiting for a hand back ends.
+  function leaveToOwner(entry) {
+    cues.clear(entry, true);
+    stopStep(entry);
+    entry.mode = 'model';
+    entry.userBrowsingUntil = now() + USER_BROWSING_MS;
+    entry.userTouched = true;
+    entry.hold.end();
+    touch(entry);
+  }
+
+  function noteOpenedByHand(entry, verdict) {
+    if (lock.noteOpenedByHand(verdict, { usedByModel: entry.usedPorts.has(verdict.port) })) leaveToOwner(entry);
+  }
+
+  // A link the owner followed. Not while they hold a page they took over: they are helping a task along, and Jenny goes on after.
+  function noteArrival(entry) {
+    if (entry.mode !== 'user' && isHeldByUser(entry, now())) noteOpenedByHand(entry, classifyUrl(entry.host.currentUrl()));
+  }
+
+  /** The owner's own switch for the page showing. Nothing the model can call reaches it. */
+  function setPageLock(sessionId, locked) {
+    return withEntry(sessionId, (entry) => {
+      const verdicts = pageVerdicts(entry.host.info());
+      const verdict = verdicts.find(lock.isLocked) || verdicts[0];
+      if (verdict?.isLoopback !== true) return { ok: false, reason: 'not_local' };
+      lock.set(verdict, locked);
+      if (!locked && entry.mode === 'user') returnToModel(entry);
+      for (const other of entries.values()) {
+        if (locked && isOnlyMe(other)) leaveToOwner(other);
+        // It was let in, but still shows parts of another page that was not. Loaded again it is refused those.
+        else if (!locked && other.host.showsLocked() && !pageVerdicts(other.host.info()).some(lock.isLocked)) other.host.loadUrl(other.host.currentUrl());
+        notify(other);
+      }
+      return { ok: true, only_me: isOnlyMe(entry) };
+    });
+  }
+
   // ---- state pushes and notes ----
 
   function stateOf(entry) {
     const { current } = entry;
+    const info = entry.host.info();
     return {
-      open: true, mode: entry.mode, ...entry.host.info(), busy: current !== null,
+      open: true, mode: entry.mode, ...info, busy: current !== null,
       action: current?.action || '', target: current?.target || '', asking: current?.asking === true, waiting: entry.waiting,
-      crashed: entry.crashed, user_touched: entry.userTouched, stopped_short: entry.stoppedShort, action_cues: cues.enabled(), closed_reason: '',
+      crashed: entry.crashed, user_touched: entry.userTouched, stopped_short: entry.stoppedShort, action_cues: cues.enabled(), only_me: onlyMeState(entry, info), closed_reason: '',
     };
   }
 
@@ -148,10 +205,13 @@ function createBrowserUseService({
   const isWorkingOnPage = (entry) => entry.current !== null || (entry.turnKey !== '' && runningTurn(entry.sessionId) === entry.turnKey);
 
   function enterUserMode(entry, reason) {
-    if (entries.get(entry.sessionId) !== entry || entry.mode === 'user') return;
+    if (entries.get(entry.sessionId) !== entry) return;
+    entry.handAt = now();
+    if (entry.mode === 'user') return;
     cues.clear(entry, true); // never under the user's own mouse
     // Between tasks the page is simply the user's: nothing is taken over, so nothing can wait on it later.
-    if (reason !== 'panel' && !isWorkingOnPage(entry)) {
+    // On a page that is theirs alone there is nothing to take over either.
+    if (isOnlyMe(entry) || (reason !== 'panel' && !isWorkingOnPage(entry))) {
       entry.userBrowsingUntil = now() + USER_BROWSING_MS;
       if (!entry.userTouched) {
         entry.userTouched = true;
@@ -162,10 +222,7 @@ function createBrowserUseService({
     entry.mode = 'user';
     entry.heldTurn = entry.current ? entry.turnKey : runningTurn(entry.sessionId);
     entry.hold.begin();
-    if (entry.current) {
-      entry.current.reason = entry.current.reason || 'user';
-      entry.current.controller.abort();
-    }
+    stopStep(entry);
     log('INFO', 'browser_use.take_over', { reason });
     touch(entry);
     notify(entry);
@@ -190,7 +247,10 @@ function createBrowserUseService({
       urlGuard: entry.urlGuard,
       consent: entry.consent,
       isUserHolding: () => isHeldByUser(entry, now()),
+      isUserActing: () => isHeldByUser(entry, now()) && now() - entry.handAt < USER_ACTING_MS,
       isModelActing: () => entry.current !== null,
+      isLocked: lock.isLocked,
+      onNavigated: () => noteArrival(entry),
       adBlocker,
       isAppMuted,
       onBrowserChord: (chord) => controls.onChord(entry, chord),
@@ -211,13 +271,13 @@ function createBrowserUseService({
   function openEntry(sessionId) {
     const entry = {
       sessionId, host: null, consent: null, urlGuard: null, mode: 'model', current: null, turnKey: '', steps: 0,
-      heldTurn: '', userBrowsingUntil: 0, userTouched: false, stoppedShort: false, crashed: false, waiting: false, waitedCall: '',
-      crashNote: false, panelBounds: null, lastSize: { ...DEFAULT_VIEWPORT }, lastActiveAt: now(), timer: null, lastSent: '',
+      heldTurn: '', userBrowsingUntil: 0, handAt: 0, userTouched: false, stoppedShort: false, crashed: false, waiting: false, waitedCall: '',
+      crashNote: false, usedPorts: new Set(), panelBounds: null, lastSize: { ...DEFAULT_VIEWPORT }, lastActiveAt: now(), timer: null, lastSent: '',
     };
     entry.hold = createUserHold({ getLastActiveAt: () => entry.lastActiveAt, idleLimitMs: holdIdleMs, now, setTimer, clearTimer });
     entry.urlGuard = createUrlGuard({ resolveHost: (host) => entry.host.resolveHost(host), reservedPorts, portInUse: listensOnThisPc, now });
     const ownedServer = typeof isOwnedServer === 'function' ? (verdict, options) => isOwnedServer(sessionId, verdict, options) : null;
-    entry.consent = createConsentGate({ urlGuard: entry.urlGuard, getCurrentUrl: () => entry.host?.currentUrl() || '', isOwnedServer: ownedServer, now });
+    entry.consent = createConsentGate({ urlGuard: entry.urlGuard, getCurrentUrl: () => entry.host?.currentUrl() || '', isOwnedServer: ownedServer, isLocked: lock.isLocked, now });
     void adBlocker?.ready?.();
     entry.host = buildHost(entry);
     entries.set(sessionId, entry);
@@ -324,6 +384,7 @@ function createBrowserUseService({
   }
 
   async function runCall(entry, input, ctx) {
+    if (isOnlyMe(entry)) return onlyMeRefusal();
     const controller = new AbortController();
     const current = { controller, reason: '', action: input.action, target: targetOf(input), asking: false };
     entry.current = current;
@@ -348,6 +409,9 @@ function createBrowserUseService({
     const heldByUser = current.reason === 'user';
     if (current.reason && !heldByUser) result = overrideResult(current.reason, entry.sessionId, result);
     if (entries.get(entry.sessionId) === entry) {
+      const landed = classifyUrl(entry.host.currentUrl());
+      if (isOnlyMe(entry)) result = { ...onlyMeRefusal(), ...(result?.humanWaitMs > 0 ? { humanWaitMs: result.humanWaitMs } : {}) };
+      else if (landed.isLoopback && result?.ok === true) entry.usedPorts.add(landed.port);
       entry.lastActiveAt = now();
       armTimer(entry);
       notify(entry);
@@ -413,12 +477,13 @@ function createBrowserUseService({
         const note = notes.get(ctx.sessionId);
         return note ? fail(note.status, note.message) : fail('no_page', MESSAGES.noPage);
       }
-      const refused = refusedBeforeOpening(input.url);
+      const refused = lock.isLocked(classifyUrl(withDefaultScheme(String(input.url ?? '')))) ? onlyMeRefusal() : refusedBeforeOpening(input.url);
       if (refused) return refused;
       const acquired = acquireEntry(ctx.sessionId);
       if (acquired.failure) return acquired.failure;
       entry = acquired.entry;
     }
+    if (isOnlyMe(entry)) return onlyMeRefusal();
     if (input.action === 'close') {
       if (entry.mode === 'user') return fail('refused', MESSAGES.userHasPage);
       removeEntry(entry, NOTES.modelClosed, 'close');
@@ -574,6 +639,7 @@ function createBrowserUseService({
       entry.crashed = false;
       enterUserMode(entry, 'hand');
     },
+    noteOpenedByHand,
     finishByHand: (entry) => {
       touch(entry);
       notify(entry);
@@ -600,7 +666,7 @@ function createBrowserUseService({
 
   return {
     execute, getState, ...seat, ownsContents, capture, takeOver, handBack, waitedOnUser, close, closeAll, closeFinished, dispose,
-    toggleSound, setAdBlock, setActionCues, applyAppMute,
+    toggleSound, setAdBlock, setActionCues, setPageLock, applyAppMute,
     navigate: controls.navigate,
     zoom: controls.zoom,
     find: controls.find,

@@ -503,7 +503,7 @@
     const runScripts = runScriptsUtils.createIdeRunScripts?.({
       getDom, escapeHtml, editorHost, getWorkspaceFsApi, appendClientLog, showToastMessage, saveFile: (path) => saveForLaunch(path),
       ...panelDeps('run'),
-      isDiffTabId: isReviewTab,
+      isDiffTabId: isReviewTab, openTaskTerminal: terminals ? (options) => terminals.openTaskTerminal(undefined, options) : undefined,
       openRunPanel: (near) => workbenchWiring?.groupBinding?.revealTask('run', near) || bottomPanel?.open('run'), getRunTarget: () => workbenchWiring?.groupBinding?.boundTerminal() || '', onAskJenny: onSendToJenny,
       // The statusbar, and the Run tab's "Run: <script>" label (workbench chrome only).
       onRunStateChange: () => { statusBar?.render(); if (state.ui?.activeView === 'ide') workbenchWiring?.render(); },
@@ -620,6 +620,7 @@
     // thunk-objects mirror the controller surfaces those bodies used to close
     // over, so behavior is unchanged; the controller keeps the thin facade below.
     const fileLifecycle = fileLifecycleUtils.createIdeFileLifecycle?.({
+      getRunScripts: () => runScripts,
         getIde: () => getIde(),
         ideStateUtils,
         editorHost, getTabRestore: () => tabRestore,
@@ -706,6 +707,7 @@
     function buildFileContextMenuItems(path) {
       return [
         { label: jt('ide.controller.openInNewTab', 'Open in New Tab'), action: () => openFile(path) },
+        ...(runScripts?.canRunFile?.(path) ? [{ label: jt('ide.runScripts.run', 'Run'), action: () => { void runScripts.runFile(path); } }] : []),
         ...(previewController?.buildPreviewMenuItems(path) || []),
         ...buildPathUtilityMenuItems(path, 'file'),
         ...(selectionIntents?.buildSendToJennyMenuItems(path) || []),
@@ -757,6 +759,7 @@
         ];
       },
       openHelpOverlay: () => { ideCommands?.openHelpOverlay(); },
+      openChatDock: () => (state.features?.featureFlags?.ide_chat_dock === true && typeof ideChatDock?.open === 'function' ? (ideChatDock.open(), true) : false),
       // app_view (row 94 P3): the terminal, opened and started.
       openTerminalPanel: async () => { await lifecycle.whenActivated().catch(() => {}); return workbenchWiring?.bottomPanel?.open('terminal') === true && (terminals?.panelFor?.(terminals.activeViewId())?.startSession?.().catch?.(() => {}), true); },
       closeBottomPanel: () => { workbenchWiring?.bottomPanel?.close(); return true; },

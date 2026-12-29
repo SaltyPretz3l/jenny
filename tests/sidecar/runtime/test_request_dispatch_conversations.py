@@ -166,7 +166,7 @@ _SESSION = VALID_PARAMS[CONVERSATIONS_INDEX_SESSION_METHOD]
         (CONVERSATIONS_INDEX_SESSION_METHOD,
          {**_SESSION, "messages": [_message(i, "x") for i in range(501)]}),
         (CONVERSATIONS_INDEX_SESSION_METHOD,
-         {**_SESSION, "messages": [_message(0, "x" * 2001)]}),
+         {**_SESSION, "messages": [_message(0, "x" * 20_001)]}),
         (CONVERSATIONS_INDEX_SESSION_METHOD,
          {**_SESSION, "messages": [_message(0, "x", role="system")]}),
         (CONVERSATIONS_INDEX_SESSION_METHOD,
@@ -270,6 +270,20 @@ def test_hybrid_search_and_embed_step_use_the_live_embedder(
                   container=container).response["result"]
     assert search["mode"] == "hybrid"
     assert [hit["session_id"] for hit in search["hits"]] == ["s1"]
+
+
+def test_a_long_message_is_searched_whole_and_embedded_by_its_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    container = _enabled(tmp_path)
+    assert _index(container, "s1", ["a" * 14_990 + " needle " + "b" * 5_002])["ok"] is True
+    search = _run(CONVERSATIONS_SEARCH_METHOD, _params(
+        query="need", project_id="p1", as_typed=True, limit=50), container=container)
+    assert [hit["session_id"] for hit in search.response["result"]["hits"]] == ["s1"]
+
+    store = runtime.current_store()
+    assert store is not None
+    assert [len(row.text) for row in store.messages_missing_vectors("m", 5)] == [2_000]
 
 
 def test_embed_step_with_the_embedder_off(tmp_path: Path) -> None:

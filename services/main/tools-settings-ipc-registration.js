@@ -4,6 +4,7 @@
 // the trusted-sender authorizer.
 const { registerCommandSandboxIpc } = require('./command-sandbox-ipc-registration');
 const { registerPdfAddonIpc } = require('./pdf-addon-ipc-registration');
+const { registerOfflineWikipediaIpc } = require('./offline-wikipedia-ipc-registration');
 const { registerImageEngineIpc } = require('./image-engine-ipc-registration');
 const { registerNinferIpc } = require('./ninfer-ipc-registration');
 const { registerStrataIpc } = require('./strata-ipc-registration');
@@ -15,6 +16,7 @@ function registerToolsSettingsIpc(ipcMain, {
 }) {
   registerCommandSandboxIpc(ipcMain, { service: backendService.commandSandbox, authorization });
   registerPdfAddonIpc(ipcMain, { service: backendService.pdfAddon, authorization });
+  registerOfflineWikipediaIpc(ipcMain, { backendService, authorization, dialogImpl: dialog || undefined, getMainWindow });
   // A missing dialog keeps the registration's Electron default instead of null.
   registerImageEngineIpc(ipcMain, { backendService, authorization, dialogImpl: dialog || undefined, getMainWindow, userDataPath });
   registerNinferIpc(ipcMain, { backendService, authorization });

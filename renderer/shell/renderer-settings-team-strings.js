@@ -328,6 +328,9 @@
     return jt('settings.team.forceLocal.state', 'Team is off while Force local is on. Nothing is sent to or from this PC.');
   }
 
+  // A CMP-TEAM failure is this PC's own: the host never answered. Its refusals carry other codes.
+  function hostUnreachable(error) { return Boolean(error) && String(error.code).startsWith('CMP-TEAM-') && error.reason !== 'team_busy'; }
+
   function errorText(error) {
     const reason = error && typeof error.reason === 'string' ? error.reason : '';
     const code = error && typeof error.code === 'string' && CODE_PATTERN.test(error.code) ? error.code : '';
@@ -587,5 +590,5 @@
     } catch (_error) { return ''; }
   }
 
-  return { tag, sizeText, dateText, modelWords, errorText, exportLeftOutText, forceLocalText, markErrorText, uploadErrorText, uploadRetry, repairText, connectionText, revokedText, roleText, teamName, formatFingerprint, ownKeyText, keyOf, admitHint, keyed, KEY_MARK, formatTime, deviceCount, activityText, _reasons: Object.keys(REASONS) };
+  return { tag, sizeText, dateText, modelWords, errorText, hostUnreachable, exportLeftOutText, forceLocalText, markErrorText, uploadErrorText, uploadRetry, repairText, connectionText, revokedText, roleText, teamName, formatFingerprint, ownKeyText, keyOf, admitHint, keyed, KEY_MARK, formatTime, deviceCount, activityText, _reasons: Object.keys(REASONS) };
 });

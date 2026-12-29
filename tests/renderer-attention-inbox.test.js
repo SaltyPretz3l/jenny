@@ -175,12 +175,12 @@ test('Allow, Always allow and Deny each call the bridge with the approval id and
   h.controller.render();
   h.action('approval:call-1', 'allow').click();
   await tick();
-  assert.deepEqual(h.approveCalls, [['appr-1', { alwaysAllow: false }]]);
+  assert.deepEqual(h.approveCalls, [['appr-1', { alwaysAllow: false, sessionId: 's1' }]]);
 
   h.controller.render();
   h.action('approval:call-2', 'always').click();
   await tick();
-  assert.deepEqual(h.approveCalls[1], ['appr-2', { alwaysAllow: true }]);
+  assert.deepEqual(h.approveCalls[1], ['appr-2', { alwaysAllow: true, sessionId: 's2' }]);
   h.controller.dispose();
   h.window.close();
 });
@@ -539,7 +539,7 @@ test('a call id carrying selector metacharacters is answered, not wedged', async
   allow.click();
   assert.equal(allow.disabled, true, 'the row went busy through the key comparison, not a selector');
   await tick();
-  assert.deepEqual(h.approveCalls, [['appr-"]', { alwaysAllow: false }]]);
+  assert.deepEqual(h.approveCalls, [['appr-"]', { alwaysAllow: false, sessionId: 's1' }]]);
   h.controller.dispose();
   h.window.close();
 });

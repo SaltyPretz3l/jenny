@@ -63,7 +63,7 @@ const {
 } = require('./client-file');
 const { createConnectionManager } = require('./connection-manager');
 const {
-  HOST_OPERATIONS, POOL_OPERATIONS, PROJECT_DRAFT_METHODS, PROJECT_OPERATIONS, SHARE_METHODS, hostParams, isBoardMethod, isChatMethod, isModelMethod, validatePayload,
+  BOOKMARK_METHODS, HOST_OPERATIONS, POOL_OPERATIONS, PROJECT_DRAFT_METHODS, PROJECT_OPERATIONS, SHARE_METHODS, hostParams, isBoardMethod, isChatMethod, isModelMethod, validatePayload,
 } = require('./ipc-methods');
 const { createPoolView } = require('./node/pool-view');
 const { MAX_TEAMS, createTeamChats } = require('./team-chat');
@@ -73,6 +73,7 @@ const { applyTeamReconnectCode } = require('./reconnect-apply');
 const { JOIN_RATE_LIMIT_MS, STICKY_REPAIRS, checkedOwnerPayload, cleanHalfSaved, heldRevoked, lazyBoards, lazyModels, parseTeamId,
   resourceTotals, shareCall } = require('./team-service-helpers');
 const { createTeamProjects } = require('./team-projects'), { createProjectDrafts } = require('./project-drafts');
+const { createTeamBookmarks } = require('./team-bookmarks');
 const { createProjectLinks } = require('./project-links'); // row 225: the folder a project was imported from, on this PC
 const { isId } = require('../../server/team/ids');
 const { isCleanText } = require('../../server/team/member-schema');
@@ -108,6 +109,13 @@ function createTeamService({
   // Teams whose removeTeam or leave is awaiting: a recover, a reconnect code and a join for them are refused.
   const removing = new Set();
   const heldTeams = createHeldTeams(), drafts = createProjectDrafts({ userDataPath, log: say }); // drafts: the conversation box's unsent text, on this PC only (row 175 F6)
+  const bookmarks = createTeamBookmarks({ userDataPath, log: say }); // the member's own, on this PC only
+  // The teams this PC belongs to: the saved ones, a removed (revoked) one left out.
+  const memberTeams = () => listTeamIds(userDataPath).filter((teamId) => !heldRevoked(managers, teamId));
+  function bookmarkCall(method, value) {
+    if (method === 'bookmarksList') return bookmarks.list(memberTeams());
+    return memberTeams().includes(value.team_id) ? bookmarks.set(value) : invalidRequest('team_not_found');
+  }
   const isHeld = () => gate?.held() === true;
   const halt = () => (isHeld() ? forceLocalFailure() : null);
   const heldAnswer = (teamId) => ({ ok: true, team: heldTeams.rows(true).find((row) => row.team_id === teamId) });
@@ -163,6 +171,7 @@ function createTeamService({
       adoptDevice: (own, deviceId) => { ownRecords.set(manager, own); return adoptDevice(own, deviceId); },
       onChange: () => {
         if (keyGone(record.team_id, manager)) return;
+        if (heldRevoked(managers, record.team_id)) bookmarks.wipe(record.team_id); // removed by the owner
         push(); chats.connectionChanged(record.team_id); teamEngine?.connectionChanged(record.team_id, manager);
         pools.connectionChanged(record.team_id, manager); teamSharing?.connectionChanged(record.team_id, manager);
         projects.connectionChanged(record.team_id, manager); models.connectionChanged(record.team_id, manager); boards.connectionChanged(record.team_id, manager);
@@ -172,6 +181,7 @@ function createTeamService({
     managers.set(record.team_id, manager);
     manager.onEvent?.((event) => keepExecution(record.team_id, manager, event));
     chats.attach(record.team_id, manager, { revoked: record.state_seen === 'revoked' });
+    if (record.state_seen === 'revoked') bookmarks.wipe(record.team_id);
     manager.start();
     return manager;
   }
@@ -546,7 +556,8 @@ function createTeamService({
     if (stopped) return teamFailure('HOST_STOPPED', 'team_connection_stopped');
     let answer;
     try {
-      answer = chat ? await chats.handle(method, payload) : PROJECT_DRAFT_METHODS.includes(method) ? drafts.call(method, checked.value) : await run(method, checked.value, options);
+      answer = chat ? await chats.handle(method, payload) : PROJECT_DRAFT_METHODS.includes(method) ? drafts.call(method, checked.value)
+        : BOOKMARK_METHODS.includes(method) ? bookmarkCall(method, checked.value) : await run(method, checked.value, options);
     } catch (error) {
       answer = failureOf(error);
     }

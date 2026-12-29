@@ -63,7 +63,7 @@ const chatMethods = {
     }, options);
   },
 
-  async editAndRegenerate(payload = {}, { author } = {}) {
+  async editAndRegenerate(payload = {}, { author, remoteDevice } = {}) {
     const sessionId = String(payload.sessionId || '').trim();
     const editedMessageId = String(payload.editedMessageId || '').trim();
     const failureRetry = payload.failureRetry === true;
@@ -71,7 +71,7 @@ const chatMethods = {
       throw new TypeError('Edit-and-regenerate requires sessionId and editedMessageId.');
     }
     assertRegenerateAnchorAdmissible(this, sessionId, editedMessageId);
-    return this.startChatStream({ ...payload, sessionId, editedMessageId, failureRetry }, author ? { author } : {});
+    return this.startChatStream({ ...payload, sessionId, editedMessageId, failureRetry }, { ...(author ? { author } : {}), ...(remoteDevice === true ? { remoteDevice } : {}) });
   },
 
   cancelChatStream(streamId, reason) {

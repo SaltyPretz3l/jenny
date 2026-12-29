@@ -76,6 +76,8 @@ const SHELL_CONFIG_PORTABILITY = deepFreeze({
     helpersModelResume: 'Whether Jenny may continue one of its finished helpers instead of starting a new one.',
     helpersWrite: 'Whether helpers may edit files.',
     helpersMessage: 'Whether helpers of one request may message each other.',
+    helpersWeb: 'Whether helpers that only read may use the web.',
+    helpersCommands: 'Whether helpers that edit files may run commands in their own worktree.',
     specialistMemoryReview: 'Whether a specialist\'s new notes wait for approval.',
     browserUseActionCues: 'Whether the browser panel shows the Jenny cursor and step cues.',
     drawingInstructions: 'Which diagram language the model is told about.',
@@ -109,7 +111,9 @@ const SHELL_CONFIG_PORTABILITY = deepFreeze({
     followUps: 'Follow-up records with free-form source metadata, not preferences.',
     workspace: 'Open chat tabs and split panes of this window.',
     browserOnInNewChats: 'Remembered Browser switch for new chats; only the composer here may turn it on.',
+    browserUseLockedPorts: 'Local ports kept to the owner in the browser; a port means something only on this machine.',
     remoteControl: 'Remote Control is switched on per PC: its port, network address and tray choice belong to this machine, and a restore must never open it.',
+    wikipedia: 'The offline Wikipedia switch and its file: a path means something only on this machine.',
     defaultsAdoption: 'One-time migration defaults-adoption preview state belongs to this profile.',
   },
   excludedSubkeys: {

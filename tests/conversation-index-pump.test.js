@@ -12,6 +12,7 @@ const {
   purgeConversationIndex,
   startConversationIndexPump,
 } = require('../services/backend/conversation-index-pump');
+const { indexRows } = require('../services/tools/builtin/conversation-text');
 
 const T0 = Date.parse('2026-10-15T12:00:00.000Z');
 const iso = ms => new Date(ms).toISOString();
@@ -101,10 +102,10 @@ test('the first tick diffs the index state, purges hidden or deleted chats and i
     chat('child'), chat('diag', { diagnostic_mode: true }), chat('plugin', { session_type: 'plugin' }),
     chat('empty', { count: 0 }), chat('other', { project_id: 'project_b' }), chat('general', { project_id: null }),
   ];
-  const fp = c => `${c.updated_at}|${c.message_count}`;
+  const fp = c => `2|${c.updated_at}|${c.message_count}`;
   const state = [
     { session_id: 'same', fingerprint: fp(chats[0]) },
-    { session_id: 'changed', fingerprint: `${chats[1].updated_at}|2` },
+    { session_id: 'changed', fingerprint: `2|${chats[1].updated_at}|2` },
     ...['deleted', 'optout', 'locked', 'child', 'diag', 'plugin', 'empty'].map(session_id => ({ session_id, fingerprint: 'x' })),
   ];
   const h = harness({ chats, state, messages: { changed: [row(1)], fresh: [row(2)], other: [row(3)], general: [row(4)] } });
@@ -136,7 +137,7 @@ test('the first tick diffs the index state, purges hidden or deleted chats and i
 test('a chat moved to another project is re-indexed though its fingerprint did not change', async () => {
   const moved = chat('moved', { project_id: 'project_b' });
   const stayed = chat('stayed');
-  const fp = c => `${c.updated_at}|${c.message_count}`;
+  const fp = c => `2|${c.updated_at}|${c.message_count}`;
   const state = [
     { session_id: 'moved', fingerprint: fp(moved), project_id: 'project_a' },
     { session_id: 'stayed', fingerprint: fp(stayed), project_id: 'project_a' },
@@ -161,7 +162,7 @@ test('it indexes at most 3 changed chats per tick, newest first', async () => {
   assert.deepEqual(h.indexed(), ['c1', 'c2', 'c3', 'c4', 'c5']);
 });
 
-test('it sends the newest 500 text rows clipped to 2,000 chars and never mutates shared messages', async () => {
+test('it sends the newest 500 text rows and never mutates shared messages', async () => {
   const messages = Array.from({ length: 600 }, (_, i) => row(i, { role: i % 2 ? 'assistant' : 'user' }));
   messages.splice(10, 0, row('tool', { role: 'tool' }), row('note', { kind: 'memory_note' }), row('blank', { content: '  ' }));
   messages.push(row('tool-late', { role: 'tool' }), row('long', { content: 'y'.repeat(2500) }), row('long', { content: 'dupe' }));
@@ -177,16 +178,36 @@ test('it sends the newest 500 text rows clipped to 2,000 chars and never mutates
   assert.equal(params.messages.at(-1).text, 'dupe', 'a repeated id keeps its newest row only');
   assert.equal(params.messages.at(-2).message_id, '599');
   assert.equal(params.messages[0].message_id, '101', '599..101 plus the deduplicated "long" row');
-  assert.ok(params.messages.every(m => m.text.length <= 2000 && ['user', 'assistant'].includes(m.role)));
+  assert.ok(params.messages.every(m => ['user', 'assistant'].includes(m.role)));
   assert.deepEqual(messages, snapshot);
 });
 
-test('a long text row is clipped to exactly 2,000 chars', async () => {
-  const h = harness({ chats: [chat('a')], messages: { a: [row('long', { content: 'z'.repeat(2500) })] } });
+test('a word at character 15,000 is indexed; a row stops at 20,000 characters, never inside an emoji', async () => {
+  const h = harness({ chats: [chat('a')], messages: { a: [row('long', { content: 'z'.repeat(15_000) + 'needle' + 'z'.repeat(9_000) })] } });
   h.clock.now += 60_000;
   await h.pump.tick();
   const text = h.calls.find(call => call.method === 'conversations.index_session').params.messages[0].text;
-  assert.equal(text, 'z'.repeat(2000));
+  assert.equal(text.length, 20_000);
+  assert.ok(text.includes('needle'));
+  const emoji = indexRows([row('e', { content: 'z'.repeat(19_999) + '\u{1F600}' })])[0].text;
+  assert.equal(emoji, 'z'.repeat(19_999));
+});
+
+test('500 long messages stay under the 10 MB frame; the newest are indexed in full and every one keeps its first 2,000', () => {
+  const rows = indexRows(Array.from({ length: 500 }, (_, i) => row(i, { content: '\u{1F600}'.repeat(15_000) })), 500);
+  assert.equal(rows.length, 500);
+  assert.equal(rows.at(-1).text.length, 20_000);
+  assert.ok(rows.every((entry) => entry.text.length >= 2000));
+  assert.ok(Buffer.byteLength(JSON.stringify(rows)) < 9 * 1024 * 1024);
+});
+
+test('a chat indexed under the older 2,000 character rule is indexed again, once', async () => {
+  const old = chat('a');
+  const h = harness({ chats: [old], state: [{ session_id: 'a', project_id: 'project_a', fingerprint: `${old.updated_at}|2` }] });
+  h.clock.now += 60_000;
+  await h.pump.tick();
+  await h.pump.tick();
+  assert.deepEqual(h.indexed(), ['a']);
 });
 
 test('embed steps run only with the catalog enabled, and memory vectors only with the hybrid flag', async () => {

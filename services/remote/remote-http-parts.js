@@ -6,7 +6,7 @@ const net = require('node:net');
 const { REMOTE_LIMITS } = require('./remote-limits');
 const { remoteError, toWireError } = require('./remote-errors');
 const { readBodyBytes } = require('../host/http-primitives');
-const { HTML_ARTIFACT_FRAME_CSP } = require('../../shared/html-artifact-csp');
+const { HTML_ARTIFACT_FRAME_CSP, HTML_ARTIFACT_NO_WEBRTC_SCRIPT } = require('../../shared/html-artifact-csp');
 
 const LOOPBACK = '127.0.0.1';
 const COOKIE_HTTPS = '__Host-jenny-remote';
@@ -22,13 +22,26 @@ const CSP = [
   "object-src 'none'", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
 ].join('; ');
 // A page Jenny made, shown in a frame of the phone page (row 277, G21). It runs apart from it: no origin of its own, so
-// no cookie, storage or parent; no network, also not by way of WebRTC; and never outside a frame of the phone page.
+// no cookie, storage or parent; no network; and never outside a frame of the phone page.
 const PAGE_FRAME_HEADERS = Object.freeze({
   'Content-Type': 'text/html; charset=utf-8',
   'Content-Disposition': 'inline',
   'X-Frame-Options': 'SAMEORIGIN',
-  'Content-Security-Policy': `${HTML_ARTIFACT_FRAME_CSP}; webrtc 'block'; sandbox allow-scripts; frame-ancestors 'self'`,
+  'Content-Security-Policy': `${HTML_ARTIFACT_FRAME_CSP}; sandbox allow-scripts; frame-ancestors 'self'`,
 });
+
+// The page with the script that takes WebRTC away, before any script of its own. It goes after a leading doctype, which
+// must stay first to count. Doctype and comments end where an HTML parser ends them, so no script of the page is passed.
+const COMMENT = '<!--(?!-?>)(?:(?!--!?>)[^])*--!?>';
+const LEADING_DOCTYPE = new RegExp(`^(?:\\xef\\xbb\\xbf)?(?:\\s*${COMMENT})*\\s*<!doctype[^>]*>`, 'i');
+
+function pageFrameBody(source) {
+  // PowerShell writes UTF-16 by default; the page is served as UTF-8.
+  const wide = { fffe: 'utf-16le', feff: 'utf-16be' }[source.toString('hex', 0, 2)];
+  const bytes = wide ? Buffer.from(new TextDecoder(wide).decode(source)) : source;
+  const at = LEADING_DOCTYPE.exec(bytes.toString('latin1', 0, 4096))?.[0].length || 0;
+  return Buffer.concat([bytes.subarray(0, at), Buffer.from(HTML_ARTIFACT_NO_WEBRTC_SCRIPT), bytes.subarray(at)]);
+}
 
 function baseHeaders() {
   return {
@@ -143,6 +156,6 @@ function declaredLength(request) {
 }
 
 module.exports = {
-  COOKIE_HTTPS, COOKIE_HTTP, LOOPBACK, PAGE_FRAME_HEADERS, baseHeaders, clientAddressOf, cookieNameFor, declaredLength, decodeName,
+  COOKIE_HTTPS, COOKIE_HTTP, LOOPBACK, PAGE_FRAME_HEADERS, baseHeaders, pageFrameBody, clientAddressOf, cookieNameFor, declaredLength, decodeName,
   header, isJsonRequest, parseJsonBody, readBody, readCookie, sendError, sendJson, sessionCookie,
 };

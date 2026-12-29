@@ -82,6 +82,7 @@ class ApiProviderChatEngine(VLLMEngine):
         self._provider_id = str(admitted["provider_id"])
         self._openai_endpoint = is_openai_endpoint(endpoint)
         self._token_limit_field = str(admitted["token_limit_field"])
+        self._prompt_cache_account = str(api_key or "").strip()
         self._limits = admitted_limits
         self._wire_model: str | None = None
         self._output_fit = OutputFit()
@@ -160,7 +161,10 @@ class ApiProviderChatEngine(VLLMEngine):
         if effort is not None and self._limits["reasoning"]:
             payload["reasoning_effort"] = effort
         # Row 230: OpenAI routes a conversation's requests to the same prompt cache.
-        cache_key = conversation_cache_key(self, "api-key") if self._openai_endpoint else None
+        cache_key = (
+            conversation_cache_key(self, "api-key", self._prompt_cache_account)
+            if self._openai_endpoint else None
+        )
         if cache_key:
             payload["prompt_cache_key"] = cache_key
         if (

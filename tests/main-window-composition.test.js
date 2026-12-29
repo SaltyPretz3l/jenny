@@ -34,6 +34,7 @@ function createFakeWebContents() {
       return windowOpenHandler;
     },
     session: { webRequest: { onHeadersReceived() {} } },
+    setWebRTCIPHandlingPolicy(policy) { this.webrtcPolicy = policy; },
   };
 }
 
@@ -198,6 +199,8 @@ test('constructs exactly one BrowserWindow with the hardened option shape', () =
   // output). Safe only because `preload` points at preload.bundle.js above. A
   // real sandboxed-preload gate lives in tests/electron-shell-smoke.test.js.
   assert.equal(opts.webPreferences.sandbox, true);
+  assert.equal(opts.webPreferences.nodeIntegrationInSubFrames, true, 'preload.js takes WebRTC from every frame');
+  assert.equal(FakeBrowserWindow.created[0].webContents.webrtcPolicy, 'disable_non_proxied_udp');
 });
 
 test('the window opens in the saved palette, and a new profile in the fresh default', () => {

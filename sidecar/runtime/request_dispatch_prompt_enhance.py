@@ -10,6 +10,7 @@ import logging
 from typing import Any, Callable
 
 from sidecar.ai.container import BrainContainer
+from sidecar.ai.routing.auxiliary_usage import AuxiliaryUsageLedger, attach_auxiliary_usage
 from sidecar.protocol import PROMPT_ENHANCE_METHOD
 from sidecar.runtime.outcomes import ProcessOutcome
 from sidecar.runtime.prompt_enhance import enhance_prompt
@@ -57,11 +58,15 @@ def process_prompt_enhance_method(  # noqa: PLR0913 -- uniform request-dispatch 
         return early
 
     draft = prepared.params.get("draft")
+    ledger = AuxiliaryUsageLedger()
     text = enhance_prompt(
         brain_container,
         draft if isinstance(draft, str) else "",
         logger,
         request_id=prepared.request_id,
         inference_admission=prepared.inference_admission,
+        usage_ledger=ledger,
     )
-    return outcome(initialized, result_response(message_id, {"text": text}))
+    return attach_auxiliary_usage(
+        outcome(initialized, result_response(message_id, {"text": text})), ledger
+    )

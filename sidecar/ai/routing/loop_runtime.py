@@ -64,6 +64,8 @@ class LoopRuntime:
     # The highest ``web:N`` citation given in this turn (web_citation_numbering). None until
     # the first web result, which seeds it from the turn's earlier tool messages (a resume).
     web_citation_high: int | None = None
+    # The sites and addresses its task and web results named (helper_web_sources.py, JB-619).
+    web_hosts: set[str] | None = None
     wall_clock_deadline: float | None = None
     chunk_inactivity_seconds: float = 120.0
     # Longer grace governing the wait for the FIRST streamed chunk only (which
@@ -139,6 +141,9 @@ class LoopRuntime:
     # supply a fake clock/sleep pair to make deadline decisions exact.
     clock: Callable[[], float] = field(default=time.monotonic, repr=False)
     sleep: Callable[[float], None] = field(default=time.sleep, repr=False)
+    # Row 166: the ledger a helper shares with its parent, or the one a request/response method
+    # reads back; a turn's own is made on first use (auxiliary_usage).
+    auxiliary_ledger: Any | None = field(default=None, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     # call_id -> (the emitted arguments object, its fingerprint): emitted
     # arguments are immutable, so every audit of one call hashes them once.
@@ -359,9 +364,31 @@ class LoopRuntime:
     def cancelled(self) -> bool:
         return self.cancel_handle.cancelled if self.cancel_handle is not None else False
 
-    def report_generation_usage(self, usage: Any | None, latest: Any | None) -> None:
-        """Emit provider accounting to the child live-activity projection."""
-        if self.streaming and int(getattr(self.request_context, 'agent_depth', 0) or 0) > 0:
+    def auxiliary_usage(self) -> Any:
+        """The request's ledger of model calls that are not its own replies."""
+        with self._lock:
+            if self.auxiliary_ledger is None:
+                from sidecar.ai.routing.auxiliary_usage import AuxiliaryUsageLedger
+
+                self.auxiliary_ledger = AuxiliaryUsageLedger(self.emit_safe)
+            return self.auxiliary_ledger
+
+    @property
+    def is_sub_agent(self) -> bool:
+        return int(getattr(self.request_context, 'agent_depth', 0) or 0) > 0
+
+    @property
+    def is_in_process_child(self) -> bool:
+        """A helper inside its parent's turn; one with its own chat reports on its own turn."""
+        return self.is_sub_agent and getattr(self.request_context, 'runtime_helper', None) is None
+
+    def report_generation_usage(
+        self, usage: Any | None, latest: Any | None, config: Any = None
+    ) -> None:
+        """Count a child's call and emit its accounting to the live-activity projection."""
+        if self.is_in_process_child:
+            self.auxiliary_usage().note("helper", latest, config)
+        if self.streaming and self.is_sub_agent:
             from sidecar.ai.routing.loop_events import GenerationUsageEvent
 
             self.emit(GenerationUsageEvent(usage=usage, output_reported=any(

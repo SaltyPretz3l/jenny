@@ -184,6 +184,12 @@
     function retry(key) {
       const e = box.list.find((one) => one.key === key && one.state === 'failed');
       if (!e) return null;
+      // Its files wait in the box, where one may have been marked up or removed since: the old picture never goes (row 279).
+      const waiting = o.staged.ids();
+      if (e.files.some((id) => !waiting.includes(id))) {
+        say(jt('team.out.filesChanged', 'Not sent: its files have changed. Delete that message, then ask again.'));
+        return null;
+      }
       Object.assign(e, { state: 'sending', applied: false, error: null });
       o.s.note = '';
       return send(e);
@@ -226,6 +232,13 @@
       if (trimmed.length > o.promptMax) { tooLong(); return; }
       const waits = o.running() || o.queued() > 0;
       if (waits && o.nextUp.waitsTooLong(trimmed)) { say(o.nextUp.tooLongText()); return; }
+      const uploads = boxed && !o.board ? o.staged.release() : null; // pictures held until now (JB-662)
+      if (uploads) {
+        // Everything above is asked again: the wait may have been long.
+        if (await uploads && o.field().value === text) await ask();
+        else o.drawBox();
+        return;
+      }
       if (boxed && !o.board && o.staged.blockReason()) { say(o.staged.blockReason()); return; }
       if (boxed) {
         await fromBox({ kind: 'ask', raw: text, text: trimmed, quiet: waits, files: o.board ? [] : freeFiles(), payload: o.sendPayload(trimmed) });

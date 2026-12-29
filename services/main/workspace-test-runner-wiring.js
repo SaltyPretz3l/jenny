@@ -303,8 +303,59 @@ function createWorkspaceTestRunnerWiring(deps = {}) {
     });
   }
 
+  function readHistoryForRoot(rootPath, { maxRuns = 10 } = {}) {
+    if (!flagEnabled() || !rootPath || !userDataDir) {
+      return { configs: [], latestRuns: [] };
+    }
+    const resolved = resolveRealPathSafe(String(rootPath).trim()) || String(rootPath).trim();
+    if (!resolved) return { configs: [], latestRuns: [] };
+    const hash = hashRoot(resolved);
+    const dir = path.join(userDataDir, TEST_RUNNER_SUBDIR);
+    try {
+      const configStore = new FileJsonStore(path.join(dir, `${hash}.config.json`), { logger: log });
+      const historyStore = new FileJsonStore(path.join(dir, `${hash}.history.json`), { logger: log });
+      const rawConfigs = configStore.read({ configs: [] });
+      const configs = normalizeConfigs(Array.isArray(rawConfigs?.configs) ? rawConfigs.configs : []);
+      const nameById = new Map(configs.map((cfg) => [cfg.id, cfg.label || cfg.id]));
+      const rawHistory = historyStore.read({ byConfig: {} });
+      const byConfig = rawHistory && typeof rawHistory.byConfig === 'object' && !Array.isArray(rawHistory.byConfig)
+        ? rawHistory.byConfig : {};
+      const runs = [];
+      for (const [configId, entries] of Object.entries(byConfig)) {
+        if (!Array.isArray(entries)) continue;
+        for (const entry of entries) {
+          if (!entry || typeof entry !== 'object') continue;
+          const stamp = String(entry.finishedAt || entry.startedAt || '');
+          runs.push({
+            runId: String(entry.runId || ''),
+            configId: String(entry.configId || configId || ''),
+            configName: nameById.get(String(entry.configId || configId || '')) || String(configId || ''),
+            status: String(entry.status || ''),
+            exitCode: Number.isInteger(entry.exitCode) ? entry.exitCode : null,
+            passedCount: Number.isInteger(entry.passedCount) ? entry.passedCount : null,
+            failedCount: Number.isInteger(entry.failedCount) ? entry.failedCount : null,
+            durationMs: Number.isFinite(Number(entry.durationMs)) ? Number(entry.durationMs) : null,
+            startedAt: entry.startedAt || null,
+            finishedAt: entry.finishedAt || null,
+            _ts: Date.parse(stamp) || 0,
+          });
+        }
+      }
+      runs.sort((a, b) => b._ts - a._ts);
+      const limit = Number.isInteger(maxRuns) && maxRuns > 0 ? maxRuns : 10;
+      const latestRuns = runs.slice(0, limit).map(({ _ts, ...rest }) => rest);
+      return {
+        configs: configs.map((cfg) => ({ id: cfg.id, name: cfg.label || cfg.id })),
+        latestRuns,
+      };
+    } catch (_error) {
+      return { configs: [], latestRuns: [] };
+    }
+  }
+
   return {
     forProjectAuthority,
+    readHistoryForRoot,
     getActivityRuns: () => service.getActivityRuns(),
     getRunOutput: runId => service.getRunOutput(runId),
     subscribeActivity: listener => service.subscribeActivity(listener),

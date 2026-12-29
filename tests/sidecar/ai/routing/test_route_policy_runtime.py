@@ -300,3 +300,21 @@ def test_in_band_recovery_logs_a_warning_when_the_parser_crashes(
     assert ok is False
     assert recovered is result
     assert any("in-band tool-call recovery failed" in r.getMessage() for r in caplog.records)
+
+
+def test_a_call_written_with_the_shortened_name_is_recovered_under_the_full_one() -> None:
+    from types import SimpleNamespace
+
+    from sidecar.ai.tools.models import provider_tool_name
+
+    name = "mcp__a_connected_server_with_a_long_name__" + "x" * 60
+    content = '<tool_call>{"name":"%s","arguments":{}}</tool_call>' % provider_tool_name(name)
+
+    recovered, ok = attempt_in_band_recovery(
+        result=GenerationResult(content=content),
+        kernel=object(),
+        tool_contract=SimpleNamespace(prompt_schemas=({"name": name},)),
+    )
+
+    assert ok is True
+    assert [call.tool_id for call in recovered.tool_calls] == [name]

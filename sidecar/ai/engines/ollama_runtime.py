@@ -10,7 +10,7 @@ from http import HTTPStatus
 from typing import Any
 
 from sidecar.ai.engines import provider_metrics
-from sidecar.ai.engines.base import clamp_timeout_to_deadline
+from sidecar.ai.engines.base import clamp_timeout_to_deadline, report_generate_usage
 from sidecar.ai.engines.ollama_abortable_post import cancellable_post_scope
 from sidecar.ai.engines.ollama_runtime_tool_stream import (
     _MALFORMED,
@@ -302,10 +302,10 @@ def sanitize_output(text: str) -> str:
         if tail.strip():
             text = tail
     else:
-        # Strip bare "thought " prefix — model emitted reasoning without markers
+        # Strip bare "thought " prefix — model emitted reasoning without markers. Lower case, as the
+        # marker is written: "Thought experiment ..." is the answer (JB-615)
         stripped = text.lstrip()
-        slower = stripped.lower()
-        if slower.startswith("thought ") or slower.startswith("thought\n"):
+        if stripped.startswith(("thought ", "thought\n")):
             para_break = stripped.find("\n\n")
             if para_break != -1:
                 tail = stripped[para_break:].strip()
@@ -374,6 +374,7 @@ def generate(
         content, _ = _extract_content_and_thinking(engine, message)
         engine._record_first_chunk()
         engine._record_provider_usage(response)
+        report_generate_usage(build_usage_from_done_chunk(response, model_name=engine.model_name))
         if content:
             engine._record_visible_output(content)
         finalizer.finish_reason = resolve_ollama_completion_finish_reason(response)

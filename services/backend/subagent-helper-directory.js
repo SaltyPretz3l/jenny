@@ -163,8 +163,8 @@ function createHelperDirectory({ backendService, log = () => {}, unavailable = (
     const found = recordOf(summary, open);
     const promotedAt = summary.promoted_from.promoted_at; // validated by the store; the receipt ends when it was opened
     const promotedWork = CHILD_WORK_ID_RE.test(summary.promoted_from.helper_id) ? summary.promoted_from.helper_id : '';
-    // The chat it became keeps no write state: unless its work says it only read, what it merged is not known.
-    const unknown = !found || found.input?.request?.runtimeChildWrite === 'worktree';
+    // The chat it became keeps no write state: unless its work says it only read, what it wrote in the project is not known.
+    const unknown = !found || Boolean(found.input?.request?.runtimeChildWrite);
     return { ...entryOf(summary, found, null), ...(unknown ? { editsUnknown: true } : {}), workId: promotedWork, helperId: promotedWork, attempt: 1,
       title: boundedText(summary.title, 120)?.text || '', state: 'promoted', background: false, endedAt: promotedAt, promotedChatId: summary.id, promotedAt };
   }
@@ -194,12 +194,13 @@ function createHelperDirectory({ backendService, log = () => {}, unavailable = (
       }
       helpers.push(entryOf(summary, found, messages));
     }
-    return { ok: true, helpers };
+    const left = sessionStore().peekSession?.(raw.sessionId)?.helper_paths;
+    return { ok: true, helpers, ...(left ? { deletedPaths: [...left.paths], deletedPathsCut: left.paths_cut === true } : {}) };
   }
 
   // A saved chat seldom carries its tokens; the usage history keeps them per finished turn, newest first.
   function usageOf(messages, sessionId) {
-    const recorded = () => (sessionId && backendService.usageHistory?.getExportRows?.({ sessionId, scope: 'session', limit: 1 })?.rows) || [];
+    const recorded = () => (sessionId && backendService.usageHistory?.getExportRows?.({ sessionId, scope: 'session', limit: 1, turnsOnly: true })?.rows) || [];
     for (const message of [...messages.filter((row) => row?.role === 'assistant').reverse(), ...recorded().map((usage) => ({ usage }))]) {
       if (!isRecord(message.usage)) continue;
       const usage = {};

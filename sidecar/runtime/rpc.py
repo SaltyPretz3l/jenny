@@ -59,8 +59,10 @@ from sidecar.protocol import (
     MODELS_OLLAMA_BLOB_METHOD,
     MODELS_RESIDENT_METHOD,
     MODELS_UNLOAD_METHOD,
+    PROJECT_GENERATE_RECAP_METHOD,
     PROMPT_ENHANCE_METHOD,
     SESSION_GENERATE_TITLE_METHOD,
+    SKILLS_DRAFT_FROM_CHAT_METHOD,
     SPEECH_PREPARE_METHOD,
     SPEECH_TRANSCRIBE_METHOD,
     SUGGESTIONS_GENERATE_METHOD,
@@ -448,6 +450,10 @@ AUXILIARY_FAMILY_BY_METHOD: dict[str, str] = {
     PROMPT_ENHANCE_METHOD: "inference",
     # Row 60 W4 /handoff note: one generation, preemptible through chat.cancel.
     HANDOFF_GENERATE_NOTE_METHOD: "inference",
+    # Row 280 personal project recap: one generation, preemptible through chat.cancel.
+    PROJECT_GENERATE_RECAP_METHOD: "inference",
+    # Row 281 chat-to-skill draft: one generation, preemptible through chat.cancel.
+    SKILLS_DRAFT_FROM_CHAT_METHOD: "inference",
     # Background reflection (row 58 W2): preemptible through chat.cancel.
     MEMORY_REFLECT_METHOD: "inference",
     WORKSPACE_LIST_CHANGE_SETS_METHOD: "workspace_recovery",

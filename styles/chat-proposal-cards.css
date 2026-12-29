@@ -459,6 +459,28 @@
   }
 }
 
+/* The merge card (row 286): the commit card with the helper's files in it. */
+.merge-card-source {
+  margin: var(--space-3) 0 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-footnote);
+  line-height: 1.5;
+}
+
+.merge-card-files {
+  margin-block-start: var(--space-5);
+  min-inline-size: 0;
+}
+
+.merge-card-more {
+  margin-block-start: var(--space-3);
+}
+
+/* Why one click is not enough: the same dot and words as the card's status line. */
+.merge-card-look {
+  margin-block-start: var(--space-5);
+}
+
 /* /handoff from the primary Jenny chat (row 73): like a session proposal it starts a chat in one
    project, so it sits here. The project choice leads the dialog body; the line naming other work
    the note mentions sits under the note in the warning color (scoped past the field-hint base). */

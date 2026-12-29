@@ -211,8 +211,7 @@
   }
 
   let defaultDialog = null;
-  // Called without deps (the row 90 slash commands) it returns the instance
-  // the shell built, or null: a bare instance would skip the after-reset reload.
+  // Without deps it returns the instance the shell built, or null: a bare instance would skip the after-reset reload.
   function getDefaultPrimaryResetDialog(deps) {
     if (!defaultDialog && deps) defaultDialog = createPrimaryResetDialog(deps);
     return defaultDialog;

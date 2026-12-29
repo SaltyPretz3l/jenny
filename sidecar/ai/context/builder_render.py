@@ -262,9 +262,9 @@ class _BuilderRenderMixin:
                 "the concrete contract blocker.",
                 "- The harness owns child budgets, permissions, and single/sequential/parallel "
                 "execution. Helpers are read-only unless started in write mode: such a helper "
-                "edits files, without a shell, in its own worktree when the project is a Git "
-                "checkout, and the result says who merges it. Do not "
-                "invent fields or request shell or browser grants.",
+                "edits files in its own worktree when the project is a Git checkout, and there it "
+                "can usually run tests and other commands too, so a task may ask for them; the "
+                "result says who merges it. Do not invent fields or request grants.",
                 "- After delegation, inspect the aggregate status plus every task status and "
                 "error, compare disagreements, and synthesize a fresh final answer. Treat "
                 "`tool_observed` evidence as tool provenance, not semantic verification; never "
@@ -422,7 +422,9 @@ class _BuilderRenderMixin:
         by_name = {status.name: status for status in tool_statuses if status.name}
         web_search = by_name.get("web_search")
         fetch_url = by_name.get("fetch_url")
+        wiki_search = by_name.get("wiki_search")
         fetch_available = bool(fetch_url and fetch_url.available is True)
+        wiki_available = bool(wiki_search and wiki_search.available is True)
         if web_search and web_search.available is True:
             guidance = (
                 "## Current External Info\n"
@@ -433,6 +435,11 @@ class _BuilderRenderMixin:
                 guidance += (
                     " Use `fetch_url` after search when you need page content or source detail; "
                     "it is the correct tool for reading external pages."
+                )
+            if wiki_available:
+                guidance += (
+                    " Use `web_search` rather than offline Wikipedia (`wiki_search`/`wiki_read`) "
+                    "for anything recent or time-sensitive."
                 )
             return guidance
         # Local import: assembly imports RuntimeToolStatus from this module, so a
@@ -458,6 +465,12 @@ class _BuilderRenderMixin:
         if fetch_available:
             guidance += (
                 " `fetch_url` remains available for reading a known external page."
+            )
+        if wiki_available:
+            guidance += (
+                " Offline Wikipedia (`wiki_search` and `wiki_read`) is available for settled "
+                "encyclopedic facts, but it is a static local copy and cannot answer recent "
+                "news, live status, or current events."
             )
         return guidance
 

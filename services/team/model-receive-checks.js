@@ -162,13 +162,15 @@ function ownFolder(folder, { create = false, fsImpl = fs } = {}) {
   return Boolean(ownDirectory(folder));
 }
 
-/** Free bytes on the volume of `folder`, or null when the platform cannot say. */
+/** Free bytes on the volume of `folder` (one not made yet: of its nearest folder that is there), or null when the platform cannot say. */
 function freeBytesOf(folder, fsImpl = fs) {
-  try {
-    const space = fsImpl.statfsSync(folder);
-    return Number(space.bavail) * Number(space.bsize);
-  } catch (_error) {
-    return null;
+  for (let at = folder; ; at = path.dirname(at)) {
+    try {
+      const space = fsImpl.statfsSync(at);
+      return Number(space.bavail) * Number(space.bsize);
+    } catch (error) {
+      if (error?.code !== 'ENOENT' || path.dirname(at) === at) return null;
+    }
   }
 }
 

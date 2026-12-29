@@ -194,6 +194,10 @@ def test_a_non_zero_exit_is_the_commands_result_not_an_internal_error(tmp_path: 
     )
     assert "not one of the expected exit codes [1]" in unmet.metadata["remediation"]
 
+    killed = run_command_tool({"command": _exit_command(137)}, _guard(tmp_path))
+    assert "ran out of memory" in killed.metadata["remediation"]
+    assert killed.metadata["failure_class"] == "precondition_unmet"
+
 
 def test_unexpected_zero_or_code_fails_explicit_contract(tmp_path: Path) -> None:
     zero = run_command_tool(

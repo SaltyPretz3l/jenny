@@ -59,6 +59,8 @@ def default_builtin_tool_config() -> dict[str, Any]:
         "tools_rich_files_enabled": False,
         "tools_knowledge_enabled": False,
         "knowledge_roots": (),
+        "tools_wikipedia_enabled": False,
+        "wikipedia": None,
         "tools_load_skill_enabled": True,
         "skills_bundled_root": None,
         "skills_bundled_enabled": True,
@@ -144,6 +146,17 @@ def builtin_tool_config(
         "tools_rich_files_enabled": _parse_bool_arg(args.rich_files_enabled),
         "tools_knowledge_enabled": _parse_bool_arg(args.knowledge_enabled),
         "knowledge_roots": knowledge_roots,
+        "tools_wikipedia_enabled": _parse_bool_arg(args.wikipedia_enabled),
+        "wikipedia": (
+            {
+                "base_url": str(args.wikipedia_base_url or "").strip(),
+                "book": str(args.wikipedia_book or "").strip(),
+                "edition": str(args.wikipedia_edition or "").strip(),
+                "wiki_host": str(args.wikipedia_wiki_host or "").strip(),
+            }
+            if str(args.wikipedia_base_url or "").strip()
+            else None
+        ),
         "tools_load_skill_enabled": _parse_bool_arg(args.load_skill_enabled),
         "skills_bundled_root": str(args.skills_bundled_root).strip() or None,
         "skills_bundled_enabled": _parse_bool_arg(args.skills_bundled_enabled),
@@ -199,6 +212,15 @@ def _add_semantic_catalog_arguments(parser: argparse.ArgumentParser) -> None:
         "--semantic-catalog-query-template", dest="semantic_catalog_query_template", default=""
     )
     parser.add_argument("--semantic-catalog-dims", dest="semantic_catalog_dims", default="0")
+
+
+def _add_wikipedia_arguments(parser: argparse.ArgumentParser) -> None:
+    """Offline Wikipedia settings (row 288): loopback URL, book, edition, wiki host."""
+    parser.add_argument("--wikipedia-enabled", dest="wikipedia_enabled", default="0")
+    parser.add_argument("--wikipedia-base-url", dest="wikipedia_base_url", default="")
+    parser.add_argument("--wikipedia-book", dest="wikipedia_book", default="")
+    parser.add_argument("--wikipedia-edition", dest="wikipedia_edition", default="")
+    parser.add_argument("--wikipedia-wiki-host", dest="wikipedia_wiki_host", default="")
 
 
 def _add_web_arguments(parser: argparse.ArgumentParser) -> None:
@@ -293,6 +315,7 @@ def build_argument_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--rich-files-enabled", dest="rich_files_enabled", default="0")
     _add_knowledge_arguments(parser)
+    _add_wikipedia_arguments(parser)
     parser.add_argument("--distill-enabled", dest="distill_enabled", default="1")
     parser.add_argument("--load-skill-enabled", dest="load_skill_enabled", default="1")
     # Skill scope roots are paths, not secrets, so argv delivery matches

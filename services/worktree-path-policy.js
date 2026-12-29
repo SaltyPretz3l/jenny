@@ -184,5 +184,6 @@ function comparableRealPath(targetPath) {
 module.exports = {
   WorktreePathPolicy,
   comparableRealPath,
+  isInsidePath,
   normalizeComparablePath,
 };

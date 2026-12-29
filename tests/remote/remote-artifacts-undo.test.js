@@ -8,7 +8,7 @@ const test = require('node:test');
 const { createRemoteArtifactsAdapter } = require('../../services/remote/remote-artifacts-adapter');
 const { createRemoteUndoAdapter } = require('../../services/remote/remote-undo-adapter');
 const { METHODS } = require('../../services/workspace-recovery-ipc-handlers');
-const { PAGE_FRAME_HEADERS } = require('../../services/remote/remote-http-parts');
+const { PAGE_FRAME_HEADERS, pageFrameBody } = require('../../services/remote/remote-http-parts');
 const { cleanupTrackedResources, createTrackedTempDir } = require('../helpers/resource-cleanup');
 const { PHONE, codeWorld } = require('./helpers/remote-code-world');
 
@@ -52,6 +52,21 @@ test('a made page may run only in a frame, with no origin, no network and no par
   const policy = PAGE_FRAME_HEADERS['Content-Security-Policy'];
   for (const part of ["default-src 'none'", "connect-src 'none'", 'sandbox allow-scripts', "frame-ancestors 'self'", "form-action 'none'"]) assert.ok(policy.includes(part), part);
   assert.equal(policy.includes('allow-same-origin'), false);
+});
+
+test("WebRTC is taken away before a made page's first script, and its doctype still comes first", () => {
+  const { HTML_ARTIFACT_NO_WEBRTC_SCRIPT: guard } = require('../../shared/html-artifact-csp');
+  const served = (page) => pageFrameBody(Buffer.from(page)).toString();
+  assert.equal(served('<!doctype html>\n<script>a</script>é'), `<!doctype html>${guard}\n<script>a</script>é`);
+  assert.equal(served('\ufeff \n<!DOCTYPE html><p>'), `\ufeff \n<!DOCTYPE html>${guard}<p>`);
+  assert.equal(served('<!--><script>a</script>--><!doctype html>'), `${guard}<!--><script>a</script>--><!doctype html>`);
+  assert.equal(served('<!-- made --> <!--b-->\n<!doctype html><p>'), `<!-- made --> <!--b-->\n<!doctype html>${guard}<p>`);
+  for (const early of ['<!--a--><script>x</script>--><!doctype html>', '<!--a--!><script>x</script>--><!doctype html>', '<!---><script>x</script>--><!doctype html>']) {
+    assert.equal(served(early), guard + early, 'a script after a comment that already ended is not passed over');
+  }
+  assert.equal(served(''), guard);
+  const utf16 = Buffer.from('\ufeff<!doctype html><p>é', 'utf16le');
+  for (const page of [utf16, Buffer.from(utf16).swap16()]) assert.equal(pageFrameBody(page).toString(), `<!doctype html>${guard}<p>é`);
 });
 
 function undoRig({ conflicts = [], restored = 'not_requested', plan = null } = {}) {

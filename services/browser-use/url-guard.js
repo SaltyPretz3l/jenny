@@ -13,11 +13,13 @@
  * refused until someone decides otherwise.
  */
 
+const os = require('node:os');
 const { isPortOpen } = require('../backend/process-utils');
 
 const MAX_URL_LENGTH = 4096;
 const MAX_DNS_CACHE_ENTRIES = 256;
 const DNS_CACHE_TTL_MS = 30_000;
+const OWN_ADDRESSES_TTL_MS = 5_000; // a page makes many requests, and addresses seldom change
 
 const NAVIGATION_SCHEMES = new Set(['http:', 'https:']);
 const NETWORK_SUBRESOURCE_SCHEMES = new Set(['http:', 'https:', 'ws:', 'wss:']);
@@ -25,6 +27,7 @@ const NETWORK_SUBRESOURCE_SCHEMES = new Set(['http:', 'https:', 'ws:', 'wss:']);
 // rule applies; none of these can be a top-level destination.
 const LOCAL_SUBRESOURCE_SCHEMES = new Set(['data:', 'blob:']);
 const LOCAL_ABOUT_PAGES = new Set(['about:blank', 'about:srcdoc']);
+const PLAIN_SCHEMES = new Set(['http:', 'ws:']);
 const SECURE_DEFAULT_PORT = 443;
 const PLAIN_DEFAULT_PORT = 80;
 
@@ -124,6 +127,21 @@ function isPublicIpv6(value) {
   return true;
 }
 
+let ownAddresses = { values: new Set(), expires: 0 };
+
+// A PC with a public address answers there too, IPv6 above all, and what listens on every address is reached that way
+// without the loopback rules (JB-620). So its own address is no public one.
+function isOwnAddress(value) {
+  const at = Date.now();
+  if (at >= ownAddresses.expires || ownAddresses.expires - at > OWN_ADDRESSES_TTL_MS) {
+    let found = [];
+    try { found = Object.values(os.networkInterfaces()).flat(); } catch (_error) { /* none known */ }
+    const values = found.map(({ address }) => parseIpv4(address) ?? parseIpv6(String(address).split('%')[0]));
+    ownAddresses = { values: new Set(values), expires: at + OWN_ADDRESSES_TTL_MS };
+  }
+  return ownAddresses.values.has(value);
+}
+
 /**
  * @returns {'public'|'loopback'|'blocked'|null} null when the text is not an IP address.
  * A loopback wrapped in IPv4-mapped or tunnelled IPv6 is 'blocked', never 'loopback'.
@@ -132,12 +150,12 @@ function classifyAddress(text) {
   const value4 = parseIpv4(text);
   if (value4 !== null) {
     if (inIpv4Network(value4, IPV4_LOOPBACK)) return 'loopback';
-    return isPublicIpv4(value4) ? 'public' : 'blocked';
+    return isPublicIpv4(value4) && !isOwnAddress(value4) ? 'public' : 'blocked';
   }
   const value6 = parseIpv6(text);
   if (value6 === null) return null;
   if (value6 === IPV6_LOOPBACK) return 'loopback';
-  return isPublicIpv6(value6) ? 'public' : 'blocked';
+  return isPublicIpv6(value6) && !isOwnAddress(value6) ? 'public' : 'blocked';
 }
 
 function normalizeHostname(hostname) {
@@ -181,6 +199,9 @@ function withDefaultScheme(rawUrl) {
   const text = rawUrl.trim();
   return BARE_LOCAL_ADDRESS.test(text) ? `http://${text}` : rawUrl;
 }
+
+/** Whether `check` has more to ask about a verdict of classifyUrl: DNS, or who listens on the port. */
+const needsLookup = ({ needsDns, host, isLoopback, scheme }) => needsDns || (host !== '' && !isLoopback && PLAIN_SCHEMES.has(scheme));
 
 /**
  * Pure classification, with no DNS. `kind: 'navigation'` is a top-level destination;
@@ -280,19 +301,23 @@ function createUrlGuard({ resolveHost, reservedPorts, portInUse = null, now = Da
   /**
    * Chromium asks DNS again when it connects, so a name can pass the check with a public answer and then turn to
    * this PC (JB-582). A program here cannot show a certificate for the name, which covers https and wss; over plain
-   * http a port that something here listens on is refused, whatever the name. Port 80 is left to checkObservedIp.
+   * http a port that something here listens on is refused, whatever the name. A name on port 80 is left to checkObservedIp.
+   * The router's own public address leads here too where it forwards the port, and no one but the router knows it, so
+   * an address written as a number is asked about on every port (JB-655).
    */
-  async function couldReachThisPc({ scheme, port }) {
-    return typeof portInUse === 'function' && (scheme === 'http:' || scheme === 'ws:') && port !== PLAIN_DEFAULT_PORT
-      && await portInUse(port);
+  async function couldReachThisPc({ scheme, port, needsDns }) {
+    return typeof portInUse === 'function' && PLAIN_SCHEMES.has(scheme)
+      && (port !== PLAIN_DEFAULT_PORT || !needsDns) && await portInUse(port);
   }
 
   /** The Refuse-tier verdict for one request, including the DNS check. */
   async function check(rawUrl, { kind = 'navigation' } = {}) {
     const verdict = classify(rawUrl, { kind });
-    if (!verdict.allowed || !verdict.needsDns) return verdict;
-    const dns = await checkName(verdict.host);
-    if (!dns.ok) return { ...verdict, allowed: false, reason: dns.reason };
+    if (!verdict.allowed || !needsLookup(verdict)) return verdict;
+    if (verdict.needsDns) {
+      const dns = await checkName(verdict.host);
+      if (!dns.ok) return { ...verdict, allowed: false, reason: dns.reason };
+    }
     return await couldReachThisPc(verdict) ? { ...verdict, allowed: false, reason: 'port_used_here' } : verdict;
   }
 
@@ -311,7 +336,7 @@ function createUrlGuard({ resolveHost, reservedPorts, portInUse = null, now = Da
     return { withhold: true, reason: 'landed_on_private_address' };
   }
 
-  return { check, checkObservedIp, classify };
+  return { check, checkObservedIp, classify, needsLookup };
 }
 
 module.exports = {

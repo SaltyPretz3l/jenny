@@ -42,6 +42,7 @@
     code_review: 'changes',
     tasks: 'project',
     notes: 'project',
+    project_recap: 'project',
     file_preview: 'preview',
     browser: 'browser',
     live: 'live-view',

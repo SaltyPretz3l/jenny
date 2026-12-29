@@ -35,7 +35,7 @@ def test_skill_always_metadata_prefers_jenny_and_accepts_nanobot_alias(
     metadata, expected, tmp_path
 ) -> None:
     frontmatter = f"name: Demo\nmetadata:\n  {metadata}\n"
-    assert _extract_frontmatter(frontmatter, skill_path=tmp_path / "SKILL.md")[-1] is expected
+    assert _extract_frontmatter(frontmatter, skill_path=tmp_path / "SKILL.md")[5] is expected
 
 
 def test_context_builder_loads_enabled_multi_scope_skills_and_dedupes_realpaths(

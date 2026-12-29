@@ -19,6 +19,8 @@ const CHAT_OPERATION_SCHEMAS = Object.freeze({
   'chats.move': all({ session_id: ID, project_id: ID }),
   'chats.branch': all({ session_id: ID, message_id: ID }),
   'chats.export': all({ session_id: ID }),
+  'chats.bookmarks': closed({}),
+  'chats.bookmark': all({ session_id: ID, message_id: ID, on: ON }),
   // Messages that wait for the reply that is running. They live on the PC and show in its own strip too.
   'chat.queue_add': closed({
     session_id: ID,

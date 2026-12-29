@@ -207,7 +207,9 @@ function registerToolIpcHandlers(ipcMainLike, {
     'tools.buildAcceptedPlan': (_, sessionId, planId) => (backendService
       ? markAcceptedPlanApproved({ service: backendService, sessionId, planId })
       : { ok: false, reason: 'unavailable' }),
-    'tools.deny': (_, callId) => Boolean(backendService && backendService.denyToolCall(callId)),
+    // Only the chat travels with a Deny: guidance is a team host's to give.
+    'tools.deny': (_, callId, options) => Boolean(backendService && backendService.denyToolCall(callId,
+      typeof options?.sessionId === 'string' ? { sessionId: options.sessionId } : undefined)),
     'tools.getPermissions': () => {
       // saved = the user's own decisions (Settings > Permissions > Saved rules), with each
       // tool's default so Remove can say what really happens next (row 252).

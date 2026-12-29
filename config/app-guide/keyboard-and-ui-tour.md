@@ -31,6 +31,7 @@ Choose how much of the machinery shows: Answers (replies only; thinking and tool
 - The model pill: choose the model and the reasoning effort for this chat.
 - The context ring: shows how close the chat is to automatic summarization. 100 percent is the auto-compact point, after which Jenny summarizes older messages. Its popover shows the breakdown and a Compact now action.
 - Attachments appear in the message box. A message takes up to 20 files. From two pictures, a line says about how many tokens they use; when they do not all fit the model, it says how many do, and you can make them smaller or remove the rest. A sound or video tile says what Jenny gets of it. A model that cannot see images says so before you send.
+- Mark up a picture before you send it: point at the picture and click the pencil, or open it and click Mark up. You can crop it, cover private parts in solid black, and add arrows, boxes and words. Only the changed picture is sent. A picture with a covered part is sent as "Picture N", without its file name. Until you send it, open it and click Start over to get the original back. A screen capture opens in Mark up by itself; press Enter to keep it as it is.
 - The composer can show a failed-send notice, a queue, background jobs and a turn timer.
 
 ### Split view

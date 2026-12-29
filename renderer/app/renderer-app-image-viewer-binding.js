@@ -101,17 +101,20 @@
       if (!entry.hasAttribute('tabindex')) entry.setAttribute('tabindex', '-1');
       entry.focus({ preventScroll: true });
     }
+    // The viewer and Mark up share one stylesheet group; it is in place before either opens.
+    async function loadScripts(list) {
+      await root.stylesheetLoaderUtils?.ensureGroup('image-viewer');
+      for (const [src, name] of list) {
+        if (!root[name] && !await root.scriptLoaderUtils?.ensureScript({ src, isReady: () => Boolean(root[name]) })) throw new Error(`Could not load ${src}.`);
+      }
+    }
     async function ensureViewer() {
-      for (const [src, name] of [
+      await loadScripts([
         ['renderer/chat/renderer-session-image-list.js', 'rendererSessionImageList'],
         ['renderer/inventory/image-viewer.js', 'inventoryImageViewer'],
         ['renderer/features/renderer-image-viewer-strip.js', 'rendererImageViewerStrip'],
         ['renderer/features/renderer-image-viewer.js', 'rendererImageViewer'],
-      ]) {
-        if (!root[name] && !await root.scriptLoaderUtils?.ensureScript({ src, isReady: () => Boolean(root[name]) })) {
-          throw new Error('Image viewer could not be loaded.');
-        }
-      }
+      ]);
       if (disposed) return null;
       if (!root.rendererImageViewer?.createImageViewer) throw new Error('Image viewer unavailable');
       viewer = root.rendererImageViewer.createImageViewer({
@@ -159,6 +162,61 @@
       if (index >= 0) return { items, index, contextNode };
       return select.kind === 'artifact' ? { sessionId, artifactId: select.id, contextNode } : null;
     }
+    // Row 279: Mark up on a picture waiting in a message box, loaded on first use.
+    let markup = null;
+    let markupLoading = null;
+    async function loadMarkup() {
+      await loadScripts([
+        ['renderer/inventory/picture-markup.js', 'inventoryPictureMarkup'],
+        ['renderer/features/renderer-picture-marks.js', 'rendererPictureMarks'],
+        ['renderer/features/renderer-picture-markup.js', 'rendererPictureMarkup'],
+        ['renderer/features/renderer-picture-markup-queue.js', 'rendererPictureMarkupQueue'],
+        ['renderer/features/renderer-picture-markup-blob.js', 'rendererPictureMarkupBlob'],
+      ]);
+      if (disposed) return null;
+      const editor = root.rendererPictureMarkup.createPictureMarkup({ documentRef, windowRef: root, overlayManager, fallbackFocusTo: ctx.dom?.chatInput });
+      const queue = root.rendererPictureMarkupQueue.createPictureMarkupQueue({ state: ctx.state, windowRef: root, editor,
+        showToast: (...args) => ctx.callbacks?.showToastMessage?.(...args), log: ctx.callbacks?.appendClientLog });
+      const markUpBlob = (request) => root.rendererPictureMarkupBlob.markUpBlob({ ...request, editor, windowRef: root }).catch(() => {
+        ctx.callbacks?.showToastMessage?.(jt('pictureMarkup.openFailed', 'This picture could not be opened to mark up. It is still attached as it was.'), { tone: 'warning', dedupeKey: 'picture-markup' });
+        return false;
+      });
+      markup = { ...queue, markUpBlob, dispose() { editor.dispose(); queue.dispose(); } };
+      return markup;
+    }
+    const pictureMarkup = {
+      available: () => typeof root.jennyShell?.attachments?.readPicture === 'function',
+      isMarked: (id) => markup?.isMarked(id) === true,
+      settle: () => markup?.settle(),
+      drop: (entries) => markup?.drop(entries),
+      follow: (from, to) => markup?.follow(from, to),
+      startOver: (id, sessionId) => markup?.startOver(id, sessionId) || '',
+      async markUp(request, method = 'markUp') {
+        try {
+          if (!markupLoading) markupLoading = loadMarkup();
+          return await (await markupLoading)?.[method](request);
+        } catch (_error) {
+          markupLoading = null;
+          ctx.callbacks?.showToastMessage?.(jt('pictureMarkup.loadFailed', 'Mark up could not be opened.'), { tone: 'danger', dedupeKey: 'picture-markup' });
+          return false;
+        }
+      },
+      // A picture held in memory (a Team message box): renderer-picture-markup-blob.js names the request.
+      markUpBlob: (request) => pictureMarkup.markUp(request, 'markUpBlob'),
+      /* For one picture of a message box's tray: `open` and `startOver` are the viewer's buttons, `edit` is the pencil and
+       * the screen capture. Null when the tray does not show it. The tray is redrawn with each change, so its pictures are
+       * looked up by id, and focus goes to the picture and not to a button that is gone. */
+      forTray({ id, sessionId: paneSession, tray, show }) {
+        const sessionId = paneSession || root.rendererComposerSessionState?.getQueueSessionId?.(ctx.state) || '';
+        const thumb = (wanted) => [...tray.querySelectorAll('[data-attachment-open]')].find((node) => node.dataset.attachmentOpen === wanted) || null;
+        const reopen = (wanted) => { const found = thumb(wanted); if (found) show(found); };
+        if (!pictureMarkup.available() || !thumb(id)) return null;
+        const edit = ({ tool, fromViewer = false } = {}) => pictureMarkup.markUp({ id, sessionId, tool, contextNode: thumb(id), isShown: () => Boolean(thumb(id)),
+          onClose: (reason, now) => { if (fromViewer && reason === 'cancelled') reopen(now); else thumb(now)?.focus(); } });
+        return { edit, open: () => edit({ fromViewer: true }), startOver: pictureMarkup.isMarked(id) ? () => reopen(pictureMarkup.startOver(id, sessionId)) : null };
+      },
+    };
+    root.rendererPictureMarkupController = pictureMarkup;
     const launcher = {
       async open(target) {
         const generation = ++openGeneration;
@@ -185,7 +243,8 @@
     };
     root.rendererImageViewerController = launcher;
     ctx.callbacks?.registerCleanup?.(() => {
-      launcher.dispose(); drafts?.dispose(); clearHighlight();
+      launcher.dispose(); drafts?.dispose(); clearHighlight(); markup?.dispose();
+      if (root.rendererPictureMarkupController === pictureMarkup) root.rendererPictureMarkupController = null;
       if (imagePrompts && ctx.state?.imagePromptController === imagePrompts) ctx.state.imagePromptController = null;
       if (root.rendererImageEditDraftController === drafts) root.rendererImageEditDraftController = null;
       if (root.rendererImageViewerController === launcher) root.rendererImageViewerController = null;

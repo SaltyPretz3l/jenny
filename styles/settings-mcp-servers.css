@@ -67,7 +67,7 @@
 
 .mcp-server-details {
   display: grid;
-  gap: var(--space-5);
+  gap: var(--space-7);
 }
 
 .mcp-server-details dl {
@@ -78,7 +78,7 @@
 
 .mcp-server-details dl > div {
   display: grid;
-  grid-template-columns: minmax(calc(var(--space-16) * 3 + var(--space-7)), auto) 1fr;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 5fr);
   gap: var(--space-4);
 }
 
@@ -91,19 +91,85 @@
   overflow-wrap: anywhere;
 }
 
-.mcp-trust-review {
+/* Details: status, target and the next step, before the tools. */
+.mcp-overview {
   display: grid;
-  gap: var(--space-2);
+  gap: var(--space-3);
 }
 
-.mcp-trust-review code {
-  display: block;
-  overflow-wrap: anywhere;
+.mcp-overview p {
+  margin: 0;
+}
+
+.mcp-overview-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+}
+
+.mcp-overview-status .mp-dot {
+  flex: none;
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 50%;
+}
+
+.mcp-overview-status > span:last-child,
+.mcp-overview > code,
+.mcp-group-count {
   color: var(--text-muted);
 }
 
-.mcp-trust-review p {
-  margin: 0;
+.mcp-overview > code {
+  overflow-wrap: anywhere;
+}
+
+.mcp-group-count {
+  margin-inline-start: var(--space-2);
+  font-weight: 400;
+}
+
+.mcp-prompt-list {
+  display: grid;
+  gap: var(--space-2);
+  overflow-wrap: anywhere;
+}
+
+.mcp-server-details .settings-fold > dl {
+  margin-block-start: var(--space-4);
+}
+
+/* The actions stay in reach: the body scrolls between the title and this row. */
+#mcpServerDetailsDrawer .inv-drawer-panel:has(> .inv-drawer-footer) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+#mcpServerDetailsDrawer .inv-drawer-panel:has(> .inv-drawer-footer) > .inv-drawer-body {
+  flex: 1 1 0;
+  min-block-size: 0;
+  align-content: start;
+  overflow: hidden auto;
+}
+
+#mcpServerDetailsDrawer .inv-drawer-footer {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-5) 22px;
+  border-block-start: 1px solid var(--border-subtle);
+}
+
+.mcp-install-actions .btn {
+  white-space: nowrap;
+}
+
+.mcp-actions-end {
+  margin-inline-start: auto;
 }
 
 /* Add-connection presets: one line above the form (row 53 S4). */
@@ -116,19 +182,40 @@
   color: var(--text-muted);
 }
 
-/* A server-reported read-only claim, tagged next to the tool name at review. */
-.mcp-tool-claim {
-  font-size: var(--font-size-caption);
-  font-weight: 500;
-  letter-spacing: 0.01em;
-  color: var(--text-muted);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-xs);
-  padding: 0 var(--space-2);
-  vertical-align: 1px;
+/* One tool: its name, then the description under it. */
+.mcp-tool-row {
+  gap: var(--space-5);
+  margin-top: 0;
+  padding: var(--space-3) 0;
 }
 
-/* Details drawer sections (Trust review, Approval) and the per-row
+.mcp-tool-row .settings-field-row-text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+}
+
+.mcp-tool-row strong {
+  min-width: 0;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.mcp-tool-row small {
+  flex: 1 0 100%;
+  max-width: 60ch;
+  color: var(--text-muted);
+  font-size: var(--font-size-footnote);
+  line-height: 1.5;
+}
+
+.mcp-tool-row .inv-toggle {
+  flex: none;
+}
+
+/* Details drawer sections and the per-row
    read-only auto-allow switch row. */
 .mcp-server-details section > h3 {
   margin: 0 0 var(--space-3);
@@ -138,7 +225,8 @@
 
 .mcp-approval-row {
   gap: var(--space-5);
-  padding-inline: 0;
+  margin-top: 0;
+  padding: var(--space-3) 0;
 }
 
 .mcp-approval-row .settings-field-row-text {

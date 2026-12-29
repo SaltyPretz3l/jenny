@@ -131,7 +131,7 @@
       memberCount: presence ? presence.length : (roster ? roster.length : 0), gpus: gpus.viewOf(team, data().pools, presence || roster, data().sharing),
       lastSeen: (value) => rows.lastSeenText(value),
       rosterError: team && team.state === 'online' && own.rosterRead ? own.rosterRead.error : null, restart: startPage.restart(store()), forceLocal: store().forceLocal(),
-      errors: live.errors, menuOpen: live.menuOpen, notifyOpen: live.notifyOpen, screen: live.screen, searching: Boolean(frame && frame.search && frame.search.active()), channelUi: channelUi.read(team, listing.channelId, listing.row),
+      errors: live.errors, unreachable: live.unreachable, menuOpen: live.menuOpen, notifyOpen: live.notifyOpen, screen: live.screen, searching: Boolean(frame && frame.search && frame.search.active()), channelUi: channelUi.read(team, listing.channelId, listing.row),
       isBusy: (key) => live.busy.has(key),
     };
   }
@@ -332,6 +332,7 @@
     if (!answer.ok) {
       s.busy.delete(key);
       s.errors[place] = words.errorText(answer.error || teamStore.NO_ANSWER);
+      if (method === 'leave' && words.hostUnreachable(answer.error)) s.unreachable = payload.team_id;
       if (place === 'notice') s.noticeErrorId = memberId;
       render();
       return;
@@ -439,7 +440,7 @@
     const items = offeredTeams().map((team) => ({ label: words.teamName(team), description: mark(team), checked: team.team_id === current.team_id,
       value: team.team_id, action: () => selectTeam(team.team_id) })).concat({ separator: true });
     if (current.role === 'owner') items.push({ label: jt('settings.team.invite.heading', 'Invite someone'), value: 'invite', action: settings });
-    if (!gpus.viewOf(current, data().pools, null)) items.push({ label: jt('team.gpus.share', 'Share this PC’s GPU…'), value: 'share-gpu', action: () => gpus.openShareSettings(openSettings) });
+    if (!gpus.viewOf(current, data().pools, null)) items.push({ label: jt('team.gpus.share', 'Share this PC’s GPU…'), value: 'share-gpu', action: () => gpus.openShareSettings(openSettings, current.team_id) });
     items.push({ label: jt('team.tab.teamSettings', 'Team settings'), value: 'settings', action: settings },
       { label: jt('team.tab.joinInvite', 'Join a team with an invite'), value: 'join-invite', action: settings },
       ...exporting.menuItems({ team: current, channelId: viewModel().channelId, onPick: (scope, id) => startExport(current.team_id, scope, id) }));
@@ -508,10 +509,11 @@
       case 'list-hide': case 'list-show': case 'section-fold': if (team) listAction(teamTabAction, team, target.dataset.section); return;
       case 'person-message': if (team && memberId) void messagePerson(team.team_id, memberId); return;
       case 'gpu': if (gpuPop) gpuPop.toggle(target.dataset.teamGpu); return;
-      case 'share-settings': gpus.openShareSettings(openSettings); return;
+      case 'share-settings': gpus.openShareSettings(openSettings, team?.team_id); return;
       case 'invite':
       case 'open-settings': if (openSettings) openSettings('team'); return;
       case 'cancel-request': if (teamId) void run('leave:' + teamId, 'state', 'leave', { team_id: teamId }, 'all'); return;
+      case 'remove-unreachable': if (teamId && live.unreachable === teamId && team?.state === 'pending') void run('leave:' + teamId, 'state', 'removeTeam', { team_id: teamId }, 'all'); return;
       case 'remove-team': if (teamId) void run('remove:' + teamId, 'state', 'removeTeam', { team_id: teamId }, 'all'); return;
       case 'start-server': { const named = startPage.restart(store()); if (named && !store().forceLocal()) void run('start-server', 'state', 'hostDeploy', named, 'all'); return; }
       default: if (team && teamTabAction) glue.action(teamTabAction, target, team);
@@ -564,7 +566,7 @@
     const sidebarMenus = optional('rendererTeamSidebarMenus', './renderer-team-sidebar-menus');
     if (sidebarMenus && typeof sidebarMenus.mount === 'function') {
       releases.push(sidebarMenus.mount(next, { viewModel, selectedTeam, openSwitchMenu: () => { if (!live.menuOpen) openMenu(); }, messagePerson,
-        openShareSettings: () => gpus.openShareSettings(openSettings), toggleSection: (section) => { const team = selectedTeam(); if (team) listAction('section-fold', team, section); },
+        openShareSettings: () => gpus.openShareSettings(openSettings, selectedTeam()?.team_id), toggleSection: (section) => { const team = selectedTeam(); if (team) listAction('section-fold', team, section); },
         hasDirect: (vm, memberId) => Boolean(tabView.directWith(vm, memberId)) }));
     }
     chat().sync(data().teams);

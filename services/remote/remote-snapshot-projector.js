@@ -21,6 +21,7 @@ const MAX_SESSION_CHANGES = 50;
 const MESSAGE_TEXT_MAX_BYTES = 64 * KIB;
 const THINKING_MAX_BYTES = 16 * KIB;
 const MAX_TOOL_CALLS = 40;
+const MAX_BOOKMARKED = 100;
 const DIFF_TOOLS = new Set(['write_file', 'edit_file']);
 // The steps that name a file they change.
 const FILE_CHANGE_TOOLS = new Set([...DIFF_TOOLS, 'delete_file']);
@@ -92,6 +93,12 @@ function projectSessionRow(summary, { isRunning = false, waitingCount = 0 } = {}
     pinned: summary.pinned === true,
     desktop_only_tools: PHONE_OFF_FAMILIES.filter((family) => summary.tool_category_overrides?.[family] === true),
   };
+}
+
+// The messages of one chat that are bookmarked: their ids, never the names or excerpts.
+function projectBookmarkedIds(summary) {
+  const list = Array.isArray(summary?.bookmarks) ? summary.bookmarks : [];
+  return list.map((entry) => idText(entry?.message_id)).filter(Boolean).slice(0, MAX_BOOKMARKED);
 }
 
 function projectProject(project) {
@@ -409,6 +416,7 @@ module.exports = {
   word,
   editPathsOf,
   projectSessionRow,
+  projectBookmarkedIds,
   projectProject,
   projectModel,
   projectMessage,

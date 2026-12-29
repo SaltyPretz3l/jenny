@@ -33,7 +33,7 @@ from sidecar.ai.error_codes import (
     CMP_CLOUD_RESPONSE_PARSE,
 )
 from sidecar.runtime import diagnostics
-from sidecar.runtime.bounded_io import BoundedIOError
+from sidecar.runtime.bounded_io import BoundedIOError, iter_decoded_chunks
 from sidecar.runtime.exact_secret_redaction import redact_exact_secrets
 
 # httpx (~70 ms with the click/pygments its CLI module imports) loads on first
@@ -193,7 +193,8 @@ class ProviderHttpService:
         self._client = httpx.Client(
             base_url=base_url.rstrip("/"),
             timeout=timeout_seconds,
-            headers=headers,
+            # Bodies are capped in bytes: ask for them uncompressed.
+            headers={"accept-encoding": "identity", **headers},
             verify=_shared_ssl_context(),
             trust_env=self._trust_env,
         )
@@ -404,17 +405,21 @@ class ProviderHttpService:
                             "declared provider response exceeds byte limit"
                         )
                     content = bytearray()
-                    for chunk in response.iter_raw(
-                        chunk_size=_PROVIDER_RESPONSE_CHUNK_BYTES
+                    body = response.iter_raw(chunk_size=_PROVIDER_RESPONSE_CHUNK_BYTES)
+                    for chunk in iter_decoded_chunks(
+                        body, response.headers.get("content-encoding", "")
                     ):
                         if _cancel_requested(cancel_handle):
                             break
                         if len(content) + len(chunk) > _MAX_PROVIDER_RESPONSE_BYTES:
                             raise BoundedIOError("provider response exceeds byte limit")
                         content.extend(chunk)
+                    response_headers = httpx.Headers(response.headers)
+                    # The body below is already decoded.
+                    response_headers.pop("content-encoding", None)
                     bounded_response = httpx.Response(
                         response.status_code,
-                        headers=response.headers,
+                        headers=response_headers,
                         content=bytes(content),
                         request=response.request,
                         extensions=response.extensions,

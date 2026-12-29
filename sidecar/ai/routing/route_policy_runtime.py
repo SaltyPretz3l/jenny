@@ -14,7 +14,9 @@ safe default so a diagnostic-side failure never fails a turn.
 from __future__ import annotations
 
 import logging
+import os
 import re
+import sys
 from dataclasses import dataclass
 from dataclasses import replace as _replace
 from typing import Any, TypeAlias
@@ -40,6 +42,7 @@ from sidecar.ai.host_policy import (
 from sidecar.ai.routing import loop_runtime as _loop_runtime
 from sidecar.ai.routing import request_safety as _request_safety
 from sidecar.ai.routing import route_policy as _route_policy
+from sidecar.ai.routing.tool_call_canonicalization import restore_offered_tool_names
 from sidecar.ai.tools import contracts as _tools_contracts
 from sidecar.ai.tools import inband_parser as _tools_inband_parser
 from sidecar.ai.tools import models as _tools_models
@@ -321,13 +324,18 @@ def attempt_in_band_recovery(
         text = str(getattr(result, "content", "") or "")
         if not text:
             return result, False
-        recovered_calls, remaining_text = extract_inband_tool_calls(text, known_names)
+        # The model may write a long name in the short form it was sent.
+        short_names = {_tools_models.provider_tool_name(name) for name in known_names}
+        recovered_calls, remaining_text = extract_inband_tool_calls(text, known_names | short_names)
         if not recovered_calls:
             return result, False
+        full_calls = restore_offered_tool_names(
+            tuple(recovered_calls), [{"name": name} for name in known_names]
+        )
         return (
             _replace(
                 result,
-                tool_calls=tuple(recovered_calls),
+                tool_calls=full_calls,
                 content=remaining_text,
             ),
             True,
@@ -634,14 +642,32 @@ _HELPER_PATH_KEYS = frozenset({"path", "file_path", "source", "destination", "mo
 _GIT_SEGMENT = re.compile(r"^(?:\.git|git~\d+)$", re.IGNORECASE)
 
 
+def _renames_only_case(tool_id: str, arguments: dict[str, Any]) -> bool:
+    """Git on Windows and macOS does not notice such a rename, so it would never be merged."""
+    if tool_id != "move_file" or sys.platform not in ("win32", "darwin"):
+        return False
+    moves = arguments.get("moves")
+    for pair in moves if isinstance(moves, list) else [arguments]:
+        if not isinstance(pair, dict):
+            continue
+        old, new = (os.path.normpath(str(pair.get(key) or "")) for key in ("source", "destination"))
+        if old != new and old.lower() == new.lower():
+            return True
+    return False
+
+
 def require_helper_write_dispatch(
     request_context: Any, descriptor: Any, tool_id: str, arguments: dict[str, Any],
     *, synthetic: bool,
 ) -> None:
     """A writing helper dispatches builtin tools only (they bind to its worktree root), and
-    never writes under ``.git``. ``synthetic``: the tool runs in-process in the sidecar."""
+    never writes under ``.git``. ``synthetic``: the tool runs in-process in the sidecar.
+    ``require_helper_command`` has its say first."""
     if not getattr(request_context, "sub_agent_write_mode", False):
         return
+    from sidecar.ai.routing.helper_command_policy import require_helper_command
+
+    require_helper_command(request_context, tool_id, arguments)
     if tool_id in _HELPER_SYNTHETIC_ALLOWED:
         return
     specialist = getattr(getattr(request_context, "runtime_helper", None), "specialist", None)
@@ -658,6 +684,15 @@ def require_helper_write_dispatch(
         raise ToolExecutionFailure(
             code=CMP_TOOL_POLICY_DENIED,
             message="a writing helper cannot change files under .git",
+            retryable=False,
+        )
+    if _renames_only_case(tool_id, arguments):
+        raise ToolExecutionFailure(
+            code=CMP_TOOL_POLICY_DENIED,
+            message=(
+                "Git on this PC does not notice a rename that changes only upper and lower case, "
+                "so it would not reach the project. Say in your report that the user must rename it"
+            ),
             retryable=False,
         )
     if (

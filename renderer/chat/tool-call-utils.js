@@ -81,9 +81,11 @@
     dataset_query: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><ellipse cx="8" cy="3.5" rx="5.5" ry="2" stroke="currentColor" stroke-width="1.2"/><path d="M2.5 3.5v9c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2v-9M2.5 8c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2" stroke="currentColor" stroke-width="1.2"/></svg>',
     web_search: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.2"/><path d="M2.5 8h11M8 2.5a9.5 9.5 0 0 1 2.5 5.5A9.5 9.5 0 0 1 8 13.5M8 2.5A9.5 9.5 0 0 0 5.5 8 9.5 9.5 0 0 0 8 13.5" stroke="currentColor" stroke-width="1"/></svg>',
     fetch_url: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M6 3H3v10h10v-3" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M9 2h5v5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M14 2L7 9" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>',
+    wiki_search: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M2.5 3.5A1.5 1.5 0 0 1 4 2h3.5v11.5H4a1.5 1.5 0 0 0-1.5 1V3.5Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M13.5 3.5A1.5 1.5 0 0 0 12 2H8.5v11.5H12a1.5 1.5 0 0 1 1.5 1V3.5Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>',
     Mermaid: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M2 3.5h12v9H2z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M4.5 6.25h2.5l1.2 1.5 1.3-1.5h2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.5 10h7" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>',
   };
   TOOL_ICONS.dataset_inspect = TOOL_ICONS.dataset_query; // row 238: one data-file icon for both tools
+  TOOL_ICONS.wiki_read = TOOL_ICONS.wiki_search; // row 288: one book icon for both Wikipedia tools
 
   const DEFAULT_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.2"/><path d="M8 5v3l2 2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
@@ -124,6 +126,7 @@
     if (normalizedName === 'report_findings') return jt('chat.toolCall.codeReviewName', 'Code review');
     if (normalizedName === 'message_helper') return jt('chat.toolCall.messageHelper', 'Message helper');
     if (normalizedName === 'list_dir') return jt('chat.toolCall.listFolder', 'List folder');
+    if (normalizedName === 'wiki_search' || normalizedName === 'wiki_read') return jt('chat.toolCall.wikipedia', 'Wikipedia');
     // A connected (MCP) tool reads "tool (server)", not its id title-cased.
     const mcp = /^mcp__(.+?)__(.+)$/.exec(normalizedName);
     if (mcp) return jt('chat.toolCall.mcpToolName', '{tool} ({server})', { tool: mcp[2], server: mcp[1] });
@@ -239,6 +242,25 @@
       case 'fetch_url': {
         const url = normalizeString(input.url);
         return url ? 'Fetch ' + clipLabel(url) : jt('chat.toolCall.fetchUrl', 'Fetch URL');
+      }
+      case 'wiki_search': {
+        const query = normalizeString(input.query);
+        return query
+          ? jt('chat.toolCall.searchWikipediaFor', 'Search Wikipedia for {query}', { query: clipLabel(query) })
+          : jt('chat.toolCall.searchWikipedia', 'Search Wikipedia');
+      }
+      case 'wiki_read': {
+        const article = normalizeString(input.article);
+        const section = normalizeString(input.section);
+        if (article && section) {
+          return jt('chat.toolCall.readWikipediaSection', 'Read {article} · {section}', {
+            article: clipLabel(article, 240),
+            section: clipLabel(section, 160),
+          });
+        }
+        return article
+          ? jt('chat.toolCall.readWikipediaArticle', 'Read {article}', { article: clipLabel(article) })
+          : jt('chat.toolCall.readWikipedia', 'Read Wikipedia article');
       }
       case 'todo_write': {
         const todos = Array.isArray(input.todos) ? input.todos : [];

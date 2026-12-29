@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const { getBridgeChannel, getBridgeDescriptor, listBridgeMethodPaths } = require('../services/ipc-contract');
 const { registerBrowserUseIpc } = require('../services/main/browser-use-ipc-registration');
 
-const METHODS = ['getState', 'show', 'setBounds', 'hide', 'capture', 'takeOver', 'handBack', 'close', 'navigate', 'zoom', 'find', 'stopFind', 'siteInfo', 'removeSite', 'revealDownload', 'configure', 'toggleSound', 'setAdBlock', 'setActionCues'];
+const METHODS = ['getState', 'show', 'setBounds', 'hide', 'capture', 'takeOver', 'handBack', 'close', 'navigate', 'zoom', 'find', 'stopFind', 'siteInfo', 'removeSite', 'revealDownload', 'configure', 'toggleSound', 'setAdBlock', 'setActionCues', 'setPageLock'];
 const BOUNDS = { x: 10, y: 20, width: 640, height: 480 };
 const SESSION = 'chat-a';
 
@@ -38,6 +38,7 @@ function makeService(results = {}) {
     toggleSound: answer('toggleSound', { ok: true }),
     setAdBlock: answer('setAdBlock', { ok: true, changed: true }),
     setActionCues: answer('setActionCues', { ok: true, enabled: false }),
+    setPageLock: answer('setPageLock', { ok: true, only_me: true }),
   };
   return service;
 }
@@ -232,4 +233,15 @@ test('row 227: setActionCues takes only a boolean and reaches the service', asyn
   for (const payload of [{ session_id: SESSION }, { session_id: SESSION, enabled: 'off' }, { session_id: SESSION, enabled: true, more: 1 }]) {
     assert.deepEqual(await call('setActionCues', payload), { ok: false, reason: 'invalid_payload' });
   }
+});
+
+test('row 285: setPageLock takes only a boolean, never an address, and only the app can call it', async () => {
+  const { call, service } = fixture();
+  assert.deepEqual(await call('setPageLock', { session_id: SESSION, locked: true }), { ok: true, only_me: true });
+  assert.deepEqual(service.calls.at(-1), { name: 'setPageLock', args: [SESSION, true] });
+  for (const payload of [{ session_id: SESSION }, { session_id: SESSION, locked: 1 }, { session_id: SESSION, locked: false, port: 8738 }]) {
+    assert.deepEqual(await call('setPageLock', payload), { ok: false, reason: 'invalid_payload' });
+  }
+  const manifest = JSON.stringify(require('../services/tools/tool-manifest.json'));
+  assert.doesNotMatch(manifest, /page_?lock|only_me/iu, 'no tool names it');
 });

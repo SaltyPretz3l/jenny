@@ -317,7 +317,8 @@ test('syncEngineSettings re-renders engine pills without refetching bridge sourc
   });
   await bindAndFlush(h);
   assert.equal(h.modelListCalls(), 1);
-  assert.doesNotMatch(h.host.textContent, /llama-server/);
+  // A GGUF Ollama does not have names llama-server from the start; MTP comes with the settings.
+  assert.notEqual(h.host.querySelector('.mrow-flag')?.textContent, 'MTP');
 
   const nextLocalEngines = {
     openaiCompatible: {

@@ -105,11 +105,12 @@ async function enhancePrompt(service, payload, { requestInference = requestRunti
   running.set(requestId, controller);
   const startedAt = Date.now();
   let outcome;
+  const chatId = typeof sessionId === 'string' ? sessionId : '';
   try {
-    const refused = notReadyReason(service) || routeRefusal(service, typeof sessionId === 'string' ? sessionId : '');
+    const refused = notReadyReason(service) || routeRefusal(service, chatId);
     // Preemptible: a send never waits for a rewrite.
     outcome = refused ? { ok: false, reason: refused } : judge(draft, (await requestInference(service, METHOD,
-      { accept_version: API_VERSION, draft }, { cancelSignal: controller.signal, preemptible: true }))?.text);
+      { accept_version: API_VERSION, draft }, { cancelSignal: controller.signal, preemptible: true, usageSessionId: chatId }))?.text);
   } catch (error) {
     outcome = { ok: false, reason: failureReason(error, controller.signal) };
   } finally {

@@ -10,6 +10,7 @@ revalidation immediately before a mutation.
 from __future__ import annotations
 
 import os
+import re
 import stat as stat_module
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
@@ -24,9 +25,79 @@ from sidecar.ai.error_codes import (
 from sidecar.ai.tools.contracts import ToolExecutionFailure
 
 _WINDOWS_REPARSE_POINT_ATTRIBUTE = 0x400
+# Two separators in any mix (a share, or a \\?\ or \\.\ device path, which can name one), or the
+# \??\ that Windows reads as \\?\.
+_NETWORK_PATH_RE = re.compile(r"\s*[\\/](?:[\\/]|\?\?(?:[\\/]|$))")
+# How Windows writes a local link's target; without it the target is an ordinary path.
+_LOCAL_LONG_PATH_RE = re.compile(r"^\\\\\?\\(?=[A-Za-z]:)")
+_MAX_LINK_HOPS = 64  # Windows follows 63
 _MAX_STORE_PATH_DEPTH = 64
 _MAX_STORE_PATH_CHARS = 4_096
 _MAX_STORE_COMPONENT_CHARS = 180
+
+
+def is_network_path(path: str) -> bool:
+    """A share or device path as Windows reads it, told from its text; never one on another OS.
+
+    Looking such a path up (``Path.resolve``, ``exists``) already connects to the PC it names and
+    offers it the user's sign-in, so a path a model wrote is judged here first (JB-603).
+    """
+    return os.name == "nt" and _NETWORK_PATH_RE.match(path) is not None
+
+
+def lexically_outside(target: Path, root: Path) -> bool:
+    """True when the absolute *target*, normalized as written, is not under *root*."""
+    normalized = os.path.normcase(os.path.normpath(str(target)))
+    root_text = os.path.normcase(os.path.normpath(str(root)))
+    return not (normalized == root_text or normalized.startswith(root_text.rstrip(os.sep) + os.sep))
+
+
+def is_outside_network_path(path: str, root: str | os.PathLike[str]) -> bool:
+    """A path on another PC, unless the project *root* is itself on that share and holds it."""
+    return is_network_path(path) and lexically_outside(Path(path), Path(root))
+
+
+def _first_link(path: Path) -> tuple[Path, str, tuple[str, ...]] | None:
+    """The first link on the way to *path*, what it names, and the parts after it."""
+    current = Path(path.anchor)
+    parts = path.parts[1:]
+    for index, part in enumerate(parts):
+        current = current / part
+        try:
+            attributes = getattr(os.lstat(current), "st_file_attributes", 0)
+            if attributes & _WINDOWS_REPARSE_POINT_ATTRIBUTE:
+                return current, os.readlink(current), parts[index + 1:]
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError):
+            continue  # a cloud placeholder and the like: not a link
+    return None
+
+
+def link_leads_to_other_pc(target: Path, root: Path) -> bool:
+    """Whether a link on the way to *target* leads to another PC, read without following it.
+
+    A cloned project can hold such a link, and resolving it would sign in to that PC (JB-603).
+    """
+    if os.name != "nt":
+        return False
+    current = Path(os.path.abspath(target))
+    for _ in range(_MAX_LINK_HOPS):
+        if is_outside_network_path(str(current), root):
+            return True
+        link = _first_link(current)
+        if link is None:
+            return False
+        at, named, rest = link
+        named = _LOCAL_LONG_PATH_RE.sub("", named)
+        current = Path(os.path.normpath(os.path.join(at.parent, named, *rest)))
+    return True  # a link to itself, or more links than Windows follows: never looked up (JB-640)
+
+
+def leads_to_other_pc(root: str | os.PathLike[str], path: str) -> bool:
+    """Whether *path*, read from the project *root*, names another PC or links to one."""
+    return is_outside_network_path(path, root) or link_leads_to_other_pc(
+        Path(root, path), Path(root))
 
 
 @dataclass(frozen=True)
@@ -410,6 +481,11 @@ __all__ = [
     "bounded_workspace_store_limit",
     "canonical_workspace_path_identity",
     "is_link_object",
+    "is_network_path",
+    "is_outside_network_path",
+    "leads_to_other_pc",
+    "lexically_outside",
+    "link_leads_to_other_pc",
     "normalize_workspace_store_parts",
     "resolve_workspace_leaf",
     "revalidate_workspace_leaf",

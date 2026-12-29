@@ -1,6 +1,7 @@
 'use strict';
 // new-test-file: row 257 Wave 4, a new surface (writing helpers, their worktrees and what the owner decides about them).
 // The review and merge of one worktree are in helper-worktree-review.test.js.
+// What stays behind when a copy goes, and the start-up pass, are in helper-worktree-leftovers.test.js.
 
 const { after, test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -9,41 +10,12 @@ const path = require('node:path');
 const { waitFor } = require('./helpers/session-runtime-chat-adapter-harness');
 const { idleChat, launchArgs, launchRunning, reply } = require('./helpers/subagent-idle-chat');
 const { fixture } = require('./helpers/session-runtime-children-fixture');
-const { buildCommittedRepo, createGitTemplates, initStandardRepo, runGit } = require('./helpers/git-template-repo');
-const { cleanupTrackedResources, createTrackedTempDir } = require('./helpers/resource-cleanup');
+const { buildCommittedRepo, initStandardRepo, runGit } = require('./helpers/git-template-repo');
+const { createTrackedTempDir } = require('./helpers/resource-cleanup');
 const { createHelperWorktrees } = require('../services/backend/helper-worktree-service');
 const { deleteSessionWithQuiescence } = require('../services/backend/backend-session-delete-lifecycle');
 const { createHelperSessionRetention } = require('../services/backend/helper-session-retention');
-
-const templates = createGitTemplates();
-after(async () => { await templates.dispose(); await cleanupTrackedResources(); });
-const repo = async () => fs.realpathSync.native(await templates.copy('base',
-  (dir) => buildCommittedRepo(dir, { 'app.txt': 'one\ntwo\nthree\n', 'lib/util.txt': 'util\n' }), 'jenny-helper-wt-'));
-const writeArgs = (patch = {}) => ({ mode: 'write', title: 'Fix the app', ...patch });
-const branches = async (root) => (await runGit(root, ['branch', '--list', 'jenny-helper/*'])).stdout.trim();
-const summaryOf = (h, id) => h.service.sessionStore.peekSessionSummary(id);
-const target = (h, answer) => ({ sessionId: h.sessionId, helperSessionId: answer.helperSessionId });
-
-// Merge as the window sends it: with the digest of the review that was read.
-async function mergeRead(h, request) {
-  const review = await h.control.reviewHelperEdits(request);
-  return h.control.mergeHelperEdits({ ...request, reviewed: review.merge?.digest });
-}
-
-async function writer(t, options = {}) {
-  const root = options.root || await repo();
-  const h = await idleChat(t, { project: { root, ...options.project } });
-  const run = await launchRunning(h, writeArgs(options.args));
-  const summary = summaryOf(h, run.answer.helperSessionId);
-  return { h, root, ...run, at: summary.worktree_path, summary };
-}
-// Ends the helper's turn and waits for its worktree to be settled.
-async function finish(h, { work, entry }, settled) {
-  reply(h, work, 'Done.');
-  entry.complete();
-  await waitFor(() => h.runtime.store.get(work.work_id).status === 'completed', () => JSON.stringify(h.logs.slice(-5)));
-  await waitFor(() => settled(summaryOf(h, work.session_id).helper_write_state || {}), () => JSON.stringify(h.logs.slice(-8)));
-}
+const { repo, writeArgs, branches, summaryOf, target, mergeRead, writer, finish } = require('./helpers/helper-worktree-chat');
 
 test('a writing helper of a Git project gets a worktree of its own, bound before its work exists', async (t) => {
   const root = await repo();
@@ -125,6 +97,13 @@ test('its edits wait for the owner, who reviews and merges them; the parent\'s o
   assert.equal(await branches(root), '');
   assert.ok(h.events.some((event) => event.kind === 'helper_worktree' && event.helperSessionId === run.answer.helperSessionId));
   assert.equal((await h.control.mergeHelperEdits(target(h, run.answer))).reason, 'already_settled');
+  // Deleting the helper keeps what it merged on its chat, off the summary, and no session patch can write it.
+  await deleteSessionWithQuiescence(h.service, run.answer.helperSessionId);
+  const left = h.control.listHelpers({ sessionId: h.sessionId });
+  assert.deepEqual([left.helpers.length, [...left.deletedPaths].sort(), left.deletedPathsCut], [0, written, false]);
+  assert.equal(summaryOf(h, h.sessionId).helper_paths, undefined);
+  h.service.sessionStore.updateSession(h.sessionId, { helper_paths: { paths: [] } });
+  assert.equal(h.control.listHelpers({ sessionId: h.sessionId }).deletedPaths.length, 2);
 });
 
 test('a conflict refuses the whole merge and writes nothing; Keep and Discard still answer', async (t) => {
@@ -175,132 +154,6 @@ test('deleting the chat asks while edits wait; Discard drops them, Keep leaves t
   }
 });
 
-test('a copy left behind can be deleted once nobody decides about it or works in it', async (t) => {
-  const run = await writer(t);
-  const { h, at, root } = run;
-  const { worktree_id: worktreeId, branch } = run.summary.helper_meta.write;
-  const copies = h.service.helperWorktrees;
-  const left = async () => [...await copies.leftCopies(root, [worktreeId, 'wt_unknown'])];
-  const seen = async () => (await copies.leftCopies(root, [worktreeId])).get(worktreeId);
-  const refusal = async (digest) => (await copies.deleteLeftCopy(root, { worktreeId, digest })).reason;
-  assert.deepEqual(await left(), [], 'its helper still runs');
-  fs.writeFileSync(path.join(at, 'app.txt'), 'left\n');
-  await finish(h, run, (state) => state.files === 1);
-  assert.deepEqual(await left(), [], 'its edits wait for the owner');
-  assert.equal(await refusal(''), 'copy_in_use');
-  assert.equal((await h.control.keepHelperEdits(target(h, run.answer))).ok, true);
-  const first = await seen();
-  assert.deepEqual([first.files, first.ignored, /^[0-9a-f]{64}$/u.test(first.digest)], [1, 0, true]);
-  assert.equal((await seen()).digest, first.digest, 'reading it twice changes nothing');
-  const chat = h.service.sessionStore.createSession({ title: 'Works there' });
-  h.service.sessionStore.setSessionWorktreePath(chat.id, at, { durable: true });
-  assert.equal(await refusal(first.digest), 'copy_in_use');
-  h.service.sessionStore.setSessionWorktreePath(chat.id, null, { durable: true });
-  // A project whose own folder it is keeps it.
-  const { projectService } = h.service;
-  h.service.projectService = { list: () => [{ root_path: null }, { root_path: at }] };
-  assert.deepEqual([await left(), await refusal(first.digest)], [[], 'copy_in_use']);
-  h.service.projectService = projectService;
-  // The same file edited again is still one file, and is not what the owner was shown.
-  fs.writeFileSync(path.join(at, 'app.txt'), 'edited since the menu was read\n');
-  assert.equal(await refusal(first.digest), 'copy_changed');
-  assert.equal(fs.readFileSync(path.join(at, 'app.txt'), 'utf8'), 'edited since the menu was read\n', 'a refusal touches nothing');
-  // A program can put the size and the modification time back; the change is still seen (JB-598).
-  const edited = await seen();
-  const before = fs.statSync(path.join(at, 'app.txt'));
-  fs.writeFileSync(path.join(at, 'app.txt'), 'EDITED since the menu was read\n');
-  fs.utimesSync(path.join(at, 'app.txt'), before.atime, before.mtime);
-  assert.equal(await refusal(edited.digest), 'copy_changed');
-  // Another branch checked out while the copy was read: refused, and that branch keeps its commit (JB-598).
-  const late = await seen();
-  const { lstat } = fs.promises;
-  let switched = null;
-  fs.promises.lstat = async (...args) => {
-    const stat = await lstat(...args);
-    switched ??= runGit(at, ['checkout', '-q', '-b', 'late-branch']);
-    await switched;
-    return stat;
-  };
-  try { assert.equal(await refusal(late.digest), 'copy_changed'); } finally { fs.promises.lstat = lstat; }
-  assert.ok(switched);
-  assert.equal(fs.readFileSync(path.join(at, 'app.txt'), 'utf8'), 'EDITED since the menu was read\n');
-  // Another branch checked out in it is not the copy's to take back.
-  await runGit(at, ['checkout', '-q', '-b', 'feature-x']);
-  assert.deepEqual([await left(), await refusal(first.digest)], [[], 'copy_changed']);
-  await runGit(at, ['checkout', '-q', branch]);
-  // What Git ignores is counted apart, so the owner can be told it goes too.
-  fs.writeFileSync(path.join(at, '.gitignore'), 'out.log\n');
-  fs.writeFileSync(path.join(at, 'out.log'), 'built\n');
-  const last = await seen();
-  assert.deepEqual([last.files, last.ignored], [2, 1]);
-  const elsewhere = await repo();
-  assert.equal((await copies.deleteLeftCopy(elsewhere, { worktreeId, digest: last.digest })).reason, 'copy_in_use', 'another repository');
-  // The folder stays when a program holds it, and the answer says its changes may be gone.
-  const remove = h.service.worktreeService.deleteWorktree;
-  h.service.worktreeService.deleteWorktree = async () => ({ success: false, reason: 'locked' });
-  assert.equal(await refusal(last.digest), 'copy_half_deleted');
-  h.service.worktreeService.deleteWorktree = remove;
-  const emptied = await seen();
-  assert.deepEqual([emptied.files, emptied.ignored], [0, 0]);
-  assert.deepEqual(await copies.deleteLeftCopy(root, { worktreeId, digest: emptied.digest }), { ok: true });
-  assert.equal(fs.existsSync(at), false);
-  assert.equal((await branches(root)).includes(branch), false);
-  assert.equal(fs.readFileSync(path.join(root, 'app.txt'), 'utf8'), 'one\ntwo\nthree\n', 'the project itself is untouched');
-  assert.match((await runGit(root, ['branch', '--list', 'feature-x'])).stdout, /feature-x/, 'the other branch stays');
-  assert.equal(await refusal(emptied.digest), 'copy_in_use', 'gone already');
-});
-
-test('a copy whose chat was deleted with "Keep worktrees on disk" is listed and can go', async (t) => {
-  const run = await writer(t);
-  const { h, at, root } = run;
-  fs.writeFileSync(path.join(at, 'app.txt'), 'kept at the delete\n');
-  await finish(h, run, (state) => state.files === 1);
-  await deleteSessionWithQuiescence(h.service, h.sessionId, { helperWorktrees: 'keep' });
-  const worktreeId = run.summary.helper_meta.write.worktree_id;
-  const { files, digest } = (await h.service.helperWorktrees.leftCopies(root, [worktreeId])).get(worktreeId);
-  assert.equal(files, 1);
-  assert.deepEqual(await h.service.helperWorktrees.deleteLeftCopy(root, { worktreeId, digest }), { ok: true });
-  assert.equal(fs.existsSync(at), false);
-});
-
-test('the start-up pass settles a helper an exit cut short and removes a worktree nothing names', async (t) => {
-  const run = await writer(t);
-  const { h, at, root } = run;
-  fs.writeFileSync(path.join(at, 'app.txt'), 'cut short\n');
-  const settle = h.service.helperWorktrees.settle;
-  h.service.helperWorktrees.settle = async () => {}; // the exit came before the settle
-  run.entry.complete();
-  await waitFor(() => h.runtime.store.get(run.work.work_id).status === 'completed', () => 'completed');
-  h.service.helperWorktrees.settle = settle;
-  const orphan = await h.service.worktreeService.createWorktree({ workspaceRoot: root, name: 'orphan-1', branch: 'jenny-helper/orphan-1',
-    baseRef: run.summary.helper_meta.write.base_commit, owner: { session_id: `sess_child_${'a'.repeat(64)}` } });
-  assert.equal(orphan.success, true, JSON.stringify(orphan));
-  const restarted = createHelperWorktrees(h.service);
-  await restarted.reconcile();
-  assert.equal(summaryOf(h, run.answer.helperSessionId).helper_write_state.files, 1);
-  assert.equal(fs.readFileSync(path.join(at, 'app.txt'), 'utf8'), 'cut short\n');
-  assert.equal(fs.existsSync(orphan.worktree.worktree_path), false);
-  // A worktree the owner removed by hand reads as missing.
-  await runGit(root, ['worktree', 'remove', '--force', at]);
-  await restarted.reconcile();
-  assert.equal(summaryOf(h, run.answer.helperSessionId).helper_write_state.outcome, 'missing');
-});
-
-test('start-up finishes a removal the owner decided on, and hands a taken-over worktree to its follow-up', async (t) => {
-  const run = await writer(t);
-  const { h, root, at } = run;
-  fs.writeFileSync(path.join(at, 'app.txt'), 'edited\n');
-  await finish(h, run, (state) => state.files === 1);
-  const { deleteWorktree } = h.service.worktreeService;
-  h.service.worktreeService.deleteWorktree = async () => ({ success: false, reason: 'busy' });
-  assert.deepEqual(await h.control.discardHelperEdits({ ...target(h, run.answer), confirmed: true }), { ok: true, removed: false });
-  h.service.worktreeService.deleteWorktree = deleteWorktree;
-  fs.writeFileSync(path.join(at, 'app.txt'), 'still dirty\n');
-  await createHelperWorktrees(h.service).reconcile();
-  assert.equal(fs.existsSync(at), false, 'the discarded copy is gone, dirty or not');
-  assert.equal(await branches(root), '');
-});
-
 test('launches made together cannot pass the cap of three', async (t) => {
   const h = await idleChat(t, { project: { root: await repo() } });
   const authority = h.service.projectAuthority.captureSession(h.sessionId);
@@ -335,6 +188,15 @@ test('a folder that is not a Git checkout is shared, and only after the owner co
     assert.ok(summary.helper_write_state.confirmed_at);
     assert.equal(work.authority.root_path, root);
     assert.equal(work.input.request.approvalMode, 'prompt', 'a shared folder never runs unasked by run mode');
+    // Its own finished edits are what it wrote; they stay with the chat once it is deleted.
+    const edit = (file, extra = {}) => ({ role: 'tool', content: 'x', tool_result: { tool_name: 'write_file', call_id: 'c_' + file, content: 'x', metadata: file ? { path: file } : {}, ...extra } });
+    const real = h.service.sessionStore.peekSession.bind(h.service.sessionStore);
+    h.service.sessionStore.peekSession = (id) => (id === answer.helperSessionId ? { ...real(id), messages: [edit('a.txt'), edit('lib/b.txt'), edit('no.txt', { is_error: true }), edit('c.txt', { tool_name: 'delete_file' }),
+      edit('', { tool_name: 'move_file', is_error: true, metadata: { moves: [{ source: 'd.txt', destination: 'e.txt', status: 'moved' }, { source: 'f.txt', destination: 'g.txt', status: 'not_moved' }] } })] } : real(id));
+    const wrote = ['a.txt', 'lib/b.txt', 'c.txt', 'd.txt', 'e.txt'];
+    const [row] = h.control.listHelpers({ sessionId: h.sessionId }).helpers;
+    assert.deepEqual([row.write.paths, row.write.pathsCut], [wrote, false]);
+    assert.deepEqual(h.service.helperWorktrees.leaves(answer.helperSessionId), { chatId: h.sessionId, paths: wrote, pathsCut: false });
   }
 });
 
@@ -401,6 +263,9 @@ test('Open as full chat takes a waiting worktree along, and leaves a merged one 
     const chat = summaryOf(h, run.answer.helperSessionId);
     assert.deepEqual([chat.session_type === 'helper', chat.worktree_path || null], [false, settled ? null : at]);
     assert.equal(fs.existsSync(at), !settled);
+    // Deleted later, it leaves its first chat a list that is not complete, never a wrong count.
+    await deleteSessionWithQuiescence(h.service, run.answer.helperSessionId);
+    assert.equal(h.control.listHelpers({ sessionId: h.sessionId }).deletedPathsCut, true);
   }
 });
 
@@ -417,24 +282,6 @@ test('the runtime refuses a typed edit of the project folder until the owner all
   assert.equal(admit(make(null), 'edit_file'), 'admitted');
   allowed = true;
   assert.equal(admit(shared, 'edit_file'), 'admitted');
-});
-
-test('JB-346: a drive that is away keeps the edits waiting; a copy that is gone can be let go', async (t) => {
-  const run = await writer(t);
-  const { h, at } = run;
-  fs.writeFileSync(path.join(at, 'app.txt'), 'edited\n');
-  await finish(h, run, (state) => state.files === 1);
-  const away = `${path.dirname(at)}-away`;
-  fs.renameSync(path.dirname(at), away);
-  await h.service.helperWorktrees.settle(run.answer.helperSessionId);
-  assert.equal(summaryOf(h, run.answer.helperSessionId).helper_write_state.outcome || '', '', 'the folder around it is away too');
-  fs.renameSync(away, path.dirname(at));
-  fs.rmSync(at, { recursive: true, force: true });
-  const gone = target(h, run.answer);
-  assert.equal((await h.control.mergeHelperEdits(gone)).reason, 'worktree_missing');
-  assert.equal((await h.control.discardHelperEdits(gone)).ok, false, 'not without a yes');
-  assert.deepEqual(await h.control.discardHelperEdits({ ...gone, confirmed: true }), { ok: true, removed: false });
-  assert.deepEqual(h.service.helperWorktrees.waitingFor(h.sessionId), []);
 });
 
 // Repository programs that record that they ran, for every step of a checkout and for every ref that moves.

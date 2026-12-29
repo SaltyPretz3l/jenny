@@ -35,7 +35,7 @@ async function setup({ channel = {}, channels = null, ui = { activeView: 'chat' 
 test('a mention in a channel raises one candidate with the approved words, the first line as preview and only routing ids', async (t) => {
   const { h, sent } = await setup();
   t.after(h.restore);
-  push(h, [fromMaya(6, { mentions: [DOT], text: `<@${DOT}> can you look before lunch?\nsecond line` })]);
+  push(h, [fromMaya(6, { mentions: [DOT], text: `**<@${DOT}>** can you look before lunch?\nsecond line` })]);
   assert.equal(sent.length, 1);
   const [candidate] = sent;
   assert.deepEqual(candidate, { category: 'team', key: 'team:' + msgId(6), teamId: OTHER, channelId: CHAN, messageId: msgId(6), seq: 6,

@@ -173,7 +173,10 @@ class FoldOutcome:
 def _count(value: Any) -> int | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return max(0, int(value))
+    try:
+        return max(0, int(value))
+    except (ValueError, OverflowError):  # NaN and Infinity (JB-607)
+        return None
 
 
 class MessageFolder:

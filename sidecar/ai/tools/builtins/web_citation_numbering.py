@@ -20,7 +20,9 @@ _CITATION_ID = re.compile(r"^web:([0-9]{1,9})$")
 _FRAMED_CITATION_ID = re.compile(r'"id"\s*:\s*"web:([0-9]{1,9})"')
 OFFSET_FIELD = "citation_offset"
 # Calls are canonicalized before they run; the model-facing ``web:`` ids are listed for safety.
-_TURN_NUMBERED_WEB_TOOLS = frozenset({"web_search", "fetch_url", "web:web_search", "web:fetch_url"})
+_TURN_NUMBERED_WEB_TOOLS = frozenset(
+    {"web_search", "fetch_url", "web:web_search", "web:fetch_url", "wiki_search", "wiki_read"}
+)
 
 
 def _web_number(entry: object) -> int | None:

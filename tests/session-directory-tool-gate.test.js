@@ -79,7 +79,7 @@ test('an unreadable session listing gates the tools (fail closed)', () => {
 
 // Row 224 C8c: these services have no project with a language-tools grant, so `lsp` is denied too; the chat holds no
 // picture, so `view_picture` is as well.
-const withLsp = (names) => [...names, 'lsp', 'view_picture'].sort();
+const withLsp = (names) => [...names, 'debug_read', 'lsp', 'propose_helper_merge', 'view_picture'].sort(); // no helper may write here (row 286); debug_read: nothing is being debugged (row 282)
 
 test('managedToolPreferenceInput applies the gate to ordinary turns but never to a handoff preparation turn', () => {
   const service = serviceWith([]);

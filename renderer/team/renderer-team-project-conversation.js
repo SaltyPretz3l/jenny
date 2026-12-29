@@ -456,6 +456,8 @@
         case 'ask': void submit(true); return;
         case 'attach': void staged.pick(); return;
         case 'attach-remove': staged.remove(target.dataset.teamUpload); return;
+        case 'attach-markup': staged.markUp(target.dataset.teamUpload, target); return;
+        case 'attach-start-over': staged.startOver(target.dataset.teamUpload, target); return;
         case 'stop': stop(); return;
         case 'allow-all': case 'deny-all': void approvals.decideBatch(action === 'allow-all'); return;
         case 'rename': if (!s.closed && !s.error) titles.start(); return;

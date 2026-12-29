@@ -205,6 +205,11 @@ def build_compaction_generate_fn(
                 compaction_runtime.inference_admission,
             ),
         )
+        if runtime is not None:  # row 166: paid for, whether or not the reply is usable
+            runtime.auxiliary_usage().note(
+                "helper" if runtime.is_in_process_child else "summary",
+                getattr(result, "usage", None), kernel._config,
+            )
         return _generation_support.compaction_reply_text(result, kernel._config.feature_flags)
 
     if shared_prompt is not None and getattr(

@@ -69,6 +69,9 @@ EXPECTED_ELECTRON_BRIDGE_TOOLS = frozenset(
         # Added deliberately (row 224 C8c): the read-only language-server tool, answered by the
         # editor's own servers. Plan mode keeps it; `tools_lsp_enabled` (default on) switches it off.
         "lsp",
+        # Added deliberately (row 282): what the Debug tab loaded of a paused program. Read-only and
+        # offered per turn by services/backend/debug-read-tool-gate.js; hosted hosts refuse it.
+        "debug_read",
         "preview_test",
         # Added deliberately (row 59 cp3): record-only proposal producers. Flag-less,
         # read-only and non-side-effecting like `ask_user`, so Plan and Propose
@@ -76,6 +79,9 @@ EXPECTED_ELECTRON_BRIDGE_TOOLS = frozenset(
         "propose_command",
         "propose_git_action",
         "propose_session",
+        # Added deliberately (row 286): the merge card for a writing helper's edits. Record-only like
+        # its siblings; offered per turn by services/backend/helper-merge-tool-gate.js.
+        "propose_helper_merge",
         "session_message",
         # Added deliberately (row 257 Wave 6): a helper's message to another of its run. Read-only (it
         # writes only Jenny's own mail) and withheld from everything but such a helper.

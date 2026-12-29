@@ -137,7 +137,7 @@ function proposalTitle(record) {
   const input = record?.normalized_input;
   if (!input || typeof input !== 'object') return '';
   if (record.kind === 'session') return input.title;
-  if (record.kind === 'git') return input.summary;
+  if (record.kind === 'git' || record.kind === 'helper_merge') return input.summary;
   return input.purpose;
 }
 

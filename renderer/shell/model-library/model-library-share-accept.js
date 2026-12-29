@@ -127,7 +127,7 @@
       var hostSide = d.teamRole === 'owner' || Boolean(owner && owner.member_id === offer.sender_member_id);
       var when = whenText(offer.offered_at);
       var rootSelect = roots.length ? P.select({ id: 'modelShareRoot', ariaLabel: jt('settings.models.share.saveTo', 'Save to'), value: String(chosen.index),
-        options: roots.map(function (r) { return { value: String(r.index), label: jt('settings.models.share.rootOption', '{path} · {free} free', { path: rows.clean(r.display_path, 260), free: rows.size(r.free_bytes) }) }; }) })
+        options: roots.map(function (r) { return { value: String(r.index), label: r.free_bytes === null ? rows.clean(r.display_path, 260) : jt('settings.models.share.rootOption', '{path} · {free} free', { path: rows.clean(r.display_path, 260), free: rows.size(r.free_bytes) }) }; }) })
         : P.value(jt('settings.models.share.noRoot', 'Jenny has no model folder to save it in.'));
       var sections = P.section(name, when ? jt('settings.models.share.offeredWhen', '{sender} offered this {when}.', { sender: sender, when: when }) : null,
         P.row({ key: 'files', label: jt('settings.models.share.filesTitle', 'Files'), controlHtml: fileRows(offer.files, total) })

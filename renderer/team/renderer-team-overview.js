@@ -488,14 +488,14 @@
       if (!m || m.team.role === 'read_only' || store.forceLocal() || s.busy.has('share')) return;
       const { sharing } = m.data;
       const here = sharing && sharing.team_id === teamId && sharing.state !== 'finishing' ? sharing : null;
-      if ((sharing && sharing.team_id !== teamId) || (here && here.state === 'serving')) { gpus.openShareSettings(openSettings()); return; }
+      if ((sharing && sharing.team_id !== teamId) || (here && here.state === 'serving')) { gpus.openShareSettings(openSettings(), sharing.team_id); return; }
       let ask = false;
       await act('share', 'share', async () => {
         const answer = await store.call('shareSet', here ? { team_id: teamId, on: false } : { team_id: teamId, on: true, confirmed: false });
         ask = Boolean(answer && answer.ok === false && answer.error && answer.error.reason === 'team_share_confirm_needed');
         return ask ? { ok: true } : answer;
       }, true);
-      if (ask && !disposed) gpus.openShareSettings(openSettings());
+      if (ask && !disposed) gpus.openShareSettings(openSettings(), teamId);
     }
 
     function onModalClick(event) {

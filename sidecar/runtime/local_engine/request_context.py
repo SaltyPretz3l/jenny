@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import math
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -324,7 +325,7 @@ def bind_chat_request_context(
         context["prompt_cache_key"] = prompt_cache_key_enabled(runtime_config)
 
 
-def conversation_cache_key(engine: Any, route: str) -> str | None:
+def conversation_cache_key(engine: Any, route: str, account: str = "") -> str | None:
     """A stable key per conversation for a provider's prompt cache (row 230), or ``None``.
 
     OpenAI routes the requests that share it to the same cache, so a chat's next turn and
@@ -333,6 +334,8 @@ def conversation_cache_key(engine: Any, route: str) -> str | None:
     own agent is named after its request, so mixing that in would give every turn a new key.
     ``route`` names the sign-in used: an API key and the ChatGPT sign-in share no cache, and
     one key for both would tell OpenAI that the two accounts are one person's (JB-600).
+    ``account`` is what that sign-in is known by to the provider itself; it salts the hash, so
+    two API keys or two ChatGPT accounts used in one chat send different keys as well.
     """
     context = current_request_context(engine) or {}
     if context.get("prompt_cache_key") is False:  # JENNY_ENABLE_PROMPT_CACHE_KEY=0
@@ -343,7 +346,8 @@ def conversation_cache_key(engine: Any, route: str) -> str | None:
     agent = str(context.get("agent_id") or "").strip()
     if agent.startswith(("main@", "helper@")):
         agent = ""
-    digest = hashlib.sha256(f"jenny-prompt-cache|{route}|{session}|{agent}".encode()).hexdigest()
+    message = f"jenny-prompt-cache|{route}|{session}|{agent}".encode()
+    digest = hmac.new(account.encode(), message, hashlib.sha256).hexdigest()
     return f"jenny-{digest[:40]}"
 
 

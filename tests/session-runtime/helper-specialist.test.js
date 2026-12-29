@@ -71,14 +71,14 @@ test('mid-run: switching it off or forgetting trust refuses the next call; an ed
   assert.equal(reasonOf(call(entry, 'read_file', { path: 'a.md' })), 'granted');
   assert.equal(reasonOf(call(entry, 'git_log')), 'tool_disabled');
   h.registry.setEnabled('project.reviewer', h.project.id, false);
-  assert.equal(reasonOf(call(entry, 'read_file', { path: 'a.md' })), 'specialist_refused');
+  assert.equal(reasonOf(call(entry, 'read_file', { path: 'a.md' })), 'helper_refused');
   h.registry.setEnabled('project.reviewer', h.project.id, true);
   assert.equal(reasonOf(call(entry, 'read_file', { path: 'a.md' })), 'granted');
   // The chat turns its web search off, or goes offline: its specialist loses it too.
   h.service.sessionStore.updateSession(h.sessionId, { tool_category_overrides: { web: false } });
-  assert.equal(reasonOf(call(entry, 'web_search', { query: 'x' })), 'specialist_refused');
+  assert.equal(reasonOf(call(entry, 'web_search', { query: 'x' })), 'helper_refused');
   h.service.workspaceToolchain.projectTrust().forgetTrust(h.project.root_path);
-  assert.equal(reasonOf(call(entry, 'read_file', { path: 'a.md' })), 'specialist_refused');
+  assert.equal(reasonOf(call(entry, 'read_file', { path: 'a.md' })), 'helper_refused');
 });
 
 test('a queued helper whose specialist was turned off before its turn came does not start', async t => {
@@ -149,16 +149,16 @@ test('a read-only specialist may save its own notes and nothing else, until the 
   assert.equal(reasonOf(call(entry, 'memory', note)), 'granted');
   assert.equal(reasonOf(call(entry, 'write_file', { path: 'a.md', content: '' })), 'read_only');
   memory = { askBeforeSaving: true };
-  assert.equal(reasonOf(call(entry, 'memory', note)), 'specialist_refused');
+  assert.equal(reasonOf(call(entry, 'memory', note)), 'helper_refused');
   assert.equal(reasonOf(call(entry, 'memory', { action: 'list' })), 'granted');
   memory = { useInChats: false };
-  assert.equal(reasonOf(call(entry, 'memory', { action: 'list' })), 'specialist_refused');
+  assert.equal(reasonOf(call(entry, 'memory', { action: 'list' })), 'helper_refused');
   // Nor once the chat goes offline.
   memory = {};
   assert.equal(reasonOf(call(entry, 'memory', { action: 'list' })), 'granted');
   h.service.featureFlags.session_offline_lockdown = true;
   h.service.sessionStore.updateSession(h.sessionId, { lockdown: true });
-  assert.equal(reasonOf(call(entry, 'memory', { action: 'list' })), 'specialist_refused');
+  assert.equal(reasonOf(call(entry, 'memory', { action: 'list' })), 'helper_refused');
   h.service.sessionStore.updateSession(h.sessionId, { lockdown: false });
   // A project's own specialist never keeps one memory across projects.
   const issued = h.service.specialists.issue({ pick: 'project.user', parent: { authority: { project_id: h.project.id },

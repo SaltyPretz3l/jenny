@@ -379,7 +379,7 @@ test('R5.2 review: in a chat with Computer Use or the browser on, a phone cannot
     assert.equal(fx.calls.pause.length, 1);
     await fx.h['chat.send'](PHONE, { session_id: 's1', text: 'summarise instead' });
     assert.equal(fx.calls.start[0].toolPreferences.families[family], false);
-    assert.deepEqual(fx.calls.startOptions[0], { remoteControl: true });
+    assert.deepEqual(fx.calls.startOptions[0], { remoteControl: true, remoteDevice: true });
     assert.deepEqual(fx.calls.logs.at(-1), {
       level: 'INFO',
       event: 'remote.chat.started',

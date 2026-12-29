@@ -202,6 +202,10 @@ class _ToolLoopRun(
             and _tl_hub.exploration_checkpoint.enabled(kernel._config)
         )
         self.exploration_streak = 0
+        self.wiki_search_calls = _tl_hub.wikipedia_search_limit.seed_used_count(self.outcomes)
+        self.wiki_search_nudged = (
+            self.wiki_search_calls >= _tl_hub.wikipedia_search_limit.NUDGE_AFTER
+        )
         # The plain message estimate the composer meter shows (tool_loop_compaction).
         self.meter_estimate_tokens = 0
         self.missing_status_counter = _tl_hub.tool_loop_cycle_recovery.MissingStatusCounter()

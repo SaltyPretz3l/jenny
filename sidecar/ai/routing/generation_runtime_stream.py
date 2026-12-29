@@ -358,8 +358,12 @@ def _stream_generate_with_tools(
     """
     import sidecar.ai.routing.generation_runtime as _gr_hub
 
+    effort = reasoning_effort or kernel._config.reasoning_effort or None
     state = _turn_state._begin_stream_turn(
-        kernel, runtime=runtime, max_tokens=max_tokens, event_types_sink=event_types_sink
+        kernel,
+        runtime=runtime,
+        max_tokens=_thinking_guard.guarded_output_tokens(kernel._engine, max_tokens, effort),
+        event_types_sink=event_types_sink,
     )
     stream_method = kernel._engine.stream_with_tools
     _phases._log_sampler_params(kernel, runtime, reasoning_effort)
@@ -368,7 +372,7 @@ def _stream_generate_with_tools(
         tools=tool_schemas,
         max_tokens=max_tokens,
         temperature=kernel._config.temperature,
-        reasoning_effort=reasoning_effort or kernel._config.reasoning_effort or None,
+        reasoning_effort=effort,
         prompt_cache_enabled=prompt_cache_enabled,
         system=_gr_hub._system_prompt_for_generation(
             kernel, system_prompt, prompt_cache_enabled=prompt_cache_enabled

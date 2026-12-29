@@ -30,6 +30,9 @@ test('D15: the view model totals are the filtered project\'s, archived included'
   assert.deepEqual([all.recentTotal, all.archivedTotal, all.scopeTotal], [4, 2, 4]);
   const ascend = buildChatsViewModel({ sessions: SESSIONS, scope: 'recent', projectId: 'project_ascend' });
   assert.deepEqual([ascend.recentTotal, ascend.archivedTotal, ascend.scopeTotal, ascend.recentTotal + ascend.archivedTotal], [2, 1, 2, 3]);
+  // The Jenny chat is listed under every project, so the count that names it must hold it.
+  const jenny = buildChatsViewModel({ sessions: [...SESSIONS, session('j', undefined, { session_role: 'primary' })], scope: 'recent', projectId: 'project_ascend' });
+  assert.deepEqual([jenny.recentTotal, jenny.scopeTotal, jenny.visibleCount], [2, 3, 3]);
   const archivedGeneral = buildChatsViewModel({ sessions: SESSIONS, scope: 'archived', projectId: 'project_general' });
   assert.deepEqual([archivedGeneral.recentTotal, archivedGeneral.archivedTotal, archivedGeneral.scopeTotal], [1, 1, 1]);
 });

@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const os = require('node:os');
 
 const {
   classifyAddress, classifyUrl, createUrlGuard, listensOnThisPc, normalizeHostname, withDefaultScheme,
@@ -152,6 +153,11 @@ test('JB-582: a plain http address of a public name is refused on a port that so
   }
   // No program here can show the name's certificate, and a site's own port is not asked about.
   for (const url of [`https://rebind.example:${port}/`, 'http://rebind.example/']) assert.equal((await guard.check(url)).allowed, true, url);
+  // The router's own public address leads back here where it forwards the port (JB-655).
+  assert.equal((await guard.check(`http://93.184.216.34:${port}/`)).reason, 'port_used_here');
+  assert.equal((await guard.check(`https://93.184.216.34:${port}/`)).allowed, true);
+  const web = guardWith({ 'a.example': ['93.184.216.34'] }, { portInUse: async (asked) => asked === 80 }).guard;
+  assert.deepEqual([(await web.check('http://93.184.216.34/')).reason, (await web.check('http://a.example/')).allowed], ['port_used_here', true]);
   await new Promise((resolve) => { server.close(resolve); });
   assert.equal((await guard.check(`http://rebind.example:${port}/`)).allowed, true, 'nothing listens there any more');
 });
@@ -234,6 +240,19 @@ test('checkObservedIp passes public addresses, cache hits and real loopback targ
 test('checkObservedIp fails closed on an address it cannot read', () => {
   const { guard } = guardWith({});
   assert.equal(guard.checkObservedIp('https://example.com/', 'not-an-ip').withhold, true);
+});
+
+test('JB-620: a public address of this PC is refused, by name, as a literal and after the connection', async (t) => {
+  t.mock.method(Date, 'now', () => 9e14); // past what an earlier test cached
+  t.mock.method(os, 'networkInterfaces', () => ({
+    Ethernet: [{ address: '2A00:1450::5', family: 'IPv6' }, { address: 'fe80::1%4', family: 'IPv6' }, { address: '93.184.216.50', family: 'IPv4' }],
+  }));
+  const { guard } = guardWith({ 'evil.example': ['2a00:1450::5'], 'fine.example': ['2a00:1450::6'] });
+  assert.equal((await guard.check('https://evil.example/')).reason, 'resolves_to_private_address');
+  assert.equal((await guard.check('https://fine.example/')).allowed, true);
+  assert.equal(classifyUrl('http://93.184.216.50:3000/').reason, 'private_address');
+  assert.equal(classifyUrl('http://[2a00:1450:0::5]:3000/').reason, 'private_address');
+  assert.equal(guard.checkObservedIp('https://evil.example/', '2a00:1450::5').withhold, true);
 });
 
 test('withDefaultScheme adds http:// only to a bare localhost or 127.0.0.1 address the guard allows with http://', () => {

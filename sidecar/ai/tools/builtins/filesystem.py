@@ -78,6 +78,7 @@ from sidecar.ai.tools.contracts import (
 from sidecar.ai.tools.external_read_grant import granted_external_path
 from sidecar.ai.tools.hosted_file_io import hosted_file_io_enabled
 from sidecar.ai.tools.workspace import WorkspaceGuard
+from sidecar.ai.tools.workspace_path_identity import is_network_path
 
 
 def _extract_paginated_int(
@@ -130,7 +131,7 @@ def _read_target(path: str, workspace: WorkspaceGuard) -> tuple[Path, str, Path 
     # Desktop only (a hosted or Team host has no file access rules to point at): an absolute path
     # outside the folder gets one answer, whatever the disk says, so it never shows what exists.
     outside = not hosted_file_io_enabled() and lexically_outside(path, workspace.root)
-    if outside and os.name == "nt" and path[:2] in {"\\\\", "//"}:
+    if outside and is_network_path(path):
         raise outside_project_failure()  # a network path is never touched
     try:
         resolved = workspace.resolve_read_path(path)

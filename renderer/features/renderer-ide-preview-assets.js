@@ -6,12 +6,14 @@
  * No globals are touched at load; the caller supplies readers and DOMParser. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory();
+    module.exports = factory(require('../../shared/html-artifact-csp'));
     return;
   }
-  root.rendererIdePreviewAssets = factory();
-})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  root.rendererIdePreviewAssets = factory(root.jennyHtmlArtifactCsp);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (artifactCsp) {
   'use strict';
+
+  const { capCssNesting, capStyleNesting } = artifactCsp;
 
   const DEFAULT_LIMITS = Object.freeze({ maxAssets: 60, maxAssetBytes: 1000000, maxTotalBytes: 3000000 });
   // services/artifact-frame-protocol.js staging cap, less room for the frame wrapper.
@@ -122,7 +124,7 @@
     return {
       lim, total: 0, readChars: 0, entries: new Map(), run: makeLimiter(MAX_CONCURRENCY),
       readText: o.readText, readDataUrl: o.readDataUrl, htmlPath: String(o.path || ''),
-      loaded: new Set(), deps: new Set(), notLoaded: [], webLinks: 0,
+      loaded: new Set(), deps: new Set(), notLoaded: [], webLinks: 0, cssSources: [], inlineStyleIdx: 0,
     };
   }
 
@@ -209,10 +211,15 @@
     if (!r) return false;
     if (!take(st, utf8Size(r.text))) return reject(st, it.task, 'too_large');
     st.loaded.add(it.task.path);
-    const css = await rewriteCss(st, r.text, it.task.path);
-    const style = it.el.ownerDocument.createElement('style');
     const media = it.el.getAttribute('media');
+    const sheet = it.el.getAttribute(SHEET_TOKEN) || '';
+    if (!it.el.closest('noscript')) {
+      st.cssSources.push({ kind: 'link', path: it.task.path, text: r.text, media: media ? media.trim() : '', sheet });
+    }
+    const css = await rewriteCss(st, capCssNesting(r.text), it.task.path);
+    const style = it.el.ownerDocument.createElement('style');
     if (media !== null) style.setAttribute('media', media);
+    if (sheet) style.setAttribute(SHEET_TOKEN, sheet);
     style.textContent = escStyle(css.text);
     it.el.parentNode.replaceChild(style, it.el);
     return true;
@@ -243,6 +250,11 @@
   }
 
   async function doStyle(st, it) {
+    const media = it.el.getAttribute('media');
+    // The frame runs scripts, so a style inside `noscript` is text there; the source map does not count it.
+    if (!it.el.closest('noscript')) {
+      st.cssSources.push({ kind: 'inline', index: st.inlineStyleIdx++, media: media ? media.trim() : '' });
+    }
     const text = it.el.textContent || '';
     if (!/url\(|@import/i.test(text)) return false;
     const css = await rewriteCss(st, text, st.htmlPath);
@@ -251,20 +263,23 @@
     return true;
   }
 
+  const SHEET_TOKEN = 'data-jenny-el'; // see renderer-ide-preview-source-map.js
   const HANDLERS = { link: doLink, script: doScript, img: doImg, style: doStyle };
 
+  // A sheet that is off when the page loads (`disabled`, or an alternate with a title) stays out: as a style it would be on.
   function isStylesheetLink(el) {
-    return (el.getAttribute('rel') || '').toLowerCase().split(/\s+/).indexOf('stylesheet') >= 0;
+    const rel = (el.getAttribute('rel') || '').toLowerCase().split(/\s+/);
+    return rel.includes('stylesheet') && !el.hasAttribute('disabled') && !(rel.includes('alternate') && el.getAttribute('title'));
   }
 
   // Phase 1 (document order): resolve + start reads. Phase 2: apply in order.
   async function inlineLinkedAssets(opts) {
     const o = opts || {};
     const html = o.html;
-    const result = { html, loaded: [], notLoaded: [], webLinks: 0, dependencies: [] };
+    const result = { html, loaded: [], notLoaded: [], webLinks: 0, dependencies: [], cssSources: [] };
     if (typeof html !== 'string' || !QUICK.test(html) || typeof o.DOMParser !== 'function') return result;
     const st = createState(o);
-    const doc = new o.DOMParser().parseFromString(html, 'text/html');
+    const doc = new o.DOMParser().parseFromString(capStyleNesting(html), 'text/html');
     const items = [];
     for (const el of Array.from(doc.querySelectorAll('link, script, img, style'))) {
       const tag = el.localName;
@@ -287,6 +302,7 @@
     result.notLoaded = st.notLoaded;
     result.webLinks = st.webLinks;
     result.dependencies = Array.from(st.deps);
+    result.cssSources = st.cssSources;
     if (changed) result.html = doc.documentElement.outerHTML;
     return result;
   }

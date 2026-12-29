@@ -20,6 +20,7 @@ import pytest
 import sidecar.runtime.request_dispatch_compact as rdc
 from sidecar.ai.context.compaction import CompactionCircuitBreaker, CompactionResult
 from sidecar.ai.engines.admitted import InferenceAttemptContext, InferenceAttemptOutcome
+from sidecar.ai.tools.models import GenerationUsage
 from sidecar.protocol import (
     API_VERSION,
     CHAT_COMPACT_METHOD,
@@ -686,3 +687,52 @@ def test_manual_compaction_uses_the_routers_per_session_breaker() -> None:
     assert breaker is registry.for_key("sess-a")
     assert breaker is not _REAL_SESSION_BREAKER(context("sess-b"))
     assert not hasattr(rdc, "_MANUAL_COMPACTION_BREAKER")
+
+
+# -- row 166: the summary request is counted ---------------------------------------
+
+
+class _MeteredRouter:
+    """Reports the usage of every summary call it makes, as the real generator does."""
+
+    def __init__(self, reply: str) -> None:
+        self.reply = reply
+
+    def _build_compaction_generate_fn(self, *, runtime: Any, **_kwargs: Any) -> Any:
+        def generate(_messages: Any) -> str:
+            runtime.auxiliary_usage().note(
+                "summary",
+                GenerationUsage(
+                    input_tokens=113_000, output_tokens=900, total_tokens=113_900,
+                    provider="api-provider", model="api-provider/anth/claude-haiku-5-5",
+                ),
+            )
+            return self.reply
+
+        return generate
+
+
+@pytest.mark.parametrize(
+    ("reply", "status", "calls"),
+    [("<analysis>a</analysis><summary>**Intent Summary** x</summary>", "ok", 1),
+     ("No tags and no sections here.", "error", 2)],
+)
+def test_manual_result_carries_the_usage_of_its_summary_calls(
+    reply: str, status: str, calls: int
+) -> None:
+    brain = make_real_compaction_brain(reply)
+    brain.stack.router = _MeteredRouter(reply)
+    outcome = run(
+        CHAT_COMPACT_METHOD, 7,
+        accept_params(session_id="s-usage", messages=TOOL_ROUND_HISTORY), brain=brain,
+    )
+    result = outcome.response["result"]
+    assert result["status"] == status
+    (row,) = result["auxiliary_usage"]
+    # An unusable reply is asked for once more; both requests were paid for.
+    assert (row["kind"], row["calls"], row["input_tokens"]) == ("summary", calls, 113_000 * calls)
+
+
+def test_manual_result_has_no_usage_field_when_no_model_was_called() -> None:
+    result = run(CHAT_COMPACT_METHOD, 7, accept_params(session_id="s", messages=[]))
+    assert "auxiliary_usage" not in result.response["result"]

@@ -21,12 +21,13 @@ const CURSOR_PATTERN = /^[A-Za-z0-9_-]{1,512}$/u;
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 100;
 const MAX_PRECONDITIONS = 5;
-const CHOICES = Object.freeze(['commit', 'test_first', 'dismiss', 'run', 'do_it_here', 'new_session']);
+const CHOICES = Object.freeze(['commit', 'test_first', 'dismiss', 'run', 'do_it_here', 'new_session', 'merge']);
 // Which non-dismiss choices each proposal kind accepts.
 const KIND_CHOICES = Object.freeze({
   git: Object.freeze(['commit', 'test_first']),
   command: Object.freeze(['run']),
   session: Object.freeze(['do_it_here', 'new_session']),
+  helper_merge: Object.freeze(['merge']),
 });
 // No method answers unsupported_capability wholesale any more (confirmRestored shipped in checkpoint 5b-3).
 const UNSUPPORTED_METHODS = Object.freeze([]);

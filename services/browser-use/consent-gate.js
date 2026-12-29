@@ -59,6 +59,9 @@ const REFUSALS = Object.freeze({
   port_used_here: 'Refused: a program on this PC uses that port, and a plain http address could be turned to it. Use the https address of the site.',
   resolver_unavailable: UNRESOLVED_REFUSAL,
   unresolved_host: UNRESOLVED_REFUSAL,
+  // Also what a step on such a page answers (browser-use-service.js).
+  only_me: 'Refused: the user keeps this local page to themselves. Do not try to open, read or use it another way. '
+    + 'If the task needs it, ask them to press "Let Jenny use this page" in the Browser panel.',
   file_input: 'Refused: file upload fields cannot be used.',
   secret_field: 'Refused: password and payment fields are for the user. Ask them to take over the browser and fill it in.',
 });
@@ -227,9 +230,10 @@ function askForConsent(choice, { authorize, callId, toolInput, signal }, now) {
  * @param {() => string} deps.getCurrentUrl The committed URL of this chat's page.
  * @param {(verdict: object, options?: { signal?: AbortSignal }) => Promise<boolean>|boolean} [deps.isOwnedServer]
  *   Optional async check for loopback ports owned by a live server this chat started.
+ * @param {(verdict: object) => boolean} [deps.isLocked] Whether only the owner may use that local page (row 285).
  * @param {() => number} [deps.now]
  */
-function createConsentGate({ urlGuard, getCurrentUrl, isOwnedServer = null, now = Date.now }) {
+function createConsentGate({ urlGuard, getCurrentUrl, isOwnedServer = null, isLocked = () => false, now = Date.now }) {
   const grants = new Set();
   // Local ports the user named in this chat or typed by hand: a page may call them, which is less than opening them.
   const localPorts = new Set();
@@ -242,6 +246,14 @@ function createConsentGate({ urlGuard, getCurrentUrl, isOwnedServer = null, now 
   let latestUserText = '';
 
   const currentKey = () => siteKey(urlGuard.classify(String(getCurrentUrl() || '')));
+
+  // A locked page is a refused address for everything the model does. Only that page may still move within itself.
+  function withLock(verdict) {
+    if (!verdict.allowed || !isLocked(verdict)) return verdict;
+    const here = urlGuard.classify(String(getCurrentUrl() || ''));
+    return here.isLoopback && here.port === verdict.port ? verdict : { ...verdict, allowed: false, reason: 'only_me' };
+  }
+  const checkNavigation = async (url) => withLock(await urlGuard.check(url, { kind: 'navigation' }));
 
   function grantSite(key) {
     grants.delete(key);
@@ -350,7 +362,7 @@ function createConsentGate({ urlGuard, getCurrentUrl, isOwnedServer = null, now 
    * a redirect within the clicked site, before its address commits, still lands.
    */
   function reviewPageNavigation(url) {
-    const verdict = urlGuard.classify(url, { kind: 'navigation' });
+    const verdict = withLock(urlGuard.classify(url, { kind: 'navigation' }));
     if (verdict.allowed && isExpectedDestination(verdict)) return { allow: true, host: verdict.host, reason: '' };
     blockedNavigation = { host: verdict.host || '', reason: verdict.allowed ? 'new_site' : verdict.reason };
     return { allow: false, ...blockedNavigation };
@@ -401,7 +413,7 @@ function createConsentGate({ urlGuard, getCurrentUrl, isOwnedServer = null, now 
 
     // A link to this machine is judged like a navigate, because every port there is another application (JB-432).
     async function linkFor(facts) {
-      const linkVerdict = facts?.isAnchor && facts.href ? await urlGuard.check(facts.href, { kind: 'navigation' }) : null;
+      const linkVerdict = facts?.isAnchor && facts.href ? await checkNavigation(facts.href) : null;
       const destination = linkVerdict?.allowed && linkVerdict.isLoopback ? await chooseDestination(linkVerdict) : null;
       return { linkVerdict, destination };
     }
@@ -420,7 +432,7 @@ function createConsentGate({ urlGuard, getCurrentUrl, isOwnedServer = null, now 
     // Only an action that sends the form is about where the form goes (JB-491). A local one is judged like a link.
     async function formFor(facts, submits) {
       const formVerdict = submits && facts?.form?.present && facts.form.action
-        ? await urlGuard.check(facts.form.action, { kind: 'navigation' }) : null;
+        ? await checkNavigation(facts.form.action) : null;
       const formDestination = formVerdict?.allowed && formVerdict.isLoopback ? await chooseDestination(formVerdict) : null;
       return { formVerdict, formDestination };
     }
@@ -434,7 +446,7 @@ function createConsentGate({ urlGuard, getCurrentUrl, isOwnedServer = null, now 
     return {
       async beforeNavigate(url) {
         ownedServerAllowance = null;
-        const verdict = await urlGuard.check(url, { kind: 'navigation' });
+        const verdict = await checkNavigation(url);
         const choice = await chooseDestination(verdict);
         const answer = await settle(choice, String(url).slice(0, MAX_CARD_URL_CHARS));
         noteDestination(choice, verdict, answer);

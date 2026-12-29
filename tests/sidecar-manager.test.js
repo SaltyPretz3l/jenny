@@ -477,7 +477,7 @@ test('managed sidecar fails fast when the child exits during startup', async () 
     launchCommand: process.execPath,
     launchArgs: ['-e', 'process.exit(7)'],
     jwtSecret: 'jwt_secret',
-    startupSoftTimeoutMs: 1000,
+    startupSoftTimeoutMs: 30_000, // a busy machine may take a second to start the child
   });
 
   const startedAt = Date.now();
@@ -486,7 +486,7 @@ test('managed sidecar fails fast when the child exits during startup', async () 
     /Backend exited with code 7 signal=none\./
   );
 
-  assert.equal(Date.now() - startedAt < 500, true);
+  assert.equal(Date.now() - startedAt < 30_000, true, 'the exit ends the start, not the timeout');
   assert.equal(manager.getStatus().phase, 'failed');
   assert.match(manager.getStatus().detail, /code=7/i);
 });

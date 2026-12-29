@@ -16,6 +16,12 @@ function initialOf(name) {
 
 const isShown = (row) => row.role === 'system_note' || Boolean(row.text) || row.deleted === true;
 
+// Whose PC ran a Project Chat reply.
+function ranOnText({ name, mine }, jt) {
+  if (mine) return jt('remote.pwa.team.ranOnYou', 'Ran on your PC');
+  return name ? jt('remote.pwa.team.ranOnName', 'Ran on {name}’s PC', { name }) : jt('remote.pwa.team.ranOnUnknown', 'Ran on a teammate’s PC');
+}
+
 // A message: circular avatar + writer's name, then the text. Jenny's reply is Markdown with who asked and whose PC served it.
 function messageNode(doc, row, jt) {
   if (!isShown(row)) return null;
@@ -23,11 +29,17 @@ function messageNode(doc, row, jt) {
   if (row.role === 'system_note') return el(doc, 'p', { className: 'rp-note', data: { role: 'msg', from: 'note' }, text: row.text });
   const parts = [];
   const who = jenny ? jt('remote.pwa.team.jenny', 'Jenny') : (row.author_name || '');
+  const edited = row.edited === true && row.deleted !== true
+    ? el(doc, 'p', { className: 'rp-note', data: { role: 'edited' }, text: jt('remote.pwa.ticket.edited', 'edited') })
+    : null;
   if (who) {
     parts.push(el(doc, 'div', { className: 'rp-tmsg__head' }, [
       el(doc, 'span', { className: jenny ? 'rp-avatar rp-avatar--jenny' : 'rp-avatar', aria: { hidden: 'true' }, text: initialOf(who) }),
       el(doc, 'p', { className: 'rp-tmsg__who', text: who }),
-    ]));
+      edited,
+    ].filter(Boolean)));
+  } else if (edited) {
+    parts.push(edited);
   }
   if (row.jenny && (row.jenny.asked_by || row.jenny.served_by)) {
     const how = row.jenny.asked_by && row.jenny.served_by
@@ -45,6 +57,7 @@ function messageNode(doc, row, jt) {
   } else {
     parts.push(el(doc, 'p', { className: 'rp-tmsg__text', text: row.text }));
   }
+  if (row.ran_on) parts.push(el(doc, 'p', { className: 'rp-note rp-tmsg__how', data: { role: 'ran-on' }, text: ranOnText(row.ran_on, jt) }));
   return el(doc, 'div', { className: 'rp-tmsg', data: { role: 'msg', from: jenny ? 'jenny' : 'member' } }, parts);
 }
 
@@ -57,7 +70,7 @@ function repliesText(count, jt) {
 // Everything messageNode, the file rows and the thread link show.
 function signatureOf(row, count, files) {
   const jenny = row.jenny || {};
-  return JSON.stringify([row.role, Boolean(row.jenny), row.author_name, row.text, row.deleted === true, count, jenny.asked_by, jenny.served_by, files]);
+  return JSON.stringify([row.role, Boolean(row.jenny), row.author_name, row.text, row.deleted === true, count, jenny.asked_by, jenny.served_by, files, row.edited, row.ran_on]);
 }
 
 // createMessageList(doc, jt, options) returns { node, render(rows, { motion }) }. `countOf(row)` is the number of

@@ -39,6 +39,8 @@
     'python_execute',
     'web_search',
     'fetch_url',
+    'wiki_search',
+    'wiki_read',
     'mermaid_generate',
     'Mermaid',
   ]);

@@ -22,7 +22,7 @@ const FIELDS = [
   'appearanceArtifactAutoOpenToggle', 'performanceShowCounterToggle', 'performanceGpuWarningsToggle',
   'appearanceSpellcheckToggle', 'changePicturesToggle', 'promptEnhanceToggle', 'appearanceAppZoomSelect', 'appearanceTeamDensitySelect',
   'uiLanguageSelect', 'use24HourTime', 'transcriptViewDefaultSelect', 'drawingInstructionsSelect',
-  'helpersWakeJennyToggle', 'helpersModelResumeToggle', 'helpersWriteToggle', 'helpersMessageToggle',
+  'helpersWakeJennyToggle', 'helpersModelResumeToggle', 'helpersWriteToggle', 'helpersMessageToggle', 'helpersWebToggle', 'helpersCommandsToggle',
   'specialistMemoryReviewToggle', 'editorFontSizeSelect', 'editorTabSizeSelect', 'editorRenderWhitespaceSelect',
   'editorRulersSelect', 'editorTerminalScrollbackInput', 'editorTerminalProfileSelect',
   'editorTerminalStartFolderField', 'editorLspProgramCppField', 'editorLspProgramPythonField',

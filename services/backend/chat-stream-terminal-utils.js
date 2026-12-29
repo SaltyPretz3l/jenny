@@ -192,6 +192,7 @@ function buildTerminalErrorPayload(error, fallbackCategory = 'runtime') {
     ...(errorCode ? { error_code: errorCode } : {}),
     retryable: candidate.retryable !== false,
     category,
+    ...(candidate.reason === 'vram_in_use' ? { reason: 'vram_in_use' } : {}), // names the error card's title
     status: terminalStatus,
     ...(terminalSubcode ? { terminal_subcode: terminalSubcode } : {}),
     ...(cancelReason ? { cancel_reason: cancelReason } : {}),

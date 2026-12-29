@@ -17,6 +17,7 @@ from sidecar.ai.engines.local_server_props import (
 from sidecar.ai.engines.model_name import THINKING_MODEL_PREFIXES, is_ornith15_model
 from sidecar.ai.engines.openai_compatible import OpenAICompatibleEngine
 from sidecar.ai.engines.provider_http import ProviderHttpService
+from sidecar.ai.thinking_guard import guarded_output_tokens
 from tests.sidecar.ai.engines.test_thinking_budget_abort import (
     _drain,
     _TrackingSSEStream,
@@ -204,6 +205,41 @@ def test_native_only_template_never_receives_none() -> None:
     # Gate 2.11: it still thinks at that level, so the answer keeps its own budget (a chat name has 32 tokens).
     kept = _wire_payload("low", model="acme-effort-20b", control=_NATIVE)["max_tokens"]
     assert payload["max_tokens"] == kept + 1_024
+
+
+@pytest.mark.parametrize("path", ["stream_with_tools", "stream"])
+def test_a_forced_thinker_may_use_the_room_it_was_given_before_a_small_answer(
+    monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """Row 289: with 400 answer tokens the guard ended the request at 832 characters of thinking."""
+    lines = [_vllm_chunk({"reasoning_content": f"step {n} looks at item {n * 7}. " * 4}) for n in range(24)]
+    lines += [_vllm_chunk({"content": "The answer."}),
+              'data: {"choices": [{"delta": {}, "finish_reason": "stop"}]}', "data: [DONE]"]
+
+    class _Stream:
+        def __enter__(self) -> _TrackingSSEStream:
+            return _TrackingSSEStream(lines)
+
+        def __exit__(self, *_exc: object) -> None:
+            return None
+
+    monkeypatch.setattr(ProviderHttpService, "stream_response", lambda *_a, **_kw: _Stream())
+    engine = OpenAICompatibleEngine()
+    engine.model_name = "acme-effort-20b"
+    engine._ready = engine._thinking = True
+    engine._served_thinking_control = _NATIVE
+
+    def answer(effort: str) -> str:
+        if path == "stream":
+            return "".join(getattr(c, "text", "") for c in engine.stream(
+                prompt="hi", max_tokens=400, reasoning_effort=effort))
+        return _drain(engine.stream_with_tools(
+            prompt="hi", tools=[], max_tokens=400, reasoning_effort=effort))[1].content
+
+    assert "The answer." in answer("none")
+    assert "The answer." not in answer("low"), "a level it was asked for shares the answer's room, as before"
+    assert guarded_output_tokens(engine, 400, "none") == 1_424
+    assert guarded_output_tokens(engine, 400, None) == guarded_output_tokens(object(), 400, "none") == 400
 
 
 def test_thinking_control_reads_the_captured_ornith_props() -> None:

@@ -10,7 +10,9 @@ const path = require('node:path');
 const { THEME_SHEET_IDS } = require('../services/remote/remote-static');
 
 // Scripts loaded only by the screen that needs them (renderer/remote/remote-chunk.js).
-const CHUNK_INPUTS = Object.freeze(['chunk-pdf.js', 'chunk-pdf-worker.js', 'chunk-terminal.js']);
+const CHUNK_INPUTS = Object.freeze(['chunk-pdf.js', 'chunk-pdf-worker.js', 'chunk-terminal.js', 'chunk-markup.js']);
+// markup.css comes with chunk-markup.js, never at boot: the desktop viewer's sheet, then the phone's changes to it.
+const MARKUP_SHEETS = Object.freeze(['styles/image-viewer.css', 'renderer/remote/styles-markup.css']);
 const REMOTE_INPUTS = Object.freeze(['index.html', 'app.js', 'sw.js', 'styles.css', 'manifest.json', ...CHUNK_INPUTS]);
 // Scripts that esbuild bundles; index.html and manifest.json are copied as they are, styles.css is
 // the desktop's sheets followed by the page's own, and themes/ holds one sheet for each desktop theme.
@@ -45,8 +47,8 @@ const THEME_INPUTS = Object.freeze(THEME_SHEET_IDS.map((id) => `styles/palette-$
 const PAGE_SHEETS = Object.freeze(['styles.css', 'styles-frame.css', 'styles-hub.css', 'styles-chat.css', 'styles-team.css', 'styles-files.css', 'styles-viewer.css',
   'styles-git.css', 'styles-terminal.css', 'styles-made.css', 'styles-home.css', 'styles-board.css',
   'styles-teamwork.css', 'styles-motion.css']);
-// Every input, the two icons and themes/. No locale catalogue ships to the phone.
-const OUTPUT_ENTRY_COUNT = REMOTE_INPUTS.length + ICON_NAMES.length + 1;
+// Every input, the two icons, markup.css and themes/. No locale catalogue ships to the phone.
+const OUTPUT_ENTRY_COUNT = REMOTE_INPUTS.length + ICON_NAMES.length + 2;
 
 function assertRegularFile(filePath, label) {
   let stat;
@@ -94,7 +96,7 @@ function remoteBundleOptions({ entry, outfile }) {
   };
 }
 
-const outputFiles = (root) => [...REMOTE_INPUTS, ...ICON_NAMES, ...THEME_SHEET_IDS.map((id) => `themes/${id}.css`)]
+const outputFiles = (root) => [...REMOTE_INPUTS, ...ICON_NAMES, 'markup.css', ...THEME_SHEET_IDS.map((id) => `themes/${id}.css`)]
   .map((name) => path.join(root, 'build', 'remote', name));
 // Beside the output, never in it: what is in there is served or packaged.
 const stampPath = (root) => path.join(root, 'build', '.remote-build-stamp.json');
@@ -148,6 +150,7 @@ function buildRemotePwa({ root = path.resolve(__dirname, '..'), esbuildImpl = nu
   };
   const sheets = CSS_INPUTS.map(desktopSheet);
   const themes = THEME_INPUTS.map(desktopSheet);
+  const markupSheets = MARKUP_SHEETS.map(desktopSheet);
   const esbuild = esbuildImpl || require('esbuild');
   if (!esbuild || typeof esbuild.buildSync !== 'function') {
     throw new Error('esbuild is required for the remote bundle.');
@@ -179,6 +182,7 @@ function buildRemotePwa({ root = path.resolve(__dirname, '..'), esbuildImpl = nu
     });
     const css = [...sheets.map(readSheet), ...pageSheets].join('\n');
     fs.writeFileSync(path.join(temporary, 'styles.css'), css);
+    fs.writeFileSync(path.join(temporary, 'markup.css'), markupSheets.map(readSheet).join('\n'));
     const themeRoot = path.join(temporary, 'themes');
     fs.mkdirSync(themeRoot);
     themes.forEach((sheet, index) => fs.writeFileSync(path.join(themeRoot, `${THEME_SHEET_IDS[index]}.css`), readSheet(sheet)));
@@ -197,7 +201,7 @@ function buildRemotePwa({ root = path.resolve(__dirname, '..'), esbuildImpl = nu
   }
   if (bundled.length) {
     const copied = [...Object.values(inputs), ...Object.values(icons), ...PAGE_SHEETS.map((name) => path.join(inputRoot, name))];
-    writeStamp(projectRoot, [...bundled, ...copied, ...[...sheets, ...themes].map((sheet) => sheet.filePath)], startedAt);
+    writeStamp(projectRoot, [...bundled, ...copied, ...[...sheets, ...themes, ...markupSheets].map((sheet) => sheet.filePath)], startedAt);
   }
   return Object.freeze({ outputRoot, files: outputFiles(projectRoot) });
 }
@@ -217,6 +221,6 @@ if (require.main === module) {
 }
 
 module.exports = {
-  REMOTE_INPUTS, ICON_NAMES, CSS_INPUTS, THEME_INPUTS, PAGE_SHEETS, remoteBundleOptions, stripUnservedCss, buildRemotePwa,
+  REMOTE_INPUTS, ICON_NAMES, CSS_INPUTS, THEME_INPUTS, PAGE_SHEETS, MARKUP_SHEETS, remoteBundleOptions, stripUnservedCss, buildRemotePwa,
   isRemotePageCurrent, refreshRemotePwa,
 };

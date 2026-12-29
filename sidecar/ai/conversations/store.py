@@ -28,7 +28,9 @@ CONVERSATION_INDEX_SCHEMA_VERSION = 1
 MAX_SESSIONS = 5_000
 MAX_MESSAGES_PER_SESSION = 500
 MAX_TOTAL_MESSAGES = 300_000
-MAX_TEXT_CHARS = 2_000
+MAX_TEXT_CHARS = 20_000
+# A vector stands for the start of a message; the words are searched in all of the indexed text.
+MAX_EMBED_TEXT_CHARS = 2_000
 MAX_TITLE_CHARS = 200
 MAX_ID_CHARS = 128
 MAX_TIMESTAMP_CHARS = 64
@@ -252,7 +254,8 @@ class ConversationStore:
         """Atomically swap one session's rows; ``None`` when a cap refuses it.
 
         Blank messages are skipped. Vectors of the old rows go with them
-        (cascade); a failure rolls back and leaves the old rows in place.
+        (cascade), except where the text they were made from is unchanged; a
+        failure rolls back and leaves the old rows in place.
         """
         rows = [
             (session.session_id, message.message_id, ordinal, message.role,
@@ -274,6 +277,14 @@ class ConversationStore:
             total = connection.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
             if total - int(existing) + len(rows) > MAX_TOTAL_MESSAGES:
                 return None
+            vectors = connection.execute(
+                "SELECT v.model_key, v.dim, v.norm, v.blob, m.session_id, m.message_id,"
+                " substr(m.text, 1, ?) FROM messages m"
+                " JOIN message_vectors v ON v.message_rowid = m.id"
+                " JOIN sessions s ON s.session_id = m.session_id"
+                " WHERE m.session_id = ? AND s.title = ?",
+                (MAX_EMBED_TEXT_CHARS, session.session_id, session.title),
+            ).fetchall()
             connection.execute("DELETE FROM messages WHERE session_id = ?", (session.session_id,))
             connection.execute(
                 "INSERT OR REPLACE INTO sessions (session_id, project_id, title, updated_at,"
@@ -285,6 +296,13 @@ class ConversationStore:
                 "INSERT INTO messages (session_id, message_id, ordinal, role, created_at, text)"
                 " VALUES (?, ?, ?, ?, ?, ?)",
                 rows,
+            )
+            connection.executemany(
+                "INSERT OR IGNORE INTO message_vectors (message_rowid, model_key, dim, norm, blob)"
+                " SELECT id, ?, ?, ?, ? FROM messages"
+                " WHERE session_id = ? AND message_id = ?"
+                f" AND substr(text, 1, {MAX_EMBED_TEXT_CHARS}) = ?",
+                vectors,
             )
         return len(rows)
 
@@ -313,15 +331,15 @@ class ConversationStore:
 
     def lexical_rows(
         self, match: str, project_id: str | None, exclude: Sequence[str], *, cap: int
-    ) -> list[tuple[MessageRow, str, float]]:
-        """``(row, snippet, bm25)`` best first for an FTS5 ``match``, at most ``cap`` rows.
+    ) -> list[tuple[MessageRow, float]]:
+        """``(row, bm25)`` best first for an FTS5 ``match``, at most ``cap`` rows.
 
-        The rows carry no message text (``text`` is empty): the snippet is the
-        part a caller shows.
+        The rows carry no message text (``text`` is empty): ``snippets`` reads the
+        part a caller shows, for the rows it keeps.
         """
         sql = (
             "SELECT m.id, m.session_id, s.title, m.message_id, m.role, m.created_at, '',"
-            " snippet(messages_fts, 0, '', '', '…', 24), bm25(messages_fts)"
+            " bm25(messages_fts)"
             " FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid"
             " JOIN sessions s ON s.session_id = m.session_id"
             f" WHERE messages_fts MATCH ?{_scope_sql(project_id, exclude)}"
@@ -331,7 +349,20 @@ class ConversationStore:
             rows = self._connection.execute(
                 sql, (match, *_scope_params(project_id, exclude), int(cap))
             ).fetchall()
-        return [(MessageRow(*row[:7]), str(row[7]), float(row[8])) for row in rows]
+        return [(MessageRow(*row[:7]), float(row[7])) for row in rows]
+
+    def snippets(self, match: str, rowids: Sequence[int]) -> dict[int, str]:
+        """The matching part of each row. Read per kept row: it scans the whole message."""
+        if not rowids:
+            return {}
+        # The unary plus keeps the match as the driving index; a rowid lookup rescans it per row.
+        sql = (
+            "SELECT rowid, snippet(messages_fts, 0, '', '', '…', 24) FROM messages_fts"
+            f" WHERE messages_fts MATCH ? AND +rowid IN ({_placeholders(len(rowids))})"
+        )
+        with self._lock:
+            return {int(rowid): str(text) for rowid, text in
+                    self._connection.execute(sql, (match, *rowids)).fetchall()}
 
     def vector_rows(
         self, model_key: str, dim: int, project_id: str | None, exclude: Sequence[str], *,
@@ -390,10 +421,11 @@ class ConversationStore:
             return {}
         with self._lock:
             rows = self._connection.execute(
-                "SELECT m.id, m.session_id, s.title, m.message_id, m.role, m.created_at, m.text"
+                "SELECT m.id, m.session_id, s.title, m.message_id, m.role, m.created_at,"
+                " substr(m.text, 1, ?)"
                 " FROM messages m JOIN sessions s ON s.session_id = m.session_id"
                 f" WHERE m.id IN ({_placeholders(len(rowids))})",
-                tuple(rowids),
+                (MAX_EMBED_TEXT_CHARS, *rowids),
             ).fetchall()
         return {int(row[0]): MessageRow(*row) for row in rows}
 
@@ -402,12 +434,12 @@ class ConversationStore:
     def messages_missing_vectors(self, model_key: str, limit: int) -> list[EmbeddableMessage]:
         with self._lock:
             rows = self._connection.execute(
-                "SELECT m.id, m.text, s.title FROM messages m"
+                "SELECT m.id, substr(m.text, 1, ?), s.title FROM messages m"
                 " JOIN sessions s ON s.session_id = m.session_id"
                 " WHERE NOT EXISTS (SELECT 1 FROM message_vectors v"
                 "  WHERE v.message_rowid = m.id AND v.model_key = ?)"
                 " ORDER BY m.id ASC LIMIT ?",
-                (model_key, int(limit)),
+                (MAX_EMBED_TEXT_CHARS, model_key, int(limit)),
             ).fetchall()
         return [EmbeddableMessage(int(rowid), str(text), str(title)) for rowid, text, title in rows]
 

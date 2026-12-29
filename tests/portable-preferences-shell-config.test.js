@@ -80,6 +80,8 @@ function populatedLiveState() {
     helpersModelResume: false,
     helpersWrite: false,
     helpersMessage: false,
+    helpersWeb: false,
+    helpersCommands: false,
     specialistMemoryReview: true,
     drawingInstructions: 'full',
     safetyMode: 'strict',
@@ -213,7 +215,7 @@ describe('portable shell-config classification', () => {
     const defaults = normalizeState({});
     assert.equal(loaded.chatUi.zoomPercent, 110);
     for (const key of ['tools', 'memory', 'subagentRouting', 'webSearch', 'featureOverrides',
-      'safetyMode', 'defaultRunMode', 'uiLanguage', 'use24HourTime', 'browserUseActionCues', 'helpersWakeJenny', 'helpersModelResume', 'helpersWrite', 'helpersMessage', 'specialistMemoryReview', 'drawingInstructions', 'unattendedGuardMinutes', 'digestQuietStart', 'digestQuietEnd']) {
+      'safetyMode', 'defaultRunMode', 'uiLanguage', 'use24HourTime', 'browserUseActionCues', 'helpersWakeJenny', 'helpersModelResume', 'helpersWrite', 'helpersMessage', 'helpersWeb', 'helpersCommands', 'specialistMemoryReview', 'drawingInstructions', 'unattendedGuardMinutes', 'digestQuietStart', 'digestQuietEnd']) {
       assert.deepEqual(loaded[key], defaults[key], key);
     }
     assert.deepEqual(loaded.windowUi.notifications, defaults.windowUi.notifications);

@@ -10,6 +10,7 @@ import logging
 from typing import Any, Callable
 
 from sidecar.ai.container import BrainContainer
+from sidecar.ai.routing.auxiliary_usage import AuxiliaryUsageLedger, attach_auxiliary_usage
 from sidecar.protocol import SUGGESTIONS_GENERATE_METHOD
 from sidecar.runtime.outcomes import ProcessOutcome
 from sidecar.runtime.request_dispatch_common import (
@@ -74,12 +75,16 @@ def process_suggestions_method(  # uniform request-dispatch hook contract
         "personality_name": str(safe_params.get("personality_name", "")),
     }
 
+    ledger = AuxiliaryUsageLedger()
     suggestions = generate_suggestions(
         brain_container,
         context,
         logger,
         request_id=prepared.request_id,
         inference_admission=prepared.inference_admission,
+        usage_ledger=ledger,
     )
 
-    return outcome(initialized, result_response(message_id, {"suggestions": suggestions}))
+    return attach_auxiliary_usage(
+        outcome(initialized, result_response(message_id, {"suggestions": suggestions})), ledger
+    )

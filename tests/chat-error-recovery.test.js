@@ -258,6 +258,15 @@ test('a model_busy failure keeps the provider buttons but says the model was swi
   assert.equal(metadata.recovery_title, 'Model was still switching');
 });
 
+test('a load refused for GPU memory is not called a model switch', () => {
+  const { vramRefusalError } = require('../services/backend/vram-load-preflight');
+  const { buildTerminalErrorPayload } = require('../services/backend/chat-stream-terminal-utils');
+  const payload = buildTerminalErrorPayload(vramRefusalError({ message: 'needs 22 GB' }, { error_code: 'CMP-AI-0002' }));
+  const metadata = buildAssistantErrorRecoveryMetadata(payload);
+  assert.equal(metadata.next_action, 'retry_turn');
+  assert.equal(metadata.recovery_title, 'Not enough free GPU memory');
+});
+
 // Row 186 audit F5: a resumed turn stops because its paused call no longer matches what was asked. Nothing
 // ran and nothing failed, so it is not the red "Tool failed" card with a hint to retry a tool. Payload as
 // the real sidecar sends it.

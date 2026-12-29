@@ -377,7 +377,7 @@ test('Allow answers through the bridge with the approval id', async () => {
   h.controller.render();
   h.document.getElementById('attention-inbox-allow-approval-call-1').click();
   await tick();
-  assert.deepEqual(h.approveCalls, [['appr-1', { alwaysAllow: false }]]);
+  assert.deepEqual(h.approveCalls, [['appr-1', { alwaysAllow: false, sessionId: 's1' }]]);
   h.controller.dispose();
   h.window.close();
 });

@@ -5,18 +5,21 @@
  * stage's read lanes (readSource for text, readDataUrl for images) and mountImage. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory();
+    module.exports = factory(require('../../shared/html-artifact-csp'));
     return;
   }
-  root.rendererIdePreviewHtmlSurface = factory();
-})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  root.rendererIdePreviewHtmlSurface = factory(root.jennyHtmlArtifactCsp);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (artifactCsp) {
   'use strict';
+
+  const { capStyleNesting } = artifactCsp;
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, params); };
 
   const globalRef = typeof globalThis !== 'undefined' ? globalThis : {};
   // WORKSPACE_FS_ERROR_CODES.NOT_FOUND (services/backend/error-codes.js).
   const NOT_FOUND_CODE = 'CMP-WORKSPACEFS-0004';
+  const TOO_LARGE_CODES = ['CMP-WORKSPACEFS-0011', 'CMP-WORKSPACEFS-0012'];
   const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'avif', 'ico', 'bmp']);
   const MAX_LISTED = 20;
   const HOST_CLASS = 'ide-preview-frame-host';
@@ -25,6 +28,7 @@
   const outsideDocs = () => globalThis.rendererIdeOutsideFiles || (typeof require === 'function' ? require('./renderer-ide-outside-files') : null);
 
   function failReason(code) {
+    if (TOO_LARGE_CODES.includes(code)) return 'too_large';
     return code === NOT_FOUND_CODE ? 'not_found' : 'unavailable';
   }
 
@@ -81,6 +85,7 @@
     const windowRef = d.windowRef || globalRef.window || globalRef;
     const frameUtils = d.frameUtils;
     const assetsUtils = d.assetsUtils;
+    const sourceMapUtils = d.sourceMapUtils || globalRef.rendererIdePreviewSourceMap || (typeof require === 'function' ? (() => { try { return require('./renderer-ide-preview-source-map'); } catch (_e) { return null; } })() : null);
     const editorHost = d.editorHost || null;
     const getWorkspaceFsApi = typeof d.getWorkspaceFsApi === 'function' ? d.getWorkspaceFsApi : () => null;
     const getFileOperations = typeof d.getFileOperations === 'function' ? d.getFileOperations : () => null;
@@ -217,13 +222,16 @@
       }
     }
 
-    async function build(path, text) {
+    async function build(path, text, options = {}) {
       const seq = ++buildSeq;
       const outsideKey = outsideDocs()?.isOutsideKey(path) ? path : '';
+      const pick = options?.pick === true && !outsideKey && typeof sourceMapUtils?.annotateHtmlSource === 'function';
+      const annotated = pick ? sourceMapUtils.annotateHtmlSource(text, path) : null;
+      const inputHtml = annotated ? annotated.html : text;
       try {
         // An outside document resolves links against its own folder (linked CSS/JS are not loaded: known limit).
         const result = await assetsUtils.inlineLinkedAssets({
-          html: text,
+          html: inputHtml,
           path: outsideKey ? outsideDocs().describe(outsideKey)?.name || 'index.html' : path,
           readText: outsideKey ? async () => ({ ok: false, reason: 'unavailable' }) : readText,
           readDataUrl: outsideKey ? (assetPath) => outsideImage(outsideKey, assetPath) : readDataUrl,
@@ -231,7 +239,14 @@
         });
         // A slower, superseded build must not replace the current page's list.
         if (seq === buildSeq) dependencies = new Set(outsideKey ? [] : result.dependencies);
-        return { html: result.html, ...describeLinks(result) };
+        const sourceMap = annotated && typeof sourceMapUtils?.createSourceMap === 'function'
+          ? sourceMapUtils.createSourceMap({
+            htmlMap: annotated.htmlMap,
+            inlineStyles: annotated.inlineStyles,
+            cssSources: result.cssSources,
+          })
+          : null;
+        return { html: result.html, ...describeLinks(result), ...(sourceMap ? { sourceMap } : {}) };
       } catch (_error) {
         if (seq === buildSeq) dependencies = new Set();
         return { html: text, note: '', noteTitle: '' };
@@ -262,10 +277,20 @@
       body.appendChild(host);
       const entry = { host, path, handle: null, dead: false };
       pending = entry;
+      const pickCb = typeof callbacks.onPick === 'function' ? callbacks.onPick : null;
+      const sourceMap = callbacks.sourceMap || null;
       const handle = frameUtils.createHtmlArtifactFrame(host, html, {
         requestKey: path,
         sizing: 'fill',
         restoreScrollY: scroll.path === path ? scroll.y : undefined,
+        ...(pickCb ? {
+          pickCssRules: sourceMap?.iframeCssRules,
+          onPick: (rawPick) => {
+            if (entry !== current) return;
+            if (rawPick === null) { pickCb(null); return; }
+            pickCb(sourceMap?.resolvePick(rawPick) || { linked: false, element: rawPick.element || '', text: rawPick.text || '', container: null });
+          },
+        } : {}),
         onScroll: (y) => {
           if (entry === current) scroll = { path, y };
         },
@@ -309,7 +334,7 @@
         return {};
       }
       try {
-        const doc = new Parser().parseFromString(text, 'text/html');
+        const doc = new Parser().parseFromString(capStyleNesting(text), 'text/html');
         return {
           external_scripts: doc.querySelectorAll('script[src]').length,
           external_stylesheets: doc.querySelectorAll('link[rel~="stylesheet" i][href]').length,

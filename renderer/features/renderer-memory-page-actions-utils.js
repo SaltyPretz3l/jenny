@@ -8,8 +8,6 @@
   // Edit, Forget and the pending group stay in renderer-memory-actions-utils.js.
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const GENERAL_PROJECT_ID = 'project_general';
-  const OPEN_SOURCE_ATTEMPTS = 12;
-  const OPEN_SOURCE_RETRY_MS = 120;
 
   function createMemoryPageActions(deps) {
     const { state, getHubDom = () => ({}), helpers = {}, callbacks = {}, constants = {} } = deps || {};
@@ -19,9 +17,7 @@
       showShellErrorToast = () => {},
       dismissToast = () => {},
       toErrorMessage = (error) => String(error?.message || error || ''),
-      openSession = async () => {},
-      scrollMessageIntoView = () => false,
-      setTimeoutImpl = (fn, ms) => root.setTimeout(fn, ms),
+      openSessionAtMessage = (...args) => root.rendererChatCitationJumpUtils?.openSessionAtMessage(...args),
     } = callbacks;
     const {
       getApprovedMemoryById = () => null,
@@ -286,18 +282,10 @@
       if (!sessionId) return;
       const messageId = String(memory.source_message_ids?.[0] || '').trim();
       try {
-        await openSession(sessionId);
+        await openSessionAtMessage(sessionId, messageId);
       } catch (error) {
         toastError(error, jt('memory.page.sourceUnavailable', 'That chat can’t be opened.'), `why:${memoryId}`);
-        return;
       }
-      if (!messageId) return;
-      const attempt = (count) => {
-        if (disposed) return;
-        if (scrollMessageIntoView(messageId, { block: 'center', followLatest: false })) return;
-        if (count < OPEN_SOURCE_ATTEMPTS) setTimeoutImpl(() => attempt(count + 1), OPEN_SOURCE_RETRY_MS);
-      };
-      attempt(0);
     }
 
     function showMenu(memoryId, trigger) {

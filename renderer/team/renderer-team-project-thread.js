@@ -332,6 +332,11 @@
       const wire = writes.toWire(text, names.get(at.id) || new Map()); // the picked names as the host reads them: <@member_id>
       if ([...wire].length > TEXT_MAX) { st.note = jt('team.thread.tooLong', 'This reply is too long.'); draw(); return; }
       const ids = writes.tokenIds(wire).filter((id) => id.startsWith('member_')).slice(0, MENTIONS_MAX);
+      const uploads = replyFiles ? replyFiles.release(at.id) : null; // pictures held until now (JB-662)
+      if (uploads) {
+        if (await uploads && !st.disposed && st.root === at && drafts.get(at.id) === sent) await post();
+        return;
+      }
       if (replyFiles && replyFiles.blockReason(at.id)) return; // the box's hint says why (files still uploading, or one that failed)
       const first = isFirst();
       const files = replyFiles ? replyFiles.ids(at.id) : [];
@@ -446,6 +451,8 @@
         case 'reply': void post(); return;
         case 'bring': bring(); return;
         case 'attach': if (at && replyFiles) void replyFiles.pick(at.id); return;
+        case 'attach-markup': if (at && replyFiles) replyFiles.markUp(at.id, target.dataset.teamUpload, target); return;
+        case 'attach-start-over': if (at && replyFiles) replyFiles.startOver(at.id, target.dataset.teamUpload, target); return;
         case 'attach-remove': if (at && replyFiles) { replyFiles.remove(at.id, target.dataset.teamUpload); const box = q('.team-composer__input'); if (box && !box.disabled) box.focus(); } return;
         default:
       }

@@ -1,0 +1,66 @@
+/* Chats sidebar, while a search is on (row 278): a match inside a message is a Chats row that grows to
+ * hold two lines of the message. Loaded on the first use of the search box. */
+
+.chat-hit .chat-hit__open {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-4);
+  height: auto;
+  padding-block: var(--space-4);
+  padding-inline-end: var(--space-5);
+}
+
+.chat-hit__time {
+  color: var(--text-muted);
+  font-size: var(--font-size-caption);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.chat-hit__text,
+.chat-hit__where {
+  grid-column: 1 / -1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--font-size-footnote);
+  line-height: 1.45;
+}
+
+.chat-hit__text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+
+.chat-hit__where { white-space: nowrap; text-overflow: ellipsis; }
+
+.chat-hit mark,
+.session-row__title-text mark {
+  border-radius: var(--radius-xs);
+  background: var(--find-match-bg);
+  color: var(--text-primary);
+}
+
+/* A bookmark (row 278): its menu button takes the time's place in the first line. */
+.chat-hit--mark .session-row__menu { inset-block-start: var(--space-1); transform: none; }
+.chat-hit--mark:is(:hover, :focus-within) .chat-hit__time { opacity: 0; }
+
+/* One line above the names: what was not searched. */
+.chats-search-note {
+  margin: 0;
+  padding: var(--space-4);
+  color: var(--text-muted);
+  font-size: var(--font-size-footnote);
+  line-height: 1.45;
+}
+
+.chats-search-elsewhere { margin: var(--space-3) var(--space-1); }
+.chats-search-elsewhere .btn { min-height: 30px; }
+
+@media (forced-colors: active) {
+  .chat-hit mark,
+  .session-row__title-text mark { background: Mark; color: MarkText; }
+}

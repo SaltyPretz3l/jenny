@@ -107,14 +107,20 @@
       + (row.mine ? inv().actionButton({ label: jt('team.gpus.settings', 'Sharing settings'), plain: true, dataset: { 'team-tab-action': 'share-settings' } }) : '');
   }
 
-  // Opens Settings > Team and, once its page is drawn, brings the "Share this PC's GPU" switch into view.
-  function openShareSettings(openSettings) {
+  // Opens Settings > Team and, once its page is drawn, brings the "Share this PC's GPU" switch into view, set to `teamId`.
+  function openShareSettings(openSettings, teamId = '') {
     if (typeof openSettings !== 'function') return;
     openSettings('team');
     const doc = globalThis.document;
     let tries = 0;
     const look = () => {
-      const track = doc && doc.getElementById ? doc.getElementById('teamShareGpu') : null;
+      const byId = (id) => (doc && doc.getElementById ? doc.getElementById(id) : null);
+      const picker = byId('teamShareTeam');
+      if (picker && teamId && picker.value !== teamId && [...picker.options].some((option) => option.value === teamId)) {
+        picker.value = teamId;
+        picker.dispatchEvent(new doc.defaultView.Event('change', { bubbles: true })); // the page draws the switch again
+      }
+      const track = byId('teamShareGpu');
       if (track) {
         if (typeof track.scrollIntoView === 'function') track.scrollIntoView({ block: 'center' });
         if (typeof track.focus === 'function') track.focus({ preventScroll: true });

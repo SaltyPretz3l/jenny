@@ -179,7 +179,7 @@ def log_ollama_stream_terminal_gap(
 def _coerce_token_count(value: Any) -> int:
     try:
         parsed = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0
     return parsed if parsed > 0 else 0
 

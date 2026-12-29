@@ -102,6 +102,7 @@ test('JB-574: a console or a system tool is judged as one wherever it is and wha
   // JB-592: a renamed copy of a listed program, and any tool of the Windows folder.
   assert.deepEqual([built('autohotkey64.exe'), built('putty.exe'), built('python.exe')], ['never', 'view_only', 'never']);
   assert.equal(kind('C:\\Users\\x\\Tools\\Code.exe', { readOriginalName: () => 'python.exe' }), 'never', 'the stricter of its two names');
+  for (const name of ['mini_installer.exe', 'setup.exe', 'setup', 'unins000.exe', '7zs.sfx.exe', '7zsd.sfx', 'wextract.exe']) assert.equal(built(name), 'never', `an installer by its built name (JB-611): ${name}`);
   const windows = (name) => kind('C:\\Users\\x\\Tools\\notes.exe', { readOriginalName: () => name, isWindowsProgram: (asked) => asked !== 'mine.exe' });
   assert.deepEqual([windows('credwiz.exe'), windows('notepad.exe'), windows('mine.exe'), windows('electron.exe')], ['never', 'grantable', 'grantable', 'grantable']);
 });
@@ -130,6 +131,54 @@ test('JB-574: the name a program was built with is read from the file itself', {
     assert.equal(programOriginalName(copy), '');
   }
   assert.equal(programOriginalName(path.join(dir, 'missing.exe')), '');
+});
+
+// The smallest program file with one section and, when asked, one manifest.
+function programFile({ section = '.rsrc', manifest = '', behind = '' } = {}) {
+  const file = Buffer.alloc(1024);
+  file.write('MZ');
+  file.writeUInt32LE(64, 60);
+  file.write('PE\0\0', 64, 'latin1');
+  file.writeUInt16LE(1, 70); // sections
+  file.writeUInt16LE(224, 84); // optional header
+  file.writeUInt16LE(0x10b, 88);
+  if (manifest) file.writeUInt32LE(0x1000, 88 + 96 + 16);
+  file.write(section, 312, 'latin1');
+  for (const [at, value] of [[12, 0x1000], [16, 512], [20, 512]]) file.writeUInt32LE(value, 312 + at);
+  for (const [at, id, next] of [[0, 24, 24], [24, 1, 48], [48, 1033, 72]]) { // type, name, language
+    file.writeUInt16LE(1, 512 + at + 14);
+    file.writeUInt32LE(id, 512 + at + 16);
+    file.writeUInt32LE(next, 512 + at + 20);
+  }
+  file.writeUInt32LE(0x1000 + 96, 512 + 72);
+  file.writeUInt32LE(manifest.length, 512 + 76);
+  file.write(manifest, 512 + 96, 'latin1');
+  return Buffer.concat([file, Buffer.from(behind, 'latin1')]);
+}
+
+test('JB-630: an installer is known by how it was made, whatever it is called and though it names nothing', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'carrier-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const judged = (parts, index) => {
+    const file = path.join(dir, `app${index}.exe`);
+    fs.writeFileSync(file, programFile(parts));
+    return kind('C:\\Users\\x\\app.exe', { readOriginalName: () => programOriginalName(file) });
+  };
+  const installers = [{ manifest: '<assemblyIdentity name="Nullsoft.NSIS.exehead"/>' }, { manifest: '<assemblyIdentity name="JR.Inno.Setup"/>' },
+    { section: '.wixburn' }, { behind: '7z\xbc\xaf\x27\x1c' }, { behind: '\xef\xbb\xbf;!@Install@!UTF-8!' }, { behind: 'Rar!\x1a\x07\x01' },
+    // JB-654: more kits, and an archive that starts further on.
+    { manifest: '<description>InstallShield setup</description>' }, { manifest: 'UnZipSFX 6.00' }, { section: '_winzip_' },
+    { behind: `${'\0'.repeat(900)}7z\xbc\xaf\x27\x1c` }, { behind: '\0\0ISSetupStream' }, { behind: `${'x'.repeat(2 * 1024 * 1024)}ADVINSTSFX${'s'.repeat(9000)}` },
+    { manifest: Buffer.from('SquirrelTemp', 'utf16le').toString('latin1') },
+    // JB-668: kits by their own words, Qt's by its mark near the end, install4j by its files, and an archive far behind.
+    { manifest: 'BitRock InstallBuilder' }, { manifest: 'Install Creator' }, { manifest: 'Wise Installation Wizard' }, { manifest: 'Smart Install Maker' },
+    { behind: `data\xf8\x68\xd6\x99\x1c\x0a\x63\xc2${'s'.repeat(9000)}` }, { manifest: 'install4j', behind: 'x'.repeat(1024 * 1024) },
+    { behind: `${'\0'.repeat(3 * 1024 * 1024)}7z\xbc\xaf\x27\x1c` },
+    // JB-695: further still, and across the edge of two reads.
+    { behind: `${'\0'.repeat(20 * 1024 * 1024)}Rar!\x1a\x07\x01${'s'.repeat(90000)}` }, { behind: `${'\0'.repeat(8 * 1024 * 1024 - 3)}7z\xbc\xaf\x27\x1c${'s'.repeat(90000)}` }];
+  assert.deepEqual(installers.map(judged), installers.map(() => 'never'));
+  const others = [{}, { manifest: '<assemblyIdentity name="My.App"/>' }, { behind: 'PK\x03\x04' }, { manifest: 'install4j' }];
+  assert.deepEqual(others.map((parts, index) => judged(parts, index + 30)), others.map(() => 'grantable'));
 });
 
 test('an ordinary program is grantable and allows input', () => {

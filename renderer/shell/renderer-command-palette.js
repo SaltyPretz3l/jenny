@@ -336,6 +336,9 @@
       const ranked = query ? rankForQuery(query) : buildDefaultList();
       const cap = query ? MAX_ROW_CAP : DEFAULT_ROW_CAP;
       const entries = ranked.slice(0, cap);
+      const queryItem = query && itemProviders.queryItem ? itemProviders.queryItem(query) : null;
+      const offersMessages = Boolean(queryItem && inScope(queryItem));
+      if (offersMessages) entries.push({ item: queryItem, labelRanges: [], descriptionRanges: [] });
 
       _items = entries.map((entry) => entry.item);
       if (_activeIndex >= _items.length) _activeIndex = 0;
@@ -345,7 +348,7 @@
         entries,
         grouped,
         query,
-        totalCount: ranked.length,
+        totalCount: ranked.length + (offersMessages ? 1 : 0),
         scopeLabel: currentScope().label,
       });
       applyActiveHighlight();

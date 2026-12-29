@@ -8,7 +8,9 @@
  *   flicker. Offline the overlay says so and a drop adds nothing.
  * - At most 8 files a message; the rest are not added and a note under the chips says how many. A file over 4 MiB
  *   is added with its refusal and never sent. Uploads start at once, at most 3 at a time across the app (the host
- *   allows 4 per member), the rest "Waiting to upload".
+ *   allows 4 per member), the rest "Waiting to upload". A picture that can be marked up is held here until Send (`release`): the
+ *   host could read an uploaded one before it was covered (JB-662). Send waits for those uploads and goes on by itself; when one
+ *   fails, or a picture was added or marked up meanwhile, nothing is sent and the next press starts over.
  * - A chip: the picture (an object URL of its own bytes; png, jpeg, webp and gif only, made only for a file that
  *   will upload) or a file glyph, the name, a second line with the state in words, Retry where the approved table
  *   shows it, and ×. A file uploaded more than an hour ago is expired (one timer for the next expiry); so is every
@@ -21,6 +23,8 @@
  * - Row 223 L40: the Project Chat's files for Jenny use the same stashes, upload queue, states, expiry and chip markup
  *   (`createHeld`, `chipHtml`); a `route` swaps the upload and cancel calls and the types taken. A held list belongs to
  *   its team and chat, outside the view: at most 8 chats keep one, `forgetTeam` drops a team's.
+ * - Row 279, Mark up: a waiting PNG, JPEG or WebP can be covered before anyone sees it. Done puts a new entry with a new upload id
+ *   in its place, so the old upload and attachment id can never be sent; the original and the marks stay in memory for "Start over".
  * Names are text: escaped in markup, never part of a path, URL, selector or log. Nothing here reaches a log. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
@@ -43,6 +47,9 @@
   const PREVIEW_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
   const TYPE_PATTERN = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,63}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,63}$/;
   const CLOSE = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg>';
+  const MARK_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
+  // The desktop tray's pencil (renderer-sidebar-utils.js).
+  const PENCIL = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19h4L19 9l-4-4L5 15z"/><path d="m13 7 4 4"/></svg>';
   const CLIP = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 7.6 8.1 12.5a3.2 3.2 0 0 1-4.6-4.6l5.3-5.3a2.1 2.1 0 0 1 3 3L6.6 10.8a1.1 1.1 0 0 1-1.5-1.5l4.6-4.6"/></svg>';
 
   const stashes = new Map(); // team|channel|thread -> { files: [], notAdded: 0, listeners: Set }
@@ -60,14 +67,30 @@
   function urls() { return globalThis.URL || null; }
 
   function stashOf(key) {
-    if (!stashes.has(key)) stashes.set(key, { key, files: [], notAdded: 0, listeners: new Set() });
+    if (!stashes.has(key)) stashes.set(key, { key, files: [], notAdded: 0, listeners: new Set(), waiters: [] });
     return stashes.get(key);
   }
   // A stash with nothing in it and no composer showing it goes.
   function prune(stash) {
     if (!stash.files.length && !stash.notAdded && !stash.listeners.size && stashes.get(stash.key) === stash) stashes.delete(stash.key);
   }
-  function tell(stash) { for (const listener of [...stash.listeners]) listener(); }
+  function tell(stash) { for (const listener of [...stash.listeners]) listener(); settle(stash); }
+  const underWay = (file) => file.state === 'waiting' || file.state === 'uploading';
+  // Send waits until nothing uploads any more; it goes on only when every file is ready.
+  function settle(stash) {
+    if (!stash.waiters.length || stash.files.some(underWay)) return;
+    const ready = stashes.get(stash.key) === stash && stash.files.every((file) => file.state === 'ready');
+    for (const resolve of stash.waiters.splice(0)) resolve(ready);
+  }
+  // Uploads the held pictures. Null when there is none, else a promise: whether every file is ready to go.
+  function releaseIn(stash) {
+    const held = stash.files.filter((file) => file.state === 'held');
+    if (!held.length) return null;
+    const done = new Promise((resolve) => { stash.waiters.push(resolve); });
+    for (const file of held) enqueue(file);
+    tell(stash);
+    return done;
+  }
 
   // ------------------------------------------------------------ names and types
 
@@ -141,6 +164,12 @@
     schedule();
   }
 
+  // A picture that can still be covered waits for Send; anything else uploads now.
+  function place(file) {
+    if (canMark(file)) file.state = 'held';
+    else enqueue(file);
+  }
+
   // ------------------------------------------------------------ the hour's expiry
 
   function armExpiry() {
@@ -175,6 +204,12 @@
     file.url = '';
     file.blob = null;
     file.bytes = null;
+    file.original = null;
+    file.marks = null;
+  }
+  const nextUploadId = () => 'up' + Date.now().toString(36) + (seq += 1);
+  function showPicture(file) {
+    try { file.url = urls().createObjectURL(file.blob); } catch { file.url = ''; }
   }
 
   // Why a file is refused before anything is read: empty (a folder reads as empty), over 4 MiB, or no bytes.
@@ -192,7 +227,7 @@
       const declared = String(item.type || '').toLowerCase();
       const picture = PREVIEW_TYPES.has(declared);
       const size = Number(item.size) || (item.bytes ? item.bytes.byteLength : 0);
-      const file = { uploadId: 'up' + Date.now().toString(36) + (seq += 1), teamId: where.teamId, channelId: where.channelId, stash,
+      const file = { uploadId: nextUploadId(), teamId: where.teamId, channelId: where.channelId, stash,
         name: nameOf(item, picture, declared), type: typeOf(declared), size, blob: item.blob || null, bytes: item.bytes || null,
         url: '', state: 'waiting', error: null, attachment: null, uploadedAt: 0, removed: false, picture, route: where.route || null };
       const refused = (where.route && where.route.refuse(declared, size)) || refusal(item, size);
@@ -208,10 +243,10 @@
         // One backing copy: picked bytes move into the Blob the chip shows, and upload and Retry read that Blob.
         try {
           if (!file.blob) { file.blob = new Blob([file.bytes], { type: declared }); file.bytes = null; }
-          file.url = urls().createObjectURL(file.blob);
+          showPicture(file);
         } catch { file.url = ''; }
       }
-      enqueue(file);
+      place(file);
     }
     tell(stash);
     return taken.length;
@@ -222,12 +257,74 @@
   function lineOf(file) {
     if (file.state === 'uploading') return { text: jt('team.attach.uploading', 'Uploading…'), tone: 'busy' };
     if (file.state === 'waiting') return { text: jt('team.attach.waiting', 'Waiting to upload'), tone: 'busy' };
+    if (file.state === 'held') return { text: jt('team.attach.held', 'Uploads when you send') };
     if (file.state === 'expired') return { text: jt('team.attach.expired', 'Waited more than an hour, so the team server let it go. Attach it again.'), tone: 'danger', retry: canUpload(file) };
     if (file.state === 'failed') return { text: words.uploadErrorText(file.error), tone: 'danger', retry: words.uploadRetry(file.error) };
     return { text: jt('team.attach.meta', '{type} · {size}', { type: files.typeWord(file.type, file.name), size: files.sizeText(file.size) }) };
   }
+  // ------------------------------------------------------------ mark up (row 279)
+
+  // A picture the host refused for good has no pencil; one that can upload again does.
+  function canMark(file) {
+    return Boolean(file.blob && MARK_TYPES.has(file.type) && globalThis.rendererPictureMarkupController?.markUpBlob
+      && (file.state !== 'failed' || words.uploadRetry(file.error)));
+  }
+  function sayUnused(sent) {
+    globalThis.rendererSuggestedChangesHost?.showToastMessage?.(sent
+      ? jt('team.attach.markupSent', 'That picture had already been sent without your marks.')
+      : jt('team.attach.markupGone', 'That picture is no longer attached, so your marks were not used.'),
+    { tone: 'warning', dedupeKey: 'picture-markup' });
+  }
+  // The tray is redrawn with each change: a chip's button is found by its id, its Remove when it has no `action` button.
+  function focusChip(scope, attr, uploadId, action = 'attach-markup') {
+    const find = (name) => scope.querySelector('[data-' + attr + '="' + name + '"][data-team-upload="' + uploadId + '"]');
+    (find(action) || find('attach-remove'))?.focus();
+  }
+  // A new entry at the same place with its own upload id. The old one is let go first, so its upload and its attachment id are
+  // never sent. `replaced` holds the ids a post still out may carry (`clearSentFrom`).
+  function swap(old, picture, kept) {
+    const { stash } = old;
+    const next = { ...old, uploadId: nextUploadId(), name: picture.name, type: picture.type, size: picture.size, blob: picture.blob, bytes: null,
+      url: '', state: 'waiting', error: null, attachment: null, uploadedAt: 0, said: '', retrying: false, original: null, marks: null, ...kept,
+      replaced: [...(old.replaced || []), ...(old.attachment ? [old.attachment.id] : [])] };
+    const at = stash.files.indexOf(old);
+    forget(old);
+    stash.files[at] = next;
+    showPicture(next);
+    place(next);
+    tell(stash);
+    armExpiry();
+    return next;
+  }
+  // `control`: the chip's pencil; `attr` as in `chipHtml`. The editor always opens on the original, with the marks put back.
+  function markUpIn(stash, uploadId, control, attr) {
+    let file = stash.files.find((f) => f.uploadId === uploadId);
+    if (!file || !canMark(file)) return;
+    const opened = file;
+    const original = opened.original || { blob: opened.blob, name: opened.name, type: opened.type, size: opened.size };
+    const there = () => stashes.get(stash.key) === stash && stash.files.includes(file);
+    const doc = control.ownerDocument;
+    void globalThis.rendererPictureMarkupController.markUpBlob({ blob: original.blob, name: original.name, mimeType: original.type,
+      marks: opened.marks || [], maxBytes: MAX_BYTES, contextNode: control, isShown: there,
+      onDone: (made) => {
+        if (!there()) { sayUnused(opened.sent); return; }
+        if (made) file = swap(file, { blob: made.blob, name: made.name, type: made.mimeType, size: made.blob.size }, { original, marks: made.marks });
+        else if (file.original) file = swap(file, original);
+      },
+      onClose: () => focusChip(doc, attr, file.uploadId) });
+  }
+  function startOverIn(stash, uploadId, control, attr) {
+    const file = stash.files.find((f) => f.uploadId === uploadId);
+    if (!file || !file.original) return;
+    const doc = control.ownerDocument;
+    const next = swap(file, file.original);
+    focusChip(doc, attr, next.uploadId);
+  }
+
+  // ------------------------------------------------------------ one chip
+
   // One chip. `o.attr` names the data attribute of its buttons (a #team composer's `team-composer`; the Project Chat's `project-action`),
-  // `o.retry === false` leaves out Retry.
+  // `o.retry === false` leaves out Retry; `o.markUp` adds the pencil and Start over, for a view that routes their clicks.
   function chipHtml(file, o = {}) {
     const attr = o.attr || 'team-composer';
     const line = lineOf(file);
@@ -235,12 +332,25 @@
       ? '<img class="attachment-chip-preview" src="' + escapeHtml(file.url) + '" alt="">'
       : '<span class="team-staged__glyph" aria-hidden="true">' + files.FILE_GLYPH + '</span>';
     const remove = jt('team.attach.remove', 'Remove {name}', { name: file.name });
+    const data = (action) => ({ [attr]: action, 'team-upload': file.uploadId });
+    let startOver = '';
+    let pencil = '';
+    if (o.markUp && file.original) {
+      const label = jt('team.attach.startOver', 'Start over');
+      startOver = chipButton({ plain: true, className: 'team-staged__retry', domId: 'team-start-over-' + file.uploadId, label,
+        ariaLabel: label + ' ' + file.name, title: label + ' ' + file.name, dataset: data('attach-start-over') });
+    }
+    if (o.markUp && canMark(file)) {
+      const label = file.marks ? jt('team.attach.markupChange', 'Marked up. Change {name}', { name: file.name }) : jt('team.attach.markup', 'Mark up {name}', { name: file.name });
+      pencil = chipButton({ plain: true, className: 'team-staged__markup', domId: 'team-markup-' + file.uploadId, ariaLabel: label, title: label,
+        dataset: { ...data('attach-markup'), ...(file.marks ? { changed: 'true' } : {}) }, trustedHtml: PENCIL });
+    }
     return '<div class="attachment-chip attachment-chip-image" data-team-upload="' + escapeHtml(file.uploadId) + '">' + preview
       + '<span class="attachment-chip-copy"><span class="attachment-chip-name" dir="auto" title="' + escapeHtml(file.name) + '">' + chipText.nameHtml(file.name) + '</span>'
       + '<span class="attachment-chip-meta"' + (line.tone ? ' data-tone="' + line.tone + '"' : '') + '>' + escapeHtml(line.text)
       + (line.retry && o.retry !== false ? chipButton({ plain: true, className: 'team-staged__retry', label: jt('team.attach.retry', 'Retry'),
         ariaLabel: jt('team.attach.retry', 'Retry') + ' ' + file.name, title: jt('team.attach.retry', 'Retry') + ' ' + file.name, dataset: { [attr]: 'attach-retry', 'team-upload': file.uploadId } }) : '')
-      + '</span></span>'
+      + startOver + '</span></span>' + pencil
       + chipButton({ plain: true, className: 'attachment-chip-remove', ariaLabel: remove, title: remove, dataset: { [attr]: 'attach-remove', 'team-upload': file.uploadId }, trustedHtml: CLOSE })
       + '</div>';
   }
@@ -263,7 +373,10 @@
   const idsOf = (stash) => stash.files.filter((f) => f.state === 'ready').map((f) => f.attachment.id);
   function clearSentFrom(stash, sent) {
     const gone = new Set(sent);
-    for (const file of stash.files.filter((f) => f.attachment && gone.has(f.attachment.id))) forget(file);
+    // Marked up after the post left with the first picture: the covered copy is not kept for a second message.
+    const late = stash.files.filter((f) => f.replaced?.some((id) => gone.has(id)));
+    for (const file of stash.files.filter((f) => late.includes(f) || (f.attachment && gone.has(f.attachment.id)))) { file.sent = true; forget(file); }
+    if (late.length) sayUnused(true);
     stash.files = stash.files.filter((f) => !f.removed);
     stash.notAdded = 0;
     tell(stash);
@@ -312,8 +425,11 @@
       add(items) { const mine = cur(); if (mine) addTo(mine, where, items); },
       remove(uploadId) { const mine = cur(); if (mine) removeFrom(mine, uploadId); },
       retry(uploadId) { const mine = cur(); if (mine) retryIn(mine, uploadId); },
+      markUp(uploadId, control, attr) { const mine = cur(); if (mine) markUpIn(mine, uploadId, control, attr); },
+      startOver(uploadId, control, attr) { const mine = cur(); if (mine) startOverIn(mine, uploadId, control, attr); },
       files() { const mine = cur(); return mine ? mine.files : []; },
       ids() { const mine = cur(); return mine ? idsOf(mine) : []; },
+      release() { const mine = cur(); const wait = mine && releaseIn(mine); return wait ? wait.then((ready) => ready && live) : null; },
       clearSent(sent) { const mine = cur(); if (mine) clearSentFrom(mine, sent); },
       detach() { if (!live) return; live = false; stash.listeners.delete(listener); prune(stash); },
       discard() { live = false; dropStash(key); heldKeys.delete(key); },
@@ -361,8 +477,14 @@
       const tray = q('.team-staged');
       const note = q('.team-staged__note');
       if (tray) {
-        const html = list().map((file) => chipHtml(file)).join('');
-        if (html !== lastTray) { tray.innerHTML = html; lastTray = html; }
+        const html = list().map((file) => chipHtml(file, { markUp: true })).join('');
+        if (html !== lastTray) {
+          const active = tray.ownerDocument.activeElement;
+          const held = active && tray.contains(active) ? active.dataset : null; // an upload's redraw keeps the chip button focused
+          tray.innerHTML = html;
+          lastTray = html;
+          if (held) focusChip(tray, 'team-composer', held.teamUpload, held.teamComposer);
+        }
         tray.hidden = !list().length;
       }
       if (note) {
@@ -485,13 +607,14 @@
       const all = list();
       if (!all.length) return '';
       if (!ctx().online) return jt('team.attach.blockOffline', 'Files need the team online. Remove them to send the text now.');
-      const pending = all.filter((f) => f.state === 'waiting' || f.state === 'uploading').length;
+      const pending = all.filter(underWay).length;
       if (pending) return jtn('team.attach.blockWaiting', pending, {}, 'Waiting for {count} file to finish uploading', 'Waiting for {count} files to finish uploading');
       if (all.some((f) => f.state === 'failed')) return jt('team.attach.blockFailed', 'Remove or retry the files that did not upload');
       if (all.some((f) => f.state === 'expired')) return jt('team.attach.blockExpired', 'Attach the expired file again, or remove it');
       if (!hasWords) return jt('team.attach.blockWords', 'Add a few words to send these files');
       return '';
     }
+    const release = () => releaseIn(stash);
     // The posted files, in chip order.
     const ids = () => idsOf(stash);
     // After a post: the files it carried go; one added while it was out stays.
@@ -511,6 +634,8 @@
       if (action === 'attach') { void pick(); return true; }
       if (action === 'attach-remove') { remove(control.dataset.teamUpload); return true; }
       if (action === 'attach-retry') { retry(control.dataset.teamUpload); return true; }
+      if (action === 'attach-markup') { markUpIn(stash, control.dataset.teamUpload, control, 'team-composer'); return true; }
+      if (action === 'attach-start-over') { startOverIn(stash, control.dataset.teamUpload, control, 'team-composer'); return true; }
       return false;
     }
 
@@ -545,13 +670,15 @@
       depth = 0;
     }
 
-    return { buttonHtml, trayHtml, mount, unmount, refresh: draw, blockReason, ids, clearSent, markExpired, onPaste, onClick };
+    return { buttonHtml, trayHtml, mount, unmount, refresh: draw, blockReason, release, ids, clearSent, markExpired, onPaste, onClick };
   }
 
   // Team switch and teardown: every waiting file is forgotten, its object URL revoked, the timer cleared.
   function disposeAll() {
     for (const stash of stashes.values()) { for (const file of stash.files) forget(file); stash.files.length = 0; stash.listeners.clear(); }
+    const gone = [...stashes.values()];
     stashes.clear();
+    gone.forEach(settle);
     queue.length = 0;
     clearTimeout(expiryTimer);
     expiryTimer = null;
@@ -563,6 +690,7 @@
       for (const file of stash.files) forget(file);
       stash.files.length = 0;
       stashes.delete(key);
+      settle(stash);
     }
     armExpiry();
   }

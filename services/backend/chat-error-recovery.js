@@ -148,6 +148,10 @@ const RECOVERY_COPY = Object.freeze({
     title: 'Model was still switching',
     hint: 'Another model load was still running when this turn started. Retry the turn.',
   }),
+  vram_in_use: Object.freeze({
+    title: 'Not enough free GPU memory',
+    hint: 'Close the programs that use the GPU, or choose a smaller model, then retry the turn.',
+  }),
   model_files_missing: Object.freeze({
     title: 'This model cannot start',
     hint: 'Its file or its llama-server build was not found. Open Settings › Models to choose one, then retry.',
@@ -260,7 +264,7 @@ function recoveryCopyKey(recoveryClass, errorPayload, terminalSubcode = '') {
     return 'provider_rate_limited';
   }
   if (recoveryClass === 'provider' && errorPayload?.category === 'model_busy') {
-    return 'model_busy';
+    return errorPayload.reason === 'vram_in_use' ? 'vram_in_use' : 'model_busy';
   }
   if (recoveryClass === 'provider' && isModelFilesMissing(errorPayload)) {
     return /\bllama_server_bad_argument\b/.test(String(errorPayload.message)) ? 'model_bad_argument' : 'model_files_missing';

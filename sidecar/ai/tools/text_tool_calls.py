@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from typing import Any, Iterable
 
 from .inband_parser import _build_tool_call_from_dict
+from .models import provider_tool_name
 
 # Markdown code is matched first so a call shown inside it is skipped whole.
 # A tool name is short; the bound keeps a run of unclosed openers linear.
@@ -87,10 +88,12 @@ def recognized_tool_names(tool_contract: Any) -> frozenset[str]:
     earlier turn still writes its call as text (2026-11-03: sessions_list in the
     primary chat). Recognized, it is recovered to dispatch, where the model reads
     that it is unavailable, or stripped at the cap, instead of leaking as markup.
+    A long name counts in the short form the provider was sent, too.
     """
     from sidecar.ai.tools.catalog import builtin_tool_names
 
-    return frozenset(contract_tool_names(tool_contract)) | builtin_tool_names()
+    offered = frozenset(contract_tool_names(tool_contract))
+    return offered | {provider_tool_name(name) for name in offered} | builtin_tool_names()
 
 
 def _unframe(value: str) -> str:

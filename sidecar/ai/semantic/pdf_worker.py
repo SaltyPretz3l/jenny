@@ -101,9 +101,18 @@ def _run_child(raw: bytes) -> bytes | None:
             kill()
             process.wait()
             stdout.close()
-    if expired.is_set():
+    # The timer can fire just after the child ended well; a cut answer never parses (JB-615).
+    if expired.is_set() and not (complete and _is_whole(answer)):
         raise subprocess.TimeoutExpired(command, PDF_CHILD_TIMEOUT_SECONDS)
     return answer if complete else None
+
+
+def _is_whole(answer: bytes) -> bool:
+    try:
+        json.loads(answer)
+    except (ValueError, RecursionError):
+        return False
+    return True
 
 
 def _decode_answer(payload: bytes, sha256: str) -> ExtractResult:

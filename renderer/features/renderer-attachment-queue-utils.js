@@ -144,6 +144,7 @@
     const pictureFit = () => windowRef.rendererComposerVisionGate || globalThis.rendererComposerVisionGate || null;
 
     function releasePaths(entries) {
+      markup()?.drop(entries); // row 279: a marked-up picture's original goes with it
       const paths = filterReleasableAssetPaths(entries.map((entry) => String(entry?.assetPath || '').trim()).filter(Boolean));
       if (paths.length && windowRef.jennyShell?.attachments?.releaseAssets) windowRef.jennyShell.attachments.releaseAssets(paths).catch(() => {});
     }
@@ -176,6 +177,7 @@
             }, { session_id: target || '' });
             const still = !disposed && readQueue(target).some((item) => item?.id === entry.id);
             if (still) writeQueue(target, readQueue(target).map((item) => (item?.id === entry.id ? saved : item)));
+            if (still) markup()?.follow(entry.id, saved.id); // row 279: Mark up goes on with the copy
             releasePaths([still ? entry : saved]);
           } catch (error) {
             failed += 1;
@@ -191,6 +193,17 @@
           { tone: 'warning', source: TOAST_SOURCE.attachments, dedupeKey: `${TOAST_SOURCE.attachments}:smaller` });
       }
       renderAttachmentSurfaces(target);
+    }
+
+    // Row 279, Mark up: the waiting picture with this id, and one picture put in another's place.
+    const markup = () => windowRef.rendererPictureMarkupController || null;
+    const queuedPicture = (id, sessionId) => readQueue(sessionId || undefined).find((entry) => entry?.kind === 'image' && entry.id === id) || null;
+    function swapPicture(id, next, sessionId) {
+      const target = sessionId || undefined;
+      if (disposed || !queuedPicture(id, target)) return false;
+      writeQueue(target, readQueue(target).map((entry) => (entry?.id === id ? next : entry)));
+      renderAttachmentSurfaces(target);
+      return true;
     }
 
     // Every program pastes a picture as "image.png": it is named "Picture N" instead, N past the chat's others, so
@@ -432,7 +445,7 @@
     }
 
     // Lazy feature modules and the tray's own listeners reach the composer through this one object (windowRef.rendererComposerPictures).
-    const pictures = Object.freeze({ resolveVision: resolveActiveVision, attachPicture, pastedPictureName, makePicturesSmaller, removeUnfittingPictures });
+    const pictures = Object.freeze({ resolveVision: resolveActiveVision, attachPicture, pastedPictureName, makePicturesSmaller, removeUnfittingPictures, queuedPicture, swapPicture });
     try { windowRef.rendererComposerPictures = pictures; } catch (_error) { /* a frozen test window */ }
 
     // dragenter and dragover both call this many times a second; only a change of drop state renders.

@@ -94,6 +94,26 @@ test('hosted run_command uses the injected worker broker and foreground contract
   });
 });
 
+test('a hosted command that did not succeed says how it ended', async () => {
+  const input = { command: 'work', timeout_seconds: 5 };
+  const run = async (ended) => {
+    const binding = hostedBinding(path.join(WORKSPACE, 'projects', 'alpha'));
+    require('../services/backend/hosted-command-bridge').noteHostedRunCommandApproval(binding, {
+      tool_name: 'run_command', tool_call_id: 'call-1', tool_input: input });
+    const broker = { status: () => ({ available: true }), async execute(_input, context) {
+      await context.beforeAdmission();
+      return { stdout: 'some', stderr: '', success: false, cleanup_confirmed: true, exit_code: null, ...ended };
+    } };
+    const result = await executeElectronToolRequest(hostedService(broker), {
+      params: { tool_name: 'run_command', tool_call_id: 'call-1', plan_mode: false, read_only: false, arguments: input, request_id: 'stream-1' },
+      sessionId: 'session-1', streamId: 'stream-1', executionAuthority: binding });
+    return result.output;
+  };
+  assert.equal(await run({ status: 'completed', exit_code: 2 }), 'some\n[exit code 2]');
+  assert.equal(await run({ status: 'timed_out' }), 'Stopped after 5 s, its time limit.\nsome');
+  assert.match(await run({ status: 'completed', exit_code: 137 }), /ran out of memory.*\nsome\n\[exit code 137\]$/u);
+});
+
 test('hosted run_command rejects background and malformed cwd arguments', async () => {
   const broker = { status: () => ({ available: true }), execute: async () => {
     throw new Error('must not execute malformed arguments');

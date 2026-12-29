@@ -133,6 +133,19 @@ test('the progressive model caps ordinary history and full-history search determ
   assert.equal(search.capped, true);
 });
 
+test('500 chats render inside the budget with a search on, and an answer rebuilds no row that did not change', () => {
+  const harness = createControllerHarness({ sessions: buildSessions(500) });
+  harness.domRefs.searchInput.value = 'chat';
+  const startedAt = performance.now();
+  harness.controller.renderNow();
+  assert.ok(performance.now() - startedAt < 1500, 'a first search render has a wide ceiling: it only catches a quadratic one');
+  const open = harness.domRefs.conversationGroups.querySelector('[data-session-open]');
+  harness.controller.renderNow();
+  assert.equal(harness.domRefs.conversationGroups.querySelector('[data-session-open]'), open);
+  harness.controller.dispose();
+  harness.dom.window.close();
+});
+
 test('search normalizes absent fields and pending deletes do not inflate archive counts', () => {
   const sessions = [
     { id: 'blank', title: undefined, last_message_preview: null, archived_at: null },

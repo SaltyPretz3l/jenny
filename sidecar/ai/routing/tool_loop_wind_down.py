@@ -22,6 +22,7 @@ from sidecar.ai.routing.budget_stop_details import (
     budget_stop_details,
     fallback_sentence,
 )
+from sidecar.ai.routing.tool_call_canonicalization import restore_offered_tool_names
 from sidecar.ai.routing.wind_down_evidence import wind_down_evidence_note
 
 logger = logging.getLogger("sidecar.ai.routing.tool_loop")
@@ -92,13 +93,17 @@ def recover_text_tool_calls(loop: Any, result: Any) -> Any:
     prose, calls = _tl_hub.text_tool_calls.strip_text_tool_calls(str(result.content or ""), names)
     if not calls or not all(call.complete for call in calls):
         return result
-    tool_calls = tuple(
+    written = tuple(
         _tl_hub.ToolCallRequest(
             tool_id=call.name,
-            arguments=_typed_text_arguments(loop, call.name, call.arguments),
+            arguments=call.arguments,
             call_id=f"text_{call.name}_{uuid4().hex[:10]}",
         )
         for call in calls
+    )
+    tool_calls = tuple(
+        replace(call, arguments=_typed_text_arguments(loop, call.tool_id, call.arguments))
+        for call in restore_offered_tool_names(written, [{"name": name} for name in names])
     )
     _tl_hub.log_event(
         logger,
@@ -275,7 +280,7 @@ def wind_down_response(
         )
         loop.streamed_event_types.update(streamed_generation_types)
         loop.usage_totals = _tl_hub._merge_generation_usage(loop.usage_totals, result.usage)
-        loop.runtime.report_generation_usage(loop.usage_totals, result.usage)
+        loop.runtime.report_generation_usage(loop.usage_totals, result.usage, loop.kernel._config)
         response_text = _tl_hub.finalize_visible_reply(
             result.content, request_id=loop.request_id, session_id=loop.session_id
         ).strip()

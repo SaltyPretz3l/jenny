@@ -103,6 +103,7 @@ const NON_FEATURE_STATE_REASONS = new Set([
   'performance_telemetry_updated',
   'primary_chat_updated',
   'api_providers_updated',
+  'wikipedia_settings_updated',
 ]);
 
 function shouldBroadcastFeatureState(reason, reasons) {

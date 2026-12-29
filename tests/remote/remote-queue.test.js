@@ -99,6 +99,8 @@ test('messages wait in order, are rewritten and taken back, and the rest are sen
   assert.equal(readRuns(h.service, h.sessionId).work, null, 'a waiting message is not the run that Pause acts on');
   assert.deepEqual(h.pushes[0], { session_ids: [h.sessionId], queue_changed: true });
   assert.equal(h.noted.length, 3);
+  const shown = h.service.runtimeApplicationService.getWork({ work_id: first.work_id }).work;
+  assert.deepEqual([shown.prompt_preview, shown.waiting_text], ['one', 'one'], 'the desktop shows its words too (LMS-06)');
 
   const edited = await h.handlers['chat.queue_edit'](ACTOR, {
     session_id: h.sessionId, work_id: second.work_id, expected_revision: h.queue()[1].revision, text: 'two, better',

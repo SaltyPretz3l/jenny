@@ -146,6 +146,11 @@ def open_archive(path: str) -> tuple[zipfile.ZipFile, dict[str, str]]:
     if len(entries) > MAX_ZIP_ENTRIES:
         archive.close()
         raise ExcelRefused("Excel workbook has too many archive entries")
+    # Only these two are read in bounded pieces; Excel itself writes nothing else.
+    readable = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+    if any(entry.compress_type not in readable for entry in entries):
+        archive.close()
+        raise ExcelRefused("Excel workbook uses an unsupported compression method")
     declared = sum(int(entry.file_size) for entry in entries)
     if declared > MAX_UNCOMPRESSED_BYTES:
         archive.close()

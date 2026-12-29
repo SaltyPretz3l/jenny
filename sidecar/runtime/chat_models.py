@@ -41,6 +41,7 @@ class RuntimeHelperWrite:
     kind: str  # "worktree" | "shared"
     branch: str
     parent_dirty: bool
+    commands: bool = False  # row 286: it may run foreground commands in its own worktree
 
 
 @dataclass(frozen=True)
@@ -57,6 +58,7 @@ class RuntimeHelper:
     specialist: RuntimeHelperSpecialist | None = None  # row 257 Wave 5: None: an ordinary helper
     fork: bool = False  # row 257 Wave 6: its history starts with a copy of the chat
     peers: bool = False  # row 257 Wave 6: it may message the other helpers of its run
+    web: bool = False  # row 286: it only reads, and may search and read the web
 
 
 @dataclass(frozen=True)

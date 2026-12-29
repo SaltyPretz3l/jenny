@@ -90,6 +90,8 @@
       id: 'tools',
       group: 'jenny',
       label: jt('settings.sections.tools.title', 'Tools'),
+      keywords: [jt('settings.sections.tools.keywords.wikipedia', 'wikipedia'), jt('settings.sections.tools.keywords.zim', 'zim'),
+        jt('settings.sections.tools.keywords.kiwix', 'kiwix'), jt('settings.sections.tools.keywords.offlineWikipedia', 'offline wikipedia')],
     },
     {
       // Skill folders (the merged skills section) and standalone MCP servers.

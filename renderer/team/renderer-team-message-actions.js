@@ -42,6 +42,7 @@
   function fallback() { return globalThis.rendererTeamContextFallback || (typeof require === 'function' ? require('./renderer-team-context-fallback') : null); }
   function jenny() { return globalThis.rendererTeamChannelJenny || (typeof require === 'function' ? require('./renderer-team-channel-jenny') : null); }
   const ticketLinks = () => globalThis.rendererTeamTicketLinks || (typeof require === 'function' ? require('./renderer-team-ticket-links') : null); // row 272
+  const bookmarks = () => globalThis.rendererTeamBookmarks || (typeof require === 'function' ? require('./renderer-team-bookmarks') : null);
   const teamModal = () => globalThis.rendererTeamModal || (typeof module === 'object' && module.exports ? require('./renderer-team-modal') : null);
   function isTextField(el) { return Boolean(el && (el.isContentEditable || /^(TEXTAREA|INPUT|SELECT)$/.test(el.tagName))); }
 
@@ -57,6 +58,8 @@
     const notes = new Map(); // 'msg:<id>' or 'entry:<id>' -> words of the last refusal there
     const asking = new Set(); // message ids with chatAskJenny in flight
 
+    const win = root.ownerDocument.defaultView;
+    let marksRead = false; // bookmarks are read with the first message drawn, never before there is one
     const shown = () => (list ? list() : chat.timeline(teamId, channelId).list);
     const messageOf = (id) => shown().find((m) => m.id === id) || null;
     const rowOf = (id) => rows.rowOf(root, id);
@@ -178,6 +181,7 @@
 
     // What the timeline draws for a message row: { sig, edit, chips, pin, facts, foot, acts, after, versionsOpen }.
     function parts(message, related, c, extra = {}) {
+      if (!marksRead) { marksRead = true; void bookmarks()?.refresh(win); }
       if (confirm) syncModal();
       if (editing && editing.id === message.id) return { sig: 'edit', edit: editHtml(), foot: '', acts: '', after: '', versionsOpen: false };
       const mark = marks.parts(message, c);
@@ -369,9 +373,9 @@
       return true;
     }
 
-    function copyBody(id, asMarkdown) {
-      const message = messageOf(id);
-      if (!message || message.deleted) return false;
+    // The text Copy takes (also the bookmark's excerpt): as written, or as the row shows it, mentions as names.
+    function bodyText(message, asMarkdown) {
+      const id = message.id;
       const c = ctx();
       let text = chatWrites.toDisplay(message.text, c.knownName, new Map());
       if (!asMarkdown) {
@@ -382,7 +386,20 @@
           text = chatWrites.toDisplay(clone.textContent || '', c.knownName, new Map()).trim() || text.trim();
         } else text = text.trim();
       }
-      return writeClip(text, jt('team.conv.copied', 'Copied'));
+      return text;
+    }
+    function copyBody(id, asMarkdown) {
+      const message = messageOf(id);
+      if (!message || message.deleted) return false;
+      return writeClip(bodyText(message, asMarkdown), jt('team.conv.copied', 'Copied'));
+    }
+
+    // Private bookmarks (renderer-team-bookmarks.js): any saved message, for readers and offline too.
+    function bookmarkItem(message, c) {
+      if (message.deleted || !Number.isSafeInteger(message.seq) || message.seq < 1) return null;
+      const channel = message.channel_id || channelId;
+      return bookmarks()?.menuItem(win, teamId, { target: { channel_id: channel, seq: message.seq, message_id: message.id, root_id: message.thread_root_id || null },
+        messageAt: message.created_at, text: () => bodyText(message, false), where: () => (typeof c.channelTitleOf === 'function' ? c.channelTitleOf(channel) : c.channelTitle) }, sayCopied) || null;
     }
 
     async function copyWithSource(id, selected = null) {
@@ -442,6 +459,8 @@
         { label: jt('team.message.copyWithSource', 'Copy with source'), value: 'copy-source', action: () => { void copyWithSource(id); } },
       );
       if (!message.deleted && !c.direct && !inThread) items.push(pinItem(message, c));
+      const bookmark = bookmarkItem(message, c);
+      if (bookmark) items.push(bookmark);
       if (canEdit(message, c)) items.push({ label: jt('team.acts.edit', 'Edit'), value: 'edit', shortcutHint: 'E', action: () => { openEdit(id); } });
       if (canDelete(message, c)) items.push({ label: jt('team.acts.delete', 'Delete'), value: 'delete', shortcutHint: 'Del', shortcutKeys: 'Delete', action: () => { askDelete(id); } });
       if (!inThread) items.push({ label: jt('team.acts.unread', 'Mark unread'), value: 'unread', action: () => { void markUnread(id); } });

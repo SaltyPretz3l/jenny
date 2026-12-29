@@ -118,7 +118,15 @@ def test_review_bypasses_are_named(root: Path, command: str, expected: str) -> N
     assert find_out_of_root_argument(command, root=str(root), windows=True) == expected
 
 
-@pytest.mark.parametrize("command", ["ls Env:", "dir HKLM:\\SOFTWARE", "Get-Content Cert:\\CurrentUser\\My"])
+@pytest.mark.parametrize("command", [
+    "ls Env:", "dir HKLM:\\SOFTWARE", "Get-Content Cert:\\CurrentUser\\My",
+    # JB-642: a drive with a digit in its name, and the long name of a provider.
+    "Get-Content X1:\\a.txt", "gc Microsoft.PowerShell.Core\\FileSystem::C:\\Windows\\win.ini",
+    # JB-681: with a forward slash, and as one word with its parameter.
+    "gc Microsoft.PowerShell.Core/FileSystem::C:\\Windows\\win.ini",
+    "gc -LiteralPath:FileSystem::C:\\Windows\\win.ini",
+    "gc -LiteralPath:Microsoft.PowerShell.Core/FileSystem::C:\\Windows\\win.ini",
+])
 def test_powershell_provider_drives_are_named(root: Path, command: str) -> None:
     assert find_out_of_root_argument(command, root=str(root), powershell=True, windows=True) is not None
 

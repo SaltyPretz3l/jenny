@@ -27,7 +27,9 @@ function createRemoteTerminalAdapter({
 } = {}) {
   if (!backendService || !files) throw new TypeError('the terminal adapter needs the backend and the files');
   const terminals = new Map(); // device id -> terminal
+  const ending = new Set(); // shells told to end that have not yet
   let ticking = null;
+  let disposed = false;
 
   // JB-481: every chat or project the terminal was taken up from must still be open to a phone and name its folder.
   function requireStill(terminal) {
@@ -75,7 +77,8 @@ function createRemoteTerminalAdapter({
     terminal.ended = reason;
     terminal.exitCode = exitCode;
     terminal.release();
-    void Promise.resolve(terminal.shell.dispose()).catch(() => {});
+    const gone = Promise.resolve(terminal.shell.dispose()).catch(() => {}).finally(() => ending.delete(gone));
+    ending.add(gone);
     wake(terminal);
   }
 
@@ -122,6 +125,7 @@ function createRemoteTerminalAdapter({
       return seen(before, true);
     }
     if (before) end(before, 'replaced');
+    if (disposed) throw remoteError('not_reachable', 'terminal');
     const terminal = {
       id: `rterm_${crypto.randomBytes(12).toString('hex')}`, deviceId, root: folder.root, ptyId: '', name: '', text: '', from: 0,
       ended: '', exitCode: null, waiting: new Set(), askedAt: now(), repliedAt: 0, ready: false, release: () => {}, holdsCheck: () => authority.holdsCheck(),
@@ -141,10 +145,12 @@ function createRemoteTerminalAdapter({
     follow();
     // Held before it starts, so a phone that is removed meanwhile never has one.
     terminal.release = authority.openedTerminal(() => end(terminal, 'pc'));
-    let started = null;
-    try {
-      started = await terminal.shell.spawn({ cols: params.cols || COLS, rows: params.rows || ROWS, slot: 1 });
-    } catch { /* refused below, like any that did not start */ }
+    // A quit waits for this too (JB-680). A shell that was ended meanwhile refuses to start.
+    const starting = (async () => terminal.shell.spawn({ cols: params.cols || COLS, rows: params.rows || ROWS, slot: 1 }))()
+      .catch(() => null) // refused below, like any that did not start
+      .finally(() => ending.delete(starting));
+    ending.add(starting);
+    const started = await starting;
     if (terminal.ended && terminal.ended !== 'exit') throw remoteError('not_found', 'terminal_ended');
     if (started?.ok !== true) {
       end(terminal, 'failed');
@@ -219,11 +225,14 @@ function createRemoteTerminalAdapter({
       'terminal.open': files.within(open), 'terminal.read': read, 'terminal.write': write, 'terminal.resize': resize, 'terminal.close': close,
     }),
     dispose() {
+      disposed = true;
       if (ticking) clearTimer(ticking);
       ticking = null;
       for (const terminal of terminals.values()) end(terminal, 'stopped');
       terminals.clear();
     },
+    // Until every shell has ended, or has had its time to: what one started must not outlive Jenny (JB-645).
+    async idle() { await Promise.all(ending); },
   });
 }
 

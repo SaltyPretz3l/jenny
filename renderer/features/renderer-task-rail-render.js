@@ -406,7 +406,7 @@
 
   const SIDE_KEY = 'jenny.projectTab.side';
   const MAX_SIDES = 50;
-  const SIDES = ['tasks', 'notes'];
+  const SIDES = ['tasks', 'notes', 'project_recap'];
 
   function sideStorage(storage) {
     if (storage) return storage;
@@ -447,20 +447,29 @@
     return projectId ? (Array.isArray(rows) ? rows : []).filter((row) => isOpenRow(row) && row.projectId === projectId).length : 0;
   }
 
-  // The one row both halves of the Project tab start with. `side` is 'tasks' or 'notes'.
+  // The one row the Project tab views start with. `side` is 'tasks', 'notes', or 'project_recap'.
   function projectHeadHtml(options) {
     const o = options || {};
     const escape = typeof o.escapeHtml === 'function' ? o.escapeHtml : fallbackEscapeHtml;
     const name = String(o.projectName || '').trim() || jt('projectTab.noProject', 'No project');
     const count = Math.max(0, Math.floor(Number(o.openCount)) || 0);
     const tasks = jt('projectTab.tasks', 'Tasks');
+    const showRecap = o.showRecap !== false;
+    const activeSide = o.side === 'notes' ? 'notes'
+      : (o.side === 'project_recap' || o.side === 'recap') && showRecap ? 'project_recap' : 'tasks';
+    const segOptions = [
+      { value: 'tasks', label: count > 0 ? tasks + ' ' + count : tasks },
+      { value: 'notes', label: jt('projectTab.notes', 'Notes') },
+    ];
+    if (showRecap) segOptions.push({ value: 'project_recap', label: jt('projectRecap.title', 'Recap') });
     const switchHtml = typeof inventory.segmentedControl === 'function' ? inventory.segmentedControl({
-      id: 'project-tab-side', ariaLabel: jt('projectTab.switchLabel', 'Show tasks or notes'),
-      value: o.side === 'notes' ? 'notes' : 'tasks', className: 'project-tab-switch inv-segmented--compact',
-      options: [
-        { value: 'tasks', label: count > 0 ? tasks + ' ' + count : tasks },
-        { value: 'notes', label: jt('projectTab.notes', 'Notes') },
-      ],
+      id: 'project-tab-side',
+      ariaLabel: showRecap
+        ? jt('projectTab.switchLabelRecap', 'Show tasks, notes, or recap')
+        : jt('projectTab.switchLabel', 'Show tasks or notes'),
+      value: activeSide,
+      className: 'project-tab-switch inv-segmented--compact',
+      options: segOptions,
     }) : '';
     return '<div class="project-tab-head"><b class="project-tab-name" title="' + escape(name) + '">' + escape(name) + '</b>' + switchHtml + '</div>';
   }
@@ -513,7 +522,11 @@
       : jt('tasks.rail.addFollowUpPlaceholder', 'Add a follow-up');
     const chatId = scope ? scope.chatProjectId : '';
     const head = projectHeadHtml({
-      projectName: chatId ? projectLabel(scope, chatId) : '', side: 'tasks', openCount: openTaskCount(allRows, chatId), escapeHtml,
+      projectName: chatId ? projectLabel(scope, chatId) : '',
+      side: 'tasks',
+      openCount: openTaskCount(allRows, chatId),
+      showRecap: helpers?.showRecap !== false,
+      escapeHtml,
     });
     // One head row (the project and its Tasks | Notes switch), then one toolbar row
     // holding the filter (with counts) and the project scope.

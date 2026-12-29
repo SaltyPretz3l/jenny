@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import sys
 from dataclasses import dataclass, field
 from typing import Any, Callable, cast
 
@@ -119,6 +120,12 @@ knowledge_view_tool = _lazy_tool_handler(
 knowledge_exec_tool = _lazy_tool_handler(
     "sidecar.ai.tools.builtins.knowledge.exec_ops", "knowledge_exec_tool"
 )
+wiki_search_tool = _lazy_tool_handler(
+    "sidecar.ai.tools.builtins.wikipedia.handlers", "wiki_search_tool"
+)
+wiki_read_tool = _lazy_tool_handler(
+    "sidecar.ai.tools.builtins.wikipedia.handlers", "wiki_read_tool"
+)
 
 
 @dataclass(frozen=True)
@@ -173,6 +180,12 @@ def build_tool_bindings(
         bindings,
         config=config,
         enabled=bool_config_flag(config, "tools_knowledge_enabled", default=False),
+        configure=configure,
+    )
+    _add_wikipedia_bindings(
+        bindings,
+        config=config,
+        enabled=bool_config_flag(config, "tools_wikipedia_enabled", default=False),
         configure=configure,
     )
     return filter_desktop_tool_bindings(
@@ -353,6 +366,31 @@ def _add_knowledge_bindings(
     bindings["knowledge_search"] = knowledge_search_tool
     bindings["knowledge_view"] = knowledge_view_tool
     bindings["knowledge_exec"] = knowledge_exec_tool
+
+
+def _add_wikipedia_bindings(
+    bindings: dict[str, ToolHandler],
+    *,
+    config: Any | None,
+    enabled: bool,
+    configure: bool = True,
+) -> None:
+    if not configure:
+        if enabled:
+            bindings["wiki_search"] = wiki_search_tool
+            bindings["wiki_read"] = wiki_read_tool
+        return
+    if not enabled:
+        # Reset only if the module was already loaded, keeping startup import-free while off.
+        client_module = sys.modules.get("sidecar.ai.tools.builtins.wikipedia.client")
+        if client_module is not None:
+            client_module.configure_wikipedia_tools(None)
+        return
+    from sidecar.ai.tools.builtins.wikipedia.client import configure_wikipedia_tools
+
+    configure_wikipedia_tools(config)
+    bindings["wiki_search"] = wiki_search_tool
+    bindings["wiki_read"] = wiki_read_tool
 
 
 def build_default_registry(

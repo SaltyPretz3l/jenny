@@ -60,6 +60,7 @@ function buildEntryFromFile(
     whenToUse: metadata.whenToUse,
     allowedTools: metadata.allowedTools,
     always: metadata.always === true,
+    autoIndex: metadata.autoIndex !== false,
     // Discovery is metadata-only. The trusted sidecar owns body loading after
     // the source has been explicitly enabled.
     body: '',
@@ -380,9 +381,11 @@ function readScope(scopeScan, seenRealPaths, { realpathImpl, readFileImpl, build
 }
 
 module.exports = {
+  MAX_SKILL_METADATA_BYTES,
   SCOPE_BUNDLED,
   SCOPE_PROJECT,
   SCOPE_USER,
+  SKILL_COMMAND_PATTERN,
   buildEntryFromFile,
   listSkillFiles,
   readScope,

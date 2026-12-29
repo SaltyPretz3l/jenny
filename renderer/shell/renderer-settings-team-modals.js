@@ -121,9 +121,7 @@
       let reply = null;
       void ctx.run(key, 'joined', async () => (reply = await ctx.call('leave', { team_id: teamId }))).then((answer) => {
         if (answer) return done();
-        // A CMP-TEAM failure is this PC's own: the host never answered. Its refusals carry other codes.
-        const error = reply && reply.error;
-        if (!error || !String(error.code).startsWith('CMP-TEAM-') || error.reason === 'team_busy') return undefined;
+        if (!words.hostUnreachable(reply && reply.error)) return undefined;
         ctx.setConfirm('unreachable:' + teamId);
         ctx.render();
         return undefined;

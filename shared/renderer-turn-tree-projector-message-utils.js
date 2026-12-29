@@ -178,7 +178,7 @@
     // cold reopen; without them only the generic tool result remains.
     if (resultKind === 'home') copyHomeMetadata(metadata, value);
     if (resultKind === 'memory') copyMemoryMetadata(metadata, value);
-    if (resultKind === 'git_proposal' || resultKind === 'command_proposal') copyProposalMetadata(metadata, value);
+    if (['git_proposal', 'command_proposal', 'helper_merge_proposal'].includes(resultKind)) copyProposalMetadata(metadata, value);
     copyPresentationMetadata(metadata, value, resultKind);
     // A command the shell tool stopped at its time limit reads Timed out (B11).
     if (value.timed_out === true) metadata.timed_out = true;

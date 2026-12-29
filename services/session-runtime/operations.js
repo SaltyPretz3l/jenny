@@ -10,12 +10,13 @@ const SHARED_EDITS = new Set(['write_file', 'edit_file']);
 // barrier. Neither a returned chat response nor a stopped reader releases tools.
 class RuntimeOperations {
   constructor({ inference, tools, children = null, helper = null, helperWrite = null, helperSpecialist = null,
-    helperFork = false, helperPeers = false, sharedEditAllowed = null }) {
+    helperFork = false, helperPeers = false, helperWeb = false, sharedEditAllowed = null }) {
     this.children = children;
     this.helper = helper; // Row 257 1B: the helper identity of a helper session's own request, else null.
     this.helperWrite = helperWrite; // Row 257 Wave 4: where a writing helper writes, else null.
     this.helperSpecialist = helperSpecialist; // Row 257 Wave 5: the specialist it runs as, else null.
     this.helperPeers = helperPeers; // Row 257 Wave 6: it may message the other helpers of its run.
+    this.helperWeb = helperWeb; // Row 286: it reads only and may use the web tools its chat has.
     this.helperFork = helperFork; // Row 257 Wave 6: its transcript starts with a copy of the chat.
     this.sharedEditAllowed = sharedEditAllowed; // whether the owner let that helper edit the project folder (D8)
     this.inference = new InferenceOperations(inference);

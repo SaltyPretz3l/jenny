@@ -46,7 +46,7 @@ test('the view model filters by project id, treats a missing project_id as Gener
   const archivedEmpty = buildChatsViewModel({ sessions: SESSIONS, scope: 'archived', projectId: 'project_budget' });
   assert.equal(archivedEmpty.emptyKind, 'archived', 'the archived scope keeps its own empty state');
   const searchEmpty = buildChatsViewModel({ sessions: SESSIONS, scope: 'recent', projectId: 'project_ascend', query: 'zzz' });
-  assert.equal(searchEmpty.emptyKind, 'search', 'search inside the filter keeps the search empty state');
+  assert.equal(searchEmpty.emptyKind, 'search-names', 'with no answer about messages, only names are said to be searched');
 });
 
 function makeHarness(t, { state, switcher } = {}) {

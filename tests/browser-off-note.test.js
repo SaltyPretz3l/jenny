@@ -151,8 +151,9 @@ test('prepareLocalEngineChatRequest accepts remoteControl only from trusted host
   const svc = { sessionStore: { getSessionSummary: () => ({}) }, currentModel: 'mock' };
   const fromHost = await prepareLocalEngineChatRequest(svc, { sessionId: 's1', prompt: 'hi', preferredModel: 'mock' }, { remoteControl: true });
   assert.equal(fromHost.remoteControl, true);
-  const forged = await prepareLocalEngineChatRequest(svc, { sessionId: 's1', prompt: 'hi', preferredModel: 'mock', remoteControl: true });
-  assert.equal(Object.hasOwn(forged, 'remoteControl'), false);
+  assert.equal((await prepareLocalEngineChatRequest(svc, { sessionId: 's1', prompt: 'hi', preferredModel: 'mock' }, { remoteDevice: true })).remoteDevice, true);
+  const forged = await prepareLocalEngineChatRequest(svc, { sessionId: 's1', prompt: 'hi', preferredModel: 'mock', remoteControl: true, remoteDevice: true });
+  assert.equal(Object.hasOwn(forged, 'remoteControl') || Object.hasOwn(forged, 'remoteDevice'), false);
 });
 
 test('webSearchOffNote surfaces when web search is explicitly off and stays silent under Force local, strict safety, or lockdown', () => {

@@ -206,7 +206,9 @@ function planModelSwitch(service, model, options = {}) {
       : null;
     const token = managedModelKey(requestedModelName);
     const savedPerModel = managed?.perModel?.[token] || null;
-    const scannedModel = !savedPerModel && requestedEngineType === 'openai-compatible' && Boolean(manager)
+    // A file set to llama-server while the managed server is off loads like one never set: the load turns it on.
+    const unserved = !savedPerModel || (savedPerModel.engine === 'llama-server' && managed?.enabled !== true);
+    const scannedModel = unserved && requestedEngineType === 'openai-compatible' && Boolean(manager)
       ? resolveScannedLlamaServerModel(service, requestedModelName) : null;
     const perModel = savedPerModel || (scannedModel
       ? { engine: 'llama-server', tag: requestedModelName, modelPath: scannedModel.modelPath, mtp: { mode: 'off', draftNMax: 4 } }
@@ -476,6 +478,7 @@ async function switchModel(service, model, options = {}) {
       if (latest?.engine === 'llama-server') {
         service.configService?.updatePreferredEngineType?.('openai-compatible');
         service.configService?.updateManagedLlamaServer?.({
+          ...(scannedModel ? { enabled: true } : {}),
           lastUsedTag: token,
           perModel: { [token]: { ...latest, tag: requestedModelName } },
         });

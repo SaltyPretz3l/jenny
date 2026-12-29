@@ -355,7 +355,7 @@ class _RunStepsMixin(_ToolLoopHost):
         _tl_hub.tool_loop_compaction.note_request_measurement(
             self, result.usage, tool_payload=tool_payload
         )
-        runtime.report_generation_usage(self.usage_totals, result.usage)
+        runtime.report_generation_usage(self.usage_totals, result.usage, self.kernel._config)
         try:
             runtime.raise_if_cancelled()
         except _tl_hub.TerminalChatStateError:

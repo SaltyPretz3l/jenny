@@ -18,6 +18,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { removeFile, removeTree } = require('./fs-remove-no-follow');
+const { JENNY_KEY_RE, sanitizeSpawnEnv } = require('./backend/sanitize-spawn-env');
 
 const MAX_DOCX_BYTES = 32 * 1024 * 1024;
 const MAX_PDF_BYTES = 64 * 1024 * 1024;
@@ -130,7 +131,8 @@ function createDocumentPageRenderer({
         child = spawnImpl(command, args, {
           windowsHide: true,
           stdio: ['ignore', 'pipe', 'pipe'],
-          env: { ...env, ...extraEnv },
+          // A document can run code in its converter: hand it no key or token.
+          env: { ...sanitizeSpawnEnv(env, { extraDeny: [JENNY_KEY_RE] }), ...extraEnv },
         });
       } catch (_error) {
         resolve({ code: -1, stdout: '', timedOut: false, pid: 0 });

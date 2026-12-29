@@ -67,6 +67,7 @@ KNOWN_DYNAMIC_ENTRYPOINT_IMPORTS: Dict[str, Set[str]] = {
         "sidecar.ai.tools.builtins.review_findings",
         "sidecar.ai.tools.builtins.shell",
         "sidecar.ai.tools.builtins.temp_script",
+        "sidecar.ai.tools.builtins.wikipedia",
         "sidecar.ai.tools.builtins.worktree_change_tracking",
     },
 }

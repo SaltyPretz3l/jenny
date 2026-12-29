@@ -70,6 +70,9 @@ const KNOWN_USER_DATA_CHILDREN = Object.freeze([
   'image-models.json',
   'image-models.json.part',
   'IndexedDB',
+  // Offline Wikipedia's kiwix-serve program and its process record (row 288; kiwix-install.js, kiwix-lifecycle.js).
+  'kiwix',
+  'kiwix-serve.pid',
   'knowledge.json',
   'llama-server-fit-cache.json', // backend/llama-server-fit-cache.js
   'llama-server.pid',

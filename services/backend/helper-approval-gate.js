@@ -8,7 +8,7 @@
 // run mode, and that Allow covers its later typed edits there. A delete, a move and anything else still ask each time.
 // Anything missing, unknown or throwing means a person is asked.
 
-const { helpersMayWrite } = require('./helper-worktree-service');
+const { TYPED_EDITS, helpersMayWrite } = require('./helper-worktree-service');
 const { attachedParentSession } = require('../session-runtime/helper-root');
 const { describeHolder } = require('./managed-sidecar-model-wait');
 const { isHelperSession } = require('./session-type');
@@ -17,7 +17,6 @@ const { getTrustedExecutionBinding } = require('./session-execution-authority');
 
 // Rides the resolved event's approval_scope: answered by the owner's earlier Allow, not by a card.
 const HELPER_EDIT_SCOPE = 'helper_edits';
-const TYPED_EDITS = new Set(['write_file', 'edit_file']);
 const SAFETY_MODES = new Set(['normal', 'strict']);
 const HELPER_DENIED = 'The user did not allow this call, so it did not run. Do not ask for it again: go on without it, '
   + 'and say in your answer what you left out.';

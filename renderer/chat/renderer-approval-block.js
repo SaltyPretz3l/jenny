@@ -468,7 +468,7 @@
         dataset: { 'approval-scope': 'always', ...identityDataset },
       });
     const scopeNote = commandScope && commandScope.kind === 'none'
-      ? scopeNoteMarkup(escapeHtml(jt('approval.block.scopeNoteChained', 'Chained commands can only be allowed once.')))
+      ? withholdsAllow ? '' : scopeNoteMarkup(escapeHtml(jt('approval.block.scopeNoteOnce', 'This command can only be allowed once.')))
       : scopeNoteMarkup(alwaysAllowMarkup && commandCopy ? commandCopy.noteHtml : '');
     // Row 87 C1: a Jenny-chat message to a chat it started offers a standing rule; the backend made the offer.
     const rememberButton = sessionMessage && source.rememberOffer === 'linked_children' ? resolveActionButton() : null;
@@ -586,6 +586,7 @@
     approvalKeepsReceipt,
     deriveApprovalReceipt,
     formatParkedWhen,
+    normalizeExactApproval,
     normalizeSessionMessageApproval,
     normalizeScheduleChangeApproval,
     scheduleChangeSubject: (value) => scheduleChangeSubject(normalizeScheduleChangeApproval(value)),

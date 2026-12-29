@@ -471,6 +471,7 @@
         tone: 'danger', sticky: true, source,
         // Scoped to the message, not just the source, so distinct errors never overwrite each other.
         dedupeKey: String(options.dedupeKey || `${source}:${hashMessage(nextMessage)}`).trim(),
+        ...(Array.isArray(options.actions) ? { actions: options.actions } : {}),
       });
     }
 

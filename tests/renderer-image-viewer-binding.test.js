@@ -394,3 +394,33 @@ test('the app shell hand-off passes scrollMessageIntoView, which Show in chat ne
   assert.equal(callbacks.scrollMessageIntoView('m1', { block: 'center' }), true);
   assert.deepEqual(scrolls, [['m1', { block: 'center' }]]);
 });
+
+test('Mark up loads on first use, follows the picture to its new id, and is offered only for one the tray shows', async () => {
+  const loads = []; const asked = []; const shown = []; let disposed = 0;
+  const modules = {
+    rendererPictureMarkup: { createPictureMarkup: () => ({ dispose() {} }) },
+    rendererPictureMarkupQueue: { createPictureMarkupQueue: () => ({ markUp: async (request) => { asked.push(request); return true; }, isMarked: (id) => id === 'marked', startOver: (id, sessionId) => { asked.push([id, sessionId]); return 'first'; }, settle() {}, follow() {}, dispose() { disposed += 1; } }) },
+  };
+  const h = harness({ state: {}, windowExtras: { rendererComposerSessionState: { getQueueSessionId: () => 'pane-zero' } } });
+  h.window.scriptLoaderUtils.ensureScript = async ({ src }) => { loads.push(src); Object.assign(h.window, modules, { inventoryPictureMarkup: {}, rendererPictureMarks: {} }); return true; };
+  h.window.jennyShell.attachments = { readPicture() {} };
+  const focused = [];
+  const tray = { querySelectorAll: () => ['first', 'marked'].map((id) => ({ dataset: { attachmentOpen: id }, focus: () => focused.push(id) })) };
+  const forTray = (id, sessionId) => h.window.rendererPictureMarkupController.forTray({ id, sessionId, tray, show: (node) => shown.push(node.dataset.attachmentOpen) });
+  assert.equal(forTray('elsewhere'), null);
+  assert.equal(forTray('first').startOver, null);
+  assert.equal(loads.length, 0, 'nothing loads before it is used');
+  await forTray('first').edit({ tool: 'crop' });
+  assert.equal(loads[0], 'renderer/inventory/picture-markup.js');
+  assert.deepEqual([asked[0].id, asked[0].sessionId, asked[0].tool], ['first', 'pane-zero', 'crop']);
+  asked[0].onClose('done', 'marked');
+  assert.deepEqual([focused, shown], [['marked'], []]);
+  await forTray('first', 'pane-one').open();
+  assert.equal(asked[1].sessionId, 'pane-one');
+  asked[1].onClose('cancelled', 'first');
+  assert.deepEqual(shown, ['first'], 'cancelled from the viewer: back to it');
+  forTray('marked').startOver();
+  assert.deepEqual([asked[2], shown.at(-1)], [['marked', 'pane-zero'], 'first']);
+  for (const cleanup of h.cleanups.reverse()) cleanup();
+  assert.deepEqual([disposed, h.window.rendererPictureMarkupController], [1, null]);
+});

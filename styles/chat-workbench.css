@@ -94,7 +94,7 @@ html[data-active-view]:not([data-active-view="chat"]) .chat-workbench {
    no hosted panel keeps a second Close. Tabs whose row holds their own controls (Artifacts, Changes, File, Browser,
    Terminal) keep it. The Artifacts footer shows for artifacts and files only. Row 204: Chat's drawer has no strip, so
    there the Runs list keeps its row ("Runs") as its one header (styles/chat-right-rail.css). */
-.wb-view-host > .artifact-review-panel:is([data-artifact-review-mode="tasks"], [data-artifact-review-mode="notes"]) > .artifact-panel-header,
+.wb-view-host > .artifact-review-panel:is([data-artifact-review-mode="tasks"], [data-artifact-review-mode="notes"], [data-artifact-review-mode="project_recap"]) > .artifact-panel-header,
 .wb-view-host:not(.chat-drawer-host) > .artifact-review-panel[data-artifact-review-mode="background_tasks"] > .artifact-panel-header:not(:has(.background-tasks-back)),
 .wb-view-host > .artifact-review-panel .artifact-panel-close,
 .wb-view-host > .artifact-review-panel:not([data-artifact-review-mode="artifact"], [data-artifact-review-mode="file_preview"]) > .artifact-panel-status {

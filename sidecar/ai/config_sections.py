@@ -13,11 +13,17 @@ which reads this file as text, sees it.
 
 from __future__ import annotations
 
+import logging
+import re
 from collections.abc import Callable
 from functools import partial
 from typing import Any
 
-from sidecar.ai.config_models import SYSTEM_PROMPT_DEFAULT, SYSTEM_PROMPT_PROFILE_AUTO
+from sidecar.ai.config_models import (
+    SYSTEM_PROMPT_DEFAULT,
+    SYSTEM_PROMPT_PROFILE_AUTO,
+    WikipediaConfig,
+)
 from sidecar.ai.config_parsing import (
     _as_bool,
     _as_bounded_float,
@@ -59,6 +65,55 @@ _COMPACTION_CUSTOM_PROMPT_MAX_CHARS = 20_000
 
 _DRAWING_INSTRUCTIONS = ("short", "full", "mermaid")
 _API_PROVIDER_SUBAGENT_MODELS_MAX = 64
+_WIKIPEDIA_BASE_URL_RE = re.compile(
+    r"^http://(?:127\.0\.0\.1|localhost|\[::1\]):(?P<port>[0-9]{1,5})/?$"
+)
+_WIKIPEDIA_BOOK_RE = re.compile(r"^[A-Za-z0-9._-]{1,200}$")
+_WIKIPEDIA_HOST_RE = re.compile(r"^[a-z-]+\.wikipedia\.org$")
+_WIKIPEDIA_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
+_WIKIPEDIA_EDITION_MAX_CHARS = 80
+_MAX_TCP_PORT = 65535
+_logger = logging.getLogger(__name__)
+
+
+def _validate_wikipedia_edition(raw_edition: Any) -> str | None:
+    if raw_edition is None:
+        return ""
+    if not isinstance(raw_edition, str):
+        return None
+    return _WIKIPEDIA_CONTROL_RE.sub("", raw_edition).strip()[:_WIKIPEDIA_EDITION_MAX_CHARS]
+
+
+def parse_wikipedia_config(value: Any) -> WikipediaConfig | None:
+    """Validate the raw ``wikipedia`` dict (row 288); absent/invalid -> None."""
+    if isinstance(value, WikipediaConfig):
+        return value
+    if not isinstance(value, dict):
+        return None
+    raw_base = value.get("base_url")
+    base_url = raw_base.strip().rstrip("/") if isinstance(raw_base, str) else ""
+    base_match = _WIKIPEDIA_BASE_URL_RE.match(base_url)
+    raw_book = value.get("book")
+    book = raw_book.strip() if isinstance(raw_book, str) else ""
+    raw_host = value.get("wiki_host")
+    wiki_host = raw_host.strip().lower() if isinstance(raw_host, str) else ""
+    edition = _validate_wikipedia_edition(value.get("edition", ""))
+    invalid_field = (
+        "base_url"
+        if base_match is None or not 1 <= int(base_match.group("port")) <= _MAX_TCP_PORT
+        else "book"
+        if not _WIKIPEDIA_BOOK_RE.match(book) or book in {".", ".."} or ".." in book
+        else "wiki_host"
+        if not _WIKIPEDIA_HOST_RE.match(wiki_host)
+        else "edition"
+        if edition is None
+        else ""
+    )
+    if invalid_field:
+        _logger.warning("wikipedia config rejected: invalid %s", invalid_field)
+        return None
+    assert edition is not None
+    return WikipediaConfig(base_url=base_url, book=book, edition=edition, wiki_host=wiki_host)
 
 
 def _normalize_drawing_instructions(value: Any) -> str:
@@ -267,6 +322,7 @@ _TOOL_FIELDS: dict[str, Callable[[Any], Any]] = {
     "tools_conversations_enabled": partial(_as_bool, default=True),
     "tools_rich_files_enabled": partial(_as_bool, default=True),
     "tools_knowledge_enabled": partial(_as_bool, default=False),
+    "tools_wikipedia_enabled": partial(_as_bool, default=False),
     "tools_shell_enabled": partial(_as_bool, default=False),
     "tools_confirm_side_effects": partial(_as_bool, default=True),
     "tools_web_enabled": partial(_as_bool, default=False),
@@ -330,6 +386,9 @@ def parse_tool_fields(raw_config: dict[str, Any]) -> dict[str, Any]:
     semantic_catalog = parse_semantic_catalog_config(
         raw_config.get("semantic_catalog"), api_key=raw_config.get("semantic_catalog_api_key")
     )
+    wikipedia = parse_wikipedia_config(raw_config.get("wikipedia"))
+    if wikipedia is None:
+        values["tools_wikipedia_enabled"] = False
     conversation_index = parse_conversation_index_config(raw_config.get("conversation_index"))
     tool_policy_snapshot = _normalize_tool_policy_snapshot(raw_config.get("tool_policy_snapshot"))
     tools_web_search_provider = (
@@ -345,6 +404,7 @@ def parse_tool_fields(raw_config: dict[str, Any]) -> dict[str, Any]:
     values.update(
         knowledge_roots=knowledge_roots,
         semantic_catalog=semantic_catalog,
+        wikipedia=wikipedia,
         conversation_index=conversation_index,
         tool_policy_snapshot=tool_policy_snapshot,
         tools_web_search_provider=tools_web_search_provider,

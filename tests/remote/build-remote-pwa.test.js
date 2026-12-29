@@ -11,14 +11,15 @@ const test = require('node:test');
 
 const {
   buildRemotePwa, isRemotePageCurrent, refreshRemotePwa, remoteBundleOptions, REMOTE_INPUTS, ICON_NAMES, CSS_INPUTS, THEME_INPUTS, PAGE_SHEETS,
+  MARKUP_SHEETS,
 } = require('../../scripts/build-remote-pwa');
 const { THEME_SHEET_IDS } = require('../../services/remote/remote-static');
 const { THEME_IDS } = require('../../renderer/remote/remote-palette');
 
 const ROOT = path.resolve(__dirname, '../..');
 const REAL_INPUT = path.join(ROOT, 'renderer', 'remote');
-const CHUNKS = ['chunk-pdf-worker.js', 'chunk-pdf.js', 'chunk-terminal.js'];
-const OUTPUT_NAMES = ['app.js', ...CHUNKS, 'icon-192.png', 'icon-512.png', 'index.html', 'manifest.json', 'styles.css', 'sw.js', 'themes'];
+const CHUNKS = ['chunk-markup.js', 'chunk-pdf-worker.js', 'chunk-pdf.js', 'chunk-terminal.js'];
+const OUTPUT_NAMES = ['app.js', ...CHUNKS, 'icon-192.png', 'icon-512.png', 'index.html', 'manifest.json', 'markup.css', 'styles.css', 'sw.js', 'themes'];
 // The one sheet the build takes only the marked part of.
 const MARKED = 'styles/markdown.css';
 const marked = (body) => `.not-for-the-phone {}\n/* phone:code-block:start */\n${body}\n/* phone:code-block:end */\n.nor-this {}\n`;
@@ -34,7 +35,7 @@ function fixture(t, { withOldBuild = true } = {}) {
   for (const name of REMOTE_INPUTS) fs.writeFileSync(path.join(input, name), `new ${name}`);
   for (const name of ICON_NAMES) fs.writeFileSync(path.join(input, name), `bytes of ${name}`);
   for (const name of PAGE_SHEETS) fs.writeFileSync(path.join(input, name), `new ${name}`);
-  for (const relative of [...new Set([...CSS_INPUTS, ...THEME_INPUTS])]) {
+  for (const relative of [...new Set([...CSS_INPUTS, ...THEME_INPUTS, ...MARKUP_SHEETS])]) {
     const file = path.join(root, relative);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const body = `${relative.startsWith('styles/foundation.css') ? FONT_BLOCK : ''}/* ${relative} */\n`;
@@ -97,6 +98,10 @@ test('a build bundles app.js and sw.js, concatenates the token sheets ahead of t
   assert.doesNotMatch(css, /@font-face/);
   assert.doesNotMatch(css, /assets\/fonts/);
   assert.doesNotMatch(css, /not-for-the-phone|nor-this/, 'only the marked part of a marked sheet');
+  const markup = fs.readFileSync(path.join(output, 'markup.css'), 'utf8');
+  const [viewer, phone] = MARKUP_SHEETS.map((relative) => markup.indexOf(`/* ${relative} */`));
+  assert.ok(viewer >= 0 && phone > viewer, 'the desktop sheet, then the phone changes to it');
+  assert.ok(MARKUP_SHEETS.every((relative) => !css.includes(`/* ${relative} */`)), 'neither loads at boot');
   assert.deepEqual(fs.readdirSync(path.join(output, 'themes')).sort(), THEME_SHEET_IDS.map((id) => `${id}.css`).sort());
   assert.ok(result.files.every((file) => fs.existsSync(file)), 'every listed file is there');
   assert.equal(fs.existsSync(path.join(output, 'locales')), false);
@@ -119,7 +124,7 @@ test('a missing page input, icon or token sheet fails clearly and leaves the pre
     assert.throws(() => buildRemotePwa({ root, esbuildImpl: recordingEsbuild() }), /Remote input is missing/, name);
     assertOldBuildIntact(output);
   }
-  for (const relative of [...new Set([...CSS_INPUTS, ...THEME_INPUTS])]) {
+  for (const relative of [...new Set([...CSS_INPUTS, ...THEME_INPUTS, ...MARKUP_SHEETS])]) {
     const { root, output } = fixture(t);
     fs.rmSync(path.join(root, relative));
     assert.throws(() => buildRemotePwa({ root, esbuildImpl: recordingEsbuild() }), /Remote input is missing/, relative);
@@ -253,7 +258,12 @@ test('the real page builds with its own icons, no catalogues, no fonts and a sma
     fs.mkdirSync(path.dirname(path.join(root, 'node_modules', file)), { recursive: true });
     fs.copyFileSync(path.join(ROOT, 'node_modules', file), path.join(root, 'node_modules', file));
   }
-  for (const relative of [...CSS_INPUTS, ...THEME_INPUTS].filter((name) => name.startsWith('styles/'))) {
+  // The editor the Mark up chunk takes from the desktop.
+  for (const name of ['renderer-picture-markup.js', 'renderer-picture-markup-blob.js', 'renderer-picture-marks.js']) {
+    fs.mkdirSync(path.join(root, 'renderer', 'features'), { recursive: true });
+    fs.copyFileSync(path.join(ROOT, 'renderer', 'features', name), path.join(root, 'renderer', 'features', name));
+  }
+  for (const relative of [...CSS_INPUTS, ...THEME_INPUTS, ...MARKUP_SHEETS].filter((name) => name.startsWith('styles/'))) {
     fs.mkdirSync(path.dirname(path.join(root, relative)), { recursive: true });
     fs.copyFileSync(path.join(ROOT, relative), path.join(root, relative));
   }
@@ -314,7 +324,7 @@ test('the real index.html has no inline code, no raw form controls, no visible t
 });
 
 test('the real page sheet pulls in nothing from outside and hard-codes no colour', () => {
-  for (const name of PAGE_SHEETS) {
+  for (const name of [...PAGE_SHEETS, 'styles-markup.css']) {
     const css = readReal(name);
     assert.doesNotMatch(css, /@import/i, name);
     assert.doesNotMatch(css, /url\(/i, name);

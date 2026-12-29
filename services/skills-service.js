@@ -20,6 +20,7 @@ const {
   scanScope,
 } = require('./skills/skills-scope-scanner');
 const { DEFAULT_DEBOUNCE_MS, DEFAULT_FALLBACK_MS, createSkillsWatcher } = require('./skills/skills-watch');
+const { createSkillAuthoringManager } = require('./skills/skills-authoring');
 
 function resolveScopeEnabled(scope, settings) {
   if (scope === SCOPE_BUNDLED) {
@@ -37,6 +38,8 @@ class SkillsService extends EventEmitter {
     bundledRoot,
     openPathImpl,
     featureEnabled = false,
+    userDataPath = '',
+    isSaveSkillEnabled = () => true,
     homedir = os.homedir,
     logger = null,
     watchIntervalMs = DEFAULT_FALLBACK_MS,
@@ -85,6 +88,12 @@ class SkillsService extends EventEmitter {
       fallbackMs: this.watchIntervalMs,
       logger: this.logger,
     });
+    this._authoring = createSkillAuthoringManager({
+      skillService: this,
+      userDataPath,
+      isEnabled: () => this.featureEnabled && (typeof isSaveSkillEnabled === 'function' ? isSaveSkillEnabled() !== false : isSaveSkillEnabled !== false),
+      fsImpl: this.fsImpl,
+    });
   }
 
   dispose() {
@@ -94,6 +103,7 @@ class SkillsService extends EventEmitter {
       this.configService.removeListener('changed', this._handleConfigChanged);
     }
     this._watcher.close();
+    this._authoring?.dispose();
   }
 
   // The watchers only push 'changed' to the Skills UI; getState() rescans on
@@ -458,6 +468,22 @@ class SkillsService extends EventEmitter {
       throw new Error(openError);
     }
     return this.refreshState();
+  }
+
+  readForEdit(options = {}) {
+    return this._authoring.readForEdit(options);
+  }
+
+  saveSkill(options = {}) {
+    return this._authoring.save(options);
+  }
+
+  deleteSkill(options = {}) {
+    return this._authoring.remove(options);
+  }
+
+  undoDeleteSkill(options = {}) {
+    return this._authoring.undoDelete(options);
   }
 
   getSidecarConfig({ authority } = {}) {

@@ -151,14 +151,16 @@
       void openReview();
     }
 
-    // The discovery tag of a Library row: its saved GGUF path, found among the scan's entries. Kept per row key for
+    // The discovery tag of a Library row: its GGUF path (saved, or the scanned file a row without settings runs), found among the scan's entries. Kept per row key for
     // this Library load, with the tag's rows, so a provenance answer repaints only them.
     function discoveryTag(model) {
       var key = model && model.key;
       if (key && tagOf.has(key)) return tagOf.get(key);
       var entry = model && model.libraryGguf === true ? (((d.state.localEngines || {}).openaiCompatible || {}).managed || {}).perModel : null;
       var saved = entry ? entry[model.managedKey] : null;
-      var path = saved && typeof saved.modelPath === 'string' ? saved.modelPath : '';
+      var engines = (model && model.engines) || {};
+      var scanned = engines.ollama && engines.ollama.available === false && engines.llamaServer ? engines.llamaServer.modelPath : '';
+      var path = (saved && typeof saved.modelPath === 'string' && saved.modelPath) || String(scanned || '');
       var scan = (d.getSourceData() && d.getSourceData().localGgufs) || [];
       var found = path ? scan.find(function (e) { return e && e.mainGguf && samePath(joinPath(e.dir, e.mainGguf), path); }) : null;
       var tag = found && typeof found.tag === 'string' ? found.tag : '';

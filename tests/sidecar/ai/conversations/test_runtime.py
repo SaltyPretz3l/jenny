@@ -131,11 +131,11 @@ def test_as_typed_over_rpc_asks_for_no_embedder_and_allows_a_longer_list(
     asked: list[int] = []
     monkeypatch.setattr(semantic_runtime, "current_embedder", lambda: asked.append(1))
 
-    typed = _search_rpc(config, query="depos", as_typed=True, limit=20)["result"]
+    typed = _search_rpc(config, query="depos", as_typed=True, limit=50)["result"]
 
     assert len(typed["hits"]) == 12 and typed["mode"] == "lexical"
     assert asked == []
-    assert "error" in _search_rpc(config, query="depos", as_typed=True, limit=21)
+    assert "error" in _search_rpc(config, query="depos", as_typed=True, limit=51)
     # Without it the call is what it was: whole words, the old list cap, the live embedder.
     assert "error" in _search_rpc(config, query="depos", limit=11)
     assert _search_rpc(config, query="depos", as_typed=False)["result"]["hits"] == []

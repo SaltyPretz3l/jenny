@@ -94,6 +94,8 @@
       helpersModelResume: true,
       helpersWrite: true,
       helpersMessage: true,
+      helpersWeb: true,
+      helpersCommands: true,
       specialistMemoryReview: false,
       transcriptViewDefault: 'thinking',
       drawingInstructions: 'short',

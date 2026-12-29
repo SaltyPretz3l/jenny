@@ -50,7 +50,7 @@ test('every served document carries the strict frame CSP header (single-sourced)
   const { instance } = makeProtocol();
   const staged = instance.stageDocument('<p>x</p>');
   const response = instance.handleRequest({ url: staged.url });
-  assert.equal(response.headers.get('Content-Security-Policy'), HTML_ARTIFACT_FRAME_CSP);
+  assert.equal(response.headers.get('Content-Security-Policy'), `${HTML_ARTIFACT_FRAME_CSP}; require-trusted-types-for 'script'`);
   assert.ok(HTML_ARTIFACT_FRAME_CSP.includes("connect-src 'none'"), 'no-network contract must hold');
 });
 
@@ -154,4 +154,29 @@ test('registerArtifactFramePrivilegedScheme registers standard+secure and nothin
   assert.ok(!('bypassCSP' in privileges), 'bypassCSP must never be granted');
   assert.ok(!('allowServiceWorkers' in privileges));
   assert.equal(registerArtifactFramePrivilegedScheme(null), false, 'fail-soft without a protocol module');
+});
+
+test('no script of the page finds WebRTC, and the page cannot put it back', () => {
+  const { JSDOM } = require('jsdom');
+  const { buildHtmlArtifactDocument } = require('../renderer/features/renderer-html-artifact-frame-utils');
+  const page = '<script>try { window.RTCPeerConnection = 1; } catch {} window.seen = typeof RTCPeerConnection;</script>';
+  const dom = new JSDOM(buildHtmlArtifactDocument(page, 'r1'), { runScripts: 'dangerously', beforeParse: (window) => { window.RTCPeerConnection = class {}; } });
+  assert.equal(dom.window.seen, 'undefined');
+});
+
+test('a style sheet that nests deep enough to crash the engine is cut, and other pages are served as they are', async () => {
+  const serve = async (html) => {
+    const { instance } = makeProtocol();
+    const staged = instance.stageDocument(html);
+    return (await instance.handleRequest({ url: staged.url })).text();
+  };
+  const deep = await serve(`<STYLE media="all">${'.a { color: red;'.repeat(10000)}</STYLE><p>after</p>`);
+  assert.equal(deep.split('{').length - 1, 200);
+  assert.match(deep, /<\/STYLE><p>after<\/p>$/);
+  assert.equal((await serve(`<style>${'@media all{'.repeat(9000)}`)).split('{').length - 1, 200, 'a sheet without an end');
+  for (const page of [
+    `<style>${'.a{color:red}'.repeat(5000)}</style><p>x</p>`,
+    `<style>.a::before{content:"${'{'.repeat(900)}"}/* ${'{'.repeat(900)} */.b{color:red}</style>`,
+    `<script>const text = '<style>' + "${'{'.repeat(900)}" + /${'\\{'.repeat(900)}${'('.repeat(900)}/;</script><style`,
+  ]) assert.equal(await serve(page), page);
 });

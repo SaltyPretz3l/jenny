@@ -162,7 +162,7 @@ function createRemoteTurnAdapter({
 
   async function send(actor, params, { authority = NO_AUTHORITY } = {}) {
     const { summary, full, drivesPc, attachments, payload } = await prepare(actor, params, authority, { onlyIdle: true });
-    return start(actor, { summary, drivesPc }, () => backendService.startChatStream(payload, { remoteControl: !full }), () => releaseSaved(attachments));
+    return start(actor, { summary, drivesPc }, () => backendService.startChatStream(payload, { remoteControl: !full, remoteDevice: true }), () => releaseSaved(attachments));
   }
 
   async function start(actor, { summary, drivesPc }, begin, undo = () => {}) {
@@ -216,7 +216,7 @@ function createRemoteTurnAdapter({
     let checked;
     try { checked = assertChatStartIpcPayload(payload, { requireEditedMessageId: Boolean(found.messageId) }); } catch { throw remoteError('not_reachable', 'backend'); }
     return start(actor, { summary, drivesPc }, () => (found.messageId
-      ? backendService.editAndRegenerate(checked) : backendService.startChatStream(checked)));
+      ? backendService.editAndRegenerate(checked, { remoteDevice: true }) : backendService.startChatStream(checked, { remoteDevice: true })));
   }
 
   function edit(actor, params, { authority = NO_AUTHORITY } = {}) {

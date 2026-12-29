@@ -10,6 +10,7 @@ const assert = require('node:assert/strict');
 
 const { waitForToolApproval } = require('../services/backend/chat-stream-tool-handling');
 const { buildToolUseMessageId } = require('../services/backend/tool-message-id');
+const { ask, createService, settle, storeRecord } = require('./helpers/parked-approval-fixture');
 
 function makeService(messages = []) {
   const appended = [];
@@ -111,4 +112,65 @@ test('the pending state updates an existing tool_use row instead of appending a 
   assert.equal(await promise, true);
   assert.equal(service.updated.at(-1).messageId, existingId);
   assert.equal(service.updated.at(-1).patch.tool_call.approval_state, 'approved');
+});
+
+test('Always allow on a call that will be refused saves no grant (JB-683)', async () => {
+  const { approveToolCall } = require('../services/backend/backend-chat-stream');
+  for (const [name, overrides, decision] of [
+    ['too large to show whole', { tool_input: { path: 'notes.md', content: 'x'.repeat(200 * 1024) } }, 'approved'],
+    ['a decision that is not its consent', { tool_input: { path: 'notes.md', content: 'x' } }, 'rejected'],
+  ]) {
+    const service = makeService();
+    const grants = [];
+    service.toolPermissionStore = { grantAlwaysAllow: (...args) => { grants.push(args); return {}; } };
+    const promise = start(service, 'call-big', { tool_name: 'write_file', ...overrides });
+    assert.equal(approveToolCall(service, onlyPending(service).approvalId, { alwaysAllow: true, decision }), true);
+    assert.equal(await promise, false, name);
+    assert.deepEqual(grants, [], name);
+  }
+  const service = makeService();
+  const grants = [];
+  service.toolPermissionStore = { grantAlwaysAllow: (...args) => { grants.push(args); return {}; } };
+  const promise = start(service, 'call-ok', { tool_name: 'write_file', tool_input: { path: 'notes.md', content: 'x' } });
+  approveToolCall(service, onlyPending(service).approvalId, { alwaysAllow: true });
+  assert.equal(await promise, true);
+  assert.equal(grants.length, 1);
+});
+
+test('a bare call id answers only the card of the chat it was pressed in (JB-688)', () => {
+  const { approveToolCall, denyToolCall } = require('../services/backend/backend-chat-stream');
+  const service = makeService();
+  const answers = [];
+  service.pendingToolApprovals.set('scoped-other', {
+    approvalId: 'scoped-other', callId: 'call_0', sessionId: 'other', toolName: 'write_file', resolve: (...args) => answers.push(args),
+  });
+  assert.equal(approveToolCall(service, 'call_0', { sessionId: 'mine' }), false);
+  assert.equal(denyToolCall(service, 'call_0', { sessionId: 'mine' }), false);
+  assert.deepEqual(answers, []);
+  assert.equal(approveToolCall(service, 'call_0', { sessionId: 'other' }), true);
+  assert.equal(answers.length, 1);
+});
+
+test('a card without the field it must show is refused with a denied row (JB-689)', async () => {
+  const service = makeService();
+  assert.equal(await start(service, 'call-blind', { tool_name: 'browser', tool_input: { action: 'navigate' } }), false);
+  assert.equal(service.pendingToolApprovals.size, 0);
+  const results = service.appended.map((entry) => entry.message.tool_result).filter(Boolean);
+  assert.deepEqual(results.map((entry) => [entry.call_id, entry.approval_state]), [['call-blind', 'denied']]);
+});
+
+test('a second request for a waiting call spends none of its stored answers (JB-689)', async (t) => {
+  const service = createService(t);
+  service.runtime.run();
+  const controller = new AbortController();
+  const first = ask(service, { controller });
+  await settle();
+  const record = storeRecord(service, { status: 'approved' });
+  controller.roundApprovalGrants = new Map([['call_2', { toolName: 'write_file', sha256: 'a'.repeat(64) }]]);
+  assert.equal(await ask(service, { controller }).promise, false);
+  assert.notEqual(service.parkedDecisions.get(record.parked_id), null, 'the stored Allow is still there');
+  assert.equal(controller.roundApprovalGrants.size, 1, 'and so is the round');
+  assert.equal(first.settled(), undefined);
+  controller.abort();
+  await first.promise;
 });

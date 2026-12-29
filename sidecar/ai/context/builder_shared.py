@@ -196,6 +196,7 @@ class SkillEntry:
     always: bool
     body: str
     rel_path: str
+    auto_index: bool = True
 
 
 @dataclass(frozen=True)
@@ -328,7 +329,7 @@ def _extract_frontmatter(  # noqa: C901, PLR0912
     frontmatter: str,
     *,
     skill_path: Path,
-) -> tuple[str, str, str, str, tuple[str, ...], bool]:
+) -> tuple[str, str, str, str, tuple[str, ...], bool, bool]:
     name = "Unnamed Skill"
     description = ""
     command = skill_path.parent.name.strip().lower().replace("_", "-")
@@ -337,9 +338,10 @@ def _extract_frontmatter(  # noqa: C901, PLR0912
     when_to_use = ""
     allowed_tools: tuple[str, ...] = ()
     always = False
+    auto_index = True
 
     if not frontmatter.strip():
-        return name, description, command, when_to_use, allowed_tools, always
+        return name, description, command, when_to_use, allowed_tools, always, auto_index
 
     # PyYAML costs ~90ms to import and this module is pulled into the
     # builtin-tools subprocess graph the sidecar blocks on during `initialize`.
@@ -411,7 +413,15 @@ def _extract_frontmatter(  # noqa: C901, PLR0912
         always_metadata = metadata.get("jenny", metadata.get("nanobot"))
         if isinstance(always_metadata, dict):
             always = parse_bool(always_metadata.get("always"))
-    return name, description, command, when_to_use, allowed_tools, always
+
+    for auto_index_key in ("autoIndex", "auto_index", "auto-index"):
+        if auto_index_key in payload:
+            raw_auto_index = payload[auto_index_key]
+            if raw_auto_index is not None:
+                auto_index = parse_bool(raw_auto_index)
+            break
+
+    return name, description, command, when_to_use, allowed_tools, always, auto_index
 
 
 # "ai.context.skill_tools_filtered" is logged once per (skill, filtered tools), not on every turn

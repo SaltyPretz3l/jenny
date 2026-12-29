@@ -137,7 +137,7 @@ class VLLMProcessManager {
     const ownership = this._readOwnedState();
     if (ownership) {
       const alive = this._isProcessAlive(ownership.pid);
-      if (alive && this._pidMatchesVllm(ownership.pid)) {
+      if (alive && await this._pidMatchesVllm(ownership.pid)) {
         this._log('INFO', 'vllm.killing_stale_owned_process', { pid: ownership.pid });
         const killOutcome = await this._killProcessTree(ownership.pid, { force: true })
           .catch(() => ({ terminated: false }));
@@ -420,7 +420,7 @@ class VLLMProcessManager {
     this._clearOwnedState();
   }
 
-  _pidMatchesVllm(pid) {
+  async _pidMatchesVllm(pid) {
     if (this._pidMatchesVllmImpl) {
       return Boolean(this._pidMatchesVllmImpl(pid, { platform: this._platform }));
     }
@@ -428,34 +428,21 @@ class VLLMProcessManager {
     if (!Number.isInteger(normalizedPid) || normalizedPid <= 0) {
       return false;
     }
+    // Asynchronous: this runs on the main process while the app starts, and the
+    // Windows queries can take seconds each.
+    const run = (command, args) => new Promise((resolve, reject) => {
+      const { execFile } = require('child_process');
+      execFile(command, args, { encoding: 'utf-8', timeout: 3000, windowsHide: true },
+        (error, stdout) => (error ? reject(error) : resolve(String(stdout || '').trim())));
+    });
     try {
-      const { execFileSync } = require('child_process');
       let commandLine = '';
       if (this._platform === 'win32') {
-        try {
-          const script = `Get-CimInstance Win32_Process -Filter "ProcessId=${normalizedPid}" | Select-Object -ExpandProperty CommandLine`;
-          commandLine = String(execFileSync(
-            'powershell',
-            ['-NoProfile', '-NonInteractive', '-Command', script],
-            { encoding: 'utf-8', timeout: 3000, windowsHide: true },
-          ) || '').trim();
-        } catch (_error) {
-          try {
-            commandLine = String(execFileSync(
-              'wmic',
-              ['process', 'where', `ProcessId=${normalizedPid}`, 'get', 'CommandLine', '/format:value'],
-              { encoding: 'utf-8', timeout: 3000, windowsHide: true },
-            ) || '').trim();
-          } catch (_error2) {
-            return false;
-          }
-        }
+        const script = `Get-CimInstance Win32_Process -Filter "ProcessId=${normalizedPid}" | Select-Object -ExpandProperty CommandLine`;
+        commandLine = await run('powershell', ['-NoProfile', '-NonInteractive', '-Command', script])
+          .catch(() => run('wmic', ['process', 'where', `ProcessId=${normalizedPid}`, 'get', 'CommandLine', '/format:value']));
       } else {
-        commandLine = String(execFileSync(
-          'ps',
-          ['-p', String(normalizedPid), '-o', 'args='],
-          { encoding: 'utf-8', timeout: 3000 },
-        ) || '').trim();
+        commandLine = await run('ps', ['-p', String(normalizedPid), '-o', 'args=']);
       }
       return /\bvllm\b/i.test(commandLine);
     } catch (_error) {

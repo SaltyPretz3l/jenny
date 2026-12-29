@@ -44,6 +44,7 @@ from sidecar.ai.tools.external_read_grant import (
 )
 from sidecar.ai.tools.hosted_file_io import hosted_file_io_enabled
 from sidecar.ai.tools.workspace import WorkspaceGuard
+from sidecar.ai.tools.workspace_path_identity import is_network_path
 
 # Windows file attributes of a cloud placeholder whose content is not on this PC: opening one
 # downloads it. FILE_ATTRIBUTE_OFFLINE, _RECALL_ON_OPEN and _RECALL_ON_DATA_ACCESS.
@@ -118,7 +119,7 @@ class ExternalFolderGuard(WorkspaceGuard):
         # As named, before the disk is read: the answer never shows whether a left-out item exists.
         named = os.path.join(str(self.root), requested_path)
         # A short name (`PAYSLI~1`) is spelled out as far as the disk knows it.
-        if not strict or is_left_out(named, self.excluded) or (
+        if not strict or is_network_path(requested_path) or is_left_out(named, self.excluded) or (
             self.excluded and is_left_out(os.path.realpath(named), self.excluded)
         ):
             raise outside_project_failure()
@@ -196,7 +197,7 @@ def _refuse_unless_inside(path: str, workspace: WorkspaceGuard) -> None:
     """An absolute path spelled outside the folder: inside only if it resolves there (a junction or
     short name for the folder); otherwise the plain refusal, whatever the disk says. A network path
     is never touched."""
-    if os.name == "nt" and path[:2] in {"\\\\", "//"}:
+    if is_network_path(path):
         raise outside_project_failure()
     try:
         workspace.resolve_list_path(path)

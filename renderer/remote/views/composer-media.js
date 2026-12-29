@@ -15,6 +15,7 @@ const inventoryFileInput = require('../../inventory/file-input.js');
 const { encodeWav16kMono, MAX_SECONDS } = require('../remote-wav');
 const { refusalText } = require('./inbox-view');
 const { cards: pcCards, shownMode } = require('./chat-pc');
+const { createPhoneMarkup, canMarkUp } = require('./picture-markup');
 
 const MIB = 1024 * 1024;
 const SIZE_LIMITS = Object.freeze({ image: 12 * MIB, audio: 20 * MIB, file: 8 * MIB });
@@ -75,13 +76,15 @@ function concat(parts) {
 
 function createComposerMedia({
   doc, host, state, transport, jt, sessionId, env = {}, getPreferences, getSession = () => null, onPreferences, onProblem, onChange,
-  onVoiceSend,
+  onVoiceSend, isSending = () => false,
 }) {
   const node = el(doc, 'div', { className: 'rp-chips', data: { role: 'media' } });
   const chips = [];
   let openedSheet = null;
   let recording = null;
   let disposed = false;
+  let marked = 0; // numbers the thumbnail buttons: a swapped chip keeps its number, so focus finds it again
+  const markup = createPhoneMarkup(doc, { jt, host: () => host, onProblem });
 
   function urlApi() {
     const win = doc && doc.defaultView;
@@ -92,6 +95,18 @@ function createComposerMedia({
     if (!chip || !chip.thumbUrl) return;
     try { urlApi()?.revokeObjectURL?.(chip.thumbUrl); } catch { /* already gone */ }
     chip.thumbUrl = '';
+  }
+
+  // A chip that leaves for good lets go of its picture, its original and its marks.
+  function drop(chip) {
+    revokeThumb(chip);
+    chip.original = null;
+    chip.marks = [];
+  }
+
+  function thumbFor(blob) {
+    if (typeof urlApi()?.createObjectURL !== 'function') return '';
+    try { return urlApi().createObjectURL(blob); } catch { return ''; }
   }
 
   function support() {
@@ -115,8 +130,9 @@ function createComposerMedia({
 
   // ---- chips: shown as soon as something is picked, busy until the PC has it ----
 
-  function createChip({ name, kind, thumbUrl }) {
-    const chip = { id: '', name, kind, thumbUrl };
+  function createChip({ name, kind, thumbUrl, original = null, originalName = name, marks = [], markKey = '' }) {
+    // `original` is kept for Mark up: it opens on that, with `marks` put back.
+    const chip = { id: '', name, kind, thumbUrl, original, originalName, marks, markKey: '', failed: false };
     let preview = null;
     if (thumbUrl) {
       preview = doc.createElement('img');
@@ -129,7 +145,19 @@ function createComposerMedia({
     chip.ring = el(doc, 'span', { className: 'rp-chip__ring', aria: { hidden: 'true' } });
     chip.remover = button(doc, { id: 'chip-remove', plain: true, className: 'rp-chip__x', children: ['×'] });
     chip.remover.addEventListener('click', () => { removeChip(chip); onChange(); });
-    chip.node = el(doc, 'span', { className: 'rp-chip', data: { role: 'chip' } }, [preview, chip.label, chip.ring, chip.remover]);
+    let picture = preview;
+    if (kind === 'image' && original && canMarkUp(original.type)) {
+      marked += markKey ? 0 : 1;
+      chip.markKey = markKey || `markup:${marked}`;
+      chip.mark = button(doc, {
+        id: 'chip-markup', plain: true, className: 'rp-chip__mark', dataset: { key: chip.markKey },
+        children: [preview, el(doc, 'span', { className: 'rp-chip__badge', aria: { hidden: 'true' } }, [icon(doc, 'pen', 'rp-ico--sm')])],
+      });
+      if (marks.length) chip.mark.setAttribute('data-marked', 'true');
+      chip.mark.addEventListener('click', () => markUp(chip));
+      picture = chip.mark;
+    }
+    chip.node = el(doc, 'span', { className: 'rp-chip', data: { role: 'chip' } }, [picture, chip.label, chip.ring, chip.remover]);
     paintChip(chip);
     return chip;
   }
@@ -137,7 +165,11 @@ function createComposerMedia({
   function paintChip(chip) {
     chip.label.textContent = chip.name;
     chip.remover.setAttribute('aria-label', jt('remote.pwa.chat.removeAttachment', 'Remove {name}', { name: chip.name }));
-    if (chip.id) {
+    chip.mark?.setAttribute('aria-label', chip.marks.length
+      ? jt('remote.pwa.markup.change', 'Marked up. Change {name}', { name: chip.name })
+      : jt('remote.pwa.markup.open', 'Mark up {name}', { name: chip.name }));
+    chip.node.toggleAttribute('data-failed', chip.failed);
+    if (chip.id || chip.failed) {
       chip.ring.remove();
       chip.node.removeAttribute('aria-busy');
     } else {
@@ -155,7 +187,7 @@ function createComposerMedia({
     const at = chips.indexOf(chip);
     if (at < 0) return;
     chips.splice(at, 1);
-    revokeThumb(chip);
+    drop(chip);
     collapse(chip.node);
   }
 
@@ -176,7 +208,7 @@ function createComposerMedia({
   }
 
   function releaseAttachments(taken) {
-    for (const chip of taken) revokeThumb(chip);
+    for (const chip of taken) drop(chip);
   }
 
   function uploadProblem(error) {
@@ -191,8 +223,15 @@ function createComposerMedia({
   // A chip that was taken away (or a closed page) drops whatever arrives for it later.
   function failChip(chip, text) {
     if (disposed || !chips.includes(chip)) return null;
-    removeChip(chip);
-    onProblem(text);
+    if (chip.marks.length) {
+      // Kept with its marks, never sent: no id, so Send goes on refusing until it is added or removed.
+      chip.failed = true;
+      paintChip(chip);
+      onProblem(`${text} ${jt('remote.pwa.markup.notAdded', 'The marked-up picture is not added. Open Mark up and press Done to try again, or remove it.')}`);
+    } else {
+      removeChip(chip);
+      onProblem(text);
+    }
     onChange();
     return null;
   }
@@ -201,20 +240,39 @@ function createComposerMedia({
     kind, name, scope: 'personal', targetId: sessionId, bytes,
   });
 
-  async function attach(kind, name, load, { thumbUrl = '', sendImmediately = false } = {}) {
-    if (chips.length >= MAX_ATTACHMENTS) {
+  // `replaces`: a chip this one takes the place of. Whatever still arrives for that one is dropped with it.
+  async function attach(kind, name, load, { sendImmediately = false, replaces = null, ...picture } = {}) {
+    const { thumbUrl = '' } = picture;
+    if (!replaces && chips.length >= MAX_ATTACHMENTS) {
       revokeThumb({ thumbUrl });
       onProblem(jt('remote.pwa.chat.tooManyAttachments', 'You can attach up to {count} things to one message.', { count: MAX_ATTACHMENTS }));
       return null;
     }
-    const chip = createChip({ name, kind, thumbUrl });
+    const chip = createChip({ ...picture, name, kind, markKey: replaces?.markKey });
     // Kept so it can be sent up again after the PC used up an upload and refused the message (JB-485).
     chip.load = load;
-    chips.push(chip);
-    showChip(chip);
+    if (replaces) {
+      chips.splice(chips.indexOf(replaces), 1, chip);
+      replaces.node.replaceWith(chip.node);
+      drop(replaces);
+    } else {
+      chips.push(chip);
+      showChip(chip);
+    }
     onChange();
+    return sendChip(chip, sendImmediately);
+  }
+
+  async function sendChip(chip, sendImmediately = false) {
+    const { kind, name } = chip;
+    if (chip.failed) {
+      chip.failed = false;
+      chip.node.insertBefore(chip.ring, chip.remover);
+      paintChip(chip);
+      onChange();
+    }
     let bytes;
-    try { bytes = await load(); } catch { return failChip(chip, jt('remote.pwa.chat.unreadable', 'Could not read that file.')); }
+    try { bytes = await chip.load(); } catch { return failChip(chip, jt('remote.pwa.chat.unreadable', 'Could not read that file.')); }
     if (!chips.includes(chip)) return null;
     try {
       const answer = await uploadBytes(kind, name, bytes);
@@ -237,11 +295,58 @@ function createComposerMedia({
       onProblem(jt('remote.pwa.chat.fileTooBig', 'That is too big. The limit is {size} MB.', { size: Math.round(limit / MIB) }));
       return;
     }
-    let thumbUrl = '';
-    if (kind === 'image' && typeof urlApi()?.createObjectURL === 'function') {
-      try { thumbUrl = urlApi().createObjectURL(file); } catch { thumbUrl = ''; }
+    const image = kind === 'image';
+    await attach(kind, file.name, () => readBytes(file), { thumbUrl: image ? thumbFor(file) : '', original: image ? file : null });
+  }
+
+  // ---- mark up a waiting photo ----
+
+  // Done: the new picture takes the chip's place at once, so the old upload can no longer go with a message. With
+  // every mark taken away (`made` is null) that new picture is the original again.
+  function swapPicture(chip, made) {
+    if (disposed || !chips.includes(chip)) return;
+    const blob = made ? made.blob : chip.original;
+    void attach('image', made ? made.name : chip.originalName, () => readBytes(blob), {
+      replaces: chip, thumbUrl: thumbFor(blob), original: chip.original, originalName: chip.originalName, marks: made ? made.marks : [],
+    });
+  }
+
+  function editPicture(chip) {
+    void markup.open({
+      opener: chip.mark,
+      blob: chip.original,
+      name: chip.originalName,
+      marks: chip.marks,
+      mimeType: chip.original?.type,
+      maxBytes: SIZE_LIMITS.image,
+      isShown: () => !disposed && chips.includes(chip),
+      onDone: async (made) => swapPicture(chip, made),
+      // Done with nothing changed is the other try for a picture the PC did not take.
+      onClose: (reason) => { if (reason === 'unchanged' && chip.failed && chips.includes(chip)) void sendChip(chip); },
+    });
+  }
+
+  function markUp(chip) {
+    // The message on its way already names this picture as it is.
+    if (isSending()) {
+      onProblem(jt('remote.pwa.markup.sending', 'This picture is being sent, so it cannot be changed now.'));
+      return;
     }
-    await attach(kind, file.name, () => readBytes(file), { thumbUrl });
+    if (!chip.marks.length) { editPicture(chip); return; }
+    showSheet(chip.name, [card(doc, [
+      optionRow(doc, {
+        label: jt('remote.pwa.markup.changeMarks', 'Change marks'), data: { markup: 'change' }, onPick: () => { closeSheet(); editPicture(chip); },
+      }),
+      optionRow(doc, {
+        label: jt('remote.pwa.markup.startOver', 'Start over'), data: { markup: 'start-over' },
+        onPick: () => {
+          closeSheet();
+          swapPicture(chip, null);
+          // The sheet gave focus back to a button that has just been replaced.
+          chips.find((other) => other.markKey === chip.markKey)?.mark?.focus({ preventScroll: true });
+        },
+      }),
+    ])]);
   }
 
   function fileChooser(pick, kind, accept) {
@@ -525,6 +630,7 @@ function createComposerMedia({
 
   function dispose() {
     disposed = true;
+    markup.dispose();
     closeSheet();
     releaseAttachments(chips);
     chips.length = 0;

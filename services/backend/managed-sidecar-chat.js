@@ -37,6 +37,7 @@ const { releaseImageBridgeExecutions } = require('./electron-tool-bridge');
 const { withRunViewEngineGate } = require('./run-view-tool-gate');
 const { withComputerEngineGate } = require('./computer-use-tool-gate');
 const { withPictureEngineGate } = require('./chat-picture-tool-gate');
+const { withDebugEngineGate } = require('./debug-read-tool-gate');
 const { createTurnStack } = require('./second-model-stack');
 const { turnProtocolClient } = require('./turn-stack-slot');
 const {
@@ -90,7 +91,7 @@ async function startManagedSidecarChatStream(service, {
   runtimeExecutionAuthority = null, runtimeOperationGateway = null,
   runtimeRoute = null, runtimeStackSlot = '', runtimeAssertCurrent = null, runtimeOnInferenceSettlement = null,
   runtimeContinuation = null, runtimeAdmission = null, safetyPolicy = null,
-  sessionHandoffPreparation = null, sessionHandoff = null, applicationTurn = '', remoteControl = false,
+  sessionHandoffPreparation = null, sessionHandoff = null, applicationTurn = '', remoteControl = false, remoteDevice = false,
 }) {
   const {
     audioAttachments, videoAttachments, exchangeTitle, existingSession, imageAttachments, normalizedAttachments,
@@ -325,7 +326,7 @@ async function startManagedSidecarChatStream(service, {
       const requestedEngine = String(runtimePreferredEngineType || '').trim().toLowerCase();
       const lockdownRequest = resolveSessionLockdownRequest(turnStack.view, sessionSummary,
         { requestedEngine, requestedModel }, managedToolPreferenceInput(toolPreferences, { service, sessionId: resolvedSessionId,
-          session: sessionSummary, catalog: service.currentStatus?.tools_status, handoffPreparation: sessionHandoffPreparation, applicationTurn }));
+          session: sessionSummary, catalog: service.currentStatus?.tools_status, handoffPreparation: sessionHandoffPreparation, applicationTurn, remoteDevice }));
       let requestToolPreferences = lockdownRequest.toolPreferences;
       const modelTimingStartedAt = Date.now();
       runtimeAssertCurrent?.();
@@ -335,8 +336,8 @@ async function startManagedSidecarChatStream(service, {
       model = await turnStack.resolve(requestedModel, requestedEngine, streamId, { signal: controller.signal });
       resumeWatchdog?.();
       lockdownRequest.assertResolvedEngine(); // catalog hints / engine pins can switch engines during resolution
-      // The Live tab's look, the computer tool (row 196) and an earlier picture go only to a local engine: decided now that the resolver has picked it (only adds denials).
-      requestToolPreferences = withPictureEngineGate(turnStack.view, withComputerEngineGate(turnStack.view, withRunViewEngineGate(turnStack.view, requestToolPreferences)));
+      // The Live tab's look, the computer tool (row 196), an earlier picture and the debugger (row 282) go only to a local engine: decided now that the resolver has picked it (only adds denials).
+      requestToolPreferences = withDebugEngineGate(turnStack.view, withPictureEngineGate(turnStack.view, withComputerEngineGate(turnStack.view, withRunViewEngineGate(turnStack.view, requestToolPreferences))));
       runtime.setModel(model);
       recordTiming('chat.model_resolved', modelTimingStartedAt, 'model_resolved', {
         model,
@@ -528,6 +529,7 @@ async function startManagedSidecarChatStream(service, {
       }
       if (result?.status === 'paused') {
         continuationPausePending = true;
+        service.usageHistory?.saveHeldAuxiliaryUsage?.(streamId);
         if (!continuationBoundary) throw new Error('runtime_continuation_pause_unexpected');
         runtimeCompletion = continuationBoundary.settlePause(result, { actorRegistry, lease: activeTurnLease, pendingToolApprovals: service.pendingToolApprovals,
           pendingUserQuestions: service.pendingUserQuestions });

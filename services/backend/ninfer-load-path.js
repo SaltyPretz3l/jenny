@@ -106,7 +106,7 @@ function managedServerKindForModel(service, modelId, { routing = false } = {}) {
   const token = managedModelKey(id);
   const managed = service?.configService?.getLocalEngines?.()?.openaiCompatible?.managed || null;
   if (managed?.enabled === true && managed.perModel?.[token]?.engine === 'llama-server') return 'llama-server';
-  if (!managed?.perModel?.[token] && resolveScannedLlamaServerModel(service, id)) return 'llama-server';
+  if (resolveScannedLlamaServerModel(service, id)) return 'llama-server'; // null for a model set to another engine
   const status = service?.options?.getLlamaServerManager?.()?.getStatus?.() || null;
   if (routing && !['starting', 'ready'].includes(String(status?.state || ''))) return '';
   // status.alias drops :latest, which the catalog id may still carry.

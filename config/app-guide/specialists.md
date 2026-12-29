@@ -24,7 +24,7 @@ Press New specialist, or write a file such as .jenny/agents/reviewer.md: a few s
 
 - id: the short name, lower-case letters, digits, - and _. Without it the file name is used.
 - name and description: the description tells Jenny when to use it, and is required.
-- tools and disallowedTools: which tools it may use. Without tools it gets what helpers normally get. Naming web, data or MCP tools the chat has adds them. Commands, the browser, computer use, other helpers and app settings are never available to a helper.
+- tools and disallowedTools: which tools it may use. Without tools it gets what helpers normally get. The built-in ones can also use the web when the chat can and they only read; yours can when you name web_search or fetch_url. Naming data or MCP tools the chat has adds them. A built-in one that edits files in its own worktree can also run commands there; yours cannot. The browser, computer use, other helpers and app settings are never available to a helper.
 - skills and mcpServers: which of the chat's skills and approved MCP servers it may use. Only tools an MCP server marks as read-only are given, and none to a helper that edits files.
 - mode: read keeps it from ever editing files.
 - model and effort: used when you or Jenny did not pick one. A model counts only when the chat's own cloud provider offers it; on a local engine the loaded model stays.

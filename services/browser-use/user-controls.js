@@ -58,7 +58,7 @@ const DEFAULT_LABELS = Object.freeze({
 });
 
 function createUserControls({
-  entries, openForUser, driveByHand, finishByHand, pushCommand, focusApp, canOpen, isOffline = () => false, showMenu, writeClipboard, revealFile, log = () => {},
+  entries, openForUser, driveByHand, finishByHand, noteOpenedByHand = () => {}, pushCommand, focusApp, canOpen, isOffline = () => false, showMenu, writeClipboard, revealFile, log = () => {},
 }) {
   let labels = DEFAULT_LABELS;
   let background = '';
@@ -81,6 +81,7 @@ function createUserControls({
     if (verdict.allowed !== true) return { ok: false, reason: verdict.reason || 'refused' };
     entry.consent.noteOpenedByHand(verdict);
     driveByHand(entry);
+    noteOpenedByHand(entry, verdict); // before the load, so no step can run on the page as it arrives
     entry.host.loadUrl(url);
     finishByHand(entry);
     return { ok: true };

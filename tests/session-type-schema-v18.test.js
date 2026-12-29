@@ -353,8 +353,7 @@ test('the conversation-store port cannot create a helper from patch keys, only f
   store.dispose();
 });
 
-test('a schema 30 payload migrates to schema 31 with every existing row otherwise unchanged', () => {
-  assert.equal(STORE_SCHEMA_VERSION, 31);
+test('a schema 30 payload migrates to the current schema with every existing row otherwise unchanged', () => {
   const payload = {
     schema_version: 30,
     sessions: {
@@ -366,7 +365,7 @@ test('a schema 30 payload migrates to schema 31 with every existing row otherwis
   const before = JSON.stringify(payload);
   const migrated = migrateStorePayload(payload);
   assert.equal(JSON.stringify(payload), before, 'the input is not mutated');
-  assert.equal(migrated.schema_version, 31);
+  assert.equal(migrated.schema_version, STORE_SCHEMA_VERSION);
   assert.deepEqual(migrated.sessions, payload.sessions);
   assert.equal(migrated.sessions.h1.session_type, 'helper');
   for (const id of ['c1', 'p1']) assert.equal(Object.hasOwn(migrated.sessions[id], 'helper_meta'), false);

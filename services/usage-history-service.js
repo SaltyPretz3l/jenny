@@ -11,13 +11,20 @@ const {
 const { normalizeText } = require('./shared/normalize');
 const { boundInferencePerformance } = require('./performance/performance-contract');
 const { createUsageRollupStore, localDateKey } = require('./usage-rollup');
+const {
+  AUXILIARY_KINDS, addAuxiliaryRow, auxiliaryFields, auxiliaryRecordId, chatRows, emptyAuxiliaryTotals,
+  hasNoReportedCall, isAuxiliaryRow, newestTurns, turnsOf,
+} = require('./usage-auxiliary');
 const { CACHE_COUNTER_FIELDS, LONG_PROMPT_FIELDS, estimateTurnCostUsd } = require('./backend/api-provider-spend');
 
 // 3 (row 166 P2c) adds the prompt-cache counters and the 'estimated' cost source.
-// A version-2 file loads with the counters at 0 and its stored cost fields kept, and
-// is rewritten at version 3 by the load repair.
-const USAGE_HISTORY_SCHEMA_VERSION = 3;
+// 4 (row 166) adds the rows of helper calls and chat summaries (usage-auxiliary.js). An older
+// file loads with the counters at 0 and its stored cost fields kept, and is rewritten by the load
+// repair. Nothing is back-filled: `auxiliary_since` marks when an older file's rows end.
+// 5 adds the `assist` kind; no stored row changes, and `auxiliary_since` moves to that load.
+const USAGE_HISTORY_SCHEMA_VERSION = 5;
 const USAGE_HISTORY_FILE = 'usage-history.json';
+const MAX_PENDING_STREAMS = 64;
 const LEGACY_COST_FILE = 'cost-tracker.json';
 const DEFAULT_MAX_TURNS = 500;
 const DEFAULT_MAX_AGE_DAYS = 30;
@@ -151,7 +158,9 @@ function normalizeTurnRow(value, { nowIso = '', requireTimestamp = true, priceCo
   const sessionId = boundedText(source.session_id || source.sessionId, MAX_ID_CHARS);
   const streamId = boundedText(source.stream_id || source.streamId, MAX_ID_CHARS);
   const requestId = boundedText(source.request_id || source.requestId, MAX_ID_CHARS);
-  const recordId = buildRecordId(sessionId, streamId, requestId);
+  const parentSessionId = boundedText(source.parent_session_id, MAX_ID_CHARS);
+  const auxiliary = isAuxiliaryRow(source) ? auxiliaryFields(source) : null;
+  const recordId = auxiliary ? auxiliaryRecordId(source) : buildRecordId(sessionId, streamId, requestId);
   const recordedAt = normalizeIsoTimestamp(source.recorded_at || source.recordedAt || nowIso);
   if (!recordId || (requireTimestamp && !recordedAt)) {
     return null;
@@ -165,7 +174,7 @@ function normalizeTurnRow(value, { nowIso = '', requireTimestamp = true, priceCo
   const cost = resolveCost(
     source,
     provider,
-    priceCost ? () => priceCost({ model, input_tokens: inputTokens, output_tokens: outputTokens, ...cache, ...cacheCounters(source, LONG_PROMPT_FIELDS) }) : null
+    priceCost && !hasNoReportedCall(auxiliary) ? () => priceCost({ model, input_tokens: inputTokens, output_tokens: outputTokens, ...cache, ...cacheCounters(source, LONG_PROMPT_FIELDS) }) : null
   );
   return {
     record_id: recordId,
@@ -195,6 +204,9 @@ function normalizeTurnRow(value, { nowIso = '', requireTimestamp = true, priceCo
     ),
     estimated: source.estimated === true,
     ...cost,
+    ...auxiliary,
+    // The chat a helper session works for: its rows also count there, as helper work.
+    ...(parentSessionId && parentSessionId !== sessionId ? { parent_session_id: parentSessionId } : {}),
     // Bounded terminal inference summaries (<= 32, <= 16 KiB) from the performance intake.
     ...inferencePerformanceField(source.inference_performance),
   };
@@ -223,7 +235,7 @@ function pruneRows(rows, { nowMs, maxAgeMs, maxTurns }) {
       byId.set(row.record_id, row);
     }
   }
-  return [...byId.values()].sort(compareRows).slice(-maxTurns);
+  return newestTurns([...byId.values()].sort(compareRows), maxTurns);
 }
 
 // A row is a cloud turn when it ran on an `api-provider/<instance>/<model>` id, or on a named
@@ -258,6 +270,7 @@ function emptyTotals() {
       estimated_cost_turns: 0,
       cloud_unpriced_turns: 0,
     },
+    auxiliary: emptyAuxiliaryTotals(), // helper calls, summaries and assists: in the sums above, never turns
     models: {},
   };
 }
@@ -309,41 +322,42 @@ function buildTotals(rows) {
     const inputTokens = nonNegativeInt(row?.input_tokens);
     const outputTokens = nonNegativeInt(row?.output_tokens);
     const totalTokens = Math.max(nonNegativeInt(row?.total_tokens), inputTokens + outputTokens);
-    const generationTokens = nonNegativeInt(row?.generation_tokens);
-    const generationDurationMs = nonNegativeNumber(row?.generation_duration_ms);
-    const durationMs = nonNegativeNumber(row?.duration_ms);
+    const isTurn = !isAuxiliaryRow(row);
+    const turn = isTurn ? 1 : 0;
+    const generationTokens = isTurn ? nonNegativeInt(row?.generation_tokens) : 0;
+    const generationDurationMs = isTurn ? nonNegativeNumber(row?.generation_duration_ms) : 0;
+    const durationMs = isTurn ? nonNegativeNumber(row?.duration_ms) : 0;
+    const estimatedTurn = isTurn && row?.estimated === true ? 1 : 0;
     const model = boundedText(row?.model || 'unknown', MAX_MODEL_CHARS) || 'unknown';
     const costSource = ['local_zero', 'provider', 'estimated', 'unavailable'].includes(row?.cost_source)
       ? row.cost_source
       : 'unavailable';
-    totals.turn_count += 1;
+    totals.turn_count += turn;
     totals.input_tokens += inputTokens;
     totals.output_tokens += outputTokens;
     totals.total_tokens += totalTokens;
     totals.generation_tokens += generationTokens;
     totals.generation_duration_ms += generationDurationMs;
-    totals.estimated_turns += row?.estimated === true ? 1 : 0;
+    totals.estimated_turns += estimatedTurn;
     totals.duration_ms += durationMs;
-    totals.outcomes[normalizeOutcome(row?.outcome)] += 1;
+    totals.outcomes[normalizeOutcome(row?.outcome)] += turn;
     // An estimated row is counted only under estimated_cost_turns; it is no longer "unavailable".
     const coverageKey = {
       provider: 'provider_reported_turns',
       estimated: 'estimated_cost_turns',
     }[costSource] || `${costSource}_turns`;
-    totals.cost_coverage[coverageKey] += 1;
+    totals.cost_coverage[coverageKey] += turn;
     if (costSource === 'unavailable' && isCloudRow(row)) {
-      totals.cost_coverage.cloud_unpriced_turns += 1;
+      totals.cost_coverage.cloud_unpriced_turns += turn;
     }
-    const estimatedCost = costSource === 'estimated' ? Number(row?.cost_usd) : 0;
-    const rowEstimatedCost = Number.isFinite(estimatedCost) && estimatedCost > 0
-      ? Math.min(estimatedCost, MAX_PROVIDER_COST_USD)
-      : 0;
+    const rowEstimatedCost = costSource === 'estimated' ? nonNegativeNumber(row?.cost_usd, MAX_PROVIDER_COST_USD) : 0;
     totals.estimated_cost_usd += rowEstimatedCost;
-    if (costSource === 'provider') {
-      const providerCost = Number(row?.cost_usd);
-      totals.provider_cost_usd += Number.isFinite(providerCost) && providerCost > 0
-        ? Math.min(providerCost, MAX_PROVIDER_COST_USD)
-        : 0;
+    const rowProviderCost = costSource === 'provider' ? nonNegativeNumber(row?.cost_usd, MAX_PROVIDER_COST_USD) : 0;
+    totals.provider_cost_usd += rowProviderCost;
+    if (!isTurn) {
+      addAuxiliaryRow(totals.auxiliary, row, {
+        totalTokens, costUsd: rowEstimatedCost + rowProviderCost, cloud: isCloudRow(row),
+      });
     }
     let bucket;
     if (Object.prototype.hasOwnProperty.call(totals.models, model)) {
@@ -369,23 +383,24 @@ function buildTotals(rows) {
         writable: true,
       });
     }
-    bucket.turn_count += 1;
+    bucket.turn_count += turn;
     bucket.input_tokens += inputTokens;
     bucket.output_tokens += outputTokens;
     bucket.total_tokens += totalTokens;
     bucket.generation_tokens += generationTokens;
     bucket.generation_duration_ms += generationDurationMs;
-    bucket.estimated_turns += row?.estimated === true ? 1 : 0;
+    bucket.estimated_turns += estimatedTurn;
     bucket.duration_ms += durationMs;
-    bucket.outcomes[normalizeOutcome(row?.outcome)] += 1;
+    bucket.outcomes[normalizeOutcome(row?.outcome)] += turn;
     bucket.estimated_cost_usd += rowEstimatedCost;
     bucket.cloud = bucket.cloud || isCloudRow(row);
     const modelRows = rowsByModel.get(model) || [];
-    modelRows.push(row);
+    if (isTurn) modelRows.push(row);
     rowsByModel.set(model, modelRows);
   }
   totals.estimated_cost_usd = roundCost(totals.estimated_cost_usd);
-  totals.speed = buildSpeed(rows);
+  for (const kind of AUXILIARY_KINDS) totals.auxiliary[kind].cost_usd = roundCost(totals.auxiliary[kind].cost_usd);
+  totals.speed = buildSpeed(turnsOf(rows));
   for (const [model, modelRows] of rowsByModel) {
     totals.models[model].estimated_cost_usd = roundCost(totals.models[model].estimated_cost_usd);
     totals.models[model].speed = buildSpeed(modelRows);
@@ -451,6 +466,8 @@ class UsageHistoryService extends EventEmitter {
     this._legacyPath = userDataPath ? path.join(userDataPath, LEGACY_COST_FILE) : '';
     this._fs = fsImpl;
     this._rows = [];
+    this._auxiliarySince = ''; // rows older than this were kept before some kind of auxiliary call was
+    this._pendingAuxiliary = new Map(); // stream id -> (record id -> its latest report), until the turn ends
     this._lastRecordError = null;
     this._readOnlyReason = '';
     this._priceCost = typeof priceForModel === 'function' ? this._buildPriceCost(priceForModel) : null;
@@ -496,6 +513,7 @@ class UsageHistoryService extends EventEmitter {
     return {
       schema_version: USAGE_HISTORY_SCHEMA_VERSION,
       updated_at: new Date(this._now()).toISOString(),
+      ...(this._auxiliarySince ? { auxiliary_since: this._auxiliarySince } : {}),
       turns: rows,
     };
   }
@@ -541,6 +559,9 @@ class UsageHistoryService extends EventEmitter {
       .map((row) => normalizeTurnRow(row))
       .filter(Boolean);
     this._rows = pruneRows(normalized, this._retentionOptions());
+    this._auxiliarySince = version < 5 && this._rows.length
+      ? new Date(this._now()).toISOString()
+      : normalizeIsoTimestamp(source.auxiliary_since);
     const repaired = version !== USAGE_HISTORY_SCHEMA_VERSION
       || this._rows.length !== rawRows.length
       || JSON.stringify(this._rows) !== JSON.stringify(rawRows);
@@ -619,6 +640,7 @@ class UsageHistoryService extends EventEmitter {
       trace_id: metadata.traceId || metadata.trace_id,
       terminal_type: metadata.terminalType || metadata.terminal_type,
       outcome: metadata.outcome,
+      parent_session_id: metadata.parentSessionId,
       outcome_detail: metadata.outcomeDetail || metadata.outcome_detail,
       inference_performance: metadata.inferencePerformance ?? metadata.inference_performance,
       duration_ms: metadata.durationMs ?? metadata.duration_ms,
@@ -629,18 +651,72 @@ class UsageHistoryService extends EventEmitter {
       this._log('WARN', 'usage_history.record_rejected', { reason: 'missing_stable_identity' });
       return { recorded: false, reason: 'missing_stable_identity' };
     }
-    const previous = this._rows.find((entry) => entry.record_id === row.record_id) || null;
-    const nextRows = this._rows.filter((entry) => entry.record_id !== row.record_id);
-    nextRows.push(row);
-    const result = this._commit(nextRows);
-    try {
-      this._rollup.apply(previous, row); // an upsert applies only the difference
-    } catch (error) {
-      this._log('WARN', 'usage_history.rollup_apply_failed', { errorCode: boundedText(error?.code, 40) });
-    }
-    this.emit('updated', { sessionId: row.session_id, recordId: row.record_id });
-    this._emitTurnRecorded(row, previous, metadata);
+    // The turn's helper calls and summaries were held until now, so the turn is one write.
+    const auxiliary = [...(this._pendingAuxiliary.get(row.stream_id)?.values() || [])]
+      .map((report) => this._auxiliaryRow(report, row.parent_session_id)).filter(Boolean);
+    const result = this._upsert([row, ...auxiliary], metadata);
+    this._pendingAuxiliary.delete(row.stream_id);
     return { recorded: true, durable: result.durable };
+  }
+
+  _upsert(rows, metadata = {}) {
+    const ids = new Set(rows.map((entry) => entry.record_id));
+    const previous = new Map(this._rows.filter((entry) => ids.has(entry.record_id)).map((entry) => [entry.record_id, entry]));
+    const result = this._commit([...this._rows.filter((entry) => !ids.has(entry.record_id)), ...rows]);
+    for (const entry of rows) {
+      try { // an upsert applies only the difference
+        this._rollup.apply(previous.get(entry.record_id) || null, entry, { write: entry === rows.at(-1) });
+      } catch (error) {
+        this._log('WARN', 'usage_history.rollup_apply_failed', { errorCode: boundedText(error?.code, 40) });
+      }
+    }
+    this.emit('updated', { sessionId: rows[0].session_id, recordId: rows[0].record_id });
+    for (const entry of rows) this._emitTurnRecorded(entry, previous.get(entry.record_id) || null, entry === rows[0] ? metadata : {});
+    return result;
+  }
+
+  _auxiliaryRow(report, parentSessionId = '') {
+    const nowIso = new Date(this._now()).toISOString();
+    return normalizeTurnRow({ ...report, parent_session_id: parentSessionId, recorded_at: nowIso }, { nowIso, priceCost: this._priceCost });
+  }
+
+  // One report of a helper's or a summary's usage so far. While its turn runs, the latest report is
+  // held and saved with the turn, however that ends; with no turn open it is saved at once.
+  noteAuxiliaryUsage(sessionId, report, { streamId = '' } = {}) {
+    if (!isAuxiliaryRow(report)) return { recorded: false, reason: 'invalid_report' };
+    const source = {
+      ...report,
+      ...(report.cost_source === 'provider' ? {} : { cost_source: 'unavailable', cost_usd: null }),
+      session_id: sessionId, stream_id: streamId,
+    };
+    const turn = this._rows.find((entry) => streamId && entry.record_id === `stream:${streamId}`);
+    const row = this._auxiliaryRow(source, turn?.parent_session_id);
+    if (!row) return { recorded: false, reason: 'invalid_report' };
+    if (!row.stream_id || turn) return this._saveAuxiliary(sessionId, [row]);
+    const held = this._pendingAuxiliary.get(row.stream_id) || new Map();
+    held.set(row.record_id, source);
+    this._pendingAuxiliary.set(row.stream_id, held);
+    // A turn that never reported an end must not hold its spend back forever.
+    if (this._pendingAuxiliary.size > MAX_PENDING_STREAMS) this.saveHeldAuxiliaryUsage(this._pendingAuxiliary.keys().next().value);
+    return { recorded: true, durable: false };
+  }
+
+  // Saves what a stream holds without its turn: a paused turn goes on under a new stream id.
+  saveHeldAuxiliaryUsage(streamId) {
+    const held = [...(this._pendingAuxiliary.get(streamId)?.values() || [])];
+    this._pendingAuxiliary.delete(streamId);
+    const rows = held.map((report) => this._auxiliaryRow(report)).filter(Boolean);
+    return rows.length ? this._saveAuxiliary(rows[0].session_id, rows) : { recorded: false };
+  }
+
+  // Accounting never fails the request it counts: a failed write is reported on the Usage page.
+  _saveAuxiliary(sessionId, rows) {
+    try {
+      return { recorded: true, durable: this._upsert(rows).durable };
+    } catch (error) {
+      this.reportRecordFailure({ sessionId, error });
+      return { recorded: false, reason: 'write_failed' };
+    }
   }
 
   // Feeds the credit tally. A listener that throws must never fail the recording.
@@ -692,12 +768,19 @@ class UsageHistoryService extends EventEmitter {
     });
   }
 
+  // A scope that reaches back past `auxiliary_since` says before when some of its small calls are missing.
+  _scopeTotals(rows) {
+    const totals = buildTotals(rows);
+    const since = Date.parse(this._auxiliarySince);
+    if (rows.some((row) => Date.parse(row.recorded_at) < since)) totals.auxiliary.missing_before = this._auxiliarySince;
+    return totals;
+  }
+
   getSnapshot({ sessionId = '', limit = 50 } = {}) {
     const retainedRows = this._retainedRows();
+    const turns = turnsOf(retainedRows);
     const normalizedSessionId = boundedText(sessionId, MAX_ID_CHARS);
-    const sessionRows = normalizedSessionId
-      ? retainedRows.filter((row) => row.session_id === normalizedSessionId)
-      : [];
+    const sessionRows = normalizedSessionId ? chatRows(retainedRows, normalizedSessionId) : [];
     const recentLimit = normalizeLimit(limit, 50, this._maxTurns);
     const oldest = retainedRows[0]?.recorded_at || '';
     const now = new Date(this._now());
@@ -717,21 +800,22 @@ class UsageHistoryService extends EventEmitter {
       retention: {
         max_age_days: this._maxAgeMs / DAY_MS,
         max_turns: this._maxTurns,
-        retained_turns: retainedRows.length,
+        retained_turns: turns.length,
         oldest_at: oldest,
       },
       session_id: normalizedSessionId,
-      today: buildTotals(todayRows),
-      session: buildTotals(sessionRows),
-      session_window_limited: this._sessionWindowLimited(retainedRows, sessionRows),
-      cumulative: buildTotals(retainedRows),
+      today: this._scopeTotals(todayRows),
+      session: this._scopeTotals(sessionRows),
+      session_window_limited: this._sessionWindowLimited(turns, turnsOf(sessionRows)),
+      cumulative: this._scopeTotals(retainedRows),
       spend_by_day: this._spendByDay(now.getTime()),
-      recent_turns: cloneRows(retainedRows.slice(-recentLimit).reverse()),
+      recent_turns: cloneRows(turns.slice(-recentLimit).reverse()),
       last_record_error: this._lastRecordError,
     };
   }
 
-  getExportRows({ sessionId = '', scope = 'all', limit = DEFAULT_MAX_TURNS } = {}) {
+  // `limit` counts turns; helper and summary rows of the same span come along unless `turnsOnly`.
+  getExportRows({ sessionId = '', scope = 'all', limit = DEFAULT_MAX_TURNS, turnsOnly = false } = {}) {
     const normalizedScope = boundedText(scope, 16).toLowerCase();
     if (!['session', 'today', 'all'].includes(normalizedScope)) {
       return {
@@ -746,7 +830,7 @@ class UsageHistoryService extends EventEmitter {
         retention: {
           max_age_days: this._maxAgeMs / DAY_MS,
           max_turns: this._maxTurns,
-          retained_turns: this._retainedRows().length,
+          retained_turns: turnsOf(this._retainedRows()).length,
           oldest_at: this._retainedRows()[0]?.recorded_at || '',
         },
         error: 'invalid_scope',
@@ -757,8 +841,10 @@ class UsageHistoryService extends EventEmitter {
     const now = new Date(this._now());
     const todayStartMs = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
     const scopedRows = retainedRows.filter((row) => {
+      if (turnsOnly && isAuxiliaryRow(row)) return false;
       if (normalizedScope === 'session') {
-        return Boolean(normalizedSessionId) && row.session_id === normalizedSessionId;
+        return Boolean(normalizedSessionId)
+          && (row.session_id === normalizedSessionId || (!turnsOnly && row.parent_session_id === normalizedSessionId));
       }
       if (normalizedScope === 'today') {
         return Date.parse(row.recorded_at) >= todayStartMs;
@@ -769,7 +855,7 @@ class UsageHistoryService extends EventEmitter {
     return {
       ok: true,
       scope: normalizedScope,
-      rows: cloneRows(scopedRows.slice(-exportLimit).reverse()),
+      rows: cloneRows(newestTurns(scopedRows, exportLimit).reverse()),
       persistence: {
         available: Boolean(this._store) && !this._readOnlyReason,
         durable: Boolean(this._store) && !this._readOnlyReason,
@@ -778,7 +864,7 @@ class UsageHistoryService extends EventEmitter {
       retention: {
         max_age_days: this._maxAgeMs / DAY_MS,
         max_turns: this._maxTurns,
-        retained_turns: retainedRows.length,
+        retained_turns: turnsOf(retainedRows).length,
         oldest_at: retainedRows[0]?.recorded_at || '',
       },
     };
@@ -834,8 +920,10 @@ class UsageHistoryService extends EventEmitter {
     if (!normalized) {
       return { ok: true, cleared_turn_count: 0, durable: Boolean(this._store) };
     }
-    const nextRows = this._rows.filter((row) => row.session_id !== normalized);
-    const cleared = this._rows.length - nextRows.length;
+    // The chat's own helpers keep their rows, but no longer count in this chat.
+    const nextRows = this._rows.filter((row) => row.session_id !== normalized)
+      .map((row) => (row.parent_session_id === normalized ? { ...row, parent_session_id: undefined } : row));
+    const cleared = turnsOf(this._rows).length - turnsOf(nextRows).length;
     try {
       const result = this._commit(nextRows);
       this.emit('updated', { sessionId: normalized, clearedTurnCount: cleared });
@@ -855,13 +943,17 @@ class UsageHistoryService extends EventEmitter {
   }
 
   clearHistory() {
-    const cleared = this._rows.length;
+    const cleared = turnsOf(this._rows).length;
+    const since = this._auxiliarySince;
     try {
+      this._auxiliarySince = ''; // no older row is left to explain
       const result = this._commit([]);
+      this._pendingAuxiliary.clear();
       this._rollup.clear();
       this.emit('updated', { cleared: true, clearedTurnCount: cleared });
       return { ok: true, cleared_turn_count: cleared, durable: result.durable };
     } catch (error) {
+      if (this._rows.length) this._auxiliarySince = since;
       this._lastRecordError = boundedErrorReason(error, 'clear_failed');
       this._log('WARN', 'usage_history.clear_failed', {
         errorCode: boundedText(error?.code, 40),

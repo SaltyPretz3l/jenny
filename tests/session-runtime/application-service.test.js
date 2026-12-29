@@ -243,8 +243,8 @@ test('work detail projects attempt and recovery state without durable private co
 // prompt-free (a paused row reads its record only for the `resumable` boolean).
 test('work detail carries a short single-line visible-prompt preview and snapshot rows stay record-free', () => {
   const store = createStore();
-  const submitPrompt = (suffix, request) => store.submit({ idempotencyKey: `preview_key_${suffix}`,
-    projectId: 'project_p', sessionId: 'session_p', purpose: 'chat', input: { request },
+  const submitPrompt = (suffix, request, kind) => store.submit({ idempotencyKey: `preview_key_${suffix}`,
+    projectId: 'project_p', sessionId: 'session_p', purpose: 'chat', input: { ...(kind ? { kind } : {}), request },
     authority: authority('project_p', '7'), workId: `work_p${suffix}`, turnId: `turn_p${suffix}` }).record;
   const long = submitPrompt('1', { visiblePrompt: `Reconcile   the March\nstatement\t\u0000against the ledger ${'x'.repeat(200)}`,
     prompt: 'expanded-hidden-prompt' });
@@ -261,6 +261,9 @@ test('work detail carries a short single-line visible-prompt preview and snapsho
   assert.equal(preview(emoji), `${'a'.repeat(118)}\u{1F600}…`, 'a cut never splits a surrogate pair');
   assert.equal(preview(hidden), null, 'the expanded model prompt is never previewed');
   assert.equal(preview(blank), null);
+  // LMS-06: a message with files and no words shows their names.
+  assert.equal(preview(submitPrompt('7', { visiblePrompt: '', attachments: [{ displayName: 'a.png' }, { displayName: 'b.pdf' }] }, 'immediate_chat')), 'a.png, b.pdf');
+  assert.equal(preview(submitPrompt('8', { prompt: 'expanded', applicationTurn: 'wake' }, 'immediate_chat')), null, 'an app turn stays unnamed');
   assert.equal(JSON.stringify(service.getWork({ work_id: long.work_id })).includes('expanded-hidden-prompt'), false);
   store.get = undefined;
   const snapshot = service.getSnapshot({});

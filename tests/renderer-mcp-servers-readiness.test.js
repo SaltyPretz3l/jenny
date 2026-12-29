@@ -22,7 +22,7 @@ test('rea readiness appears in the summary and Details with an explicit check ac
   assert.equal(drawer.querySelector('[data-mcp-servers-action="check-readiness"]').textContent.trim(), 'Check readiness');
   const rows = Array.from(drawer.querySelectorAll('dl > div'));
   assert.equal(rows.find((row) => row.querySelector('dt').textContent === 'Prompts').querySelector('dd').textContent, '6');
-  assert.match(rows.find((row) => row.querySelector('dt').textContent === 'Readiness').textContent, /Ready · checked/);
+  assert.match(drawer.querySelector('[data-mcp-readiness]').textContent, /Ready · checked/);
   h.setState(discovery({ servers: [pendingServer({ name: 'rea', readiness: {
     ...healthyReadiness, healthy: false, reason: 'exit_nonzero' } })] }));
   await h.controller.refresh();

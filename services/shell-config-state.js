@@ -5,6 +5,8 @@ const { normalizeRunMode } = require('./backend/session-preferences-patch');
 const { normalizeFeatureOverrides } = require('./feature-flags');
 const { normalizeStorage } = require('./shell-config-storage');
 const { normalizeRemoteControl } = require('./shell-config-remote-control');
+const { normalizeWikipedia } = require('./shell-config-wikipedia');
+const { isPort } = require('./browser-use/page-lock');
 const {
   AUTO_APPROVE_STREAK_CAP_DEFAULT,
   AUTO_APPROVE_STREAK_CAP_MAX,
@@ -138,6 +140,8 @@ const DEFAULT_CHAT_UI = Object.freeze({
 });
 // Settings > Chat > Drawing instructions: which diagram language the model is told about.
 const DRAWING_INSTRUCTIONS = Object.freeze(['short', 'full', 'mermaid']);
+// Row 285: ports of this PC, oldest first.
+const normalizeLockedPorts = (value) => [...new Set(Array.isArray(value) ? value : [])].filter(isPort);
 const normalizeDrawingInstructions = (value) => (DRAWING_INSTRUCTIONS.includes(value) ? value : 'short');
 
 function normalizeState(value = {}, options = {}) {
@@ -212,6 +216,7 @@ function normalizeState(value = {}, options = {}) {
     storage: normalizeStorage(source.storage), // row 216/261: modelsFolder + modelsDownloadDir
     defaultsAdoption: normalizeDefaultsAdoption(source.defaultsAdoption), // row 261: selective adoption preview
     remoteControl: normalizeRemoteControl(source.remoteControl), // row 229: additive, all off, no version bump
+    wikipedia: normalizeWikipedia(source.wikipedia), // row 288: additive, off, no version bump
     preferredEngineType: normalizePreferredEngineType(
       source.preferredEngineType ?? source.preferred_engine_type,
     ),
@@ -221,12 +226,15 @@ function normalizeState(value = {}, options = {}) {
     defaultRunMode: normalizeRunMode(source.defaultRunMode),
     browserOnInNewChats: source.browserOnInNewChats === true,
     browserUseActionCues: source.browserUseActionCues !== false, // row 227: additive, default on, no version bump
+    browserUseLockedPorts: normalizeLockedPorts(source.browserUseLockedPorts), // row 285: additive, default empty, no version bump
     uiLanguage: normalizeUiLanguage(source.uiLanguage),
     use24HourTime: source.use24HourTime === true,
     helpersWakeJenny: source.helpersWakeJenny !== false, // row 257 1E: additive, default on (stored false only when turned off), no version bump
     helpersModelResume: source.helpersModelResume !== false, // row 257 3D: additive, default on (stored false only when turned off), no version bump
     helpersWrite: source.helpersWrite !== false, // row 257 Wave 4: additive, default on (stored false only when turned off), no version bump
     helpersMessage: source.helpersMessage !== false, // row 257 Wave 6: additive, default on, no version bump
+    helpersWeb: source.helpersWeb !== false, // row 286: additive, default on, no version bump
+    helpersCommands: source.helpersCommands !== false, // row 286: the same
     specialistMemoryReview: source.specialistMemoryReview === true, // row 257 Wave 5: additive, default off, no version bump
     drawingInstructions: normalizeDrawingInstructions(source.drawingInstructions),
     safetyMode: normalizeSafetyMode(source.safetyMode),
@@ -297,18 +305,22 @@ function cloneState(state) {
     storage: normalizeStorage(state.storage),
     defaultsAdoption: normalizeDefaultsAdoption(state.defaultsAdoption),
     remoteControl: normalizeRemoteControl(state.remoteControl),
+    wikipedia: normalizeWikipedia(state.wikipedia),
     preferredEngineType: normalizePreferredEngineType(state.preferredEngineType),
     lastChatgptModel: normalizeLastChatgptModel(state.lastChatgptModel),
     chatgptModelsEnabled: normalizeChatgptModelsEnabled(state.chatgptModelsEnabled),
     defaultRunMode: normalizeRunMode(state.defaultRunMode),
     browserOnInNewChats: state.browserOnInNewChats === true,
     browserUseActionCues: state.browserUseActionCues !== false,
+    browserUseLockedPorts: normalizeLockedPorts(state.browserUseLockedPorts),
     uiLanguage: normalizeUiLanguage(state.uiLanguage),
     use24HourTime: state.use24HourTime === true,
     helpersWakeJenny: state.helpersWakeJenny !== false,
     helpersModelResume: state.helpersModelResume !== false,
     helpersWrite: state.helpersWrite !== false,
     helpersMessage: state.helpersMessage !== false,
+    helpersWeb: state.helpersWeb !== false,
+    helpersCommands: state.helpersCommands !== false,
     specialistMemoryReview: state.specialistMemoryReview === true,
     drawingInstructions: normalizeDrawingInstructions(state.drawingInstructions),
     safetyMode: normalizeSafetyMode(state.safetyMode),
@@ -379,18 +391,22 @@ function serializeState(state) {
     storage: normalizeStorage(state.storage),
     defaultsAdoption: normalizeDefaultsAdoption(state.defaultsAdoption),
     remoteControl: normalizeRemoteControl(state.remoteControl),
+    wikipedia: normalizeWikipedia(state.wikipedia),
     preferredEngineType: normalizePreferredEngineType(state.preferredEngineType),
     lastChatgptModel: normalizeLastChatgptModel(state.lastChatgptModel),
     chatgptModelsEnabled: normalizeChatgptModelsEnabled(state.chatgptModelsEnabled),
     defaultRunMode: normalizeRunMode(state.defaultRunMode),
     browserOnInNewChats: state.browserOnInNewChats === true,
     browserUseActionCues: state.browserUseActionCues !== false,
+    browserUseLockedPorts: normalizeLockedPorts(state.browserUseLockedPorts),
     uiLanguage: normalizeUiLanguage(state.uiLanguage),
     use24HourTime: state.use24HourTime === true,
     helpersWakeJenny: state.helpersWakeJenny !== false,
     helpersModelResume: state.helpersModelResume !== false,
     helpersWrite: state.helpersWrite !== false,
     helpersMessage: state.helpersMessage !== false,
+    helpersWeb: state.helpersWeb !== false,
+    helpersCommands: state.helpersCommands !== false,
     specialistMemoryReview: state.specialistMemoryReview === true,
     drawingInstructions: normalizeDrawingInstructions(state.drawingInstructions),
     safetyMode: normalizeSafetyMode(state.safetyMode),
@@ -526,6 +542,7 @@ module.exports = {
   parseComputerUseMaxStepsPerTurn,
   validateComputerUseMaxStepsPerTurnPatch,
   normalizeDrawingInstructions,
+  normalizeLockedPorts,
   normalizeSafetyMode,
   normalizeUiLanguage,
   normalizeUnattendedGuardMinutes,

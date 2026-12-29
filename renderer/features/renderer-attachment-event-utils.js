@@ -193,7 +193,7 @@
           }, 'image/png');
         });
         const bytes = new Uint8Array(await blob.arrayBuffer());
-        await queueInlineImageAttachment({
+        const saved = await queueInlineImageAttachment({
           bytes,
           mimeType: 'image/png',
           displayName: jt('attachments.screenCaptureFileName', 'Screen Capture {timestamp}.png', { timestamp: new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-') }),
@@ -202,6 +202,8 @@
         const bindingActive = !disposed && attachmentTokens.has(token);
         settleAttachmentToken(token);
         if (bindingActive) { closeComposerPopover(); }
+        // Row 279: a capture holds a whole screen or window, so it opens ready to crop. Not when its chat no longer shows.
+        if (bindingActive && saved?.id) { void trayMarkup(saved.id)?.edit({ tool: 'crop' }); }
       } catch (error) {
         settleAttachmentToken(token, true);
         throw error;
@@ -237,6 +239,9 @@
       else focusComposerInput();
     }
 
+    // Row 279, Mark up: what the opened picture's viewer offers, and the pencil and capture that open the editor.
+    const trayMarkup = (id) => window.rendererPictureMarkupController?.forTray?.({ id, sessionId: sessionArgs()[0], tray: attachmentTray, show: openTrayImage }) || null;
+
     // Row 153: a thumbnail opens the image viewer, view-only, on the tray's images in their order.
     function openTrayImage(button) {
       const viewer = globalThis.rendererImageViewerController || window.rendererImageViewerController;
@@ -250,6 +255,7 @@
         src: thumb.querySelector('img').getAttribute('src'),
         title: thumb.dataset.attachmentTitle || '',
         caption: thumb.dataset.attachmentCaption || '',
+        markup: trayMarkup(thumb.dataset.attachmentOpen),
       }));
       Promise.resolve(viewer.open({ items, index, contextNode: button })).catch(() => false);
     }
@@ -264,6 +270,9 @@
         restoreTrayFocus(removedId, Math.max(index, 0));
         return;
       }
+
+      const markupButton = event.target.closest('[data-attachment-markup]');
+      if (markupButton) { void trayMarkup(markupButton.dataset.attachmentMarkup)?.edit(); return; }
 
       const openButton = event.target.closest('[data-attachment-open]');
       if (openButton) {

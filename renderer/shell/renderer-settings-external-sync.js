@@ -75,6 +75,8 @@
       ['helpersModelResume', (value) => value !== false],
       ['helpersWrite', (value) => value !== false],
       ['helpersMessage', (value) => value !== false],
+      ['helpersWeb', (value) => value !== false],
+      ['helpersCommands', (value) => value !== false],
       ['specialistMemoryReview', (value) => value === true],
       ['drawingInstructions', (value) => (value === 'full' || value === 'mermaid' ? value : 'short')],
       ['safetyMode', normalizeSafetyMode],

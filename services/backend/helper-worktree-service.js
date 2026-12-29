@@ -17,9 +17,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { runGit } = require('../git-runner');
 const { createCheckoutGitExec } = require('../workspace-git-neutralize');
+const { helperCommandsOn } = require('../session-runtime/helper-commands');
 const { TERMINAL } = require('../session-runtime/terminal-retention-contract');
 const { COMMIT_RE, ReviewError, copyState, git, inspectWorktree, mergeWorktree, onBranch, previewMerge, reviewWorktree } = require('./helper-worktree-review');
 const { HELPER_BRANCH_RE, MAX_KEPT_HELPER_WORKTREES, MAX_LIVE_HELPER_WORKTREES } = require('./helper-worktree-authority');
+const { startTypedEdits } = require('./helper-typed-edits');
 const { helperSummaries, helpersOf } = require('./helper-session-list');
 const { isHelperSession } = require('./session-type');
 const { resolveGitCommonDirSync, verifyLinkedWorktreeSync } = require('../worktree-git-link');
@@ -33,11 +35,15 @@ const REQUEST_KEYS = new Set(['sessionId', 'helperSessionId']);
 // Taking a worktree back starts no program the repository names: not for the files `reset` writes, the `status` that
 // `worktree remove` runs itself, or the hooks a deleted branch calls (JB-426, JB-501). What it writes goes, so no LFS.
 const neutralGit = createCheckoutGitExec(runGit, { ownerLfs: false });
-async function clear(root, args) {
-  const result = await neutralGit(root, args);
+async function clear(root, args, options = {}) {
+  const result = await neutralGit(root, args, options);
   if (!result.success) throw new ReviewError('git_failed', { message: result.message });
 }
+// What an install leaves: folders past Windows' 260 characters, and more files than Git's usual 30 seconds delete.
+const LONG_PATHS = ['-c', 'core.longpaths=true'];
+const CLEAN_OPTIONS = { timeoutMs: 10 * 60_000 };
 const MAX_MERGED_RECORDS = 256;
+const TYPED_EDITS = new Set(['write_file', 'edit_file']);
 const COPIES_READ_MS = 4000; // the branch menu waits this long for what is in the copies; a slower one shows without a delete
 const DISCARD_KEYS = new Set(['sessionId', 'helperSessionId', 'confirmed']);
 const MERGE_KEYS = new Set(['sessionId', 'helperSessionId', 'reviewed', 'confirmedUnseen']); // `reviewed`: the review's `merge.digest`
@@ -45,6 +51,23 @@ const MERGE_KEYS = new Set(['sessionId', 'helperSessionId', 'reviewed', 'confirm
 const refuse = (reason, extra = {}) => ({ ok: false, reason, ...extra });
 const coded = (code) => Object.assign(new Error(code), { code });
 const writeOf = (summary) => (isHelperSession(summary) ? summary.helper_meta?.write || null : null);
+// The files a transcript's finished edits, deletes and moves name; `pathsCut` when one names none.
+function changedFiles(messages) {
+  const paths = new Set();
+  let pathsCut = false;
+  for (const { tool_result: result } of messages) {
+    if (!result || !(TYPED_EDITS.has(result.tool_name) || ['delete_file', 'move_file'].includes(result.tool_name))) continue;
+    // A move can stop half way: each entry says whether it moved, whatever the call's own outcome.
+    const moves = result.tool_name === 'move_file' ? result.metadata?.moves : null;
+    const named = Array.isArray(moves) ? moves.filter((move) => move?.status === 'moved').flatMap((move) => [move.source, move.destination])
+      : result.is_error === true ? [] : [result.metadata?.path];
+    for (const file of named) {
+      if (typeof file === 'string' && file) paths.add(file.replace(/\\/gu, '/'));
+      else pathsCut = true;
+    }
+  }
+  return { paths: [...paths], pathsCut };
+}
 const slug = (title) => String(title || '').normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/gu, '-')
   .replace(/^-+|-+$/gu, '').slice(0, 32).replace(/-+$/u, '') || 'helper';
 
@@ -64,6 +87,7 @@ function createHelperWorktrees(service) {
   const log = (level, event, details) => { try { service._emitServiceLog?.(level, event, details); } catch { /* diagnostics */ } };
   const peek = (id) => { try { return store().peekSessionSummary(id); } catch { return null; } };
   const changed = (summary) => {
+    service.chatProposals?.helperWorktreeChanged?.(summary.helper_meta.parent_session_id); // the chat's merge card follows
     try {
       service.subagentControl?.noteHelperWorktree?.({ kind: 'helper_worktree', sessionId: summary.helper_meta.parent_session_id, helperSessionId: summary.id });
     } catch { /* advisory */ }
@@ -159,7 +183,9 @@ function createHelperWorktrees(service) {
         throw coded('runtime_child_write_unavailable');
       }
       entry = created.worktree;
-      return { write: { kind: 'worktree', worktree_id: entry.id, branch: entry.branch, base_commit: base, parent_dirty: dirty },
+      startTypedEdits(entry.worktree_path);
+      return { write: { kind: 'worktree', worktree_id: entry.id, branch: entry.branch, base_commit: base, parent_dirty: dirty,
+        ...(helperCommandsOn(service) ? { commands: true } : {}) },
         path: entry.worktree_path, authority: authorityOf(parent, entry.worktree_path), issued: true };
     } catch (error) {
       if (entry) await removeUnpublished(entry, base).catch(() => {});
@@ -203,15 +229,19 @@ function createHelperWorktrees(service) {
     return verified.ok && !verified.isPrimary ? entry : null;
   }
 
-  // Removes a verified worktree and its branch. Without `force` one that holds anything is refused.
+  // Removes a verified worktree and its branch. Without `force` one that holds anything but ignored files is refused; the
+  // caller has just looked (`inspectWorktree`), so those are a command's leftovers.
   async function remove(entry, base, force) {
     const at = entry.worktree_path;
     if (force) {
       // By name, never through HEAD: a branch the owner checked out here meanwhile keeps its commits (JB-598).
       await clear(at, ['update-ref', `refs/heads/${entry.branch}`, base]);
       await clear(at, ['reset', '--hard', '--quiet']);
-      await clear(at, ['clean', '-ffdxq']);
-    } else await clear(at, ['clean', '-ffdxq', '--', '.jenny']); // the app's own state for the helper
+      await clear(at, [...LONG_PATHS, 'clean', '-ffdxq'], CLEAN_OPTIONS);
+    } else {
+      await clear(at, ['clean', '-ffdxq', '--', '.jenny']); // the app's own state for the helper
+      await clear(at, [...LONG_PATHS, 'clean', '-ffdXq'], CLEAN_OPTIONS);
+    }
     const removed = await worktrees().deleteWorktree({ workspaceRoot: entry.repository_root, worktreeId: entry.id });
     if (removed?.success !== true) {
       log('WARN', 'helper_worktree.remove_failed', { worktreeId: entry.id, reason: String(removed?.reason || 'unknown').slice(0, 80) });
@@ -310,7 +340,7 @@ function createHelperWorktrees(service) {
     const live = isLive(summary);
     return { kind: write.kind, branch: write.branch || '', parentDirty: write.parent_dirty === true,
       confirmed: Boolean(state.confirmed_at), files: state.files ?? null, outcome: state.outcome || '',
-      needsAttention: write.kind === 'worktree' && !state.outcome && !live, ...(state.outcome === 'merged' ? mergedPaths(summary.id) : {}) };
+      needsAttention: write.kind === 'worktree' && !state.outcome && !live, ...writtenPaths(summary, live) };
   }
   // What a merge wrote is left out of the summary, so it is read from the record, once: a merged record does not
   // change, and the store reads it from disk each time. An older record has none.
@@ -324,6 +354,38 @@ function createHelperWorktrees(service) {
     if (mergedRecords.size >= MAX_MERGED_RECORDS) mergedRecords.delete(mergedRecords.keys().next().value);
     mergedRecords.set(helperSessionId, Object.freeze({ paths: Object.freeze([...state.paths]), pathsCut: state.paths_cut === true }));
     return { ...mergedRecords.get(helperSessionId) };
+  }
+  // A helper that edits the project folder itself: the files its own finished edits name. Read again after it moved on.
+  const sharedRecords = new Map(); // helper session id -> { at, paths, pathsCut }
+  function sharedPaths(summary, live) {
+    const kept = sharedRecords.get(summary.id);
+    if (kept?.at === summary.updated_at && !live) return { paths: [...kept.paths], pathsCut: kept.pathsCut };
+    let messages = null;
+    try { if (!summary.helper_pruned_at) messages = store().peekSession(summary.id)?.messages; } catch { /* unknown */ }
+    if (!Array.isArray(messages)) return { paths: [], pathsCut: true };
+    const found = changedFiles(messages);
+    if (sharedRecords.size >= MAX_MERGED_RECORDS) sharedRecords.delete(sharedRecords.keys().next().value);
+    sharedRecords.set(summary.id, { at: summary.updated_at, ...found });
+    return { ...found, paths: [...found.paths] };
+  }
+  /** What a helper wrote in the project folder: `{ paths, pathsCut }`, or {} when it wrote nothing or it is not known. */
+  function writtenPaths(summary, live) {
+    if (summary.helper_write_state?.outcome === 'merged') return mergedPaths(summary.id);
+    return writeOf(summary)?.kind === 'shared' && summary.helper_write_state?.confirmed_at ? sharedPaths(summary, live) : {};
+  }
+  /** Before a helper's session is deleted: its files, to be kept on its chat afterwards, or null for none. */
+  function leaves(sessionId) {
+    const summary = peek(sessionId);
+    if (summary?.promoted_from) {
+      // Opened as a chat since: what it wrote as a helper is not known any more, unless its work says it only read.
+      const work = service.sessionRuntime?.store?.get(summary.promoted_from.helper_id);
+      return work && !work.input?.request?.runtimeChildWrite ? null : { chatId: summary.promoted_from.origin_session_id, paths: [], pathsCut: true };
+    }
+    if (!isHelperSession(summary)) return null;
+    const merged = summary.helper_write_state?.outcome === 'merged';
+    const wrote = writtenPaths(summary, isLive(summary));
+    if (!merged && !wrote.paths) return null;
+    return { chatId: summary.helper_meta?.parent_session_id || '', paths: wrote.paths || [], pathsCut: !wrote.paths || wrote.pathsCut === true };
   }
   const waits = (summary) => writeOf(summary)?.kind === 'worktree' && !summary.helper_write_state?.outcome;
   // The later attempt that works in this helper's worktree, or undefined.
@@ -382,7 +444,7 @@ function createHelperWorktrees(service) {
   const review = (raw) => guarded('review', raw, REQUEST_KEYS, { allowLive: true }, async ({ summary, write, entry }) => {
     const live = isLive(summary);
     const found = await reviewWorktree(entry.worktree_path, write.base_commit);
-    const { changes, ...edits } = found;
+    const { changes, left: _left, ...edits } = found; // `merge.unseen` says it
     const root = live ? null : projectRoot(summary, entry);
     let merge = null;
     if (!live) {
@@ -548,8 +610,8 @@ function createHelperWorktrees(service) {
     });
   }
 
-  return { leftCopies, deleteLeftCopy, plan, planned, issue, release, settle, reconcile, describe, waitingFor, review, merge, keep, discard, beforeDelete,
+  return { leftCopies, deleteLeftCopy, plan, planned, issue, release, settle, reconcile, describe, waitingFor, review, merge, keep, discard, beforeDelete, leaves,
     takeOverOf, takenOver, authorityOf, confirmShared, enabled, offered };
 }
 
-module.exports = { createHelperWorktrees, helpersMayWrite };
+module.exports = { TYPED_EDITS, createHelperWorktrees, helpersMayWrite };

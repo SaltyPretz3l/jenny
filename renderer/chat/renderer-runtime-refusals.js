@@ -130,6 +130,10 @@
   var SKILL_NOT_AVAILABLE = entry('setup', 'danger', null,
     jt('chat.runtimeRefusal.unknown.title', "Jenny couldn't do that"),
     jt('chat.runtimeRefusal.skillNotAvailable.hint', "That skill isn't available in this chat. Pick one from the / menu and send again."));
+  /* Force local is on and its model cannot serve it: none chosen, not ready, or on an engine it does not cover. */
+  var FORCE_LOCAL_UNUSABLE = entry('setup', 'danger', 'open_settings',
+    jt('chat.runtimeRefusal.forceLocal.title', "Force local can't use this model"),
+    jt('chat.runtimeRefusal.forceLocal.hint', 'Force local works only with an installed Ollama model chosen as the local default. Choose one, or turn Force local off in Settings, then send again.'));
   /* A linked chat whose first turn has not started yet; the original chat's card has Retry and Cancel. */
   var LINKED_FIRST_TURN = entry('setup', 'calm', null,
     jt('chat.runtimeRefusal.linkedFirstTurn.title', 'This chat is still starting'),
@@ -183,6 +187,7 @@
     runtime_submission_refused: SUBMISSION_REFUSED,
     runtime_submission_request_invalid: SUBMISSION_REFUSED,
     skill_not_available: SKILL_NOT_AVAILABLE,
+    force_local_unusable: FORCE_LOCAL_UNUSABLE,
     linked_first_turn_pending: LINKED_FIRST_TURN,
   });
 

@@ -81,7 +81,7 @@ Dependency direction is `sidecar/server.py` → `sidecar/ai/container.py` →
 | Routing | `sidecar/ai/routing/router.py`, `tool_loop.py`, `loop_runtime.py` | Request context, bounded generation/tool execution, quotas, cancellation/deadlines |
 | Context | `sidecar/ai/context/builder.py`, `messages.py`, `token_budget.py`, `compaction.py`, `turn_context.py`, `retained_rows.py` | Trusted prompt assembly, history admission, budgets/compaction, prefix-stable local turn context |
 | Tools and MCP | `sidecar/ai/tools/catalog.py`, `registry.py`, `policy.py`, `sidecar/ai/mcp/` | Manifest-derived schemas, lazy builtins, approval policy, sanitization, bounded MCP transports |
-| Memory | `sidecar/ai/memory/`, `sidecar/runtime/memory.py` | Versioned SQLite memory (schema v10), bounded recall, reflection notes and management |
+| Memory | `sidecar/ai/memory/`, `sidecar/runtime/memory.py` | Versioned SQLite memory (schema v11), bounded recall, reflection notes and management |
 | Diagnostics | `sidecar/runtime/diagnostics.py`, `turn_diagnostics.py`, `resource_monitor.py` | Redacted logs, bounded request/provider evidence and resource supervision |
 
 Process-global or durable sidecar state requires an explicit bounded owner.

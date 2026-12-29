@@ -99,6 +99,18 @@ test('fast path check is case-insensitive', async () => {
   assert.equal(constructed, 1);
 });
 
+test('no parser in the window sees a sheet that nests deep enough to crash it', async () => {
+  const deep = '.a{color:red;'.repeat(5000);
+  const seen = [];
+  class Spy {
+    parseFromString(h, t) { seen.push(h); return new DOMParserCtor().parseFromString(h, t); }
+  }
+  const { r } = await run(`<link rel=stylesheet href=a.css><style>${deep}</style>`, { 'a.css': deep }, { DOMParser: Spy });
+  assert.equal(seen[0].split('{').length - 1, 200);
+  assert.equal(parse(r.html).querySelector('style').textContent.split('{').length - 1, 200);
+  assert.equal(r.cssSources[0].text, deep, 'the source map reads the file as it is');
+});
+
 test('nothing inlined or rewritten returns the identical string', async () => {
   const html = '<!doctype html><html><head><link rel="stylesheet" href="https://cdn.example.com/x.css"></head>'
     + '<body><img src="data:image/png;base64,AAAA"><script src="//cdn.example.com/a.js"></script>'

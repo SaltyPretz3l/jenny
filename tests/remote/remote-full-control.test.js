@@ -87,7 +87,7 @@ test('every command has one level, and one without a level cannot load', () => {
   // What any paired phone may do, outside a team; a new name here needs a reason (AGENTS.md, remote-control boundary).
   assert.deepEqual(which((need) => need.level === 'standard').filter((operation) => !operation.startsWith('team.')), [
     'approval.resolve', 'chat.pause', 'chat.queue_add', 'chat.queue_edit', 'chat.queue_remove', 'chat.resume', 'chat.send', 'chat.steer', 'chat.stop',
-    'chats.search', 'device.sign_out', 'files.change', 'files.changes', 'files.find', 'files.list', 'files.read', 'full.enroll', 'full.enroll_options',
+    'chats.bookmarks', 'chats.search', 'device.sign_out', 'files.change', 'files.changes', 'files.find', 'files.list', 'files.read', 'full.enroll', 'full.enroll_options',
     'full.status', 'full_auto.disarm', 'inbox.list', 'parked.resolve', 'plan.decide', 'push.subscribe', 'push.unsubscribe', 'push.vapid_key',
     'questions.answer', 'questions.decline', 'remote.bootstrap', 'sessions.create', 'sessions.list', 'sessions.preferences', 'sessions.snapshot']);
   assert.deepEqual(which((need) => need.check), [

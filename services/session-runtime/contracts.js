@@ -241,13 +241,17 @@ function waitingMessageText(record) {
 
 // FG-007: the one line of the visible prompt a paused or queued row shows, so
 // the person can tell what Resume would send. Only the visible prompt, never the
-// expanded model prompt; code points, so a cut never splits a surrogate pair.
+// expanded model prompt; a message with files and no words shows the files' names.
+// Code points, so a cut never splits a surrogate pair.
 // It rides only on the work read the renderer asks for: never persisted in the
 // index, logged, or sent to telemetry.
 function workPromptPreview(input) {
-  const visible = isRecord(input) && isRecord(input.request) ? input.request.visiblePrompt : null;
-  if (typeof visible !== 'string') return null;
-  const line = Array.from(visible.replace(/[\s\p{Cc}]+/gu, ' ').trim());
+  if (!isRecord(input) || !isRecord(input.request)) return null;
+  const visible = input.request.visiblePrompt;
+  const files = isUserMessage(input) && Array.isArray(input.request.attachments)
+    ? input.request.attachments.map((item) => item?.displayName).filter((name) => typeof name === 'string') : [];
+  const oneLine = (value) => value.replace(/[\s\p{Cc}]+/gu, ' ').trim();
+  const line = Array.from((typeof visible === 'string' && oneLine(visible)) || oneLine(files.join(', ')));
   if (!line.length) return null;
   return line.length > PROMPT_PREVIEW_CHARS
     ? `${line.slice(0, PROMPT_PREVIEW_CHARS - 1).join('')}\u2026` : line.join('');

@@ -120,7 +120,7 @@
       return {
         projectId: pid, projectName: projectName(pid), note: ps.note, loading: ps.loading && !ps.note, editing: ps.view === 'editing',
         draft: ps.draft, error: ps.error ? { kind: ps.error.kind } : null, changeStrip: stripFor(ps), highlightLines: ps.highlight,
-        openCount: rr.openCountFor ? rr.openCountFor(state, pid) : 0,
+        openCount: rr.openCountFor ? rr.openCountFor(state, pid) : 0, showRecap: state.features?.featureFlags?.project_recap !== false,
       };
     }
 
@@ -456,17 +456,15 @@
       repaint(pid);
     }
 
-    const switchToTasks = () => {
+    const switchSide = (side) => {
       leaveEditing(projectId());
-      taskRender.rememberSide?.(projectId(), 'tasks', storage());
-      openArtifactRail('tasks');
-      renderArtifactReviewPanel();
-      taskRender.focusSide?.(panelEl, 'tasks'); // the chosen segment keeps focus after the swap
+      taskRender.rememberSide?.(projectId(), side, storage());
+      if (side === 'project_recap' && typeof d.openRecap === 'function') { void Promise.resolve(d.openRecap()).then(() => { if (!disposed) taskRender.focusSide?.(panelEl, side); }); return; }
+      openArtifactRail(side); renderArtifactReviewPanel(); taskRender.focusSide?.(panelEl, side);
     };
-
-    // The Tasks | Notes switch in the shared head row.
     const handleSegmentedChange = (event) => {
-      if (!disposed && isNotesMode() && event.detail?.id === 'project-tab-side' && event.detail.value === 'tasks') switchToTasks();
+      const value = event.detail?.value;
+      if (!disposed && isNotesMode() && event.detail?.id === 'project-tab-side' && (value === 'tasks' || value === 'project_recap')) switchSide(value);
     };
 
     function handlePanelClick(event) {
@@ -592,7 +590,7 @@
     const getModelForTests = () => (projectId() ? { ...buildModel(projectId(), projectState(projectId())), view: projectState(projectId()).view } : null);
 
     return {
-      bind, dispose, open, close, toggle, isOpen, refresh, renderRailContent, switchToTasks, _getModelForTests: getModelForTests,
+      bind, dispose, open, close, toggle, isOpen, refresh, renderRailContent, switchToTasks: () => switchSide('tasks'), _getModelForTests: getModelForTests,
     };
   }
 

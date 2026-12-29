@@ -43,20 +43,21 @@ const HOTKEY_ID: i32 = 0x4A43;
 const KIND_KEY: u8 = 1;
 const KIND_BUTTON: u8 = 2;
 const KIND_MOVE: u8 = 3;
+/// Latched with nothing left to report: the notifier has taken it, or the Stop chord latched it.
+const KIND_REPORTED: u8 = 7;
 
 /// A watch is running (from a successful start to the start of its stop).
 static RUNNING: AtomicBool = AtomicBool::new(false);
-/// The owner's-input latch, set by the hooks and the Stop chord, cleared by `watch.resume`.
-static LATCHED: AtomicBool = AtomicBool::new(false);
 /// One plus the time of the last real input in ms since [`EPOCH`]; 0 when none since `watch.start`.
 static LAST_REAL: AtomicU64 = AtomicU64::new(0);
 static MOVE_PX: AtomicU32 = AtomicU32::new(48);
 static MOVE_MS: AtomicU32 = AtomicU32::new(200);
-/// Packed pending owner-input event (kind + optional screen point) in one atomic so the notifier
-/// never reads torn coordinates if `watch.resume` runs concurrently:
-/// bits 0..3 = kind (0 none, 1 key, 2 button, 3 move), bit 3 = has_pt,
+/// The owner's-input latch and its report in one atomic, set by the hooks and the Stop chord and
+/// cleared by `watch.resume`: no report can outlive the latch it belongs to (JB-675), and the
+/// notifier never reads torn coordinates. 0 = not latched, else
+/// bits 0..3 = kind (1 key, 2 button, 3 move, 7 reported), bit 3 = has_pt,
 /// bits 4..34 = signed 30-bit x, bits 34..64 = signed 30-bit y.
-static PENDING: AtomicU64 = AtomicU64::new(0);
+static LATCH: AtomicU64 = AtomicU64::new(0);
 const PENDING_HAS_PT_BIT: u64 = 1 << 3;
 const PENDING_COORD_MASK: u64 = 0x3fff_ffff;
 const PENDING_COORD_MIN: i32 = -(1 << 29);
@@ -111,7 +112,7 @@ fn now_ms() -> u64 {
 pub fn gate() -> Gate {
     Gate {
         watch_running: RUNNING.load(Ordering::Acquire),
-        owner_active: LATCHED.load(Ordering::Acquire),
+        owner_active: LATCH.load(Ordering::Acquire) != 0,
     }
 }
 
@@ -119,11 +120,10 @@ pub fn gate() -> Gate {
 /// dropped, so nothing from before it arrives after the reply (JB-489). A Stop chord is always reported.
 pub fn resume() {
     let _reporting = REPORTING.lock().unwrap_or_else(PoisonError::into_inner);
-    // Dropped before the latch clears: a new latch after that stores its own report.
-    if PENDING.swap(0, Ordering::AcqRel) != 0 {
+    let (kind, _) = unpack_pending(LATCH.swap(0, Ordering::AcqRel));
+    if kind != 0 && kind != KIND_REPORTED {
         inject::release_all();
     }
-    LATCHED.store(false, Ordering::Release);
 }
 
 /// How long ago the owner last gave real input, since the watch started.
@@ -142,12 +142,15 @@ fn wake() {
     }
 }
 
-fn latch_at(kind: u8, pt: Option<(i32, i32)>) {
-    if LATCHED
-        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+/// Latch, unless it is latched already. Whether this call did it.
+fn latch(packed: u64) -> bool {
+    LATCH
+        .compare_exchange(0, packed, Ordering::AcqRel, Ordering::Acquire)
         .is_ok()
-    {
-        PENDING.store(pack_pending(kind, pt), Ordering::Release);
+}
+
+fn latch_at(kind: u8, pt: Option<(i32, i32)>) {
+    if latch(pack_pending(kind, pt)) {
         wake();
     }
 }
@@ -263,7 +266,7 @@ fn hook_thread(ready: mpsc::Sender<Result<(u32, bool), ()>>, mods: u32, vk: u32)
             break;
         }
         if msg.message == WM_HOTKEY && msg.wParam == HOTKEY_ID as usize {
-            LATCHED.store(true, Ordering::Release);
+            latch(pack_pending(KIND_REPORTED, None));
             CHORDS.fetch_add(1, Ordering::AcqRel);
             wake();
         }
@@ -290,10 +293,24 @@ fn event(emitter: &Emitter, name: &str, kind: Option<&str>, pt: Option<(i32, i32
     let _ = emitter.event(name, fields);
 }
 
+/// What the latch still has to report; the latch itself stays. Only with `REPORTING` held: the hooks
+/// write only over 0, so nothing else changes a latch that is set.
+fn take_report() -> u64 {
+    let packed = LATCH.load(Ordering::Acquire);
+    if packed != 0 {
+        LATCH.store(pack_pending(KIND_REPORTED, None), Ordering::Release);
+    }
+    packed
+}
+
 /// Report what the hooks and the Stop chord latched since the last time.
 fn deliver(mut report: impl FnMut(&str, Option<&str>, Option<(i32, i32)>)) {
     let _reporting = REPORTING.lock().unwrap_or_else(PoisonError::into_inner);
-    let (kind, pt) = unpack_pending(PENDING.swap(0, Ordering::AcqRel));
+    // Taken from the latch, which stays: only `resume` clears it, and it waits for this report.
+    let (kind, pt) = match unpack_pending(take_report()) {
+        (KIND_REPORTED, _) => (0, None),
+        pending => pending,
+    };
     let chords = CHORDS.swap(0, Ordering::AcqRel);
     if kind != 0 || chords != 0 {
         inject::release_all();
@@ -375,7 +392,11 @@ impl Watch {
         MOVE_PX.store(settings.move_px, Ordering::Release);
         MOVE_MS.store(settings.move_ms, Ordering::Release);
         LAST_REAL.store(0, Ordering::Release);
-        PENDING.store(0, Ordering::Release);
+        // A report nobody took belongs to the watch before; the latch itself stays.
+        {
+            let _reporting = REPORTING.lock().unwrap_or_else(PoisonError::into_inner);
+            take_report();
+        }
         CHORDS.store(0, Ordering::Release);
         // SAFETY: an unnamed auto-reset event with default security, not signalled.
         let wake_event = unsafe { CreateEventW(std::ptr::null(), 0, 0, std::ptr::null()) };
@@ -472,6 +493,31 @@ mod tests {
         deliver(|_, _, _| held = REPORTING.try_lock().is_err());
         assert!(held);
         resume();
+    }
+
+    /// JB-675: a report is never there without its latch, and taking it leaves the latch.
+    #[test]
+    fn the_latch_and_its_report_are_one() {
+        let _one = EMIT_PROBE.lock();
+        resume();
+        assert!(!gate().owner_active);
+        latch_at(KIND_KEY, None);
+        assert!(gate().owner_active);
+        let mut seen = 0;
+        deliver(|_, _, _| seen += 1);
+        assert!(gate().owner_active);
+        latch_at(KIND_BUTTON, Some((1, 2)));
+        deliver(|_, _, _| seen += 1);
+        assert_eq!(seen, 1);
+        resume();
+        assert!(!gate().owner_active);
+        // The Stop chord latches without a report of its own.
+        assert!(latch(pack_pending(KIND_REPORTED, None)));
+        deliver(|_, _, _| seen += 1);
+        assert!(gate().owner_active);
+        assert_eq!(seen, 1);
+        resume();
+        assert!(!gate().owner_active);
     }
 
     #[test]

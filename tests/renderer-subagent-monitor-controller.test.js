@@ -560,12 +560,12 @@ test('Diff is disabled with its reason for a read-only helper and shows the work
 test('the Helpers list opens a helper by its session through the pane\'s monitor', async () => {
   const { openHelperRun } = require('../renderer/features/renderer-subagent-rail');
   const rig = setup({ tasks: [] });
-  withSession(rig, { helpers: [], detail: HELPER({ helperSessionId: 'hs-7', workId: 'work-7', title: 'Listed helper' }) });
+  withSession(rig, { helpers: [], detail: HELPER({ helperSessionId: 'hs-7', workId: 'work-7', title: 'Listed helper', access: 'write', write: { kind: 'worktree', branch: 'jenny-helper/a', outcome: '', needsAttention: true } }) });
   rig.dom.window.rendererSubagentMonitors = new Map([[0, rig.controller]]);
   const panes = [{ sessionId: 'session-1' }];
-  assert.equal(openHelperRun({ doc: rig.doc, panes, sessionId: 'session-1', helperSessionId: 'hs-7' }), true);
+  assert.equal(openHelperRun({ doc: rig.doc, panes, sessionId: 'session-1', helperSessionId: 'hs-7', view: 'diff' }), true, "as the merge card's Review edits asks");
   await flush();
-  assert.equal(rig.inspector.querySelector('.subagent-detail-title').textContent, 'Listed helper');
+  assert.deepEqual(['.subagent-detail-title', '[data-subagent-view] [aria-checked="true"]'].map((selector) => rig.inspector.querySelector(selector).textContent.trim()), ['Listed helper', 'Diff']);
   assert.equal(openHelperRun({ doc: rig.doc, panes, sessionId: 'session-1', key: 'nothing-here' }), false, 'a delegation target still needs its delegation');
   rig.dom.window.rendererSubagentMonitors = new Map([[0, {}]]);
   assert.equal(openHelperRun({ doc: rig.doc, panes, sessionId: 'session-1', helperSessionId: 'hs-7' }), false, 'no monitor to take it');

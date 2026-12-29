@@ -266,13 +266,14 @@ test('clicking a header toggle collapses it: rows unmounted, state persisted, su
   assert.deepEqual(h.stored().collapsed, { project_alpha: false });
 });
 
-test('search forces every section open without touching the stored preference', async (t) => {
+test('search reaches a collapsed project without touching the stored preference', async (t) => {
   const h = makeHarness(t, { withSearch: true, prefs: { v: 1, mode: 'project', collapsed: { project_alpha: true }, names: {} } });
   await ready(h);
   assert.deepEqual(h.rowsIn('recent_project:project_alpha'), []);
   h.doc.getElementById('search').value = 'chat'; // matches every chat, so the list keeps spanning projects
   h.controller.renderNow();
-  assert.deepEqual(h.rowsIn('recent_project:project_alpha'), ['a1', 'a2', 'a3']);
+  assert.deepEqual(['a1', 'a2', 'a3'].filter((id) => !h.rowsIn('search_names').includes(id)), []);
+  assert.equal(h.q('[data-project-toggle]'), null, 'one flat list of names, no project headers');
   assert.deepEqual(h.stored().collapsed, { project_alpha: true });
 });
 

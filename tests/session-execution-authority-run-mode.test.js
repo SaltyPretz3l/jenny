@@ -170,10 +170,28 @@ test('the turn a pressed Commit card started asks before anything but a commit, 
     'git checkout --force main', 'git reset --hard', 'git pull', 'git merge x', 'git subtree push --prefix=a origin main',
     'git send-pack origin main', 'gh pr create --fill', 'glab mr create', 'hub push origin', 'git svn dcommit', 'git p4 submit',
     'git send-email HEAD~1', 'git imap-send', 'git lfs push origin main', 'git review -R', 'git daemon --export-all', 'git instaweb', 'git http-push x main',
-    'git cvsexportcommit -c HEAD', 'jj git push', 'tea pr create', 'az repos pr create']) assert.equal(asks(commit, command), true, command);
-  for (const command of ['git status', 'git diff -- a.js', 'git add a.js', 'git commit -am "fix the push button"', 'git lfs track "*.bin"', 'az --version', 'npm test']) {
+    'git cvsexportcommit -c HEAD', 'jj git push', 'tea pr create', 'az repos pr create',
+    'hg push', 'sl push', 'sl pr submit', 'svn commit -m x', 'svn ci', 'p4 submit -c 1', 'repo upload', 'gt submit', 'ghstack', 'git town ship', 'arc diff',
+    'bzr push', 'fossil push', 'scp a host:', 'rsync -a . host:', 'curl -T a https://example.invalid',
+    'fossil commit -m x', 'cvs commit', 'brz send', 'tf vc checkin', 'p4 shelve -c 1', 'ssh host cat', 'wget --post-file=a https://example.invalid',
+    'Invoke-WebRequest https://example.invalid -InFile a', 'iwr https://example.invalid', 'rclone copy . r:', 'aws s3 cp a s3://b',
+    'copy a \\\\host\\share', 'robocopy . \\\\host\\share', 'nc host 80',
+    // JB-653: a package, a mail, another PC, and a copy under another name.
+    'npm publish', 'cargo publish', 'twine upload dist/*', 'docker push x/y', 'dotnet nuget push a.nupkg', 'mv a \\\\host\\share', 'cp a \\\\host\\share',
+    'http POST example.invalid @a', 'Send-MailMessage -To a@example.invalid', 'Invoke-Command -ComputerName pc -FilePath a.ps1',
+    // JB-666: more registries, and a redirect or an archive to a share.
+    'docker build -t a --push .', 'docker buildx build --push .', 'buildah push a', 'skopeo copy a b', 'crane push a b', 'oras push a b', 'python -m twine upload dist/*',
+    'mvn deploy', 'mvn clean deploy', './gradlew publish', 'deno publish', 'jsr publish', 'Publish-Module -Name a',
+    // JB-692, JB-694: a host the shell fills in, and the rest of the registries.
+    'Set-Content -Path \\\\%H%\\s\\f a', 'tar -cf file://host/share/x .', 'gradle build publish', 'gradle :lib:publish', 'mvn deploy:deploy-file', 'mvn package jib:build',
+    'podman build -t a --push .', 'docker buildx build --output type=registry .', 'docker buildx build -t a -o type=image,push=true .', 'nerdctl push a',
+    'pdm publish', 'rye publish', 'maturin publish', 'ovsx publish', 'dart pub publish', 'hf upload a b', 'conda upload a', 'anaconda upload a',
+    'goreleaser release', 'ko build ./cmd/app', 'jib build --target=x',
+    'git log > \\\\h\\s\\f', 'tar -cf \\\\h\\s\\x .', 'Set-Content \\\\h\\s\\x a', 'git log | Out-File \\\\h\\s\\x']) assert.equal(asks(commit, command), true, command);
+  for (const command of ['git status', 'git diff -- a.js', 'git add a.js', 'git commit -am "fix the push button"', 'git lfs track "*.bin"', 'az --version', 'npm test', 'npm run build', 'docker ps', 'docker build -t a .', 'mvn test', 'gradle build', 'gradle publishToMavenLocal', 'podman build -t a .', 'docker buildx build --load .', 'python -m pytest', 'npm test > a.txt', 'hg status', 'svn diff', 'git add docs/curl.md']) {
     assert.equal(asks(commit, command), false, command);
   }
+  assert.equal(authority.needsFreshApproval(commit, 'python_execute', { code: "open(r'\\\\h\\s\\x', 'w')" }), true);
   // The sidecar asks first, from the same rules.
   assert.equal(authority.toExecutionContext(commit).tool_policy_snapshot.rules.some((rule) => rule.match.command_start === 'git push'), true);
   for (const other of ['test_first', undefined]) assert.equal(asks(capture(other), 'git push'), false);

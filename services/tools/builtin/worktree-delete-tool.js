@@ -2,7 +2,7 @@
 
 const fs = require('node:fs');
 const { TOOL_ERROR_CODES } = require('../../backend/error-codes');
-const { normalizeComparablePath } = require('../../worktree-path-policy');
+const { isInsidePath, normalizeComparablePath } = require('../../worktree-path-policy');
 const { normalizeString } = require('../../shared/normalize');
 const {
   invalidArguments,
@@ -28,6 +28,13 @@ function comparable(value) {
   } catch (_error) {
     return normalizeComparablePath(text);
   }
+}
+
+// Background commands still running in the worktree, in any chat: removing it would pull their folder away.
+function runningJobsIn(context, worktreePath) {
+  const root = comparable(worktreePath);
+  const running = context.backendService?.backgroundJobTracker?.getRunningJobRoots?.() || [];
+  return running.filter((job) => isInsidePath(comparable(job.workspaceRoot), root)).map((job) => job.jobId);
 }
 
 function blockedResult(message) {
@@ -97,6 +104,15 @@ module.exports = {
     let blockedError = null;
     const beforeRemove = async ({ worktree_path: worktreePath }) => {
       beforeRemoveRan = true;
+      const jobs = runningJobsIn(context, worktreePath);
+      if (jobs.length) {
+        return {
+          proceed: false,
+          reason: 'background_jobs_running',
+          message: `The worktree was not deleted: background commands are still running in it (${jobs.join(', ')}). `
+            + 'Wait for them to finish or stop them, then delete it.',
+        };
+      }
       if (!activeRootComparable || comparable(worktreePath) !== activeRootComparable) {
         return { proceed: true };
       }

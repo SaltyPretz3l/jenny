@@ -37,6 +37,7 @@ from sidecar.ai.engines.base import (
     EngineMessage,
     ModelModality,
     clamp_timeout_to_deadline,
+    report_generate_usage,
 )
 from sidecar.ai.engines.provider_call_finalize import ProviderCallFinalizer
 from sidecar.ai.engines.provider_descriptor_v6 import (
@@ -436,7 +437,7 @@ class ApiProviderAnthropicEngine(BaseEngine):
         response_format: Any = None,
         cancel_handle: Any = None,
     ) -> str:
-        return self.generate_with_tools(
+        result = self.generate_with_tools(
             prompt=prompt,
             tools=[],
             max_tokens=max_tokens,
@@ -447,7 +448,9 @@ class ApiProviderAnthropicEngine(BaseEngine):
             messages=messages,
             response_format=response_format,
             cancel_handle=cancel_handle,
-        ).content
+        )
+        report_generate_usage(result.usage)
+        return result.content
 
     def generate_with_tools(  # noqa: PLR0913 - BaseEngine transport contract.
         self,

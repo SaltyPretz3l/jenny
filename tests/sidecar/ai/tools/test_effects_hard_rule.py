@@ -71,7 +71,7 @@ _MANIFEST = json.loads(
 _ACTS_WITHOUT_A_CARD = {
     "workspace_present", "run_view_look", "preview_test", "exit_plan_mode",
     "suggest_next_step", "propose_git_action", "propose_command", "propose_session", "app_view",
-    "complete_session_handoff",
+    "complete_session_handoff", "propose_helper_merge",
 }
 
 

@@ -202,8 +202,10 @@
       );
       state.sessionsRevision = (state.sessionsRevision || 0) + 1;
       if (existingIndex !== -1) {
+        // A whole summary (it says when the chat was made) that names no bookmarks means there are none (row 278).
         state.sessions[existingIndex] = {
           ...state.sessions[existingIndex],
+          ...(summary.created_at ? { bookmarks: undefined } : {}),
           ...summary,
         };
         return state.sessions[existingIndex];

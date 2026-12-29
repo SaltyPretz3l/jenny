@@ -12,7 +12,7 @@ const { OTHER, PHONE, codeWorld } = require('./helpers/remote-code-world');
 
 test.afterEach(async () => cleanupTrackedResources());
 
-function rig({ spawn = null } = {}) {
+function rig({ spawn = null, dispose = async () => {} } = {}) {
   const world = codeWorld(createTrackedTempDir('jenny-remote-terminal-'));
   const clock = { now: 1_000 };
   const timers = new Map();
@@ -37,7 +37,7 @@ function rig({ spawn = null } = {}) {
         spawn: async (asked) => { shell.asked = asked; return spawn ? spawn(shell) : { ok: true, sessionId: 'pty-1', shell: 'C:\\Windows\\powershell.exe' }; },
         write: async ({ data }) => { shell.sent.push(data); return { ok: true }; },
         resize: async ({ cols, rows }) => { shell.sizes.push([cols, rows]); return { ok: true }; },
-        dispose: async () => { shell.disposed += 1; },
+        dispose: async () => { shell.disposed += 1; await dispose(shell); },
         say: (data) => options.sendBridgeEvent('workspacePty.onData', { data }),
         exit: (exitCode) => options.sendBridgeEvent('workspacePty.onExit', { exitCode }),
       };
@@ -55,7 +55,7 @@ function rig({ spawn = null } = {}) {
     clock.now += ms;
     for (const [id, timer] of [...timers]) if (timer.at <= clock.now) { timers.delete(id); timer.run(); }
   }
-  return { ...world, world, owner: world.state, state, shells, held, call, open, pass, dispose: adapter.dispose, told: (name, params, actor) => world.wordOf(() => call(name, params, actor)) };
+  return { ...world, world, owner: world.state, state, shells, held, call, open, pass, dispose: adapter.dispose, idle: adapter.idle, told: (name, params, actor) => world.wordOf(() => call(name, params, actor)) };
 }
 
 test('it starts in the folder, answers what is new, and waits when nothing is', async () => {
@@ -246,4 +246,39 @@ test('JB-481: a terminal taken up again from another chat is held to both; one o
   assert.equal(w.shells[1].disposed, 0);
   assert.notEqual(id, '');
   w.dispose();
+});
+
+test('JB-645: a quit waits until every shell has ended, also one that was told to earlier', async () => {
+  const ends = [];
+  const w = rig({ dispose: () => new Promise((resolve) => { ends.push(resolve); }) });
+  const { terminal_id: id } = await w.open();
+  await w.open(OTHER);
+  await w.call('close', { terminal_id: id });
+  w.dispose();
+  let idle = false;
+  const waiting = w.idle().then(() => { idle = true; });
+  ends[1]();
+  await new Promise(setImmediate);
+  assert.equal(idle, false);
+  ends[0]();
+  await waiting;
+  assert.equal(ends.length, 2);
+});
+
+test('JB-680: the quit waits for a shell that is still starting, and none starts after it', async () => {
+  let started;
+  const w = rig({ spawn: () => new Promise((resolve) => { started = () => resolve({ ok: true, sessionId: 'pty-1', shell: 'sh' }); }) });
+  const opening = w.told('open', { project_id: 'p1', cols: 50, rows: 20 });
+  while (!started) await new Promise((resolve) => { setImmediate(resolve); });
+  w.dispose();
+  let quit = false;
+  const idle = w.idle().then(() => { quit = true; });
+  await new Promise((resolve) => { setTimeout(resolve, 20); });
+  assert.equal(quit, false, 'the shell may still come');
+  started();
+  await idle;
+  assert.equal(w.shells[0].disposed, 1);
+  assert.equal(await opening, 'not_found/terminal_ended');
+  assert.equal(await w.told('open', { project_id: 'p1', cols: 50, rows: 20 }), 'not_reachable/terminal', 'no new one after the quit began');
+  assert.equal(w.shells.length, 1);
 });

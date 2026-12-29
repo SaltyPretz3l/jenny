@@ -87,6 +87,14 @@ test('a thrown request maps to request_failed with a bounded detail and a WARN l
   assert.equal(last.fields.reason, 'request_failed');
 });
 
+test('a reply that starts meanwhile only has to be waited for', async () => {
+  const { service } = createMockService();
+  for (const fields of [{ code: 'session_busy' }, { reason: 'lane_capacity' }]) {
+    service.sidecarClient.request = async () => { throw Object.assign(new Error('busy'), fields); };
+    assert.deepEqual(await generateHandoffNote(service, 'sess_a'), { ok: false, reason: 'session_busy' });
+  }
+});
+
 test('runtime admission errors map to request_failed', async () => {
   // A declared `session_runtime` flag without a runtime is an admission refusal.
   const { service, calls } = createMockService({ featureFlags: { session_runtime: false } });

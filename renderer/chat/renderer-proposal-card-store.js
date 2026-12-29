@@ -62,7 +62,7 @@
     return isObject(proposal)
       && proposal.proposal_id === proposalId
       && Number.isSafeInteger(proposal.revision) && proposal.revision >= 1
-      && (proposal.kind === 'git' || proposal.kind === 'command' || proposal.kind === 'session')
+      && (proposal.kind === 'git' || proposal.kind === 'command' || proposal.kind === 'session' || proposal.kind === 'helper_merge')
       && isObject(proposal.display) && isObject(proposal.actions)
       && (proposal.kind !== 'session' || (typeof proposal.group_id === 'string' || proposal.group_id == null));
   }
@@ -85,7 +85,7 @@
     const entries = new Map(); // key -> {sessionId, proposalId, status, proposal, fetchedAt, fetching, refetch, notice}
     const versions = new Map(); // sessionId -> change counter (the render comparand)
     const acks = new Map(); // key -> Set<int>
-    const busy = new Set();
+    const busy = new Map(); // key -> true, or 'merge' while a merge is out
     const gestures = new Map(); // key -> {id, signature}
     const listeners = new Set();
     const refetchTimers = new Map(); // sessionId -> timer
@@ -97,6 +97,25 @@
     let subscribedBridge = null;
     let sandboxUnsubscribe = null;
     let disposed = false;
+
+    // The merge card's module (row 286) loads with the first such card, after the Helpers panel's file rows it shares.
+    let mergeModule = null; // null until asked for, then true while loading, or when a load failed: tried again later
+    function mergeView(sessionId, proposal) {
+      const wake = () => { if (!disposed) touch(sessionId, proposal.proposal_id); };
+      const ready = () => globalThis.rendererProposalMergeCard;
+      if (ready()) return ready().read({ sessionId, proposal, wake });
+      const ensure = globalThis.scriptLoaderUtils && globalThis.scriptLoaderUtils.ensureScript;
+      if (typeof ensure === 'function' && (mergeModule === null || (mergeModule !== true && now() - mergeModule >= RETRY_UNAVAILABLE_MS))) {
+        mergeModule = true;
+        const load = (src, name) => ensure({ src, isReady: () => Boolean(globalThis[name]), log });
+        load('renderer/chat/renderer-subagent-edits.js', 'rendererSubagentEdits')
+          .then((ok) => ok && load('renderer/chat/renderer-proposal-merge-card.js', 'rendererProposalMergeCard')).catch(() => false).then((ok) => {
+            mergeModule = ok ? true : now();
+            for (const entry of entries.values()) if (!disposed && entry.proposal?.kind === 'helper_merge') touch(entry.sessionId, entry.proposalId);
+          });
+      }
+      return typeof mergeModule === 'number' ? false : null;
+    }
 
     function touch(sessionId, proposalId) {
       versions.set(sessionId, (versions.get(sessionId) || 0) + 1);
@@ -157,6 +176,8 @@
       // F3b: a New session card's child state changes without a record revision; its key repaints it.
       const same = current && current.revision === proposal.revision && entry.status === 'ready'
         && ((current.child && current.child.key) || '') === ((proposal.child && proposal.child.key) || '')
+        // A merge card's helper is settled in the Helpers panel, with or without a new revision here.
+        && (current.display.state || '') === (proposal.display.state || '')
         // What the card may do follows the sandbox and the chat's mode, with no revision either.
         && JSON.stringify(current.actions) === JSON.stringify(proposal.actions);
       entry.proposal = proposal;
@@ -411,7 +432,7 @@
       let entry = entries.get(key);
       if (!entry && !bridgeOk) {
         return {
-          ...EMPTY_READ, busy: busy.has(key), acks: [...(acks.get(key) || [])].sort((a, b) => a - b), fallback: fallback || null,
+          ...EMPTY_READ, busy: busy.get(key) || false, acks: [...(acks.get(key) || [])].sort((a, b) => a - b), fallback: fallback || null,
         };
       }
       if (bridgeOk) {
@@ -436,12 +457,13 @@
         status: entry ? entry.status : 'unavailable',
         proposal,
         notice: entry ? entry.notice : null,
-        busy: busy.has(key),
+        busy: busy.get(key) || false,
         acks: [...(acks.get(key) || [])].sort((a, b) => a - b),
         fallback: entry ? entry.fallback : null,
         group: session && proposal.group_id ? lookupGroup(sid, proposal.group_id) : null,
         optionsOpen: optionsOpen.has(key),
         capabilities: entry ? entry.capabilities : EMPTY_READ.capabilities,
+        ...(proposal?.kind === 'helper_merge' ? { merge: mergeView(sid, proposal) } : {}),
       };
     }
 
@@ -473,8 +495,8 @@
 
     function setBusy(sessionId, proposalId, value) {
       const key = entryKey(sessionId, proposalId);
-      if (value === busy.has(key)) return;
-      if (value) busy.add(key); else busy.delete(key);
+      if (value === (busy.get(key) || false)) return;
+      if (value) busy.set(key, value); else busy.delete(key);
       touch(sessionId, proposalId);
     }
 
@@ -536,7 +558,7 @@
     }
 
     return {
-      lookup, apply, refresh, setNotice, setBusy, isBusy, gestureId, settleGesture, setAck,
+      lookup, apply, refresh, wake: touch, setNotice, setBusy, isBusy, gestureId, settleGesture, setAck,
       lookupGroup, refreshGroup, setGroupNotice, setGroupBusy, isGroupBusy, groupGestureId, settleGroupGesture,
       setOptionsOpen, isOptionsOpen, loadCapabilities,
       subscribe, revisionKey, dispose,

@@ -83,6 +83,7 @@ function createChatRoomView({
   let messages = [];
   let proposals = [];
   let sessionChanges = [];
+  let bookmarked = new Set(); // ids of this chat's bookmarked messages
   let hasMore = false;
   let session = null;
   let prefs = { model: '', run_mode: 'ask' };
@@ -142,6 +143,7 @@ function createChatRoomView({
     session = snap.session || session;
     proposals = Array.isArray(snap.proposals) ? snap.proposals : [];
     sessionChanges = Array.isArray(snap.session_changes) ? snap.session_changes : [];
+    bookmarked = new Set(Array.isArray(snap.bookmarked) ? snap.bookmarked : []);
     const stored = snap.preferences || {};
     prefs = { ...stored, model: stored.model ?? (session && session.model) ?? '', run_mode: stored.run_mode ?? (session && session.run_mode) ?? 'ask' };
     active = snap.active_turn && snap.active_turn.stream_id !== finishedStream ? snap.active_turn : null;
@@ -243,6 +245,7 @@ function createChatRoomView({
       sending,
       connected: connected(),
       full: fullOn(),
+      bookmarked,
       quiet,
       taken,
       hadLive: !nodes.liveWrap.hidden,
@@ -465,6 +468,7 @@ function createChatRoomView({
       onPreferences: (next) => { prefs = { ...prefs, ...next }; syncField(); },
       onProblem: (text) => setProblem(text),
       onChange: () => syncField(),
+      isSending: () => sending,
       onVoiceSend: () => { void deliver(running() ? 'chat.steer' : 'chat.send'); },
     });
     nodes = buildChatDom(doc);
@@ -477,6 +481,8 @@ function createChatRoomView({
     });
     actions = createMessageActions(doc, {
       jt, transport, state, nav, sessionId, host: container, wanted: () => alive, running, onTurn: turnStarted, onProblem: (text) => setProblem(text), problemText,
+      isMarked: (id) => bookmarked.has(id),
+      onMarked: (id, on) => { if (on) bookmarked.add(id); else bookmarked.delete(id); keeper.hold(() => renderMessages({ quiet: true })); },
     });
     pcLine = createPcLine(doc, {
       jt,

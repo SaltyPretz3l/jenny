@@ -35,6 +35,16 @@ module.exports = Object.freeze({
   'pdfAddon.cancel': invokeMethod('pdf-addon:cancel'),
   'pdfAddon.remove': invokeMethod('pdf-addon:remove'),
   'pdfAddon.onChanged': subscribeMethod('pdf-addon:changed'),
+  // offlineWikipedia.*: Settings > Tools > Offline Wikipedia (row 288). Closed payloads:
+  // setEnabled takes { enabled: boolean }, install takes { confirmed: true }, chooseFile
+  // opens a main-owned .zim dialog (never accepts a renderer path).
+  'offlineWikipedia.getState': invokeMethod('offline-wikipedia:get-state'),
+  'offlineWikipedia.setEnabled': invokeMethod('offline-wikipedia:set-enabled'),
+  'offlineWikipedia.chooseFile': invokeMethod('offline-wikipedia:choose-file'),
+  'offlineWikipedia.retry': invokeMethod('offline-wikipedia:retry'),
+  'offlineWikipedia.install': invokeMethod('offline-wikipedia:install'),
+  'offlineWikipedia.cancel': invokeMethod('offline-wikipedia:cancel'),
+  'offlineWikipedia.onChanged': subscribeMethod('offline-wikipedia:changed'),
   // dictation.*: push-to-talk speech input (row 84). getState/setup/cancel/remove/
   // onChanged manage the downloaded speech model (state: not_installed | downloading |
   // verifying | ready | failed); prepare() warms the engine and transcribe(ArrayBuffer of
@@ -102,7 +112,7 @@ module.exports = Object.freeze({
   // Answers are { ok, ... } or { ok: false, reason } (browser_unavailable, no_page,
   // invalid_payload). Trusted-sender-authorized in services/main/browser-use-ipc-registration.js;
   // onChanged pushes { session_id, open, mode, url, title, loading, busy, action, target, asking, waiting, crashed,
-  // user_touched, action_cues, closed_reason, failed, note, pending_url, can_back, can_forward, zoom, find, signed_in } and, once
+  // user_touched, action_cues, only_me (row 285; null for a page that is not on this PC), closed_reason, failed, note, pending_url, can_back, can_forward, zoom, find, signed_in } and, once
   // for a shortcut pressed in the page, command ('focus_address' or 'open_find').
   'browserUse.getState': invokeMethod('browser-use:get-state'),
   'browserUse.show': invokeMethod('browser-use:show'),
@@ -124,6 +134,8 @@ module.exports = Object.freeze({
   'browserUse.setAdBlock': invokeMethod('browser-use:set-ad-block'),
   // Row 227: the app-wide "Show action cues" switch, { session_id, enabled }.
   'browserUse.setActionCues': invokeMethod('browser-use:set-action-cues'),
+  // Row 285: whether only the owner may use the local page now showing, { session_id, locked }. Never names an address.
+  'browserUse.setPageLock': invokeMethod('browser-use:set-page-lock'),
   'browserUse.onChanged': subscribeMethod('browser-use:changed'),
   // runView.*: the chat's Live tab (row 197). Payloads are closed (services/run-view/run-view-ipc.js):
   // { projectId, worktree? } for get, plus command / chatId / mode / place per method. Answers are

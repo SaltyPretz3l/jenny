@@ -10,6 +10,7 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 
+const { freeBytesOf } = require('../services/team/model-receive-checks');
 const { createModelTeam } = require('../services/team/model-team');
 const { createTeamModels } = require('../services/team/team-models');
 
@@ -98,4 +99,14 @@ test('the team models service passes its storage root on to each team', async (t
   await models.call('modelAccept', { team_id: TEAM, offer_id: OFFER, root_index: 0 });
   assert.equal(fs.statSync(receiveRoot).isDirectory(), true);
   assert.equal(fs.existsSync(path.join(userDataPath, 'models')), false);
+});
+
+test('free space of a folder not made yet is its nearest existing folder\'s; any other failure stays unknown', () => {
+  const asked = [];
+  const statfsSync = (at) => { asked.push(at); if (path.basename(at) !== 'there') throw Object.assign(new Error('x'), { code: 'ENOENT' }); return { bavail: 5, bsize: 2 }; };
+  const base = path.join(path.parse(process.cwd()).root, 'there');
+  assert.equal(freeBytesOf(path.join(base, 'a', 'b'), { statfsSync }), 10);
+  assert.equal(asked.length, 3);
+  assert.equal(freeBytesOf(base, { statfsSync: () => { throw Object.assign(new Error('x'), { code: 'EACCES' }); } }), null);
+  assert.equal(freeBytesOf(base, { statfsSync: () => { throw Object.assign(new Error('x'), { code: 'ENOENT' }); } }), null, 'ends at the drive');
 });

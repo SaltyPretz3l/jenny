@@ -123,6 +123,22 @@ test('row 275: pictures are one row, those there is no room for marked, with the
   assert.equal(tray.querySelector('[data-attachment-id="img-4"] .composer-attachment-thumb').title, 'shot-4.png · Screen capture · 800 × 600');
 });
 
+test('row 279: a picture has a Mark up pencil when the app can, one that stays on a marked-up picture; each redraw settles', (t) => {
+  t.after(() => { delete globalThis.rendererPictureMarkupController; });
+  let settled = 0;
+  const { state, tray, controller } = trayRig();
+  state.attachments.queued = [image(1), image(2), file(1)];
+  controller.renderAttachmentTray();
+  assert.equal(tray.querySelector('.composer-attachment-markup'), null);
+  globalThis.rendererPictureMarkupController = { available: () => true, isMarked: (id) => id === 'img-3', settle: () => { settled += 1; } };
+  state.attachments.queued = [image(1), image(3), file(1)];
+  controller.renderAttachmentTray();
+  assert.deepEqual([...tray.querySelectorAll('[data-attachment-markup]')].map((node) => [node.dataset.attachmentMarkup, node.dataset.changed, node.title]),
+    [['img-1', 'false', 'Mark up'], ['img-3', 'true', 'Marked up. Change it']]);
+  controller.renderAttachmentTray();
+  assert.equal(settled, 2);
+});
+
 test('row 153: file meta names the type and size; a long extension falls back to File; truncated says so', () => {
   const { state, tray, controller } = trayRig();
   state.attachments.queued = [file(1), file(2, { displayName: 'build.log', sizeBytes: 200, truncated: true }), file(3, { displayName: 'README' })];

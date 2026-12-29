@@ -60,7 +60,7 @@ test('the current Workspace project counts toward the two-project rule in recent
   const view = build(sessions, { currentProjectId: 'p_b', projects: [{ id: 'p_b', name: 'B' }, { id: 'p_a', name: 'A' }] });
   assert.equal(view.grouping, 'project');
   assert.equal(view.groupByAvailable, false);
-  assert.equal(build(sessions, { currentProjectId: 'p_b', query: 'chat' }).grouping, 'date');
+  assert.equal(build(sessions, { currentProjectId: 'p_b', query: 'chat' }).grouping, 'search');
   const archived = sessions.map((s) => ({ ...s, archived_at: iso(1) }));
   assert.equal(build(archived, { scope: 'archived', currentProjectId: 'p_b' }).grouping, 'date');
 });
@@ -151,16 +151,42 @@ test('a collapsed project mounts no rows and rolls up its tone: approval, then s
   assert.equal(open.tone, '', 'an open project has no roll-up tone');
 });
 
-test('a query opens every project and lifts the per-project limit', () => {
-  const sessions = [chat('b1', 1, 'p_b')];
+test('a search lists names and messages in two flat groups, whatever the projects show', () => {
+  const sessions = [chat('b1', 1, 'p_b'), chat('old', 2, 'p_a', { archived_at: iso(2) })];
   for (let i = 0; i < 9; i += 1) sessions.push(chat(`a${i}`, 10 + i, 'p_a'));
-  const view = build(sessions, { query: 'chat', collapsedProjects: { p_a: true, p_b: true } });
-  assert.equal(view.grouping, 'project');
-  const a = projectGroups(view).find((g) => g.projectId === 'p_a');
-  assert.deepEqual([a.collapsed, a.items.length, a.remaining, a.canShowLess, a.shownRoots], [false, 9, 0, false, 9]);
-  assert.equal(view.capped, false);
-  const narrow = build(sessions, { query: 'Chat a3' });
-  assert.equal(narrow.grouping, 'date', 'one matching project falls back to the flat search list');
+  const names = build(sessions, { query: 'chat', collapsedProjects: { p_a: true, p_b: true } });
+  assert.deepEqual([names.grouping, names.groups.map((g) => g.key), names.visibleCount], ['search', ['search_names'], 10]);
+  const hit = (session_id, n) => ({ session_id, message_id: `${session_id}-m${n}`, created_at: iso(1), snippet: 'x' });
+  const all = { hits: [hit('a1', 1), hit('a1', 2), hit('a1', 3), hit('gone', 1), hit('b1', 1), hit('old', 1)], capped: false };
+  const answered = (options) => build(sessions, { query: 'zebra', ...options, messages: { status: 'ok', here: all, all, ...options?.messages } });
+  const view = answered();
+  assert.deepEqual(view.groups.map((g) => [g.key, g.items.map((i) => i.messageId)]), [['search_messages', ['a1-m1', 'a1-m2', 'b1-m1']]], 'two a chat, and none of a chat that is gone or archived');
+  assert.deepEqual(view.elsewhere, { count: 1, exact: true, archivedOnly: true });
+  const inProject = answered({ projectId: 'p_b' });
+  assert.deepEqual(inProject.groups[0].items.map((i) => i.messageId), ['b1-m1']);
+  assert.deepEqual(inProject.elsewhere, { count: 3, exact: true, archivedOnly: false });
+  assert.equal(answered({ messages: { all: { ...all, capped: true } } }).elsewhere.exact, false, 'a full answer has no exact number');
+  const wide = answered({ projectId: 'p_b', messages: { wide: true } });
+  assert.deepEqual([wide.groups[0].items.map((i) => [i.messageId, i.away]), wide.elsewhere], [[['b1-m1', false], ['a1-m1', true], ['a1-m2', true], ['old-m1', true]], null]);
+  for (const hidden of [{ lockdown: true }, { context_preferences: { memory_opt_out: true } }]) {
+    const later = sessions.map((s) => (s.id === 'a1' ? { ...s, ...hidden } : s));
+    assert.deepEqual(build(later, { query: 'zebra', messages: { status: 'ok', here: all, all } }).groups[0].items.map((i) => i.messageId), ['b1-m1'], 'an answer on screen stops quoting a chat hidden since');
+  }
+  const archived = answered({ scope: 'archived' });
+  assert.deepEqual([archived.groups[0].items.length, archived.elsewhere.archivedOnly], [1, false]);
+});
+
+test('what an empty search says, and when the last message preview still counts as a match', () => {
+  const sessions = [chat('a1', 1, 'p_a', { last_message_preview: 'About zebras' })];
+  const none = { hits: [], capped: false };
+  const ask = (query, messages, options) => build(sessions, { query, messages, ...options });
+  const kind = (messages, options) => ask('nothing', messages, options).emptyKind;
+  assert.equal(kind({ status: 'pending' }), '', 'no claim before messages answer');
+  assert.equal(kind({ status: 'ok', here: none, all: none }), 'search');
+  assert.equal(kind({ status: 'ok', here: none, all: none }, { projectId: 'p_a' }), 'search-project');
+  assert.deepEqual([kind({ status: 'off' }), kind({ status: 'not_ready' })], ['search-names', 'search-names']);
+  assert.equal(ask('zebras', { status: 'ok', here: none, all: none }).visibleCount, 0, 'In messages covers the preview');
+  assert.equal(ask('zebras', { status: 'off' }).visibleCount, 1, 'nothing findable today is lost');
 });
 
 test('pinned chats never count toward the two-project rule', () => {
@@ -247,7 +273,6 @@ test('row 261: on a new profile an untouched project is closed unless it is the 
   const fresh = { freshProfile: true, currentProjectId: 'p_a' };
   assert.deepEqual(closed(fresh), { p_a: false, p_b: true, [GENERAL]: true });
   assert.deepEqual(closed({ ...fresh, collapsedProjects: { p_a: true, p_b: false } }), { p_a: true, p_b: false, [GENERAL]: true });
-  assert.deepEqual(closed({ ...fresh, query: 'chat' }), { p_a: false, p_b: false, [GENERAL]: false }, 'search opens everything');
   assert.deepEqual(closed({ currentProjectId: 'p_a' }), { p_a: false, p_b: false, [GENERAL]: false }, 'an existing profile is unchanged');
   assert.deepEqual(closed({ currentProjectId: 'p_a', freshProfile: false, collapsedProjects: { p_b: true } }), { p_a: false, p_b: true, [GENERAL]: false });
 });

@@ -8,9 +8,10 @@ const { openSheet } = require('../remote-overlay');
 const { card, glyph } = require('../remote-places');
 const { copyText } = require('../remote-markdown');
 const { watchHold } = require('../remote-hold');
+const { showToast } = require('../remote-toast');
 
 function createMessageActions(doc, {
-  jt, transport, state, nav, sessionId, host, wanted, running, onTurn, onProblem, problemText,
+  jt, transport, state, nav, sessionId, host, wanted, running, onTurn, onProblem, problemText, isMarked, onMarked,
 }) {
   let sheet = null;
   let held = []; // the rows of the open sheet that wait for a running reply to end
@@ -58,6 +59,21 @@ function createMessageActions(doc, {
       nav.go('chat', { session_id: session.session_id });
     } catch (error) {
       failed(error);
+    }
+  }
+
+  async function bookmark(messageId, on) {
+    close();
+    try {
+      await transport.command('chats.bookmark', { session_id: sessionId, message_id: messageId, on });
+      if (!wanted()) return;
+      onMarked(messageId, on);
+      showToast(doc, on ? jt('remote.pwa.bookmarks.added', 'Bookmarked.') : jt('remote.pwa.bookmarks.removed', 'Bookmark removed.'));
+    } catch (error) {
+      if (!wanted()) return;
+      if (error?.detail === 'bookmarks_full') onProblem(jt('remote.pwa.bookmarks.full', 'This chat already has 100 bookmarks. Remove one first.'));
+      else if (error?.detail === 'message_gone') onProblem(jt('remote.pwa.bookmarks.messageGone', 'That message is no longer in this chat.'));
+      else failed(error);
     }
   }
 
@@ -121,6 +137,9 @@ function createMessageActions(doc, {
     }
     if (latest) rows.push(choice('regenerate', 'redo', jt('remote.pwa.message.regenerate', 'New reply'), () => { void regenerate(); }));
     rows.push(choice('branch', 'branch', jt('remote.pwa.message.branch', 'Branch from here'), () => { void branch(message.message_id); }));
+    const marked = isMarked(message.message_id);
+    rows.push(choice('bookmark', 'ribbon', marked ? jt('remote.pwa.bookmarks.remove', 'Remove bookmark') : jt('remote.pwa.bookmarks.add', 'Bookmark'),
+      () => { void bookmark(message.message_id, !marked); }, { waits: false }));
     show(jt('remote.pwa.chat.message', 'Message'), [card(doc, rows)]);
     held = waiting;
     sync();
@@ -149,7 +168,21 @@ function createMessageActions(doc, {
     return control;
   }
 
-  return Object.freeze({ hold, more, sync, close });
+  // Under an earlier reply, which has no other way to its menu: a long press there selects its words.
+  function options(message) {
+    const control = button(doc, {
+      id: 'msg-options',
+      plain: true,
+      className: 'rp-quietbtn',
+      ariaHaspopup: 'dialog',
+      ariaLabel: jt('remote.pwa.message.options', 'Message options'),
+      children: [icon(doc, 'more')],
+    });
+    control.addEventListener('click', () => open(message, false));
+    return control;
+  }
+
+  return Object.freeze({ hold, more, options, sync, close });
 }
 
 module.exports = { createMessageActions };

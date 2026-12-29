@@ -414,3 +414,22 @@ test('v1.1: photo chip renders an object-URL thumbnail and revokes it on remove'
   r.q('[data-action="chip-remove"]').click();
   assert.deepEqual(revoked, ['blob:mock-thumb-1']);
 });
+
+// ---- Mark up on a waiting photo ----
+
+const png = (r, name = 'shot.png', type = 'image/png') => new r.dom.window.File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], name, { type });
+
+test('a waiting PNG, JPEG or WebP thumbnail is a Mark up button; other files are as they were', async () => {
+  const r = rig();
+  choose(r, 'photo', /image/, png(r));
+  await settle();
+  const mark = r.q('[data-action="chip-markup"]');
+  assert.equal(mark.tagName, 'BUTTON');
+  assert.equal(mark.getAttribute('aria-label'), 'Mark up shot.png');
+  assert.ok(mark.querySelector('[data-rp-icon="pen"]'), 'the pencil shows without hover');
+  assert.equal(mark.hasAttribute('data-marked'), false);
+  choose(r, 'photo', /image/, png(r, 'a.gif', 'image/gif'));
+  choose(r, 'file', null, png(r, 'b.png'));
+  await settle();
+  assert.equal(r.all('[data-action="chip-markup"]').length, 1);
+});

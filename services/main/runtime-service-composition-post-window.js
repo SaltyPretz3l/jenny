@@ -95,6 +95,8 @@ function createPostWindowRuntimeServices({
     bundledRoot: path.join(rootDir, 'skills'),
     openPathImpl: (targetPath) => shell.openPath(targetPath),
     featureEnabled: isFeatureEnabledByDefault(processRef.env.JENNY_ENABLE_SKILLS_SURFACES, true),
+    userDataPath,
+    isSaveSkillEnabled: () => buildEffectiveFeatureFlags().save_skill !== false,
     logger: log,
   });
   // knowledge_layer (default-off, internal): user-folder "knowledge roots"
@@ -279,6 +281,9 @@ function createPostWindowRuntimeServices({
     // Row 227: the "Show action cues" switch, one app-wide setting.
     getActionCues: () => shellConfigService.getChatUiState()?.browserUseActionCues !== false,
     persistActionCues: (enabled) => shellConfigService.updateChatUiSettings({ browserUseActionCues: enabled === true }),
+    // Row 285: the local ports only the owner may use in the browser.
+    loadLockedPorts: () => shellConfigService.getState()?.browserUseLockedPorts,
+    saveLockedPorts: (ports) => shellConfigService.updateBrowserUseLockedPorts(ports),
   });
   // Row 196 / Row 258: the computer tool; its modules load on first use and it shares the Live tab's helper.
   const computerUse = require('./computer-use-composition').createLazyComputerUse({

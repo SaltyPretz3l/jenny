@@ -64,7 +64,7 @@ test('a chained command withholds Always allow and says why', () => {
   assert.equal(root.querySelector('.tool-approve-always-btn'), null);
   assert.ok(root.querySelector('[data-approval-scope="once"]'));
   assert.equal(root.querySelector('.tool-approval-scope-note').textContent,
-    'Chained commands can only be allowed once.');
+    'This command can only be allowed once.');
 });
 
 test('the prefix is escaped in the label, the aria-label and the note', () => {

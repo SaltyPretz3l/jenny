@@ -99,6 +99,8 @@ _DISPLAY_NAME_OVERRIDES = {
     "todo_write": "Todo Write",
     "tool_search": "Tool Search",
     "web_search": "Web Search",
+    "wiki_read": "Wikipedia Read",
+    "wiki_search": "Wikipedia Search",
     "workspace_manifest_read": "Workspace Manifest",
     "write_file": "Write File",
 }
@@ -391,6 +393,8 @@ def infer_tool_family(tool_name: str) -> str:
         return "shell"
     if lowered in {"web_search", "fetch_url"}:
         return "web"
+    if lowered in {"wiki_search", "wiki_read"}:
+        return "wikipedia"
     if lowered in {"todo_read", "todo_write"}:
         return "todo"
     return "other"

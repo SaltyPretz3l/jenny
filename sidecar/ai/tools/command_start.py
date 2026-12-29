@@ -48,6 +48,33 @@ _STARTS_PROGRAMS_RE = re.compile(
 )
 _LINE_ENDS_RE = re.compile("\r\n?|[\u2028\u2029]")
 _ODD_BLANKS_RE = re.compile("[\u1680\ufeff]")
+# A rule of Jenny's own, never one the user typed: a share of another PC named anywhere, as where a
+# redirect or an archive goes (`> \\host\share\x`, JB-666). In code each backslash may be written
+# twice. Not `https://host/x`. The shell may fill in the host (`\\%H%\s`), and `file://host/share`
+# names one too (JB-692).
+_TO_A_SHARE = "\\\\"
+_SHARE_RE = re.compile(
+    r"(?:(?<![\w.:/\\])[/\\]{2,4}|(?<=[\w-]{2}:)\\{2,4}"
+    r"|(?<=\b[Ff][Ii][Ll][Ee]:)/{2}(?:/{2,3})?(?!localhost/))"
+    r"(?:\?[/\\]+UNC|(?:[\w.$@-]|%\w{1,80}%|!\w{1,80}!|\$env:|\$\{[^\s{}]{1,80}\}"
+    r"|\$\([^\s()]{1,80}\))+)[/\\]+[\w$%!]",
+    re.ASCII,
+)
+# Another rule of Jenny's own: a build tool's publishing task, wherever it stands among the others
+# (`gradle build :lib:publish`, `mvn install deploy`, JB-694). Publishing to this PC's own Maven
+# folder sends nothing.
+_A_BUILD_THAT_PUBLISHES = "\\publish"
+_PUBLISHES_RE = re.compile(
+    r"(?<![\w-])(?:gradlew?|mvn[wd]?|sbt)(?:\.(?:bat|cmd|exe))?[\"']?\s[^&|;\n]{0,400}?"
+    r"(?<![\w./\\=-])(?:[\w-]{0,60}:){0,8}"
+    r"(?:publish(?!\w{0,80}ToMavenLocal\b)\w*|uploadArchives|deploy|jib)(?![\w./\\-])",
+    re.ASCII | re.IGNORECASE,
+)
+# What a commit is to be called runs nothing, unless the shell fills something in.
+_COMMITS_RE = re.compile(r"\bgit\b[^&|;\n\"']{0,200}?\bcommit\b", re.ASCII)
+_MESSAGE_RE = re.compile(
+    r"(\s-[a-z]{0,8}m|\s--message)(?:=|\s{0,9})(?:\"[^\"$`]*\"|'[^']*')", re.ASCII)
+_OWN_RULES = {_TO_A_SHARE: _SHARE_RE, _A_BUILD_THAT_PUBLISHES: _PUBLISHES_RE}
 _PART_ENDS = frozenset("&|;\n\r(){}")
 # cmd.exe also splits at a vertical tab and a form feed, PowerShell at every Unicode space.
 _BLANKS = frozenset(
@@ -108,6 +135,7 @@ _VALUE_ENDS_RE = re.compile(r"[&|;\n\r(){}]+")
 _UNSTORABLE_RE = re.compile(r"[\s\"'\x00-\x1f\x7f-\x9f]")
 
 
+@lru_cache(maxsize=1)  # every rule asks about the same call
 def _starts_programs(code: str) -> bool:
     """Whether code starts a program, read in a plain form both runtimes agree on (JB-576).
 
@@ -115,7 +143,11 @@ def _starts_programs(code: str) -> bool:
     as ``s``.
     """
     plain = _LINE_ENDS_RE.sub("\n", unicodedata.normalize("NFKC", code))
-    return _STARTS_PROGRAMS_RE.search(_ODD_BLANKS_RE.sub(" ", plain)) is not None
+    plain = _ODD_BLANKS_RE.sub(" ", plain)
+    # Python reads on after a backslash at a line's end, but not in a comment, so both forms count
+    # (JB-613).
+    joined = plain.replace("\\\n", " ")
+    return any(_STARTS_PROGRAMS_RE.search(form) for form in (plain, joined))
 
 
 class _Word(NamedTuple):
@@ -575,6 +607,10 @@ def match_command_start(command: object, start: object, *, lines: bool = False) 
     """``"match"``, ``"unclear"`` or ``"no"``."""
     if not isinstance(command, str) or not command.strip():
         return "no"
+    own = _OWN_RULES.get(start) if isinstance(start, str) else None
+    if own is not None:
+        text = _MESSAGE_RE.sub(r"\1 ", command) if _COMMITS_RE.search(command) else command
+        return "match" if own.search(text) else "no"
     # A rule that cannot be read is a restriction whose reach is unknown.
     if len(command) > MAX_COMMAND_CHARS or normalize_command_start(start) != ("ok", start):
         return "unclear"
@@ -594,6 +630,8 @@ def match_command_call(tool_name: str, arguments: dict[str, Any], start: object)
         script and arguments.get("language") in _OTHER_SCRIPT_LANGUAGES
     ):
         code = arguments.get("script" if script else "code")
+        if start == _TO_A_SHARE:
+            return match_command_start(code, start)
         return "unclear" if isinstance(code, str) and _starts_programs(code) else "no"
     if script:
         return match_command_start(arguments.get("script"), start, lines=True)

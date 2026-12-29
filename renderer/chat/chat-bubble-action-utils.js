@@ -348,6 +348,9 @@
     // Pin to board (row 150 slice C5): only when the caller says the `project_boards` flag is on, so a row without it is unchanged.
     const pinVisible = settings.pinToBoard === true && !isSteer && !!messageId && !!normalizeString(source.content)
       && (isUser || isReplyEligibleAssistantMessage(source));
+    // Bookmark (row 278): `bookmarked` is a boolean where the chat can keep one, else absent.
+    const bookmarkVisible = typeof settings.bookmarked === 'boolean' && !isSteer && !!messageId
+      && (isUser || isReplyEligibleAssistantMessage(source));
     return {
       role,
       status,
@@ -386,6 +389,7 @@
           reason: isLatestReplyAssistant ? followUpDisabledReason : '',
         },
         ...(settings.pinToBoard === true ? { pin: { visible: pinVisible, enabled: pinVisible } } : {}),
+        ...(bookmarkVisible ? { bookmark: { visible: true, enabled: true, on: settings.bookmarked } } : {}),
       },
     };
   }

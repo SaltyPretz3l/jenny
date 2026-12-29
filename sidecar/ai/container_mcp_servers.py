@@ -148,6 +148,20 @@ def _knowledge_mcp_args(config: RuntimeConfig) -> list[str]:
     return args
 
 
+def _wikipedia_mcp_args(config: RuntimeConfig) -> list[str]:
+    """Forward offline Wikipedia settings to the builtin tools subprocess (row 288)."""
+    settings = config.wikipedia
+    if not config.tools_wikipedia_enabled or settings is None or host_policy_is_enforced(config):
+        return ["--wikipedia-enabled", "0"]
+    return [
+        "--wikipedia-enabled", "1",
+        "--wikipedia-base-url", settings.base_url,
+        "--wikipedia-book", settings.book,
+        "--wikipedia-edition", settings.edition,
+        "--wikipedia-wiki-host", settings.wiki_host,
+    ]
+
+
 def _semantic_catalog_mcp_args(config: RuntimeConfig) -> list[str]:
     """Forward the catalog reader settings knowledge_search needs (row 41).
 
@@ -278,6 +292,7 @@ def _default_mcp_servers(
     )
     args.extend(["--rich-files-enabled", "1" if config.tools_rich_files_enabled else "0"])
     args.extend(_knowledge_mcp_args(config))
+    args.extend(_wikipedia_mcp_args(config))
     args.extend(
         [
             "--python-runtime-enabled", "1" if config.tools_python_runtime_enabled else "0",

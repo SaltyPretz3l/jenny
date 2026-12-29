@@ -164,6 +164,10 @@ class _FinalResponseMixin(_ToolLoopHost):
 
         response_text = self._sub_agent_report_text(result)
         reasoning_text = str(result.thinking_text or "").strip()
+        finish_reason = str(getattr(result, "finish_reason", "") or "").strip().lower()
+        reason = "final_response_with_reasoning" if reasoning_text else "final_response"
+        if finish_reason in {"length", "incomplete", "error"}:
+            reason = "answer_cut_off"
         self.runtime.audit(
             _tl_hub.KIND_TURN_COMPLETED,
             summary=(
@@ -174,9 +178,7 @@ class _FinalResponseMixin(_ToolLoopHost):
         return self._finish_text(
             response_text,
             reasoning=reasoning_text,
-            reason=self._final_reason(
-                "final_response_with_reasoning" if reasoning_text else "final_response"
-            ),
+            reason=self._final_reason(reason),
         )
 
     def _finish_stream_cut_off(

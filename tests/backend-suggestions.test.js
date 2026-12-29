@@ -323,3 +323,16 @@ test('getCachedOrGenerateSuggestions regenerates after TTL expires', async () =>
   assert.equal(result.suggestions.length, 4);
   assert.equal(result.suggestions[0], 'Hello there');
 });
+
+test('the usage records are neither returned nor cached with the suggestions', async () => {
+  const noted = [];
+  const service = createMockService({
+    usageHistory: { noteAuxiliaryUsage: (...args) => noted.push(args) },
+    sidecarClient: { request: async () => ({ suggestions: ['Hello there', 'Tell me more'], auxiliary_usage: [{ kind: 'assist' }] }) },
+  });
+  const cache = createSuggestionCache();
+  const result = await getCachedOrGenerateSuggestions(service, createMockCompanionState(), cache);
+  assert.deepEqual(result, { suggestions: ['Hello there', 'Tell me more'] });
+  assert.deepEqual(cache.suggestions, result.suggestions);
+  assert.deepEqual(noted, [['', { kind: 'assist' }]]);
+});

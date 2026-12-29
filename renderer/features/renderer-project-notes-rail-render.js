@@ -137,10 +137,10 @@
     return new Set(Array.from({ length: lines.added }, (_, offset) => lines.start + offset));
   }
 
-  // The Project tab's one head row, shared with the Tasks side (renderer-task-rail-render.js).
+  // The Project tab's one head row, shared with Tasks and Recap (renderer-task-rail-render.js).
   function renderHead(model, helpers) {
     return typeof inventory.taskRail?.projectHeadHtml === 'function' ? inventory.taskRail.projectHeadHtml({
-      projectName: model.projectName, side: 'notes', openCount: model.openCount, escapeHtml: helpers.escapeHtml,
+      projectName: model.projectName, side: 'notes', openCount: model.openCount, showRecap: model.showRecap !== false, escapeHtml: helpers.escapeHtml,
     }) : '';
   }
 

@@ -11,7 +11,7 @@ import json
 import logging
 from typing import TYPE_CHECKING, Any
 
-from sidecar.ai.engines.base import EngineMessage
+from sidecar.ai.engines.base import EngineMessage, report_generate_usage
 from sidecar.ai.engines.provider_call_finalize import ProviderCallFinalizer
 from sidecar.ai.engines.provider_metrics import (
     configure_metrics_request,
@@ -190,6 +190,7 @@ class _VLLMCompletionMixin:
             response_format=response_format,
             cancel_handle=cancel_handle,
         )
+        report_generate_usage(result.usage)
         return result.content
 
     @observe_nonstream

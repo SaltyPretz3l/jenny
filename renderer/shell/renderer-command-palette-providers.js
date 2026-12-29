@@ -113,6 +113,7 @@
       insertSlashCommand = function noop() { return false; },
       clickNewChat = function noop() {},
       focusConversationSearch = function noop() {},
+      searchMessages = function noop() {},
       toggleSidebarCollapsed = function noop() {},
       togglePinActiveSession = function noop() {},
       toggleArchiveActiveSession = function noop() {},
@@ -123,6 +124,7 @@
       openKeyboardShortcuts = function noop() {},
       openSettingsSection = function noop() {},
       ensureSettingsPage = function noop() {},
+      showToastMessage = null,
       getProjectSwitcher = null,
     } = callbacks;
 
@@ -195,6 +197,16 @@
             }),
             hint: null,
             run: () => { try { transcriptViewController.cycle(currentSession.id, { source: 'palette' }); } catch (_err) { /* noop */ } },
+          });
+        }
+        const su = globalRef.rendererSkillsUtils;
+        if (su?.canSaveChatSkill?.(state, currentSession, globalRef)) {
+          items.push({
+            id: 'action:save-as-skill', group: 'Actions',
+            label: jt('commandPalette.actions.saveChatAsSkill', 'Save chat as skill…'),
+            description: jt('commandPalette.actions.saveChatAsSkillDescription', 'Turn what worked in this chat into a reusable /command'),
+            hint: jt('commandPalette.actions.saveChatAsSkillHint', '/save-skill'),
+            run: () => { void su.openSkillFromChat({ windowRef: globalRef, state, sessionId: currentSession.id, showToastMessage }); },
           });
         }
         items.push({
@@ -405,7 +417,22 @@
         .map(decorate);
     }
 
-    return { snapshot };
+    /* Row 278: the last row while something is typed. It hands the query to the Chats search box, which
+       looks inside messages; null where this app cannot. */
+    function queryItem(query) {
+      if (query.length < 2 || typeof globalRef.jennyShell?.sessions?.searchMessages !== 'function') return null;
+      return decorate({
+        id: 'query:search-messages',
+        group: 'Sessions',
+        tag: 'Action',
+        label: jt('commandPalette.searchMessages', 'Search messages for “{query}”', { query }),
+        description: '',
+        hint: null,
+        run: () => searchMessages(query),
+      });
+    }
+
+    return { snapshot, queryItem };
   }
 
   return {

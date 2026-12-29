@@ -35,6 +35,7 @@ const { sessionTurnActorRecoveryMethods } = require('./session-turn-actor-recove
 const { installPrototypeMethods } = require('../shared/install-prototype-methods');
 const { normalizeId } = require('../shared/normalize');
 const DEFAULT_MAX_ACTORS = 512;
+const MAX_CALLERS_PER_SESSION = 16;
 class SessionTurnActorRegistry {
   constructor({ maxActors = DEFAULT_MAX_ACTORS, logger = null,
     now = () => Date.now(), createId = () => randomUUID(), terminalRepairStore = null } = {}) {
@@ -45,7 +46,7 @@ class SessionTurnActorRegistry {
     this._createId = typeof createId === 'function' ? createId : () => randomUUID();
     this._terminalRepairStore = terminalRepairStore;
     this._actors = new Map();
-    this._callers = new Map(); // session -> { userMessageId, memberId }: who started its turn (JB-498)
+    this._callers = new Map(); // session -> [{ userMessageId, memberId, turnId }]: who started its turn (JB-498)
   }
   get size() { return this._actors.size; }
   pendingUnattachedLeaseSettlementBarriers() {
@@ -188,7 +189,7 @@ class SessionTurnActorRegistry {
       // The safe intermediate state is an orphaned lease with a retryable
       // token, never a consumed token with no durable generation evidence.
       if (continuation) this._consumeContinuation(lease, continuation);
-      this._noteCaller(id, identity.userMessageId, callerMemberId, Boolean(resume));
+      this._noteCaller(id, identity.userMessageId, callerMemberId, Boolean(resume), identity.turnId);
       return lease;
     } catch (error) {
       const continuationRollbackBlocked = lease.consumedContinuation
@@ -223,33 +224,45 @@ class SessionTurnActorRegistry {
     }
   }
   // The member who started the turn on `userMessageId`, or null (the message's author then stands). A resumed turn
-  // keeps the caller it had. Kept after release: a parked turn resumes under it.
-  callerOf(sessionId, userMessageId) {
-    const held = this._callers.get(normalizeId(sessionId));
-    return held && (held.userMessageId === null || held.userMessageId === userMessageId) ? held.memberId : null;
+  // keeps the caller it had. Kept after release: a parked turn resumes under it. A seed answers for the turn it was made
+  // for and for no other: another turn may be running meanwhile (JB-636).
+  callerOf(sessionId, userMessageId, turnId = null) {
+    const held = this._callers.get(normalizeId(sessionId)) || [];
+    const own = (turnId && held.find((entry) => entry.userMessageId === null && entry.turnId === turnId))
+      || (userMessageId && held.find((entry) => entry.userMessageId === userMessageId));
+    return own ? own.memberId : null;
   }
-  // A host that recorded the caller of a turn it parked names it before the turn resumes, also after a restart. The
-  // answer takes that back when the turn did not resume, unless a turn has taken the name since (JB-595).
-  seedResumeCaller(sessionId, memberId) {
+  // A host that recorded the caller of a turn it parked names it before that turn resumes, also after a restart. It is a
+  // seed (no message yet) until the turn claims it. The answer takes it back when the turn did not resume, unless the
+  // turn has claimed it (JB-595). Resumes in one chat can overlap, so each claims the seed of its own turn (JB-631).
+  seedResumeCaller(sessionId, memberId, turnId = null) {
     const id = normalizeId(sessionId);
-    const before = this._callers.get(id);
-    this._noteCaller(id, null, memberId, false);
-    const seeded = this._callers.get(id);
+    const seed = { userMessageId: null, memberId, turnId };
+    this._keepCallers(id, [seed, ...(this._callers.get(id) || [])]);
     return () => {
-      if (this._callers.get(id) !== seeded || typeof seeded?.userMessageId === 'string') return;
-      if (before) this._callers.set(id, before); else this._callers.delete(id);
+      if (seed.userMessageId === null) this._keepCallers(id, (this._callers.get(id) || []).filter((entry) => entry !== seed));
     };
   }
-  _noteCaller(sessionId, userMessageId, memberId, resumed) {
-    const held = this._callers.get(sessionId);
-    if (!memberId && resumed) {
-      if (held && held.userMessageId === null) held.userMessageId = userMessageId;
-      return;
-    }
-    this._callers.delete(sessionId);
-    if (!sessionId || !memberId) return;
-    this._callers.set(sessionId, { userMessageId, memberId });
+  // The first entry of a session's list is who the running turn belongs to.
+  _keepCallers(id, entries) {
+    this._callers.delete(id);
+    if (!id || !entries.length) return;
+    this._callers.set(id, entries.slice(0, MAX_CALLERS_PER_SESSION));
     if (this._callers.size > this.maxActors) this._callers.delete(this._callers.keys().next().value);
+  }
+  _noteCaller(sessionId, userMessageId, memberId, resumed, turnId = null) {
+    const held = this._callers.get(sessionId) || [];
+    const seeds = held.filter((entry) => entry.userMessageId === null);
+    let own = null;
+    if (resumed && !memberId) {
+      own = seeds.find((entry) => entry.turnId !== null && entry.turnId === turnId);
+      if (!own && held[0]?.userMessageId !== null) return; // no seed stands in front, so who stood before still does
+      own ||= seeds.find((entry) => entry.turnId === null) || held.find((entry) => entry.userMessageId === userMessageId);
+      if (own) own.userMessageId = userMessageId;
+    }
+    const others = seeds.filter((entry) => entry !== own && entry.turnId !== null); // each waits for its own turn
+    if (own || memberId || others.length) this._keepCallers(sessionId, [own || { userMessageId, memberId, turnId }, ...others]);
+    else this._callers.delete(sessionId);
   }
   guard(lease, site, mutation) {
     if (typeof mutation !== 'function') {

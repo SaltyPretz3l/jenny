@@ -87,8 +87,9 @@ test('row 257 3D: Let Jenny resume helpers is a Chat toggle on chatUi, on by def
   assert.ok(descriptors.listDescriptorCopyEntries().some((entry) => entry.id === 'helpersModelResumeToggle'), 'search reaches the row');
 });
 
-test('row 257 Wave 6: the helper message switch sits on chatUi, on by default, and search reaches it', () => {
-  for (const [id, key, label] of [['helpersMessageToggle', 'helpersMessage', 'Let helpers message each other']]) {
+test('rows 257 Wave 6 and 286: the helper message, web and command switches sit on chatUi, on by default, and search reaches them', () => {
+  for (const [id, key, label] of [['helpersMessageToggle', 'helpersMessage', 'Let helpers message each other'],
+    ['helpersWebToggle', 'helpersWeb', 'Let helpers use the web'], ['helpersCommandsToggle', 'helpersCommands', 'Let helpers run commands']]) {
     const descriptor = descriptors.getSettingDescriptor(id);
     assert.deepEqual([descriptor.sectionId, descriptor.adapterId, descriptor.key, descriptor.control, descriptor.default, descriptor.copy.label],
       ['chat', 'chatUi', key, 'toggle', true, label]);
@@ -393,7 +394,7 @@ function freshAdapterReaders(fresh) {
     .map((field) => [field.key, Object.prototype.hasOwnProperty.call(tools, field.key) ? tools[field.key] === true : field.default]));
   const context = normalizeContextPreferences({});
   const stored = appearanceModel.loadAppearancePreferences({ getItem: () => null }); // an empty store
-  const chatUiKeys = ['use24HourTime', 'helpersWakeJenny', 'helpersModelResume', 'helpersWrite', 'helpersMessage', 'specialistMemoryReview', 'drawingInstructions', 'defaultRunMode', 'uiLanguage', 'safetyMode', 'unattendedGuardMinutes', 'autoApproveStreakCap', 'digestQuietStart', 'digestQuietEnd'];
+  const chatUiKeys = ['use24HourTime', 'helpersWakeJenny', 'helpersModelResume', 'helpersWrite', 'helpersWeb', 'helpersCommands', 'helpersMessage', 'specialistMemoryReview', 'drawingInstructions', 'defaultRunMode', 'uiLanguage', 'safetyMode', 'unattendedGuardMinutes', 'autoApproveStreakCap', 'digestQuietStart', 'digestQuietEnd'];
   return {
     chatUi: () => ({ ...fresh.chatUi, ...Object.fromEntries(chatUiKeys.map((key) => [key, fresh[key]])) }),
     features: () => ({ ...features, toolConfig }),

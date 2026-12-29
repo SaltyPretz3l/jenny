@@ -34,7 +34,8 @@ _MALFORMED = object()
 
 
 # The bare prefixes of a model that skipped its reasoning markers. ``bare_buf`` always starts
-# with one of them (after leading space), and both are this long.
+# with one of them (after leading space), and both are this long. Lower case, as the marker is
+# written: a reply that starts "Thought experiment ..." is the answer (JB-615).
 _BARE_THOUGHT_PREFIXES = ("thought ", "thought\n")
 _BARE_THOUGHT_CHARS = len("thought ")
 
@@ -210,7 +211,7 @@ def _buffer_bare_thought(
 
     combined = state.bare_buf + content
     combined_stripped = combined.lstrip()
-    starts_as_thought = combined_stripped.lower().startswith(_BARE_THOUGHT_PREFIXES)
+    starts_as_thought = combined_stripped.startswith(_BARE_THOUGHT_PREFIXES)
     if not (starts_as_thought or state.bare_mode):
         return _Flow.PROCEED, content
     state.bare_mode = True
@@ -421,4 +422,9 @@ def _build_stream_result(
         inband_tool_call_parse_failed=inband_parse_failed,
         thinking_guard_reason=guard_reason,
         thinking_repetition_onset_chars=repetition_onset,
+        tool_call_truncated=finish_reason == "length"
+        and any(
+            isinstance(tc, dict) and native_tool_call_is_truncated(tc, state.terminal_done_reason)
+            for tc in state.raw_tool_calls
+        ),
     )

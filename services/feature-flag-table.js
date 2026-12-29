@@ -86,6 +86,8 @@ const FEATURE_FLAG_ROWS = [
   // ---- Internal, env-only (no Settings toggle) ----
   // Row 270: the "Worked for" line under a reply of a minute or more. =0 draws none.
   { key: 'run_timeline', env: 'RUN_TIMELINE', default: true },
+  // Row 278: bookmarks on messages and their tab in the Chats sidebar. =0 hides both and keeps stored bookmarks.
+  { key: 'message_bookmarks', env: 'MESSAGE_BOOKMARKS', default: true },
   // Environment OFF cannot be overridden by stored preferences.
   { key: 'session_runtime', env: 'SESSION_RUNTIME', default: true, forceDeny: true },
   // Full cumulative `aggregate` values on live delta frames. Checkpoints avoid
@@ -190,6 +192,9 @@ const FEATURE_FLAG_ROWS = [
   // (shell config remoteControl.enabled) is off on a fresh install. =0 beats everything: no listener, no
   // tray, no IPC answers, and nothing under services/remote/ is loaded.
   { key: 'remote_control', env: 'REMOTE_CONTROL', default: true, forceDeny: true },
+  // Row 288: offline Wikipedia. Default ON so the Settings > Tools section shows; the owner's own switch
+  // (shell config wikipedia.enabled) is separate and off on a fresh install. =0 beats everything: no process, no tools.
+  { key: 'offline_wikipedia', env: 'OFFLINE_WIKIPEDIA', default: true, forceDeny: true },
   { key: 'ide_hot_exit', env: 'IDE_HOT_EXIT', default: true },
   // Row 230: the cold-chat tool trim and the per-conversation prompt_cache_key.
   { key: 'context_cold_trim', env: 'CONTEXT_COLD_TRIM', default: true },
@@ -347,6 +352,9 @@ const FEATURE_FLAG_ROWS = [
   // Row 224 C5: the Workspace debugger (adapters found on the machine, never downloaded),
   // started in the jenny-toolchain helper after the same project-tooling grant. =0 starts none.
   { key: 'ide_debug', env: 'IDE_DEBUG', default: true },
+  // Row 282: Jenny's `debug_read` tool, which reads what the Debug tab loaded at a pause and only for a model
+  // on this PC. =0 offers it to no turn.
+  { key: 'ide_debug_read', env: 'IDE_DEBUG_READ', default: true },
   // Row 224 Track D: a project's dev container, made by the owner's own `devcontainer` CLI and
   // Docker (found, never downloaded) after the owner confirmed its config. =0 opens none and
   // every Workspace process runs on this PC.
@@ -403,6 +411,18 @@ const FEATURE_FLAG_ROWS = [
   { key: 'subagent_context_fork', env: 'SUBAGENT_CONTEXT_FORK', default: true, forceDeny: true },
   // Row 257 Wave 6: helpers of one run may message each other; also needs "Let helpers message each other".
   { key: 'subagent_sibling_messaging', env: 'SUBAGENT_SIBLING_MESSAGING', default: true, forceDeny: true },
+  // Row 286: a helper that only reads may search and read the web; also needs "Let helpers use the web".
+  { key: 'subagent_web', env: 'SUBAGENT_WEB', default: true, forceDeny: true },
+  // Row 286: a helper in its own worktree may run commands there; also needs "Let helpers run commands".
+  { key: 'subagent_commands', env: 'SUBAGENT_COMMANDS', default: true, forceDeny: true },
+  // Row 286: Jenny may put a Merge card in the chat for a writing helper's edits; only the owner's click merges.
+  { key: 'subagent_merge_proposals', env: 'SUBAGENT_MERGE_PROPOSALS', default: true, forceDeny: true },
+  // Row 280: on-demand "Where we left off" personal project recap in the Project tab; =0 hides it.
+  { key: 'project_recap', env: 'PROJECT_RECAP', default: true, forceDeny: true },
+  // Row 281: save a chat workflow as a personal or project skill, and create/edit/delete skills in Settings; =0 hides it.
+  { key: 'save_skill', env: 'SAVE_SKILL', default: true, forceDeny: true },
+  // Row 284: point at an element in the Workspace HTML preview to inspect its HTML/CSS source and ask Jenny for a change; =0 hides it.
+  { key: 'preview_point_to_edit', env: 'PREVIEW_POINT_TO_EDIT', default: true, forceDeny: true },
 ];
 
 const FEATURE_FLAG_TABLE = Object.freeze(FEATURE_FLAG_ROWS.map((row) => Object.freeze(row)));

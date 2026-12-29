@@ -279,6 +279,21 @@ test('JB-510: a late launch that failed says nothing in the new project, and a n
   assert.equal(s.getState().state, 'running');
 });
 
+test('JB-676: an old launch that answers while the new project\'s launch is still starting does not stop it', async (t) => {
+  const gates = [deferred(), deferred()];
+  let next = 0;
+  const { s, calls } = await session(t, { start: () => gates[next++].promise });
+  const old = s.start({ path: 'a.py', languageId: 'python' });
+  s.resetForRoot();
+  const fresh = s.start({ path: 'b.py', languageId: 'python' });
+  gates[0].resolve({ ok: true, state: 'running' });
+  await old;
+  assert.equal(calls.filter(([m]) => m === 'stop').length, 0);
+  gates[1].resolve({ ok: true, state: 'running' });
+  assert.equal((await fresh).ok, true);
+  assert.equal(s.getState().state, 'running');
+});
+
 test('JB-510: a switch drops the old breakpoints at once and a late read cannot bring them back', async (t) => {
   const gate = deferred();
   const later = deferred();

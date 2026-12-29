@@ -151,7 +151,7 @@
     teamStartNewName: ['new-go'], teamReconnectInput: ['reconnect'], teamNetAddr: ['net-save'], teamNetRelay: ['net-save'], teamNetToken: ['net-save'] });
   function submitOnEnter(event) {
     const field = event.target;
-    const actions = event.key === 'Enter' && !event.isComposing && !event.shiftKey && field && field.tagName === 'INPUT' ? ENTER_ACTIONS[field.id] : null;
+    const actions = event.key === 'Enter' && !event.isComposing && !event.shiftKey && field && field.tagName === 'INPUT' ? ENTER_ACTIONS[field.id.startsWith('teamTeamName-') ? 'teamTeamName' : field.id] : null;
     if (!actions) return false;
     const form = field.closest('[data-team-group]');
     for (const action of actions) {

@@ -14,7 +14,9 @@ const { withPrimarySettingsToolGate } = require('./primary-settings-tool-gate');
 const { withRunViewToolGate } = require('./run-view-tool-gate');
 const { withComputerToolGate } = require('./computer-use-tool-gate');
 const { withLspToolGate } = require('./lsp-tool-gate');
+const { withDebugReadGate } = require('./debug-read-tool-gate');
 const { withPictureToolGate } = require('./chat-picture-tool-gate');
+const { withHelperMergeGate } = require('./helper-merge-tool-gate');
 const { composeProfileOverviewContextBlock } = require('./profile-overview-block');
 const { buildMemoryPolicy } = require('./backend-memory');
 const { isHelperSession } = require('./session-type');
@@ -102,8 +104,8 @@ async function runPreview(service, sessionId, session) {
       preferred_model: session.preferred_model || null,
       ...contextCalibrationSendField(session), ...toolTrimSendFields(session, { withIdle: false }), ...primaryChatRoleFields(service, session), ...(memoryPolicy ? { memory_policy: memoryPolicy } : {}),
       // Mirrors the turn's session-directory, settings and run-view tool gates so the ring does not count schemas the turn hides.
-      tool_preferences: withPictureToolGate(service, { sessionId, session }, withLspToolGate(service, { sessionId, session }, withComputerToolGate(service, withRunViewToolGate(service, { sessionId, session }, withPrimarySettingsToolGate(service, { sessionId, session },
-        withDirectoryToolGate(service, { sessionId, session }, { disabled_tools: resolveSessionToolDenyList(session, service.currentStatus?.tools_status) })))))),
+      tool_preferences: withHelperMergeGate(service, { sessionId, session }, withPictureToolGate(service, { sessionId, session }, withDebugReadGate(service, { sessionId, session }, withLspToolGate(service, { sessionId, session }, withComputerToolGate(service, withRunViewToolGate(service, { sessionId, session }, withPrimarySettingsToolGate(service, { sessionId, session },
+        withDirectoryToolGate(service, { sessionId, session }, { disabled_tools: resolveSessionToolDenyList(session, service.currentStatus?.tools_status) })))))))),
     };
     // The send's own bound: the oldest canonical rows go first, so a long history cannot make the preview too large.
     const { params: bounded } = boundCanonicalSessionMessagesForFrame(params,

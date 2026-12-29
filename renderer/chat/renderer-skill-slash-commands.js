@@ -10,7 +10,7 @@
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   // Reserved even before the registry has them; builtInNames() adds whatever the app registered.
-  const BUILT_INS = new Set(['help', 'context', 'compact', 'note', 'remember', 'forget', 'memory', 'image']);
+  const BUILT_INS = new Set(['help', 'context', 'compact', 'note', 'remember', 'forget', 'memory', 'image', 'save-skill']);
   const CHIP_TOKEN = 'skill_pending';
   const SPARKLE_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l1.6 4.2L14 7.5l-4.4 1.8L8 13.5 6.4 9.3 2 7.5l4.4-1.8z"/></svg>';
 
@@ -54,22 +54,33 @@
         if (!event.target?.closest?.('[data-inv-chip="' + CHIP_TOKEN + '"]')) return;
         stateUtilsRef()?.clearPendingSkillInvocation?.(state);
         renderSkillChip({ state, document: doc });
-        doc.getElementById?.('chatInput')?.focus?.();
+        focusComposer(doc);
       });
     }
     return pending;
   }
 
+  const composerOf = (doc) => doc?.getElementById?.('chatInput') || null;
+  const focusComposer = (doc) => composerOf(doc)?.focus?.();
+
+  const SKILL_ATTACHED_EVENT = 'jenny:skill-attached';
+
   // Attach without touching the composer draft (palette rows, keyboard).
   function attachSkillInvocation(deps) {
     const skill = stateUtilsRef()?.setPendingSkillInvocation?.(deps?.state, deps?.skill) || null;
-    if (skill) renderSkillChip(deps);
+    if (skill) {
+      renderSkillChip(deps);
+      // The composer makes the chip's place when it draws its tray.
+      const input = composerOf(deps?.document);
+      input?.dispatchEvent?.(new input.ownerDocument.defaultView.Event(SKILL_ATTACHED_EVENT));
+    }
+    if (deps?.focus) focusComposer(deps.document);
     return skill;
   }
 
   function cleanSkill(entry, scope) {
     const command = String(entry?.command || '').trim().toLowerCase().replace(/^\//, '');
-    if (!/^[a-z][a-z0-9_-]*$/.test(command)) return null;
+    if (!/^[a-z][a-z0-9-]{0,31}$/.test(command)) return null;
     const id = String(entry?.id || '').trim();
     if (!id) return null;
     return Object.freeze({
@@ -304,6 +315,8 @@
       return state?.features?.featureFlags?.tools_image_generate_enabled !== false;
     }
     chatInput?.addEventListener?.('input', armTypedImageCommand);
+    const redrawForSkill = () => renderComposerState();
+    chatInput?.addEventListener?.(SKILL_ATTACHED_EVENT, redrawForSkill);
 
     function getPending() {
       return stateUtilsRef()?.getPendingSkillInvocation?.(state) || null;
@@ -445,6 +458,7 @@
       chatInput?.removeEventListener?.('focus', syncSkillsScope);
       chatInput?.removeEventListener?.('input', syncSkillsScope);
       chatInput?.removeEventListener?.('input', armTypedImageCommand);
+      chatInput?.removeEventListener?.(SKILL_ATTACHED_EVENT, redrawForSkill);
       for (const type of SPECIALIST_SYNC_EVENTS) chatInput?.removeEventListener?.(type, syncSpecialists);
       specialists?.dispose();
       skillCommands.dispose();

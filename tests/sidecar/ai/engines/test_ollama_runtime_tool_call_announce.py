@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 
 from sidecar.ai.engines.engine_events import ENGINE_EVENT_TOOL_CALL_COMPLETED, EngineEvent
-from sidecar.ai.engines.ollama_runtime import stream_with_tools
+from sidecar.ai.engines.ollama_runtime import sanitize_output, stream_with_tools
 from sidecar.ai.routing.tool_call_canonicalization import (
     canonicalize_tool_call_arguments,
     canonicalize_tool_calls,
@@ -325,3 +325,15 @@ def test_both_bare_thought_prefixes_are_stripped(
     )
 
     assert result.thinking_text == "plan it"
+
+
+def test_a_reply_about_a_thought_experiment_is_the_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """JB-615: the marker a model leaves behind is lower case; a sentence that starts so is not one."""
+    text = "Thought experiment: a train.\n\nIt moves."
+    _, result = _run_bare(
+        monkeypatch, [{"message": {"content": text}}, {"message": {}, "done": True}]
+    )
+
+    assert result.content == text
+    assert not result.thinking_text
+    assert sanitize_output(text) == text

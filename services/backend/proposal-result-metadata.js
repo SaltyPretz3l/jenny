@@ -1,11 +1,11 @@
 'use strict';
 
 // Canonical persistence allowlist for the `propose_git_action`, `propose_command`,
-// `propose_session` and `complete_session_handoff` tool results (row 59 checkpoints
+// `propose_session`, `propose_helper_merge` and `complete_session_handoff` tool results (row 59 checkpoints
 // 3 and 5a). Only these keys survive; the command text, summaries, titles, paths
 // and handoff text never do. The proposal record stays the source of truth, the
 // card resolves it by `proposal_id`.
-const RESULT_KINDS = new Set(['git_proposal', 'command_proposal', 'session_proposal', 'session_handoff']);
+const RESULT_KINDS = new Set(['git_proposal', 'command_proposal', 'session_proposal', 'session_handoff', 'helper_merge_proposal']);
 const INITIATIONS = new Set(['offer', 'own_initiative', 'user_asked']);
 const TURN_BOUNDARIES = new Set(['awaiting_proposal', 'session_handoff_completed']);
 const ADMISSION_STATES = new Set(['queued', 'admitted', 'needs_attention']);

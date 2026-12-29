@@ -14,6 +14,7 @@ function cloneSkillEntry(entry = {}) {
     whenToUse: String(entry.whenToUse || ''),
     allowedTools: Array.isArray(entry.allowedTools) ? [...entry.allowedTools] : [],
     always: entry.always === true,
+    autoIndex: entry.autoIndex !== false,
     body: String(entry.body || ''),
     path: String(entry.path || ''),
     realPath: String(entry.realPath || ''),

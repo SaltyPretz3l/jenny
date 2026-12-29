@@ -39,6 +39,22 @@ function splitFrontmatter(content) {
   };
 }
 
+function unquoteYamlScalar(raw) {
+  const trimmed = normalizeString(raw);
+  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    return trimmed.slice(1, -1).replace(/\\(["\\nrt])/g, (_, ch) => {
+      if (ch === 'n') return '\n';
+      if (ch === 'r') return '\r';
+      if (ch === 't') return '\t';
+      return ch;
+    });
+  }
+  if (trimmed.length >= 2 && trimmed.startsWith('\'') && trimmed.endsWith('\'')) {
+    return trimmed.slice(1, -1).replace(/''/g, '\'');
+  }
+  return trimmed;
+}
+
 function parseFrontmatter(frontmatter) {
   const result = {
     name: '',
@@ -48,6 +64,7 @@ function parseFrontmatter(frontmatter) {
     whenToUse: '',
     allowedTools: [],
     always: false,
+    autoIndex: true,
   };
   if (!normalizeString(frontmatter)) {
     return result;
@@ -93,7 +110,7 @@ function parseFrontmatter(frontmatter) {
     const keyValueMatch = trimmed.match(/^([A-Za-z0-9_-]+)\s*:\s*(.*)$/);
     if (keyValueMatch) {
       const key = normalizeString(keyValueMatch[1]).toLowerCase();
-      const rawValue = normalizeString(keyValueMatch[2]).replace(/^['"]|['"]$/g, '');
+      const rawValue = unquoteYamlScalar(keyValueMatch[2]);
       if (metadataAlwaysDepth !== -1 && key === 'always') {
         if (metadataAlwaysSource === 'jenny' || !hasJennyMetadata) {
           result.always = ['1', 'true', 'yes', 'on'].includes(rawValue.toLowerCase());
@@ -115,6 +132,12 @@ function parseFrontmatter(frontmatter) {
       }
       if (key === 'whentouse' || key === 'when_to_use' || key === 'when-to-use') {
         result.whenToUse = rawValue;
+        continue;
+      }
+      if (key === 'autoindex' || key === 'auto_index' || key === 'auto-index') {
+        const lower = rawValue.toLowerCase();
+        if (['0', 'false', 'no', 'off'].includes(lower)) result.autoIndex = false;
+        else if (['1', 'true', 'yes', 'on'].includes(lower)) result.autoIndex = true;
         continue;
       }
       if (

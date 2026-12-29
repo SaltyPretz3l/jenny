@@ -31,7 +31,11 @@ const { randomUUID } = require('node:crypto');
 
 // Single source of the strict frame CSP (renderer module is plain UMD JS with
 // no DOM access at require time, so the main process can share the constant).
-const { HTML_ARTIFACT_FRAME_CSP } = require('../shared/html-artifact-csp');
+const { HTML_ARTIFACT_FRAME_CSP, capStyleNesting } = require('../shared/html-artifact-csp');
+
+// Refuses a nested frame's `javascript:` address, the one place preload.js cannot take WebRTC away. Only in this header:
+// the page needs the policy that preload adds, which a phone's browser does not have.
+const DESKTOP_FRAME_CSP = `${HTML_ARTIFACT_FRAME_CSP}; require-trusted-types-for 'script'`;
 
 const ARTIFACT_FRAME_SCHEME = 'jenny-artifact';
 const ARTIFACT_FRAME_PRIVILEGED_SCHEME = Object.freeze({
@@ -93,7 +97,7 @@ function createArtifactFrameProtocol({
       log('WARN', 'artifact_frame.entry_evicted', { reason: 'capacity', maxEntries });
     }
     const id = randomUUID();
-    entries.set(id, { html, expiresAt: now() + entryTtlMs });
+    entries.set(id, { html: capStyleNesting(html), expiresAt: now() + entryTtlMs });
     return { ok: true, url: `${ARTIFACT_FRAME_SCHEME}://${ARTIFACT_FRAME_HOST}/${id}` };
   }
 
@@ -128,7 +132,7 @@ function createArtifactFrameProtocol({
       status: 200,
       headers: {
         'Content-Type': 'text/html; charset=utf-8',
-        'Content-Security-Policy': HTML_ARTIFACT_FRAME_CSP,
+        'Content-Security-Policy': DESKTOP_FRAME_CSP,
       },
     });
   }

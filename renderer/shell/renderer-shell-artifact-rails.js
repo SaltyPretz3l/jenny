@@ -1,13 +1,4 @@
-/* renderer/shell/renderer-shell-artifact-rails.js - the lazily built rails of the artifact side panel.
- *
- * Split out of renderer-shell-artifact-bridge.js (which builds one per bridge): the Changes undo controller,
- * the code-review, file-preview, task, subagent and project-notes rails, the memory chip / notes entries, and the
- * lazily loaded Background tasks panel with its always-present global API (window.rendererBackgroundTasksPanel), and the
- * lazily loaded chat Terminal panel (row 178, window.rendererChatTerminalPanel while the flag and the pty bridge exist).
- * Each is built once on first use, bound to the stable #artifactReviewPanel container and torn down through
- * registerCleanup; a construction failure is logged and degrades to "no owner". The artifact surface stays
- * with the bridge and is read through getSurface().
- */
+/* renderer/shell/renderer-shell-artifact-rails.js - lazily built side-panel rails (Tasks, Notes, Recap, Runs, Terminal, Browser, Live, Helpers, Code Review, File Preview). */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory();
@@ -237,7 +228,8 @@
           appendClientLog: (...args) => appendClientLog(...args),
           showToastMessage: (...args) => showToastMessage(...args),
           onSignalsChanged: signalsChanged,
-          openNotes: () => ensureProjectNotesEntry()?.open?.(), // the entry loads the Notes modules on first use
+          openNotes: () => ensureProjectNotesEntry()?.open?.(),
+          openRecap: () => projectRecapApi.open(),
         });
         taskRailController?.bind?.();
         registerCleanup(() => taskRailController?.dispose?.());
@@ -352,6 +344,7 @@
           toggleArtifactReview: () => ensureArtifactSurface()?.toggleArtifactReview?.(),
           getProjectSwitcher: () => callbacks.getProjectSwitcher?.(),
           getEntry: () => projectNotesEntry,
+          openRecap: () => projectRecapApi.open(),
           appendClientLog: (...args) => appendClientLog(...args),
           showToastMessage: (...args) => showToastMessage(...args),
         });
@@ -449,7 +442,8 @@
       noteChanged: () => projectNotesEntry?.noteChanged?.() === true,
       preferredSide: () => {
         const session = (Array.isArray(state.sessions) ? state.sessions : []).find((entry) => entry?.id === state.currentSessionId);
-        return session ? taskRailModule?.preferredSide?.(String(session.project_id || '').trim() || 'project_general') || '' : '';
+        const side = session ? taskRailModule?.preferredSide?.(String(session.project_id || '').trim() || 'project_general') || '' : '';
+        return side === 'project_recap' && state.features?.featureFlags?.project_recap === false ? '' : side;
       },
       // Jenny's checklist for the Session tab: [{ text, state: 'done' | 'now' | 'todo' }].
       checklist: () => (taskRailModule?.buildSessionChecklist?.(state.messagesBySession?.get?.(state.currentSessionId) || [])?.items || []).map((item) => ({
@@ -564,28 +558,40 @@
       liveLoad = liveLoad || loadLivePanel();
       return true;
     }
-    // The session rail's Servers row opens the Browser panel; false while it has not loaded (nothing to show yet).
+    const RECAP_SCRIPTS = [['renderer/features/renderer-project-recap-rail-render.js', 'rendererProjectRecapRailRender'], ['renderer/features/renderer-project-recap-rail.js', 'rendererProjectRecapRail']];
+    let projectRecapRail = null, projectRecapLoad = null;
+    const projectRecapOffered = () => state.features?.featureFlags?.project_recap !== false;
+    const projectRecapApi = {
+      isAvailable: projectRecapOffered, isLoaded: () => Boolean(projectRecapRail),
+      async open(pid) {
+        if (!projectRecapOffered()) return false;
+        if (!projectRecapRail) {
+          projectRecapLoad = projectRecapLoad || Promise.all([loadScripts(RECAP_SCRIPTS), Promise.resolve(windowRef?.stylesheetLoaderUtils?.ensureGroup?.('project-recap')).catch(() => false)])
+            .then(([ok]) => (ok && !projectRecapRail ? (projectRecapRail = windowRef.rendererProjectRecapRail.connectProjectRecap({ ...ctx, openNotes: () => ensureProjectNotesEntry()?.open?.(), openChanges: () => ensureCodeReviewRail()?.openWorkingTree?.({ ownerSessionId: String(sidePanel.getSessionId() || ''), focus: false }) })) : projectRecapRail))
+            .catch(() => null).finally(() => { projectRecapLoad = null; });
+          await projectRecapLoad;
+        }
+        if (!projectRecapRail) { showToastMessage(jt('projectRecap.unavailable', 'Project recap is unavailable right now.')); return false; }
+        return projectRecapRail.open(typeof pid === 'string' ? pid : '') === true;
+      },
+    };
+    if (windowRef && typeof windowRef === 'object') {
+      windowRef.rendererProjectRecap = projectRecapApi;
+      registerCleanup(() => { if (windowRef.rendererProjectRecap === projectRecapApi) delete windowRef.rendererProjectRecap; });
+    }
     const openBrowserUsePanel = () => (browserPanel ? browserPanel.open() !== false : false);
     windowRef.rendererOpenBrowserUsePanel = openBrowserUsePanel;
     registerCleanup(() => { if (windowRef.rendererOpenBrowserUsePanel === openBrowserUsePanel) delete windowRef.rendererOpenBrowserUsePanel; });
 
     return {
-      getBrowserPanel: () => browserPanel,
-      getCodeReviewRailController: () => codeReviewRailController,
-      getFilePreviewController: () => filePreviewController,
-      getSubagentRailController: () => subagentRailController,
+      getBrowserPanel: () => browserPanel, getCodeReviewRailController: () => codeReviewRailController,
+      getFilePreviewController: () => filePreviewController, getSubagentRailController: () => subagentRailController,
       renderBackgroundTasksSurface: (surface) => backgroundTasksPanel?.renderRailContent?.(surface) === true,
       renderTerminalSurface: (surface) => terminalPanel?.renderRailContent?.(surface) === true,
-      renderLiveSurface,
-      backgroundTasksApi, terminalApi,
-      ensureCodeReviewRail,
-      ensureFilePreviewController,
-      ensureTaskRailController,
-      ensureSubagentRail,
-      ensureProjectNotesEntry,
-      ensureMemoryChatEntry,
-      ensureProjectNotesRail,
-      getChangesUndoController,
+      renderProjectRecapSurface: (surface) => projectRecapRail?.renderRailContent?.(surface) === true,
+      renderLiveSurface, backgroundTasksApi, terminalApi, projectRecapApi,
+      ensureCodeReviewRail, ensureFilePreviewController, ensureTaskRailController, ensureSubagentRail,
+      ensureProjectNotesEntry, ensureMemoryChatEntry, ensureProjectNotesRail, getChangesUndoController,
     };
   }
 

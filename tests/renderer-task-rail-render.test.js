@@ -519,14 +519,16 @@ test('the Tasks content starts with one head row: the project name and a Tasks |
   assert.equal((html.match(/class="project-tab-head"/g) || []).length, 1);
   assert.match(html, /<section class="task-rail-surface"[^>]*><div class="project-tab-head">/);
   assert.match(html, /<b class="project-tab-name" title="Website">Website<\/b>/);
-  const group = html.match(/<div class="inv-segmented[^"]*" role="radiogroup" aria-label="Show tasks or notes"[^>]*>([\s\S]*?)<\/div>/);
+  const group = html.match(/<div class="inv-segmented[^"]*" role="radiogroup" aria-label="Show tasks, notes, or recap"[^>]*>([\s\S]*?)<\/div>/);
   assert.ok(group, 'the switch is a radio group named for what it does');
   const radios = group[1].match(/<button[^>]*role="radio"[^>]*>[\s\S]*?<\/button>/g) || [];
-  assert.equal(radios.length, 2);
+  assert.equal(radios.length, 3);
   assert.match(radios[0], /data-value="tasks"[^>]*aria-checked="true"|aria-checked="true"[^>]*data-value="tasks"/);
   assert.match(radios[0], />Tasks 2</, 'open follow-ups only: the finished one is not counted');
   assert.match(radios[1], /data-value="notes"[^>]*aria-checked="false"/);
   assert.match(radios[1], />Notes</);
+  assert.match(radios[2], /data-value="project_recap"[^>]*aria-checked="false"/);
+  assert.match(radios[2], />Recap</);
 });
 
 test('the head row says "No project" without one, escapes the name and carries the full name in title', () => {

@@ -145,6 +145,20 @@ test('a failed Cancel request prints one sentence', async (t) => {
   assert.match(h.view.q('.team-set-note').textContent, /not answering/);
 });
 
+test('Cancel request with the host gone offers Remove from this PC; a refusal from the host does not', async (t) => {
+  let error = { code: 'CMP-HOST-0001', reason: 'team_request_invalid' };
+  const h = await open({ teams: [memberTeam({ state: 'pending' })], answers: { leave: () => ({ ok: false, error }), removeTeam: { ok: true } } });
+  t.after(h.restore);
+  const press = async (action) => { h.view.q(`[data-team-tab-action="${action}"]`).click(); await flush(); };
+  await press('cancel-request');
+  assert.equal(h.view.q('[data-team-tab-action="remove-unreachable"]'), null);
+  error = { code: 'CMP-TEAM-0002', reason: 'team_not_connected' };
+  await press('cancel-request');
+  assert.match(h.view.q('.team-state').textContent, /Removing it takes its channels/);
+  await press('remove-unreachable');
+  assert.deepEqual(h.sent('removeTeam').map((call) => call.payload), [{ team_id: memberTeam().team_id }]);
+});
+
 test('lost owner access: this PC runs the server but this Jenny is not in its team', async (t) => {
   const h = await open({ host: hostState(), teams: [] });
   t.after(h.restore);

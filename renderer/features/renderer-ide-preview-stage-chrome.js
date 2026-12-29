@@ -31,6 +31,9 @@
   const RELOAD_ICON = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4"'
     + ' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">'
     + '<path d="M13.2 8a5.2 5.2 0 1 1-1.6-3.75"/><path d="M13.3 2.4v2.9h-2.9"/></svg>';
+  const POINT_ICON = '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4"'
+    + ' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">'
+    + '<circle cx="8" cy="8" r="4.5"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2"/></svg>';
 
   function liveLabel(liveState) {
     return liveState === 'updating' ? jt('ide.previewStage.updating', 'Updating') : jt('ide.previewStage.live', 'Live');
@@ -47,15 +50,28 @@
     const title = o.path
       ? `<span class="ide-preview-stage-name" title="${esc(o.path)}">${esc(o.name)}</span>`
       : `<span class="ide-preview-stage-name ide-preview-stage-name--empty">${esc(jt('ide.previewStage.title', 'Preview'))}</span>`;
-    const chip = o.kindLabel ? `<span class="ide-preview-stage-kind">${esc(o.kindLabel)}</span>` : '';
-    const noteHtml = o.note
-      ? `<span class="ide-preview-stage-note" data-preview-note${o.noteTitle ? ` title="${esc(o.noteTitle)}"` : ''}>${esc(o.note)}</span>`
-      : '';
+    const pointState = o.pointState || 'hidden';
+    const pointActive = pointState === 'active';
+    const chip = !pointActive && o.kindLabel ? `<span class="ide-preview-stage-kind">${esc(o.kindLabel)}</span>` : '';
+    const noteHtml = pointActive
+      ? `<span class="ide-preview-point-hint" data-preview-point-hint><span class="status-dot status-dot--active" aria-hidden="true"></span><span>${esc(jt('ide.previewStage.pointHint', 'Click an element · Esc stops'))}</span></span>`
+      : (o.note ? `<span class="ide-preview-stage-note" data-preview-note${o.noteTitle ? ` title="${esc(o.noteTitle)}"` : ''}>${esc(o.note)}</span>` : '');
     let tools = '';
     if (o.showReload === true) {
       const live = o.liveVisible
         ? `<span class="ide-preview-stage-live" data-preview-live title="${esc(jt('ide.previewStage.liveHint', 'Updates by itself when the file changes'))}">`
           + `<span class="${liveDotClass(o.liveState)}"></span><span>${esc(liveLabel(o.liveState))}</span></span>`
+        : '';
+      const pointButton = pointState !== 'hidden'
+        ? actionButton({
+          plain: true,
+          className: 'ide-preview-point-btn',
+          disabled: pointState === 'disabled',
+          ariaPressed: pointState === 'disabled' ? undefined : pointActive,
+          title: o.pointTitle || jt('ide.previewStage.pointStartTitle', 'Pick an element to change'),
+          dataset: { 'preview-point': 'true' },
+          trustedHtml: `${POINT_ICON}<span>${esc(pointActive ? jt('ide.previewStage.pointing', 'Pointing') : jt('ide.previewStage.point', 'Point'))}</span>`,
+        })
         : '';
       const label = jt('ide.previewStage.reload', 'Reload preview');
       const button = actionButton({
@@ -66,7 +82,7 @@
         dataset: { 'preview-reload': 'true' },
         trustedHtml: RELOAD_ICON,
       });
-      tools = `<div class="ide-editor-actions ide-preview-stage-tools">${live}${button}</div>`;
+      tools = `<div class="ide-editor-actions ide-preview-stage-tools">${live}${pointButton}${button}</div>`;
     }
     return title + chip + noteHtml + tools;
   }
@@ -104,7 +120,7 @@
   // Owns the bar's last inputs, the Live/Updating cue and the transient note.
   function createBarController(deps) {
     const { getBarEl, windowRef, ideStateUtils, escapeHtml, isWatchActive } = deps;
-    let inputs = { path: '', kind: '', note: '', noteTitle: '', live: false };
+    let inputs = { path: '', kind: '', note: '', noteTitle: '', live: false, pointState: 'hidden', pointTitle: '' };
     let liveState = 'live';
     let updatingSince = 0;
     let settleTimer = null;
@@ -124,8 +140,10 @@
       }
       const { path, kind } = inputs;
       const note = transient ?? inputs.note;
-      const reload = barEl.querySelector('[data-preview-reload]');
-      const hadFocus = !!reload && reload === barEl.ownerDocument.activeElement;
+      const activeEl = barEl.ownerDocument.activeElement;
+      const focusKey = activeEl && barEl.contains(activeEl)
+        ? (activeEl.matches?.('[data-preview-point]') ? '[data-preview-point]' : activeEl.matches?.('[data-preview-reload]') ? '[data-preview-reload]' : '')
+        : '';
       barEl.innerHTML = previewBarHtml({
         path,
         name: path && typeof ideStateUtils.fileNameOf === 'function' ? ideStateUtils.fileNameOf(path) : path,
@@ -135,25 +153,38 @@
         showReload: !!path,
         liveVisible: inputs.live && isWatchActive() === true,
         liveState,
+        pointState: inputs.pointState,
+        pointTitle: inputs.pointTitle,
         escapeHtml,
       });
-      if (hadFocus) barEl.querySelector('[data-preview-reload]')?.focus();
+      if (focusKey) barEl.querySelector(focusKey)?.focus();
     }
 
     // done = a terminal render (markdown or a state card): the cue settles now.
     // The cue survives a rebuild of the same path and kind; a state card clears it.
-    function render(path, kind, note, done = false, noteTitle = '') {
+    function render(path, kind, note, done = false, noteTitle = '', point = null) {
       const sameTarget = path === inputs.path && kind === inputs.kind;
       if (path !== inputs.path) {
         transient = null;
         noteTimer = clear(noteTimer);
       }
+      const pointState = point?.state || 'hidden';
+      const pointTitle = point?.title || '';
       const live = kind !== '' && ((done && kind === 'markdown') || (sameTarget && inputs.live));
-      const unchanged = sameTarget && note === inputs.note && noteTitle === inputs.noteTitle;
-      inputs = { path, kind, note, noteTitle, live };
+      const unchanged = sameTarget && note === inputs.note && noteTitle === inputs.noteTitle
+        && pointState === inputs.pointState && pointTitle === inputs.pointTitle;
+      inputs = { path, kind, note, noteTitle, live, pointState, pointTitle };
       if (unchanged) refresh();
       else draw();
       if (done) settle();
+    }
+
+    function setPoint(point) {
+      const pointState = point?.state || 'hidden';
+      const pointTitle = point?.title || '';
+      if (pointState === inputs.pointState && pointTitle === inputs.pointTitle) return;
+      inputs = { ...inputs, pointState, pointTitle };
+      draw();
     }
 
     // Redraws only when the cue's visibility differs, so Reload keeps focus.
@@ -216,7 +247,7 @@
       noteTimer = clear(noteTimer);
     }
 
-    return { beginUpdating, claimAutoReturn, dispose, markLive, refresh, render, settle, showNote };
+    return { beginUpdating, claimAutoReturn, dispose, markLive, refresh, render, setPoint, settle, showNote };
   }
 
   return { applyLiveState, createBarController, previewBarHtml, previewStateHtml };

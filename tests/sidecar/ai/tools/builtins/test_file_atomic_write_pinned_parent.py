@@ -137,3 +137,27 @@ def test_parent_swap_before_replace_cleans_pinned_temp(
     assert list(outside.iterdir()) == []
     assert sorted(p.name for p in moved.iterdir()) == ["file.txt"]
     assert (moved / "file.txt").read_bytes() == b"original"
+
+
+@posix_only("file mode bits")
+def test_a_new_file_follows_the_umask_and_a_replacement_keeps_its_mode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    new, private = tmp_path / "new.txt", tmp_path / "private.txt"
+    private.write_bytes(b"old")
+    os.chmod(private, 0o640)
+    temp_modes: list[int] = []
+    monkeypatch.setattr(atomic.os, "chmod", lambda *args, _chmod=os.chmod, **kwargs: (
+        temp_modes.append(stat.S_IMODE(next(tmp_path.glob(".private.txt.*.tmp")).stat().st_mode)),
+        _chmod(*args, **kwargs),
+    ))
+    previous = os.umask(0o022)
+    try:
+        atomic.write_bytes_atomic(new, b"content")
+        atomic.write_bytes_atomic(private, b"content")
+    finally:
+        os.umask(previous)
+
+    assert stat.S_IMODE(new.stat().st_mode) == 0o644
+    assert stat.S_IMODE(private.stat().st_mode) == 0o640
+    assert temp_modes == [0o600]  # the replacement was private until the old mode went on

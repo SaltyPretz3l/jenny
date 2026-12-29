@@ -396,3 +396,36 @@ test('image paste on the body skips reroute when the clipboard image has no file
     dom.window.close();
   }
 });
+
+test('a finished screen capture opens in Mark up on Crop, unless its chat no longer shows it', async () => {
+  for (const showing of [true, false]) {
+    const dom = new JSDOM('<div id="tray"></div><div id="settings"></div><button id="shortcut"></button><textarea id="input"></textarea><main id="chat"></main><button id="attach"></button><button id="capture"></button>');
+    const documentRef = dom.window.document; const byId = (id) => documentRef.getElementById(id);
+    const previous = { window: global.window, document: global.document, navigator: Object.getOwnPropertyDescriptor(globalThis, 'navigator') };
+    const stream = { getTracks: () => [{ stop() {} }], getVideoTracks: () => [{ stop() {}, getSettings: () => ({ width: 10, height: 10 }) }] };
+    const asked = []; const edits = [];
+    global.window = dom.window; global.document = documentRef;
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { mediaDevices: { getDisplayMedia: async () => stream } } });
+    Object.defineProperties(dom.window.HTMLVideoElement.prototype, { videoWidth: { get: () => 10 }, videoHeight: { get: () => 10 }, readyState: { get: () => 4 }, srcObject: { set() {}, get: () => stream }, play: { value: async () => {} }, pause: { value: () => {} } });
+    dom.window.HTMLCanvasElement.prototype.getContext = () => ({ drawImage() {} });
+    dom.window.HTMLCanvasElement.prototype.toBlob = (done) => done({ size: 1, arrayBuffer: async () => new ArrayBuffer(1) });
+    dom.window.rendererPictureMarkupController = { forTray: (request) => { asked.push(request.id); return showing ? { edit: (options) => { edits.push(options); } } : null; } };
+    const toasts = [];
+    const controller = createAttachmentEventBindings({
+      state: { ui: { composerPopoverOpen: false } }, constants: { TOAST_SOURCE: { attachments: 'attachments' } },
+      dom: { attachmentTray: byId('tray'), composerAttachMenu: byId('settings'), composerAttachShortcut: byId('shortcut'), chatInput: byId('input'), chatView: byId('chat'), attachFilesButton: byId('attach'), captureScreenButton: byId('capture') },
+      callbacks: { suppressFileDropNavigation() {}, setDropActive() {}, getDroppedFilePaths: () => [], renderComposerPopover() {}, showToastMessage: (text) => toasts.push(text), toErrorMessage: (error, fallback) => error?.message || fallback, closeComposerPopover() {}, beginAttachmentToken: () => ({}), queueInlineImageAttachment: async () => ({ id: 'image_9' }) },
+    });
+    try {
+      controller.bind();
+      byId('capture').click();
+      for (let wait = 0; wait < 50 && !asked.length && !toasts.length; wait += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+      assert.deepEqual([toasts, asked, edits], [[], ['image_9'], showing ? [{ tool: 'crop' }] : []]);
+    } finally {
+      controller.dispose();
+      global.window = previous.window; global.document = previous.document;
+      if (previous.navigator) Object.defineProperty(globalThis, 'navigator', previous.navigator); else delete globalThis.navigator;
+      dom.window.close();
+    }
+  }
+});

@@ -76,6 +76,7 @@
       + icon('in', 'plus', labels.zoomIn) + rule + icon('actual', 'actual', labels.actual) + icon('fit', 'fit', labels.fit)
       + icon('rotate-right', 'rotate', labels.rotateRight)
       + `<span class="image-viewer-edit-entry">${rule}${text('edit', labels.editRegion, 'edit')}</span>`
+      + `<span class="image-viewer-edit-entry image-viewer-markup-entry" hidden>${rule}${text('markup', labels.markup, 'edit')}${text('start-over', labels.startOver)}</span>`
       + '</div><div class="image-viewer-pill-group image-viewer-edit-actions" hidden>'
       + `<span class="image-viewer-pill-label">${escapeHtml(labels.editHint)}</span>`
       + icon('select-pan', 'pan', labels.pan) + icon('select-box', 'box', labels.box) + icon('select-ellipse', 'ellipse', labels.ellipse)
@@ -100,7 +101,7 @@
       percent: root.querySelector('input'), status: root.querySelector('.image-viewer-status'),
       title: root.querySelector('h2'), meta: root.querySelector('.image-viewer-meta'), selectionCanvas: root.querySelector('canvas'),
       pill: root.querySelector('.image-viewer-pill'), viewControls: root.querySelector('.image-viewer-view-actions'),
-      editEntry: root.querySelector('.image-viewer-edit-entry'), editControls: root.querySelector('.image-viewer-edit-actions'),
+      editEntry: root.querySelector('.image-viewer-edit-entry'), editControls: root.querySelector('.image-viewer-edit-actions'), markupEntry: root.querySelector('.image-viewer-markup-entry'),
       placeholder, placeholderText: placeholder.querySelector('strong'), spinner: placeholder.querySelector('.image-viewer-spinner'),
       details, prompt: details.querySelector('.image-viewer-prompt'), avoid: details.querySelector('.image-viewer-prompt--avoid'),
       facts: details.querySelector('dl') };

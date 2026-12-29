@@ -92,6 +92,17 @@ def resolve_thinking_budget_tokens(engine: object | None, max_tokens: int) -> in
     return None
 
 
+def guarded_output_tokens(engine: object | None, max_tokens: int, effort: str | None) -> int:
+    """The output a thinking guard is sized for: ``max_tokens`` plus what the engine adds.
+
+    A model that cannot stop thinking gets room for it on top of a small answer. A guard
+    that did not count that room stopped a 400-token request after about 800 characters
+    of thinking, before any answer (row 289). Read off the class, as below.
+    """
+    forced = getattr(type(engine), "forced_thinking_tokens", None)
+    return max_tokens + (int(forced(engine, effort)) if callable(forced) else 0)
+
+
 def resolve_thinking_budget_chars(engine: object | None, max_tokens: int) -> int:
     """Resolve the shared character budget for a thinking guard.
 

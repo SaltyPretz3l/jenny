@@ -11,15 +11,24 @@ never imports the hub at import time.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Callable
 
 from sidecar.ai.engines.catalog import resolve_ollama_base_url
 from sidecar.ai.error_codes import CMP_PROTO_VERSION_MISMATCH
 from sidecar.protocol import (
+    CHAT_COMPACT_METHOD,
+    COMMIT_GENERATE_MESSAGE_METHOD,
+    HANDOFF_GENERATE_NOTE_METHOD,
     HARDWARE_PROFILE_METHOD,
     HARDWARE_VRAM_USAGE_METHOD,
+    MEMORY_REFLECT_METHOD,
     MODELS_OLLAMA_BLOB_METHOD,
     MODELS_RESIDENT_METHOD,
+    PROJECT_GENERATE_RECAP_METHOD,
+    PROMPT_ENHANCE_METHOD,
+    SESSION_GENERATE_TITLE_METHOD,
+    SKILLS_DRAFT_FROM_CHAT_METHOD,
+    SUGGESTIONS_GENERATE_METHOD,
 )
 from sidecar.runtime.diagnostics import log_event
 from sidecar.runtime.outcomes import ProcessOutcome
@@ -241,3 +250,56 @@ def _handle_models_ollama_blob(
             "reason": "internal_error",
         }
     return _reply(initialized, result_response(message_id, payload))
+
+
+def _resolve_inference_family_handler(
+    method: str,
+) -> Callable[..., ProcessOutcome | None] | None:
+    """Lazily resolve the inference-family dispatcher for ``method``; None if none claims it."""
+    # Lazy per-method dispatch keeps auxiliary prompt/compaction/reflection modules
+    # off the sidecar startup import graph while remaining statically visible to
+    # reachability checks.
+    handler: Callable[..., ProcessOutcome | None] | None = None
+    if method == SUGGESTIONS_GENERATE_METHOD:
+        from sidecar.runtime.request_dispatch_suggestions import process_suggestions_method
+
+        handler = process_suggestions_method
+    elif method == MEMORY_REFLECT_METHOD:
+        from sidecar.runtime.request_dispatch_memory_reflection import (
+            process_memory_reflect_method,
+        )
+
+        handler = process_memory_reflect_method
+    elif method == COMMIT_GENERATE_MESSAGE_METHOD:
+        from sidecar.runtime.request_dispatch_commit import process_commit_method
+
+        handler = process_commit_method
+    elif method == SESSION_GENERATE_TITLE_METHOD:
+        from sidecar.runtime.request_dispatch_session_title import process_session_title_method
+
+        handler = process_session_title_method
+    elif method == PROMPT_ENHANCE_METHOD:
+        from sidecar.runtime.request_dispatch_prompt_enhance import process_prompt_enhance_method
+
+        handler = process_prompt_enhance_method
+    elif method == CHAT_COMPACT_METHOD:
+        from sidecar.runtime.request_dispatch_compact import process_compact_method
+
+        handler = process_compact_method
+    elif method == HANDOFF_GENERATE_NOTE_METHOD:
+        from sidecar.runtime.request_dispatch_handoff import process_handoff_method
+
+        handler = process_handoff_method
+    elif method == PROJECT_GENERATE_RECAP_METHOD:
+        from sidecar.runtime.request_dispatch_project_recap import (
+            process_project_recap_method,
+        )
+
+        handler = process_project_recap_method
+    elif method == SKILLS_DRAFT_FROM_CHAT_METHOD:
+        from sidecar.runtime.request_dispatch_skill_draft import (
+            process_skill_draft_method,
+        )
+
+        handler = process_skill_draft_method
+    return handler

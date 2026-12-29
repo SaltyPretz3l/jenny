@@ -294,12 +294,16 @@ test('Chat: Wake Jenny when helpers finish is the Helpers group, greyed with its
   assert.equal(search.buildSettingsSearchIndex().find((entry) => entry.id === 'helpersWakeJennyToggle')?.sectionId, 'chat');
 });
 
-test('Chat: the helper message switch is greyed with its reason per flag', async (t) => {
+test('Chat: the helper message, web and command switches are greyed with the reason per flag', async (t) => {
   const { window, shell, dispose } = await loadRendererApp();
   t.after(dispose);
   await openSection(window, 'chat');
   const row = (id) => card(window.document, 'chat').querySelector(`[data-settings-field="${id}"]`);
-  for (const [id, flag, reason] of [['helpersMessageToggle', 'subagent_sibling_messaging', 'Messages between helpers are turned off.']]) {
+  for (const [id, flag, reason] of [['helpersMessageToggle', 'subagent_sibling_messaging', 'Messages between helpers are turned off.'],
+    ['helpersWebToggle', 'subagent_web', 'The web is turned off for helpers.'],
+    ['helpersCommandsToggle', 'subagent_commands', 'Commands are turned off for helpers.'],
+    ['helpersCommandsToggle', 'subagent_write_helpers', 'Helpers that edit files are turned off.']]) {
+    await shell.__emitFeaturesChanged({ tools: { web: true } });
     assert.equal(row(id).querySelector(`[data-inv-toggle="${id}"]`).getAttribute('aria-checked'), 'true', 'on by default');
     for (const [flags, words] of [[{ [flag]: false }, reason], [{ subagent_unified_runtime: false }, 'Helpers are turned off.']]) {
       await shell.__emitFeaturesChanged({ featureFlags: flags });
@@ -310,4 +314,7 @@ test('Chat: the helper message switch is greyed with its reason per flag', async
       assert.equal(row(id).querySelector('.settings-field-reason'), null);
     }
   }
+  await shell.__emitFeaturesChanged({ tools: { web: false } });
+  await waitForUi(window, 10);
+  assert.ok(row('helpersWebToggle').querySelector('.settings-field-reason').textContent.startsWith('Web tools are turned off'), 'nothing to let them use');
 });

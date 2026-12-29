@@ -98,9 +98,15 @@
       });
   }
 
+  // The app keeps 512 characters of a long argument and ends them in '...' (tool-loop-input-sanitization.js):
+  // how much is left out is then unknown, so no number is given.
+  var STORED_ARGUMENT_CLIP = /^[^]{512}\.{3}$/;
+
   function previewFor(facts, toolName, input) {
     if (!facts || typeof facts.getApprovalCommandPreview !== 'function') return '';
-    var preview = String(facts.getApprovalCommandPreview(toolName, input) || '').replace(/\s+/g, ' ').trim();
+    var whole = String(facts.getApprovalCommandPreview(toolName, input) || '');
+    if (STORED_ARGUMENT_CLIP.test(whole)) return clip(whole, PREVIEW_MAX_CHARS);
+    var preview = whole.replace(/\s+/g, ' ').trim();
     var characters = Array.from(preview);
     if (characters.length <= PREVIEW_MAX_CHARS) return preview;
     return jt('approval.block.clippedCommand', '{command}… (+{count} more chars)', {
@@ -125,6 +131,13 @@
       try { block = require('../chat/renderer-approval-block'); } catch (_error) { block = null; }
     }
     return block && typeof block[method] === 'function' ? block[method](value, extra) : '';
+  }
+
+  /* A command or write its card cannot show whole has no Allow there, so none here either (JB-683). */
+  function exactUnreviewable(value) {
+    if (value === undefined || value === null) return false;
+    var exact = approvalBlockSubject('normalizeExactApproval', value);
+    return exact === null || exact.tooLarge === true;
   }
 
   function buildApprovalRows(options) {
@@ -171,7 +184,7 @@
         // Mirror renderer-approval-block.js: either spelling withholds the scope.
         row.canAlwaysAllow = !(entry.oneOffOnly === true || entry.one_off_only === true);
         // A settings or check change is approved only on its card, where the app's reading is (rows 88 / 85).
-        row.canAllow = toolName !== 'settings_change' && !changesSchedule;
+        row.canAllow = toolName !== 'settings_change' && !changesSchedule && !exactUnreviewable(entry.exactApproval);
       }
       rows.push(row);
     });

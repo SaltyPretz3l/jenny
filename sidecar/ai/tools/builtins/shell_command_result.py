@@ -89,6 +89,10 @@ def _timed_out_result(  # noqa: PLR0913 - keyword-only result assembly.
     )
 
 
+# SIGKILL, as a shell reports it and as Python does: what the kernel's out-of-memory killer sends.
+KILLED_EXIT_CODES = (137, -9)
+
+
 @dataclass(frozen=True)
 class CommandOutcome:
     """A finished foreground command: its exit interpretation and prepared output."""
@@ -201,6 +205,12 @@ def completed_metadata(
                 f"expected exit codes {list(expected_exit_codes)}. That is the command's own "
                 "result, not a tool failure: read stdout and stderr, fix the cause and run "
                 "it again."
+            )
+        elif exit_code in KILLED_EXIT_CODES:
+            metadata["remediation"] = (
+                f"The process was killed (exit code {exit_code}), most likely because it ran out "
+                "of memory. Running it again unchanged will probably end the same way: give it "
+                "less work at once or a lower memory setting."
             )
         else:
             metadata["remediation"] = (

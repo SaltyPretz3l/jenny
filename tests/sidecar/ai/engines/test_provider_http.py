@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gzip
 import ssl
 
 import certifi
@@ -7,6 +8,7 @@ import httpx
 import pytest
 
 from sidecar.ai.engines.provider_http import ProviderHttpError, ProviderHttpService
+from sidecar.runtime.bounded_io import DEFAULT_READ_CHUNK_BYTES, iter_decoded_chunks
 from sidecar.runtime.chat_models import TerminalChatStateError
 from sidecar.runtime.multiplexer import TurnCancellationHandle
 
@@ -426,3 +428,62 @@ def test_ssl_cert_file_override_gets_its_own_context(monkeypatch: pytest.MonkeyP
     finally:
         default.close()
         overridden.close()
+
+
+@pytest.mark.parametrize("coding", ["gzip", "br"])
+def test_a_compressed_response_is_capped_by_its_decoded_size(coding: str) -> None:
+    # 32 MiB of zeros is about 32 KB of gzip: the cap must count what it expands to.
+    body = gzip.compress(b"\0" * (32 * 1024 * 1024))
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers["accept-encoding"])
+        headers = {"content-type": "application/json", "content-encoding": coding}
+        return httpx.Response(200, request=request, headers=headers, content=iter([body]))
+
+    service = ProviderHttpService(provider="openai", base_url="https://example.test", headers={})
+    service._client._transport = httpx.MockTransport(handler)
+    try:
+        with pytest.raises(ProviderHttpError) as exc_info:
+            service.post_json("/chat/completions", {"model": "gpt-4.1"})
+        assert exc_info.value.classification == "response_too_large"
+        assert seen == ["identity"]
+    finally:
+        service.close()
+
+
+def test_a_small_compressed_response_is_still_read() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        headers = {"content-type": "application/json", "content-encoding": "gzip"}
+        body = gzip.compress(b'{"ok": true}')
+        return httpx.Response(200, request=request, headers=headers, content=iter([body]))
+
+    service = ProviderHttpService(provider="openai", base_url="https://example.test", headers={})
+    service._client._transport = httpx.MockTransport(handler)
+    try:
+        assert service.post_json("/chat/completions", {"model": "gpt-4.1"}) == {"ok": True}
+    finally:
+        service.close()
+
+
+def test_decoding_yields_bounded_pieces_and_stops_when_the_reader_does() -> None:
+    size = 8 * 1024 * 1024
+    chunks = iter([gzip.compress(b"\0" * size), b"never reached"])
+    decoded = iter_decoded_chunks(chunks, "gzip")
+
+    first = next(decoded)
+
+    assert 0 < len(first) <= DEFAULT_READ_CHUNK_BYTES
+    assert len(first) + sum(len(piece) for piece in decoded) == size
+    assert next(chunks) == b"never reached"
+
+
+def test_a_bare_deflate_body_is_decoded() -> None:
+    import zlib
+
+    packer = zlib.compressobj(wbits=-zlib.MAX_WBITS)
+    bare = packer.compress(b"hello " * 50) + packer.flush()
+
+    for body in (bare, zlib.compress(b"hello " * 50)):
+        chunks = [b"", body[:1], body[1:]] if body is not bare else [body]
+        assert b"".join(iter_decoded_chunks(chunks, "deflate")) == b"hello " * 50

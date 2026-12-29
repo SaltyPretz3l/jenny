@@ -10,15 +10,18 @@ const { assertSessionAdmissible } = require('./chat-stream-admission');
 const { getTrustedExecutionBinding } = require('./session-execution-authority');
 const { retainRuntimeSettlementHandler } = require('./sidecar-client-request-rpc');
 const { RUNTIME_ERROR_CODES } = require('./error-codes');
-const { registerPreemptibleAuxiliary } = require('./auxiliary-preemption');
-const { assertForceLocalAllows, isLocalEngine, openAiCompatibleUrlFromService } = require('./session-lockdown-gate');
+const { preemptAuxiliaryInference, registerPreemptibleAuxiliary } = require('./auxiliary-preemption');
+const {
+  assertForceLocalAllows, assertSessionLockdownAllowsEngine, isLocalEngine, isSessionOfflineLockdownActive, openAiCompatibleUrlFromService,
+} = require('./session-lockdown-gate');
 const { liveTeamSelection, otherChatRefusal } = require('./team-engine-models');
 const { SECOND_SLOT } = require('./turn-stack-slot');
+const { takeAuxiliaryUsage } = require('../usage-auxiliary');
 const { noteSecondStackMissing, secondStackHolds } = require('./second-model-stack');
 
 const METHODS = new Set([
   'suggestions.generate', 'commit.generate_message', 'chat.compact', 'memory.reflect', 'handoff.generate_note',
-  'session.generate_title', 'prompt.enhance',
+  'session.generate_title', 'prompt.enhance', 'project.generate_recap', 'skills.draft_from_chat',
 ]);
 // Session-scoped methods hold the session's turn lease and captured authority.
 const SCOPED_METHODS = new Set(['chat.compact', 'memory.reflect', 'handoff.generate_note']);
@@ -37,6 +40,12 @@ function admissionError(reason) {
   return error;
 }
 
+// A reply holds the chat or the engine: the request only has to wait. A running reply is refused by `code`
+// (assertSessionAdmissible), a full lane by `reason`.
+function isBusyRefusal(error) {
+  return [error?.code, error?.reason].some(value => value === 'session_busy' || value === 'lane_capacity');
+}
+
 // Auxiliary requests consume inference capacity without manufacturing a session,
 // project grant, transcript, or durable autonomous run. A `preemptible` request
 // (background work) is cancelled by chat admission; see auxiliary-preemption.js.
@@ -45,6 +54,7 @@ function admissionError(reason) {
 async function requestRuntimeInference(service, method, params, {
   signal, cancelSignal = null, timeoutMs, sessionId = null, consumeResult = value => value, preemptible = false, engineType = null,
   stack = null, // { engineType, model }: a chat's own cloud model on the second stack (row 212)
+  usageSessionId = '', // the chat an unscoped call's usage also counts in; grants nothing
 } = {}) {
   if (!METHODS.has(method)) throw new TypeError('runtime_auxiliary_method_invalid');
   const scoped = SCOPED_METHODS.has(method);
@@ -70,11 +80,13 @@ async function requestRuntimeInference(service, method, params, {
     const result = method === 'chat.compact'
       ? await client.chatCompact(sessionId, params.messages, { signal, timeoutMs })
       : await client.request(method, params, { signal, timeoutMs });
-    return await consumeResult(result);
+    return await consumeResult(takeAuxiliaryUsage(service, sessionId || usageSessionId, result));
   }
   if (!(client?.runtimeOperationHandlers instanceof Map) || !client.process || !runtime.lanes) {
     throw admissionError('runtime_bridge_unavailable');
   }
+  // Compact and the handoff note are asked for by a person: background work gives way, as it does to a message.
+  if (SECOND_STACK_METHODS.has(method)) await preemptAuxiliaryInference(service, { reason: method });
   const assertProtocol = () => assertRuntimeInferenceProtocol(stack ? agreedProtocolClient(client) : client);
   assertProtocol();
   const pending = unsettledRequests.get(service) || new Map();
@@ -110,7 +122,15 @@ async function requestRuntimeInference(service, method, params, {
     assertChatTurnAdmissible(service, sessionId, route);
     // The route names the engine only; Ollama can have a hosted model loaded.
     assertForceLocalAllows(service, { engineType: route.engine_type, model: stack?.model || service.currentModel });
-    if (scoped) assertSessionAdmissible(service, { sessionId, store: service.sessionStore });
+    if (scoped) {
+      // Lockdown may have gone on since the caller chose the route (JB-682).
+      assertSessionLockdownAllowsEngine({
+        active: isSessionOfflineLockdownActive(service.featureFlags, service.sessionStore.getSession(sessionId)),
+        engineType: route.engine_type, openAiCompatibleApiUrl: openAiCompatibleUrlFromService(service),
+        model: stack?.model || service.currentModel,
+      });
+      assertSessionAdmissible(service, { sessionId, store: service.sessionStore });
+    }
   };
   const releaseConfirmed = () => {
     unregister?.();
@@ -156,11 +176,12 @@ async function requestRuntimeInference(service, method, params, {
     if (stack && !secondStackHolds(service, stack)) throw admissionError('runtime_model_switched');
     if (preemptible) preemption = registerPreemptibleAuxiliary(service, { requestId, method, sessionId, signal });
     cancelSignal?.addEventListener('abort', () => preemption?.cancelProducer('user_cancel'), { once: true });
-    const result = await client.request(method, {
+    // Recorded before the checks below: a result this chat may no longer use was still paid for.
+    const result = takeAuxiliaryUsage(service, sessionId || usageSessionId, await client.request(method, {
       ...params, ...(stack ? { stack_slot: SECOND_SLOT } : {}), request_id: requestId, inference_context: inferenceContext,
     }, {
       signal: preemption?.signal || signal, timeoutMs, requestKey: requestId,
-    });
+    }));
     responded = true;
     assertCurrent();
     // Canonical compaction writes execute while this session's lane and captured
@@ -203,4 +224,4 @@ function pendingRuntimeInferenceCount(service) {
   return unsettledRequests.get(service)?.size || 0;
 }
 
-module.exports = { pendingRuntimeInferenceCount, requestRuntimeInference };
+module.exports = { isBusyRefusal, pendingRuntimeInferenceCount, requestRuntimeInference };

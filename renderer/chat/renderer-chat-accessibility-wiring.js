@@ -122,6 +122,7 @@
           document: doc,
           window: options.window || (doc ? doc.defaultView : null),
           chatTimeline: chatTimeline,
+          getSessionId: options.getSessionId,
           getCurrentSessionMessages: options.getCurrentSessionMessages,
           scrollMessageIntoView: options.scrollMessageIntoView,
           viewportReveal: options.viewportReveal,

@@ -395,6 +395,12 @@ button.rp-timeline__head { cursor: pointer; }
   max-inline-size: 100%;
 }
 .rp-chip__img { inline-size: 28px; block-size: 28px; border-radius: var(--radius-sm); object-fit: cover; flex: none; }
+/* The thumbnail is Mark up's button, with its pencil always showing: a phone has no hover. */
+.rp-chip__mark { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; min-inline-size: 44px; min-block-size: 44px; margin: 0; padding: 0; border: 0; background: none; color: var(--text-muted); cursor: pointer; }
+.rp-chip__badge { position: absolute; inset-block-end: 0; inset-inline-end: 0; display: inline-flex; border-radius: 50%; background: var(--bg-surface-2); }
+.rp-chip__mark[data-marked] .rp-chip__badge { color: var(--accent-primary); }
+.rp-chip__mark ~ .rp-chip__x { min-inline-size: 44px; min-block-size: 44px; }
+.rp-chip[data-failed] { border-color: var(--text-danger-emphasis); }
 .rp-chip__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-inline-size: 24ch; }
 .rp-chip__x { min-inline-size: 36px; min-block-size: 36px; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
 
@@ -409,3 +415,11 @@ button.rp-timeline__head { cursor: pointer; }
 .rp-pcline .btn { min-block-size: 44px; }
 .rp-pcshot { display: block; inline-size: 100%; block-size: auto; border-radius: var(--radius-md); }
 .rp-pcshot[hidden] { display: none; }
+
+/* ---- Bookmarks: the list's button and heading, and the small mark on a message ---- */
+.rp-float .rp-marksbtn { margin-inline: auto var(--space-3); }
+.rp-marks__heading { flex: 1; min-inline-size: 0; margin: 0; font-size: var(--font-size-footnote); font-weight: 600; }
+.rp-results .rp-marks__name { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.rp-marked { display: flex; margin: 0 0 var(--space-2); color: var(--accent-primary); }
+.rp-marked[data-from="user"] { justify-content: flex-end; }
+.rp-msg-acts [data-action="msg-options"] { min-block-size: 44px; min-inline-size: 44px; }

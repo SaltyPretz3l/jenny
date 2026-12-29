@@ -40,6 +40,7 @@ const sessionMethods = {
     renameSession: sessions.renameSession,
     getSessionMessages: sessions.getSessionMessages,
     setSessionMeta: sessions.setSessionMeta,
+    setMessageBookmark: sessions.setMessageBookmark,
     sweepEmptySessions: sessions.sweepEmptySessions,
     updateSessionMessage: sessions.updateSessionMessage,
   }, { async: true }),

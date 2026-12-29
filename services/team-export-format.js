@@ -31,6 +31,7 @@ function readMessage(raw, withReplies, budget) {
   const text = raw.deleted === true ? '' : (typeof raw.text === 'string' ? raw.text : '');
   budget.chars += text.length;
   const message = { id: str(raw.id, 64), sender: str(raw.sender), sent_at: str(raw.sent_at, 40), edited: raw.edited === true, text };
+  if (typeof raw.ran_on === 'string' && raw.ran_on) message.ran_on = str(raw.ran_on);
   if (raw.deleted === true) { message.deleted = true; message.deleted_by = str(raw.deleted_by); }
   if (withReplies) message.replies = (Array.isArray(raw.replies) ? raw.replies : []).map((r) => readMessage(r, false, budget)).filter(Boolean);
   return message;
@@ -77,7 +78,8 @@ function buildMarkdown(doc, { timeZone } = {}) {
   const f = formatters(doc.locale, timeZone);
   const exported = new Date(doc.exportedAt);
   const stamp = f.stamp.format(exported) + ' ' + f.time.format(exported);
-  const head = (m) => '**' + nameText(m.sender) + '** ' + f.time.format(new Date(m.sent_at)) + (m.edited ? doc.words.edited : '');
+  const head = (m) => '**' + nameText(m.sender) + '** ' + f.time.format(new Date(m.sent_at)) + (m.edited ? doc.words.edited : '')
+    + (m.ran_on ? ' · ' + nameText(m.ran_on) : '');
   const body = (m) => (m.deleted ? [fill(doc.words.deleted, { name: m.deleted_by }).replace(/\s+/g, ' ')].map(textLine) : String(m.text).split(/\r?\n/).map(textLine));
   const sections = doc.conversations.map((c) => {
     const lines = ['# ' + headingText(c.name), '', fill(doc.words.facts, { team: doc.team, when: stamp, you: doc.exportedBy, count: count(c.messages).toLocaleString(doc.locale) })];
@@ -101,7 +103,7 @@ function buildMarkdown(doc, { timeZone } = {}) {
 
 function buildJson(doc) {
   const message = (m, withReplies) => Object.assign({ id: m.id, sender: m.sender, sent_at: m.sent_at, edited: m.edited, text: m.text },
-    m.deleted ? { deleted: true } : {}, withReplies ? { replies: m.replies.map((r) => message(r, false)) } : {});
+    m.deleted ? { deleted: true } : {}, m.ran_on ? { ran_on: m.ran_on } : {}, withReplies ? { replies: m.replies.map((r) => message(r, false)) } : {});
   return JSON.stringify({ team: doc.team, exported_at: new Date(doc.exportedAt).toISOString(), exported_by: doc.exportedBy,
     conversations: doc.conversations.map((c) => ({ name: c.name, kind: c.kind, messages: c.messages.map((m) => message(m, true)) })) }, null, 2) + '\n';
 }

@@ -37,6 +37,74 @@
       .join(' ');
   }
 
+  // Fields that hold one value per line pass each value on exactly as typed, so a space left at an end is invisible and
+  // still reaches the program ("-u " is not "-u"). 'lines' checks both ends of every line; 'env' checks what follows the
+  // first '=' of a NAME=value line, for a form that already trims the line itself. Blank lines are never values.
+  var EDGE_SPACE = {
+    lines: { start: /^[\s\u200b\u2060]+/, end: /[\s\u200b\u2060]+$/, keep: '' },
+    env: { start: /^([^=]*=)[\s\u200b\u2060]+/, end: null, keep: '$1' },
+  };
+  var EDGE_SPACE_DELAY_MS = 600; // long enough that the space between two typed words never raises the note
+
+  // [{ line, start, end }] for each value with a stray space, 1-based.
+  function edgeSpaces(values, mode) {
+    var rule = EDGE_SPACE[mode] || EDGE_SPACE.lines;
+    return values.map(function (value, index) {
+      var blank = !String(value).trim();
+      return { line: index + 1, start: !blank && rule.start.test(value), end: !blank && Boolean(rule.end && rule.end.test(value)) };
+    }).filter(function (row) { return row.start || row.end; });
+  }
+
+  function edgeSpaceText(rows) {
+    if (!rows.length) return '';
+    if (rows.length > 1) return jt('inventory.textField.edgeSpaceMany', 'Lines {lines} have extra spaces, which are sent as typed.', { lines: rows.map(function (row) { return row.line; }).join(', ') });
+    return rows[0].end
+      ? jt('inventory.textField.edgeSpaceEnd', 'Line {line} ends with a space, which is sent as typed.', { line: rows[0].line })
+      : jt('inventory.textField.edgeSpaceStart', 'Line {line} has a space before its value, which is sent as typed.', { line: rows[0].line });
+  }
+
+  function edgeSpaceNoteFor(value, mode) { return edgeSpaceText(edgeSpaces(String(value).split(/\r?\n/), mode)); }
+
+  function stripEdgeSpaces(value, mode) {
+    var rule = EDGE_SPACE[mode] || EDGE_SPACE.lines;
+    return String(value).split(/\r?\n/).map(function (line) {
+      var kept = line.replace(rule.start, rule.keep);
+      return rule.end ? kept.replace(rule.end, '') : kept;
+    }).join('\n');
+  }
+
+  // Bound once per document; every field rendered with `edgeSpaces` is then covered.
+  function initEdgeSpaceHandlers(doc) {
+    if (!doc || doc.__invEdgeSpaceBound) return;
+    doc.__invEdgeSpaceBound = true;
+    var timers = new WeakMap();
+    var paint = function (control) {
+      var note = control.closest('.inv-text-field')?.querySelector('[data-inv-edge-note]');
+      if (!note) return;
+      var text = edgeSpaceNoteFor(control.value, control.dataset.invEdgeSpaces);
+      var words = note.querySelector('[data-inv-edge-text]');
+      if (words.textContent !== text) words.textContent = text;
+      note.hidden = !text;
+    };
+    doc.addEventListener('input', function (event) {
+      var control = event.target;
+      if (!control?.dataset?.invEdgeSpaces) return;
+      clearTimeout(timers.get(control));
+      // A fixed line clears its note at once; a new note waits for a pause in the typing.
+      if (!edgeSpaceNoteFor(control.value, control.dataset.invEdgeSpaces)) { paint(control); return; }
+      timers.set(control, setTimeout(function () { if (control.isConnected) paint(control); }, EDGE_SPACE_DELAY_MS));
+    });
+    doc.addEventListener('click', function (event) {
+      var button = event.target?.closest?.('[data-inv-edge-fix]');
+      var control = button?.closest('.inv-text-field')?.querySelector('[data-inv-edge-spaces]');
+      if (!control) return;
+      event.preventDefault();
+      control.value = stripEdgeSpaces(control.value, control.dataset.invEdgeSpaces);
+      control.dispatchEvent(new doc.defaultView.Event('input', { bubbles: true }));
+      control.focus();
+    });
+  }
+
   /**
    * Render a labeled text field.
    * @param {Object} opts
@@ -65,6 +133,8 @@
    * @param {string} [opts.describedBy] - Id of the help text, written as aria-describedby on the control
    * @param {string} [opts.className] - Extra class names
    * @param {Object<string,string>} [opts.dataset] - Extra data-* attrs
+   * @param {string} [opts.edgeSpaces] - multiline only: 'lines' or 'env'. Says under the field when a value carries a
+   *   stray space, with a button that removes it. The caller runs textField.initEdgeSpaceHandlers(document) once.
    * @returns {string} HTML string
    */
   function textField(opts) {
@@ -105,6 +175,10 @@
         dataset += ' data-' + rawKey + '="' + escapeHtml(o.dataset[rawKey]) + '"';
       }
     }
+
+    var edgeMode = o.multiline && Object.prototype.hasOwnProperty.call(EDGE_SPACE, o.edgeSpaces) ? o.edgeSpaces : '';
+    var edgeText = edgeMode ? edgeSpaceNoteFor(value, edgeMode) : '';
+    if (edgeMode) dataset += ' data-inv-edge-spaces="' + edgeMode + '"';
 
     var control;
     if (o.multiline) {
@@ -150,11 +224,16 @@
       + (label ? '<span class="inv-text-field-label">' + escapeHtml(label) + '</span>' : '')
       + control
       + (hint ? '<span class="inv-text-field-hint">' + escapeHtml(hint) + '</span>' : '')
+      + (edgeMode ? '<span class="inv-text-field-hint" role="status" data-inv-edge-note' + (edgeText ? '' : ' hidden') + '>'
+        + '<span data-inv-edge-text>' + escapeHtml(edgeText) + '</span> <button type="button" class="btn btn--ghost btn--sm" data-inv-edge-fix>'
+        + escapeHtml(jt('inventory.textField.edgeSpaceFix', 'Remove spaces')) + '</button></span>' : '')
       + '</label>';
   }
 
   textField.escapeHtml = escapeHtml;
   textField.sanitizeToken = sanitizeToken;
   textField.sanitizeClassName = sanitizeClassName;
+  textField.edgeSpaces = edgeSpaces;
+  textField.initEdgeSpaceHandlers = initEdgeSpaceHandlers;
   return textField;
 });

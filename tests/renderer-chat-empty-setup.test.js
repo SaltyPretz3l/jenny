@@ -385,7 +385,7 @@ test('archived-only history in another project keeps controls and filtered empty
   document.querySelector('input').value = 'missing';
   controller.renderNow();
   assert.equal(root.hasAttribute('data-chats-history'), false);
-  assert.equal(document.querySelector('[data-chats-empty]').dataset.emptyKind, 'search');
+  assert.equal(document.querySelector('[data-chats-empty]').dataset.emptyKind, 'search-names', 'no message search here: only names were searched');
 });
 
 test('without a header action the empty sidebar offers one working New chat action', (t) => {

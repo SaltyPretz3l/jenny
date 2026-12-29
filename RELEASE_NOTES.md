@@ -1,5 +1,86 @@
 # Release Notes
 
+## 1.16.0 - 2026-12-28
+
+Jenny 1.16.0 finds words inside old chats, reads an offline copy of Wikipedia,
+and lets helpers test their own work before you merge it. It also includes the
+December reliability and security fixes through JB-702.
+
+### Changelog
+
+**Features**
+
+- **Search and bookmarks.** Search looks inside messages and opens the chat at
+  the match. Bookmark a message to find it again from the Bookmarks tab. Both
+  also work on a paired phone, and Team messages can be bookmarked privately.
+- **Mark up a picture.** Crop a picture, cover private parts, and add arrows,
+  boxes and words before you send it. Jenny gets the marked-up picture, never
+  the original.
+- **Where we left off.** The Project tab has a Recap of open work, changes and
+  recent checks. A written summary by Jenny is optional.
+- **Save what worked as a skill.** Turn a chat into a command you can reuse.
+  Jenny drafts it, and you edit and save it.
+- **Offline Wikipedia.** Jenny can search and read a Wikipedia file on your PC
+  and cite the articles. It is off by default and Windows only. You supply the
+  file, and Jenny offers to download the Kiwix program that reads it.
+- **Helpers do more.** Reading helpers can use the web when the chat can.
+  Editing helpers can run commands in their own copy of the project, under your
+  approval rules. Jenny can then offer the edits on a card you merge in one
+  click.
+- **Point at something in a preview.** Click part of a plain HTML page in
+  Workspace to see the HTML and CSS lines behind it and ask Jenny for a change.
+- **"Only me" pages.** Local pages you open in the Browser panel are yours
+  until you let Jenny use them.
+- **Debugger.** A local model can read where a paused program stopped and what
+  its variables hold. It cannot step or change anything.
+- **Run from Workspace.** Run a program or script from the file list or its tab.
+
+**Reworks**
+
+- The MCP connection panel leads with status and the next step.
+- API cost now counts helpers, chat summaries, reply suggestions, prompt
+  improvement and commit messages.
+
+**Fixes**
+
+- An answer to an approval reaches only its own chat, and Always allow is saved
+  only when the waiting call runs.
+- Pages Jenny makes can no longer open WebRTC connections.
+- A chat you lock while Compact or a handoff is running is not sent to a cloud
+  model.
+- A web page with badly broken CSS can no longer close Jenny.
+- Compact pressed just as a reply begins now says to wait, and it no longer fails
+  because Jenny was tidying her memory.
+- Force local now says why it cannot use a model.
+- Merging a helper's edits asks first when files it wrote would be left behind,
+  such as files Git ignores.
+- Local models that cannot switch thinking off, such as Glimmer, no longer run
+  out of room before a short background answer.
+- Tightened guards for Git, network shares, shell commands and Computer Use.
+- A Team host announces an internet address its router gave at once.
+
+### Migration and qualification
+
+- Canonical sessions migrate from 31 to 32 and usage history from 3 to 5. Team
+  bookmarks add a new file on your PC. Memory stays at 11, shell configuration
+  at 64, tool permissions at 3, and the sidecar `API_VERSION` remains
+  `2026-10-15`.
+- Back up your profile before you update. Jenny 1.15.0 cannot write to chats
+  that 1.16.0 has migrated, so do not downgrade with the same profile.
+- Update every PC in a Team together. A 1.15.0 member on a 1.16.0 host has not
+  been tested.
+- Offline Wikipedia needs a Wikipedia file in the ZIM format. Jenny does not
+  download one.
+- Windows is the supported desktop platform. Linux x64 and Apple Silicon
+  downloads are experimental. The Windows installer is unsigned, and the Apple
+  Silicon build is not signed or notarized.
+- Team was tested with a simulated second PC, not on two physical machines.
+  Git sign-in windows and installation on Apple Silicon hardware remain
+  unverified.
+- The packaged Windows app opened a small 1.15.0 profile with its chats, settings
+  and usage history intact. Running the installer over an installed 1.15.0 has
+  not been tested.
+
 ## 1.15.0 - 2026-12-25
 
 Jenny 1.15.0 gives her helpers that can keep working, edit in their own copy of

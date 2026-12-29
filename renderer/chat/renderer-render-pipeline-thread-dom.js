@@ -139,6 +139,7 @@ root.rendererRenderPipelineThreadDomUtils = factory();
         // busts the key (false in the common case -> no key perturbation).
         sessionGlobals.artifactReviewVisible ? 'ar1' : 'ar0',
         String(sessionGlobals.transcriptView || ''),
+        String(sessionGlobals.bookmarks || ''),
         // An edit locks every other root's Edit button: rebuild each once.
         String((renderOptions && renderOptions.editingMessageId) || ''),
       ];

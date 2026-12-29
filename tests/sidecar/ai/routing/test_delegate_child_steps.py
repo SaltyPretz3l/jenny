@@ -793,3 +793,36 @@ def test_scrub_failed_paths_scrubs_every_line_within_the_caller_cap() -> None:
     assert scrubbed.count("<path>") == 3
     assert "tail beyond" not in scrubbed
     assert scrub_failed_paths("ok /etc/x", "not a dict", max_chars=100) == "ok <path>"
+
+
+def test_the_parent_is_told_which_connected_tool_failed_and_only_if_it_stayed_failed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    decision = _decision(
+        _outcome("mcp__tracker__search", success=False, output="401 Unauthorized"),
+        _outcome("mcp__wiki__read", success=False, output="timed out"),
+        _outcome("mcp__wiki__read"),
+        _outcome("read_file", success=False, output="no such file"),
+    )
+    result = SubAgentInvocationResult(status="completed", response_text="Partly.", decision=decision)
+
+    outcome, _progress = _run_delegate(monkeypatch, {"tasks": ["Look"]}, {1: result})
+
+    (item,) = json.loads(outcome.output)["results"]
+    assert item["tool_errors"] == [{"tool": "mcp__tracker__search", "error": "401 Unauthorized"}]
+    assert "tool_errors" not in outcome.metadata["subagent_batch_report"]["tasks"][0]
+
+
+def test_a_cut_off_helper_answer_reaches_the_parent_as_partial_with_the_reason(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result = SubAgentInvocationResult(
+        status="partial", response_text="The cause is", decision=_decision(text="The cause is"),
+        error_message="The answer was cut off before it finished.", completion_reason="answer_cut_off",
+    )
+
+    outcome, _progress = _run_delegate(monkeypatch, {"tasks": ["Look"]}, {1: result})
+
+    (item,) = json.loads(outcome.output)["results"]
+    assert (item["status"], item["answer"]) == ("partial", "The cause is")
+    assert item["error"] == "The answer was cut off before it finished."

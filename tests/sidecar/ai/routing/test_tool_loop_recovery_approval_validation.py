@@ -17,7 +17,11 @@ from test_tool_loop import (
     _ToolPlan,
 )
 
-from sidecar.ai.error_codes import CMP_LOOP_TOOL_INPUT_VALIDATION, CMP_TOOL_COMMAND_BLOCKED
+from sidecar.ai.error_codes import (
+    CMP_LOOP_TOOL_INPUT_VALIDATION,
+    CMP_TOOL_COMMAND_BLOCKED,
+    CMP_TOOL_READ_SNAPSHOT_REQUIRED,
+)
 from sidecar.ai.execution_policy import (
     BUILTIN_MCP_SERVER_NAME,
     ELECTRON_TOOL_BRIDGE_SERVER_NAME,
@@ -84,6 +88,55 @@ def test_approval_plan_excludes_schema_invalid_tail_call() -> None:
     ]
     assert [outcome.call_id for outcome in decision.tool_results] == ["call-delete-invalid"]
     assert decision.tool_results[0].error_code == CMP_LOOP_TOOL_INPUT_VALIDATION
+
+
+@pytest.mark.parametrize(("target", "server", "asks"), [
+    ("old.txt", BUILTIN_MCP_SERVER_NAME, False),  # there, never read: no answer could let it through
+    ("new.txt", BUILTIN_MCP_SERVER_NAME, True),
+    ("old.txt", "someone_elses_server", True),
+])
+def test_an_unread_overwrite_is_refused_before_its_card(
+    tmp_path: Path, target: str, server: str, asks: bool
+) -> None:
+    (tmp_path / "old.txt").write_text("kept\n", encoding="utf-8")
+    descriptor = MCPToolDescriptor(
+        name="write_file", description="Write", side_effecting=True, server_name=server,
+        input_schema={"type": "object", "properties": {"path": {"type": "string"}, "content": {"type": "string"}},
+                      "required": ["path", "content"]},
+    )
+    call = ToolCallRequest(tool_id="write_file", arguments={"path": target, "content": "x"}, call_id="call-write")
+    engine = _ToolLoopEngine(plans=[
+        _ToolPlan(result=GenerationResult(content="", finish_reason="tool_calls", tool_calls=(call,))),
+        _ToolPlan(result=GenerationResult(content="I have to read it first.")),
+    ])
+    router = _build_router(engine=engine, mcp_client=_StubMCPClient((descriptor,)), extra_snapshot_tools=("write_file",))
+    router._config = replace(router._config, tools_workspace_root=str(tmp_path))
+    decision = router.build_chat_decision(
+        request_id="req_unread", messages=[{"role": "user", "content": "Write it."}],
+        latest_user_content="Write it.", mode="assist", approvals_pre_granted=False,
+    )
+    assert (decision.approval_request is not None) is asks
+    if not asks:
+        assert [r.error_code for r in decision.tool_results] == [CMP_TOOL_READ_SNAPSHOT_REQUIRED]
+
+
+@pytest.mark.parametrize(("cached", "earlier"), [
+    ("old.txt", None), ("", "read_file"), ("", "delete_file"), ("", "move_file"),
+])
+def test_a_read_or_removed_file_is_not_refused(tmp_path: Path, cached: str, earlier: str | None) -> None:
+    from sidecar.ai.routing.tool_execution_snapshots import refuse_unread_overwrite
+
+    (tmp_path / "old.txt").write_text("kept\n", encoding="utf-8")
+    descriptor = SimpleNamespace(server_name=BUILTIN_MCP_SERVER_NAME)
+    loop = SimpleNamespace(
+        tool_contract=SimpleNamespace(entry=lambda _name: SimpleNamespace(descriptor=descriptor)),
+        kernel=SimpleNamespace(_config=SimpleNamespace(tools_workspace_root=str(tmp_path)), _mcp_client=None),
+        request_context=None, read_snapshot_cache={cached: {}} if cached else {},
+    )
+    name = "OLD.txt" if cached and os.name == "nt" else "old.txt"
+    call = ToolCallRequest(tool_id="write_file", arguments={"path": name, "content": "x"}, call_id="w")
+    before = [ToolCallRequest(tool_id=earlier, arguments={"path": "old.txt"}, call_id="e")] if earlier else []
+    refuse_unread_overwrite(loop, call, before)
 
 
 class _StreamingStubMCPClient(_StubMCPClient):

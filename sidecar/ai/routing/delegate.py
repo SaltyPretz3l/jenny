@@ -29,6 +29,7 @@ from sidecar.ai.routing.delegate_contracts import (
     delegate_task_label,
     delegate_task_prompt,
     extract_tool_observed_evidence,
+    unresolved_tool_errors,
     validate_delegate_arguments,
 )
 from sidecar.ai.routing.sub_agent_invocation import (
@@ -455,7 +456,7 @@ def _task_report(  # noqa: PLR0913 - terminal and live fallback report inputs.
     status = raw_status if raw_status in DELEGATE_TASK_STATUSES else "failed"
     evidence = extract_tool_observed_evidence(result.decision)
     error: dict[str, Any] | None = None
-    if status in {"failed", "cancelled"}:
+    if status in {"failed", "cancelled"} or (status == "partial" and result.error_message):
         error = _safe_error(
             {
                 "code": result.error_code or CMP_TOOL_EXECUTION_FAILED,
@@ -518,6 +519,7 @@ def _task_report(  # noqa: PLR0913 - terminal and live fallback report inputs.
         "transcript": live.get("transcript") or [],
         # For the parent model: the settlement always takes it out.
         "resume_session_id": invocation.resume_session_id,
+        "tool_errors": unresolved_tool_errors(result.decision),
     }
     if record is not None:
         report["attempt_id"] = record.attempt_id

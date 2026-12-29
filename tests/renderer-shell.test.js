@@ -161,8 +161,8 @@ test('renderer sidebar uses recent-chat copy for empty and filtered history stat
   searchInput.dispatchEvent(new window.Event('input', { bubbles: true }));
   await waitForUi(window, 20);
 
-  assert.match(conversationGroups.textContent, /No chats match/i);
-  assert.match(conversationGroups.textContent, /Try a different title or preview term\./i);
+  assert.match(conversationGroups.textContent, /No chat name matches “missing term”/);
+  assert.match(conversationGroups.textContent, /Only chat names were searched\./);
 });
 
 test('renderer chat buttons support roving focus, native activation, and search escape', async (t) => {

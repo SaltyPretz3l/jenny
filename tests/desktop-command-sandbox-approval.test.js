@@ -184,7 +184,7 @@ test('cancelled bridge result persists before terminal settlement and releases t
 });
 
 test('the sandbox bridge passes every Electron-owned shell-free tool through (seam 17 of a new manifest tool)', () => {
-  assert.deepEqual([...SANDBOX_BRIDGE_TOOLS].sort(), ['app_view', 'ask_user', 'away_digest', 'browser', 'chat_configure', 'chat_organize', 'complete_session_handoff', 'conversation_open', 'conversations_recent', 'conversations_search', 'exit_plan_mode', 'home', 'jenny_help', 'project_create', 'project_notes', 'projects_list', 'propose_command', 'propose_session', 'run_command', 'run_view_look', 'schedule_change', 'schedule_list', 'session_export', 'session_prioritize', 'session_status', 'session_stop', 'session_transcript', 'sessions_list', 'settings_change', 'settings_get', 'suggest_next_step', 'task_board', 'terminal_read', 'view_picture']);
+  assert.deepEqual([...SANDBOX_BRIDGE_TOOLS].sort(), ['app_view', 'ask_user', 'away_digest', 'browser', 'chat_configure', 'chat_organize', 'complete_session_handoff', 'conversation_open', 'conversations_recent', 'conversations_search', 'debug_read', 'exit_plan_mode', 'home', 'jenny_help', 'project_create', 'project_notes', 'projects_list', 'propose_command', 'propose_helper_merge', 'propose_session', 'run_command', 'run_view_look', 'schedule_change', 'schedule_list', 'session_export', 'session_prioritize', 'session_status', 'session_stop', 'session_transcript', 'sessions_list', 'settings_change', 'settings_get', 'suggest_next_step', 'task_board', 'terminal_read', 'view_picture']);
 });
 test('a command stopped while it ran is the user\'s stop, not a failure', async () => {
   const { service, options } = fixture('auto');
@@ -241,6 +241,11 @@ test('a completed run reports its exit code and a non-zero exit as the command\'
   const passed = await completedRun({ success: true, stdout: 'ok', exit_code: 0 });
   assert.equal(passed.output, 'ok\n[exit code 0]');
   assert.equal(passed.metadata.failure_class, undefined);
+
+  const killed = await completedRun({ success: false, stdout: 'working', exit_code: 137 });
+  assert.match(killed.output, /^The process was killed, most likely because it ran out of memory\..*\nworking\n\[exit code 137\]$/u);
+  const flooded = await completedRun({ status: 'output_limit', success: false, stdout: 'yyy', exit_code: null });
+  assert.match(flooded.output, /^Stopped: it printed more than the output limit allows/u);
 });
 test('a program missing from the sandbox image is named, even when a pipe hides the exit code', async () => {
   const masked = await completedRun({ success: true, stdout: '/bin/sh: 1: rustc: not found', exit_code: 0 });

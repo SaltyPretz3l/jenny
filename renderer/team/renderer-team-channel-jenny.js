@@ -12,6 +12,7 @@
  *   `afterFor` gives the main timeline's root its "Jenny is replying..." link while a frame is live, and gives her reply the
  *   quiet line (`replyLineHtml`): what she read (the brief and decisions among it when the note says they went in) and whose PC ran it.
  *   While her words arrive the thread changes only the live row's text (`patchLive`); a change of state draws it again.
+ *   A failed reply offers its asker "Send again", on the thread's line and (`createChannelAgain`) under the message in the channel.
  * - `asksJenny(text, names, c)` (row 226): whether a draft asks her, by her token from the list or `@Jenny` typed by hand (any case, at a word start,
  *   ending at a word end; a member named Jenny, shown as "@Jenny (member)", never counts), for a member who may ask; `askWire` puts her token
  *   in the typed word's place (or first, for Ask Jenny and Ctrl+Enter). `scopeText` drops its files clause with `readFiles: false`.
@@ -318,7 +319,8 @@
   }
 
   // What goes under a row in the main timeline: the "Jenny is replying..." link on a root with a live frame, or her reply's line.
-  function afterFor(message, c, { frame = null } = {}) {
+  // `again`: trusted markup, the "Send again" button beside the failed link.
+  function afterFor(message, c, { frame = null, again = '' } = {}) {
     if (frame && LIVE.has(frame.state) && !message.thread_root_id) {
       const text = jt('team.jenny.replying', 'Jenny is replying…');
       return { sig: 'replying', html: inv().actionButton({ plain: true, className: 'team-thread-link', title: text, dataset: { 'team-msg-action': 'thread' }, label: text }) };
@@ -326,10 +328,74 @@
     // With the thread closed nothing else says the reply failed (gate 2026-12-23).
     if (frame && frame.state === 'failed' && !message.thread_root_id) {
       const text = jt('team.jenny.failedShort', 'Jenny couldn’t finish this reply');
-      return { sig: 'failed', html: inv().actionButton({ plain: true, className: 'team-thread-link', title: jt('team.jenny.failedOpen', 'Open the thread to see why'), dataset: { 'team-msg-action': 'thread' }, label: text }) };
+      return { sig: 'failed' + again, html: inv().actionButton({ plain: true, className: 'team-thread-link', title: jt('team.jenny.failedOpen', 'Open the thread to see why'), dataset: { 'team-msg-action': 'thread' }, label: text }) + again };
     }
     const html = replyLineHtml(message, c);
     return { sig: html, html };
+  }
+
+  // ------------------------------------------------------------------ Send again (the thread's live line and the channel's own)
+
+  const resent = new WeakSet(); // failed frames it was pressed on: no second press for one, in either place
+
+  // The message a failed reply may be asked for again by this member: their own, still there, with no other ask of theirs
+  // waiting in that thread. The frame names no asker, so the message's author stands for them.
+  function againFor(frame, c, { chat, teamId, channelId, rootId, messageById }) {
+    if (!frame || frame.state !== 'failed' || resent.has(frame) || !c.online || c.archived) return null;
+    const option = mentionOption(c);
+    const message = messageById(frame.ask_id);
+    if (!option || option.disabled || !message || message.deleted || !message.author || message.author.member_id !== c.me) return null;
+    const waiting = (chat.pending ? chat.pending(teamId) || [] : []).some((e) => e && e.channel_id === channelId && e.thread_root_id === rootId && e.state !== 'failed' && mentionsJenny(e.text));
+    return waiting ? null : message;
+  }
+  // The button, with the refusal of its last press (`refused`: { frame, text }); '' where `againFor` says no.
+  function againHtml(frame, c, at, refused) {
+    if (!againFor(frame, c, at)) return '';
+    const button = inv().actionButton({ label: jt('team.jenny.sendAgain', 'Send again'), size: 'sm', title: jt('team.jenny.sendAgainTitle', 'Ask Jenny again with the same message'), dataset: { 'jenny-act': 'again' } });
+    return button + (refused && refused.frame === frame ? '<span class="team-set-note" role="alert">' + escapeHtml(refused.text) + '</span>' : '');
+  }
+  // '' when the ask is taken, else the refusal's words. The frame is marked before the first await: a redraw at once drops the button.
+  async function askAgain(frame, message, channelId, call) {
+    resent.add(frame);
+    const answer = await call('chatAskJenny', { channel_id: channelId, message_id: message.id });
+    if (answer && answer.ok === true) return '';
+    resent.delete(frame);
+    return failText((answer && answer.error) || { code: '', reason: 'team_chat_answer_invalid' });
+  }
+
+  // The main timeline's part. Only a message the log holds can be checked, so an ask made by a reply offers it in the thread only.
+  // `html(message, c, frame)` goes into `afterFor`; `press(event)` answers true when the press was one.
+  function createChannelAgain({ chat, teamId, channelId, ctx, call, messageById, redraw }) {
+    let refused = null;
+    const at = (rootId) => ({ chat, teamId, channelId, rootId, messageById });
+    async function send(button) {
+      const row = button.closest('.team-msg');
+      const rootId = row && row.dataset.messageId;
+      const frame = heldFrame(chat, teamId, channelId, rootId);
+      const message = againFor(frame, ctx(), at(rootId));
+      if (!message) return;
+      const doc = row.ownerDocument;
+      const focused = doc.activeElement === button;
+      refused = null;
+      const sent = askAgain(frame, message, channelId, call);
+      redraw();
+      if (focused) row.focus(); // the button is gone: the focus stays on its row
+      const text = await sent;
+      if (!text) return;
+      refused = { frame, text };
+      const stayed = focused && doc.activeElement === row;
+      redraw();
+      const back = stayed ? row.querySelector('[data-jenny-act="again"]') : null;
+      if (back) back.focus();
+    }
+    return {
+      html: (message, c, frame) => againHtml(frame, c, at(message.id), refused),
+      press(event) {
+        const button = event.target && event.target.closest ? event.target.closest('[data-jenny-act="again"]') : null;
+        if (button) void send(button);
+        return Boolean(button);
+      },
+    };
   }
 
   // ------------------------------------------------------------------ milestone rows
@@ -380,7 +446,6 @@
   // `after(message, c)` is the row's `{ html, sig }`: the quiet line and the Continue link (which stays mounted while the modal is open).
   function createThreadJenny({ scroll, chat, teamId, channelId, rootId, ctx, writes, rootText, redraw = () => {}, messageById = () => null, onLivePatch = null, clock, frames, timers }) {
     let form = null; // { seq, messageId, value, busy, error }
-    let resent = null; // the failed frame "Send again" was pressed on: no second press for it
     let resendError = null; // { frame, text }
     let seq = 0;
     let offProjects = null;
@@ -486,32 +551,17 @@
       if (input) input.focus();
     }
 
-    // The message a failed reply may be asked for again by this member: their own, still there, with no other ask of theirs
-    // waiting in this thread. The frame names no asker, so the message's author stands for them.
-    function againFor(frame, c) {
-      if (!frame || frame.state !== 'failed' || frame === resent || !c.online || c.archived) return null;
-      const option = mentionOption(c);
-      const message = messageById(frame.ask_id);
-      if (!option || option.disabled || !message || message.deleted || !message.author || message.author.member_id !== c.me) return null;
-      const waiting = (chat.pending ? chat.pending(teamId) || [] : []).some((e) => e && e.channel_id === channelId && e.thread_root_id === rootId && e.state !== 'failed' && mentionsJenny(e.text));
-      return waiting ? null : message;
-    }
-    function againHtml(frame, c) {
-      if (!againFor(frame, c)) return '';
-      const button = inv().actionButton({ label: jt('team.jenny.sendAgain', 'Send again'), size: 'sm', title: jt('team.jenny.sendAgainTitle', 'Ask Jenny again with the same message'), dataset: { 'jenny-act': 'again' } });
-      return button + (resendError && resendError.frame === frame ? '<span class="team-set-note" role="alert">' + escapeHtml(resendError.text) + '</span>' : '');
-    }
+    const at = { chat, teamId, channelId, rootId, messageById };
     async function sendAgain() {
       const frame = heldFrame(chat, teamId, channelId, rootId);
-      const message = againFor(frame, ctx());
+      const message = againFor(frame, ctx(), at);
       if (!message) return;
-      resent = frame;
       resendError = null;
+      const sent = askAgain(frame, message, channelId, writes.call);
       redraw();
-      const answer = await writes.call('chatAskJenny', { channel_id: channelId, message_id: message.id });
-      if (disposed || (answer && answer.ok === true)) return;
-      resent = null;
-      resendError = { frame, text: failText((answer && answer.error) || { code: '', reason: 'team_chat_answer_invalid' }) };
+      const text = await sent;
+      if (disposed || !text) return;
+      resendError = { frame, text };
       redraw();
     }
 
@@ -546,7 +596,7 @@
       live(c) {
         if (form && !form.busy && (!roleMayAsk(c) || !c.project || scroll.isConnected === false)) close(false);
         const frame = heldFrame(chat, teamId, channelId, rootId);
-        const item = liveItem(frame, c, { again: againHtml(frame, c) });
+        const item = liveItem(frame, c, { again: againHtml(frame, c, at, resendError) });
         const nextBase = item && item.writing ? item.base : null;
         if (streamMd && (nextBase !== shownBase || streamMd.pending())) streamMd.reset();
         shownBase = nextBase;
@@ -583,5 +633,5 @@
     };
   }
 
-  return { mentionOption, mentionsJenny, asksJenny, askWire, scopeText, createBrain, followAsk, heldFrame, liveItem, listText, ranOn, replyLineHtml, afterFor, pulseItem, pulseClick, createThreadJenny };
+  return { mentionOption, mentionsJenny, asksJenny, askWire, scopeText, createBrain, followAsk, heldFrame, liveItem, listText, ranOn, replyLineHtml, afterFor, pulseItem, pulseClick, createChannelAgain, createThreadJenny };
 });

@@ -20,6 +20,14 @@ const MAX_RRULE_ITERATIONS = 5000;
 const MAX_ICS_INPUT_CHARS = 2_000_000;
 const MAX_ICS_UNFOLDED_LINES = 50_000;
 const MAX_ICS_EVENTS = 5_000;
+// What one feed may spend in total: a feed is expanded on the main process, so a hostile or huge
+// one must stop there, not only at the per-event limits. A step is cheap; time-zone math is not, so
+// occurrences long before the window (a finished COUNT series has thousands) are only counted.
+const MAX_FEED_STEPS = 500_000;
+const MAX_FEED_ZONED_OCCURRENCES = 40_000;
+const newFeedBudget = () => ({ steps: MAX_FEED_STEPS, zoned: MAX_FEED_ZONED_OCCURRENCES });
+const MAX_CACHED_ZONES = 64;
+const zoneFormatters = new Map();
 
 const WEEKDAY_OFFSET_FROM_MONDAY = Object.freeze({
   MO: 0,
@@ -113,6 +121,23 @@ function unescapeIcsText(value) {
   );
 }
 
+// The formatter for one time zone, or null; building one is the slow part of zone math.
+function zoneFormatter(timeZone) {
+  if (!zoneFormatters.has(timeZone)) {
+    if (zoneFormatters.size >= MAX_CACHED_ZONES) zoneFormatters.clear();
+    let formatter = null;
+    try {
+      formatter = new Intl.DateTimeFormat('en-US', {
+        timeZone, hourCycle: 'h23',
+        year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', second: '2-digit',
+      });
+    } catch (_error) { /* not a zone Intl knows */ }
+    zoneFormatters.set(timeZone, formatter);
+  }
+  return zoneFormatters.get(timeZone);
+}
+
 // Converts a wall-clock time in a named IANA zone to the absolute instant,
 // returned as a Date the app then reads with LOCAL getters (the same
 // representation 'Z'/UTC values already use). Uses the standard Intl
@@ -122,15 +147,8 @@ function unescapeIcsText(value) {
 // caller can fall back to the wall-clock-local / tzApprox path. May be off by
 // an hour for instants inside the DST transition window itself (rare).
 function zonedWallClockToLocalDate(year, month, day, hour, minute, second, timeZone) {
-  let formatter;
-  try {
-    formatter = new Intl.DateTimeFormat('en-US', {
-      timeZone,
-      hourCycle: 'h23',
-      year: 'numeric', month: '2-digit', day: '2-digit',
-      hour: '2-digit', minute: '2-digit', second: '2-digit',
-    });
-  } catch (_error) {
+  const formatter = zoneFormatter(timeZone);
+  if (!formatter) {
     return null; // unrecognized time zone
   }
   const asUtc = Date.UTC(year, month - 1, day, hour, minute, second);
@@ -290,7 +308,7 @@ function parseIcsRrule(value) {
     } else if (key === 'BYDAY') {
       const codes = val.toUpperCase().split(',').map((code) => code.trim()).filter(Boolean);
       if (codes.every((code) => code in WEEKDAY_OFFSET_FROM_MONDAY)) {
-        rule.byDay = codes;
+        rule.byDay = [...new Set(codes)];
       } else {
         // Ordinal BYDAY (1MO, -1FR...) is out of the supported subset.
         unsupported = true;
@@ -461,12 +479,7 @@ function buildIcsInstance(event, occStart, occEnd, flags = {}) {
 function recurrenceClockDate(event, date) {
   if (event.timeZone) {
     const parts = {};
-    const formatter = new Intl.DateTimeFormat('en-US', {
-      timeZone: event.timeZone, hourCycle: 'h23',
-      year: 'numeric', month: '2-digit', day: '2-digit',
-      hour: '2-digit', minute: '2-digit', second: '2-digit',
-    });
-    for (const part of formatter.formatToParts(date)) {
+    for (const part of zoneFormatter(event.timeZone).formatToParts(date)) {
       if (part.type !== 'literal') parts[part.type] = Number(part.value);
     }
     return createIcsDate(parts.year, parts.month, parts.day, parts.hour % 24, parts.minute, parts.second, true);
@@ -489,7 +502,15 @@ function addRecurrenceDays(clock, days) {
   return result;
 }
 
-function* iterateRruleStarts(event, rule, windowStart) {
+// Spends one of the feed's budget; false when it is used up.
+function spend(budget, kind) {
+  budget[kind] -= 1;
+  return budget[kind] >= 0;
+}
+
+const isSpent = (budget) => budget.steps <= 0 || budget.zoned <= 0;
+
+function* iterateRruleStarts(event, rule, windowStart, budget) {
   const start = recurrenceClockDate(event, event.start);
   const windowClock = recurrenceClockDate(event, windowStart);
   if (rule.freq === 'MONTHLY') {
@@ -499,7 +520,7 @@ function* iterateRruleStarts(event, rule, windowStart) {
         + (windowClock.getUTCMonth() - start.getUTCMonth());
       k = Math.max(0, Math.floor(monthDiff / rule.interval) - 1);
     }
-    for (let i = 0; i < MAX_RRULE_ITERATIONS; i += 1, k += 1) {
+    for (let i = 0; i < MAX_RRULE_ITERATIONS && spend(budget, 'steps'); i += 1, k += 1) {
       const occ = new Date(start.getTime());
       occ.setUTCMonth(start.getUTCMonth() + k * rule.interval);
       if (occ.getUTCDate() !== start.getUTCDate()) {
@@ -524,6 +545,7 @@ function* iterateRruleStarts(event, rule, windowStart) {
     }
     for (let i = 0; i < MAX_RRULE_ITERATIONS; i += 1, week += 1) {
       for (const offset of offsets) {
+        if (!spend(budget, 'steps')) return;
         const occ = addRecurrenceDays(weekAnchor, week * 7 * rule.interval + offset);
         if (occ.getTime() < start.getTime()) {
           continue;
@@ -539,12 +561,14 @@ function* iterateRruleStarts(event, rule, windowStart) {
     const daysBehind = Math.floor((windowClock.getTime() - start.getTime()) / 86400000);
     k = Math.max(0, Math.floor(daysBehind / stepDays) - 1);
   }
-  for (let i = 0; i < MAX_RRULE_ITERATIONS; i += 1, k += 1) {
+  for (let i = 0; i < MAX_RRULE_ITERATIONS && spend(budget, 'steps'); i += 1, k += 1) {
     yield addRecurrenceDays(start, k * stepDays);
   }
 }
 
-function expandIcsEvent(event, { windowStart, windowEnd, maxInstances = MAX_INSTANCES_PER_EVENT }) {
+function expandIcsEvent(event, {
+  windowStart, windowEnd, maxInstances = MAX_INSTANCES_PER_EVENT, budget = newFeedBudget(),
+}) {
   const durationMs = recurrenceClockDate(event, event.end).getTime()
     - recurrenceClockDate(event, event.start).getTime();
   const instances = [];
@@ -559,13 +583,21 @@ function expandIcsEvent(event, { windowStart, windowEnd, maxInstances = MAX_INST
     pushIfVisible(event.start);
     return instances;
   }
-  if (event.rruleUnsupported) {
+  if (event.rruleUnsupported || isSpent(budget)) {
     pushIfVisible(event.start, { recurrenceUnsupported: true });
     return instances;
   }
   const rule = event.rrule;
+  // Two days cover any zone offset, so nothing before this can reach the window.
+  const farPast = recurrenceClockDate(event, windowStart).getTime() - durationMs - 2 * 86400000;
   let generated = 0;
-  for (const clock of iterateRruleStarts(event, rule, windowStart)) {
+  for (const clock of iterateRruleStarts(event, rule, windowStart, budget)) {
+    if (clock.getTime() < farPast) {
+      generated += 1;
+      if (rule.count !== null && generated >= rule.count) break;
+      continue;
+    }
+    if (!spend(budget, 'zoned')) break;
     const occStart = recurrenceInstant(event, clock);
     if (occStart.getTime() >= windowEnd.getTime() && rule.count === null) {
       break;
@@ -593,11 +625,12 @@ function extractIcsInstances(icsText, { windowStart, windowEnd }) {
   const { events, skippedCount } = parseIcs(icsText);
   const instances = [];
   let unsupportedRruleCount = 0;
+  const budget = newFeedBudget();
   for (const event of events) {
-    if (event.rruleUnsupported) {
+    instances.push(...expandIcsEvent(event, { windowStart, windowEnd, budget }));
+    if (event.rruleUnsupported || (event.rrule && isSpent(budget))) {
       unsupportedRruleCount += 1;
     }
-    instances.push(...expandIcsEvent(event, { windowStart, windowEnd }));
   }
   return { instances, skippedCount, unsupportedRruleCount };
 }

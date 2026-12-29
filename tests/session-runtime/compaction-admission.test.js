@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { compactContextNow } = require('../../services/backend/backend-chat-stream');
+const { requestRuntimeInference } = require('../../services/backend/backend-runtime-inference');
 const { SessionExecutionAuthority } = require('../../services/backend/session-execution-authority');
 const { RuntimeLaneAdmission } = require('../../services/session-runtime/lanes');
 const { beginRuntimeInferenceInitialization, completeRuntimeInferenceInitialization } = require('../../services/session-runtime/inference-protocol');
@@ -74,6 +75,27 @@ test('manual compaction uses fresh captured inference authority and persists whi
   assert.notEqual(params.request_id, setup.session.id);
   assert.equal(params.execution_context, undefined);
   assert.equal(setup.lanes.snapshot().active_leases, 0);
+});
+
+test('background work that holds the only lane gives way to a compaction', async () => {
+  const setup = fixture();
+  const { service, client } = setup;
+  let release;
+  client.run = () => new Promise((_resolve, reject) => { release = reject; });
+  client._sendBestEffortChatCancel = ({ requestId }) => {
+    const { handler, base, settle } = client.held;
+    assert.equal(base.request_id, requestId);
+    client.run = null;
+    settle(handler, base);
+    release(Object.assign(new Error('cancelled'), { rpc: { data: { reason: 'auxiliary_cancelled' } } }));
+  };
+  const hold = client.run;
+  client.run = held => { client.held = held; return hold(); };
+  const background = requestRuntimeInference(service, 'suggestions.generate', { context: 'x' }, { preemptible: true })
+    .catch(error => error);
+  await new Promise(setImmediate);
+  assert.equal((await setup.compact()).snapshot_persisted, true);
+  assert.equal((await background).reason, 'auxiliary_preempted');
 });
 
 test('row 212: a cloud chat is compacted by its own model, beside the loaded local one', async () => {
@@ -171,4 +193,40 @@ test('reentrant cleanup cannot release the session while another provider operat
   assert.equal(setup.lanes.snapshot().quarantined, 2);
   assert.equal(finishSecond().status, 'settled');
   assert.equal(setup.lanes.snapshot().active_leases, 0);
+});
+
+test('lockdown that goes on while a route or model is made ready keeps the chat here (JB-682)', async () => {
+  // While the second model loads.
+  const second = fixture();
+  Object.assign(second.service, { currentEngineType: 'ollama', currentModel: 'local-a',
+    featureFlags: { two_model_streaming: true, session_offline_lockdown: true }, options: { userDataPath: require('node:os').tmpdir() },
+    chatgptAuthService: { hasCredential: () => true, getCredentialEpoch: () => 1, getAccessToken: async () => 't', getCachedAccessToken: () => 't' } });
+  Object.assign(second.session, { preferred_model: 'gpt-5.6' });
+  second.service.sidecarManager.process = second.client.process;
+  Object.assign(second.client, { connected: true, modelsUnload: async () => ({}), initializeSecondStack: async ({ config }) => {
+    second.session.lockdown = true;
+    return { active_engine: config.engine_type, active_model: config.model };
+  } });
+  assert.deepEqual(await second.compact(), { status: 'error', reason: 'session_offline_lockdown' });
+  assert.equal(second.calls.length, 0);
+
+  // While the chat's own model loads in place of the local one.
+  const loaded = fixture();
+  Object.assign(loaded.service, { currentEngineType: 'ollama', currentModel: 'local-a', featureFlags: { session_offline_lockdown: true },
+    _resolveModel: async () => {
+      loaded.session.lockdown = true;
+      Object.assign(loaded.service, { currentEngineType: 'chatgpt', currentModel: 'gpt-5.6' });
+    } });
+  Object.assign(loaded.session, { preferred_model: 'gpt-5.6' });
+  assert.deepEqual(await loaded.compact(), { status: 'error', reason: 'session_offline_lockdown' });
+  assert.equal(loaded.calls.length, 0);
+});
+
+test('an admitted compaction on a cloud model stops at its next model pass once the chat is locked (JB-682)', async () => {
+  const setup = fixture();
+  Object.assign(setup.service, { currentEngineType: 'chatgpt', currentModel: 'gpt-5.6', featureFlags: { session_offline_lockdown: true },
+    _chatgptRuntimeCredentialEpoch: 1, chatgptAuthService: { hasCredential: () => true, getCredentialEpoch: () => 1, getAccessToken: async () => 't', getCachedAccessToken: () => 't' } });
+  setup.client.run = async ({ settle }) => { settle(); setup.session.lockdown = true; };
+  assert.deepEqual(await setup.compact(), { status: 'error', reason: 'session_offline_lockdown' });
+  assert.equal(setup.writes.length, 0);
 });

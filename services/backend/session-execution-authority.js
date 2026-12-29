@@ -610,9 +610,9 @@ class SessionExecutionAuthority {
       return rejected(validation.operationId, TOOL_ERROR_CODES.POLICY_DENIED, 'tool_disabled',
         'The tool is disabled for this request.');
     }
-    // Row 257 Wave 5: what the owner may have changed since a specialist's helper started.
+    // Rows 257 Wave 5 and 286: what the owner may have changed since this helper started.
     const gated = state.callGate ? state.callGate(validation.toolName, validation.args) : '';
-    if (gated) return rejected(validation.operationId, TOOL_ERROR_CODES.POLICY_DENIED, 'specialist_refused', gated);
+    if (gated) return rejected(validation.operationId, TOOL_ERROR_CODES.POLICY_DENIED, 'helper_refused', gated);
     let snapshot;
     try {
       snapshot = this.policySnapshot(state.authority, state.commitOnly);
@@ -643,7 +643,8 @@ class SessionExecutionAuthority {
     }
     if (roGrant) state.readOnlyCommandGrants.set(validation.operationId, signature);
     return grantedOperation({ schemaVersion: EXECUTION_CONTEXT_SCHEMA_VERSION, operationId: validation.operationId,
-      toolName: validation.toolName, rootPath: effectiveRootPath, resolveOverlay: this._resolveCommandOverlay });
+      toolName: validation.toolName, rootPath: effectiveRootPath,
+      resolveOverlay: (root) => this._resolveCommandOverlay?.(root, state.sessionId) });
   }
 
   close(binding) {

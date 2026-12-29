@@ -105,6 +105,14 @@ function createProjectWorkspaceServiceResolver(service, { gitFactory = options =
           return agent.query(captured.root_path, args);
         },
       }) : null;
+    // Row 282: the paused debugger of exactly this project root, for the agent's `debug_read`.
+    const workspaceDebugService = service.hostMode !== 'server' && captured.root_path
+      ? Object.freeze({
+        async read(args) {
+          owner.requireCurrent(authority);
+          return service.workspaceToolchain?.debugReader?.read(captured.root_path, args) || null;
+        },
+      }) : null;
     // Row 237: desktop local worktree operations scoped to this live project authority.
     const worktreeAllowed = () => service.hostMode !== 'server'
       && service.commandSandbox?.enabled !== true
@@ -146,7 +154,7 @@ function createProjectWorkspaceServiceResolver(service, { gitFactory = options =
         },
       }) : null;
     const bundle = Object.freeze({ configService, workspaceGitService, artifactService, workspaceTestRunnerService, automationService,
-      workspaceTargetsService, workspaceLspService, worktreeService, homeAssistantService: service.homeAssistantService || null });
+      workspaceTargetsService, workspaceLspService, workspaceDebugService, worktreeService, homeAssistantService: service.homeAssistantService || null });
     captures.set(authority, { sessionId, bundle });
     return bundle;
   };

@@ -23,8 +23,12 @@ module.exports = Object.freeze({
   // options retain the existing single-chat cancellation/deletion behavior.
   'sessions.delete': invokeMethod('sessions:delete'),
   'sessions.getMessages': invokeMethod('sessions:get-messages'),
+  // { query, projectId } -> { status, hits, capped } (services/backend/chat-message-search.js).
+  'sessions.searchMessages': invokeMethod('sessions:search-messages'),
   'sessions.setPreferences': invokeMethod('sessions:set-preferences'),
   'sessions.setMeta': invokeMethod('sessions:set-meta'),
+  // (sessionId, messageId, { on, name, created_at }) -> { ok, session } or { ok: false, reason } (services/backend/session-bookmarks.js).
+  'sessions.setBookmark': invokeMethod('sessions:set-bookmark'),
   'sessions.sweepEmpty': invokeMethod('sessions:sweep-empty'),
   'sessions.editAndTruncate': invokeMethod('sessions:edit-and-truncate'),
   'projects.list': invokeMethod('projects:list'),

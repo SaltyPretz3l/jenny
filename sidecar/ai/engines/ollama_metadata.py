@@ -16,6 +16,7 @@ from sidecar.ai.engines.model_name import (
     extract_family_tokens,
     model_token_matches,
 )
+from sidecar.ai.tools.models import with_branch_properties
 from sidecar.runtime.ollama_support import resolve_template_diagnostics
 
 logger = logging.getLogger(__name__)
@@ -246,7 +247,8 @@ def build_tools_payload(
             continue
         description = str(tool.get("description") or "").strip()
         parameters = tool.get("parameters")
-        schema = parameters if isinstance(parameters, dict) else {}
+        # Ollama's tool struct has no root combinators, so it drops their branches.
+        schema = with_branch_properties(parameters) if isinstance(parameters, dict) else {}
         if compact:
             schema = compact_parameters(schema)
         payload.append(

@@ -354,3 +354,13 @@ test('toasts: a seeded live row that later waits does raise its toast, and the f
   controller.onInboxRows([parkedRow('p1', 'c1'), parkedRow('p_start'), parkedRow('p_late')], quiet);
   assert.deepEqual(sent.map((c) => c.key), ['inbox:parked:p1', 'inbox:parked:p_late']);
 });
+
+test('a command its card cannot show whole offers no Allow and no Always here either (JB-683)', () => {
+  const rowFor = (exactApproval) => model.buildAttentionInbox({
+    pendingToolApprovals: [{ approvalId: 'appr-1', callId: 'call-1', streamId: 'stream-1', toolName: 'run_command', input: { command: 'npm test' }, sessionId: 's1', exactApproval }],
+    sessions: [{ id: 's1', title: 'Chat s1' }],
+  }).rows[0];
+  assert.equal(rowFor({ schema_version: 1, too_large: true, bytes: 40000, limit_bytes: 32768 }).canAllow, false);
+  assert.equal(rowFor({ schema_version: 1, fields: 'broken' }).canAllow, false);
+  assert.equal(rowFor({ schema_version: 1, fields: [{ name: 'command', text: 'npm test' }], bytes: 8, sha256: 'a'.repeat(64) }).canAllow, true);
+});

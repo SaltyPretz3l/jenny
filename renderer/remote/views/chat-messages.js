@@ -57,6 +57,8 @@ function buildMessageFragment(doc, row, {
         const acts = copyReply(doc, row.text, jt);
         if (menu) acts.appendChild(menu.more(row));
         parts.push(acts);
+      } else if (menu) {
+        parts.push(el(doc, 'div', { className: 'rp-msg-acts' }, [menu.options(row)]));
       }
     }
   } else {
@@ -69,6 +71,17 @@ function buildMessageFragment(doc, row, {
   }
   if (row.truncated) parts.push(el(doc, 'p', { className: 'rp-note', text: jt('remote.pwa.chat.cut', 'The rest of this message is not shown.') }));
   return el(doc, 'div', { data: { 'msg-id': row.message_id } }, parts);
+}
+
+// The small mark of a bookmarked message. Put in and taken out in place, so the row keeps its node and its focus.
+function syncMark(doc, node, row, marked, jt) {
+  const mark = [...node.children].find((child) => child.getAttribute('data-role') === 'bookmarked');
+  if (!marked) mark?.remove();
+  else if (!mark) {
+    node.prepend(el(doc, 'p', { className: 'rp-marked', data: { role: 'bookmarked', from: row.role } }, [
+      icon(doc, 'ribbon', 'rp-ico--sm'), el(doc, 'span', { className: 'rp-sr', text: jt('remote.pwa.bookmarks.marked', 'Bookmarked') }),
+    ]));
+  }
 }
 
 // Next-step cards keep their node; only whether their buttons can be pressed changes in place.
@@ -139,7 +152,7 @@ function createMessageList(doc, {
     if (on) earlier.setAttribute('aria-busy', 'true'); else earlier.removeAttribute('aria-busy');
   }
 
-  function messageNode(row, isLatest, { running, full }) {
+  function messageNode(row, isLatest, { running, full, bookmarked }) {
     // A row the person may act on, on a phone with Full control.
     const actionable = full === true && row.plain === true;
     const signature = messageSignature(row, isLatest, running, actionable);
@@ -160,6 +173,7 @@ function createMessageList(doc, {
       };
       cache.set(row.message_id, cached);
     }
+    syncMark(doc, cached.node, row, bookmarked.has(row.message_id), jt);
     return cached.node;
   }
 

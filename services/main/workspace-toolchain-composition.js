@@ -35,6 +35,7 @@ const path = require('node:path');
 const { launchArguments, resolveAdapterForLanguage, resolveDebugAdapter } = require('../workspace-dap-adapters');
 const { createBreakpointStore } = require('../workspace-debug-breakpoints');
 const { createDapHost } = require('../workspace-dap-host');
+const { createDebugReader } = require('../workspace-debug-reader');
 const { createNodeInspectorAdapter } = require('../workspace-dap-node');
 const { createExecContextResolver, filterOverlay } = require('../workspace-exec-context');
 const { createLspHost } = require('../workspace-lsp-host');
@@ -316,6 +317,8 @@ function createWorkspaceToolchain({
     getContainer: devcontainer.hostTools(execContext, 'debug-adapter'),
     isEnabled: debugEnabled, logger, platform,
   });
+  // Row 282: what the agent may read of a paused session; its own flag beside the debugger's.
+  const debugReader = createDebugReader({ dap, isEnabled: () => debugEnabled() && featureFlags()?.ide_debug_read !== false, platform });
 
   /**
    * Row 224 C6: whether the project can be debugged, and with which adapter for a language
@@ -588,6 +591,7 @@ function createWorkspaceToolchain({
     serverProgramChanged,
     setApplyEditHandler,
     dap,
+    debugReader,
     debugEnabled,
     describeDebugger,
     breakpoints,

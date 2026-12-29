@@ -306,7 +306,24 @@
 .image-viewer-facts dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .image-viewer [hidden] { display: none !important; }
 
+/* Row 279, Mark up: the canvas the marks are drawn on takes the picture's place. */
+.image-markup-canvas { position: absolute; left: 50%; top: 50%; transform-origin: center; touch-action: none; } /* rtl:physical - image coordinate origin */
+.image-viewer-stage--markup { cursor: crosshair; }
+.image-markup-text {
+  position: absolute;
+  z-index: 3;
+  min-inline-size: 160px;
+  padding: 6px 8px;
+  border: 1px solid var(--image-viewer-focus);
+  border-radius: 6px;
+  background: var(--image-viewer-surface);
+  color: var(--image-viewer-fg);
+  font: inherit;
+  font-size: var(--font-size-body);
+}
+
 @media (max-width: 720px) {
+  .image-markup-tools { flex-wrap: wrap; justify-content: center; }
   .image-viewer-header { gap: 8px; padding-inline: 12px 4px; }
   .image-viewer-pill-label { display: none; }
   .image-viewer-details {

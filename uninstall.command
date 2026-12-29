@@ -70,6 +70,8 @@ case "$RESULT" in
       remove_profile_child "image-models.json"
       remove_profile_child "image-models.json.part"
       remove_profile_child "IndexedDB"
+      remove_profile_child "kiwix"
+      remove_profile_child "kiwix-serve.pid"
       remove_profile_child "knowledge.json"
       remove_profile_child "llama-server-fit-cache.json"
       remove_profile_child "llama-server.pid"

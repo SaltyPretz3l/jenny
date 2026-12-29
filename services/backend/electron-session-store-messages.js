@@ -212,7 +212,12 @@ const messageMethods = {
       preserveSupersededTurn: options.preserveSupersededTurn,
       targetUnchanged: survivingTarget === targetMessage,
     });
-    const updated = this.updateSession(sessionId, {
+    // An edited message keeps its id, so its bookmark would name words that are gone (row 278). Those
+    // after it go with their messages.
+    const reworded = survivingTarget.content !== targetMessage.content
+      || JSON.stringify(survivingTarget.attachments || []) !== JSON.stringify(targetMessage.attachments || []);
+    const updated = this._updateSessionRecord(sessionId, {
+      ...(reworded && session.bookmarks ? { bookmarks: session.bookmarks.filter((entry) => entry.message_id !== targetId) } : {}),
       messages: nextMessages,
       message_count: nextMessages.length,
       last_message_preview: previewOfLast(nextMessages) || '',

@@ -11,6 +11,8 @@ const { statusLine, pad } = require('../remote-places');
 const { skeleton } = require('../remote-skeleton');
 const { fullOn, sizeText } = require('./files-parts');
 const { roomProblem } = require('./team-room-composer');
+const { card, optionRow } = require('../remote-places');
+const { createPhoneMarkup, canMarkUp } = require('./picture-markup');
 
 // The team's own limits.
 const FILE_MAX = 4 * 1024 * 1024;
@@ -28,10 +30,14 @@ const fileParts = (doc, jt, { name, size }, image) => [
 function createRoomFiles(doc, {
   jt, state, transport, host, where,
 }) {
-  let chosen = []; // { key, file, assetId } `assetId` once the PC holds it, until the post is sent
+  // { key, file, assetId, original, marks } `assetId` once the PC holds it, until the post is sent. A marked-up picture
+  // keeps the file picked as `original`.
+  let chosen = [];
   let picks = 0;
+  let posting = false; // a send has taken the files as they are: no editor may open on one now
   let sheet = null;
   let field = null; // { composer, input, plus, list, placeholder, onChange }
+  const markup = createPhoneMarkup(doc, { jt, host, onProblem: (text) => { field.composer.problem.textContent = text; } });
 
   const filesOf = (row) => (fullOn(state) && Array.isArray(row.files) ? row.files : []);
 
@@ -94,9 +100,69 @@ function createRoomFiles(doc, {
 
   // ---- the files that wait to be sent ----
 
+  // Done: the new file takes the pick's place. It has no upload yet, so an earlier one is never posted.
+  function swapPicture(entry, made) {
+    if (!chosen.includes(entry)) return;
+    const win = doc.defaultView;
+    const file = made ? new win.File([made.blob], made.name, { type: made.mimeType }) : entry.original;
+    const next = { key: entry.key, file, assetId: '', original: entry.original, marks: made ? made.marks : [] };
+    chosen = chosen.map((other) => (other === entry ? next : other));
+    drawPicks(false);
+    field.onChange();
+  }
+
+  function editPicture(entry, opener) {
+    void markup.open({
+      opener,
+      blob: entry.original,
+      name: entry.original.name,
+      marks: entry.marks,
+      mimeType: entry.original.type,
+      maxBytes: FILE_MAX,
+      isShown: () => !posting && chosen.includes(entry),
+      onDone: async (made) => swapPicture(entry, made),
+    });
+  }
+
+  function markUp(entry, opener) {
+    if (!entry.marks.length) { editPicture(entry, opener); return; }
+    if (sheet) return;
+    const pick = (label, name, act) => optionRow(doc, { label, data: { markup: name }, onPick: () => { sheet.close(); act(); } });
+    sheet = openSheet(doc, host(), {
+      title: entry.file.name,
+      children: [card(doc, [
+        pick(jt('remote.pwa.markup.changeMarks', 'Change marks'), 'change', () => editPicture(entry, opener)),
+        pick(jt('remote.pwa.markup.startOver', 'Start over'), 'start-over', () => {
+          swapPicture(entry, null);
+          field.list.querySelector(`[data-key="markup-pick:${entry.key}"]`)?.focus({ preventScroll: true });
+        }),
+      ])],
+      onClose: () => { sheet = null; },
+    });
+  }
+
+  function markButton(entry, busy) {
+    const { key, file, marks } = entry;
+    if (!canMarkUp(entry.original.type)) return null;
+    const control = button(doc, {
+      plain: true,
+      className: 'rp-quietbtn rp-tpick__mark',
+      ariaLabel: marks.length
+        ? jt('remote.pwa.markup.change', 'Marked up. Change {name}', { name: file.name })
+        : jt('remote.pwa.markup.open', 'Mark up {name}', { name: file.name }),
+      disabled: busy,
+      dataset: { key: `markup-pick:${key}`, action: 'pick-markup' },
+      children: [icon(doc, 'pen')],
+    });
+    if (marks.length) control.setAttribute('data-marked', 'true');
+    control.addEventListener('click', () => markUp(entry, control));
+    return control;
+  }
+
   function drawPicks(busy) {
     clear(field.list);
-    for (const { key, file } of chosen) {
+    for (const entry of chosen) {
+      const { key, file } = entry;
       const remove = button(doc, {
         plain: true,
         className: 'rp-quietbtn',
@@ -111,7 +177,7 @@ function createRoomFiles(doc, {
         field.onChange();
         field.plus.focus({ preventScroll: true });
       });
-      field.list.appendChild(el(doc, 'div', { className: 'rp-tpick' }, [...fileParts(doc, jt, file, false), remove]));
+      field.list.appendChild(el(doc, 'div', { className: 'rp-tpick' }, [...fileParts(doc, jt, file, false), markButton(entry, busy), remove]));
     }
   }
 
@@ -126,7 +192,7 @@ function createRoomFiles(doc, {
     if (chosen.length + fits.length > FILES_MAX) problems.push(jt('remote.pwa.team.tooManyFiles', 'Up to 8 files at a time.'));
     for (const file of fits.slice(0, FILES_MAX - chosen.length)) {
       picks += 1;
-      chosen.push({ key: picks, file });
+      chosen.push({ key: picks, file, original: file, marks: [] });
     }
     field.composer.problem.textContent = problems.join(' ');
     drawPicks(false);
@@ -175,6 +241,11 @@ function createRoomFiles(doc, {
   // One upload after another, then the one post. `extra` adds the thread; a failure keeps the files, and those that
   // reached the PC before a dropped connection are not sent twice.
   async function send(text, extra, onStep) {
+    posting = true;
+    try { await post(text, extra, onStep); } finally { posting = false; }
+  }
+
+  async function post(text, extra, onStep) {
     const entries = [...chosen];
     const to = { ...where(), ...extra };
     for (const [index, entry] of entries.entries()) {
@@ -207,6 +278,7 @@ function createRoomFiles(doc, {
     },
     close() {
       left = true;
+      markup.dispose();
       if (sheet) sheet.close();
     },
   });

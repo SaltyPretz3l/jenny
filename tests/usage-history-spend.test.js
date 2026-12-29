@@ -52,7 +52,7 @@ function cachedAnthropicUsage(overrides = {}) {
   };
 }
 
-test('a schema v2 file loads with cache counters at 0, keeps stored costs, and is rewritten at v3', () => {
+test('a schema v2 file loads with cache counters at 0, keeps stored costs, and is rewritten at the current version', () => {
   const writes = [];
   const service = new UsageHistoryService({
     store: {
@@ -102,7 +102,7 @@ test('a schema v2 file loads with cache counters at 0, keeps stored costs, and i
   const provider = rows.find((row) => row.stream_id === 'v2-provider');
   assert.equal(provider.cost_source, 'provider');
   assert.equal(provider.cost_usd, 0.42);
-  assert.equal(writes.at(-1).schema_version, 3);
+  assert.equal(writes.at(-1).schema_version, 5);
   assert.equal(writes.at(-1).turns.length, 2);
 });
 

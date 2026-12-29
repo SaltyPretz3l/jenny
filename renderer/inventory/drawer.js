@@ -102,7 +102,9 @@
         + '<header class="inv-drawer-header"><h2 id="' + escapeHtml(id + 'Title') + '">'
         + escapeHtml(conf.title || jt('inventory.drawer.detailsTitle', 'Details')) + '</h2>'
         + '<button type="button" class="inv-drawer-close" data-drawer-close title="' + escapeHtml(jt('inventory.drawer.closeDetails', 'Close details')) + '" aria-label="' + escapeHtml(jt('inventory.drawer.closeDetails', 'Close details')) + '">&times;</button></header>'
-        + '<div class="inv-drawer-body">' + String(conf.bodyHtml || '') + '</div></section>';
+        + '<div class="inv-drawer-body">' + String(conf.bodyHtml || '') + '</div>'
+        // Optional actions row. The caller's stylesheet pins it (the body scrolls, the row stays).
+        + (conf.footerHtml ? '<footer class="inv-drawer-footer">' + String(conf.footerHtml) + '</footer>' : '') + '</section>';
       target.hidden = false;
       panel = target.querySelector('.inv-drawer-panel');
       target.querySelectorAll('[data-drawer-close]').forEach(function (node) {

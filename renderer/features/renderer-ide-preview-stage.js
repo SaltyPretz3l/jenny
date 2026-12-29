@@ -1,30 +1,9 @@
 /* renderer/features/renderer-ide-preview-stage.js — the unified Preview STAGE
- * surface (WORKSPACE_PREVIEW_AND_MAP_PANELS_PLAN.md Phase 4). Renders a
- * workspace file into the keep-alive #idePreviewHost stage sibling:
- *   - md / markdown / mmd / mermaid → the chat's existing sanitized markdown
- *     pipeline (marked + DOMPurify + lazy mermaid runtime — never a second
- *     mermaid load), live-updating from the Monaco buffer (200ms debounce);
- *   - html / htm → ALWAYS the strict sandboxed-iframe path
- *     (renderer-html-artifact-frame-utils.js: staged jenny-artifact:// src +
- *     sandbox="allow-scripts", CSP default-src 'none') — NEVER the DOMPurify
- *     inline artifact path.
- *     Linked workspace files are built into the page first (the html surface
- *     module); web addresses and network stay blocked. Buffer edits rebuild the
- *     frame on a longer debounce so the postMessage height handshake can
- *     settle (the artifact renderer's churn lesson); a busy/never-reporting
- *     frame lands in a bounded "stopped responding" state via the frame
- *     factory's own timeout.
- *   - png / jpg / gif / webp → one <img> via readImage (SVG stays out).
- *   - everything else (unsupported / missing / binary / too large) → an
- *     explicit bounded state, never injected into a renderer.
- *
- * Display precedence (handoff §C.3): explicit target (ide.previewPath, set by
- * open() or workspace_present) > the active editor file when previewable >
- * an empty pick-a-file state. Artifact reuse is out of v1 scope (no trivial
- * existing state reaches this surface without new public API).
- *
- * Visibility is owned by the stage-surface controller (sync(active) is called
- * from its sync()); this module only owns the host's CONTENT. */
+ * surface. Renders a workspace file into the keep-alive #idePreviewHost stage:
+ * md/mermaid via sanitized markdown, html/htm ALWAYS via strict sandboxed
+ * iframe (jenny-artifact://, sandbox="allow-scripts", CSP default-src 'none'),
+ * images via readImage, and bounded state cards for all error/unsupported cases.
+ * Visibility is owned by renderer-ide-stage-surface-controller.js. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory();
@@ -91,12 +70,16 @@
     const activateStage = typeof d.activateStage === 'function' ? d.activateStage : noop;
     const schedulePersist = typeof d.schedulePersist === 'function' ? d.schedulePersist : noop;
     const isWatchActive = typeof d.isWatchActive === 'function' ? d.isWatchActive : () => false;
+    const isPointEnabled = typeof d.isPointEnabled === 'function' ? d.isPointEnabled : () => true;
+    const openFileAtLine = typeof d.openFileAtLine === 'function' ? d.openFileAtLine : noop;
+    const onAskJenny = typeof d.onAskJenny === 'function' ? d.onAskJenny : noop;
     const windowRef = d.windowRef || globalRef.window || globalRef;
     const chrome = resolveModule('rendererIdePreviewStageChrome', './renderer-ide-preview-stage-chrome');
     const markdownUtils = resolveModule('markdownUtils', '../shared/markdown-utils');
     const frameUtils = resolveModule('rendererHtmlArtifactFrameUtils', './renderer-html-artifact-frame-utils');
     const surfaceModule = resolveModule('rendererIdePreviewHtmlSurface', './renderer-ide-preview-html-surface');
     const assetsUtils = resolveModule('rendererIdePreviewAssets', './renderer-ide-preview-assets');
+    const pointTrayUtils = resolveModule('rendererIdePreviewPointTray', './renderer-ide-preview-point-tray');
 
     let disposed = false;
     let mounted = false;
@@ -112,10 +95,9 @@
     let debounceTimer = null;
     let diskRevisionPath = '';
     let diskRevision = 0;
-    // The text the body currently shows for a path: an unchanged buffer is not re-rendered.
-    let shown = { path: '', text: null };
-    // Bar controller (inputs, Live cue, transient note); built on first mount.
+    let shown = { path: '', text: null, pick: false };
     let bar = null;
+    let pointController = null;
     let onBarClick = null;
     // One pending render report for a workspace_present open(): settled by the
     // next render of that exact path (or replaced by a newer open()).
@@ -180,7 +162,22 @@
       hostEl.appendChild(bodyEl);
       htmlSurface = surfaceModule.createPreviewHtmlSurface({ getBodyEl: () => bodyEl, windowRef, frameUtils, assetsUtils, editorHost, getWorkspaceFsApi, getFileOperations, appendClientLog, maxPreviewBytes: MAX_PREVIEW_BYTES });
       bar = chrome.createBarController({ getBarEl: () => barEl, windowRef, ideStateUtils, escapeHtml, isWatchActive });
+      pointController = pointTrayUtils.createPreviewPointController?.({
+        getHostEl: () => (getDom() || {}).idePreviewHost || null,
+        getBarEl: () => barEl,
+        windowRef,
+        isEnabled: isPointEnabled,
+        isOutside,
+        isVisible: () => isPreviewActive() && !(getDom() || {}).idePreviewHost?.classList?.contains('hidden'),
+        onOpenFileAtLine: openFileAtLine,
+        onAskJenny,
+        onModeChange: (_active, opts) => {
+          bar?.setPoint(pointController?.barState());
+          renderPath(resolveDisplayPath(), { force: true, keepTray: opts?.keepTray === true });
+        },
+      }) || null;
       onBarClick = (event) => {
+        if (event.target?.closest?.('[data-preview-point]')) { pointController?.toggle(); return; }
         if (event.target?.closest?.('[data-preview-reload]')) reload();
       };
       barEl.addEventListener('click', onBarClick);
@@ -190,7 +187,7 @@
 
     function disposeFrame() {
       htmlSurface?.disposeFrames();
-      shown = { path: '', text: null };
+      shown = { path: '', text: null, pick: false };
     }
 
     // UTF-8 is at most 3 bytes per UTF-16 code unit and at least 1, so only text
@@ -212,14 +209,11 @@
       return stateKind === 'navigated-away' ? jt('ide.previewStage.reload', 'Reload preview') : '';
     }
 
-    // Bounded state card. Every non-render outcome routes here — nothing
-    // unsupported/binary/oversized is ever injected into a renderer.
     function renderState(path, stateKind, message) {
       settleRenderReport(path, { render: 'failed', detail: stateKind });
-      bar?.render(path, '', '', true);
-      if (!bodyEl) {
-        return;
-      }
+      const point = pointController?.syncTarget(path, kindOf(path), false) || null;
+      bar?.render(path, '', '', true, '', point);
+      if (!bodyEl) return;
       disposeFrame();
       bodyEl.innerHTML = chrome.previewStateHtml({ stateKind, message, actionLabel: cardActionLabel(stateKind), escapeHtml });
     }
@@ -252,6 +246,7 @@
       const version = read.version || read.dataUrl;
       if (shown.path === path && shown.text === version && renderReport?.path !== path) return bar.settle();
       disposeFrame();
+      pointController?.syncTarget(path, 'image', true);
       bar.render(path, '', '', true);
       const current = () => !disposed && token === renderToken;
       htmlSurface.mountImage(read.dataUrl, ideStateUtils.fileNameOf?.(path) || path, {
@@ -293,8 +288,9 @@
       lastRenderedSignature = renderedSignature;
     }
 
-    async function renderPath(path) {
+    async function renderPath(path, options = {}) {
       if (!mounted) return;
+      const force = options?.force === true;
       if (renderReport && renderReport.path !== path) {
         settleRenderReport(renderReport.path, { render: 'cancelled' });
       }
@@ -331,13 +327,7 @@
         renderState(path, 'too-large', STATE_COPY['too-large'](path));
         return;
       }
-      // The main-process decoder (services/versioned-workspace-file-encoding.js)
-      // decodes non-UTF-8 bytes as a hex sample with editable:false instead of
-      // throwing — that hex dump IS the binary case, but its bytes are
-      // rendered as printable ASCII (`89 50 4e 47 ...`), so the \0 sniff below
-      // never trips on it. editable===false is checked first as the real
-      // binary signal; \0 stays as a belt-and-braces catch for any source
-      // that reaches here with a literal embedded NUL.
+      // Main-process decoder marks non-UTF-8 hex samples editable:false; keep \0 as fallback.
       if (source.editable === false || text.includes('\0')) {
         completeRequest(requestSignature);
         appendClientLog('WARN', 'ide_preview_stage.binary_blocked', {
@@ -347,38 +337,43 @@
         renderState(path, 'binary', jt('ide.previewStage.binary', '“{path}” looks like a binary or non-UTF-8 file and can’t be previewed.', { path }));
         return;
       }
-      // Linked files are built in before the unchanged check, so editing one re-stages the page.
-      const built = kind === 'html' ? await htmlSurface.build(path, text) : null;
+      const pick = kind === 'html' && pointController?.isPointing() === true;
+      const built = kind === 'html' ? await htmlSurface.build(path, text, { pick }) : null;
       if (disposed || token !== renderToken) return abandonRequest(requestSignature);
       const content = built ? built.html : text;
       completeRequest(requestSignature, source.signature || requestSignature);
       // A pending workspace_present report always gets a fresh render.
-      if (!bodyEl || (shown.path === path && shown.text === content && renderReport?.path !== path)) {
+      if (!bodyEl || (!force && shown.path === path && shown.text === content && shown.pick === pick && renderReport?.path !== path)) {
         bar.settle();
         return;
       }
       if (kind === 'markdown') {
         disposeFrame();
+        pointController?.syncTarget(path, 'markdown', true);
         bar.render(path, 'markdown', '', true);
         bodyEl.innerHTML = `<div class="ide-preview-content">${buildMarkdownHtml(path, text)}</div>`;
         htmlSurface.loadOutsideImages?.(bodyEl.firstElementChild, path);
         // The chat's lazy mermaid pass (single shared runtime).
         markdownUtils.renderInlineMermaidBlocks?.(bodyEl.firstElementChild, { isStreaming: false });
-        shown = { path, text };
+        shown = { path, text, pick: false };
         settleRenderReport(path, { render: 'loaded' });
         return;
       }
       // kind === 'html': strict sandboxed iframe only; its onFailure lands the bounded state.
-      bar.render(path, 'html', built.note, false, built.noteTitle);
+      if (options?.keepTray !== true && shown.path === path && shown.text !== null && shown.text !== content) pointController?.clearPick();
+      const point = pointController?.syncTarget(path, 'html', true) || null;
+      bar.render(path, 'html', built.note, false, built.noteTitle, point);
       if (!frameUtils || typeof frameUtils.createHtmlArtifactFrame !== 'function') {
         renderState(path, 'unavailable', jt('ide.previewStage.frameUnavailable', 'The sandboxed HTML preview frame is unavailable in this build.'));
         return;
       }
       const externalResources = renderReport?.path === path ? htmlSurface.countExternalResources(content) : {};
-      shown = { path, text: content };
+      shown = { path, text: content, pick };
       mountedToken = token;
       const isCurrent = () => !disposed && token === mountedToken;
       htmlSurface.mount(path, content, {
+        sourceMap: built.sourceMap,
+        onPick: pick ? (resolved) => { if (isCurrent()) pointController?.handlePick(resolved); } : undefined,
         onLinkBlocked: () => {
           if (isCurrent()) bar.showNote(jt('ide.previewStage.linkBlocked', 'Links don’t open in the preview'));
         },
@@ -415,7 +410,8 @@
       lastRequestedSignature = '';
       lastRenderedSignature = '';
       pendingRequestSignature = '';
-      shown = { path: '', text: null };
+      shown = { path: '', text: null, pick: false };
+      pointController?.clearPick();
       htmlSurface?.resetScroll();
       bar?.beginUpdating();
       renderPath(resolveDisplayPath());
@@ -468,11 +464,13 @@
       if (!disposed) bar?.refresh();
     }
 
-    // Called from the stage-surface controller's sync() on every renderIde.
-    // Content re-renders only when the resolved target/version changed; a
-    // hidden pass keeps the last DOM (keep-alive, like the map host).
     function sync(active) {
-      if (disposed || active !== true) {
+      if (disposed) return;
+      if (active !== true) {
+        if (pointController?.handleHidden?.()) {
+          bar?.setPoint(pointController.barState());
+          lastRequestedSignature = '';
+        }
         return;
       }
       ensureMounted();
@@ -550,6 +548,7 @@
       diskRevisionPath = '';
       diskRevision = 0;
       htmlSurface?.resetScroll();
+      pointController?.syncTarget('', '', false);
       disposeFrame();
     }
 
@@ -563,6 +562,7 @@
       getFileOperations()?.cancelPreviewIntents?.();
       debounceTimer = clearTimer(debounceTimer);
       bar?.dispose();
+      pointController?.dispose();
       barEl?.removeEventListener('click', onBarClick);
       bodyEl?.removeEventListener('click', onBarClick);
       disposeFrame();

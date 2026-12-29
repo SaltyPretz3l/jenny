@@ -345,3 +345,76 @@ test('each switch follows its own page field and leaves the other alone', async 
   assert.match(ctx.doc.querySelector('.bu-ad-note').textContent, /Off for this chat/u, 'the cues note is not the ad note');
   assert.match(ctx.doc.querySelector('.bu-cue-note').textContent, /cursor and step highlights/u);
 });
+
+const localPage = (extra = {}) => openPage({ url: 'http://localhost:8738/', title: 'Place editor', ...extra });
+const onlyMeSwitch = (ctx) => ctx.doc.querySelector('.bu-pop-more [data-browser-use-action="toggle-only-me"] [role="switch"]');
+
+test('row 285: the line lets Jenny in and shuts her out, and the keyboard stays on the button', async () => {
+  const ctx = await withOpenPanel(localPage({ only_me: true }));
+  const letIn = ctx.doc.querySelector(ctx.line('let-in'));
+  const keep = ctx.doc.querySelector(ctx.line('keep-mine'));
+  assert.equal(ctx.statusText(), 'Only you can use this page');
+  assert.deepEqual([letIn.textContent, ctx.visible(ctx.line('let-in')), ctx.visible(ctx.line('keep-mine')), ctx.visible(ctx.line('take-over'))], ['Let Jenny use this page', true, false, false]);
+  letIn.focus();
+  letIn.click();
+  await settle();
+  let shownWhenFocused = null;
+  keep.addEventListener('focus', () => { shownWhenFocused = !keep.classList.contains('hidden'); });
+  ctx.changed(localPage({ only_me: false }));
+  assert.equal(ctx.doc.activeElement, keep);
+  assert.equal(shownWhenFocused, true, 'a hidden button cannot take the keyboard');
+  keep.click();
+  await settle();
+  ctx.changed(localPage({ only_me: true }));
+  assert.equal(ctx.doc.activeElement, letIn);
+  assert.deepEqual(ctx.named('setPageLock'), [['setPageLock', { session_id: 's1', locked: false }], ['setPageLock', { session_id: 's1', locked: true }]]);
+});
+
+test('row 285: a step ending never puts the keyboard on Keep it to me', async () => {
+  const ctx = await withOpenPanel(localPage({ only_me: false, busy: true, action: 'scroll' }));
+  ctx.doc.querySelector(ctx.line('take-over')).focus();
+  ctx.changed(localPage({ only_me: false }));
+  assert.notEqual(ctx.doc.activeElement, ctx.doc.querySelector(ctx.line('keep-mine')));
+});
+
+test('row 285: More has an Only me switch for a local page only, and it follows the page in place', async () => {
+  const website = await withOpenPanel(openPage({ only_me: null }));
+  website.action('more').click();
+  assert.equal(onlyMeSwitch(website), null);
+
+  const ctx = await withOpenPanel(localPage({ only_me: true }));
+  ctx.action('more').click();
+  const row = onlyMeSwitch(ctx).closest('.bu-menu-switch');
+  assert.equal(row.nextElementSibling.nextElementSibling.dataset.browserUseAction, 'toggle-ads', 'above Block ads');
+  assert.equal(onlyMeSwitch(ctx).getAttribute('aria-checked'), 'true');
+  assert.match(ctx.doc.querySelector('.bu-only-me-note').textContent, /can't read this page/u);
+  onlyMeSwitch(ctx).click();
+  await settle();
+  ctx.changed(localPage({ only_me: false, busy: true, action: 'scroll' }));
+  assert.equal(ctx.doc.querySelector('.bu-pop-more').hidden, false);
+  assert.equal(onlyMeSwitch(ctx).getAttribute('aria-checked'), 'false');
+  assert.match(ctx.doc.querySelector('.bu-only-me-note').textContent, /until you close the app/u);
+  onlyMeSwitch(ctx).click();
+  await settle();
+  assert.deepEqual(ctx.named('setPageLock').map((call) => call[1].locked), [false, true]);
+  ctx.changed(openPage({ only_me: null }));
+  const menu = ctx.doc.querySelector('.bu-pop-more');
+  assert.equal(menu.hidden, true, 'a menu for another kind of page closes');
+  ctx.action('more').click();
+  assert.equal(onlyMeSwitch(ctx), null);
+  ctx.changed(localPage({ only_me: true }));
+  assert.equal(menu.hidden, true);
+  ctx.action('more').click();
+  assert.equal(onlyMeSwitch(ctx).getAttribute('aria-checked'), 'true');
+});
+
+test('row 285: About this page does not promise questions on a page Jenny cannot use', async () => {
+  for (const [only_me, words] of [[true, /Only you can use this page/u], [false, /Jenny asks before/u]]) {
+    const ctx = await withOpenPanel(localPage({ only_me }));
+    ctx.doc.querySelector('.bu-lock').click();
+    await settle();
+    const text = ctx.doc.querySelector('.bu-pop-site').textContent;
+    assert.match(text, words);
+    assert.equal(/Jenny asks before/u.test(text), !only_me);
+  }
+});

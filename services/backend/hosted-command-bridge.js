@@ -7,7 +7,7 @@ const { removeTree } = require('../fs-remove-no-follow');
 const { TOOL_ERROR_CODES } = require('./error-codes');
 const { getTrustedExecutionBinding } = require('./session-execution-authority');
 const { createWorkspaceSnapshot, removeSnapshot, inside } = require('../execution/desktop-workspace-snapshot');
-const { digest, sandboxError } = require('../execution/sandbox-errors');
+const { digest, runEndNote, sandboxError } = require('../execution/sandbox-errors');
 const { createToolResourceClaim, projectToolResourceWait } = require('../tools/tool-resource-execution');
 
 function hostedExecutionBrokerFor(service) {
@@ -237,14 +237,16 @@ async function executeHostedRunCommand(service, {
     });
     const stdout = String(result?.stdout || '');
     const stderr = String(result?.stderr || '');
-    const output = stdout && stderr ? `${stdout}\n${stderr}` : stdout || stderr;
+    const success = result?.success === true;
+    const output = [runEndNote(result, normalized.value.timeoutSeconds), stdout, stderr,
+      !success && result?.status === 'completed' && `[exit code ${result.exit_code}]`].filter(Boolean).join('\n');
     return {
       tool_name: 'run_command',
       output: output.slice(0, maxOutputChars),
-      success: result?.success === true,
+      success,
       content_type: 'text',
       generated_artifacts: [],
-      error_code: result?.success === true ? null : TOOL_ERROR_CODES.EXECUTION_FAILED,
+      error_code: success ? null : TOOL_ERROR_CODES.EXECUTION_FAILED,
       metadata: sanitizeBridgeMetadata({
         result_kind: 'hosted_execution_worker',
         status: result?.status,

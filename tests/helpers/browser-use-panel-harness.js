@@ -10,7 +10,7 @@ const textField = require('../../renderer/inventory/text-field');
 const urlField = require('../../renderer/inventory/url-field');
 const panelModule = require('../../renderer/chat/renderer-browser-use-panel');
 
-const BRIDGE_METHODS = ['getState', 'show', 'setBounds', 'hide', 'capture', 'takeOver', 'handBack', 'close', 'navigate', 'zoom', 'find', 'stopFind', 'siteInfo', 'removeSite', 'revealDownload', 'configure'];
+const BRIDGE_METHODS = ['getState', 'show', 'setBounds', 'hide', 'capture', 'takeOver', 'handBack', 'close', 'navigate', 'zoom', 'find', 'stopFind', 'siteInfo', 'removeSite', 'revealDownload', 'configure', 'setPageLock'];
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 const blankPage = { session_id: 's1', mode: 'model', loading: false, busy: false, action: '', target: '', asking: false, waiting: false };

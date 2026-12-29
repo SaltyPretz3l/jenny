@@ -510,6 +510,10 @@ test('a phone searches chat names, and hears whether project files are open with
   assert.equal(found.json.data.names[0].session_id, (await command(ctx, phone, 'sessions.list')).json.data.sessions[0].session_id);
   assert.ok(chat);
   refused(await command(ctx, phone, 'chats.search', { query: ' a ' }), 400, 'invalid_request');
+  // Bookmarks are wired into the same table, and a chat's snapshot carries its marked ids.
+  assert.deepEqual((await command(ctx, phone, 'chats.bookmarks')).json.data, { enabled: true, bookmarks: [], more: false });
+  const [{ session_id }] = found.json.data.names;
+  assert.deepEqual((await command(ctx, phone, 'sessions.snapshot', { session_id })).json.data.bookmarked, []);
 
   const before = (await command(ctx, phone, 'remote.bootstrap')).json.data;
   assert.equal(before.capabilities.files, true);

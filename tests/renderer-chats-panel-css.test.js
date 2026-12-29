@@ -164,3 +164,7 @@ test('the open chat and the current Team channel share the current-row fill, wit
     assert.deepEqual(bar, [], `${selector} draws no bar`);
   }
 });
+
+test('narrow sidebar icon-only Bookmarks tab drops attr(data-label) width reservation so 3 tabs stay on one line', () => {
+  assertDeclares(css, '.chats-scope-control .inv-segmented-option:has(.inv-segmented-icon)::after', { content: 'none' });
+});

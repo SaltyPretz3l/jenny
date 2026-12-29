@@ -5,6 +5,7 @@ Security review 2026-10-25 hardening items 3, 4 and 10 (roadmap row 103).
 
 from __future__ import annotations
 
+import contextlib
 import socket
 from typing import Any
 
@@ -401,3 +402,47 @@ class TestPrivateFlagCompatAndMetadata:
         _resolve_to(monkeypatch, "169.254.169.254")
         with pytest.raises(PermissionError):
             validate_public_url("http://metadata.google.internal/", allow_private=True)
+
+
+class TestWayBackToThisPc:
+    """JB-669: a router's public address leads back here where it forwards the port."""
+
+    @pytest.fixture(autouse=True)
+    def _here(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(web_http, "_listens_here", lambda port: port in (80, 3000))
+        _resolve_to(monkeypatch, "93.184.216.34")
+
+    @pytest.mark.parametrize(
+        "url", ["http://93.184.216.34/", "http://93.184.216.34:3000/", "http://home.example:3000/"]
+    )
+    def test_a_port_that_something_here_listens_on_is_refused(self, url: str) -> None:
+        with pytest.raises(PermissionError, match="this computer"):
+            validate_public_url(url)
+        assert validate_public_url(url, allow_private=True)
+
+    @pytest.mark.parametrize("url", [
+        "http://93.184.216.34:8080/", "http://home.example/", "https://93.184.216.34:3000/",
+    ])
+    def test_other_addresses_stay_open(self, url: str) -> None:
+        assert validate_public_url(url).url == url
+
+    def test_the_owners_own_local_service_stays_open(self) -> None:
+        assert validate_public_url("http://127.0.0.1:3000/", allow_loopback=True)
+
+    def test_a_service_on_the_network_address_only_is_seen(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """JB-696"""
+        monkeypatch.undo()
+        asked: list[str] = []
+
+        def connect(address: tuple[str, int], timeout: float) -> object:
+            asked.append(address[0])
+            if address[0] != "192.168.1.20":
+                raise ConnectionRefusedError
+            return contextlib.nullcontext()
+
+        monkeypatch.setattr(web_http, "_own_addresses", lambda: ["192.168.1.20"])
+        monkeypatch.setattr(web_http.socket, "create_connection", connect)
+        assert web_http._listens_here(3000)
+        assert asked == ["127.0.0.1", "::1", "192.168.1.20"]

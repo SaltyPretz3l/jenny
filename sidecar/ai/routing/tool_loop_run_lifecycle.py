@@ -102,6 +102,8 @@ if TYPE_CHECKING:
         repeated_seen_window: tuple[bool, ...]
         exploration_checkpoint_enabled: bool
         exploration_streak: int
+        wiki_search_calls: int
+        wiki_search_nudged: bool
         meter_estimate_tokens: int
         missing_status_counter: Any
         max_iterations: int

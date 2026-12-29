@@ -36,7 +36,8 @@
       case 'too_large': case 'too_many_files': return jt('chat.subagentEdits.refusal.tooLarge', 'These edits are too large to merge here. Keep the copy and merge it with Git.');
       case 'unsupported_file': case 'unsafe_path': return jt('chat.subagentEdits.refusal.unsupported', "One of these files can't be merged here (a link or a submodule). Keep the copy and merge it with Git.");
       case 'review_outdated': return jt('chat.subagentEdits.refusal.outdated', 'These edits changed after you read them, so nothing was merged. Read them again, then merge.');
-      case 'unseen_files': return jt('chat.subagentEdits.refusal.unseen', 'Nothing was merged: some of these files were not shown.');
+      case 'unseen_files': return jt('chat.subagentEdits.refusal.unseen', 'Nothing was merged: some of its files were not shown, or would be left out.');
+      case 'not_recorded': return jt('chat.subagentEdits.refusal.notRecorded', 'The edits are in the project, but Jenny could not note that. Press Merge again to finish.');
       case 'mode_only': return jt('chat.subagentEdits.refusal.modeOnly', "Only a file's permission to run changed, and Windows has none, so there is nothing to merge.");
       case 'restore_failed': return jt('chat.subagentEdits.refusal.restore', 'The merge failed and some project files could not be put back. Check the project before going on.');
       case 'disabled': return jt('chat.subagentEdits.refusal.disabled', 'Helper edits are not available here.');
@@ -69,6 +70,10 @@
     const shown = list.slice(0, MAX_NAMED).join(', ');
     return list.length > MAX_NAMED ? jt('chat.subagentEdits.andMore', '{files} and {count} more', { files: shown, count: list.length - MAX_NAMED }) : shown;
   };
+
+  /** The helper's own files that Merge leaves out, or ''. Also the merge card's. */
+  const leftCopy = (unseen) => (unseen && unseen.left === true
+    ? jt('chat.subagentEdits.unseenLeft', 'The helper may have written files that Merge leaves out, because Git ignores them or they are in the .jenny folder. They are deleted with its copy.') : '');
 
   // JB-338: what Merge would write without the owner having seen it, or '' when everything was shown.
   function unseenCopy(unseen) {
@@ -106,13 +111,17 @@
     return words;
   }
 
+  /** One changed file's row, also the merge card's (renderer-proposal-merge-card.js): `{ markup, body }`, `body` drawing the diff of a closed row, or null. */
+  function fileRow(file, diffId, expanded) {
+    const settings = {
+      path: file.path, diffId, notes: noteWords(file), additions: file.additions, deletions: file.deletions, expanded, escapeHtml, actionButton,
+      hunks: (Array.isArray(file.hunks) ? file.hunks : []).map((hunk) => ({ oldStart: hunk.old_start, oldLines: hunk.old_lines, newStart: hunk.new_start, newLines: hunk.new_lines, lines: hunk.lines })),
+    };
+    return { markup: diffView.buildFileDiffMarkup(settings), body: settings.hunks.length ? () => diffView.buildFileDiffBodyMarkup(settings) : null };
+  }
   function fileMarkup(file, id, open) {
     const diffId = `helper:${id}:${file.path}`;
-    return diffView.buildFileDiffMarkup({
-      path: file.path, diffId, notes: noteWords(file), additions: file.additions, deletions: file.deletions,
-      expanded: open.has(diffId), escapeHtml, actionButton,
-      hunks: (Array.isArray(file.hunks) ? file.hunks : []).map((hunk) => ({ oldStart: hunk.old_start, oldLines: hunk.old_lines, newStart: hunk.new_start, newLines: hunk.new_lines, lines: hunk.lines })),
-    });
+    return fileRow(file, diffId, open.has(diffId)).markup;
   }
 
   // `c` is the controller's view of itself: windowRef, documentRef, announce, render, root, sessionId, model, views, isDisposed.
@@ -219,9 +228,12 @@
         const confirm = typeof c.confirm === 'function' ? c.confirm : confirmWith(windowRef, c.documentRef);
         const plan = kind === 'merge' ? reviews.get(id)?.res?.merge : null;
         const unseen = plan ? unseenCopy(plan.unseen) : '';
-        if (unseen) {
-          const yes = await Promise.resolve().then(() => confirm({ title: jt('chat.subagentEdits.unseenAsk', 'Merge files you have not seen?'),
-            message: `${unseen} ${jt('chat.subagentEdits.unseenWhy', 'Files like these can hold settings that run programs. To look first, choose Keep and open the copy.')}`,
+        const left = plan ? leftCopy(plan.unseen) : '';
+        if (unseen || left) {
+          const yes = await Promise.resolve().then(() => confirm({
+            title: unseen ? jt('chat.subagentEdits.unseenAsk', 'Merge files you have not seen?') : jt('chat.subagentEdits.leftAsk', 'Merge without these files?'),
+            message: [unseen && `${unseen} ${jt('chat.subagentEdits.unseenWhy', 'Files like these can hold settings that run programs. To look first, choose Keep and open the copy.')}`,
+              left && (unseen ? left : `${left} ${jt('chat.subagentEdits.leftWhy', 'To save them, choose Keep instead.')}`)].filter(Boolean).join(' '),
             confirmLabel: jt('chat.subagentEdits.mergeAnyway', 'Merge anyway'), cancelLabel: jt('common.cancel', 'Cancel'), variant: 'danger' })).catch(() => false);
           if (yes !== true || stopped()) return;
         }
@@ -235,7 +247,7 @@
         }
         repaint();
         const res = await Promise.resolve().then(() => api[ACTIONS[kind]]({ sessionId: c.sessionId(), helperSessionId: id, ...(kind === 'discard' ? { confirmed: true } : {}),
-          ...(plan ? { reviewed: plan.digest, ...(unseen ? { confirmedUnseen: true } : {}) } : {}) })).catch(() => null);
+          ...(plan ? { reviewed: plan.digest, ...(unseen || left ? { confirmedUnseen: true } : {}) } : {}) })).catch(() => null);
         if (stopped()) return;
         const words = res && res.ok === true ? doneCopy(kind, res, child.write) : refusalCopy(res && res.reason);
         reviews.delete(id); // what it showed is out of date either way
@@ -273,5 +285,5 @@
     return { dispose() { disposed = true; reviews.clear(); open.clear(); }, handleClick, markup, refresh, sync, version: () => version };
   }
 
-  return { createHelperEdits, refusalCopy };
+  return { createHelperEdits, fileRow, leftCopy, names, refusalCopy };
 });

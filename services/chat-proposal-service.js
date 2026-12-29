@@ -27,6 +27,7 @@ const command = require('./chat-proposal-command');
 const session = require('./chat-proposal-session');
 const flow = require('./chat-proposal-session-flow');
 const support = require('./chat-proposal-support');
+const helperMerge = require('./chat-proposal-helper-merge');
 const restore = require('./chat-proposal-restore');
 const { prepareSessionRetry } = require('./backend/chat-proposal-session-records');
 const { createChildTracker } = require('./backend/chat-proposal-child-view');
@@ -85,6 +86,7 @@ class ChatProposalService {
     this._gestures = new Map(); // `${proposalId}:${decisionId}` -> { op, expectedRevision }
     this._tracked = new Map(); // continuation / preparation turn id -> { sessionId, proposalId, state, role }
     this._ports = flow.buildPorts(portOptions);
+    this._helperMerge = portOptions.helperMerge || null; // createHelperMergePort (row 286)
     this._child = createChildTracker({ readFacts: portOptions.readChildFacts, changed: (id) => this._changed(id) }); // F3b
     this._sessionHandoff = sessionHandoff;
     this._offerTurns = new Map(); // source turn id -> session id (ordinary offers awaiting their boundary)
@@ -139,7 +141,7 @@ class ChatProposalService {
         return { abort: rec.canonicalJson(existing.normalized_input) === rec.canonicalJson(input)
           ? { existing } : { reason: 'idempotency_conflict', revision: existing.revision } };
       }
-      const live = support.withdrawSupersededGit(rec, records.map((entry) => rec.expireIfDue(entry, nowDate) || entry), created.record);
+      const live = support.withdrawSuperseded(rec, records.map((entry) => rec.expireIfDue(entry, nowDate) || entry), created.record);
       if (live.filter(rec.isUnresolved).length >= rec.PROPOSAL_LIMITS.unresolved_per_source
         || profileUnresolved >= rec.PROPOSAL_LIMITS.unresolved_per_profile) {
         return { abort: { reason: 'capacity' } };
@@ -168,6 +170,7 @@ class ChatProposalService {
 
   async list(raw) { return support.listPage(this, raw); }
   childChanged(childId) { this._child.touch(childId); } // F3b: an automatic resume took the child's report
+  helperWorktreeChanged(sessionId) { helperMerge.helperWorktreeChanged(this, sessionId); }
 
   async decide(raw) {
     const checked = contract.validateDecideRequest(raw);
@@ -201,6 +204,7 @@ class ChatProposalService {
     if (!gate || gate.available !== true) return fail(gate?.reason || 'unavailable', { currentRevision: record.revision });
     if (req.choice === 'run') return this._decideRun(req, record);
     if (record.kind === 'session') return session.decide(this, req, record);
+    if (record.kind === 'helper_merge') return helperMerge.decideMerge(this, req, record);
     const recheck = await this._recheck(record);
     if (!recheck.ok) return this._bindingFailure(req, record, recheck);
     found = this._find(req.session_id, req.proposal_id);
@@ -396,7 +400,7 @@ class ChatProposalService {
         const read = this._sweep(sessionId, this._store.read(sessionId));
         if (!read.ok || read.frozen) return;
         for (const record of read.records) {
-          if (flow.reconcileRecord(this, sessionId, record)) continue;
+          if (flow.reconcileRecord(this, sessionId, record) || helperMerge.reconcileMerge(this, sessionId, record)) continue;
           if (record.decision_state !== 'accepted' || !['queued', 'admitted'].includes(record.action_state)) continue;
           if (record.kind === 'command') command.reconcileCommand(this, sessionId, record);
           else this._reconcileRecord(sessionId, record);
@@ -463,7 +467,7 @@ class ChatProposalService {
     return this._records.projectProposal(record, {
       now: this._now(), ...this._runState(record.source_session_id), commandRunSupported: this._commandSupported(), commandSandboxReady: this._commandAdapter?.sandboxReady?.(),
       commandSandboxWorkspace: this._commandAdapter?.sandboxWorkspace?.(), sessionRuntimeSupported: true, sessionHandoffSupported: record.kind === 'session' && this._handoffSupported(),
-      child: this._child.view(record),
+      child: this._child.view(record), ...(record.kind === 'helper_merge' && this._helperMerge ? { helper: this._helperMerge.view(record), helperMergeSupported: this._helperMerge.enabled() } : {}),
     });
   }
 

@@ -171,9 +171,15 @@ test('a port the user allowed on a card, or typed by hand, is reachable from the
   assert.deepEqual(await ask(OTHER_PORT), {});
   assert.equal(service.removeSite('chat-a', 'localhost:8001').ok, true);
   assert.deepEqual(await ask(OTHER_PORT), CANCEL, 'taking the site away takes this away too');
-  assert.deepEqual(service.navigate('chat-a', { url: 'localhost:8003' }), { ok: true });
-  assert.deepEqual(service.navigate('chat-a', { url: 'localhost:5173' }), { ok: true });
-  assert.deepEqual(await ask('http://localhost:8003/'), {});
+  // Row 285: typed by hand it is the owner's alone, so the page reaches it once they let Jenny use it.
+  const throughHand = async (shared) => {
+    assert.deepEqual(service.navigate('chat-a', { url: 'localhost:8003' }), { ok: true });
+    if (shared) assert.deepEqual(service.setPageLock('chat-a', false), { ok: true, only_me: false });
+    assert.deepEqual(service.navigate('chat-a', { url: 'localhost:5173' }), { ok: true });
+    return ask('http://localhost:8003/');
+  };
+  assert.deepEqual(await throughHand(false), CANCEL);
+  assert.deepEqual(await throughHand(true), {});
 });
 
 test('a server this chat started is reachable, asked about once, and doubt refuses (JB-492)', async () => {

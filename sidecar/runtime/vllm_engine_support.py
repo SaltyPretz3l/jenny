@@ -36,6 +36,8 @@ from sidecar.ai.tools.models import (
     ToolCallRequest,
     coerce_tool_arguments,
     ensure_tool_call_id,
+    provider_tool_name,
+    with_branch_properties,
 )
 from sidecar.runtime.diagnostics import log_event
 from sidecar.runtime.local_engine.messages import (
@@ -168,7 +170,7 @@ def _build_openai_compatible_tool_calls(raw_calls: Any) -> list[dict[str, Any]]:
         entry: dict[str, Any] = {
             "type": "function",
             "function": {
-                "name": name,
+                "name": provider_tool_name(name),
                 "arguments": json.dumps(_tool_call_arguments(raw_call)),
             },
         }
@@ -357,6 +359,7 @@ def _provider_tool_parameters(schema: dict[str, Any]) -> dict[str, Any]:
     """
     if not any(key in schema for key in _TOP_LEVEL_SCHEMA_COMBINATORS):
         return schema
+    schema = with_branch_properties(schema)
     required: list[str] = [str(key) for key in schema.get("required") or [] if isinstance(key, str)]
     for combinator in _TOP_LEVEL_SCHEMA_COMBINATORS:
         branches = [branch for branch in schema.get(combinator) or [] if isinstance(branch, dict)]
@@ -398,7 +401,7 @@ def _build_tools_payload(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
             {
                 "type": "function",
                 "function": {
-                    "name": name,
+                    "name": provider_tool_name(name),
                     "description": description,
                     "parameters": _provider_tool_parameters(parameters),
                 },

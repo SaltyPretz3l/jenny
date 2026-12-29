@@ -46,6 +46,17 @@ function createFakeSession(partition, options = {}) {
     setPermissionRequestHandler(fn) { session.permissionRequestHandler = fn; },
     setPermissionCheckHandler(fn) { session.permissionCheckHandler = fn; },
     setDevicePermissionHandler(fn) { session.devicePermissionHandler = fn; },
+    cookieJar: [],
+    cookies: {
+      get: async () => {
+        if (options.cookiesFail) throw new Error('cookies failed');
+        return [...session.cookieJar];
+      },
+      remove: async (url, name) => {
+        const { hostname } = new URL(url);
+        session.cookieJar = session.cookieJar.filter((cookie) => cookie.name !== name || cookie.domain.replace(/^\./u, '') !== hostname);
+      },
+    },
     async resolveHost(host) {
       session.resolved.push(host);
       return session.resolveAnswer(host);

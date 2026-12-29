@@ -87,6 +87,14 @@ _WORKTREE_NOTE = (
     "Any edits are only in this helper's own worktree, not in the project folder. The user reviews "
     "and merges them in the Helpers panel; do not say they are in the project."
 )
+# The same where Electron offers this turn the merge card (row 286).
+_MERGE_CARD_TOOL = "propose_helper_merge"
+_MERGE_CARD_NOTE = (
+    "Any edits are only in this helper's own worktree, not in the project folder; do not say they "
+    "are in the project. When the helper has finished and you have checked its report, call "
+    "propose_helper_merge once with helper_session_id {session_id}: the user then gets a card to "
+    "merge them."
+)
 # One wait call is the delay between polls; the final wait after a cancel only reads state.
 _POLL_TIMEOUT_MS = 15_000
 _FINAL_WAIT_MS = 1_000
@@ -715,10 +723,25 @@ def _resume_id(batch: _Batch, live: _Live, result: SubAgentInvocationResult) -> 
     return live.session_id if is_resumable_helper_id(live.session_id) else None
 
 
+def _worktree_note(batch: _Batch, live: _Live) -> str:
+    """How the user gets at a writing helper's edits: the card when this turn may offer one."""
+
+    preferences = getattr(batch.parent_context, "tool_preferences", None)
+    if not preferences or not live.session_id:
+        return _WORKTREE_NOTE
+    enabled = preferences.get("enabled_tools") or ()
+    if _MERGE_CARD_TOOL in (preferences.get("disabled_tools") or ()) or (
+        enabled and _MERGE_CARD_TOOL not in enabled
+    ):
+        return _WORKTREE_NOTE
+    return _MERGE_CARD_NOTE.format(session_id=live.session_id)
+
+
 def _settle(batch: _Batch, live: _Live, result: SubAgentInvocationResult) -> ScheduledInvocation:
     live.close()
     if live.write is not None and live.write.kind == "worktree":
-        result = replace(result, worktree={"branch": live.write.branch, "note": _WORKTREE_NOTE})
+        note = _worktree_note(batch, live)
+        result = replace(result, worktree={"branch": live.write.branch, "note": note})
     result = _ctrl.settle_controlled_result(
         live.record, result, live.identity,
         parent_cancelled=_ctrl.is_parent_cancelled(batch.runtime),

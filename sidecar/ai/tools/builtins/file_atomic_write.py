@@ -125,7 +125,9 @@ def _write_bytes_atomic(
 
     _before_temp_create(path)
     try:
-        parent_fd, fd, temp_path = _create_atomic_temp(path, parent_identity)
+        parent_fd, fd, temp_path = _create_atomic_temp(
+            path, parent_identity, create_mode=0o666 if target_mode is None else 0o600,
+        )
     except OSError as error:
         raise _failure(f"failed to create temporary file: {error}") from error
     temp_identity: NodeIdentity | None = None
@@ -189,7 +191,11 @@ def _fsync_directory_best_effort(parent_fd: int) -> None:
         pass
 
 
-def _create_atomic_temp(path: Path, parent_identity: NodeIdentity) -> tuple[int | None, int, Path]:
+def _create_atomic_temp(
+    path: Path, parent_identity: NodeIdentity, *, create_mode: int,
+) -> tuple[int | None, int, Path]:
+    # A new file is created 0o666 so the user's umask decides, as for any other
+    # tool. A replacement stays private until the old file's mode is put on it.
     # os.replace shares renameat with os.rename but CPython registers only
     # os.rename in supports_dir_fd, so the capability check reads rename.
     if not all(operation in os.supports_dir_fd for operation in (os.open, os.rename, os.unlink)):
@@ -204,7 +210,7 @@ def _create_atomic_temp(path: Path, parent_identity: NodeIdentity) -> tuple[int 
             name = f".{path.name}.{secrets.token_hex(6)}.tmp"
             try:
                 fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow,
-                             0o600, dir_fd=parent_fd)
+                             create_mode, dir_fd=parent_fd)
             except FileExistsError:
                 continue
             return parent_fd, fd, path.parent / name

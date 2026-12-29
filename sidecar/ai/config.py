@@ -33,6 +33,7 @@ from sidecar.ai.config_models import (
     ToolPolicyRule,  # noqa: F401  (re-exported for backward-compat imports)
     ToolPolicyRuleMatch,  # noqa: F401  (re-exported for backward-compat imports)
     ToolPolicySnapshot,  # noqa: F401  (re-exported for backward-compat imports)
+    WikipediaConfig,  # noqa: F401  (re-exported for backward-compat imports)
 )
 from sidecar.ai.config_parsing import (
     LOCAL_FIRST_FALLBACK_ENGINES,  # noqa: F401  (re-exported for backward-compat imports)
@@ -52,7 +53,11 @@ from sidecar.ai.config_parsing import (
     parse_field_table,
     parse_semantic_catalog_config,  # noqa: F401  (re-exported for backward-compat imports)
 )
-from sidecar.ai.config_sections import parse_engine_fields, parse_tool_fields
+from sidecar.ai.config_sections import (
+    parse_engine_fields,
+    parse_tool_fields,
+    parse_wikipedia_config,  # noqa: F401  (re-exported for backward-compat imports)
+)
 from sidecar.ai.execution_policy import (
     desktop_policy_from_config,
 )
@@ -360,6 +365,8 @@ def _apply_execution_policy_overrides(
         values["feature_flags"] = feature_flags
         values["tools_verify_enabled"] = False
         values["tools_image_generate_enabled"] = False
+        values["tools_wikipedia_enabled"] = False
+        values["wikipedia"] = None
     if desktop_enforced:
         # The sandbox keeps managed/local inference alive while closing every
         # sidecar-owned execution path.  The command descriptor is advertised

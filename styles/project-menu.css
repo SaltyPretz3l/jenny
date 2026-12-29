@@ -135,7 +135,7 @@
 
 .project-menu-name--danger,
 .project-menu-detail--danger {
-  color: var(--state-danger, var(--text-danger));
+  color: var(--state-danger);
 }
 
 .project-menu-count {

@@ -64,6 +64,7 @@ const ICONS = Object.freeze({
   ticket: `${SVG_DESK}<path d="M2.5 5h11v2a1 1 0 0 0 0 2v2h-11V9a1 1 0 0 0 0-2zM9.5 5v6"/></svg>`,
   smile: `${SVG_DESK}<circle cx="8" cy="8" r="5.6"/><path d="M5.7 9.4a2.7 2.7 0 0 0 4.6 0M6.2 6.4h.01M9.8 6.4h.01"/></svg>`,
   person: `${SVG_DESK}<circle cx="8" cy="5.4" r="2.4"/><path d="M3.4 13.2c0-2.4 2-3.9 4.6-3.9s4.6 1.5 4.6 3.9"/></svg>`,
+  ribbon: `${SVG_DESK}<path d="M4.5 2.5h7v11L8 10.75 4.5 13.5Z"/></svg>`,
   lock: `${SVG_DESK}<rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>`,
 });
 

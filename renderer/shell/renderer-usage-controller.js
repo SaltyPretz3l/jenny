@@ -113,6 +113,11 @@
       });
     }
 
+    // A summary can outlive every turn of its chat, so a history without turns is not always empty.
+    function hasRetained() {
+      return Boolean(state.snapshot?.retention?.retained_turns) || utils.hasAuxiliary?.(state.snapshot?.cumulative) === true;
+    }
+
     function retainedCount() {
       const totals = scopeTotals();
       return Math.max(Number(totals.turn_count) || 0, 0);
@@ -143,7 +148,7 @@
         clear.disabled = true;
         clear.title = jt('usage.readOnlyTitle', 'Usage history is read-only.');
       }
-      if (clear && !state.snapshot?.retention?.retained_turns) clear.disabled = true;
+      if (clear && !hasRetained()) clear.disabled = true;
     }
 
     function paintRetention() {
@@ -294,11 +299,11 @@
       if (!state.snapshot) return;
       const available = state.snapshot.available !== false;
       if (dom.usageBadge) dom.usageBadge.textContent = available ? (state.snapshot.persistence?.durable ? jt('usage.localBadge', 'Local') : jt('usage.memoryBadge', 'Memory')) : jt('usage.unavailableBadge', 'Unavailable');
-      if (!available && !state.snapshot.retention?.retained_turns) {
+      if (!available && !hasRetained()) {
         paintNoData(jt('usage.unavailable', 'Usage data is unavailable.'));
         return;
       }
-      if (state.snapshot.retention?.retained_turns === 0) {
+      if (!hasRetained()) {
         paintEmpty();
         return;
       }
@@ -505,7 +510,7 @@
         if (!actionIsCurrent(actionEpoch)) return;
         if (saved?.canceled) return;
         if (!saved || saved.canceled !== false) throw new Error('save_failed');
-        setStatus(jt('usage.exportSuccess', 'Exported {count} turns.', { count: (result.rows || []).length }));
+        setStatus(jt('usage.exportSuccess', 'Exported {count} turns.', { count: result.rows.filter((row) => !row?.kind).length }));
       } catch (_error) {
         if (actionIsCurrent(actionEpoch)) {
           setStatus(jt('usage.exportFailed', 'Usage export could not be saved.'));

@@ -10,6 +10,7 @@ from typing import Any, Dict, Optional
 from sidecar.runtime.bounded_io import (
     BoundedIOError,
     iter_bounded_byte_lines,
+    iter_decoded_chunks,
     read_bounded_bytes,
 )
 
@@ -96,20 +97,18 @@ def register_response_cancel_callback(
 def iter_response_byte_chunks(response: Any) -> Any:
     """Yield response body bytes in arrival-sized chunks without buffering bursts.
 
-    Uses ``iter_bytes`` when the server compressed the response anyway (so
-    ``iter_raw`` would not yield raw compressed gibberish as empty SSE),
-    otherwise ``iter_raw(chunk_size=None)``, falling back to ``iter_lines()``
-    for lightweight test doubles.
+    Reads ``iter_raw(chunk_size=None)``, falling back to ``iter_lines()`` for
+    lightweight test doubles. A response the server compressed anyway is decoded
+    in bounded pieces, so the caller's byte caps hold while it expands.
     """
+    if getattr(response, "is_stream_consumed", False) is True:
+        return iter((response.content,))  # already read, and decoded, into memory
     headers = getattr(response, "headers", None)
     get_header = getattr(headers, "get", None)
     encoding = str(get_header("content-encoding") or "") if callable(get_header) else ""
-    iter_bytes = getattr(response, "iter_bytes", None)
-    if encoding.strip().lower() not in ("", "identity") and callable(iter_bytes):
-        return iter_bytes(chunk_size=None)
     iter_raw = getattr(response, "iter_raw", None)
     if callable(iter_raw):
-        return iter_raw(chunk_size=None)
+        return iter_decoded_chunks(iter_raw(chunk_size=None), encoding)
     return (
         f"{line}\n".encode("utf-8", errors="replace")
         for line in response.iter_lines()

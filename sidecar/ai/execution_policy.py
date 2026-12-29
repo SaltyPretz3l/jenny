@@ -36,6 +36,7 @@ DESKTOP_SANDBOX_ELECTRON_TOOL_NAMES: frozenset[str] = frozenset(
         "exit_plan_mode",
         "propose_command",
         "propose_session",
+        "propose_helper_merge",
         "complete_session_handoff",
         "run_command",
         # Read-only chat directory (owner, 2026-11-03): they execute nothing on
@@ -227,6 +228,7 @@ def desktop_tool_uses_electron_bridge(tool_name: str, config: Any = None) -> boo
         "exit_plan_mode",
         "propose_command",
         "propose_session",
+        "propose_helper_merge",
         "complete_session_handoff",
     }
 

@@ -14,6 +14,7 @@
     'model', 'provider', 'terminal_type', 'outcome', 'outcome_detail', 'duration_ms',
     'input_tokens', 'output_tokens', 'total_tokens', 'generation_tokens',
     'generation_duration_ms', 'ttft_ms', 'estimated', 'cost_source', 'cost_usd',
+    'kind', 'calls', 'unreported_calls', // set on helper-call and chat-summary rows (row 166)
   ]);
 
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
@@ -74,10 +75,13 @@
     return `${formatInteger(count)} ${Number(count) === 1 ? singular : (pluralForm || `${singular}s`)}`;
   }
 
-  // The spend surfaces show only for a scope with at least one estimated turn.
+  // The spend surfaces show only for a scope with an estimate: a turn's, a helper call's or a chat summary's.
   function hasSpend(totals) {
-    return finiteNumber(totals && totals.cost_coverage && totals.cost_coverage.estimated_cost_turns) > 0;
+    return finiteNumber(totals?.cost_coverage?.estimated_cost_turns) > 0 || finiteNumber(totals?.estimated_cost_usd) > 0;
   }
+
+  const hasAuxiliary = (totals) => ['helper', 'summary', 'assist']
+    .some((kind) => finiteNumber(totals?.auxiliary?.[kind]?.calls) > 0);
 
   function creditLine(credit) {
     const provider = credit.label || credit.instanceId;
@@ -93,7 +97,10 @@
   function buildSpendTileMarkup(totals, credits) {
     if (!hasSpend(totals)) return '';
     const list = Array.isArray(credits) ? credits : [];
-    let note = jt('usage.spend.listPrices', '{count} cloud turns · list prices', { count: formatInteger(totals.cost_coverage.estimated_cost_turns) });
+    const pricedTurns = finiteNumber(totals.cost_coverage?.estimated_cost_turns);
+    let note = pricedTurns
+      ? jt('usage.spend.listPrices', '{count} cloud turns · list prices', { count: formatInteger(pricedTurns) })
+      : jt('usage.spend.auxiliaryOnlyV2', 'helper calls, summaries and other small calls · list prices');
     let noteClass = '';
     let title = '';
     if (list.length) {
@@ -276,30 +283,59 @@
       + `<tbody data-usage-recent-body>${buildRecentRowsMarkup(inventory, rows, filteredEmpty)}</tbody></table>`;
   }
 
+  // Helper calls, chat summaries and assist calls (row 166): what is in the figures above, and what is missing from them.
+  function auxiliaryNotes(auxiliary) {
+    const notes = [];
+    const included = (bucket) => {
+      const tokens = formatInteger(bucket.total_tokens);
+      return finiteNumber(bucket.cost_usd) > 0
+        ? jt('usage.auxiliary.tokensAndCost', '{tokens} tokens, {cost}', { tokens, cost: formatCost(bucket.cost_usd) })
+        : jt('usage.auxiliary.tokens', '{tokens} tokens', { tokens });
+    };
+    const { helper = {}, summary = {}, assist = {} } = auxiliary;
+    if (finiteNumber(helper.calls) > finiteNumber(helper.unreported_calls)) notes.push(jt('usage.auxiliary.helpers', 'Includes helper calls: {amount}.', { amount: included(helper) }));
+    if (finiteNumber(summary.calls) > finiteNumber(summary.unreported_calls)) notes.push(jt('usage.auxiliary.summaries', 'Includes chat summaries: {amount}.', { amount: included(summary) }));
+    if (finiteNumber(assist.calls) > finiteNumber(assist.unreported_calls)) notes.push(jt('usage.auxiliary.assists', 'Includes suggestions, prompt improvements and commit messages: {amount}.', { amount: included(assist) }));
+    if (finiteNumber(helper.unreported_calls) + finiteNumber(summary.unreported_calls) + finiteNumber(assist.unreported_calls) > 0) {
+      notes.push(jt('usage.auxiliary.notReportedV2', 'Some helper calls, chat summaries or other small calls did not report their tokens, so they are not in these totals.'));
+    }
+    if (finiteNumber(auxiliary.cloud_unpriced_calls) > 0) {
+      notes.push(jt('usage.auxiliary.unpricedV2', 'Some helper calls, chat summaries or other small calls ran on a cloud model with no list price, so no spend is shown for them.'));
+    }
+    const since = new Date(auxiliary.missing_before || NaN);
+    if (Number.isFinite(since.getTime())) {
+      notes.push(jt('usage.auxiliary.missingBeforeV2', 'Some helper calls, chat summaries or other small calls from before {date} were not recorded.', {
+        date: since.toLocaleDateString(globalThis.jennyI18n?.tag?.(), { year: 'numeric', month: 'short', day: 'numeric' }),
+      }));
+    }
+    return notes;
+  }
+
   function buildFootnotesMarkup(totals, options) {
     const data = totals || {};
     const total = finiteNumber(data.turn_count);
-    if (!total) return '';
+    const auxiliary = data.auxiliary || {};
+    if (!total && !hasAuxiliary(data)) return '';
     const coverage = data.cost_coverage || {};
     const notes = [];
     const estimated = finiteNumber(data.estimated_turns);
     if (estimated) notes.push(jt('diagnostics.usage.estimatedTokenCounts', '{estimated} of {total} turns use estimated token counts.', { estimated: formatInteger(estimated), total: formatInteger(total) }));
     const unpriced = finiteNumber(coverage.cloud_unpriced_turns);
-    const helperNote = jt('usage.spend.helperNote', 'Helper calls and chat summaries are not counted yet.');
     if (hasSpend(data)) {
-      notes.push(`${jt('usage.spend.estimateNote', 'Spend is estimated from each model\u2019s list price, cache savings included. It is not your invoice.')} ${helperNote}`);
+      notes.push(jt('usage.spend.estimateNote', 'Spend is estimated from each model\u2019s list price, cache savings included. It is not your invoice.'));
       if (unpriced) notes.push(jt('usage.spend.unpricedNote', '{count} cloud turns have no list price, so they are not in the estimate.', { count: formatInteger(unpriced) }));
       if (options && options.sessionWindowLimited) notes.push(jt('usage.spend.windowLimited', 'Older turns of this chat are no longer kept, so this total may be low.'));
     } else if (unpriced) {
-      notes.push(`${jt('usage.spend.unpricedOnlyNote', '{count} cloud turns have no list price, so no spend is shown for them.', { count: formatInteger(unpriced) })} ${helperNote}`);
+      notes.push(jt('usage.spend.unpricedOnlyNote', '{count} cloud turns have no list price, so no spend is shown for them.', { count: formatInteger(unpriced) }));
     }
     if (finiteNumber(coverage.provider_reported_turns) > 0) {
       notes.push(jt('usage.spend.providerReported', 'Provider-reported spend: {spend} across {turns} turns.', { spend: formatCost(data.provider_cost_usd), turns: formatInteger(coverage.provider_reported_turns) }));
     }
-    // Only when every turn ran locally: a turn with no known provider is not claimed as free.
-    if (finiteNumber(coverage.local_zero_turns) === total) {
+    // Only when every turn and helper call ran locally: a turn with no known provider is not claimed as free.
+    if (total && finiteNumber(coverage.local_zero_turns) === total && !finiteNumber(auxiliary.cloud_calls)) {
       notes.push(jt('usage.spend.localOnly', 'All {count} turns ran on this PC, so there is nothing to pay.', { count: formatInteger(total) }));
     }
+    notes.push(...auxiliaryNotes(auxiliary));
     return notes.map((note) => `<div class="usage-footnote">${escapeHtml(note)}</div>`).join('');
   }
 
@@ -397,6 +433,7 @@
     formatTimestamp,
     formatCost,
     buildScopeMarkup,
+    hasAuxiliary,
     hasSpend,
     hasSpendByDay,
     buildSpendByDayMarkup,

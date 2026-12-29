@@ -11,6 +11,7 @@ import logging
 from typing import Any, Callable
 
 from sidecar.ai.container import BrainContainer
+from sidecar.ai.routing.auxiliary_usage import AuxiliaryUsageLedger, attach_auxiliary_usage
 from sidecar.protocol import COMMIT_GENERATE_MESSAGE_METHOD
 from sidecar.runtime.commit_message import (
     generate_commit_message,
@@ -69,12 +70,14 @@ def process_commit_method(  # noqa: PLR0913 -- uniform request-dispatch hook con
         return early
 
     diff = str(prepared.params.get("diff", ""))
+    ledger = AuxiliaryUsageLedger()
     message = generate_commit_message(
         brain_container,
         diff,
         logger,
         request_id=prepared.request_id,
         inference_admission=prepared.inference_admission,
+        usage_ledger=ledger,
     )
 
     # Deterministically report (no extra model call) when the staged diff
@@ -88,4 +91,6 @@ def process_commit_method(  # noqa: PLR0913 -- uniform request-dispatch hook con
         result_payload["omitted_files"] = truncation["omitted_files"]
         result_payload["total_files"] = truncation["total_files"]
 
-    return outcome(initialized, result_response(message_id, result_payload))
+    return attach_auxiliary_usage(
+        outcome(initialized, result_response(message_id, result_payload)), ledger
+    )

@@ -35,7 +35,7 @@ SMALL_WINDOW_DEFER_GROUPS: tuple[tuple[str, ...], ...] = (
     ("session_message", "conversation_open", "conversations_search", "conversations_recent"),
     ("create_artifact",),
     ("run_temp_script",),
-    ("delegate",),
+    ("delegate", "propose_helper_merge"),
     ("report_findings",),
     ("jenny_status",),
     ("propose_session", "propose_command", "propose_git_action", "suggest_next_step"),

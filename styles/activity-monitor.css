@@ -10,7 +10,7 @@
 .activity-group h3 { display:flex; justify-content:space-between; margin:0; padding:8px 0; color:var(--text-secondary); font-size:var(--font-size-caption); font-weight:600; }
 .activity-row { border-top:1px solid var(--border-subtle); padding:8px 0; }
 .activity-row-toggle { display:flex; align-items:flex-start; gap:8px; width:100%; padding:3px 0; border:0; text-align:start; color:var(--text-primary); background:transparent; font:inherit; cursor:pointer; }
-.activity-glyph { width:7px; height:7px; margin-top:6px; border-radius:50%; background:var(--text-tertiary); flex:none; }
+.activity-glyph { width:7px; height:7px; margin-top:6px; border-radius:50%; background:var(--text-decorative); flex:none; }
 .activity-row[data-activity-state="running"] .activity-glyph { background:var(--accent); }
 .activity-row[data-activity-state="attention"] .activity-glyph { background:var(--warning,#d8a337); }
 .activity-row-copy { min-width:0; flex:1; display:flex; flex-direction:column; gap:4px; overflow-wrap:anywhere; }
@@ -31,10 +31,10 @@
 .activity-open-button .needs-attention { color:var(--warning,#d8a337); }
 .activity-row-toggle:focus-visible, .activity-action:focus-visible { outline:2px solid var(--focus-outline); outline-offset:2px; }
 @media (max-width:719px) {
-  .chat-view > .chat-context-panel.activity-mode { display:flex; position:absolute; grid-column:auto; grid-row:auto; inset-block:0; inset-inline-end:0; width:min(360px,100%); min-width:0; max-width:100%; z-index:var(--z-overlay,30); box-shadow:var(--shadow-lg); }
+  .chat-view > .chat-context-panel.activity-mode { display:flex; position:absolute; grid-column:auto; grid-row:auto; inset-block:0; inset-inline-end:0; width:min(360px,100%); min-width:0; max-width:100%; z-index:var(--z-overlay,30); box-shadow:var(--shadow-float); }
   .activity-detail dl > div { grid-template-columns:1fr; gap:2px; }
 }
 
-.activity-row:has(.activity-detail) { background:var(--bg-elevated); }
-.activity-row[data-activity-state="cancelling"] .activity-glyph { background:transparent; border:1px solid var(--text-tertiary); }
+.activity-row:has(.activity-detail) { background:var(--bg-surface-2); }
+.activity-row[data-activity-state="cancelling"] .activity-glyph { background:transparent; border:1px solid var(--text-decorative); }
 .activity-notice[role="status"] { color:var(--warning,#d8a337); }

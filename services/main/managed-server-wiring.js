@@ -1,8 +1,8 @@
 'use strict';
 
 // Shared wiring for the managed GPU servers (llama-server, NInfer, Strata) and
-// the emergency sweep of every pid file those servers (and the embedding
-// server) keep. runtime-shutdown.js builds each manager with wireManagedServer
+// the emergency sweep of every pid file those servers, the embedding server
+// and kiwix-serve keep. runtime-shutdown.js builds each manager with wireManagedServer
 // and sweeps the registry on the synchronous quit path.
 
 const { ownsHelper } = require('../backend/local-subagent-engine');
@@ -11,6 +11,7 @@ const { withVramPreflight } = require('../backend/vram-load-preflight');
 const { PID_FILENAME: LLAMA_SERVER_PID_FILENAME, shutdownLlamaServerSync } = require('../llama-server-pidfile');
 const { NINFER_PID_FILENAME } = require('../ninfer-lifecycle');
 const { STRATA_PID_FILENAME } = require('../strata-lifecycle');
+const { KIWIX_PID_FILENAME } = require('../kiwix-lifecycle');
 const { PID_FILE_NAME: EMBEDDING_PID_FILENAME } = require('./embedding-server-manager');
 
 // Builds one managed server manager: the VRAM preflight around its lifecycle
@@ -122,6 +123,7 @@ const MANAGED_PID_FILES = Object.freeze([
   Object.freeze({ kind: 'ninfer', fileName: NINFER_PID_FILENAME }),
   Object.freeze({ kind: 'strata', fileName: STRATA_PID_FILENAME }),
   Object.freeze({ kind: 'embedding', fileName: EMBEDDING_PID_FILENAME }),
+  Object.freeze({ kind: 'kiwix', fileName: KIWIX_PID_FILENAME }),
 ]);
 
 // The emergency sweep: every managed pid file, whether or not its manager has

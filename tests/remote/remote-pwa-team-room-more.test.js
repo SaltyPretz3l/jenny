@@ -518,3 +518,32 @@ test('a row nobody here may answer has no guided answer either', async () => {
   const r = await approvalRoom({ ...APPROVAL, can_answer: false });
   assert.equal(whyButton(r), null);
 });
+
+// ---- edited, and whose PC ran a reply ----
+
+test('a project chat says which messages were edited and whose PC ran a reply, with a hostile name as text', async () => {
+  const messages = [
+    msg('u1', 'user', 'ask', { author_name: 'Ana', edited: true }),
+    msg('a1', 'assistant', 'one', { ran_on: { name: 'Ana', mine: true } }),
+    msg('a2', 'assistant', 'two', { ran_on: { name: '<img src=x>', mine: false } }),
+    msg('a3', 'assistant', 'three', { ran_on: { name: '', mine: false } }),
+    msg('a4', 'assistant', 'old'),
+    msg('u2', 'user', '', { author_name: 'Ana', kind: 'team_message', deleted: true, edited: true }),
+  ];
+  const r = await room(PROJECT_ROOM, { handlers: { 'team.project.conversation.snapshot': () => snapshot({ messages }) } });
+  const drawn = r.all('[data-role="msg"]');
+  assert.deepEqual(drawn.map((node) => node.querySelector('[data-role="edited"]')?.textContent || ''), ['edited', '', '', '', '', '']);
+  assert.deepEqual(drawn.map((node) => node.querySelector('[data-role="ran-on"]')?.textContent || ''),
+    ['', 'Ran on your PC', 'Ran on <img src=x>’s PC', 'Ran on a teammate’s PC', '', '']);
+  assert.equal(r.host.querySelector('img'), null);
+});
+
+test('a project side thread marks edited replies and keeps the root message’s facts', async () => {
+  const handlers = { 'team.project.thread.read': () => ({ thread: { replies: [{ reply_id: 'thr_1', author_name: 'Bob', text: 'side', edited: true }] } }) };
+  const r = await thread({
+    ...THREAD, kind: 'project', project_id: PROJECT, session_id: SESSION, root: { author: 'Ana', text: 'root', ran_on: { name: 'Ana', mine: false } },
+  }, { handlers });
+  const drawn = r.all('[data-role="msg"]');
+  assert.deepEqual(drawn.map((node) => Boolean(node.querySelector('[data-role="edited"]'))), [false, true]);
+  assert.equal(drawn[0].querySelector('[data-role="ran-on"]').textContent, 'Ran on Ana’s PC');
+});

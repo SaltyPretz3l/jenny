@@ -1,33 +1,9 @@
 /**
- * renderer/frames/html-artifact-frame-init.js — height/error relay for the
- * sandboxed executable-HTML artifact frame (HTML Artifact Preview).
- *
- * Unlike mermaid-frame-init.js (which receives its source over postMessage and
- * renders it), the executable artifact body IS the frame document (assembled
- * by the factory and served via a single-use jenny-artifact:// URL —
- * services/artifact-frame-protocol.js), so this init only reports: it posts
- * one {type:'rendered'} (or {type:'error'} when an uncaught artifact error
- * lands first) at document readiness, then streams {type:'height'} updates.
- * Post-settle errors are intentionally ignored — a rendered chart is not torn
- * down by a late async failure (the mermaid frame's renderSettled semantics).
- *
- * Transport contract: renderer-html-artifact-frame-utils.js inlines
- * initHtmlArtifactFrame into the document head via Function.prototype.toString()
- * — the frame's CSP is default-src 'none', so an external script file could
- * never load. initHtmlArtifactFrame therefore MUST stay fully self-contained:
- * no closure over module scope, only its own arguments plus window globals.
- * (tests/html-artifact-frame-init.test.js executes the stringified source in a
- * jsdom window to pin exactly that.)
- *
- * Security posture: the frame registers NO message listener — there is no
- * parent->frame command surface at all (stronger than the mermaid frame's
- * source guard). "Pointing" (options.pick, Team's Live tab, row 271) keeps that:
- * it is chosen when the document is built, never switched on by a message. In it
- * a click acts on nothing; it posts {type:'pick'} with what was clicked, as text
- * the artifact could forge, so the parent bounds it and only a person sends it.
- * Everything it posts targets '*' because a sandboxed frame
- * without allow-same-origin runs at an opaque origin that cannot be addressed
- * by a real origin (see renderer-mermaid-utils.js createMermaidFrame).
+ * renderer/frames/html-artifact-frame-init.js — height/error/pick relay for
+ * sandboxed HTML preview frames (staged jenny-artifact://, CSP default-src 'none').
+ * Inlined via Function.prototype.toString(): must stay self-contained (no outer
+ * closure). Registers NO message listener (no parent->frame command surface);
+ * options.pick is compiled at build time and posts bounded untrusted text/IDs.
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
@@ -38,7 +14,8 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
-  function initHtmlArtifactFrame(requestId, options) {
+  // `linkPick(el)`: what html-artifact-frame-source-pick.js adds to a pick, only where a source map came with the page.
+  function initHtmlArtifactFrame(requestId, options, linkPick) {
     var settled = false;
     var resizeObserver = null;
     var restoreY = options && typeof options.restoreScrollY === 'number' && options.restoreScrollY > 0
@@ -149,13 +126,14 @@
         parent = parent.parentElement;
       }
       var words = el.getAttribute('aria-label') || el.getAttribute('alt') || el.getAttribute('placeholder') || el.innerText || el.textContent;
-      return {
+      var out = {
         type: 'pick',
         requestId: requestId,
         element: cutText(nameOf(el), 80),
         inside: parent && parent !== document.body && parent !== document.documentElement ? cutText(nameOf(parent), 80) : '',
         text: cutText(words, 80),
       };
+      return typeof linkPick === 'function' ? Object.assign(out, linkPick(el)) : out;
     }
 
     function installPick() {

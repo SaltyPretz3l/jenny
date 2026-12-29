@@ -14,6 +14,8 @@ from unittest.mock import patch
 import pytest
 
 import sidecar.runtime.vllm_engine_support as vllm_support
+from sidecar.ai.engines.api_provider_anthropic_wire import build_tools as build_anthropic_tools
+from sidecar.ai.engines.ollama_metadata import build_tools_payload as build_ollama_tools
 from sidecar.runtime.vllm_engine_support import (
     _as_non_empty_string,
     _build_messages,
@@ -800,3 +802,25 @@ def test_provider_tool_parameters_merges_branch_requirements() -> None:
 
     assert flattened == {"type": "object", "properties": {"a": {}, "b": {}, "c": {}}, "required": ["a", "b", "c"]}
     assert vllm_support._provider_tool_parameters({"type": "object"}) == {"type": "object"}
+
+
+def test_arguments_only_a_branch_declares_reach_every_provider_that_drops_branches() -> None:
+    by_id = {"type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id"]}
+    by_name = {
+        "type": "object",
+        "properties": {"name": {"type": "string"}, "id": {"type": "string"}},
+        "required": ["name"],
+    }
+    tool = {"name": "lookup", "parameters": {"type": "object", "anyOf": [by_id, by_name]}}
+    expected = {
+        "id": {"anyOf": [{"type": "integer"}, {"type": "string"}]},
+        "name": {"type": "string"},
+    }
+
+    openai = vllm_support._build_tools_payload([tool])[0]["function"]["parameters"]
+    anthropic = build_anthropic_tools([tool])[0]["input_schema"]
+    ollama = build_ollama_tools([tool], compact=False)[0]["function"]["parameters"]
+
+    assert openai == {"type": "object", "properties": expected}
+    assert anthropic["properties"] == ollama["properties"] == expected
+    assert "properties" not in tool["parameters"]

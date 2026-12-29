@@ -12,6 +12,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections import deque
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from email.message import Message
 from typing import Any
@@ -35,6 +37,8 @@ def _default_tls_context() -> ssl.SSLContext:
 _MAX_URL_LENGTH = 8192
 _MAX_FETCH_BYTES_HARD = 1024 * 1024
 _MAX_REDIRECTS = 5
+_HTTP_PORT = 80
+_LOCAL_PORT_TIMEOUT_S = 0.3  # Windows takes two seconds to say that a port is closed
 _READ_CHUNK_BYTES = 64 * 1024
 _TIMEOUT_MESSAGE = "Web request timed out."
 # Use a browser-like user agent because sites block bot-identifying clients.
@@ -128,6 +132,18 @@ class WebRateLimiter:
             self._timestamps.append(now)
 
 
+def _parsed_web_url(url: str) -> tuple[urllib.parse.ParseResult, str]:
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in {"http", "https"}:
+        raise ValueError("Only http and https URLs are allowed.")
+    if parsed.username or parsed.password:
+        raise ValueError("URLs with embedded credentials are not allowed.")
+    host = str(parsed.hostname or "").strip()
+    if not host:
+        raise ValueError("URL must include a hostname.")
+    return parsed, host
+
+
 def validate_public_url(
     raw_url: str,
     *,
@@ -151,15 +167,7 @@ def validate_public_url(
     if len(url_str) > _MAX_URL_LENGTH:
         raise ValueError(f"URL exceeds maximum length of {_MAX_URL_LENGTH} characters.")
 
-    parsed = urllib.parse.urlparse(url_str)
-    if parsed.scheme not in {"http", "https"}:
-        raise ValueError("Only http and https URLs are allowed.")
-    if parsed.username or parsed.password:
-        raise ValueError("URLs with embedded credentials are not allowed.")
-    host = str(parsed.hostname or "").strip()
-    if not host:
-        raise ValueError("URL must include a hostname.")
-
+    parsed, host = _parsed_web_url(url_str)
     host_lower = host.lower()
     if host_lower in LOOPBACK_HOSTNAMES:
         if not (allow_private or allow_loopback):
@@ -170,24 +178,86 @@ def validate_public_url(
     if not allow_private and host_lower.endswith(".local"):
         raise PermissionError("Local network hostnames are blocked.")
 
+    port = parsed.port or (443 if parsed.scheme == "https" else _HTTP_PORT)
     try:
         literal = ipaddress.ip_address(host)
     except ValueError:
         literal = None
     if literal is not None:
-        if not address_allowed(
-            literal, allow_private=allow_private, allow_loopback=allow_loopback
-        ):
+        if not _allowed(literal, allow_private=allow_private, allow_loopback=allow_loopback):
             raise PermissionError("Private or local IP addresses are blocked.")
+        if not literal.is_loopback:
+            _refuse_way_back_here(parsed.scheme, port, number=True, allow_private=allow_private)
         return ValidatedUrl(url=parsed.geturl(), pinned_ip="")
 
-    port = parsed.port or (443 if parsed.scheme == "https" else 80)
     pinned_ip = _resolve_allowed_address(
         host, port, allow_private=allow_private, allow_loopback=allow_loopback, deadline=deadline
     )
+    _refuse_way_back_here(parsed.scheme, port, number=False, allow_private=allow_private)
     # Pinned under every flag, the private opt-in included: an unpinned connect
     # would resolve again, and a rebinding name could then reach cloud metadata.
     return ValidatedUrl(url=parsed.geturl(), pinned_ip=pinned_ip)
+
+
+def _own_addresses() -> list[str]:
+    """This PC's address on the network its traffic leaves by, which is where a router forwards a
+    port to. Sends nothing: a UDP connect only picks a route (JB-696)."""
+    found = []
+    for family, elsewhere in ((socket.AF_INET, "192.0.2.1"), (socket.AF_INET6, "2001:db8::1")):
+        try:
+            with socket.socket(family, socket.SOCK_DGRAM) as probe:
+                probe.connect((elsewhere, 9))
+                found.append(str(probe.getsockname()[0]))
+        except OSError:
+            continue  # no route there at all
+    return found
+
+
+def _listens_here(port: int) -> bool:
+    """Whether a program on this PC listens on *port*, if only on its network address."""
+
+    def answers(host: str) -> bool:
+        try:
+            with socket.create_connection((host, port), timeout=_LOCAL_PORT_TIMEOUT_S):
+                return True
+        except OSError:
+            return False
+
+    # All at once: Windows lets each closed port run into the timeout.
+    hosts = dict.fromkeys(("127.0.0.1", "::1", *_own_addresses()))
+    with ThreadPoolExecutor(max_workers=len(hosts)) as pool:
+        return any(list(pool.map(answers, hosts)))
+
+
+def _refuse_way_back_here(scheme: str, port: int, *, number: bool, allow_private: bool) -> None:
+    """The router's public address leads back to this PC where it forwards the port, and only the
+    router knows that address. So over plain http an address written as a number is refused on every
+    port that something here listens on, and a name on every one but 80, as in Jenny's browser
+    (JB-655, JB-669; ``services/browser-use/url-guard.js``). Over https the certificate decides."""
+    if allow_private or scheme != "http" or (port == _HTTP_PORT and not number):
+        return
+    if _listens_here(port):
+        raise PermissionError("Addresses that may lead back to this computer are blocked.")
+
+
+def _is_this_pc(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """Whether ``ip`` is an address of this PC, public ones included (JB-620). Sends nothing: a UDP
+    connect only picks a route, and the route to oneself starts at that very address."""
+    family = socket.AF_INET6 if isinstance(ip, ipaddress.IPv6Address) else socket.AF_INET
+    try:
+        with socket.socket(family, socket.SOCK_DGRAM) as probe:
+            probe.connect((str(ip), 9))
+            return ipaddress.ip_address(probe.getsockname()[0]) == ip
+    except (OSError, ValueError):
+        return False  # no route there at all
+
+
+def _allowed(
+    ip: ipaddress.IPv4Address | ipaddress.IPv6Address, *, allow_private: bool, allow_loopback: bool
+) -> bool:
+    if not address_allowed(ip, allow_private=allow_private, allow_loopback=allow_loopback):
+        return False
+    return allow_private or (allow_loopback and ip.is_loopback) or not _is_this_pc(ip)
 
 
 def _resolve_allowed_address(
@@ -216,7 +286,7 @@ def _resolve_allowed_address(
             ip = ipaddress.ip_address(addr_text)
         except ValueError:
             continue
-        if not address_allowed(ip, allow_private=allow_private, allow_loopback=allow_loopback):
+        if not _allowed(ip, allow_private=allow_private, allow_loopback=allow_loopback):
             raise PermissionError("Private or local IP addresses are blocked.")
         if not pinned_ip:
             pinned_ip = addr_text
@@ -499,6 +569,20 @@ def _open_url_once(
         raise
 
 
+def _require_known_redirect(url: str, allowed: Callable[[str], bool] | None) -> None:
+    if allowed is None:
+        return
+    try:
+        host = urllib.parse.urlsplit(url).hostname or ""
+    except ValueError:
+        host = ""
+    if not allowed(host):
+        raise RedirectBlockedError(
+            "This address redirects to another site, which the task and the web results so far do "
+            "not name. Find that site with web_search first, or name the address in your report."
+        )
+
+
 def read_url_response(
     validated: ValidatedUrl,
     *,
@@ -511,8 +595,12 @@ def read_url_response(
     data: bytes | None = None,
     headers: dict[str, str] | None = None,
     deadline: float | None = None,
+    redirect_allowed: Callable[[str], bool] | None = None,
 ) -> UrlReadResult:
-    """Fetch URL bytes with DNS pinning, redirect validation, and size limits."""
+    """Fetch URL bytes with DNS pinning, redirect validation, and size limits.
+
+    ``redirect_allowed`` answers for a redirect's host, before that host is looked up.
+    """
     if deadline is None:
         deadline = time.monotonic() + float(timeout_s)
     limit = min(_MAX_FETCH_BYTES_HARD, max(1024, int(max_bytes)))
@@ -562,6 +650,7 @@ def read_url_response(
             raise RedirectBlockedError(
                 "Redirect would resend a request body or unsafe method to another origin."
             )
+        _require_known_redirect(target_url, redirect_allowed)
         # Re-raise a rejected hop as a redirect-shaped failure so callers give it
         # the same non-retryable classification the first hop gets. The messages
         # stay host-free on purpose: unlike the first hop, this target comes from

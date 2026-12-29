@@ -15,6 +15,7 @@ function registerHomeIpcHandlers(ipcMainLike, {
   shellConfigService,
   homeAssistantService,
   projectNotesService,
+  projectRecapService = null,
   linkStatusService,
   calendarService,
   ipcAuthorization,
@@ -54,6 +55,19 @@ function registerHomeIpcHandlers(ipcMainLike, {
     'projectNotes.lease': (_, projectId, held) =>
       projectNotesService && typeof projectNotesService.lease === 'function'
         ? projectNotesService.lease(projectId, held)
+        : { ok: false, reason: 'unavailable' },
+    // Row 280: on-demand personal project recap (observed facts + optional summary).
+    'projectRecap.getFacts': (_, projectId) =>
+      projectRecapService && typeof projectRecapService.getFacts === 'function'
+        ? projectRecapService.getFacts(projectId)
+        : { ok: false, reason: 'unavailable' },
+    'projectRecap.summarize': (_, projectId, options) =>
+      projectRecapService && typeof projectRecapService.summarize === 'function'
+        ? projectRecapService.summarize(projectId, options)
+        : { ok: false, reason: 'unavailable' },
+    'projectRecap.cancelSummary': (_, requestId) =>
+      projectRecapService && typeof projectRecapService.cancelSummary === 'function'
+        ? projectRecapService.cancelSummary(requestId)
         : { ok: false, reason: 'unavailable' },
     'linkStatus.getState': () =>
       linkStatusService && typeof linkStatusService.getState === 'function'

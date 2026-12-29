@@ -16,6 +16,7 @@ const path = require('node:path');
 const { runGit, runGitStreamed } = require('../git-runner');
 const { removeTree } = require('../fs-remove-no-follow');
 const { createCheckoutGitExec, createReadOnlyGitExec } = require('../workspace-git-neutralize');
+const { wroteIgnored } = require('./helper-typed-edits');
 const { isSensitiveFilePath } = require('../tools/sensitive-paths');
 const { MAX_DIFF_HUNKS, MAX_DIFF_LINES, MAX_DIFF_LINE_CHARS } = require('../tools/structured-diff');
 
@@ -160,14 +161,17 @@ const listChanges = async (root, base) => [...(await trackedChanges(root, base))
 const ignoredOf = async root => splitNul(await git(root, ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory']))
   .filter(name => !isJennyState(name));
 
-/** `{ changed, files, commits, ignored }`: whether anything would be lost with the worktree. */
+/**
+ * `{ changed, files, commits, ignored }`: whether anything would be lost with the worktree. Ignored files alone are what
+ * its commands left behind, unless the helper wrote one itself or that is not known (row 286, D5).
+ */
 async function inspectWorktree(root, base) {
   const tracked = await trackedChanges(root, base);
   const files = tracked.filter(ours).length + (await untrackedOf(root)).length;
   const commits = Number.parseInt(await git(root, ['rev-list', '--count', `${base}..HEAD`]), 10) || 0;
-  const ignored = (await ignoredOf(root)).length;
+  const ignored = await ignoredOf(root);
   // JB-345: a tracked file under `.jenny` is the project's own. A merge leaves it behind, so the owner is told first.
-  return { changed: tracked.length > 0 || files > 0 || commits > 0 || ignored > 0, files, commits, ignored };
+  return { changed: tracked.length > 0 || files > 0 || commits > 0 || wroteIgnored(root, ignored), files, commits, ignored: ignored.length };
 }
 
 /** Whether `branch` is what is checked out in this worktree. */
@@ -237,7 +241,7 @@ function decodeText(bytes) {
 
 /** The worktree's edits as structured diffs, at most 200 files. A credential file is listed without its text. `ignored` counts
     files Git ignores: they are no edits and go with the worktree, like the tracked `.jenny` files `jennyFiles` counts.
-    `changes` is the plain list, for the merge. */
+    `changes` is the plain list, for the merge; `left` says the helper may have written such a file itself. */
 async function reviewWorktree(root, base) {
   checkBase(base);
   const streamed = await readGit(root, [...RAW_ARGS, '--patch-with-raw', '-U3', base, '--'],
@@ -246,7 +250,10 @@ async function reviewWorktree(root, base) {
   const { changes: diffed, rest, broken } = parseRaw(streamed.stdout);
   // A dirty submodule has no patch section: it is listed last, as shown in part.
   const changes = [...diffed, ...await dirtySubmodules(root, diffed)];
-  const sections = rest.split(/^(?=diff --git )/mu).filter(section => section.startsWith('diff --git '));
+  // Only a line feed ends a line of git's own: a file's text may hold a lone CR or U+2028 before these words.
+  const sections = rest.split(/(?:^|(?<=\n))(?=diff --git )/u).filter(section => section.startsWith('diff --git '));
+  // A file that git shows in two sections (now a link) would shift the rest: then none counts as shown.
+  const shifted = !streamed.truncated && sections.length !== diffed.length;
   const files = [];
   const describe = (change, body) => {
     const hidden = isSensitiveFilePath(change.path);
@@ -259,7 +266,7 @@ async function reviewWorktree(root, base) {
     const section = sections[index];
     const parsed = section === undefined ? { hunks: [], additions: 0, deletions: 0, truncated: true } : hunksOf(section);
     const cut = streamed.truncated && index >= sections.length - 1;
-    describe(change, { ...parsed, truncated: parsed.truncated || cut, binary: /^Binary files .* differ$/mu.test(section || '') });
+    describe(change, { ...parsed, truncated: parsed.truncated || cut || shifted, binary: /^Binary files .* differ$/mu.test(section || '') });
   });
   const untracked = await untrackedOf(root);
   let shown = 0;
@@ -273,8 +280,10 @@ async function reviewWorktree(root, base) {
     describe(change, text === null ? { hunks: [], additions: 0, deletions: 0, binary: true } : addedHunk(text));
   }
   const all = broken ? await listChanges(root, base) : [...changes.filter(ours), ...untracked];
-  return { files, total: all.length, truncated: broken || files.length < all.length, ignored: (await ignoredOf(root)).length,
-    jennyFiles: changes.filter(change => !ours(change)).length, changes: all };
+  const ignored = await ignoredOf(root);
+  const jennyFiles = changes.filter(change => !ours(change)).length;
+  return { files, total: all.length, truncated: broken || files.length < all.length, ignored: ignored.length, jennyFiles,
+    changes: all, left: jennyFiles > 0 || wroteIgnored(root, ignored) };
 }
 
 // ---------- merge ----------
@@ -307,8 +316,9 @@ function modeFor(change, projectMode) {
 const digestOf = rows => sha256(JSON.stringify(rows.map(({ change, after }) => [change.path, change.status, change.mode,
   after === null ? '' : sha256(after)]).sort((a, b) => (a[0] < b[0] ? -1 : 1))));
 // What a review could not show: credential files, files shown in part or not as text, and files past its limit.
-const unseenOf = ({ files, total }) => ({ hidden: files.filter(file => file.hidden).map(file => file.path),
-  partial: files.filter(file => file.binary || file.truncated).map(file => file.path), unlisted: total - files.length });
+// `left`: files of its own the merge leaves out, which go with the worktree.
+const unseenOf = ({ files, total, left }) => ({ hidden: files.filter(file => file.hidden).map(file => file.path),
+  partial: files.filter(file => file.binary || file.truncated).map(file => file.path), unlisted: total - files.length, left });
 
 // What to write for each change: `{ change, target, before, after }` (`after` null deletes), plus what the project
 // itself changed since `base` and what cannot be combined.
@@ -400,8 +410,8 @@ async function mergeWorktree(projectRoot, root, base, { digest, acceptUnseen = f
   const review = await reviewWorktree(root, base);
   const { writes, diverged, conflicts, files, digest: now } = await planMerge(projectRoot, root, review.changes);
   if (digest !== now) fail('review_outdated');
-  const { hidden, partial, unlisted } = unseenOf(review);
-  if (!acceptUnseen && (hidden.length || partial.length || unlisted)) fail('unseen_files');
+  const { hidden, partial, unlisted, left } = unseenOf(review);
+  if (!acceptUnseen && (hidden.length || partial.length || unlisted || left)) fail('unseen_files');
   if (conflicts.length) fail('conflict', { conflicts, diverged });
   const written = [];
   try {

@@ -381,6 +381,7 @@
       viewportDisposed = true;
       cancelLiveStreamingFollow();
       disposeCopyFeedback();
+      viewportRevealController.dispose();
       disposeViewportScheduling();
       disposeThinkingPanelWork();
       disposeComposerLayoutObserver();

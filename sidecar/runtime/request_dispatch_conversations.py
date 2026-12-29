@@ -55,7 +55,7 @@ MAX_PURGE_IDS = 500
 DEFAULT_SEARCH_LIMIT = 5
 MAX_SEARCH_LIMIT = 10
 # ``as_typed`` results are read by a person in a list, which takes more of them.
-MAX_AS_TYPED_LIMIT = 20
+MAX_AS_TYPED_LIMIT = 50
 DEFAULT_BUDGET_SECONDS = 1.5
 MIN_BUDGET_SECONDS = 0.1
 MAX_BUDGET_SECONDS = 5.0

@@ -15,6 +15,7 @@ from typing import Any, Callable, TypedDict
 from sidecar.ai.container import BrainContainer
 from sidecar.ai.engines.admitted import InferenceAdmissionError, InferenceAttemptContext
 from sidecar.ai.feature_flags import FEATURE_PROMPT_CACHE, is_feature_flag_enabled
+from sidecar.ai.routing.auxiliary_usage import AuxiliaryUsageLedger, counted_generate
 from sidecar.ai.routing.retry import (
     QUERY_SOURCE_BACKGROUND_CLASSIFIER,
     execute_with_provider_retry,
@@ -144,6 +145,7 @@ def generate_commit_message(  # noqa: PLR0913 -- keyword-only request ports
     request_id: str | None = None,
     inference_admission: Callable[[InferenceAttemptContext], Any] | None = None,
     cancel_handle: Any | None = None,
+    usage_ledger: AuxiliaryUsageLedger | None = None,
 ) -> str:
     """Generate a single Conventional Commit message from the staged diff.
 
@@ -183,7 +185,10 @@ def generate_commit_message(  # noqa: PLR0913 -- keyword-only request ports
 
     try:
         raw = execute_with_provider_retry(
-            operation=lambda context: stack.engine.generate(
+            operation=lambda context: counted_generate(
+                usage_ledger,
+                stack.engine,
+                stack.config,
                 prompt=user_message,
                 max_tokens=context.max_tokens,
                 temperature=_TEMPERATURE,

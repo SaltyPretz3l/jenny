@@ -107,6 +107,7 @@
     Object.freeze(['renderer/team/renderer-team-tickets.js', 'rendererTeamTickets']),
     Object.freeze(['renderer/team/renderer-team-tickets-mine.js', 'rendererTeamTicketsMine']),
     Object.freeze(['renderer/team/renderer-team-tab-view.js', 'rendererTeamTabView']),
+    Object.freeze(['renderer/team/renderer-team-bookmarks.js', 'rendererTeamBookmarks']), // private bookmarks, before both message menus
     Object.freeze(['renderer/team/renderer-team-message-actions.js', 'rendererTeamMessageActions']),
     Object.freeze(['renderer/team/renderer-team-files.js', 'rendererTeamFiles']),
     Object.freeze(['renderer/team/renderer-team-log-view.js', 'rendererTeamLogView']), // team chat polish: what both logs share, before the timeline and the conversation
@@ -260,6 +261,9 @@
     Object.freeze(['renderer/shell/renderer-settings-changed-log.js', 'rendererSettingsChangedLog']),
     Object.freeze(['renderer/shell/renderer-settings-changed-section.js', 'rendererSettingsChangedSection']),
     Object.freeze(['renderer/shell/renderer-settings-changed-page.js', 'rendererSettingsChangedPage']),
+    // Settings > Usage: the Settings shell creates its controller once this group has loaded.
+    Object.freeze(['renderer/shell/renderer-usage-markup-utils.js', 'rendererUsageMarkupUtils']),
+    Object.freeze(['renderer/shell/renderer-usage-controller.js', 'rendererUsageController']),
     // Settings integrations.
     Object.freeze(['renderer/shell/renderer-settings-command-sandbox.js', 'rendererSettingsCommandSandboxUtils']),
     Object.freeze(['renderer/shell/renderer-settings-conversation-transfer.js', 'rendererSettingsConversationTransfer']),
@@ -267,6 +271,7 @@
     Object.freeze(['renderer/shell/renderer-settings-api-providers-view.js', 'rendererSettingsApiProvidersView']),
     Object.freeze(['renderer/shell/renderer-settings-api-providers.js', 'rendererSettingsApiProviders']),
     Object.freeze(['renderer/shell/renderer-settings-pdf-addon.js', 'rendererSettingsPdfAddonUtils']),
+    Object.freeze(['renderer/shell/renderer-settings-offline-wikipedia.js', 'rendererSettingsOfflineWikipediaUtils']),
     Object.freeze(['renderer/shell/renderer-settings-cli-path.js', 'rendererSettingsCliPath']),
     // Models ▸ Engines and providers: the services table and its shared Manage drawer. Owners resolve it at call time.
     Object.freeze(['renderer/shell/model-library/model-library-services.js', 'modelLibraryServices']),

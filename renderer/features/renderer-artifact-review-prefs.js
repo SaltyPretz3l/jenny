@@ -45,6 +45,7 @@
     // `subagents`: the loader and saver never carry the mode, so a restart cannot
     // reopen the rail.
     if (raw === 'notes') return 'notes';
+    if (raw === 'project_recap') return 'project_recap'; // row 280: personal project Recap rail
     // The browser panel (renderer-browser-use-panel.js). Renderer-local too: its page never outlives the app.
     if (raw === 'browser') return 'browser';
     if (raw === 'live') return 'live'; // row 197: the Live tab

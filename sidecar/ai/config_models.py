@@ -228,6 +228,16 @@ class ConversationIndexConfig:
 
 
 @dataclass(frozen=True)
+class WikipediaConfig:
+    """Validated ``wikipedia`` block (row 288); ``None`` on RuntimeConfig when off."""
+
+    base_url: str
+    book: str
+    edition: str
+    wiki_host: str
+
+
+@dataclass(frozen=True)
 class RuntimeConfig:
     engine_type: str = "mock"
     model: str = "mock-v1"
@@ -386,6 +396,9 @@ class RuntimeConfig:
     # Semantic catalog index settings; the embedder key arrives as the
     # ``semantic_catalog_api_key`` secret and lives only inside this object.
     semantic_catalog: SemanticCatalogConfig | None = None
+    # Offline Wikipedia (row 288): loopback kiwix-serve settings; None when off/not ready.
+    tools_wikipedia_enabled: bool = False
+    wikipedia: WikipediaConfig | None = None
     # Derived past-chat index (conversations_search); Electron sends the path.
     conversation_index: ConversationIndexConfig | None = None
     tool_policy_snapshot: ToolPolicySnapshot | None = None

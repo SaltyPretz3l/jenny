@@ -565,6 +565,9 @@ function createBackgroundJobTracker({
   // Read-only: a chat's finished jobs with the root captured at registration, so deleting the chat can remove their output.
   const getSessionJobRoots = (sessionId) => finishedJobs(String(sessionId || '').trim()).map((job) => ({ jobId: job.jobId, workspaceRoot: job.workspaceRoot }));
 
+  // Read-only, every chat: the roots commands still run in, so a worktree is not removed under one.
+  const getRunningJobRoots = () => Array.from(jobs.values()).filter(isLive).map((job) => ({ jobId: job.jobId, workspaceRoot: job.workspaceRoot }));
+
   // The chat is deleted: its commands leave the record, and its finished jobs the list.
   function forgetSession(sessionId) {
     const wanted = String(sessionId || '').trim();
@@ -624,6 +627,7 @@ function createBackgroundJobTracker({
     getSessionJobs,
     getRunningSessionJobs: (sessionId) => listRunningSessionJobs(jobs, sessionId, lookupStartTime),
     getSessionJobRoots,
+    getRunningJobRoots,
     forgetSession,
     holdRecord: () => record?.hold(), // quitting starts: what it ends stays in the record
     readOutput,

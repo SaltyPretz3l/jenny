@@ -90,6 +90,17 @@ test('the preview comes from the stream message state.pendingStreams names, then
   assert.equal('preview' in sent[2], false, 'an empty reply sends no preview');
 });
 
+test('the preview is plain text: no fence, rule, heading or emphasis marks', () => {
+  const { controller, sent } = setup();
+  const content = '```js\n---\n## **Done**: see [the plan](https://example.test) and `a_b.js`\nmore';
+  controller.onTerminal(terminal('complete', { streamId: 'stream-11', content }));
+  assert.equal(sent[0].preview, 'Done: see the plan and a_b.js');
+
+  const started = performance.now();
+  controller.onTerminal(terminal('complete', { streamId: 'stream-12', content: '['.repeat(200_000) }));
+  assert.ok(performance.now() - started < 1000, 'a hostile first line is cut before it is read');
+});
+
 test('an errored turn becomes a failures candidate with the message clipped to 120', () => {
   const { controller, sent } = setup();
   controller.onTerminal(terminal('error', { message: 'E'.repeat(200) }));

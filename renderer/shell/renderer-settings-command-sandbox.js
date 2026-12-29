@@ -151,7 +151,7 @@
     }
     if (reason === 'sandbox_workspace_required') return jt('settings.commandSandbox.workspaceRequired', 'Configure a tools workspace before running a command.');
     if (reason.startsWith('snapshot_')) return jt('settings.commandSandbox.snapshotRejected', 'The workspace copy was rejected. Use an ordinary local directory without links or special files, stop concurrent changes, then Retry.');
-    if (reason === 'sandbox_wait_for_active_chats') return jt('settings.commandSandbox.waitForActiveChats', 'Wait for running chats and commands to finish, then try again.');
+    if (reason === 'sandbox_wait_for_active_chats') return jt('settings.commandSandbox.waitForActiveWork', 'Wait for running chats and commands to finish, and answer any waiting approval, then try again.');
     if (reason === 'sandbox_busy') return jt('settings.commandSandbox.busyOrWaiting', 'A command is running in the sandbox or waits for your answer in a chat. Try again after that.');
     if (reason === 'sandbox_settings_invalid') return jt('settings.commandSandbox.settingsInvalid', 'That choice is not available right now.');
     return '';

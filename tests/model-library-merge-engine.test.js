@@ -153,6 +153,21 @@ test('projects Ollama and local GGUF availability with Ollama selected by defaul
   assert.equal(byTag.get('vllm-only:7b').engines.ollama.available, false);
 });
 
+test('a scanned GGUF Ollama does not have runs on llama-server with the managed server off, set to it before or not', () => {
+  for (const perModel of [{}, { 'solo-9b': { engine: 'llama-server', tag: 'solo-9b', modelPath: 'C:\\models\\solo.gguf' } }]) {
+    const { cards } = mergeLibrary({
+      installed: [{ id: 'solo-9b', engine_type: 'openai-compatible' }, { id: 'both:7b', engine_type: 'ollama' }],
+      ollamaTags: [{ name: 'both:7b' }],
+      managed: { enabled: false, perModel },
+      localGgufs: [{ tag: 'solo-9b', source: 'library', dir: 'C:\\models', mainGguf: 'solo.gguf' }],
+    });
+    const solo = cards.find((card) => card.tag.startsWith('solo-9b'));
+    assert.equal(solo.selectedEngine, 'llama-server');
+    assert.equal(solo.engines.ollama.available, false);
+    assert.equal(cards.find((card) => card.tag === 'both:7b').selectedEngine, 'ollama');
+  }
+});
+
 test('per-model llama-server MTP selection uses persisted path and charges family headroom', () => {
   const result = mergeLibrary({
     recommendations: [recommendation(0, { pullTag: 'gemma4:12b' })],

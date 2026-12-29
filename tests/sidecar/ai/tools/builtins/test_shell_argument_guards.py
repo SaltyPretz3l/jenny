@@ -15,6 +15,7 @@ from sidecar.ai.tools.builtins import (
     shell_words,
 )
 from sidecar.ai.tools.builtins.shell_argument_guards import sed_guard
+from sidecar.ai.tools.builtins.shell_path_sensitive import expand_posix_braces
 from sidecar.ai.tools.builtins.shell_security import (
     CommandVerdict,
     classify_command,
@@ -143,6 +144,15 @@ def test_a_deletion_is_seen_as_cmd_reads_it(
 )
 def test_a_word_that_only_names_a_deletion_is_not_one(platform: str, command: str) -> None:
     assert find_destructive_executable(command) is None, command
+
+
+@pytest.mark.parametrize(("value", "written"), [
+    ("{01..03}", "01 02 03"), ("x{1..03}", "x01 x02 x03"), ("{-01..2}", "-01 000 001 002"), ("{+01..2}", "1 2"),
+    ("{-0..2}", "0 1 2"), ("{1..-02}", "001 000 -01 -02"), ("{0..10..5}", "0 5 10"), ("{001..200}", "001 200"),
+])
+def test_a_padded_brace_sequence_is_written_out_as_bash_does(value: str, written: str) -> None:
+    """JB-609: checked against bash 5.3; a range too long to write out answers with its ends."""
+    assert expand_posix_braces(value) == written.split()
 
 
 @pytest.fixture

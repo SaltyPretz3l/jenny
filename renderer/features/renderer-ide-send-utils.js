@@ -26,6 +26,16 @@
     return '`'.repeat(Math.max(3, longest + 1));
   }
 
+  // Text from a page as one code span on one line, whatever backticks it holds (JB-702).
+  function codeSpan(value) {
+    const text = String(value || '').replace(/\s+/g, ' ').trim();
+    const runs = new Set((text.match(/`+/g) || []).map((run) => run.length));
+    let ticks = 1;
+    while (runs.has(ticks)) ticks += 1;
+    const pad = text.startsWith('`') || text.endsWith('`') ? ' ' : '';
+    return `${'`'.repeat(ticks)}${pad}${text}${pad}${'`'.repeat(ticks)}`;
+  }
+
   // Dedupes a git-blame `lines` array (one entry per blamed line) down to the
   // unique commits that last touched the range, preserving first-seen order.
   // Each blame line is { sha, shortSha, author, dateISO, summary } from the
@@ -146,7 +156,50 @@
     ].join('\n');
   }
 
+  function buildPreviewElementChangeText(payload) {
+    const path = String(payload?.path || '').trim();
+    if (!path) return '';
+    const startLine = Number(payload.startLine) || 0;
+    const endLine = Number(payload.endLine) || startLine;
+    const lineSuffix = startLine
+      ? (endLine > startLine
+        ? jt('ide.send.previewLineRange', ' (lines {start}-{end})', { start: startLine, end: endLine })
+        : jt('ide.send.previewSingleLine', ' (line {line})', { line: startLine }))
+      : '';
+    const element = String(payload.element || payload.tag || '').trim();
+    const labelText = String(payload.text || '').trim();
+    const instruction = String(payload.instruction || '').trim();
+    const snippet = String(payload.snippet || '').replace(/\r\n/g, '\n').trim();
+    const cssRules = Array.isArray(payload.cssRules) ? payload.cssRules : [];
+    const targetName = element ? codeSpan(element) : jt('ide.send.previewElementWord', 'element');
+    // The page wrote this, not the user, and the message says so.
+    const labelPart = labelText ? jt('ide.send.previewElementLabel', ' (labelled {text} on the page)', { text: codeSpan(labelText) }) : '';
+    const lines = [
+      instruction || jt('ide.send.previewChangeDefault', 'Update this preview element:'),
+      '',
+      jt('ide.send.previewTargetLine', 'Target element: {target}{label} in {path}{lines}', {
+        target: targetName, label: labelPart, path: codeSpan(path), lines: lineSuffix,
+      }),
+    ];
+    if (snippet) {
+      const fence = fenceFor(snippet);
+      lines.push(fence + 'html', snippet, fence);
+    }
+    if (cssRules.length > 0) {
+      lines.push('', jt('ide.send.previewMatchedCss', 'Matched CSS rules:'));
+      for (const rule of cssRules.slice(0, 3)) {
+        if (!rule || !rule.file) continue;
+        const loc = rule.startLine ? `${rule.file}:${rule.startLine}` : rule.file;
+        lines.push(`- ${codeSpan(loc)} (${codeSpan(rule.selector)})`);
+      }
+    }
+    return `${lines.join('\n')}\n`;
+  }
+
   function buildSendToJennyText(payload) {
+    if (payload?.kind === 'preview_element_change') {
+      return buildPreviewElementChangeText(payload);
+    }
     if (payload?.kind === 'file_map_query') {
       const question = String(payload.question || '').trim();
       if (!question) {
@@ -191,6 +244,7 @@
     const {
       handleCreateSession = noopAsync,
       setActiveView = noop,
+      openDockedChat = null,
       syncComposerInputHeight = noop,
       renderComposerState = noop,
       renderAll = noop,
@@ -220,10 +274,11 @@
           return false;
         }
       }
-      // Switching away from Workspace may reparent (or rebuild) the composer
-      // when the IDE chat dock is enabled. Complete that render before writing
-      // or focusing so the prefill lands in the live, editable textarea.
-      setActiveView('chat');
+      // D2 A (Row 284): keep Workspace active with docked Chat beside Preview when requested and available.
+      const stayedDocked = payload?.preferDockedChat === true && typeof openDockedChat === 'function' && openDockedChat() === true;
+      if (!stayedDocked) {
+        setActiveView('chat');
+      }
       renderAll();
       const chatInput = getChatInput() || initialChatInput;
       // Append below any draft already in the composer instead of clobbering

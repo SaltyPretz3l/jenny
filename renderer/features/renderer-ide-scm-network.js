@@ -84,9 +84,10 @@
   }
 
   // A branch name may legally hold shell characters, and this line is made to be pasted.
-  // No quoting is safe in every shell, so an unusual name gets no command to copy.
+  // No quoting is safe in every shell, so an unusual name gets no command to copy. Nor does one that
+  // Git would read as an option: `--upload-pack` runs a program (JB-678).
   function mergeCommand(remote, branch) {
-    return [remote, branch].every((name) => /^[\w./-]+$/.test(name)) ? ['git', 'pull', '--no-rebase', remote, branch].join(' ') : '';
+    return [remote, branch].every((name) => /^(?!-)[\w./-]+$/.test(name)) ? ['git', 'pull', '--no-rebase', remote, branch].join(' ') : '';
   }
 
   // The files a pull would have touched: how many, the first by name, and the rest counted.

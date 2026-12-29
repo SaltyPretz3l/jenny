@@ -53,6 +53,7 @@ const PASSTHROUGH_SUBMISSION_REASONS = new Set([
 function submissionRefusalReason(error) {
   /* The invoked skill is not in this chat's catalog (local-engine-requests). */
   if (error?.code === 'SKILL_NOT_AVAILABLE') return 'skill_not_available';
+  if (error?.code === 'FORCE_LOCAL_UNUSABLE') return 'force_local_unusable';
   /* The durable run store latched read-only (store.js `_setReadOnly`). */
   if (error?.code === 'store_read_only') return 'runtime_store_read_only';
   /* `_assertSubmissionOpen` throws plain Errors whose MESSAGE is the code. */

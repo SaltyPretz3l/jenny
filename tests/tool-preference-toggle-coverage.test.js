@@ -26,10 +26,11 @@ test('the always-on tool surface matches the reviewed literal contract', () => {
   assert.deepEqual([...ALWAYS_ON_TOOL_NAMES].sort(), [
     'ask_user', 'suggest_next_step', 'exit_plan_mode', 'todo_write', 'todo_read', 'operation_status', 'jenny_status',
     'tool_search', 'load_skill', 'connections_list',
-    'memory', 'propose_git_action', 'propose_command', 'propose_session', 'complete_session_handoff',
+    'memory', 'propose_git_action', 'propose_command', 'propose_session', 'propose_helper_merge', 'complete_session_handoff',
     'session_message', 'message_helper', 'jenny_help',
     'conversations_recent', 'conversation_open', 'conversations_search',
     'recall_tool_output',
+    'wiki_search', 'wiki_read',
   ].sort());
 });
 

@@ -129,6 +129,7 @@
     const files = filesModule.createFiles({ teamId, channelId, scroll, ctx, onChange: () => update({ type: 'files' }) });
 
     const line = () => chat.timeline(teamId, channelId);
+    const sendAgain = jenny().createChannelAgain({ chat, teamId, channelId, ctx, call: writes.call, messageById: (id) => line().list.find((m) => m.id === id), redraw: () => update({ type: 'acts' }) });
     // A log that is not laid out (the list screen under 720 px) measures 0 and is never "at the bottom".
     const laidOut = () => scroll.clientHeight > 0;
     const atBottom = view.atBottom;
@@ -219,7 +220,8 @@
         const html = message.deleted ? '' : body(message.id, rows.bodyKey(message), names, rows.spokenText(message), message.mentions);
         const part = acts.parts(message, related.get(message.id) || [], c, { seen: message.id === seenId });
         const fresh = threadNew.get(message.id) || 0;
-        const jennyAfter = jenny().afterFor(message, c, { frame: jenny().heldFrame(chat, teamId, channelId, message.id) });
+        const frame = jenny().heldFrame(chat, teamId, channelId, message.id);
+        const jennyAfter = jenny().afterFor(message, c, { frame, again: sendAgain.html(message, c, frame) });
         const block = files.row(message, c); // built again only when its signature changed
         items.push({ key: 'msg:' + message.id, kind: 'msg', message, first, body: html, files: block.html, pending: '', edit: part.edit, chips: part.chips, pin: part.pin, facts: part.facts, foot: part.foot, acts: part.acts, fresh, after: (part.after || '') + (jennyAfter.html || ''), versionsOpen: part.versionsOpen,
           sig: part.sig === 'edit' ? 'edit' : [message.rev, first, author.name, author.former, author.avatarKey || '', deletedBy, message.edited_at, message.reply_count, message.last_reply_at, fresh, names, part.sig, block.sig, jennyAfter.sig].join('|') });
@@ -398,7 +400,7 @@
     }
 
     function onClick(event) {
-      if (jenny().pulseClick(event, ctx())) return; // a milestone's chat link
+      if (jenny().pulseClick(event, ctx()) || sendAgain.press(event)) return; // a milestone's chat link, or Send again
       const target = event.target && event.target.closest ? event.target.closest('[data-team-timeline], [data-team-tab-action="retry-history"]') : null;
       if (!target) return;
       if (target.dataset.teamTabAction === 'retry-history') {

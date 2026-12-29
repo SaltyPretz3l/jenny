@@ -20,6 +20,7 @@ const { createRemoteChatWorkAdapter } = require('./remote-chat-work-adapter');
 const { createRemoteAppAdapters } = require('./remote-app-adapters');
 const { createRemotePersonalAdapter, projectAppearance } = require('./remote-personal-adapter');
 const { createRemoteSearchAdapter } = require('./remote-search-adapter');
+const { createRemoteBookmarksAdapter } = require('./remote-bookmarks-adapter');
 const { createRemoteCodeAdapters } = require('./remote-code-adapters');
 const { createRemoteAssets } = require('./remote-assets');
 const { createRemoteCommandRouter } = require('./remote-command-router');
@@ -111,6 +112,7 @@ function createRemoteRuntime({
     getAppearance: () => appearance,
   });
   const search = createRemoteSearchAdapter({ backendService, sessionAccess, projectRows: personal.projectRows });
+  const bookmarks = createRemoteBookmarksAdapter({ backendService, sessionAccess });
   const code = createRemoteCodeAdapters({ backendService, sessionAccess, assets, isFilesEnabled, onRightsLost });
   const alerts = createRemoteAlerts({
     notify: (input) => push.notify(input),
@@ -137,6 +139,8 @@ function createRemoteRuntime({
     handlers: {
       ...personal.handlers,
       ...search.handlers,
+      ...bookmarks.handlers,
+      'sessions.snapshot': bookmarks.withMarks(personal.handlers['sessions.snapshot']),
       ...code.handlers,
       ...turns.handlers,
       ...queue.handlers,
@@ -222,7 +226,7 @@ function createRemoteRuntime({
 
   async function close() {
     sever();
-    await server.close();
+    await Promise.all([server.close(), code.idle()]);
     eventBus.dispose();
     assets.dispose();
     await teamProxy.idle();

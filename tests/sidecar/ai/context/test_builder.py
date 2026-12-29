@@ -999,6 +999,7 @@ def test_context_builder_renders_availability_conditioned_delegation_contract(tm
     assert "## Delegation" in prompt
     assert "one context-heavy read-only investigation" in prompt
     assert "The harness owns child budgets, permissions" in prompt
+    assert "run tests and other commands" in prompt and "without a shell" not in prompt
     assert "`tool_observed` evidence as tool provenance" in prompt
 
 

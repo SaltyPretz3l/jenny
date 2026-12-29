@@ -5,15 +5,17 @@ Must not import ``tool_execution`` because the hub imports this module.
 
 from __future__ import annotations
 
+import os
 import posixpath
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
+from sidecar.ai.execution_policy import BUILTIN_MCP_SERVER_NAME
 from sidecar.ai.routing.propose_live_suggestions import live_suggestion_arguments
 from sidecar.ai.routing.route_policy_runtime import writes_shared_folder
 from sidecar.ai.tools import plan_artifact_policy as _plan_artifact_policy
-from sidecar.ai.tools.contracts import canonicalize_tool_arguments
+from sidecar.ai.tools.contracts import ToolExecutionFailure, canonicalize_tool_arguments
 from sidecar.ai.tools.plan_artifact_policy import (
     PLAN_ARTIFACT_WRITE_ARG,
     is_plan_artifact_write_eligible,
@@ -259,6 +261,45 @@ def inject_expected_read_snapshot(
         **tool_arguments,
         "expected_read_snapshot": dict(snapshot),
     }
+
+
+_MAY_SETTLE_OVERWRITE = frozenset({"read_file", "delete_file", "move_file", "run_command"})
+
+
+def refuse_unread_overwrite(
+    loop: Any, call: ToolCallRequest, earlier_calls: Sequence[ToolCallRequest]
+) -> None:
+    """Raise write_file's own refusal before its card: no answer could let the write through.
+
+    Passes when a call earlier in the same round may still read, move or remove the file. A read
+    trimmed from the history is refused here although the tool server may still hold its snapshot
+    (another process): the model reads the file again.
+    """
+    if call.tool_id != "write_file" or "expected_read_snapshot" in call.arguments:
+        return
+    if any(earlier.tool_id in _MAY_SETTLE_OVERWRITE for earlier in earlier_calls):
+        return
+    from sidecar.ai.tools.builtins.file_state import require_full_read_snapshot
+    from sidecar.ai.tools.workspace import WorkspaceGuard
+
+    descriptor = getattr(loop.tool_contract.entry(call.tool_id), "descriptor", None)
+    if getattr(descriptor, "server_name", "") != BUILTIN_MCP_SERVER_NAME:
+        return  # another server's tool of that name has its own rules
+    context = getattr(loop.request_context, "execution_context", None)
+    raw_path = effective_mutation_path_arg(call.tool_id, call.arguments)
+    path = normalize_snapshot_lookup_path(loop.kernel, raw_path, execution_context=context)
+    root = _workspace_root(loop.kernel, context)
+    if path is None or not root:
+        return
+    # Compared as the tool server compares them: on Windows, letter case does not matter.
+    if os.path.normcase(path) in {os.path.normcase(read) for read in loop.read_snapshot_cache}:
+        return
+    try:
+        exists = WorkspaceGuard(root).resolve_write_path(str(raw_path)).is_file()
+    except (OSError, ToolExecutionFailure):
+        return  # the tool itself says what is wrong with the path
+    if exists:
+        require_full_read_snapshot(None, relative_path=path, action="writing")
 
 
 def split_visible_execution_arguments(

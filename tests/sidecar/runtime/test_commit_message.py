@@ -8,7 +8,9 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from sidecar.ai.engines.api_provider_anthropic import ApiProviderAnthropicEngine
 from sidecar.ai.routing.retry import QUERY_SOURCE_BACKGROUND_CLASSIFIER
+from sidecar.ai.tools.models import GenerationResult, GenerationUsage
 from sidecar.protocol import API_VERSION
 from sidecar.runtime import request_dispatch_commit as dispatch_mod
 from sidecar.runtime.commit_message import (
@@ -336,3 +338,34 @@ def test_process_commit_method_no_truncation_keys_for_small_diff() -> None:
     )
     assert result.response["result"]["message"] == "feat: small"
     assert "truncated" not in result.response["result"]
+
+
+def test_a_paid_commit_message_reports_its_usage() -> None:
+    # The real cloud engine's generate(), with only its transport stubbed.
+    engine = ApiProviderAnthropicEngine.__new__(ApiProviderAnthropicEngine)
+    engine.generate_with_tools = lambda **_kwargs: GenerationResult(
+        content="feat: counted",
+        finish_reason="stop",
+        usage=GenerationUsage(
+            input_tokens=40, output_tokens=5, total_tokens=45,
+            provider="api-provider", model="api-provider/anth/claude-haiku-5-5",
+        ),
+    )
+    container = MagicMock()
+    container.stack.engine = engine
+    container.stack.config = SimpleNamespace(
+        engine_type="api-provider", model="api-provider/anth/claude-haiku-5-5", feature_flags={}
+    )
+    result = process_commit_method(
+        "commit.generate_message",
+        1,
+        {"accept_version": API_VERSION, "diff": "diff --git a/x b/x\n+one line"},
+        True,
+        container,
+        logging.getLogger("test"),
+    ).response["result"]
+    assert result["message"] == "feat: counted"
+    [row] = result["auxiliary_usage"]
+    assert (row["kind"], row["calls"], row["unreported_calls"], row["total_tokens"]) == (
+        "assist", 1, 0, 45,
+    )

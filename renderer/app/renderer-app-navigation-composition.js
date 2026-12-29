@@ -12,6 +12,8 @@
  * before they exist throws exactly as the inline code did).
  */
 (function (root) {
+  const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
+
   function createNavigationComposition(ctx) {
   /* sidebarController */
   const sidebarController = ctx.sidebarControllerUtils.createSidebarController?.({
@@ -50,6 +52,7 @@
       ctx.window.rendererTopNavShellController = null;
     }
   });
+  const messageJump = ctx.window.rendererChatCitationJumpUtils || null;
   const chatsPanelController = (ctx.window.rendererChatsPanel || {}).createChatsPanelController?.({
     state: ctx.state, documentRef: ctx.document, windowRef: ctx.window,
     dom: { conversationGroups: ctx.conversationGroups, conversationCount: ctx.conversationCount, searchInput: ctx.searchInput,
@@ -59,6 +62,7 @@
     callbacks: { newChat: () => ctx.document.getElementById('newChatButton')?.click?.(),
       appendClientLog: (...a) => ctx.appendClientLog(...a), getProjectSwitcher: (...a) => ctx.getProjectSwitcher(...a),
       showToastMessage: (...a) => ctx.showToastMessage(...a),
+      openSessionAtMessage: (...a) => { Promise.resolve(messageJump?.openSessionAtMessage(...a)).catch((error) => ctx.showSessionActionError(error, jt('shell.events.sessionActionFailed', 'Session Action Failed'))); },
       afterRenderSessions: (...a) => renderWorkspaceSidebarBadges(...a) },
   }) || null;
   const { renderSessions = ctx.noop,
@@ -118,6 +122,13 @@
     renderWorkspaceChrome = ctx.noop,
     handleWorkspaceShortcut = ctx.noop,
   } = workspaceSessionCoordinator;
+  // Row 278: a search result, and a memory's source, open their chat at the message.
+  messageJump?.configureMessageOpener({
+    openSession: async (sessionId) => { await activateWorkspaceSession(sessionId); ctx.setActiveView('chat'); ctx.renderAll(); },
+    onMissing: () => ctx.showToastMessage(jt('imageViewer.messageGone', 'That message is no longer in this chat.'), { tone: 'info', dedupeKey: 'chat:message-gone' }),
+    setTimer: (fn, ms) => ctx.window.setTimeout(fn, ms),
+  });
+  ctx.registerRendererCleanup(() => messageJump?.configureMessageOpener(null));
   // Split view: a tab close another pane still shows closes that pane (the store already blanked it).
   const withPaneTabRule = (fn) => async (...args) => { const next = await fn(...args); ctx.paneLayoutController?.closePanesWithoutTab?.(ctx.state.workspace?.openSessionIds); return next; };
   const closeWorkspaceSession = withPaneTabRule(closeWorkspaceSessionBase);

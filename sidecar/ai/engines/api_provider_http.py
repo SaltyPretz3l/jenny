@@ -30,6 +30,7 @@ import re
 import threading
 from typing import Any
 
+from sidecar.ai.engines.http_utils import iter_response_byte_chunks
 from sidecar.ai.engines.provider_http import (
     ProviderHttpError,
     classify_http_response_error,
@@ -73,7 +74,7 @@ def _overflow_body(response: Any, status: int) -> dict[str, Any] | None:
         return None
     try:
         raw = b""
-        for chunk in response.iter_bytes():
+        for chunk in iter_response_byte_chunks(response):
             raw += chunk
             if len(raw) >= _OVERFLOW_BODY_LIMIT:
                 break

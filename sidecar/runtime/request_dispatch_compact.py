@@ -31,7 +31,7 @@ session and never against another session's.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from sidecar.ai.config import resolve_effective_max_tokens
@@ -55,6 +55,7 @@ from sidecar.ai.feature_flags import (
     FEATURE_PROMPT_CACHE,
     is_feature_flag_enabled,
 )
+from sidecar.ai.routing.auxiliary_usage import AuxiliaryUsageLedger, attach_auxiliary_usage
 from sidecar.ai.routing.loop_runtime import LoopRuntime
 from sidecar.protocol import CHAT_COMPACT_METHOD, CONTEXT_COMPACTED_METHOD
 from sidecar.runtime.chat_helpers import notification_context
@@ -90,6 +91,7 @@ class _CompactRequestContext:
     session_id: str | None
     request_id: str
     inference_admission: Any | None
+    usage_ledger: AuxiliaryUsageLedger = field(default_factory=AuxiliaryUsageLedger)
 
 
 def _error_result(
@@ -175,18 +177,17 @@ def process_compact_method(  # noqa: PLR0913 -- uniform dispatch hook contract
     if early is not None or prepared is None:
         return early
 
-    return _process_compact_request(
-        _CompactRequestContext(
-            initialized=initialized,
-            message_id=message_id,
-            params=prepared.params,
-            brain_container=brain_container,
-            logger=logger,
-            session_id=prepared.session_id,
-            request_id=prepared.request_id or "manual_compact_unknown",
-            inference_admission=prepared.inference_admission,
-        )
+    context = _CompactRequestContext(
+        initialized=initialized,
+        message_id=message_id,
+        params=prepared.params,
+        brain_container=brain_container,
+        logger=logger,
+        session_id=prepared.session_id,
+        request_id=prepared.request_id or "manual_compact_unknown",
+        inference_admission=prepared.inference_admission,
     )
+    return attach_auxiliary_usage(_process_compact_request(context), context.usage_ledger)
 
 
 def _process_compact_request(context: _CompactRequestContext) -> ProcessOutcome:
@@ -394,6 +395,7 @@ def _run_manual_compaction(
                 request_id=context.request_id,
                 session_id=str(context.session_id or ""),
                 inference_admission=context.inference_admission,
+                auxiliary_ledger=context.usage_ledger,
             ),
         )
         # Manual requests carry no live system preamble: the figures count the

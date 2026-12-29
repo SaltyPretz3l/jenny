@@ -540,6 +540,11 @@
   color: var(--text-primary);
 }
 
+/* Tools > Offline Wikipedia (renderer/shell/renderer-settings-offline-wikipedia.js). */
+.wikipedia-settings-sub-block {
+  padding-inline-start: var(--space-10);
+}
+
 /* Row 38 item 2 (variant A): the ChatGPT row's paste fallback. The browser
    blocked the localhost callback; the user pastes the redirect address into
    the same row. One field, one button, one help line; no modal. */
@@ -566,8 +571,8 @@
   min-height: 30px;
   padding: var(--space-2) var(--space-5);
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius);
-  background: var(--surface-input);
+  border-radius: var(--radius-sm);
+  background: var(--surface-input-background);
   color: var(--text-primary);
   font-family: var(--font-family-mono);
   font-size: var(--font-size-footnote);
@@ -584,7 +589,7 @@
 }
 
 .cloud-models-paste[data-state="error"] .cloud-models-paste-field .inv-text-field-control {
-  border-color: color-mix(in srgb, var(--error) 55%, var(--border-strong));
+  border-color: color-mix(in srgb, var(--state-danger) 55%, var(--border-strong));
 }
 
 .cloud-models-paste-help {

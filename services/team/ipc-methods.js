@@ -113,6 +113,7 @@ const {
 // Version 2 invites (slice 5-3) reach 489 characters; the parser refuses anything past 512 before decoding.
 const MAX_INVITE = 512;
 const { CONTROL } = require('./answer-rules');
+const { isName: bookmarkName, isPlace: bookmarkPlace, isStamp: bookmarkStamp, isTarget: bookmarkTarget } = require('./team-bookmarks');
 
 const inviteText = (value) => typeof value === 'string' && value.length >= 1 && value.length <= MAX_INVITE
   && !CONTROL.test(value);
@@ -430,6 +431,10 @@ const METHODS = Object.freeze({
   // Row 175 F6: the member's unsent conversation box text, kept on this PC only (services/team/project-drafts.js); '' clears it.
   projectDraftGet: { fields: { ...CONVERSATION } },
   projectDraftSet: { fields: { ...CONVERSATION, text: draftBody } },
+  // The member's private bookmarks, kept on this PC only (services/team/team-bookmarks.js).
+  bookmarksList: { fields: {} },
+  bookmarkSet: { fields: { ...TEAM, target: bookmarkTarget, on: boolean, name: bookmarkName, excerpt: bookmarkName, place: bookmarkPlace,
+    message_at: bookmarkStamp, created_at: bookmarkStamp }, optional: ['name', 'excerpt', 'place', 'message_at', 'created_at'] },
   // Slice 6-5: model sharing (services/team/model-ipc.js, team-models.js).
   ...MODEL_METHODS,
   ...BOARD_METHODS,
@@ -448,7 +453,7 @@ const METHODS = Object.freeze({
 
 // Methods that may be called with no payload (nothing, `null` or `{}`).
 const EMPTY_PAYLOAD_METHODS = new Set(['status', 'hostStop', 'hostStatus', 'hostReconnectCode', 'shareStatus', 'hostInventory',
-  'hostRestorePick', 'hostSummary', 'hostOpenFolder']);
+  'hostRestorePick', 'hostSummary', 'hostOpenFolder', 'bookmarksList']);
 
 const { HOST_OPERATIONS, chatOperations, projectOperations } = require('./ipc-methods-operations'); // row 236 W4.2: the host operation each method sends
 const CHAT_OPERATIONS = chatOperations({ BRAIN });
@@ -467,6 +472,7 @@ const RECONNECT_METHODS = Object.freeze(['teamReconnectCode', 'hostReconnectCode
 // Slice 4e: sharing this PC's GPU (local) and the team's GPUs (one host operation each, pool-view.js).
 const SHARE_METHODS = Object.freeze(['shareStatus', 'shareSet', 'sharePause', 'shareStop', 'shareOllamaModels']);
 const PROJECT_DRAFT_METHODS = Object.freeze(['projectDraftGet', 'projectDraftSet']); // row 175 F6: local, no host operation
+const BOOKMARK_METHODS = Object.freeze(['bookmarksList', 'bookmarkSet']); // local, no host operation
 const POOL_OPERATIONS = Object.freeze({ gpuList: 'team.node.list', gpuUse: 'team.pool.usage', teamModelSet: 'team.pool.model.set' });
 const PROJECT_OPERATIONS = projectOperations({ IMPORT, BRAIN, CHANGES, HUB, APPROVALS, TICKETS });
 /** { ok: true, value } with exactly the allowed fields, or { ok: false }. */
@@ -499,7 +505,7 @@ function hostParams(value) {
 }
 
 module.exports = {
-  CHAT_LOCAL_METHODS, CHAT_OPERATIONS, HOST_METHODS, HOST_OPERATIONS, LIFECYCLE_METHODS, LOCAL_METHODS, METHODS, POOL_OPERATIONS, RECONNECT_METHODS,
+  BOOKMARK_METHODS, CHAT_LOCAL_METHODS, CHAT_OPERATIONS, HOST_METHODS, HOST_OPERATIONS, LIFECYCLE_METHODS, LOCAL_METHODS, METHODS, POOL_OPERATIONS, RECONNECT_METHODS,
   BOARD_OPERATIONS, MODEL_OPERATIONS, PROJECT_DRAFT_METHODS, PROJECT_OPERATIONS, SHARE_METHODS, hostParams, isBoardMethod, isChatMethod, isModelMethod,
   validatePayload,
 };

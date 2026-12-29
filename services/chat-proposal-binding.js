@@ -200,6 +200,14 @@ function commonDrift(stored, current) {
   return null;
 }
 
+/** Whether the chat is still in the project, folder and authority the proposal was made in. Same answers as below. */
+function recheckCommonBinding(record, { backendService } = {}) {
+  if (!record?.binding || typeof record.source_session_id !== 'string') return { ok: false, cause_code: 'binding_missing' };
+  const common = captureCommonBinding({ backendService, sessionId: record.source_session_id });
+  if (!common.ok) return { ok: false, cause_code: recheckCause(common) };
+  return commonDrift(record.binding, common.binding) || { ok: true };
+}
+
 /**
  * Recapture a Git binding and compare it with the stored one. `{ok:true}` only when the root,
  * authority revision, ref, HEAD and every selected-path fingerprint are unchanged; otherwise
@@ -212,10 +220,8 @@ async function recheckGitBinding(record, { backendService, signal = null, budget
   if (!stored?.git || !storedPaths || typeof record?.source_session_id !== 'string') {
     return { ok: false, cause_code: 'binding_missing' };
   }
-  const common = captureCommonBinding({ backendService, sessionId: record.source_session_id });
-  if (!common.ok) return { ok: false, cause_code: recheckCause(common) };
-  const drift = commonDrift(stored, common.binding);
-  if (drift) return drift;
+  const common = recheckCommonBinding(record, { backendService });
+  if (!common.ok) return common;
   const recaptured = await captureGitProposalBinding({
     backendService, sessionId: record.source_session_id, paths: storedPaths, signal, budget, now, fs, path,
   });
@@ -247,10 +253,8 @@ async function recheckCommandBinding(record, {
   if (sha256Hex(Buffer.from(command, 'utf8')) !== stored.command.command_sha256) {
     return { ok: false, cause_code: 'command_changed' };
   }
-  const common = captureCommonBinding({ backendService, sessionId: record.source_session_id });
-  if (!common.ok) return { ok: false, cause_code: recheckCause(common) };
-  const drift = commonDrift(stored, common.binding);
-  if (drift) return drift;
+  const common = recheckCommonBinding(record, { backendService });
+  if (!common.ok) return common;
   const recaptured = await captureCommandProposalBinding({
     backendService, sessionId: record.source_session_id, cwd: stored.command.cwd, command, platform, fs, path,
   });
@@ -277,6 +281,7 @@ module.exports = {
   captureGitProposalBinding,
   commandSandboxWorkspace,
   recheckCommandBinding,
+  recheckCommonBinding,
   recheckGitBinding,
   shellForBackend,
 };

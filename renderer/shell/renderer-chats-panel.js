@@ -33,7 +33,10 @@
   var modelUi = globalThis.rendererChatsPanelModel || require('./renderer-chats-panel-model');
   var PAGE_SIZE = modelUi.PAGE_SIZE;
   var MAX_VISIBLE = modelUi.MAX_VISIBLE;
-  var SEARCH_LIMIT = modelUi.SEARCH_LIMIT;
+  var SEARCH_QUERY_MIN = 2;
+  var SEARCH_QUERY_MAX = 200; // what sessions.searchMessages takes
+  var SEARCH_MODULE_SRC = 'renderer/shell/renderer-chats-panel-search.js';
+  var RESULT_BUTTONS = '[data-session-open], [data-message-open]';
   var buildChatsViewModel = modelUi.buildChatsViewModel;
   var projectsUi = globalThis.rendererChatsPanelProjects || require('./renderer-chats-panel-projects');
 
@@ -68,6 +71,18 @@
     var staleWhileHidden = false;
     var sizeObserver = null;
     var lastNodes = new Map();
+    // Row 278: matches inside messages come from a module loaded on the first search. `wideKey` names the
+    // view whose outside matches were asked for; `beforeSearch` is the list to go back to afterwards.
+    var messageSearch = null;
+    var messageSearchLoad = null;
+    var wideKey = '';
+    var beforeSearch = null;
+    var restoreTop = null;
+    // Row 278: the Bookmarks tab, loaded when it is first chosen.
+    var bookmarkUi = windowRef.rendererChatMessageActionBindings;
+    var bookmarks = null;
+    var bookmarksTab = null;
+    var bookmarksLoad = null;
     // Mounted rows whose linked children are folded: the only rows a runtime pass repaints.
     var collapsedParentIds = [];
     var treeChains = new Map();
@@ -91,7 +106,8 @@
       showToastMessage: callbacks.showToastMessage,
     });
     var rows = rowsUi.createRows({
-      state: state, documentRef: documentRef, windowRef: windowRef, actionButton: actionButton, dom: dom, projectsCtl: projectsCtl,
+      state: state, documentRef: documentRef, windowRef: windowRef, actionButton: actionButton, dom: dom, projectsCtl: projectsCtl, projectName: projectFilterName,
+      bookmarkRow: function (item, tabStop, setRowMarkup) { return bookmarksTab.ensureRow(item, tabStop, setRowMarkup); },
     });
     var rowById = rows.rowById;
     var getVisibleSessionElements = rows.getVisibleSessionElements;
@@ -108,6 +124,7 @@
       isCurrentWorkspaceProject: isCurrentWorkspaceProject,
       getRow: function getRow(sessionId) { return rowById.get(sessionId); },
       setRovingSession: setRovingSession,
+      bookmarksOn: bookmarksOn,
       // Row 251: main offers "New project from a folder" (desktop only; not the hosted browser or Remote Control).
       canCreateProject: function () {
         var projects = windowRef.jennyShell && windowRef.jennyShell.projects;
@@ -115,8 +132,7 @@
       },
     });
     var renderScopeControl = chrome.renderScopeControl;
-    var renderEmpty = chrome.renderEmpty;
-    var renderPagination = chrome.renderPagination;
+    var renderTail = chrome.renderTail;
     var tailKey = chrome.tailKey;
 
     function nowMs() {
@@ -125,7 +141,35 @@
         : Date.now();
     }
 
+    function bookmarksOn() { return Boolean(bookmarkUi && bookmarkUi.bookmarksEnabled(state)); }
+
+    // The Bookmarks tab (row 278) gives way to a search, and is back when the box is cleared.
+    function bookmarksOpen() { return Boolean(state.ui && state.ui.sidebarBookmarks === true && !currentQuery() && bookmarksOn()); }
+
+    function loadBookmarksTab() {
+      loadSearchStyles(); // a bookmark is drawn as a search result
+      bookmarksLoad = bookmarksLoad || bookmarkUi.loadBookmarks(windowRef).then(function (module) {
+        if (disposed) return;
+        bookmarks = module;
+        bookmarksTab = module.createTab({
+          state: state, windowRef: windowRef, documentRef: documentRef, actionButton: actionButton,
+          contextMenu: deps.inventory && deps.inventory.contextMenu || windowRef.inventoryContextMenu,
+          titleEditor: windowRef.inventoryInlineTitleEditor, showToastMessage: callbacks.showToastMessage, render: function () { scheduleRender(); },
+        });
+        bookmarksTab.refresh();
+        scheduleRender();
+      }).catch(function (error) {
+        bookmarksLoad = null;
+        callbacks.appendClientLog && callbacks.appendClientLog('WARN', 'sessions.bookmarks_load_failed', { message: String(error && error.message || error).slice(0, 120) });
+      });
+    }
+
+    function handleBookmarkEvent(event) {
+      if (bookmarksTab) bookmarksTab.handleEvent(event);
+    }
+
     function currentScope() {
+      if (bookmarksOpen()) return 'bookmarks';
       return state.ui && state.ui.sidebarArchivedView === true ? 'archived' : 'recent';
     }
 
@@ -229,7 +273,62 @@
       else windowRef.clearTimeout && windowRef.clearTimeout(id);
     }
 
+    function currentQuery() {
+      return treeUi.normalizeInline(dom.searchInput && dom.searchInput.value).slice(0, SEARCH_QUERY_MAX);
+    }
+
+    function viewKey() { return JSON.stringify([currentQuery(), currentProjectFilter(), currentScope()]); }
+
+    // On the box's first focus, so the results are styled by the time there are any.
+    function loadSearchStyles() { windowRef.stylesheetLoaderUtils?.ensureGroup('chats-search'); }
+
+    function loadMessageSearch(bridge) {
+      var ready = function () { return Boolean(windowRef.rendererChatsPanelSearch); };
+      messageSearchLoad = messageSearchLoad || Promise.resolve(ready() || windowRef.scriptLoaderUtils?.ensureScript?.({ src: SEARCH_MODULE_SRC, isReady: ready }))
+        .catch(function () { return false; })
+        .then(function (loaded) {
+          if (disposed) return;
+          messageSearch = loaded ? windowRef.rendererChatsPanelSearch.createMessageSearch({
+            search: function (query) { return bridge.searchMessages(query); },
+            onAnswer: function () { scheduleRender(); },
+            setTimer: function (fn, ms) { return windowRef.setTimeout(fn, ms); },
+            clearTimer: function (id) { windowRef.clearTimeout(id); },
+          }) : { ask: function () { return { status: 'not_ready' }; }, clear: function () { messageSearch = messageSearchLoad = null; } };
+          scheduleRender();
+        });
+    }
+
+    /** What the view model needs to know about messages for the query on screen; null when there is none. */
+    function askMessages(projectId) {
+      var query = currentQuery();
+      if (wideKey !== viewKey()) wideKey = ''; // asked for this view only, not for the next time it comes round
+      if (query.length < SEARCH_QUERY_MIN) {
+        if (messageSearch) messageSearch.clear();
+        return query ? { status: 'names', wide: Boolean(wideKey) } : null;
+      }
+      var bridge = windowRef.jennyShell && windowRef.jennyShell.sessions;
+      var answer = { status: 'pending' };
+      if (!bridge || typeof bridge.searchMessages !== 'function') answer = { status: 'off' };
+      else if (messageSearch) answer = messageSearch.ask(query, projectId);
+      else loadMessageSearch(bridge);
+      return Object.assign({ wide: Boolean(wideKey) }, answer);
+    }
+
     function buildModel(runtime) {
+      var projectId = reconcileProjectFilter();
+      var model = buildChatsModel(runtime, projectId);
+      if (!bookmarksOpen()) return model;
+      if (!bookmarks) {
+        loadBookmarksTab();
+        return Object.assign(model, { scope: 'bookmarks', groups: [], visibleSessions: [], nodes: new Map(), hasMore: false, capped: false, emptyKind: '', spoken: '' });
+      }
+      return bookmarks.buildModel(model, {
+        sessions: state.sessions, pendingDeleteIds: pendingDeleteIds(), projectId: projectId, projectName: projectFilterName(projectId),
+        primaryHidden: state.features?.featureFlags?.primary_chat === false, visibleLimit: visibleLimit,
+      });
+    }
+
+    function buildChatsModel(runtime, projectId) {
       return buildChatsViewModel({
         ...projectsCtl.modelOptions(),
         runtimeState: runtime.stateOf,
@@ -237,8 +336,9 @@
         sessions: state.sessions,
         pendingDeleteIds: pendingDeleteIds(),
         scope: currentScope(),
-        projectId: reconcileProjectFilter(),
-        query: dom.searchInput && dom.searchInput.value,
+        projectId: projectId,
+        query: currentQuery(),
+        messages: askMessages(projectId),
         visibleLimit: visibleLimit,
         primaryChatEnabled: state.features?.featureFlags?.primary_chat !== false,
       });
@@ -248,7 +348,7 @@
     // its project's shown page, open the project that far once (a later collapse is respected).
     function revealActive(model, runtime) {
       var activeId = String(state.currentSessionId || '');
-      if (!activeId || activeId === revealedActiveId || model.query) return model;
+      if (!activeId || activeId === revealedActiveId || model.query || model.scope === 'bookmarks') return model;
       if (model.visibleSessions.some(function (session) { return session.id === activeId; })) {
         revealedActiveId = activeId;
         return model;
@@ -259,6 +359,14 @@
       if (!placement) return model;
       revealedActiveId = activeId;
       return projectsCtl.reveal(placement.projectId, placement.roots) ? buildModel(runtime) : model;
+    }
+
+    /** Said once per settled query: nothing while messages have not answered. */
+    function searchStatus(model) {
+      if (model.messageStatus === 'pending') return '';
+      return model.messageStatus === 'ok'
+        ? jt('sidebar.chats.search.status', '{names} chat names, {messages} messages', { names: model.visibleCount, messages: model.hitCount })
+        : jt('sidebar.chats.showingMatches', 'Showing {visible} of {total} matching chats.', { visible: model.visibleCount, total: model.matchedCount });
     }
 
     function renderNow() {
@@ -298,15 +406,21 @@
         return node && node.hasChildren && !node.expanded;
       }).map(function (session) { return session.id; });
       projectsCtl.afterModel(model);
-      renderEmpty(model);
-      renderPagination(model);
+      renderTail(model);
       if (tailKey() !== tailBefore) moved = true;
       // Nothing moved or changed height: leave scrollTop alone and skip the forced layout of a re-measure.
-      if (moved || scrollPolicy === SCROLL_RESET) restoreScrollAnchor(scrollAnchor, scrollPolicy);
+      if (restoreTop !== null) dom.conversationGroups.scrollTop = restoreTop;
+      else if (moved || scrollPolicy === SCROLL_RESET) {
+        if (model.query) scrollAnchor.atBottom = false; // results grow downwards: stay with the rows being read
+        restoreScrollAnchor(scrollAnchor, scrollPolicy);
+      }
+      restoreTop = null;
       if (dom.status) {
-        dom.status.textContent = model.query
-          ? jt('sidebar.chats.showingMatches', 'Showing {visible} of {total} matching chats.', { visible: model.visibleCount, total: model.matchedCount })
+        var spoken = typeof model.spoken === 'string' ? model.spoken : model.query
+          ? searchStatus(model)
           : (model.scope === 'archived' ? jt('sidebar.chats.showingArchived', 'Showing {visible} of {total} archived chats.', { visible: model.visibleCount, total: model.scopeTotal }) : jt('sidebar.chats.showingRecent', 'Showing {visible} of {total} recent chats.', { visible: model.visibleCount, total: model.scopeTotal }));
+        // The region is polite: the same words written again would be spoken again.
+        if (dom.status.textContent !== spoken) dom.status.textContent = spoken;
       }
       callbacks.afterRenderSessions && callbacks.afterRenderSessions(
         model.visibleSessions.map(function (session) { return rowById.get(session.id); }),
@@ -334,7 +448,17 @@
 
     function scheduleRender(options) {
       if (disposed) return;
-      if (options && options.resetLimit === true) visibleLimit = PAGE_SIZE;
+      if (options && options.resetLimit === true) {
+        if (!currentQuery() && beforeSearch) {
+          visibleLimit = beforeSearch.limit;
+          restoreTop = beforeSearch.top;
+          beforeSearch = null;
+        } else {
+          if (currentQuery() && !beforeSearch) beforeSearch = { limit: visibleLimit, top: dom.conversationGroups ? dom.conversationGroups.scrollTop : 0 };
+          visibleLimit = PAGE_SIZE;
+          restoreTop = null;
+        }
+      }
       if (options && (options.scrollPolicy === SCROLL_RESET || options.resetLimit === true)) {
         pendingScrollPolicy = SCROLL_RESET;
       }
@@ -370,6 +494,8 @@
 
     /** Back to the first page everywhere (date list and every project), list scrolled to the top. */
     function resetPaging() {
+      beforeSearch = beforeSearch && currentQuery() ? { limit: PAGE_SIZE, top: 0 } : null;
+      restoreTop = null;
       visibleLimit = PAGE_SIZE;
       projectsCtl.resetLimits();
       scheduleRender({ scrollPolicy: SCROLL_RESET });
@@ -377,7 +503,14 @@
 
     function setScope(scope) {
       var archived = scope === 'archived';
-      if (state.ui) state.ui.sidebarArchivedView = archived;
+      if (state.ui) {
+        state.ui.sidebarArchivedView = archived;
+        state.ui.sidebarBookmarks = scope === 'bookmarks';
+      }
+      if (scope === 'bookmarks') {
+        if (dom.searchInput) dom.searchInput.value = '';
+        if (bookmarksTab) bookmarksTab.refresh();
+      }
       resetPaging();
       callbacks.appendClientLog && callbacks.appendClientLog('INFO', 'sessions.archived_view_toggled', { visible: archived });
     }
@@ -436,7 +569,7 @@
     }
 
     function loadMore() {
-      visibleLimit = Math.min(visibleLimit + PAGE_SIZE, MAX_VISIBLE);
+      visibleLimit = bookmarksOpen() ? visibleLimit + PAGE_SIZE : Math.min(visibleLimit + PAGE_SIZE, MAX_VISIBLE);
       scheduleRender();
     }
 
@@ -444,6 +577,7 @@
     function clearFilters(archived) {
       if (state.ui) {
         state.ui.sidebarArchivedView = archived;
+        state.ui.sidebarBookmarks = false;
         state.ui.chatsProjectFilter = '';
       }
       if (dom.searchInput) dom.searchInput.value = '';
@@ -485,7 +619,25 @@
       projectsCtl.patchTones(runtime.stateOf);
     }
 
+    /** Adds what matches outside the filter to the two groups; focus goes to the first row that brings. */
+    function showElsewhere() {
+      var known = new Set(dom.conversationGroups.querySelectorAll(RESULT_BUTTONS));
+      wideKey = viewKey();
+      renderNow();
+      focusQuiet(Array.from(dom.conversationGroups.querySelectorAll(RESULT_BUTTONS)).find(function (button) { return !known.has(button); }));
+    }
+
     function handlePanelClick(event) {
+      if (bookmarksTab && bookmarksTab.handleEvent(event)) return;
+      var message = event.target && event.target.closest && event.target.closest('[data-message-open]');
+      if (message) {
+        callbacks.openSessionAtMessage && callbacks.openSessionAtMessage(message.dataset.messageSession, message.dataset.messageOpen);
+        return;
+      }
+      if (event.target && event.target.closest && event.target.closest('[data-chats-elsewhere] button')) {
+        showElsewhere();
+        return;
+      }
       if (projectsCtl.handleClick(event)) return;
       var toggle = event.target && event.target.closest && event.target.closest('[data-session-toggle]');
       if (toggle && dom.conversationGroups.contains(toggle)) {
@@ -514,17 +666,21 @@
 
     function dispose() {
       disposed = true;
+      if (messageSearch) messageSearch.clear();
+      if (bookmarksTab) bookmarksTab.dispose();
       if (stopFirstChat) stopFirstChat();
       if (scheduledFrame) cancelFrame(scheduledFrame);
       scheduledFrame = 0;
       if (sizeObserver) sizeObserver.disconnect();
       sizeObserver = null;
+      dom.searchInput && dom.searchInput.removeEventListener('focus', loadSearchStyles);
       dom.scopeSlot && dom.scopeSlot.removeEventListener('inv-segmented-change', handleScopeChange);
       dom.scopeSlot && dom.scopeSlot.removeEventListener('click', handleFilterControlsClick);
       dom.projectRow && dom.projectRow.removeEventListener('click', handleFilterControlsClick);
       if (typeof callbacks.getProjectSwitcher === 'function') windowRef.removeEventListener('jenny:projects-changed', handleProjectsChanged);
       dom.conversationGroups && dom.conversationGroups.removeEventListener('click', handlePanelClick);
       dom.conversationGroups && dom.conversationGroups.removeEventListener('contextmenu', projectsCtl.handleContextMenu);
+      ['contextmenu', 'keydown'].forEach(function (type) { dom.conversationGroups && dom.conversationGroups.removeEventListener(type, handleBookmarkEvent); });
       if (dom.scopeSlot) dom.scopeSlot.replaceChildren();
       if (dom.projectRow) dom.projectRow.replaceChildren();
       if (dom.conversationGroups) dom.conversationGroups.replaceChildren();
@@ -533,6 +689,7 @@
       projectsCtl.dispose();
     }
 
+    dom.searchInput && dom.searchInput.addEventListener('focus', loadSearchStyles);
     dom.scopeSlot && dom.scopeSlot.addEventListener('inv-segmented-change', handleScopeChange);
     dom.scopeSlot && dom.scopeSlot.addEventListener('click', handleFilterControlsClick);
     dom.projectRow && dom.projectRow.addEventListener('click', handleFilterControlsClick);
@@ -541,6 +698,7 @@
     var stopFirstChat = windowRef.rendererStreamWaitingLine ? windowRef.rendererStreamWaitingLine.firstChat.subscribe(scheduleRender) : null;
     dom.conversationGroups && dom.conversationGroups.addEventListener('click', handlePanelClick);
     dom.conversationGroups && dom.conversationGroups.addEventListener('contextmenu', projectsCtl.handleContextMenu);
+    ['contextmenu', 'keydown'].forEach(function (type) { dom.conversationGroups && dom.conversationGroups.addEventListener(type, handleBookmarkEvent); });
     observeListSize();
 
     return {

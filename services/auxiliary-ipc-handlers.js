@@ -73,6 +73,7 @@ function registerAuxiliaryIpcHandlers({
   calendarService,
   homeAssistantService,
   projectNotesService = null,
+  projectRecapService = null,
   getWindowState,
   windowExitGuard = null,
   appearanceRelay = null,
@@ -102,7 +103,7 @@ function registerAuxiliaryIpcHandlers({
   });
   registerMcpIpcHandlers(ipcMainLike, { mcpDiscoveryService, reaInstallService, ipcAuthorization });
   registerHomeIpcHandlers(ipcMainLike, {
-    schedulerService, shellConfigService, homeAssistantService, projectNotesService,
+    schedulerService, shellConfigService, homeAssistantService, projectNotesService, projectRecapService,
     linkStatusService, calendarService, ipcAuthorization,
   });
   registerCompanionIpcHandlers(ipcMainLike, {

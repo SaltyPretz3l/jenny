@@ -242,6 +242,7 @@
       clearConsole();
       moveOn();
       state = 'starting';
+      liveEpoch = epoch; // from its start on: an older launch's late answer must not stop it (JB-676)
       emit('state');
       const answer = await call(method, payload);
       if (epoch !== rootEpoch) return abandon(answer, epoch);
@@ -250,7 +251,6 @@
         emit('state');
         return fail(answer);
       }
-      liveEpoch = epoch;
       const status = await call('status');
       if (epoch !== rootEpoch) return abandon(answer, epoch);
       kind = status?.kind || kind;

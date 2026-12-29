@@ -15,7 +15,7 @@
   // current session, so a click in a split pane reaches the right chat. Copy is the
   // inventory code block's own handler and never calls a proposal method.
   const SCHEMA_VERSION = 1;
-  const DECIDE_CHOICES = new Set(['commit', 'test_first', 'dismiss', 'run', 'do_it_here', 'new_session']);
+  const DECIDE_CHOICES = new Set(['commit', 'test_first', 'dismiss', 'run', 'do_it_here', 'new_session', 'merge']);
   const METHOD_BY_ACTION = { cancel: 'cancel', retry: 'retry', 'confirm-restored': 'confirmRestored' };
   // The wire action key behind a data-proposal-action attribute (the projection names it with an underscore).
   const ACTION_KEYS = { 'confirm-restored': 'confirm_restored' };
@@ -87,7 +87,8 @@
       if (ack) return { attribute: 'data-proposal-ack', value: ack.getAttribute('data-proposal-ack') };
       const option = active.closest('[data-proposal-option]');
       if (option) return { attribute: 'data-proposal-option', value: option.getAttribute('data-proposal-option') };
-      return { attribute: null, value: null };
+      const diff = active.closest('[data-diff-id]');
+      return diff ? { attribute: 'data-diff-id', value: diff.getAttribute('data-diff-id') } : { attribute: null, value: null };
     }
 
     function restoreFocus(next, focus) {
@@ -95,6 +96,7 @@
       let target = focus.attribute ? findByAttribute(next, focus.attribute, focus.value) : null;
       // The mode control is a radio group: focus its tab stop, not the group element.
       if (target && target.getAttribute('role') === 'radiogroup') target = target.querySelector('[tabindex="0"]') || target.querySelector('button:not([disabled])');
+      if (target && focus.attribute === 'data-diff-id') target = target.querySelector('[data-file-diff-toggle]'); // the row, then its toggle
       if (target && target.disabled) target = null;
       if (!target) target = next.querySelector('.proposal-status');
       if (target && typeof target.focus === 'function') target.focus();
@@ -253,7 +255,7 @@
         return false;
       }
       store.setNotice(sessionId, proposalId, null);
-      store.setBusy(sessionId, proposalId, true);
+      store.setBusy(sessionId, proposalId, request.choice === 'merge' ? 'merge' : true);
       let response = null;
       try {
         response = await bridge[method](request);
@@ -269,6 +271,11 @@
       if (ok) {
         if (gesture) store.settleGesture(sessionId, proposalId);
         store.apply(sessionId, response.proposal);
+      } else if (kind === 'helper_merge') {
+        // The card reads its edits again and says what is in the way; a settled or changed one says so by its state.
+        if (gesture && response && response.ok === false) store.settleGesture(sessionId, proposalId);
+        store.setNotice(sessionId, proposalId, { text: globalThis.rendererProposalMergeCard.refused(proposalId, response) });
+        void store.refresh(sessionId, proposalId);
       } else if (response && response.ok === false && (response.retryable !== true || response.error_code === 'CMP-PROPOSAL-0003')) {
         // A definite refusal ends the gesture; a transport failure or a retryable refusal keeps its decision_id.
         // A stale revision is definite for this gesture (retryable only as a fresh one at the new revision).
@@ -384,6 +391,15 @@
       void store.refreshGroup(sessionId, groupId);
     }
 
+    // The merge card's links (row 286): Review edits, Open helper, See changes, Show more files.
+    function followMerge(card, action, opener) {
+      const sessionId = card.dataset.proposalSession || '';
+      const proposalId = card.dataset.proposalId || '';
+      const { proposal } = store.lookup(sessionId, proposalId);
+      const module = globalThis.rendererProposalMergeCard;
+      if (module && proposal) module.follow(action, { sessionId, proposalId, proposal, opener, container, wake: () => store.wake(sessionId, proposalId) });
+    }
+
     // F3b: a failed child turn retries through the child's own Retry turn (it opens the child first).
     const retrying = new Set();
     async function retryChild(trigger) {
@@ -430,7 +446,8 @@
       else if (action === 'open-child') {
         const childId = trigger.dataset.proposalChildId || '';
         if (childId && typeof d.openSession === 'function') void d.openSession(childId);
-      } else if (action === 'retry-child') void retryChild(trigger);
+      } else if (action.startsWith('merge-')) followMerge(card, action, trigger);
+      else if (action === 'retry-child') void retryChild(trigger);
       else void perform(card, action);
     }
 

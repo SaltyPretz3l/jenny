@@ -377,7 +377,8 @@
     // Resolves null when no terminal is free, and false when the session could
     // not start (lastTaskStartFailure() keeps why). `bound` (W7c: the terminal bound
     // to the focused editor group) is used when idle, else a new one opens beside it.
-    // `options.place` 'start_folder' starts in main's start folder, else the root.
+    // `options.place` 'start_folder' starts in main's start folder, `options.cwd` in that folder
+    // of the root (main contains it), else the root.
     let lastTaskFailure = null;
     async function openTaskTerminal(bound, options) {
       lastTaskFailure = null;
@@ -411,7 +412,7 @@
         taskViews.add(viewId);
       }
       // Explicit, so a reused terminal never keeps an earlier folder.
-      const started = await panel.startSession({ place: options && options.place === 'start_folder' ? 'start_folder' : '' });
+      const started = await panel.startSession({ place: options && options.place === 'start_folder' ? 'start_folder' : '', ...(options && options.cwd ? { cwd: String(options.cwd) } : {}) });
       const sessionId = String(panel.getSessionId() || '');
       if (disposed || started !== true || !sessionId || panels.get(viewId) !== panel) {
         lastTaskFailure = panel.getLastStartFailure?.() || null;

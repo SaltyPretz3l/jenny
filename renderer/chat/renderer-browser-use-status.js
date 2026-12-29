@@ -39,6 +39,7 @@
     switch (note?.kind) {
       case 'blocked_network': return networkBlocked();
       case 'blocked_site': return jt('browserUse.note.site', 'This page tried to open {host}, which Jenny has not been allowed to use.', { host: note.host });
+      case 'blocked_only_me': return jt('browserUse.note.onlyMe', 'This page tried to open {host}, which only you can use.', { host: note.host });
       case 'blocked_link': return jt('browserUse.note.link', "That link can't be opened in this browser.");
       case 'download_off': return jt('browserUse.note.download', 'Jenny can’t download files. To save this one, click it yourself.');
       case 'saved': return jt('browserUse.note.saved', 'Saved {file}', { file: note.file });
@@ -59,11 +60,19 @@
     return jt('browserUse.problem.refused', "This browser can't open that address.");
   }
 
+  // A page only the owner can use (row 285): Jenny does nothing there, so of her words and the ad notices none apply.
+  function onlyMeStatus(page) {
+    return page.note ? noteStatus(page.note) : { quiet: true, tone: '', text: jt('browserUse.status.onlyMe', 'Only you can use this page'), end: 'let' };
+  }
+
+  const noteStatus = (note) => ({ tone: 'note', text: noteText(note), end: note.kind === 'saved' ? 'show' : '' });
+
   /** The status line. `view` is what only the renderer knows: whether a turn is running and what it last did. */
   function statusFor(page, view = {}) {
     const quiet = (text) => ({ quiet: true, tone: '', text, end: '' });
     if (view.problem) return { tone: 'note', text: view.problem, end: '' };
     if (page?.open !== true || page.failed || page.crashed) return quiet('');
+    if (page.only_me === true) return onlyMeStatus(page);
     if (page.mode === 'user') {
       const text = page.signed_in ? signedInWarning() : page.waiting
         ? jt('browserUse.status.waiting', 'You have the page. Jenny is waiting.') : jt('browserUse.status.held', 'You have the page.');
@@ -73,7 +82,7 @@
     if (page.busy === true) return { tone: 'work', text: stepText(page.action, page.target), end: 'take' };
     // Between steps the model is thinking: dropping to the quiet line here would flash on every step.
     if (view.streaming && view.lastStep) return { tone: 'work', text: view.lastStep, end: 'take' };
-    if (page.note) return { tone: 'note', text: noteText(page.note), end: page.note.kind === 'saved' ? 'show' : '' };
+    if (page.note) return noteStatus(page.note);
     if (view.doneOffer) {
       return { quiet: true, tone: '', text: page.signed_in ? signedInWarning() : jt('browserUse.status.done', 'Done with this page?'), end: 'continue' };
     }
@@ -82,12 +91,13 @@
       if (page.ad_block_by === 'model') return { tone: 'note', text: jt('browserUse.status.adBlockOffByJenny', 'Jenny turned ad blocking off for this chat.'), end: '' };
       return quiet(jt('browserUse.status.adBlockOff', 'Ad blocking is off for this chat.'));
     }
+    if (page.only_me === false) return { ...quiet(jt('browserUse.status.shared', 'Jenny can use this page')), end: 'keep' };
     return quiet(String(page.title || ''));
   }
 
   /** The colour of the frame round the page: amber while a person's answer or hands are wanted, cyan while Jenny works. */
   function stageTone(page, view) {
-    if (page?.open !== true || page.failed || page.crashed) return '';
+    if (page?.open !== true || page.failed || page.crashed || page.only_me === true) return '';
     if (page.asking === true || page.mode === 'user') return 'amber';
     if (page.busy === true || (view?.streaming === true && typeof view.lastStep === 'string' && view.lastStep !== '')) return 'active';
     return '';

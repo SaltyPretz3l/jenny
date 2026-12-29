@@ -5,6 +5,7 @@ const { applyRuntimeChildSendFields } = require('../session-runtime/child-capabi
 const { helperBatchUnavailable } = require('../session-runtime/helper-batch');
 const { buildPreparedMessages } = require('./chat-stream-reasoning');
 const { teamSpeakersFor } = require('./team-speakers');
+const { withoutDebugResults } = require('./debug-read-tool-gate');
 const { API_VERSION } = require('./sidecar-client');
 const { buildRequestReasoningEffortField } = require('./backend-managed-reasoning');
 const {
@@ -185,12 +186,12 @@ async function sendManagedChatTurnRequest(service, {
     applyRuntimeChildSendFields(chatSendParams, executionAuthority, runtimeOperationGateway, continuationSend, runtimeBudgetRequired);
     // Frame fitting trims canonical history first, then whole history rounds.
     const frameFit = fitChatSendParamsToFrameBudgetWithOutcome(chatSendParams, {
-      rebuildMessages: checkpointHistory ? undefined : (historyScopeFallback) => buildPreparedMessages(preparedHistoryMessages, prompt, {
+      rebuildMessages: checkpointHistory ? undefined : (historyScopeFallback) => withoutDebugResults(turnStack.view, buildPreparedMessages(preparedHistoryMessages, prompt, {
         attachments: textAttachments, imageAttachments, skillInvocation, imagePromptPin, ...wireKinds,
         attachmentBudget: resolveTurnAttachmentBudget(turnStack.view, sessionSummary),
         historyScopeFallback,
         speakers: teamSpeakersFor(service, sessionSummary?.project_id),
-      }),
+      })),
       // The helper reports an irreducible frame at ERROR.
       log: (level, event, payload) => service._emitServiceLog(level, event, {
         sessionId: resolvedSessionId,

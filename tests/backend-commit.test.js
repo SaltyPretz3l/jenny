@@ -102,3 +102,13 @@ test('returns generate_failed (no throw) and logs on a sidecar error', async () 
   assert.match(res.message, /sidecar down/);
   assert.equal(logs[0].event, 'commit_message.generate_failed');
 });
+
+test('the usage records never reach the answer', async () => {
+  const noted = [];
+  const service = createMockService({
+    usageHistory: { noteAuxiliaryUsage: (...args) => noted.push(args) },
+    sidecarClient: { request: async () => ({ message: 'feat: x', auxiliary_usage: [{ kind: 'assist' }] }) },
+  });
+  assert.deepEqual(await generateCommitMessage(service, { diff: 'x' }), { ok: true, message: 'feat: x' });
+  assert.deepEqual(noted, [['', { kind: 'assist' }]]);
+});

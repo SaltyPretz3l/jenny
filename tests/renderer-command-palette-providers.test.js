@@ -21,6 +21,18 @@ test('prompt slash rows show the server tag without an action hint', () => {
   prompt.run(); assert.deepEqual(calls, ['/rea-investigate_feature']);
 });
 
+test('a typed query can be handed to the Chats search box, where this app can search messages', () => {
+  const searched = [];
+  const make = (sessions) => createPaletteProviders({ state: { ui: {}, sessions: [] }, globalRef: { jennyShell: { sessions } }, callbacks: { searchMessages: (query) => searched.push(query) } });
+  const providers = make({ searchMessages: () => {} });
+  const item = providers.queryItem('red panda');
+  assert.deepEqual([item.label, item.group], ['Search messages for “red panda”', 'Sessions']);
+  item.run();
+  assert.deepEqual(searched, ['red panda']);
+  assert.equal(providers.queryItem('r'), null, 'from two characters');
+  assert.equal(make({}).queryItem('red panda'), null, 'a host with no message search offers no row');
+});
+
 test('the palette cycles the focused session\'s transcript view and names the current and next view', (t) => {
   const previous = { controller: globalThis.rendererTranscriptViewController, utils: globalThis.rendererTranscriptViewUtils };
   const cycleCalls = [];

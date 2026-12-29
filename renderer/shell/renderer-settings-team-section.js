@@ -470,9 +470,11 @@
       case 'confirm-stop': if (snap.host && snap.host.state === 'running') stopHost(); else cancelConfirm(); return;
       case 'join': void join(); return;
       case 'rename': {
-        const name = live.drafts.rename ?? (hosted && hosted.team_name);
-        if (!okText(name)) { live.errors.rename = words.errorText({ reason: 'team_name_invalid' }); render(); return; }
-        void command('rename', 'rename', 'rename', { team_id: hostedId, name: name.trim() }, { after: (_a, s) => { s.drafts.rename = undefined; }, refresh: 'all' }); return;
+        if (!target) return;
+        const key = place('rename', target); // 'rename', or 'rename:<team>' for a team run elsewhere: its draft, error and busy key
+        const name = live.drafts[key] ?? target.team_name;
+        if (!okText(name)) { live.errors[key] = words.errorText({ reason: 'team_name_invalid' }); render(); return; }
+        void command(key, key, 'rename', { team_id: targetId, name: name.trim() }, { after: (_a, s) => { s.drafts[key] = undefined; }, refresh: 'all' }); return;
       }
       case 'invite-create': if (target) void createInvite(target); return;
       case 'invite-revoke': if (target) void command('invite-revoke:' + inviteId, place('invite', target), 'inviteRevoke', { team_id: targetId, invite_id: inviteId }); return;
@@ -530,7 +532,8 @@
   function onInput(event) {
     if (network.onInput(event, gpuContext) || lifecycle.onInput(event, gpuContext) || server.onInput(event, { render })) return;
     pairing.onInput(event, gpuContext); // groups a typed code first, so the draft below takes the grouped text
-    const field = DRAFT_FIELDS[event.target && event.target.id];
+    const id = String((event.target && event.target.id) || '');
+    const field = id.startsWith('teamTeamName-') ? 'rename:' + id.slice('teamTeamName-'.length) : DRAFT_FIELDS[id];
     if (field) live.drafts[field] = String(event.target.value || '');
   }
 

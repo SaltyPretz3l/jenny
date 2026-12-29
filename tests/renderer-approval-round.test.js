@@ -129,12 +129,12 @@ test('pressing Allow all answers this call and asks for the round; Allow this on
 
   assert.equal(click('[data-approval-round="true"]'), true);
   await new Promise((resolve) => { setImmediate(resolve); });
-  assert.deepEqual(approved, [['approval_1', { alwaysAllow: false, round: true }]]);
+  assert.deepEqual(approved, [['approval_1', { alwaysAllow: false, round: true, sessionId: 's1' }]]);
 
   doc.getElementById('timeline').innerHTML = html();
   assert.equal(click('.tool-approve-btn--quiet'), true);
   await new Promise((resolve) => { setImmediate(resolve); });
-  assert.deepEqual(approved[1], ['approval_1', { alwaysAllow: false }]);
+  assert.deepEqual(approved[1], ['approval_1', { alwaysAllow: false, sessionId: 's1' }]);
 });
 
 test('a reopened chat keeps the round its card offered', async () => {

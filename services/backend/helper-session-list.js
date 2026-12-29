@@ -18,6 +18,12 @@ function helpersOf(store, parentSessionId) {
   return parentId ? helperSummaries(store).filter((summary) => summary.helper_meta?.parent_session_id === parentId) : [];
 }
 
+// The chat a helper session works for, or '' for any other session.
+function helperParentOf(store, sessionId) {
+  const summary = store?.getSessionSummary?.(sessionId);
+  return isHelperSession(summary) ? String(summary.helper_meta?.parent_session_id || '') : '';
+}
+
 // A helper's own messages: its transcript without the copy of the chat it may have started with (row 257 Wave 6).
 function ownMessages(session) {
   const rows = Array.isArray(session?.messages) ? session.messages : [];
@@ -34,4 +40,4 @@ async function listHelperSessions(service, parentSessionId) {
   return helpersOf(service.sessionStore, parentSessionId).map((summary) => structuredClone(summary));
 }
 
-module.exports = { firstTaskRow, helperSummaries, helpersOf, listHelperSessions, ownMessages };
+module.exports = { firstTaskRow, helperParentOf, helperSummaries, helpersOf, listHelperSessions, ownMessages };

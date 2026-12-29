@@ -502,7 +502,7 @@ test('stop() sends SIGTERM, confirms the exit, and only THEN clears the owned re
 
 // ── _pidMatchesVllm via injected pidMatchesVllmImpl ──────────────────────────
 
-test('_pidMatchesVllm delegates to injected pidMatchesVllmImpl returning true', () => {
+test('_pidMatchesVllm delegates to injected pidMatchesVllmImpl returning true', async () => {
   const calls = [];
   const manager = new VLLMProcessManager({
     model: 'M',
@@ -510,7 +510,7 @@ test('_pidMatchesVllm delegates to injected pidMatchesVllmImpl returning true', 
     pidMatchesVllmImpl: (pid, opts) => { calls.push({ pid, opts }); return true; },
   });
 
-  const result = manager._pidMatchesVllm(9999);
+  const result = await manager._pidMatchesVllm(9999);
 
   assert.equal(result, true);
   assert.equal(calls.length, 1);
@@ -519,14 +519,14 @@ test('_pidMatchesVllm delegates to injected pidMatchesVllmImpl returning true', 
   assert.equal(calls[0].opts.platform, 'linux');
 });
 
-test('_pidMatchesVllm delegates to injected pidMatchesVllmImpl returning false', () => {
+test('_pidMatchesVllm delegates to injected pidMatchesVllmImpl returning false', async () => {
   const calls = [];
   const manager = new VLLMProcessManager({
     model: 'M',
     pidMatchesVllmImpl: (pid) => { calls.push(pid); return false; },
   });
 
-  const result = manager._pidMatchesVllm(1234);
+  const result = await manager._pidMatchesVllm(1234);
 
   assert.equal(result, false);
   assert.equal(calls.length, 1);

@@ -7,6 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { isFeatureEnabledByDefault } = require('../feature-flags');
 const { isSensitiveFilePath } = require('./sensitive-paths');
+const { leadsToOtherPc } = require('./tool-path-policy');
 
 const CONTENT_FIELDS = Object.freeze(['content', 'file_content', 'old_string', 'new_string', 'edits']);
 const HIDDEN_TEXT = '[contents hidden: sensitive file]';
@@ -43,8 +44,10 @@ function resolveRealWithMissingTail(targetPath) {
 
 // A symlink or junction inside the project that leads to a credential file.
 function linksToSensitiveFile(rootPath, relative, memo = null) {
+  const full = path.resolve(rootPath, relative);
   const key = memo?.byPath ? `${rootPath}\0${relative}` : '';
   if (key && memo.byPath.has(key)) return memo.byPath.get(key);
+  if (leadsToOtherPc(full, rootPath)) return false; // another PC's file: never looked up
   let result;
   try {
     let realRoot = memo && memo.realRootRoot === rootPath ? memo.realRoot : null;
@@ -55,7 +58,6 @@ function linksToSensitiveFile(rootPath, relative, memo = null) {
         memo.realRoot = realRoot;
       }
     }
-    const full = path.resolve(rootPath, relative);
     const real = resolveRealWithMissingTail(full);
     result = isSensitiveFilePath(path.relative(realRoot, real));
   } catch {

@@ -183,7 +183,7 @@
   width: 100%;
   height: 84px;
   margin: 0 var(--space-2) var(--space-2);
-  border-radius: var(--radius);
+  border-radius: var(--radius-sm);
   background: var(--surface-main-stage-background, var(--bg-base));
   color: var(--text-muted);
   font-size: var(--font-size-caption);
@@ -249,10 +249,12 @@
 .skills-settings-row .settings-field-row-text,
 .skills-folders-summary .settings-field-row-text,
 .skills-folders-disclosure .settings-field-row-text {
+  display: flex;
   flex: 1 1 auto;
   flex-direction: column;
   align-items: flex-start;
   gap: var(--space-1);
+  min-width: 0;
 }
 
 .skills-settings-row .inv-toggle,
@@ -284,6 +286,44 @@
   justify-content: flex-end;
   flex-wrap: wrap;
   gap: var(--space-3);
+}
+
+.sk-settings-head-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-block-end: var(--space-4);
+}
+
+.sk-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-block-end: var(--space-2);
+}
+
+.sk-row-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+}
+
+.sk-delete-confirm {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  margin-block-end: var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-2);
+  font-size: var(--font-size-footnote);
+  color: var(--text-secondary);
 }
 
 .extensions-settings-error {

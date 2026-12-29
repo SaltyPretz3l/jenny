@@ -308,6 +308,9 @@
         const stop = channelBox.whyNot() || channelBox.parts().hold;
         if (stop) { error = stop; refresh(); return; }
       }
+      const uploads = attach.release(); // pictures held until now (JB-662)
+      // Words changed while they uploaded are not what was sent off: Send is there again.
+      if (uploads && (!(await uploads) || disposed || input.value !== raw || blocked())) { if (!disposed) refresh(); return; }
       const ids = attach.ids();
       const text = asks ? jenny().askWire(chatWrites.toWire(raw, names), asking) : chatWrites.toWire(raw, names);
       const links = refsBox.refs();

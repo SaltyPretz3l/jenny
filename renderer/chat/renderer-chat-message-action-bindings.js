@@ -58,6 +58,41 @@
     return withPinMenu(win, (menu) => (typeof menu.open === 'function' ? menu.open(call) : undefined));
   }
 
+  // Bookmarks (row 278): the ribbon's state is boot code; a change is renderer-message-bookmarks.js, loaded on first use.
+  const BOOKMARKS_SRC = 'renderer/shell/renderer-message-bookmarks.js';
+  const marks = { list: null, revision: 0, ids: new Set() };
+  function bookmarksEnabled(state) {
+    return state?.features?.featureFlags?.message_bookmarks !== false && typeof globalThis.jennyShell?.sessions?.setBookmark === 'function';
+  }
+  // Message ids are unique across chats, so one set answers for every pane; it is read again when the chat list changes.
+  function isBookmarked(state, messageId) {
+    if (marks.list !== state.sessions || marks.revision !== state.sessionsRevision) {
+      marks.list = state.sessions;
+      marks.revision = state.sessionsRevision;
+      marks.ids = new Set((state.sessions || []).flatMap((session) => (session?.bookmarks || []).map((entry) => entry.message_id)));
+    }
+    return marks.ids.has(messageId);
+  }
+  /** true or false for the ribbon; null where there are no bookmarks (flag off, the hosted browser). */
+  function bookmarkState(message) {
+    return bookmarksEnabled(pinHolder.state) ? isBookmarked(pinHolder.state, message?.id) : null;
+  }
+  function bookmarkLabel(on) {
+    return on ? jt('chat.transcript.removeBookmark', 'Remove bookmark') : jt('chat.transcript.bookmarkMessage', 'Bookmark this message');
+  }
+  /** What one chat's ribbons say, for the transcript's render guard and root memo. */
+  function bookmarksKey(state, sessionId) {
+    if (!bookmarksEnabled(state)) return '';
+    const session = (state.sessions || []).find((entry) => entry?.id === sessionId);
+    return (session?.bookmarks || []).map((entry) => entry.message_id).join(',');
+  }
+  async function loadBookmarks(win) {
+    const ready = () => Boolean(win.rendererMessageBookmarks);
+    if (!ready()) await win.scriptLoaderUtils?.ensureScript?.({ src: BOOKMARKS_SRC, isReady: ready });
+    if (!ready()) throw new Error(jt('chat.bookmarks.notSaved', 'Couldn\u2019t save the bookmark. Try again.'));
+    return win.rendererMessageBookmarks;
+  }
+
   // Post to Team (row 175 D5): an answer's hover action.
   const postModule = () => globalThis.rendererChatPostToTeam?.getDefault?.({ canQueue: true }) || null;
   // { visible, enabled, reason } for the button; null while the Team flag is off.
@@ -133,6 +168,13 @@
     function postToTeamMessage(messageId, button) {
       const message = messageOf(String(state?.currentSessionId || '').trim(), messageId);
       if (message) postModule()?.open({ text: selectedTextIn(button.closest('.chat-entry')) || String(message.content || ''), trigger: button });
+    }
+
+    async function toggleBookmark(messageId, button) {
+      const win = (doc && doc.defaultView) || globalThis;
+      const sessionId = String(state?.currentSessionId || '').trim();
+      const on = button.getAttribute('aria-pressed') !== 'true';
+      await (await loadBookmarks(win)).changeBookmark({ state, windowRef: win, sessionId, messageId, change: { on } });
     }
 
     function pinMessage(messageId, button) {
@@ -285,6 +327,12 @@
           pinMessage(messageId, actionButton);
           return true;
         }
+        if (messageAction === 'bookmark') {
+          toggleBookmark(messageId, actionButton).catch((error) => {
+            showComposerActionError(error, jt('chat.bookmarks.errorTitle', 'Bookmark'));
+          });
+          return true;
+        }
         if (messageAction === 'post-to-team') {
           postToTeamMessage(messageId, actionButton);
           return true;
@@ -339,5 +387,6 @@
     return { handleMessageActionClick };
   }
 
-  return { createMessageActionBindings, openPinMenu, openBoardFromMark, pinMenuItem, pinEnabled, postToTeamState };
+  return { createMessageActionBindings, openPinMenu, openBoardFromMark, pinMenuItem, pinEnabled, postToTeamState,
+    bookmarksEnabled, bookmarkState, bookmarkLabel, bookmarksKey, isBookmarked, loadBookmarks };
 });

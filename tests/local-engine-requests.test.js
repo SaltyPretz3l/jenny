@@ -404,6 +404,6 @@ test('offline local-only managed but localChatReady false: rejects with unavaila
 
   await assert.rejects(
     () => startLocalEngineChatStream(service, baseParams({ attachments: [] })),
-    /down/
+    (error) => error.message === 'down' && error.code === 'FORCE_LOCAL_UNUSABLE'
   );
 });

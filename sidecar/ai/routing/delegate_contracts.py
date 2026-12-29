@@ -35,6 +35,7 @@ MAX_DELEGATE_TOTAL_BYTES = 32_000
 MAX_DELEGATE_EVIDENCE_ITEMS = 3
 MAX_DELEGATE_EVIDENCE_FIELD_CHARS = 300
 MAX_DELEGATE_ERROR_CHARS = 300
+MAX_DELEGATE_TOOL_ERRORS = 3
 MAX_DELEGATE_LABEL_CHARS = 60
 MAX_DELEGATE_PROMPT_CHARS = 2_000
 MAX_DELEGATE_ROUTE_CHARS = 160
@@ -175,6 +176,26 @@ def extract_tool_observed_evidence(decision: Any | None) -> list[dict[str, Any]]
     return evidence
 
 
+def unresolved_tool_errors(decision: Any | None) -> list[dict[str, str]]:
+    """Connected (MCP) tools whose last call in this helper failed: the parent can't see that call.
+
+    A tool that worked again after a failure is left out; the helper got past it. So is a
+    built-in tool's failure, which is routine (a file that isn't there).
+    """
+    from sidecar.ai.mcp.tool_namespace import is_namespaced_mcp_tool_name
+
+    errors: dict[str, str] = {}
+    for outcome in tuple(getattr(decision, "tool_results", ()) or ()):
+        name = _safe_text(getattr(outcome, "tool_name", ""), max_chars=128)
+        errors.pop(name, None)
+        if is_namespaced_mcp_tool_name(name) and not getattr(outcome, "success", False):
+            errors[name] = _safe_text(
+                getattr(outcome, "output", ""), max_chars=MAX_DELEGATE_ERROR_CHARS
+            )
+    latest = list(errors.items())[-MAX_DELEGATE_TOOL_ERRORS:]
+    return [{"tool": name, "error": text} for name, text in latest]
+
+
 def strip_format_controls(value: str) -> str:
     return _FORMAT_CONTROL_RE.sub("", value)
 
@@ -232,8 +253,8 @@ def build_compact_delegate_settlement(
     answer_chars: int = MAX_DELEGATE_ANSWER_CHARS,
 ) -> CompactDelegateSettlement:
     """Build the only payload inserted into parent-model context; each report's
-    ``parent_answer`` and ``resume_session_id`` are taken out, so neither reaches the monitor,
-    IPC or a file."""
+    ``parent_answer``, ``resume_session_id`` and ``tool_errors`` are taken out, so none reaches
+    the monitor, IPC or a file."""
 
     results = [_compact_result(report, answer_chars) for report in task_reports]
     status = _aggregate_status(results)
@@ -545,6 +566,7 @@ def _compact_result(report: dict[str, Any], answer_chars: int) -> dict[str, Any]
     # Prefer the child's full answer; summary is the monitor's 1_000-char card text.
     parent_copy = report.pop("parent_answer", None)
     resume_id = report.pop("resume_session_id", None)
+    tool_errors = report.pop("tool_errors", None)
     source = _safe_text(
         parent_copy or report.get("answer") or report.get("summary"), max_chars=answer_chars * 2
     )
@@ -570,6 +592,8 @@ def _compact_result(report: dict[str, Any], answer_chars: int) -> dict[str, Any]
     error = _result_error(report, status)
     if error:
         item["error"] = error
+    if tool_errors:
+        item["tool_errors"] = tool_errors
     if isinstance(report.get("worktree"), dict):
         item["worktree"] = dict(report["worktree"])
     if status in _FAILED_STATUSES:

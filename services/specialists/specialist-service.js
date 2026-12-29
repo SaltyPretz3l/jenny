@@ -245,9 +245,12 @@ function specialistHooks(service, request, projectRoot) {
     root: service.specialists?.registry.hooksRoot(own.ref, own.project_id) || '', projectRoot, hooks: own.hooks.list, files: own.hooks.files }] : [];
 }
 
-/** The request's tool preferences with its specialist's list on top: names only ever leave. */
-function narrowSpecialistPreferences(preferences, record) {
-  return record ? { ...preferences, enabled_tools: [...record.tools, OUTPUT_TOOL] } : preferences;
+/**
+ * The request's tool preferences with its specialist's list on top: names only ever leave. `opened`: what
+ * row 286 gives a built-in one (helper-web.js, helper-commands.js), which its stored list does not name.
+ */
+function narrowSpecialistPreferences(preferences, record, opened = []) {
+  return record ? { ...preferences, enabled_tools: [...record.tools, OUTPUT_TOOL, ...opened] } : preferences;
 }
 
 module.exports = { SPECIALIST_MESSAGES, assertNotNested, assertSpecialistOn, attachSpecialists, helperGate,

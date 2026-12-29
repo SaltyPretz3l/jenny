@@ -43,6 +43,11 @@ from sidecar.ai.tools.builtins.shell_security_tokens import (
     is_null_device,
 )
 from sidecar.ai.tools.builtins.shell_words import split_shell_words
+from sidecar.ai.tools.workspace_path_identity import (
+    is_network_path,
+    leads_to_other_pc,
+    link_leads_to_other_pc,
+)
 
 if TYPE_CHECKING:
     from sidecar.ai.tools.builtins.shell_path_sensitive import SearchDirPolicy
@@ -54,8 +59,9 @@ _URL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
 _CMD_VARIABLE_RE = re.compile(r"%[A-Za-z_=][^%\s]*%")  # `%=C:%`: a drive's cwd
 _DOLLAR_VARIABLE_RE = re.compile(r"\$\{?(?:env:)?[A-Za-z_][A-Za-z0-9_]*\}?", re.IGNORECASE)
 _DRIVE_RE = re.compile(r"^[A-Za-z]:")
-# PowerShell provider drives (Env:, HKLM:\..., Cert:\...) read outside any directory.
-_PROVIDER_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]+:")
+# PowerShell provider drives (Env:, HKLM:\..., Cert:\...) read outside any directory. So does a
+# provider by its full name: Microsoft.PowerShell.Core\FileSystem::\\host\share (JB-642).
+_PROVIDER_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]+:|^[\w.\\/-]+::")
 _REDIRECT_RE = re.compile(r"\d*(?:>>?|<)&?")
 _SEPARATORS_RE = re.compile(r"[\\/]")
 _OPTION_LETTERS_RE = re.compile(r"-[\"']*[A-Za-z0-9]*")
@@ -194,6 +200,21 @@ def _cd_operand(argv: list[str], *, powershell: bool) -> str | None:
     return cd_operand(argv, powershell=powershell)
 
 
+def _bases_after(argv: list[str], bases: list[Path], *, cmd: bool, powershell: bool) -> list[Path]:
+    """Every folder the next command may run in, once this one may have changed folder."""
+    target = _cd_operand(argv, powershell=powershell)
+    if target is None or not bases:
+        return bases
+    target = target.replace("^", "") if cmd else target  # cmd.exe drops carets
+    target = _unquote_shell_value(target, cmd=cmd, powershell=powershell)
+    return list(dict.fromkeys([*bases, *(base / target for base in bases)]))
+
+
+def _names_other_pc(value: str, *, windows: bool) -> bool:
+    """A share or device name. Never looked up: that would open it over SMB."""
+    return windows and (_UNC_RE.match(value) is not None or is_network_path(value))
+
+
 def find_out_of_root_argument(
     command: str,
     *,
@@ -206,6 +227,8 @@ def find_out_of_root_argument(
 
     With no bound root every path-like argument counts as outside.
     """
+    if root and cwd and leads_to_other_pc(root, cwd):
+        return cwd  # before anything is looked up from there (JB-617)
     argvs = _segments(command.strip(), powershell=powershell, windows=windows)
     if argvs is None:
         return command.strip()
@@ -223,13 +246,9 @@ def find_out_of_root_argument(
                 seen.add((value, len(bases)))
                 if _outside(value, bases, bound, powershell=powershell, windows=windows):
                     return value
-        target = _cd_operand(argv, powershell=powershell)
-        if target is not None and bases:
-            target = target.replace("^", "") if cmd else target  # cmd.exe drops carets
-            target = _unquote_shell_value(target, cmd=cmd, powershell=powershell)
-            bases = list(dict.fromkeys([*bases, *(base / target for base in bases)]))
-            if len(bases) > MAX_RUN_DIRECTORIES:
-                return f"more than {MAX_RUN_DIRECTORIES} directories to check"
+        bases = _bases_after(argv, bases, cmd=cmd, powershell=powershell)
+        if len(bases) > MAX_RUN_DIRECTORIES:
+            return f"more than {MAX_RUN_DIRECTORIES} directories to check"
     return None
 
 
@@ -239,8 +258,9 @@ def _outside_single(
     cmd = windows and not powershell
     if is_null_device(value, powershell=powershell, windows=windows):
         return False  # `2>nul`: Windows resolves NUL in every directory
-    # A UNC name is never resolved: realpath would open it over SMB.
-    if _unresolvable(value, cmd=cmd, powershell=powershell) or (windows and _UNC_RE.match(value)):
+    if _unresolvable(value, cmd=cmd, powershell=powershell) or _names_other_pc(
+        value, windows=windows
+    ):
         return True
     path_like = _path_like(value, windows=windows)
     if not bases:
@@ -248,6 +268,8 @@ def _outside_single(
     for base in bases:
         # An existing relative name may be a junction or symlink out of the root.
         target = os.fspath(base / value)
+        if link_leads_to_other_pc(base / value, Path(bound)):
+            return True
         if (path_like or os.path.lexists(target)) and not _inside(target, bound):
             return True
     return False
@@ -266,6 +288,8 @@ def _outside(value: str, bases: list[Path], bound: str, *, powershell: bool, win
 
 
 def _inside(path: str, bound: str) -> bool:
+    if link_leads_to_other_pc(Path(path), Path(bound)):
+        return False
     resolved = os.path.normcase(os.path.realpath(path))
     try:
         return os.path.commonpath([resolved, bound]) == bound
@@ -287,6 +311,8 @@ def _unquote_shell_value(value: str, *, cmd: bool, powershell: bool) -> str:
 
 
 def _is_resolved_sensitive(target: str, bound: str) -> bool:
+    if link_leads_to_other_pc(Path(target), Path(bound)):
+        return True  # not looked up, so it cannot be told
     resolved = os.path.normcase(os.path.realpath(target))
     try:
         if os.path.commonpath([resolved, bound]) != bound:
@@ -331,7 +357,7 @@ def _sensitive_value(
     """Whether *value* names a sensitive file or folder lexically or resolved under *bases*."""
     if is_null_device(value, powershell=powershell, windows=windows):
         return False
-    if windows and _UNC_RE.match(value):
+    if _names_other_pc(value, windows=windows):
         return True
     mod = _sensitive_mod()
     cmd = windows and not powershell
@@ -463,6 +489,8 @@ def find_sensitive_argument(
 
     if not guard_enabled():
         return None
+    if root and cwd and leads_to_other_pc(root, cwd):
+        return cwd
     argvs = _segments(command.strip(), powershell=powershell, windows=windows)
     if argvs is None:
         return command.strip()
@@ -486,14 +514,10 @@ def find_sensitive_argument(
         )
         if hit is not None:
             break
-        target = _cd_operand(argv, powershell=powershell)
-        if target is not None and bases:
-            target = target.replace("^", "") if cmd else target
-            target = _unquote_shell_value(target, cmd=cmd, powershell=powershell)
-            bases = list(dict.fromkeys([*bases, *(base / target for base in bases)]))
-            if len(bases) > MAX_RUN_DIRECTORIES:
-                hit = f"more than {MAX_RUN_DIRECTORIES} directories to check"
-                break
+        bases = _bases_after(argv, bases, cmd=cmd, powershell=powershell)
+        if len(bases) > MAX_RUN_DIRECTORIES:
+            hit = f"more than {MAX_RUN_DIRECTORIES} directories to check"
+            break
     return hit
 
 

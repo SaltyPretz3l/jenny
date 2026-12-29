@@ -726,3 +726,12 @@ def test_excel_edge_cases_date1904_sparse_inline_rich_and_missing_sheet(
     )
     assert glob_db["rows"] == [[2, 35]]
     assert not any(p.exists() for p in work_dirs)
+
+
+def test_excel_refuses_a_compression_method_it_cannot_read_in_bounded_pieces(tmp_path: Path) -> None:
+    workbook = tmp_path / "packed.xlsx"
+    with zipfile.ZipFile(workbook, "w", zipfile.ZIP_BZIP2) as archive:
+        archive.writestr("xl/workbook.xml", "<workbook><sheets/></workbook>")
+
+    with pytest.raises(worker_excel.ExcelRefused, match="unsupported compression method"):
+        worker_excel_xml.open_archive(str(workbook))

@@ -160,8 +160,10 @@
     var persistedPath = String(perModel.modelPath || '').trim();
     var mainGguf = localGguf ? String(localGguf.mainGguf || '').trim() : '';
     var modelPath = persistedPath || (mainGguf ? joinModelPath(localGguf.dir, mainGguf) : '');
-    var selectedEngine = context.managed.enabled === true
-      && perModel.engine === 'llama-server' ? 'llama-server' : 'ollama';
+    // A GGUF Ollama does not have can only run on llama-server, whatever the managed server's switch says.
+    var onlyGguf = Boolean(modelPath && installedEntry && installedEntry.engineType === 'openai-compatible' && !ollamaTag && perModel.engine !== 'ollama');
+    var selectedEngine = onlyGguf || (context.managed.enabled === true
+      && perModel.engine === 'llama-server') ? 'llama-server' : 'ollama';
     var eligible = isEligibleFamily(family);
     var mtpEnabled = selectedEngine === 'llama-server'
       && objectOrEmpty(perModel.mtp).mode === 'mtp'

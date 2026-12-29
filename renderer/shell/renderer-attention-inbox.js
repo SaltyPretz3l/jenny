@@ -218,8 +218,8 @@
       // bare call id would read "Already resolved" while the turn is still blocked.
       var request = parked ? tools.answerParked({ parked_id: row.parkedId, decision: decision === 'deny' ? 'deny' : 'approve' })
         : decision === 'deny'
-          ? tools.deny(row.approvalId)
-          : tools.approve(row.approvalId, { alwaysAllow: decision === 'always' });
+          ? tools.deny(row.approvalId, { sessionId: row.sessionId })
+          : tools.approve(row.approvalId, { alwaysAllow: decision === 'always', sessionId: row.sessionId });
       var failureTitle = decision === 'deny'
         ? jt('chat.attentionInbox.denyFailedTitle', 'Deny Failed')
         : jt('chat.attentionInbox.approvalFailedTitle', 'Approval Failed');

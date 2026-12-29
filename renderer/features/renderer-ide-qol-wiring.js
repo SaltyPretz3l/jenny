@@ -151,6 +151,16 @@
         explodeController,
         getPreviewStage: () => previewStage,
       }) || null;
+    const openFileAtLine = (path, line) => {
+      try {
+        const event = new windowRef.CustomEvent('ide:open-file-at-line', {
+          detail: { path, line, column: 1, preferIde: true }, bubbles: true, cancelable: true,
+        });
+        return windowRef.dispatchEvent(event) === false;
+      } catch (_error) {
+        return false;
+      }
+    };
     // Unified Preview stage: content owner for
     // #idePreviewHost. Constructed AFTER the stage controller (it activates
     // through it), resolved by the controller lazily via getPreviewStage.
@@ -159,6 +169,9 @@
       .createIdePreviewStage?.({
         getDom, getIde, ideStateUtils, editorHost, getWorkspaceFsApi, getFileOperations,
         escapeHtml, appendClientLog, windowRef, isWatchActive: d.isWatchActive,
+        isPointEnabled: () => getFeatureFlags()?.preview_point_to_edit !== false,
+        openFileAtLine,
+        onAskJenny: sendToJenny || noop,
         activateStage: (surface) => stageSurface?.activate(surface),
         schedulePersist: typeof d.schedulePersist === 'function' ? d.schedulePersist : noop,
       }) || null;
@@ -174,18 +187,7 @@
         openPreview: (path, options) => previewStage?.open(path, options),
         openFileMap: () => mapController?.openFileMap(),
         revealInMap: (path) => mapController?.revealInMap?.(path),
-        // view="file": the shared ide:open-file-at-line seam; preferIde keeps it
-        // out of the chat preview rail. Claimed = taken.
-        openFileAtLine: (path, line) => {
-          try {
-            const event = new windowRef.CustomEvent('ide:open-file-at-line', {
-              detail: { path, line, column: 1, preferIde: true }, bubbles: true, cancelable: true,
-            });
-            return windowRef.dispatchEvent(event) === false;
-          } catch (_error) {
-            return false;
-          }
-        },
+        openFileAtLine,
         getSessionId: getActiveSessionId,
         getWorkspaceId: () => String(getWorkspaceRootContext?.()?.rootId || '').toLowerCase(),
         getChangeLedger,

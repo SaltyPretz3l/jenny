@@ -25,7 +25,9 @@ const { withPrimarySettingsToolGate } = require('./primary-settings-tool-gate');
 const { withRunViewToolGate } = require('./run-view-tool-gate');
 const { withComputerToolGate } = require('./computer-use-tool-gate');
 const { withLspToolGate } = require('./lsp-tool-gate');
+const { withDebugReadGate, withoutDebugResults } = require('./debug-read-tool-gate');
 const { withPictureToolGate } = require('./chat-picture-tool-gate');
+const { withHelperMergeGate } = require('./helper-merge-tool-gate');
 const { APPLICATION_TURN_AUTO_RESUME, APPLICATION_TURN_DIGEST, isUnattendedApplicationTurn, narrowDigestToolPreferences } = require('./application-turns');
 const { admitSessionHandoffForTurn } = require('./session-handoff-context');
 const { admitSessionMailForTurn } = require('./session-mail-admission');
@@ -429,13 +431,13 @@ const sameWireKinds = (a, b) => a.sessionMessages === b.sessionMessages && a.ses
 // (never an empty list, which the sidecar reads as "no restriction"); the execution authority enforces the same
 // allowlist at call time.
 function managedToolPreferenceInput(toolPreferences, {
-  catalog, handoffPreparation = null, service = null, sessionId = '', session = null, applicationTurn = '',
+  catalog, handoffPreparation = null, service = null, sessionId = '', session = null, applicationTurn = '', remoteDevice = false,
 } = {}) {
   if (handoffPreparation) return { enabled_tools: ['complete_session_handoff'], disabled_tools: [], disabled_tool_families: [] };
   const normalized = requestToolPreferences(toolPreferences, { catalog, session, applicationTurn });
   const target = { sessionId, session };
-  const gated = service ? withPictureToolGate(service, target, withLspToolGate(service, target, withComputerToolGate(service, withRunViewToolGate(service, target,
-    withPrimarySettingsToolGate(service, target, withDirectoryToolGate(service, target, normalized)), { engine: false })))) : normalized;
+  const gated = service ? withHelperMergeGate(service, { ...target, remoteDevice }, withPictureToolGate(service, target, withDebugReadGate(service, { ...target, remoteDevice }, withLspToolGate(service, target, withComputerToolGate(service, withRunViewToolGate(service, target,
+    withPrimarySettingsToolGate(service, target, withDirectoryToolGate(service, target, normalized)), { engine: false })))))) : normalized;
   return applicationTurn === APPLICATION_TURN_DIGEST ? narrowDigestToolPreferences(gated) : gated;
 }
 
@@ -508,7 +510,7 @@ function deriveManagedTurnHistory(service, {
       // Row 223: on a team host every earlier message carries its speaker (team-speakers.js).
       speakers: teamSpeakersFor(service, sessionSummary?.project_id),
     });
-  return { canonicalSessionMessages, compactedHistory, preparedHistoryMessages, preparedMessages };
+  return { canonicalSessionMessages, compactedHistory, preparedHistoryMessages, preparedMessages: withoutDebugResults(turnService, preparedMessages) };
 }
 
 function captureManagedExecutionAuthority(service, sessionId, options) {

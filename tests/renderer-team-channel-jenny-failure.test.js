@@ -6,7 +6,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 const jenny = require('../renderer/team/renderer-team-channel-jenny');
-const { OTHER, CHAN, DOT, MAYA, flush, inventory, message, openChat } = require('./helpers/team-settings-harness');
+const { OTHER, CHAN, DOT, MAYA, flush, inventory, message, openChat, heldAnswers } = require('./helpers/team-settings-harness');
 const words = require('../renderer/shell/renderer-settings-team-strings');
 
 const label = (reason) => {
@@ -84,4 +84,46 @@ test('a failed reply offers "Send again" to the member who asked, once, and not 
   draw();
   assert.ok(button(), 'a new failure offers it again');
   part.dispose();
+});
+
+test('the channel line offers "Send again" to the member who asked: one press, the refusal beside it, no thread opened', async (t) => {
+  const ask = message(1);
+  const theirs = message(2, { author: { kind: 'member', member_id: MAYA } });
+  const gate = heldAnswers();
+  const { h } = await openChat({ messages: [ask, theirs], answers: { chatAskJenny: gate.answer } });
+  t.after(h.restore);
+  const row = (m) => h.view.q(`[data-team-region="timeline"] .team-msg[data-message-id="${m.id}"]`);
+  const button = () => row(ask).querySelector('[data-jenny-act="again"]');
+  const fail = (m) => h.listeners.chat({ team_id: OTHER, type: 'jenny_stream', channel_id: CHAN, root_id: m.id, ask_id: m.id, state: 'failed', text: null,
+    position: null, served_by: null, reason: 'engine_error', message_id: null });
+  fail(ask);
+  fail(theirs);
+  await flush();
+  assert.equal(row(theirs).querySelector('[data-jenny-act="again"]'), null, 'someone else’s ask');
+  assert.ok(row(theirs).querySelector('.team-thread-link'), 'the failed line itself is there for everyone');
+  assert.equal(button().textContent.trim(), 'Send again');
+  assert.equal(button().tagName, 'BUTTON', 'a native button works from the keyboard');
+
+  const first = button();
+  first.focus();
+  first.click();
+  first.click();
+  await flush();
+  assert.deepEqual(gate.calls.map(({ channel_id, message_id }) => ({ channel_id, message_id })), [{ channel_id: CHAN, message_id: ask.id }]);
+  assert.equal(button(), null, 'gone while the ask is out');
+  assert.equal(h.window.document.activeElement, row(ask), 'the focus stays on the row');
+  assert.equal(h.view.q('aside.team-thread'), null, 'the thread is not opened');
+
+  gate.release({ ok: false, error: { code: '', reason: 'team_jenny_busy' } });
+  await flush();
+  assert.equal(row(ask).querySelector('[role="alert"]').textContent, words.errorText({ code: '', reason: 'team_jenny_busy' }));
+  assert.equal(row(ask).querySelectorAll('[role="alert"]').length, 1);
+  assert.equal(h.window.document.activeElement, button(), 'the focus is back on the button');
+
+  button().click();
+  gate.release({ ok: true });
+  await flush();
+  assert.equal(gate.calls.length, 2);
+  assert.equal(button(), null, 'no second press for the same failure');
+  assert.equal(row(ask).querySelector('[role="alert"]'), null);
 });

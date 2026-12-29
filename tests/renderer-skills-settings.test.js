@@ -3,6 +3,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
+const createDOMPurify = require('dompurify');
+globalThis.DOMPurify = createDOMPurify;
 
 const { createSkillsManager } = require('../renderer/features/renderer-skills-utils');
 const { createSettingsSectionBinders } = require('../renderer/shell/renderer-settings-section-binders');
@@ -63,35 +65,38 @@ function renderHarness(payload = skillsPayload()) {
   return { dom, doc: dom.window.document, state, manager };
 }
 
-test('skills render as ordered flat rows with per-skill switches and no legacy card markup', () => {
+test('skills render in Personal, Project, and Bundled groups with per-skill switches and no legacy card markup', () => {
   const { doc } = renderHarness();
+  const groups = [...doc.querySelectorAll('#skillsRowsHost [data-skills-group]')].map((el) => el.dataset.skillsGroup);
+  assert.deepEqual(groups, ['user', 'project', 'bundled']);
   const rows = [...doc.querySelectorAll('#skillsRowsHost [data-skill-id]')];
-  assert.deepEqual(rows.map((row) => row.dataset.skillId), ['bundled/verify', 'user/notes']);
-  assert.match(rows[0].textContent, /\/verify · Verify description · 2 tools/);
-  assert.equal(rows[0].querySelector('[data-inv-toggle="skillToggle:bundled/verify"]')
-    .getAttribute('aria-checked'), 'true');
-  assert.equal(rows[1].classList.contains('settings-field-row--muted'), true);
-  assert.equal(rows[1].querySelector('[data-inv-toggle="skillToggle:user/notes"]')
+  assert.deepEqual(rows.map((row) => row.dataset.skillId), ['user/notes', 'bundled/verify']);
+  assert.equal(rows[0].classList.contains('settings-field-row--muted'), true);
+  assert.equal(rows[0].querySelector('[data-inv-toggle="skillToggle:user/notes"]')
     .getAttribute('aria-checked'), 'false');
+  assert.match(rows[1].textContent, /\/verify · Verify description · 2 tools/);
+  assert.equal(rows[1].querySelector('[data-inv-toggle="skillToggle:bundled/verify"]')
+    .getAttribute('aria-checked'), 'true');
   assert.equal(doc.querySelector('.approved-memory-item'), null);
   assert.equal(doc.querySelector('.settings-badge'), null);
 });
 
-test('auto-index and folder rows reflect saved policy and disclose folder controls in place', () => {
+test('auto-index, inline scope toggles, and folder disclosure reflect saved policy', () => {
   const { doc } = renderHarness();
   const auto = doc.querySelector('[data-inv-segmented="skillsAutoIndexToggle"]');
   assert.equal(auto.querySelector('[aria-checked="true"]').dataset.value, 'auto', 'auto policy reads Auto');
   assert.match(auto.closest('[data-settings-field="skillsAutoIndexToggle"]').textContent,
     /Auto: on for cloud models, off for local models/);
+  assert.ok(doc.querySelector('[data-skills-group="user"] [data-inv-toggle="skillsUserToggle"]'));
+  assert.equal(doc.querySelector('[data-skills-group="project"] [data-inv-toggle="skillsProjectToggle"]').disabled, true);
+  assert.match(doc.querySelector('[data-skills-group="project"]').textContent, /for every project/);
   const manage = doc.querySelector('[data-skills-action="toggle-folders"]');
   const disclosure = doc.querySelector('[data-skills-folders-region]');
   assert.equal(manage.getAttribute('aria-expanded'), 'false');
   assert.equal(disclosure.hidden, true);
   manage.click();
   assert.equal(disclosure.hidden, true, 'the settings binder owns click delegation');
-  assert.match(doc.querySelector('.skills-folders-summary').textContent,
-    /\.companion\\skills · on · no workspace root · off/);
-  assert.ok(disclosure.querySelector('[data-inv-toggle="skillsUserToggle"]'));
+  assert.match(doc.querySelector('.skills-folders-summary').textContent, /Skill folders on disk/);
   assert.equal(disclosure.querySelector('[data-skills-scope="project"]').disabled, true);
 });
 
@@ -420,4 +425,79 @@ test('a repaint keeps keyboard focus on the switch or button that had it', () =>
     manager.renderSkillsManager();
     assert.equal(doc.activeElement, doc.querySelector(selector));
   }
+});
+
+test('user-owned skills expose Edit and Delete with extra-file confirm and Undo toast while bundled stays read-only', async (t) => {
+  const dom = new JSDOM(`<!doctype html><body>
+    <section id="skillsSettingsSection">
+      <div id="skillsRowsHost"></div>
+      <div id="skillsFoldersHost"></div>
+    </section>
+  </body>`);
+  const doc = dom.window.document;
+  const toasts = [];
+  const calls = { readForEdit: [], del: [], undo: [] };
+  const prevShell = globalThis.jennyShell;
+  globalThis.jennyShell = {
+    skills: {
+      save: async () => ({ ok: true }),
+      readForEdit: async (req) => {
+        calls.readForEdit.push(req);
+        return { ok: true, skill: { id: req.id, extraFileCount: 2, draft: { name: 'Notes' } } };
+      },
+      delete: async (req) => {
+        calls.del.push(req);
+        return { ok: true, id: req.id, name: 'Notes', undoToken: 'tok-1', state: skillsPayload({ scopes: [
+          { scope: 'bundled', label: 'Bundled', enabled: true, status: 'ready', path: 'G:\\bundled',
+            entries: [skill('bundled/verify', 'Verify')], warnings: [] },
+          { scope: 'user', label: 'User', enabled: true, status: 'empty', path: 'C:\\Users\\me\\.companion\\skills',
+            entries: [], warnings: [] },
+          { scope: 'project', label: 'Project', enabled: false, status: 'blocked', blocked: true, path: '',
+            entries: [], warnings: [] },
+        ] }) };
+      },
+      undoDelete: async (req) => {
+        calls.undo.push(req);
+        return { ok: true, name: 'Notes', state: skillsPayload() };
+      },
+    },
+  };
+  t.after(() => { globalThis.jennyShell = prevShell; });
+  const state = { features: { featureFlags: { save_skill: true } } };
+  let manager;
+  const renderSettings = () => manager.renderSkillsManager();
+  manager = createSkillsManager({
+    state,
+    constants: { TOAST_SOURCE: { settings: 'settings' } },
+    dom: { skillsSettingsSection: doc.getElementById('skillsSettingsSection') },
+    callbacks: {
+      escapeHtml,
+      renderSettings,
+      showToastMessage: (msg, opts) => toasts.push({ msg, opts }),
+      showShellErrorToast() {},
+      toErrorMessage(_err, fb) { return fb; },
+    },
+  });
+  const unbind = manager.bindShellEvents();
+  t.after(() => unbind());
+  manager.applySkillsPayload(skillsPayload());
+  manager.renderSkillsManager();
+
+  assert.ok(doc.querySelector('[data-skills-action="new-skill"]'));
+  assert.ok(doc.querySelector('[data-skills-action="edit-skill"][data-skill-id="user/notes"]'));
+  assert.equal(doc.querySelector('[data-skills-action="edit-skill"][data-skill-id="bundled/verify"]'), null);
+  assert.equal(doc.querySelector('[data-skills-action="delete-skill"][data-skill-id="bundled/verify"]'), null);
+
+  doc.querySelector('[data-skills-action="delete-skill"][data-skill-id="user/notes"]').click();
+  await settle();
+  assert.equal(calls.del.length, 0);
+  assert.match(doc.querySelector('.sk-delete-confirm').textContent, /2 extra files/);
+
+  doc.querySelector('[data-skills-action="confirm-delete-skill"][data-skill-id="user/notes"]').click();
+  await settle();
+  assert.equal(calls.del.length, 1);
+  assert.equal(toasts[0].opts.actions?.[0]?.label, 'Undo');
+  await toasts[0].opts.actions[0].onClick();
+  assert.equal(calls.undo.length, 1);
+  assert.ok(doc.querySelector('[data-skill-id="user/notes"]'), 'Undo restored the skill row');
 });

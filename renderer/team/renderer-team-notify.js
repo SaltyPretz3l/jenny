@@ -91,7 +91,6 @@
   });
 
   const clip = (text, max) => { const chars = Array.from(String(text || '').replace(/\s+/g, ' ').trim()); return chars.length > max ? chars.slice(0, max - 1).join('') + '…' : chars.join(''); };
-  function firstLine(text) { return String(text || '').split(/\r?\n/).find((line) => line.trim()) || ''; }
   function bounded(set, value, max) { set.delete(value); set.add(value); while (set.size > max) set.delete(set.values().next().value); }
 
   // ---------------------------------------------------------------- intents
@@ -343,7 +342,8 @@
         conversation: clip(direct ? (others.length ? channels.namesText(others) : sender) : '#' + channels.channelName(channelId, team.team_id), TITLE_MAX),
       };
       if (root) candidate.threadRootId = root;
-      const preview = clip(firstLine(channels.mentionText(record.text, (id) => nameOf(team.team_id, id))), PREVIEW_MAX);
+      const preview = clip((globalThis.stringUtils || require('../../shared/string-utils')).markdownPreviewLine(
+        channels.mentionText(record.text, (id) => nameOf(team.team_id, id))), PREVIEW_MAX);
       if (preview) candidate.preview = preview;
       return candidate;
     }

@@ -168,7 +168,9 @@ def test_delegate_plain_text_mode_completes_with_nonblank_answer() -> None:
     assert "one JSON object" not in contract_text
 
 
-@pytest.mark.parametrize("completion_reason", ["budget_exhausted", "max_iterations_summary"])
+@pytest.mark.parametrize(
+    "completion_reason", ["budget_exhausted", "max_iterations_summary", "answer_cut_off"]
+)
 def test_delegate_budget_finalization_with_answer_is_partial(
     completion_reason: str,
 ) -> None:

@@ -59,6 +59,9 @@
     const fallback = teamModule('rendererTeamContextFallback', './renderer-team-context-fallback');
     // Save as decision: one form per view, mounted under its row (`mountDecision`, again after the log draws).
     const rowKey = (row) => (row.dataset.turnId ? 'turn:' + row.dataset.turnId : 'msg:' + row.dataset.messageId);
+    // Private bookmarks (renderer-team-bookmarks.js): any saved row, for readers and offline too.
+    const bookmarks = teamModule('rendererTeamBookmarks', './renderer-team-bookmarks');
+    void bookmarks?.refresh(doc.defaultView);
     const decisionRow = (key) => [...d.root.querySelectorAll(ROW)].find((el) => rowKey(el) === key) || null;
     const decisions = teamModule('rendererTeamDecisionSave', './renderer-team-decision-save').createDecisionSave({ root: d.root, errorText: d.errorText, redraw: mountDecision, say: (text) => toast(text),
       call: (method, payload) => d.call(method, { team_id: d.teamId, ...payload }), focusRow: (key) => { const row = decisionRow(key); if (row) row.focus({ preventScroll: true }); } });
@@ -162,6 +165,18 @@
     const pinItem = (t, unsaved, excerpt = '') => pins.menuItem({ choices: [{ id: d.projectId, name: d.projectName(), role: d.role() }], source: { kind: 'conversation', session_id: d.sessionId, message_id: t.messageId }, excerpt,
       blocked: unsaved || (d.online() ? '' : jt('team.actions.offline', 'Available when the team is online.')), anchor: t.row, back: () => t.row });
 
+    function bookmarkItems(t) {
+      if (t.deleted || !t.messageId) return [];
+      const text = () => {
+        const body = t.row.querySelector('.team-msg__text')?.cloneNode(true);
+        body?.querySelectorAll('.team-msg__edited').forEach((el) => el.remove());
+        return body ? body.textContent : t.text;
+      };
+      const item = bookmarks?.menuItem(doc.defaultView, d.teamId, { target: { session_id: d.sessionId, message_id: t.messageId }, messageAt: t.at, text,
+        where: () => (typeof d.named === 'function' && d.named()) || channelName() }, toast);
+      return item ? [item] : [];
+    }
+
     function itemsFor(t) {
       const off = (why) => (why ? { disabled: true, description: why } : {});
       const empty = t.text ? '' : jt('team.actions.nothing', 'There is nothing to copy yet.');
@@ -179,6 +194,7 @@
         { value: 'copy-source', label: jt('team.message.copyWithSource', 'Copy with source'), ...off(empty), action: () => copySource(t) },
         { separator: true },
         ...(t.deleted ? [] : [pinItem(t, unsaved)]),
+        ...bookmarkItems(t),
         { value: 'branch', label: jt('team.actions.branch', 'Branch from here'), ...off(writeBlock() || unsaved), action: () => branch(t.messageId) },
       ];
       const latest = latestPrompt();

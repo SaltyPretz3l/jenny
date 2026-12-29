@@ -26,7 +26,7 @@ const { createDeviceActor, transportCapabilities } = require('./remote-policy');
 const { csrfMatches } = require('./remote-device-store');
 const { assertBindableAddress, isPrivateIpv4 } = require('./remote-lan-bind');
 const {
-  COOKIE_HTTPS, COOKIE_HTTP, LOOPBACK, PAGE_FRAME_HEADERS, baseHeaders, clientAddressOf, cookieNameFor, declaredLength, decodeName,
+  COOKIE_HTTPS, COOKIE_HTTP, LOOPBACK, PAGE_FRAME_HEADERS, baseHeaders, pageFrameBody, clientAddressOf, cookieNameFor, declaredLength, decodeName,
   header, isJsonRequest, parseJsonBody, readBody, readCookie, sendError, sendJson, sessionCookie,
 } = require('./remote-http-parts');
 
@@ -284,14 +284,15 @@ function createRemoteHttpServer({
     const { actor } = authenticate(request, entry);
     const found = await assets.read(actor, assetId, { origin: entry.origin });
     const inline = found.inline === true && INLINE_MIMES.has(found.mime);
+    const body = found.page === true ? pageFrameBody(found.bytes) : found.bytes;
     response.writeHead(200, {
       ...baseHeaders(),
       'Content-Type': inline ? found.mime : 'application/octet-stream',
-      'Content-Length': found.bytes.length,
+      'Content-Length': body.length,
       'Content-Disposition': inline ? 'inline' : 'attachment',
       ...(found.page === true ? PAGE_FRAME_HEADERS : {}),
     });
-    response.end(found.bytes);
+    response.end(body);
   }
 
   async function handleSessionAssetRead(request, response, entry, sessionId, attachmentId) {

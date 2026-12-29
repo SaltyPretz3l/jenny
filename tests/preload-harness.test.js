@@ -532,3 +532,32 @@ test('preload exposes sketch.openFile alone, one argument to sketch:open-file (r
   await sketch.openFile({ sessionId: 'sess_x', path: 'src/app.js', line: 3 });
   assert.deepEqual(captured.invokeCalls.map((call) => [call.channel, call.args]), [['sketch:open-file', [{ sessionId: 'sess_x', path: 'src/app.js', line: 3 }]]]);
 });
+
+test('in a frame, preload only takes WebRTC away: no bridge and no message to the main process', (t) => {
+  const before = { top: Object.getOwnPropertyDescriptor(globalThis, 'top'), self: Object.getOwnPropertyDescriptor(globalThis, 'self') };
+  t.after(() => {
+    for (const [name, value] of Object.entries(before)) {
+      if (value) Object.defineProperty(globalThis, name, value);
+      else delete globalThis[name];
+    }
+  });
+  Object.defineProperty(globalThis, 'top', { value: {}, configurable: true });
+  Object.defineProperty(globalThis, 'self', { value: {}, configurable: true });
+  const scripts = [];
+  const refuse = (name) => () => assert.fail(`a frame must not reach ${name}`);
+  loadWithElectronMock('../preload.js', {
+    contextBridge: { exposeInMainWorld: refuse('the bridge'), executeInMainWorld: (script) => scripts.push(script) },
+    ipcRenderer: new Proxy({}, { get: (_target, name) => refuse(`ipcRenderer.${String(name)}`) }),
+  });
+
+  assert.equal(scripts.length, 1);
+  const policies = {};
+  const frame = { RTCPeerConnection: class {}, webkitRTCPeerConnection: class {}, trustedTypes: { createPolicy: (name, rules) => { policies[name] = rules; } } };
+  // As Electron runs it: from its source, in the page's own world.
+  new Function('globalThis', `(${scripts[0].func})()`)(frame);
+  for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection']) {
+    assert.equal(frame[name], undefined);
+    assert.throws(() => Object.defineProperty(frame, name, { value: 1 }), TypeError, 'the page cannot put it back');
+  }
+  assert.equal(policies.default.createHTML('<b>'), '<b>', 'ordinary page scripting goes through unchanged');
+});

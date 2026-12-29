@@ -155,6 +155,7 @@ class _ToolCallPhasesMixin(_ToolCallRoundMixin):
         import sidecar.ai.routing.tool_loop as _tl_hub
 
         _tl_hub.exploration_checkpoint.observe_round(self, iteration_calls)
+        _tl_hub.wikipedia_search_limit.observe_round(self, new_outcomes)
         next_tool_contract, next_tool_payload = self._calls_next_tool_contract(
             plan_mode_exited, outcomes_len_before_tool_phase
         )
@@ -187,7 +188,10 @@ class _ToolCallPhasesMixin(_ToolCallRoundMixin):
         result, ended = self._calls_reject_unknown_tools(result, iteration, last_error_output)
         if ended:
             return result, True
-        return self._calls_apply_quota(result, last_error_output)
+        result, ended = self._calls_apply_quota(result, last_error_output)
+        if ended:
+            return result, True
+        return self._calls_apply_wikipedia_limit(result, last_error_output)
 
     def _calls_authorize_batch(
         self,
@@ -357,6 +361,40 @@ class _ToolCallPhasesMixin(_ToolCallRoundMixin):
             )
             return result, True
         return replace(result, tool_calls=quota_decision.allowed), False
+
+    def _calls_apply_wikipedia_limit(
+        self, result: Any, last_error_output: str | None
+    ) -> tuple[Any, bool]:
+        """Refuse ``wiki_search`` calls past the per-turn cap (row 288)."""
+        import sidecar.ai.routing.tool_loop as _tl_hub
+
+        if not result.tool_calls:
+            return result, False
+        allowed, refused = _tl_hub.wikipedia_search_limit.filter_wiki_search_calls(
+            tuple(result.tool_calls),
+            used=self.wiki_search_calls,
+        )
+        if not refused:
+            return result, False
+        _tl_hub.tool_loop_recovery.record_failed_tool_calls(
+            self,
+            result,
+            refused,
+            error_code=_tl_hub.CMP_TOOL_CAP_EXCEEDED,
+            output_for_call=lambda _call: _tl_hub.wikipedia_search_limit.REFUSAL_TEXT,
+            metadata={
+                "quota_scope": "wikipedia_search",
+                "limit": _tl_hub.wikipedia_search_limit.REFUSE_AFTER,
+            },
+        )
+        if not allowed:
+            _tl_hub.tool_loop_recovery.finish_all_blocked_iteration(
+                self,
+                refused,
+                last_error_output,
+            )
+            return result, True
+        return replace(result, tool_calls=allowed), False
 
     def _calls_apply_tool_policy(
         self,

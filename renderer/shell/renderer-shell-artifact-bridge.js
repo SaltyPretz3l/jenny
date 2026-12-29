@@ -299,6 +299,7 @@
             renderTasksSurface: (surface) => ensureTaskRailController()?.renderRailContent?.(surface) === true,
             renderSubagentsSurface: (surface) => rails.getSubagentRailController()?.renderSubagentsSurface?.(surface) === true,
             renderNotesSurface: (surface) => ensureProjectNotesRail()?.renderRailContent?.(surface) === true,
+            renderProjectRecapSurface: (surface) => rails.renderProjectRecapSurface(surface),
             renderBackgroundTasksSurface: (surface) => rails.renderBackgroundTasksSurface(surface),
             renderTerminalSurface: (surface) => rails.renderTerminalSurface(surface), // row 178
             renderBrowserSurface: (surface) => rails.getBrowserPanel()?.renderRailContent?.(surface) === true,
@@ -532,15 +533,14 @@
         surface.toggleArtifactReview?.({ artifactsOnly: true, focus: false, userAsked: true }); // a tab or a saved layout opens it: the composer keeps the keyboard
         return true;
       }
-      // Notes loads its rail modules on first open; its entry owns that.
       if (mode === 'notes') {
         const entry = rails?.ensureProjectNotesEntry?.();
         if (entry?.open) { void entry.open(); return true; }
       }
-      // Row 204: Runs and Terminal are always on Chat's rail, but their panel loads on first use. Until it has, the
-      // panel's own entry opens it (it loads the scripts, then opens the mode); the mode alone would render nothing.
-      // Terminal always opens through its entry: that is where a failed start is tried again and a folder's first
-      // terminal starts. focus: false, as below.
+      if (mode === 'project_recap' && rails?.projectRecapApi?.open) {
+        void Promise.resolve(rails.projectRecapApi.open()).catch(() => {});
+        return true;
+      }
       const lazy = mode === 'background_tasks' ? rails?.backgroundTasksApi : mode === 'terminal' ? rails?.terminalApi : null;
       if (lazy && (mode === 'terminal' || lazy.isLoaded?.() === false)) {
         void Promise.resolve(lazy.open({ sessionId: String(sidePanel.getSessionId() || ''), focus: false })).catch(() => {});
@@ -556,7 +556,7 @@
     // A mode whose view was folded or collapsed away shows again as it was left: the same review, preview or page,
     // not a fresh open. Notes still goes through its entry, which loads the rail's modules.
     function resumeRailMode(mode) {
-      if (mode === 'notes') return openRailMode(mode);
+      if (mode === 'notes' || mode === 'project_recap') return openRailMode(mode);
       if (mode === 'subagents') rails?.ensureSubagentRail?.();
       const surface = ensureArtifactSurface();
       if (!surface) return false;

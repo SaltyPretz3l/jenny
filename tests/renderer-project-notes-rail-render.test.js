@@ -61,15 +61,15 @@ test('the Notes content starts with the shared head row: the project name and a 
   assert.equal(doc.querySelector('.project-tab-name').textContent, 'Alpha');
   assert.equal(doc.querySelector('.project-tab-name').getAttribute('title'), 'Alpha');
   const group = doc.querySelector('.project-tab-head [role="radiogroup"]');
-  assert.equal(group.getAttribute('aria-label'), 'Show tasks or notes');
+  assert.equal(group.getAttribute('aria-label'), 'Show tasks, notes, or recap');
   const radios = [...group.querySelectorAll('[role="radio"]')];
-  assert.deepEqual(radios.map((radio) => radio.textContent), ['Tasks 2', 'Notes']);
-  assert.deepEqual(radios.map((radio) => radio.getAttribute('aria-checked')), ['false', 'true']);
+  assert.deepEqual(radios.map((radio) => radio.textContent), ['Tasks 2', 'Notes', 'Recap']);
+  assert.deepEqual(radios.map((radio) => radio.getAttribute('aria-checked')), ['false', 'true', 'false']);
   // The old header row and its leftover icon pair are gone.
   assert.equal(doc.querySelector('.notes-rail__header'), null);
   assert.equal(doc.querySelector('.notes-rail__mode'), null);
   assert.equal(doc.querySelector('[data-action="notes-rail-switch-tasks"]'), null);
-  assert.equal(doc.querySelector('.project-tab-head').querySelectorAll('button').length, 2, 'only the two segments');
+  assert.equal(doc.querySelector('.project-tab-head').querySelectorAll('button').length, 3, 'Tasks, Notes, and Recap segments');
 });
 
 test('with no project the head row says so', () => {

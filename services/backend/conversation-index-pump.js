@@ -36,8 +36,9 @@ class PumpStop extends Error {
   }
 }
 
+// `2|`: how much of a message is indexed. A chat indexed under an older rule is indexed again.
 function fingerprintOf(summary) {
-  return `${String(summary?.updated_at || '')}|${Number(summary?.message_count) || 0}`;
+  return `2|${String(summary?.updated_at || '')}|${Number(summary?.message_count) || 0}`;
 }
 
 function pumpEnabled(service) {

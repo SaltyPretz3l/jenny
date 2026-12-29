@@ -179,7 +179,9 @@ function createTeamRoomView({
       can_write: !readerNow(),
       room_kind: params.kind,
       backTo: { route: 'team-room', params },
-      root: { author: row.author_name || '', text: row.text || '' },
+      root: {
+        author: row.author_name || '', text: row.text || '', ...(row.edited ? { edited: true } : {}), ...(row.ran_on ? { ran_on: row.ran_on } : {}),
+      },
       root_id: row.message_id,
     };
     nav.go('team-thread', project()

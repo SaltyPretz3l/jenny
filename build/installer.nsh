@@ -321,6 +321,8 @@
   !insertmacro RemoveJennyProfileChild "image-models.json"
   !insertmacro RemoveJennyProfileChild "image-models.json.part"
   !insertmacro RemoveJennyProfileChild "IndexedDB"
+  !insertmacro RemoveJennyProfileChild "kiwix"
+  !insertmacro RemoveJennyProfileChild "kiwix-serve.pid"
   !insertmacro RemoveJennyProfileChild "knowledge.json"
   !insertmacro RemoveJennyProfileChild "llama-server-fit-cache.json"
   !insertmacro RemoveJennyProfileChild "llama-server.pid"

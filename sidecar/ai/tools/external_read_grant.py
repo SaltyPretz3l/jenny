@@ -23,6 +23,8 @@ from contextvars import ContextVar
 from functools import lru_cache
 from typing import Any, NamedTuple
 
+from sidecar.ai.tools.workspace_path_identity import is_network_path
+
 EXTERNAL_READ_KEY = "external_read"
 EXTERNAL_READ_VERSION = 2
 _FIELDS = frozenset({"version", "kind", "path", "excluded"})
@@ -84,7 +86,7 @@ def _is_local_absolute(path: object) -> bool:
     return (
         isinstance(path, str) and 0 < len(path) <= _MAX_PATH_CHARS
         and "\x00" not in path and os.path.isabs(path)
-        and not (os.name == "nt" and path[:2] in {"\\\\", "//"})
+        and not is_network_path(path)
     )
 
 

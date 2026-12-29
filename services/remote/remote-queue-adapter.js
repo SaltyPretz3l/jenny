@@ -157,7 +157,8 @@ function createRemoteQueueAdapter({ backendService, sessionAccess, turns } = {})
     const idempotencyKey = `remote_${crypto.createHash('sha256').update(`${actor.device_id}\n${requestId}`).digest('hex').slice(0, 40)}`;
     let accepted;
     try {
-      accepted = await runtime.submit(payload, { idempotencyKey, remoteControl: !full });
+      // The prompt is the person's own words, and only a visible prompt may show on the desktop's waiting row.
+      accepted = await runtime.submit({ ...payload, visiblePrompt: payload.prompt }, { idempotencyKey, remoteControl: !full, remoteDevice: true });
     } catch (err) {
       // With no certain refusal the message may be waiting already, and its files with it.
       if (err?.submissionOutcome !== 'unknown') turns.releaseSaved(attachments);

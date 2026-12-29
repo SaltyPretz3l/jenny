@@ -29,9 +29,59 @@
   var soundUi = globalThis.rendererAppSound || require('./renderer-app-sound');
   var formatSessionTime = treeUi.formatSessionTime;
   var nearestSurvivingSessionId = scrollUi.nearestSurvivingSessionId;
+  var HIT_LEAD = 40; // characters of a message kept before its first match
   var ROW_FOCUS_SELECTORS = ['[data-session-action="menu"]', '[data-session-toggle]', '[data-session-open]'];
 
-  // ctx: { state, documentRef, windowRef, actionButton, dom, projectsCtl }
+  // Text without case or accents, as the message index reads it, and where each of its units came from.
+  function foldText(text) {
+    var folded = '';
+    var at = [];
+    var index = 0;
+    Array.from(text).forEach(function (char) {
+      var plain = char.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+      for (var i = 0; i < plain.length; i += 1) at.push(index);
+      folded += plain;
+      index += char.length;
+    });
+    at.push(index);
+    return { text: folded, at: at };
+  }
+
+  /** Where the query's words start a word of `text`; the last one may be unfinished, as it is searched. */
+  function wordRanges(text, query) {
+    var words = foldText(query).text.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+    if (!words.length) return [];
+    var folded = foldText(text);
+    var last = words[words.length - 1];
+    var ranges = [];
+    for (var match of folded.text.matchAll(/[\p{L}\p{N}]+/gu)) {
+      var length = words.includes(match[0]) ? match[0].length : (match[0].startsWith(last) ? last.length : 0);
+      if (length) ranges.push([folded.at[match.index], folded.at[match.index + length]]);
+    }
+    return ranges;
+  }
+
+  /** Escaped text with `ranges` marked. The palette loads after this file, so it is looked up on use. */
+  function markRanges(text, ranges) {
+    return (globalThis.rendererCommandPaletteUtils || require('./renderer-command-palette')).highlightRanges(text, ranges, escapeHtml);
+  }
+
+  /** A match deep in the snippet starts it: only two lines show. */
+  function snippetMarkup(snippet, query) {
+    var ranges = wordRanges(snippet, query);
+    var first = ranges.length ? ranges[0][0] : 0;
+    if (first <= HIT_LEAD) return markRanges(snippet, ranges);
+    var start = snippet.lastIndexOf(' ', first - HIT_LEAD / 2) + 1;
+    if (first - start > HIT_LEAD) start = first;
+    return '\u2026' + markRanges(snippet.slice(start), ranges.map(function (range) { return [range[0] - start, range[1] - start]; }));
+  }
+
+  function titleMarkup(title, query) {
+    var at = query ? title.toLowerCase().indexOf(query) : -1;
+    return markRanges(title, at < 0 ? [] : [[at, at + query.length]]);
+  }
+
+  // ctx: { state, documentRef, windowRef, actionButton, dom, projectsCtl, projectName, bookmarkRow }
   function createRows(ctx) {
     var state = ctx.state;
     var documentRef = ctx.documentRef;
@@ -43,7 +93,12 @@
     // Per row: the markup signature it was built from, and the signature plus key its attributes were last written for.
     var rowKeys = new WeakMap();
     var groupByKey = new Map();
+    var hitByKey = new Map();
+    var hitSignatures = new WeakMap();
     var rovingSessionId = '';
+    var query = '';
+
+    function setRowMarkup(element, html) { element.innerHTML = html; }
 
     // The same model the canonical display state reports (last used, else preferred), read off the row's own summary.
     function modelLabel(session) {
@@ -146,7 +201,7 @@
         dataset: { 'session-open': session.id, 'session-id': session.id },
         trustedHtml: '<span class="session-row__dot" aria-hidden="true"></span>'
           + '<span class="conversation-title session-row__title' + unreadUi.titleClass(session) + '">' + pinMarkup + typeMarkup + lockdownMarkup
-          + '<span class="session-row__title-text">' + escapeHtml(title) + '</span>' + pausedMarkup + outboxMarkup + '</span>'
+          + '<span class="session-row__title-text">' + titleMarkup(title, query) + '</span>' + pausedMarkup + outboxMarkup + '</span>'
           + unreadUi.markup(session) + firstMarkup + '<time class="session-row__time" datetime="' + escapeHtml(timestamp) + '">' + escapeHtml(formatSessionTime(timestamp)) + '</time>'
           + treeUi.relationMarkup(session, node),
       });
@@ -174,14 +229,20 @@
       }
       var signature = rowSignature(session, active, node);
       var keys = rowKeys.get(row);
-      if (!keys) rowKeys.set(row, keys = { signature: '', attrsSignature: '', attrs: '' });
+      if (!keys) rowKeys.set(row, keys = { signature: '', attrsSignature: '', attrs: '', marked: '' });
       if (keys.signature !== signature && !row.querySelector('.inv-inline-title-editor')) {
         var focusedControl = scrollUi.focusedSelector(row, ROW_FOCUS_SELECTORS);
         keys.signature = signature;
-        row.innerHTML = buildRowContents(session, active, tabStop, node);
+        keys.marked = query;
+        setRowMarkup(row, buildRowContents(session, active, tabStop, node));
         var relation = row.querySelector('[id^="' + treeUi.RELATION_ID_PREFIX + '"]');
         if (relation) row.querySelector('[data-session-open]').setAttribute('aria-describedby', relation.id);
         if (focusedControl) focusQuiet(row.querySelector(focusedControl));
+      } else if (keys.marked !== query) {
+        // Typing on changes only which letters are marked: the row, its buttons and its focus stay.
+        keys.marked = query;
+        var titleText = row.querySelector('.session-row__title-text');
+        if (titleText) setRowMarkup(titleText, titleMarkup(resolveDefaultTitle(normalizeInlineText(session.title)), query));
       }
       // The attributes below read the signature plus the Tab stop and the thread lines; an unchanged
       // row (the common case on every refresh) skips the writes and the style invalidation they cause.
@@ -214,6 +275,45 @@
       return row;
     }
 
+    function whereOf(session) {
+      var name = ctx.projectName(treeUi.projectOf(session));
+      return session.archived_at ? jt('sidebar.chats.search.whereArchived', '{project} \u00b7 Archived', { project: name }) : name;
+    }
+
+    // A match inside a message (row 278). Not a `.conversation-item`: a chat may have several, and the
+    // chat's own row carries its menu, selection and status.
+    function ensureHitRow(hit, tabStop) {
+      var row = hitByKey.get(hit.key);
+      var title = resolveDefaultTitle(normalizeInlineText(hit.session.title));
+      var where = whereOf(hit.session);
+      var when = formatSessionTime(hit.createdAt);
+      var signature = JSON.stringify([title, where, when, hit.away, hit.snippet, query]);
+      if (!row) {
+        row = documentRef.createElement('li');
+        row.className = 'session-row chat-hit';
+        hitByKey.set(hit.key, row);
+      }
+      if (hitSignatures.get(row) !== signature) {
+        var focused = scrollUi.focusedSelector(row, ['[data-message-open]']);
+        hitSignatures.set(row, signature);
+        setRowMarkup(row, actionButton({
+          id: 'open-message',
+          plain: true,
+          className: 'session-row__open chat-hit__open',
+          title: where,
+          tabIndex: -1,
+          dataset: { 'message-open': hit.messageId, 'message-session': hit.session.id },
+          trustedHtml: '<span class="conversation-title session-row__title"><span class="session-row__title-text">' + escapeHtml(title) + '</span></span>'
+            + '<time class="chat-hit__time" datetime="' + escapeHtml(hit.createdAt) + '">' + escapeHtml(when) + '</time>'
+            + (hit.away ? '<span class="chat-hit__where">' + escapeHtml(where) + '</span>' : '')
+            + '<span class="chat-hit__text">' + snippetMarkup(hit.snippet, query) + '</span>',
+        }));
+        if (focused) focusQuiet(row.querySelector(focused));
+      }
+      row.querySelector('[data-message-open]').setAttribute('tabindex', tabStop ? '0' : '-1');
+      return row;
+    }
+
     function ensureGroup(group) {
       var section = groupByKey.get(group.key);
       if (group.kind === 'project') {
@@ -233,6 +333,7 @@
         groupByKey.set(group.key, section);
       }
       section.querySelector('.group-label').textContent = group.label;
+      section.querySelector('.group-label').classList.toggle('hidden', !group.label);
       return section;
     }
 
@@ -256,8 +357,11 @@
     function reconcileGroups(model, snapshot) {
       var usedGroups = new Set();
       var usedRows = new Set();
+      var usedHits = new Set();
       var sectionCursor = dom.conversationGroups.firstElementChild;
+      if (sectionCursor && sectionCursor.hasAttribute('data-chats-note')) sectionCursor = sectionCursor.nextElementSibling;
       var moved = false;
+      query = model.query;
       rovingSessionId = chooseRovingSession(model, snapshot);
       model.groups.forEach(function (group) {
         var section = ensureGroup(group);
@@ -268,31 +372,42 @@
           dom.conversationGroups.insertBefore(section, sectionCursor);
           moved = true;
         } else sectionCursor = section.nextElementSibling;
+        function place(row) {
+          if (row !== rowCursor) {
+            list.insertBefore(row, rowCursor);
+            moved = true;
+          } else rowCursor = row.nextElementSibling;
+        }
+        if (group.kind === 'messages' || group.kind === 'bookmarks') {
+          group.items.forEach(function (hit, index) {
+            var before = hitByKey.get(hit.key);
+            var signature = before && hitSignatures.get(before);
+            // One Tab stop for the list: the chat rows hold it whenever there are any.
+            var tabStop = index === 0 && !model.visibleSessions.length;
+            var row = group.kind === 'bookmarks' ? ctx.bookmarkRow(hit, tabStop, setRowMarkup) : ensureHitRow(hit, tabStop);
+            hitByKey.set(hit.key, row);
+            if (row !== before || hitSignatures.get(row) !== signature) moved = true;
+            usedHits.add(hit.key);
+            place(row);
+          });
+          return;
+        }
         group.items.forEach(function (session) {
           var before = rowById.get(session.id);
           var signature = before && rowKeys.get(before) && rowKeys.get(before).signature;
           var row = ensureRow(session, session.id === state.currentSessionId, session.id === rovingSessionId, model.nodes.get(session.id));
           if (row !== before || rowKeys.get(row).signature !== signature) moved = true;
           usedRows.add(session.id);
-          if (row !== rowCursor) {
-            list.insertBefore(row, rowCursor);
-            moved = true;
-          } else rowCursor = row.nextElementSibling;
+          place(row);
         });
       });
-      groupByKey.forEach(function (section, key) {
-        if (!usedGroups.has(key)) {
-          section.remove();
-          groupByKey.delete(key);
+      [[groupByKey, usedGroups], [rowById, usedRows], [hitByKey, usedHits]].forEach(function (pair) {
+        pair[0].forEach(function (element, key) {
+          if (pair[1].has(key)) return;
+          element.remove();
+          pair[0].delete(key);
           moved = true;
-        }
-      });
-      rowById.forEach(function (row, id) {
-        if (!usedRows.has(id)) {
-          row.remove();
-          rowById.delete(id);
-          moved = true;
-        }
+        });
       });
       return moved;
     }
@@ -323,7 +438,7 @@
       getRovingSessionId: function getRovingSessionId() { return rovingSessionId; },
       getSection: function getSection(key) { return groupByKey.get(key) || null; },
       getVisibleSessionElements: getVisibleSessionElements,
-      clear: function clear() { rowById.clear(); groupByKey.clear(); },
+      clear: function clear() { rowById.clear(); hitByKey.clear(); groupByKey.clear(); },
     };
   }
 

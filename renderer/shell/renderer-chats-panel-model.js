@@ -2,7 +2,8 @@
  *
  * Pure view model of the Chats sidebar: eligibility (scope, project filter, search), the
  * linked-chat tree, and either the date groups or, in project mode (row 74), a Pinned group
- * followed by one section per project with per-project paging and collapse. No DOM; the panel
+ * followed by one section per project with per-project paging and collapse. While a search is on, two
+ * groups replace them: chat names, and matches inside messages (row 278). No DOM; the panel
  * controller renders what this returns.
  */
 (function (root, factory) {
@@ -19,6 +20,8 @@
   var PAGE_SIZE = 100;
   var MAX_VISIBLE = 500;
   var SEARCH_LIMIT = 200;
+  var MAX_HITS = 20;
+  var MAX_HITS_PER_CHAT = 2;
   var PROJECT_PAGE = 5;
   var PROJECT_PAGE_STEP = 50;
   var GENERAL_PROJECT_ID = treeUi.GENERAL_PROJECT_ID;
@@ -28,18 +31,24 @@
   var normalizeInlineText = treeUi.normalizeInline;
   var emitAll = treeUi.emitAll;
 
-  // Lowercased search text per summary object. A summary patch replaces the object, so an entry
+  // Lowercased title and last-message preview per summary object. A summary patch replaces the object, so an entry
   // never outlives its title or preview; the locale tag guards the translated "New Chat" fallback.
   var searchTextCache = new WeakMap();
-  function searchTextOf(session) {
+  function searchTextsOf(session) {
     var tag = String(globalThis.jennyI18n && typeof globalThis.jennyI18n.tag === 'function' ? globalThis.jennyI18n.tag() : '');
     var cached = searchTextCache.get(session);
-    if (cached && cached.tag === tag) return cached.text;
+    if (cached && cached.tag === tag) return cached;
     var title = normalizeInlineText(session.title).toLowerCase();
     if (!title || title === 'new chat') title += ' ' + jt('session.defaultTitle.chat', 'New Chat').toLowerCase();
-    var text = title + ' ' + normalizeInlineText(session.last_message_preview).toLowerCase();
-    searchTextCache.set(session, { tag: tag, text: text });
-    return text;
+    var texts = { tag: tag, title: title, both: title + ' ' + normalizeInlineText(session.last_message_preview).toLowerCase() };
+    searchTextCache.set(session, texts);
+    return texts;
+  }
+
+  // The preview counts only while messages are not searched: "In messages" covers it then.
+  function matchesQuery(session, query, messageStatus) {
+    var texts = searchTextsOf(session);
+    return (messageStatus === 'ok' || messageStatus === 'pending' ? texts.title : texts.both).includes(query);
   }
 
   /** Distinct projects of the scope's unpinned chats (no project filter, no search). */
@@ -56,7 +65,6 @@
   function emptyKindOf(shownCount, primaryShown, ctx) {
     // The Jenny row alone is not history: the empty state still explains the filter under it.
     if (shownCount !== (primaryShown ? 1 : 0)) return '';
-    if (ctx.query) return primaryShown ? '' : 'search'; // the Jenny row matched: that is the result
     if (ctx.sessionCount && ctx.projectId && ctx.scope !== 'archived') return 'project';
     return ctx.sessionCount && ctx.scope === 'archived' ? 'archived' : 'empty';
   }
@@ -75,24 +83,36 @@
     // leaves the list only through the JENNY_ENABLE_PRIMARY_CHAT=0 kill switch.
     var primaryHidden = o.primaryChatEnabled === false;
     var primaryShown = false;
+    var shownFromElsewhere = 0; // the Jenny chat stays listed under a project it is not in
     var recentTotal = 0;
     var archivedTotal = 0;
     var eligible = [];
+    var awayNames = [];
+    var messageStatus = o.messages && o.messages.status || 'names';
 
     sessions.forEach(function (session) {
       if (!session || !session.id || pendingDeletes.has(session.id)) return;
       var primary = treeUi.isPrimarySession(session);
       if (primary && primaryHidden) return;
       var inProject = !projectId || projectOf(session) === projectId;
-      if (!inProject && !primary) return;
       var archived = Boolean(session.archived_at);
+      if (!inProject && !primary) {
+        if (query && matchesQuery(session, query, messageStatus)) awayNames.push(session);
+        return;
+      }
       if (inProject) {
         if (archived) archivedTotal += 1;
         else recentTotal += 1;
       }
-      if ((scope === 'archived') !== archived) return;
-      if (query && !searchTextOf(session).includes(query)) return;
-      if (primary) primaryShown = true;
+      if (query && !matchesQuery(session, query, messageStatus)) return;
+      if ((scope === 'archived') !== archived) {
+        if (query) awayNames.push(session);
+        return;
+      }
+      if (primary) {
+        primaryShown = true;
+        if (!inProject && !query) shownFromElsewhere = 1;
+      }
       eligible.push(session);
     });
 
@@ -105,19 +125,21 @@
       projectId: projectId,
       recentTotal: recentTotal,
       archivedTotal: archivedTotal,
-      scopeTotal: scope === 'archived' ? archivedTotal : recentTotal,
+      scopeTotal: (scope === 'archived' ? archivedTotal : recentTotal) + shownFromElsewhere,
       matchedCount: matchedCount,
       groupByAvailable: scopeProjectIds(sessions, pendingDeletes, scope).size >= 2,
     };
-    var emptyCtx = { query: query, projectId: projectId, scope: scope, sessionCount: sessions.length };
-    if (o.groupMode === 'project' && !projectId && projectGroupingApplies(eligible, o, scope, query)) {
+    if (query) {
+      return buildSearchModel(base, eligible, treeUi.sortSessions(awayNames), { messages: o.messages || {}, status: messageStatus, sessions: sessions, pendingDeletes: pendingDeletes, primaryHidden: primaryHidden });
+    }
+    var emptyCtx = { projectId: projectId, scope: scope, sessionCount: sessions.length };
+    if (o.groupMode === 'project' && !projectId && projectGroupingApplies(eligible, o, scope)) {
       return buildProjectModel(base, eligible, { options: o, sessions: sessions, pendingDeletes: pendingDeletes, primaryShown: primaryShown, emptyCtx: emptyCtx });
     }
     var requestedLimit = Number.isFinite(o.visibleLimit) ? Math.max(PAGE_SIZE, o.visibleLimit) : PAGE_SIZE;
-    var mountLimit = query ? SEARCH_LIMIT : Math.min(requestedLimit, MAX_VISIBLE);
-    var visibleSessions = eligible.slice(0, mountLimit);
+    var visibleSessions = eligible.slice(0, Math.min(requestedLimit, MAX_VISIBLE));
     // Linked chats nest under a parent only when the parent is itself shown here.
-    var tree = treeUi.buildSessionTree({ sessions: visibleSessions, allSessions: sessions, pendingDeletes: pendingDeletes, scope: scope, projectId: projectId, query: query, isActive: o.isActive });
+    var tree = treeUi.buildSessionTree({ sessions: visibleSessions, allSessions: sessions, pendingDeletes: pendingDeletes, scope: scope, projectId: projectId, isActive: o.isActive });
     var layout = treeUi.layoutGroups(tree, scope, o.now);
     return Object.assign(base, {
       grouping: 'date',
@@ -125,25 +147,102 @@
       visibleSessions: layout.rendered,
       nodes: tree.nodes,
       groups: layout.groups,
-      hasMore: !query && visibleSessions.length < Math.min(matchedCount, MAX_VISIBLE),
-      capped: query ? matchedCount > SEARCH_LIMIT : matchedCount > MAX_VISIBLE && visibleSessions.length >= MAX_VISIBLE,
+      hasMore: visibleSessions.length < Math.min(matchedCount, MAX_VISIBLE),
+      capped: matchedCount > MAX_VISIBLE && visibleSessions.length >= MAX_VISIBLE,
       remaining: Math.max(Math.min(matchedCount, MAX_VISIBLE) - visibleSessions.length, 0),
       emptyKind: emptyKindOf(visibleSessions.length, primaryShown, emptyCtx),
     });
   }
 
-  // ---- project mode (row 74) ----
+  // ---- search (row 278) ----
 
-  function showsCurrentProjectHeader(o, scope, query) {
-    return scope === 'recent' && !query && Boolean(o.currentProjectId);
+  /** At most two matches a chat and 20 in all; `cut` when the 20 left some out. */
+  function pickHits(hits, sessionOf, wanted) {
+    var perChat = new Map();
+    var items = [];
+    var cut = false;
+    hits.forEach(function (hit) {
+      var session = sessionOf(hit.session_id);
+      var used = perChat.get(hit.session_id) || 0;
+      if (!session || !wanted(session) || used >= MAX_HITS_PER_CHAT) return;
+      if (items.length >= MAX_HITS) {
+        cut = true;
+        return;
+      }
+      perChat.set(hit.session_id, used + 1);
+      items.push({ key: hit.session_id + '\u0000' + hit.message_id, session: session, messageId: hit.message_id, createdAt: hit.created_at || '', snippet: hit.snippet || '', away: false });
+    });
+    return { items: items, cut: cut };
   }
 
-  function projectGroupingApplies(eligible, o, scope, query) {
+  function searchEmptyKind(status, projectId) {
+    if (status === 'pending') return ''; // nothing may claim there is no match yet
+    if (status !== 'ok') return 'search-names';
+    return projectId ? 'search-project' : 'search';
+  }
+
+  /**
+   * Two groups, chat names and matches inside messages, both within the scope and the project filter.
+   * What matches outside them is only counted (`elsewhere`) until `messages.wide` adds it.
+   */
+  function buildSearchModel(base, names, awayNames, env) {
+    var messages = env.messages;
+    var status = env.status;
+    var answered = status === 'ok';
+    // An answer stays on screen: a chat locked or kept out of memory since then is quoted no more.
+    var live = new Map();
+    env.sessions.forEach(function (session) {
+      if (session && session.lockdown !== true && !(session.context_preferences || {}).memory_opt_out && session.id && !env.pendingDeletes.has(session.id) && !(env.primaryHidden && treeUi.isPrimarySession(session))) live.set(session.id, session);
+    });
+    function sessionOf(id) { return live.get(id); }
+    function inView(session) {
+      return (!base.projectId || projectOf(session) === base.projectId) && (base.scope === 'archived') === Boolean(session.archived_at);
+    }
+    var here = pickHits(answered ? messages.here.hits : [], sessionOf, inView);
+    var away = pickHits(answered ? messages.all.hits : [], sessionOf, function (session) { return !inView(session); });
+    away.items.forEach(function (item) { item.away = true; });
+    var wide = messages.wide === true && status !== 'pending';
+    var shownNames = (wide ? names.concat(awayNames) : names).slice(0, SEARCH_LIMIT);
+    var hits = wide ? here.items.concat(away.items) : here.items;
+    var tree = treeUi.buildSessionTree({ sessions: shownNames, allSessions: env.sessions, pendingDeletes: env.pendingDeletes, scope: base.scope, projectId: base.projectId, query: base.query });
+    var matched = names.length + (wide ? awayNames.length : 0);
+    var awayCount = awayNames.length + away.items.length;
+    var groups = [];
+    if (shownNames.length) groups.push({ key: 'search_names', label: jt('sidebar.chats.search.names', 'Chat names'), items: tree.roots });
+    if (hits.length) groups.push({ key: 'search_messages', kind: 'messages', label: jt('sidebar.chats.search.messages', 'In messages'), items: hits });
+    return Object.assign(base, {
+      grouping: 'search',
+      matchedCount: matched,
+      visibleCount: shownNames.length,
+      visibleSessions: shownNames,
+      nodes: tree.nodes,
+      groups: groups,
+      hitCount: hits.length,
+      messageStatus: status,
+      elsewhere: wide || status === 'pending' || !awayCount ? null : {
+        count: awayCount,
+        exact: !away.cut && !(answered && messages.all.capped),
+        archivedOnly: !base.projectId && base.scope !== 'archived',
+      },
+      hasMore: false,
+      capped: matched > SEARCH_LIMIT,
+      remaining: 0,
+      emptyKind: shownNames.length || hits.length ? '' : searchEmptyKind(status, base.projectId),
+    });
+  }
+
+  // ---- project mode (row 74) ----
+
+  function showsCurrentProjectHeader(o, scope) {
+    return scope === 'recent' && Boolean(o.currentProjectId);
+  }
+
+  function projectGroupingApplies(eligible, o, scope) {
     var ids = new Set();
     eligible.forEach(function (session) {
       if (!isPinnedRoot(session)) ids.add(projectOf(session));
     });
-    if (showsCurrentProjectHeader(o, scope, query)) ids.add(String(o.currentProjectId));
+    if (showsCurrentProjectHeader(o, scope)) ids.add(String(o.currentProjectId));
     return ids.size >= 2;
   }
 
@@ -213,24 +312,23 @@
   }
 
   function projectLimitOf(ctx, id) {
-    if (ctx.query) return Infinity;
     var requested = ctx.projectLimits ? ctx.projectLimits.get(id) : 0;
     return Math.min(Number.isFinite(requested) && requested > 0 ? requested : PROJECT_PAGE, MAX_VISIBLE);
   }
 
   function projectGroup(id, bucket, tree, ctx) {
     var roots = bucket.roots;
-    var collapsed = !ctx.query && isProjectCollapsed(ctx.collapsedProjects, id, ctx.freshProfile, ctx.current);
+    var collapsed = isProjectCollapsed(ctx.collapsedProjects, id, ctx.freshProfile, ctx.current);
     var wanted = collapsed ? 0 : Math.min(projectLimitOf(ctx, id), roots.length);
     // Every open project shows its first page; pages past it share one MAX_VISIBLE budget across
-    // projects, so expanding many projects cannot mount the whole history. Search is already bounded.
+    // projects, so expanding many projects cannot mount the whole history.
     var firstPage = Math.min(PROJECT_PAGE, wanted);
-    var extra = ctx.query ? wanted - firstPage : Math.min(wanted - firstPage, ctx.budget.left);
-    if (!ctx.query) ctx.budget.left -= extra;
+    var extra = Math.min(wanted - firstPage, ctx.budget.left);
+    ctx.budget.left -= extra;
     var shownRoots = firstPage + extra;
     if (shownRoots < wanted) ctx.budget.clipped = true;
     // Capped by the budget's slack once every project is placed (buildProjectModel).
-    var remaining = collapsed || ctx.query ? 0 : Math.max(Math.min(roots.length, MAX_VISIBLE) - shownRoots, 0);
+    var remaining = collapsed ? 0 : Math.max(Math.min(roots.length, MAX_VISIBLE) - shownRoots, 0);
     var unread = collapsed && bucket.ids.some(ctx.unreadOf);
     return {
       key: ctx.keyPrefix + 'project:' + id,
@@ -254,21 +352,18 @@
   function buildProjectModel(base, eligible, env) {
     var o = env.options;
     var scope = base.scope;
-    var query = base.query;
-    var sliced = query ? eligible.slice(0, SEARCH_LIMIT) : eligible;
-    var tree = treeUi.buildSessionTree({ sessions: sliced, allSessions: env.sessions, pendingDeletes: env.pendingDeletes, scope: scope, projectId: '', query: query, isActive: o.isActive, sameProjectOnly: true });
+    var tree = treeUi.buildSessionTree({ sessions: eligible, allSessions: env.sessions, pendingDeletes: env.pendingDeletes, scope: scope, projectId: '', isActive: o.isActive, sameProjectOnly: true });
     var pinnedRoots = tree.roots.filter(isPinnedRoot);
     var pinnedGroups = treeUi.groupVisibleSessions(pinnedRoots, scope, o.now);
     pinnedGroups.forEach(function (group) { group.items = emitAll(group.items, tree); });
     var buckets = bucketProjects(tree.roots.filter(function (root) { return !isPinnedRoot(root); }), tree);
     var current = String(o.currentProjectId || '');
-    if (showsCurrentProjectHeader(o, scope, query) && !buckets.has(current)) buckets.set(current, { roots: [], ids: [] });
-    var unreadIds = new Set(sliced.filter(treeUi.unreadOf).map(function (s) { return s.id; }));
+    if (showsCurrentProjectHeader(o, scope) && !buckets.has(current)) buckets.set(current, { roots: [], ids: [] });
+    var unreadIds = new Set(eligible.filter(treeUi.unreadOf).map(function (s) { return s.id; }));
     var projects = Array.isArray(o.projects) ? o.projects : [];
     var labels = new Map();
     projects.forEach(function (project) { if (project && project.id) labels.set(project.id, project.name); });
     var ctx = {
-      query: query,
       current: current,
       keyPrefix: scope === 'archived' ? 'archived_' : 'recent_',
       collapsedProjects: o.collapsedProjects,
@@ -280,15 +375,15 @@
       unreadOf: function (id) { return unreadIds.has(id); },
       budget: { left: MAX_VISIBLE, clipped: false },
     };
-    var groups = pinnedGroups.concat(orderProjectIds(new Set(buckets.keys()), projects, sliced).map(function (id) {
+    var groups = pinnedGroups.concat(orderProjectIds(new Set(buckets.keys()), projects, eligible).map(function (id) {
       return projectGroup(id, buckets.get(id), tree, ctx);
     }));
     // What every project may still add is the budget left after all of them: past the cap a project
     // stops offering more (and offers less) instead of a page that cannot grow or that shrinks another.
     groups.forEach(function (group) {
       if (group.kind !== 'project') return;
-      if (!query) group.remaining = Math.min(group.remaining, Math.max(ctx.budget.left, 0));
-      group.canShowLess = !group.collapsed && !query && group.remaining === 0 && group.shownRoots > PROJECT_PAGE;
+      group.remaining = Math.min(group.remaining, Math.max(ctx.budget.left, 0));
+      group.canShowLess = !group.collapsed && group.remaining === 0 && group.shownRoots > PROJECT_PAGE;
     });
     var rendered = [].concat.apply([], groups.map(function (group) { return group.items; }));
     var hasProjectGroup = groups.some(function (group) { return group.kind === 'project'; });
@@ -299,7 +394,7 @@
       nodes: tree.nodes,
       groups: groups,
       hasMore: false,
-      capped: query ? base.matchedCount > SEARCH_LIMIT : ctx.budget.clipped,
+      capped: ctx.budget.clipped,
       remaining: 0,
       emptyKind: hasProjectGroup ? '' : emptyKindOf(rendered.length, env.primaryShown, env.emptyCtx),
     });

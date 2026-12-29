@@ -185,8 +185,14 @@
         showToastMessage?.(result?.forgotten ? jt('chat.primary.forget.done', 'The Jenny chat was reset and its memories removed.') : jt('chat.primary.reset.done', 'The Jenny chat was reset.'));
       }).catch((error) => appendClientLog?.('WARN', 'primary_chat.reset_reload_failed', { reason: (error && (error.code || error.name)) || 'error' }));
     };
-    const primaryResetDialog = () => root.rendererPrimaryResetDialog?.getDefaultPrimaryResetDialog?.({ ...primaryDialogDeps(), afterReset: afterPrimaryReset });
-    if (windowRef.jennyShell?.primaryChat) primaryResetDialog(); // row 90: /reset and /forget-chat reuse this instance
+    // The dialog's script loads with the first confirm; /reset and /forget-chat (row 90) ask through this same object.
+    const confirmPrimary = (method) => async (request) => {
+      await root.scriptLoaderUtils?.ensureScript?.({ src: 'renderer/chat/renderer-primary-reset-dialog.js', isReady: () => Boolean(root.rendererPrimaryResetDialog), log: appendClientLog });
+      const dialog = root.rendererPrimaryResetDialog?.getDefaultPrimaryResetDialog?.({ ...primaryDialogDeps(), afterReset: afterPrimaryReset });
+      return dialog ? dialog[method](request) : { ok: false, reason: 'unavailable' };
+    };
+    const primaryReset = { confirmReset: confirmPrimary('confirmReset'), confirmForget: confirmPrimary('confirmForget') };
+    if (windowRef.jennyShell?.primaryChat) root.rendererPrimaryReset = primaryReset;
 
     // Session row actions (nav overhaul W7): context menu, inline rename,
     // pin/archive meta, and undo-windowed delete. Created before the event
@@ -221,8 +227,8 @@
         openLinkedSessions: (sessionId, anchor) => handleLinkedSessionPopover(sessionId, anchor),
         getPrimaryChatStore: () => primaryChatStore,
         openPrimaryActivity: (request) => root.rendererPrimaryActivity?.getDefaultPrimaryActivity?.(primaryDialogDeps())?.open(request),
-        confirmPrimaryReset: (request) => primaryResetDialog()?.confirmReset(request),
-        confirmPrimaryForget: (request) => primaryResetDialog()?.confirmForget(request),
+        confirmPrimaryReset: primaryReset.confirmReset,
+        confirmPrimaryForget: primaryReset.confirmForget,
         openYourData: () => openSettingsSection?.('account'), // the degraded-delete toast's link (row 95)
         openSendToChat: sendToChatReady
           ? (sessionId, trigger) => root.rendererChatSendModal.getDefaultModal({ showToast: showToastMessage, toastSource: constants.TOAST_SOURCE?.sessionAction, appendClientLog }).open({
@@ -338,6 +344,15 @@
         insertSlashCommand: (prompt) => chatShellController?.insertSlashCommand?.(prompt) || false,
         clickNewChat: () => { try { dom.newChatButton?.click?.(); } catch (_err) { /* noop */ } },
         focusConversationSearch: () => { try { dom.searchInput?.focus?.(); } catch (_err) { /* noop */ } },
+        // Row 278: the Chats sidebar comes up if it is hidden, holding the query, with the cursor in its box.
+        searchMessages: (query) => {
+          if (!dom.searchInput) return;
+          setActiveView('chat');
+          root.rendererChatWorkbenchController?.revealView?.('chats');
+          dom.searchInput.value = query;
+          dom.searchInput.dispatchEvent(new root.Event('input', { bubbles: true }));
+          dom.searchInput.focus();
+        },
         // The palette's "Toggle sidebar" folds or reopens Chat's Chats stack, as Ctrl+B does there (row 190).
         toggleSidebarCollapsed: () => state?.ui?.activeView === 'chat' && root.rendererChatWorkbenchController?.toggle?.('chats') === true,
         appendClientLog: (...a) => appendClientLog(...a),

@@ -2,10 +2,12 @@
 
 // The renderer-facing projection of a proposal record (row 59 checkpoint 3 C7, extended for the
 // session kind in checkpoint 5a-1). Pure; re-exported from ./chat-proposal-records. Never
-// includes the binding, hashes, dispatch keys, handoff text, grants or the stored input itself.
+// includes the binding, dispatch keys, handoff text, grants or the stored input itself, nor a hash other than the
+// merge card's review digest, which the renderer compares with the review it reads.
 
 const R = require('./chat-proposal-records');
 const S = require('./chat-proposal-session-records');
+const { mergeState } = require('./chat-proposal-helper-merge-records');
 const { looksLongRunning } = require('./long-running-command');
 
 const { isDue } = R.primitives;
@@ -30,21 +32,25 @@ function sessionChoiceAvailability(state, supported) {
 
 // A record parked by a trusted archive restore (`restore_requires_confirmation`) takes no choice until the user
 // confirms it; Dismiss stays. A restored command is inert for good: its confirmation is unsupported.
+const FRESH_ONLY = new Set(['command', 'helper_merge']); // a restored helper's copy of the project is not in the archive
 function restoredGate(record, gate) {
   if (record.restore_requires_confirmation !== true || !gate.available) return gate;
-  return availability(false, record.kind === 'command' ? 'unsupported_capability' : 'authorization_required');
+  return availability(false, FRESH_ONLY.has(record.kind) ? 'unsupported_capability' : 'authorization_required');
 }
 
 // Present only on a flagged record. A pending offer clears back to pending; an accepted needs_attention
 // action is reconciled with its existing work; a command never confirms (a fresh proposal is required).
 function confirmRestoredAction(record, state) {
-  if (record.kind === 'command') return availability(false, 'unsupported_capability');
+  if (FRESH_ONLY.has(record.kind)) return availability(false, 'unsupported_capability');
   const parked = record.decision_state === 'accepted' && record.action_state === 'needs_attention';
   return state === 'pending' || parked ? availability(true) : availability(false, state);
 }
 
-function displayFor(record) {
+function displayFor(record, state, ctx) {
   const input = record.normalized_input;
+  if (record.kind === 'helper_merge') {
+    return { summary: input.summary, helper_session_id: input.helper_session_id, ...record.binding.helper_merge, state: mergeState(record, state, ctx.helper) };
+  }
   if (record.kind === 'git') {
     return {
       summary: input.summary, question: input.question, paths: [...input.paths], path_count: input.paths.length,
@@ -83,6 +89,11 @@ function legacyActions(record, state, ctx) {
   if (record.kind === 'git') {
     actions.commit = restoredGate(record, choiceAvailability(state, gate, true));
     actions.test_first = restoredGate(record, choiceAvailability(state, gate, true));
+  } else if (record.kind === 'helper_merge') {
+    // Settled in the Helpers panel, or a follow-up works on the edits again: the card is read again instead.
+    const waits = Boolean(ctx.helper) && mergeState(record, 'pending', ctx.helper) === 'pending';
+    actions.merge = ctx.helper && state === 'pending' && !waits ? availability(false, 'not_pending')
+      : restoredGate(record, choiceAvailability(state, gate, waits && ctx.helperMergeSupported === true));
   } else {
     // Offline lockdown withholds run_command from model turns, so it withholds Run too (Copy stays).
     // A sandbox Run while the sandbox is off or not ready can only fail: Copy only, and say why (switching it also
@@ -111,6 +122,7 @@ function legacyActions(record, state, ctx) {
 
 // ctx: {now, runMode:'agent'|'plan', readOnly:bool, lockdown:bool, commandRunSupported:bool, commandSandboxReady:bool,
 // commandSandboxWorkspace:'copy'|'synced'|undefined,
+// helper: a merge card's live view of its helper (../chat-proposal-helper-merge) or null, helperMergeSupported:bool,
 // sessionRuntimeSupported:bool (default true), sessionHandoffSupported:bool, child: the derived live view of a
 // New session's child chat (./chat-proposal-child-view) or null}.
 function projectProposal(record, ctx = {}) {
@@ -135,7 +147,7 @@ function projectProposal(record, ctx = {}) {
     expires_at: record.expires_at,
     decision_state: state,
     action_state: record.action_state,
-    display: displayFor(record),
+    display: displayFor(record, state, ctx),
     decision: decision
       ? { choice: decision.choice, accepted_at: decision.accepted_at, accepted_revision: decision.accepted_revision } : null,
     links,

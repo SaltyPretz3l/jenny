@@ -95,6 +95,7 @@ class ApiProviderResponsesEngine(ChatGPTSubscriptionEngine):
         self._PROVIDER_DISPLAY = str(admitted["label"])
         self._provider_id = str(admitted["provider_id"])
         self._openai_endpoint = is_openai_endpoint(endpoint)
+        self._prompt_cache_account = str(api_key or "").strip()
         self._limits = admitted_limits
         self._wire_model: str | None = None
         self._output_fit = OutputFit()

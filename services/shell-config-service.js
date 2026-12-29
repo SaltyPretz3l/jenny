@@ -45,6 +45,7 @@ const {
   normalizeUnattendedGuardMinutes,
   normalizeDigestQuietStart, normalizeDigestQuietEnd,
   normalizeDrawingInstructions,
+  normalizeLockedPorts,
   normalizeValidWorkspaceSessionIds,
   normalizeWebSearchSettings,
   normalizeWatcherGlobs,
@@ -65,6 +66,7 @@ const {
 } = require('./shell-config-workspace-root');
 const { workspaceIdeMethods } = require('./shell-config-workspace-ide');
 const { normalizeRemoteControl } = require('./shell-config-remote-control');
+const { normalizeWikipedia } = require('./shell-config-wikipedia');
 const { agentQuietLaunchMethods } = require('./agent-quiet-launch');
 const { modelTuningMethods } = require('./shell-config-model-tuning');
 const { engineTuningMethods } = require('./shell-config-engine-tuning');
@@ -99,6 +101,8 @@ const CHAT_UI_TOP_LEVEL_FIELDS = [
   // Row 257 Wave 4: "Let helpers edit files", on unless turned off (read by the helper worktree service in main).
   ['helpersWrite', (value) => value !== false, 'chat_ui_settings_updated'],
   ['helpersMessage', (value) => value !== false, 'chat_ui_settings_updated'],
+  ['helpersWeb', (value) => value !== false, 'chat_ui_settings_updated'],
+  ['helpersCommands', (value) => value !== false, 'chat_ui_settings_updated'],
   ['specialistMemoryReview', (value) => value === true, 'chat_ui_settings_updated'],
 ];
 
@@ -423,6 +427,18 @@ class ShellConfigService extends EventEmitter {
   // Row 229: the owner's Remote Control preferences; main-side only (services/main/remote-*).
   updateRemoteControlSettings(patch = {}) {
     return this._updateNormalizedSection(patch, 'remoteControl', normalizeRemoteControl, 'remote_control_settings_updated');
+  }
+
+  // Row 288: the offline Wikipedia switch and its file; main-side only.
+  updateWikipediaSettings(patch = {}) {
+    return this._updateNormalizedSection(patch, 'wikipedia', normalizeWikipedia, 'wikipedia_settings_updated');
+  }
+
+  // Row 285: the local ports only the owner may use in the browser. Written by the browser service in main, never by a settings patch.
+  updateBrowserUseLockedPorts(ports) {
+    const browserUseLockedPorts = normalizeLockedPorts(ports);
+    if (JSON.stringify(browserUseLockedPorts) === JSON.stringify(this.state.browserUseLockedPorts)) return this.getState();
+    return this._writeState({ ...this.state, browserUseLockedPorts }, 'browser_use_locked_ports_updated');
   }
 
   updateSkillsSettings(patch = {}) {

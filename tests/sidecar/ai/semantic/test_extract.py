@@ -6,6 +6,7 @@ import sys
 import time
 import zipfile
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -356,6 +357,28 @@ def test_a_child_without_a_clean_bounded_answer_fails_the_document(
     result = extract_document(root / "big.pdf", WorkspaceGuard(str(root)))
 
     assert (result.status, result.reason) == ("failed", reason)
+
+
+def test_a_timer_that_fires_as_the_child_ends_keeps_its_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """JB-615: the answer was whole, so the document is not reported as timed out."""
+    class LateTimer:
+        ident = 1
+        daemon = False
+
+        def __init__(self, _seconds: float, expire: Any) -> None:
+            self.expire = expire
+
+        def start(self) -> None: ...
+        def join(self) -> None: ...
+
+        def cancel(self) -> None:
+            self.expire()
+
+    monkeypatch.setattr(pdf_worker.threading, "Timer", LateTimer)
+    whole = "import json,sys; sys.stdin.buffer.read(); print(json.dumps(dict(status='ok',reason=None,sections=[['p1','x']],extraction=None)))"
+    for script, reason in ((whole, None), ("import sys; sys.stdin.buffer.read(); print('{\"status\": ')", "pdf_timeout")):
+        monkeypatch.setattr(pdf_worker, "_pdf_worker_command", lambda script=script: [sys.executable, "-c", script])
+        assert pdf_worker.extract_pdf_isolated(b"%PDF-1.4").reason == reason
 
 
 def test_a_child_that_cannot_start_never_parses_in_process(

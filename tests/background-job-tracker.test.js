@@ -69,7 +69,9 @@ test('MON-05: a job polls under its own execution root, not the global root', (t
   const projectStatus = path.join(projectRoot, '.jenny', 'tool-results', JOB_ID, 'status.json');
   h.statusByPath.set(projectStatus, { job_id: JOB_ID, state: 'completed', exit_code: 0 });
   assert.equal(h.tracker.registerJob({ jobId: JOB_ID, workspaceRoot: projectRoot }), true);
+  assert.deepEqual(h.tracker.getRunningJobRoots(), [{ jobId: JOB_ID, workspaceRoot: projectRoot }]);
   h.tracker.pollNow();
+  assert.deepEqual(h.tracker.getRunningJobRoots(), [], 'a finished job holds no folder');
   const job = h.tracker.getState().jobs.find((entry) => entry.jobId === JOB_ID);
   assert.equal(job.state, 'completed', 'status read from the project root settles the job');
 

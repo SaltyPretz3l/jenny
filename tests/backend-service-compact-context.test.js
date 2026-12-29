@@ -326,6 +326,10 @@ test('compactContextNow catches a throwing sidecarClient.chatCompact and returns
   assert.equal(result.status, 'error');
   assert.equal(result.reason, 'compaction_failed');
   assert.match(result.detail, /sidecar request timed out/);
+
+  // A reply that started just before: nothing failed, so it is told to wait.
+  service.sidecarClient.chatCompact = async () => { throw require('../services/backend/chat-stream-admission').createSessionBusyError(); };
+  assert.deepEqual(await service.compactContextNow('sess-throws'), { status: 'error', reason: 'session_busy' });
   service.sidecarClient = null;
   service.dispose();
 });

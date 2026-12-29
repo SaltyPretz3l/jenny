@@ -824,6 +824,30 @@ def test_a_write_task_spawns_a_writing_helper_and_reports_where_its_edits_are() 
     assert results[0]["worktree"]["branch"] == "jenny/helper-1"
     assert "not in the project folder" in results[0]["worktree"]["note"]
     assert "worktree" not in results[1] and "worktree" not in results[2]
+    # No word about the card unless this turn may offer it.
+    assert "propose_helper_merge" not in results[0]["worktree"]["note"]
+
+
+@pytest.mark.parametrize(("preferences", "offered"), [
+    ({"disabled_tools": ("lsp",)}, True),
+    ({"disabled_tools": ("propose_helper_merge",)}, False),
+    ({"enabled_tools": ("read_file",)}, False),
+    ({"enabled_tools": ("propose_helper_merge",)}, True),
+])
+def test_a_writing_helpers_report_names_the_merge_card_only_where_it_may_be_offered(
+    preferences: dict[str, tuple[str, ...]], offered: bool,
+) -> None:
+    electron = FakeElectron()
+    electron.receipt_route = {1: {"write": RuntimeHelperWrite(
+        kind="worktree", branch="jenny/helper-1", parent_dirty=False,
+    )}}
+    outcome = _delegate(
+        {"tasks": [{"prompt": "one", "mode": "write"}]},
+        _runtime(electron, runtime_helpers_write=True, tool_preferences=preferences),
+    )
+    note = json.loads(outcome.output)["results"][0]["worktree"]["note"]
+    assert ("propose_helper_merge once with helper_session_id" in note) is offered
+    assert ("Helpers panel" in note) is not offered
 
 
 def test_a_helper_the_app_reports_as_partial_settles_as_partial() -> None:

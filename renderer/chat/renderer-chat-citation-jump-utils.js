@@ -1,5 +1,5 @@
 /* renderer/chat/renderer-chat-citation-jump-utils.js
- * Renderer-owned click-to-scroll citation links.
+ * Renderer-owned click-to-scroll citation links, and opening a chat at one of its messages (row 278).
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
@@ -14,6 +14,40 @@
   var MAX_TARGET_ID_LENGTH = 256;
   var HIGHLIGHT_CLASS = 'chat-citation-target-highlight';
   var DEFAULT_HIGHLIGHT_DURATION_MS = 2200;
+  var OPEN_ATTEMPTS = 12;
+  var OPEN_RETRY_MS = 120;
+
+  // One entry per chat pane on screen: { getSessionId, jumpToMessage }.
+  var surfaces = new Set();
+  var opener = null;
+  var latestOpen = 0;
+
+  /** `deps`: { openSession(id), onMissing(), setTimer(fn, ms) }; null when the app goes. */
+  function configureMessageOpener(deps) {
+    opener = deps;
+    latestOpen += 1;
+  }
+
+  /**
+   * Opens a chat as a click on its row does, then centres and outlines the message in whichever pane
+   * shows it, retrying while the transcript loads. The latest call wins. Resolves true at the message;
+   * with no `messageId`, once the chat is open. A chat that cannot be opened rejects.
+   */
+  async function openSessionAtMessage(sessionId, messageId) {
+    if (!opener || !sessionId) return false;
+    var deps = opener;
+    var token = latestOpen += 1;
+    await deps.openSession(sessionId);
+    for (var attempt = 0; messageId && attempt <= OPEN_ATTEMPTS; attempt += 1) {
+      if (attempt) await new Promise(function (resolve) { deps.setTimer(resolve, OPEN_RETRY_MS); });
+      if (token !== latestOpen) return false;
+      var surface = Array.from(surfaces).find(function (entry) { return entry.getSessionId() === sessionId; });
+      if (!surface) return false; // it did not open (the rail is full), or the user moved on
+      if (surface.jumpToMessage(messageId)) return true;
+    }
+    if (messageId) deps.onMissing();
+    return !messageId;
+  }
 
   var normalizeId = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).normalizeId;
 
@@ -392,8 +426,16 @@
       }));
     }
 
+    // An assistant message inside a longer turn has no entry of its own: the turn that shows it does.
+    function resolveShownEntry(messageId) {
+      var shown = resolveEntry(messageId);
+      if (shown || !chatTimeline) return shown;
+      var node = globalThis.rendererTurnShell?.resolveVisibleMessageDomTarget?.(chatTimeline, normalizeId(messageId));
+      return (node && typeof node.closest === 'function' && node.closest('.chat-entry')) || null;
+    }
+
     function jumpToMessage(messageId, targetKind) {
-      var entry = resolveEntry(messageId);
+      var entry = resolveShownEntry(messageId);
       ensureMounted(entry);
       var didScroll = false;
       if (scrollMessageIntoView) {
@@ -407,7 +449,7 @@
           didScroll = false;
         }
       }
-      entry = resolveEntry(messageId) || entry;
+      entry = resolveShownEntry(messageId) || entry;
       if (!didScroll && entry) {
         didScroll = Boolean(viewportReveal?.revealElement?.(entry, {
           block: 'center',
@@ -416,7 +458,7 @@
         }));
       }
       if (!entry || !didScroll) return false;
-      focusEntry(messageId, entry);
+      focusEntry(entry.getAttribute('data-message-id') || messageId, entry);
       applyHighlight(entry);
       logSuccess(targetKind || 'message');
       return true;
@@ -536,6 +578,7 @@
     function dispose() {
       if (disposed) return;
       disposed = true;
+      surfaces.delete(surface);
       highlightTimers.forEach(function clearTimer(timer, target) {
         if (win && typeof win.clearTimeout === 'function') {
           win.clearTimeout(timer);
@@ -545,6 +588,9 @@
       highlightTimers.clear();
     }
 
+    var surface = { getSessionId: options.getSessionId, jumpToMessage: function (messageId) { return jumpToMessage(messageId, 'message'); } };
+    if (typeof options.getSessionId === 'function') surfaces.add(surface);
+
     return {
       attach: attach,
       dispose: dispose,
@@ -553,7 +599,9 @@
   }
 
   return {
+    configureMessageOpener: configureMessageOpener,
     createCitationJumpController: createCitationJumpController,
+    openSessionAtMessage: openSessionAtMessage,
     parseCitationHref: parseCitationHref,
   };
 });

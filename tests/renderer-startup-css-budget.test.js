@@ -246,7 +246,6 @@ const PRE_W11_CASCADE = Object.freeze([
   'styles/chat-session-bar.css',
   'styles/chat-session-bar-menu.css',
   'styles/chat-session-rail-performance.css',
-  'styles/image-viewer.css',
   'styles/task-rail.css',
   'styles/background-tasks-panel.css',
   'styles/chat-terminal-panel.css',
@@ -266,7 +265,11 @@ const PRE_W11_CASCADE = Object.freeze([
   'styles/chat-user-questions.css',
   'styles/activity.css',
   'styles/settings-model-library.css',
+  'styles/image-viewer.css', // lazy with the first picture opened, since row 279
+  'styles/chats-panel-search.css', // row 278: lazy with the first search
   'styles/run-timeline.css', // row 270: a reply's timeline page, lazy with the Runs panel
+  'styles/project-recap-rail.css', // row 280: personal project Recap rail, lazy on first open
+  'styles/skill-authoring-dialog.css', // row 281: Save as skill dialog, lazy on first open
   'styles/settings-knowledge-folders.css',
   'styles/settings-model-library-folders.css',
   'styles/settings-model-library-image-engine.css',

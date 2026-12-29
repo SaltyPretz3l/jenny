@@ -112,6 +112,44 @@ def iter_bounded_byte_lines(
         yield bytes(pending)
 
 
+def iter_decoded_chunks(chunks: Iterable[bytes], encoding: str) -> Iterator[bytes]:
+    """Undo a gzip or deflate ``Content-Encoding`` in pieces of bounded size.
+
+    A small compressed body can expand a thousandfold, so a caller's byte cap must
+    see the output as it grows, never one fully expanded chunk. Any other coding,
+    stacked ones included, is refused.
+    """
+    coding = encoding.strip().lower()
+    if coding in ("", "identity"):
+        yield from chunks
+        return
+    if coding not in ("gzip", "x-gzip", "deflate"):
+        raise BoundedIOError("unsupported response content encoding")
+    import zlib
+
+    decoder = zlib.decompressobj(zlib.MAX_WBITS | 32)  # 32: detect a gzip or zlib header
+    started = False
+    try:
+        for chunk in chunks:
+            if not started and chunk:
+                started = True
+                # Some servers send bare deflate, without the zlib header the standard asks for.
+                if coding == "deflate" and chunk[0] & 0x0F != zlib.DEFLATED:
+                    decoder = zlib.decompressobj(-zlib.MAX_WBITS)
+            pending = chunk
+            while not decoder.eof:
+                piece = decoder.decompress(pending, DEFAULT_READ_CHUNK_BYTES)
+                if piece:
+                    yield piece
+                pending = decoder.unconsumed_tail
+                if not pending and len(piece) < DEFAULT_READ_CHUNK_BYTES:
+                    break
+            if decoder.eof:
+                return  # what follows is not the body, and no caller's cap would see it
+    except zlib.error as error:
+        raise BoundedIOError("response body could not be decoded") from error
+
+
 def read_bounded_bytes(
     stream: BinaryIO,
     *,
@@ -142,5 +180,6 @@ __all__ = [
     "BoundedIOError",
     "DEFAULT_READ_CHUNK_BYTES",
     "iter_bounded_byte_lines",
+    "iter_decoded_chunks",
     "read_bounded_bytes",
 ]

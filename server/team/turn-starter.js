@@ -18,7 +18,7 @@ function runningTurn(backend, sessionId) {
     const turn = store.peekActiveTurn(sessionId);
     if (!turn && backend.sessionTurnActors?.hasActiveLifecycle?.(sessionId) !== true) return null;
     const messageId = turn?.user_message_id;
-    const caller = memberAuthor(backend.sessionTurnActors?.callerOf?.(sessionId, messageId))?.member_id;
+    const caller = memberAuthor(backend.sessionTurnActors?.callerOf?.(sessionId, messageId, turn?.turn_id))?.member_id;
     if (caller) return { starter: caller };
     const message = messageId ? store.peekSessionMessages(sessionId).findLast((row) => row?.id === messageId) : null;
     return { starter: memberAuthor(message?.author?.member_id)?.member_id ?? null };

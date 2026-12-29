@@ -74,6 +74,9 @@
         || null;
     }
 
+    // The chat the card is in goes with its answer: a bare call id may name another chat's call too (JB-688).
+    const inChat = (sessionId) => (sessionId ? { sessionId } : {});
+
     // F14: answer Resume's re-offer (new approval id), matched by call id within this session only.
     function answerLiveApproval(button, id, sessionId, answer) {
       const approvals = state.pendingToolApprovals instanceof Map ? state.pendingToolApprovals : null;
@@ -293,7 +296,7 @@
           // can itself blur it, so this must reflect focus at click time.
           const heldFocus = !!(approvalRow && doc && approvalRow.contains(doc.activeElement));
           setApprovalBlockBusy(block, true);
-          answerLiveApproval(toolApproveBtn, callId, originSessionId, (liveId) => window.jennyShell.tools.approve(liveId, approveOptions)).then((result) => {
+          answerLiveApproval(toolApproveBtn, callId, originSessionId, (liveId) => window.jennyShell.tools.approve(liveId, { ...approveOptions, ...inChat(originSessionId) })).then((result) => {
             // CTL-009 refusal handling — see handleApprovalOutcomeRefused.
             if (handleApprovalOutcomeRefused(result, {
               block, callId, logEvent: 'tool.approve_refused', title: jt('chat.transcript.approvalFailedTitle', 'Approval Failed'),
@@ -337,7 +340,7 @@
           // the matching comment in the Allow branch above.
           const heldFocus = !!(approvalRow && doc && approvalRow.contains(doc.activeElement));
           setApprovalBlockBusy(block, true);
-          answerLiveApproval(toolDenyBtn, callId, originSessionId, (liveId) => window.jennyShell.tools.deny(liveId)).then((result) => {
+          answerLiveApproval(toolDenyBtn, callId, originSessionId, (liveId) => window.jennyShell.tools.deny(liveId, inChat(originSessionId))).then((result) => {
             // CTL-009 refusal handling — see handleApprovalOutcomeRefused.
             if (handleApprovalOutcomeRefused(result, {
               block, callId, logEvent: 'tool.deny_refused', title: jt('chat.transcript.denyFailedTitle', 'Deny Failed'),

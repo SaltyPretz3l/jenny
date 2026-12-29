@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
+import pytest
+
 from sidecar.ai.routing.subagent_finalization import (
     SUB_AGENT_REPORT_MODE_PLAIN_TEXT,
     SUB_AGENT_REPORT_MODE_STRUCTURED,
@@ -8,6 +12,8 @@ from sidecar.ai.routing.subagent_finalization import (
     response_format,
     valid_response,
 )
+from sidecar.ai.routing.tool_loop_finalize import _FinalResponseMixin
+from sidecar.ai.tools.models import GenerationResult
 from sidecar.runtime.chat_models import ChatRequestContext
 
 
@@ -43,3 +49,23 @@ def test_legacy_structured_finalization_contract_is_unchanged() -> None:
     assert valid_response(context, payload) is True
     assert parse_structured_report(payload)["summary"] == "done"
     assert valid_response(context, "plain text") is False
+
+
+@pytest.mark.parametrize(
+    ("finish_reason", "reason"),
+    [("stop", "final_response"), ("length", "answer_cut_off"), ("incomplete", "answer_cut_off")],
+)
+def test_a_report_that_stopped_short_settles_as_cut_off(finish_reason: str, reason: str) -> None:
+    settled: list[str] = []
+    loop = SimpleNamespace(
+        _sub_agent_report_text=lambda result: result.content,
+        _final_reason=lambda value: value,
+        _finish_text=lambda _text, *, reasoning, reason: settled.append(reason),
+        runtime=SimpleNamespace(audit=lambda *_args, **_kwargs: None),
+        outcomes=[],
+    )
+    result = GenerationResult(content="The cause is", finish_reason=finish_reason)
+
+    _FinalResponseMixin._finish_valid_sub_agent_report(loop, result)
+
+    assert settled == [reason]

@@ -386,17 +386,18 @@ test('JB-588: a checkpoint runs Git LFS and git-crypt as this PC\'s own commands
     };
     const answer = await createCheckpointGitExec({ read: async () => assert.fail('a write'), write })('/repo', args, {});
     const last = calls.at(-1);
-    return { answer, calls, settings: last.filter((_arg, at) => last[at - 1] === '-c' && /^(?:filter|submodule)\./u.test(last[at])) };
+    return { answer, calls, settings: last.filter((_arg, at) => last[at - 1] === '-c' && /^(?:filter|lfs|submodule)\./u.test(last[at])) };
   };
   const only = async (rows) => (await run(rows)).settings;
+  const offline = ['lfs.standalonetransferagent=jenny-none', 'lfs.url=file:///dev/null/none']; // JB-608
   assert.deepEqual(await only([]), ['submodule.recurse=false']);
-  assert.deepEqual(await only([['global', 'filter.mine.clean', 'my-tool'], ['system', 'filter.lfs.process', 'my-lfs']]), ['submodule.recurse=false'], 'the owner\'s own run as they are');
+  assert.deepEqual(await only([['global', 'filter.mine.clean', 'my-tool'], ['system', 'filter.lfs.process', 'my-lfs']]), ['submodule.recurse=false', ...offline], 'the owner\'s own run as they are');
   assert.deepEqual(await only([['local', 'filter.git-crypt.smudge', '"/evil" smudge'], ['local', 'filter.git-crypt-team.clean', 'evil'], ['local', 'filter.lfs.clean', 'evil'],
-    ['local', 'filter.lfs.process', 'git-lfs filter-process --skip'], ['worktree', 'filter.off.clean', '']]), ['submodule.recurse=false',
+    ['local', 'filter.lfs.process', 'git-lfs filter-process --skip'], ['worktree', 'filter.off.clean', '']]), ['submodule.recurse=false', ...offline,
     'filter.git-crypt.smudge="git-crypt" smudge', 'filter.git-crypt.required=true', 'filter.git-crypt-team.clean="git-crypt" clean --key-name=team', 'filter.git-crypt-team.required=true',
     'filter.lfs.clean=git-lfs clean -- %f', 'filter.lfs.required=true', 'filter.lfs.process=git-lfs filter-process --skip', 'filter.lfs.required=true']);
   const lfs = ['global', 'filter.lfs.clean', 'git-lfs clean -- %f'];
-  assert.deepEqual(await only([lfs, ['local', 'lfs.storage', 'D:/lfs'], ['local', 'lfs.activitytimeout', '0']]), ['submodule.recurse=false'], 'LFS settings that name no program');
+  assert.deepEqual(await only([lfs, ['local', 'lfs.storage', 'D:/lfs'], ['local', 'lfs.activitytimeout', '0']]), ['submodule.recurse=false', ...offline], 'LFS settings that name no program');
   for (const [name, rows, listing] of [
     ['another filter', [['local', 'filter.strip.clean', 'nbstripout']]],
     ['over the owner\'s own', [['global', 'filter.mine.clean', 'my-tool'], ['local', 'filter.mine.clean', 'evil']]],
@@ -414,6 +415,57 @@ test('JB-588: a checkpoint runs Git LFS and git-crypt as this PC\'s own commands
   assert.equal((await run([], ['hash-object', '--stdin-paths'], { success: false, reason: 'aborted' })).answer.reason, 'aborted');
   assert.equal((await run([['local', 'filter.strip.clean', 'evil']], ['update-ref', 'refs/jenny/x', 'abc'])).answer.success, true, 'nothing is filtered here');
   assert.equal((await run([['local', 'filter.strip.clean', 'evil']], ['hash-object', '-w', '--stdin'])).calls.length, 1, 'nor here');
+});
+
+test('JB-608: git-crypt runs from the path it recorded only when that is under Program Files', async (t) => {
+  const kept = process.env.ProgramFiles;
+  t.after(() => { if (kept === undefined) delete process.env.ProgramFiles; else process.env.ProgramFiles = kept; });
+  process.env.ProgramFiles = 'C:\\Program Files';
+  const commandFor = async (recorded) => {
+    let last = [];
+    const write = async (_root, given) => {
+      last = given;
+      return { success: true, stdout: given[0] === 'config' ? `local\0filter.git-crypt.smudge\n${recorded}\0` : '' };
+    };
+    await createCheckpointGitExec({ read: async () => assert.fail('a write'), write })('/repo', ['stash', 'create'], {});
+    return last.find((arg) => arg.startsWith('filter.git-crypt.smudge=')).slice('filter.git-crypt.smudge='.length);
+  };
+  assert.equal(await commandFor('"C:\\\\Program Files\\\\Git\\\\cmd\\\\git-crypt.exe" smudge'), '"C:/Program Files/Git/cmd/git-crypt.exe" smudge');
+  for (const recorded of ['"C:\\\\repo\\\\git-crypt.exe" smudge', '"C:\\\\Program Files\\\\..\\\\repo\\\\git-crypt.exe" smudge',
+    '"C:\\\\Program Files\\\\x\\\\evil.exe" smudge', '"C:\\\\Program Files Evil\\\\git-crypt.exe" smudge', '"C:/Program Files/$(evil)/git-crypt.exe" smudge',
+    '"\\\\\\\\host\\\\Program Files\\\\git-crypt.exe" smudge', '"git-crypt" smudge', 'evil; "C:\\\\Program Files\\\\git-crypt.exe" smudge']) {
+    assert.equal(await commandFor(recorded), '"git-crypt" smudge', recorded);
+  }
+});
+
+test('JB-608: Undo never asks the LFS server the repository names, and never writes a pointer over a file', async (t) => {
+  try { execFileSync('git', ['lfs', 'version'], { stdio: 'ignore' }); } catch { t.skip('Git LFS is not installed'); return; }
+  const dir = tempDir(t);
+  ownerConfig(t, dir, LFS_STOCK);
+  const asked = [];
+  const server = require('node:http').createServer((request, response) => { asked.push(request.url); response.statusCode = 404; response.end(); });
+  await new Promise((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+  t.after(() => server.close());
+  const repo = path.join(dir, 'repo');
+  initRepo(repo);
+  const file = path.join(repo, 'a.bin');
+  fs.writeFileSync(path.join(repo, '.gitattributes'), '*.bin filter=lfs diff=lfs merge=lfs -text\n');
+  fs.writeFileSync(path.join(repo, '.lfsconfig'), `[lfs]\n\turl = http://127.0.0.1:${server.address().port}/lfs\n`);
+  fs.writeFileSync(file, 'first\n');
+  commitAll(repo, 'initial');
+  fs.writeFileSync(file, 'before\n');
+  const service = createService(repo);
+  const taken = await service.createCheckpoint({ session: 's' });
+  assert.equal(taken.created, true, JSON.stringify(taken));
+  fs.writeFileSync(file, 'edited\n');
+  assert.equal((await service.restoreCheckpoint({ ref: taken.ref })).restored, true);
+  assert.equal(fs.readFileSync(file, 'utf8'), 'before\n', 'a file this PC has is written out');
+  fs.writeFileSync(file, 'edited\n');
+  fs.rmSync(path.join(repo, '.git', 'lfs', 'objects'), { recursive: true, force: true });
+  const missing = await service.restoreCheckpoint({ ref: taken.ref });
+  assert.notEqual(missing.restored, true, JSON.stringify(missing));
+  assert.doesNotMatch(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '', /^version https/);
+  assert.deepEqual(asked, []);
 });
 
 test('JB-501: a checkout fetches nothing, so a remote cannot name a program either', async (t) => {

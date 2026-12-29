@@ -8,6 +8,7 @@
 
 const contract = require('./chat-proposal-contract');
 const continuation = require('./chat-proposal-continuation');
+const { withdrawSupersededMerge } = require('./backend/chat-proposal-helper-merge-records');
 
 const { fail, succeed } = contract;
 
@@ -87,13 +88,13 @@ async function recheckGitRetry(svc, req, record) {
 
 // A new git card replaces the session's older pending git cards that name any of its files (row 199 C5):
 // each moves to 'withdrawn' in the publish's own mutation, so the cap counts only what is still unresolved.
-// A pending card for other files stays.
-function withdrawSupersededGit(rec, records, created) {
-  if (created.kind !== 'git') return records;
+// A pending card for other files stays. A new merge card replaces the pending ones of its helper.
+function withdrawSuperseded(rec, records, created) {
+  if (created.kind !== 'git') return withdrawSupersededMerge(records, created);
   const paths = new Set(created.normalized_input?.paths || []);
   return records.map((entry) => (entry.kind === 'git' && entry.decision_state === 'pending'
     && (entry.normalized_input?.paths || []).some((path) => paths.has(path))
     ? rec.nextRevision(entry, { decision_state: 'withdrawn' }) : entry));
 }
 
-module.exports = { listPage, reconcileContinuation, recheckGitRetry, withdrawSupersededGit };
+module.exports = { listPage, reconcileContinuation, recheckGitRetry, withdrawSuperseded };

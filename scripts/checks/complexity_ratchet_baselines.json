@@ -1,11 +1,11 @@
 {
   "index_html_lines": {
-    "baseline": 1798,
-    "note": "Lowered 2026-12-16 (row 254: retired legacy renderer/chat/renderer-diff-hunks-render.js boot script). Goes down only. History: docs/history/complexity-ratchet-history.md."
+    "baseline": 1797,
+    "note": "Lowered 2026-12-26 (row 286 C3: the Reset and Forget dialog loads on first use). Goes down only. History: docs/history/complexity-ratchet-history.md."
   },
   "index_html_scripts": {
-    "baseline": 689,
-    "note": "Lowered 2026-12-16 (row 254: retired legacy renderer/chat/renderer-diff-hunks-render.js boot script). Goes down only. History: docs/history/complexity-ratchet-history.md."
+    "baseline": 686,
+    "note": "Lowered 2026-12-28 (the Usage page loads with the other Settings scripts). Goes down only. History: docs/history/complexity-ratchet-history.md."
   },
   "raw_primitive_allowlist_budget": {
     "baseline": 33,
@@ -32,7 +32,7 @@
     "note": "Measured 2026-12-20 (row 263): per-file-ignores entries plus file-level and inline noqa for C901, PLR0912 and PLR0915 (44 + 68). Replaces production_files_over_600. Goes down only. History: docs/history/complexity-ratchet-history.md."
   },
   "raw_html_write_budget": {
-    "baseline": 756,
-    "note": "Measured 2026-12-20 (row 263), 756 after row 257 1D: sum of scripts/checks/raw_html_write_baseline.json, the per-file raw innerHTML/outerHTML/insertAdjacentHTML writes in renderer/ (check_raw_html_writes.py). Goes down only. History: docs/history/complexity-ratchet-history.md."
+    "baseline": 752,
+    "note": "Lowered 2026-12-27 (row 281: skills view on setSanitizedHtml): sum of scripts/checks/raw_html_write_baseline.json. Goes down only. History: docs/history/complexity-ratchet-history.md."
   }
 }

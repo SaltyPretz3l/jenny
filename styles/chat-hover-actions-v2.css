@@ -149,6 +149,7 @@ button.run-timeline-worked:focus-visible {
   gap: var(--space-1);
   flex: 0 1 auto;
   min-width: 0;
+  margin-inline-start: auto; /* the row end, also when the row wraps */
 }
 
 .chat-unsaved-reply-notice {
@@ -306,6 +307,13 @@ button.run-timeline-worked:focus-visible {
     transform: translateY(-1px) scale(0.985);
   }
 }
+
+/* Row 278: a bookmarked message keeps its ribbon (and the row's time) on show; the other buttons still need a hover or focus. */
+.chat-hover-action[aria-pressed="true"] { color: var(--accent); }
+.chat-hover-action[aria-pressed="true"] svg { fill: currentColor; }
+.chat-entry .chat-hover-row[data-bookmarked] { opacity: 1; transform: none; pointer-events: auto; }
+.chat-entry.assistant .chat-hover-row[data-bookmarked]:not(.chat-steer-entry *) .chat-hover-actions { opacity: 1; }
+.chat-entry:not(:hover, :focus-within) .chat-hover-row[data-bookmarked] .chat-hover-action:not([aria-pressed="true"]) { opacity: 0; }
 
 /* Row 38 item 7: Branch and Elaborate show their word on the hover row (its
    buttons appear only on hover or focus); universal icons stay icon-only. */

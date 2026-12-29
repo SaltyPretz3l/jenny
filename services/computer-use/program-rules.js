@@ -50,8 +50,9 @@ const NEVER_NAMES = new Set([
   'windows365.exe', 'windowsapp.exe', 'msrdc.exe', 'msrdcw.exe', 'anydesk.exe', 'teamviewer.exe', 'rustdesk.exe', 'parsecd.exe',
   'parsec.exe', 'mremoteng.exe', 'vncviewer.exe', 'tvnviewer.exe', 'moonlight.exe',
 ]);
-// An installer runs whatever it carries: ChromeSetup.exe, Foo-Installer.exe, unins000.exe.
-const INSTALLER_NAME = /setup|install|^unins\d/;
+// An installer or a self-extracting archive runs whatever it carries: ChromeSetup.exe, Foo-Installer.exe, unins000.exe,
+// 7zS.sfx.exe, wextract.exe.
+const INSTALLER_NAME = /setup|install|^unins\d|sfx|^wextract$/;
 
 // Web browsers, terminals and the programs that hold one: looked at, never driven.
 const VIEW_ONLY_NAMES = new Set([
@@ -121,8 +122,10 @@ function programKind(programPath, { windowsDir, jennyPrograms = [], readOriginal
   if (file.split('\\').some((part) => part === '..' || part === '.')) return 'never';
   if (jennyPrograms.some((jenny) => normalizeProgramPath(jenny) === file)) return 'never';
   const name = path.win32.basename(file);
-  const kinds = [listedKind(name), builtKind(String(readOriginalName?.(file) || ''), isWindowsProgram)];
-  if (kinds.includes('never') || INSTALLER_NAME.test(name.slice(0, -4))) return 'never';
+  const original = String(readOriginalName?.(file) || '');
+  const kinds = [listedKind(name), builtKind(original, isWindowsProgram)];
+  // An installer by either name: Chromium's is built as mini_installer.exe whatever it is called (JB-611).
+  if (kinds.includes('never') || [name, original].some((text) => INSTALLER_NAME.test(text.replace(/\.exe$/, '')))) return 'never';
   if (kinds.includes('view_only')) return 'view_only';
   const inWindows = WINDOWS_FOLDER.test(file) || isUnder(file, windowsDir || process.env.SystemRoot || 'C:\\Windows');
   return inWindows && !WINDOWS_ALLOWLIST.has(name) ? 'never' : 'grantable';

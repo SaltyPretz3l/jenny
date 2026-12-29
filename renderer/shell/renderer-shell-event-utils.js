@@ -103,7 +103,7 @@
 
     function getConversationButtons() {
       return conversationGroups
-        ? [...conversationGroups.querySelectorAll('[data-session-open], [data-project-toggle]')]
+        ? [...conversationGroups.querySelectorAll('[data-session-open], [data-message-open], [data-project-toggle]')]
         : [];
     }
 
@@ -216,11 +216,23 @@
       return true;
     }
 
+    // A match inside a message: a stop in the same order, with no menu or tree of its own.
+    function handleMessageHitKeydown(event, hit) {
+      const buttons = getConversationButtons();
+      if (handleVerticalNavKey(event, buttons, buttons.indexOf(hit))) event.preventDefault();
+      else if (event.key === 'Escape' && clearConversationSearch()) {
+        event.preventDefault();
+        searchInput?.focus();
+      }
+    }
+
     async function handleConversationCardKeydown(event) {
       const openButton = event.target.closest('[data-session-open]');
       if (!openButton) {
         const headerToggle = event.target.closest('[data-project-toggle]');
         if (headerToggle) handleProjectHeaderKeydown(event, headerToggle);
+        const hit = event.target.closest('[data-message-open]');
+        if (hit) handleMessageHitKeydown(event, hit);
         return;
       }
       const card = event.target.closest('.conversation-item[data-session-id]');
@@ -312,6 +324,10 @@
       registerListener(searchInput, 'keydown', (event) => {
         if (event.key === 'Escape' && clearConversationSearch()) {
           event.preventDefault();
+        } else if (event.key === 'ArrowDown' && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey && !event.isComposing
+          && getConversationButtons().length) {
+          event.preventDefault();
+          focusConversationButtonAt(0);
         }
       }, listenerOptions);
       registerListener(chatsOverflowButton, 'click', () => {

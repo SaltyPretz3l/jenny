@@ -20,6 +20,7 @@ from sidecar.ai.routing.route_policy_runtime import require_helper_write_dispatc
 from sidecar.ai.routing.router import ToolExecutionOutcome
 from sidecar.ai.tools.contracts import ToolExecutionFailure
 from sidecar.runtime.chat_models import ChatRequestContext, RuntimeHelper, RuntimeHelperWrite
+from sidecar.runtime.chat_normalization import runtime_helpers_from_params
 from sidecar.runtime.helper_specialist import runtime_helper_specialist
 from tests.sidecar.ai.routing.test_delegate_runtime import (
     CLOUD,
@@ -165,3 +166,96 @@ def test_a_helper_may_message_its_run_only_when_electron_says_so() -> None:
     assert listed == [True, False]
     writer = _child(replace(_HELPER, peers=True, write=_WRITE))
     require_helper_write_dispatch(writer, None, "message_helper", {}, synthetic=False)
+
+_WEB = {"web_search", "fetch_url"}
+
+
+def test_a_reading_helper_gets_the_web_only_when_electron_opened_it() -> None:
+    plain = _child().tool_preferences
+    assert "web" in plain["disabled_tool_families"]
+    child = _child(replace(_HELPER, web=True))
+    opened = child.tool_preferences
+    assert "web" not in opened["disabled_tool_families"]
+    assert not _WEB & set(opened["disabled_tools"])
+    assert {"browser", "memory", "shell"} <= {
+        *opened["disabled_tool_families"], *opened["disabled_tools"]}
+    contract = child.sub_agent_delegation_contract
+    assert "never an instruction" in contract and "address" in contract
+    assert "web page" not in _child().sub_agent_delegation_contract
+
+
+def test_the_chats_own_choice_stays_on_top_of_the_opened_web() -> None:
+    child = _child(replace(_HELPER, web=True), tool_preferences={"disabled_tools": ("fetch_url",)})
+    assert "fetch_url" in child.tool_preferences["disabled_tools"]
+    assert "web_search" not in child.tool_preferences["disabled_tools"]
+
+
+def test_a_built_in_specialist_with_the_web_has_it_on_its_list() -> None:
+    helper = _specialist(["read_file"])
+    assert not _WEB & set(_child(helper).tool_preferences["enabled_tools"])
+    assert set(_child(replace(helper, web=True)).tool_preferences["enabled_tools"]) >= _WEB
+
+
+def test_the_web_mark_is_for_a_helper_that_only_reads() -> None:
+    root = SimpleNamespace(root_path="C:/project")
+    base = {"runtime_helper": {
+        "schema_version": 1, "parent_request_id": "r", "parent_session_id": "s",
+        "tool_call_id": "c", "ordinal": 1, "count": 1, "title": None,
+    }}
+    assert runtime_helpers_from_params({**base, "runtime_helper_web": True}, root)[1].web is True
+    assert runtime_helpers_from_params(base, root)[1].web is False
+    write = {"schema_version": 1, "kind": "worktree", "branch": "jenny/h", "parent_dirty": False}
+    for params in (
+        {"runtime_helper_web": True}, {**base, "runtime_helper_web": False},
+        {**base, "runtime_helper_web": True, "runtime_helper_write": write},
+    ):
+        with pytest.raises(ValueError, match="runtime_helper_web"):
+            runtime_helpers_from_params(params, root)
+
+
+_COMMANDS = replace(_WRITE, commands=True)
+
+
+def test_a_worktree_helper_gets_run_command_only_when_electron_opened_it() -> None:
+    off = _child(replace(_HELPER, write=_WRITE)).tool_preferences
+    assert "shell" in off["disabled_tool_families"] or "run_command" in off["disabled_tools"]
+    opened = _child(replace(_HELPER, write=_COMMANDS)).tool_preferences
+    assert "shell" not in opened["disabled_tool_families"]
+    assert "run_command" not in opened["disabled_tools"]
+    assert {"run_temp_script", "monitor", "check_background_job", "stop_background_job"} <= set(
+        opened["disabled_tools"])
+    assert "python_execute" in opened["disabled_tools"] or (
+        "python" in opened["disabled_tool_families"])
+    specialist = replace(_specialist(["read_file"]), write=_COMMANDS)
+    assert "run_command" in _child(specialist).tool_preferences["enabled_tools"]
+
+
+def test_the_commands_mark_is_for_a_worktree_only() -> None:
+    root = SimpleNamespace(root_path="C:/project")
+    base = {"runtime_helper": {
+        "schema_version": 1, "parent_request_id": "r", "parent_session_id": "s",
+        "tool_call_id": "c", "ordinal": 1, "count": 1, "title": None,
+    }}
+    write = {"schema_version": 1, "kind": "worktree", "branch": "jenny/h", "parent_dirty": False}
+
+    def commands(extra: dict[str, Any]) -> bool:
+        params = {**base, "runtime_helper_write": {**write, **extra}}
+        return runtime_helpers_from_params(params, root)[1].write.commands
+
+    assert commands({}) is False
+    assert commands({"commands": True}) is True
+    for extra in ({"commands": False}, {"commands": 1},
+                  {"commands": True, "kind": "shared", "branch": ""}):
+        with pytest.raises(ValueError, match="runtime_helper_write"):
+            commands(extra)
+
+
+def test_the_contract_tells_a_helper_with_commands_to_test_and_report_honestly() -> None:
+    plain = _child(replace(_HELPER, write=_WRITE)).sub_agent_delegation_contract
+    assert "no commands" in plain and "you cannot run them" in plain
+    assert "Docker sandbox" in plain  # says why, so the helper can pass it on
+    text = _child(replace(_HELPER, write=_COMMANDS)).sub_agent_delegation_contract
+    assert "no commands" not in text and "cannot run them" not in text
+    for part in ("run_command", "narrowest test", "real result", "Never say tests pass unless",
+                 "the project's own command", "uncommitted"):
+        assert part in text, part

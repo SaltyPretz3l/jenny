@@ -23,6 +23,7 @@ import logging
 from dataclasses import replace
 from typing import Any
 
+from sidecar.ai.routing.tool_call_canonicalization import restore_offered_tool_names
 from sidecar.ai.routing.tool_loop_result import emit_degradation_status
 from sidecar.ai.routing.tool_loop_wind_down import (  # noqa: F401
     WindDownSpec,
@@ -215,7 +216,7 @@ def canonicalize_tool_call_batch(
     # first ``KIND_MODEL_TOOL_REQUESTED`` audit and before any
     # ``tool.executing`` emission, so downstream identity is already stable.
     canonical_calls, coerced_aliases, coalesced_count = _tl_hub.canonicalize_tool_calls(
-        result.tool_calls,
+        restore_offered_tool_names(result.tool_calls, getattr(loop, "tool_payload", None)),
         used_call_ids=_seed_conversation_call_ids(loop),
     )
     # Arguments the provider sent as a string that never parsed as a JSON

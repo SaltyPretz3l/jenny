@@ -142,7 +142,7 @@
   ]);
   // Tools whose markup reads live external stores, scans messages, or scans turnRows.
   const UNCACHEABLE_TOOL_NAMES = new Set([
-    'ask_user', 'propose_git_action', 'propose_command', 'propose_session',
+    'ask_user', 'propose_git_action', 'propose_command', 'propose_session', 'propose_helper_merge',
     'suggest_next_step', 'delegate', 'subagent_run', 'subagent_batch',
     'exit_plan_mode', 'mermaid_generate', 'report_findings', 'image_generate',
   ]);

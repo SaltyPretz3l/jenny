@@ -210,6 +210,26 @@ Row 252. In **Settings > Permissions** the owner may set one command or one MCP 
 - **A changed MCP server:** approving a server whose configuration or tools changed first drops the older Always allow grants for its tools; if they cannot be dropped, the approval fails.
 - **Elsewhere:** the CLI honours Ask and Never and never takes an Allow from this file. Hosted and Team hosts do not load it.
 
+## Pages Jenny makes
+
+An HTML page a model wrote runs in a frame with no origin of its own and a policy that allows no network. No content policy covers WebRTC, so three more things stop it on the desktop. The page's first script removes the WebRTC constructors (`shared/html-artifact-csp.js`). `preload.js` removes them from every frame of the main window, and does nothing else there. The page's header asks for trusted types, which refuses a nested frame's `javascript:` address, where no preload runs (`services/artifact-frame-protocol.js`). A page opened on a paired phone has the first of these only.
+
+## Local pages only the owner may use
+
+A local tool often keeps some buttons for the person, but a click by the `browser` tool looks the same to it. So a page on this PC
+that the owner opens by hand in the Browser panel is locked to them, by port (row 285,
+plan). The rule is enforced in the main process by `services/browser-use/page-lock.js`.
+It is a refusal and never a question, so no approval, run mode, grant or address named in a message lifts it.
+
+Cookies know no port, so the owner's sign-ins on locked local pages are removed before that browser loads a local page Jenny may
+use, and a page that shows or calls a locked one stays locked until it has loaded again without it
+(`services/browser-use/locked-reach.js`). A click by the owner on another page can open a locked page, but not send it a form. This
+PC's own public addresses are refused like private ones.
+
+It limits Jenny's browser, not the port. A command the owner approves, a third-party MCP server, `web_fetch` where the owner lets it
+reach this PC, and Computer use in an outside browser the owner granted are governed by their own rules. A port nobody has locked
+follows the ordinary browser rules. A tool that must be sure who is asking needs its own secret.
+
 ## Where commands run, and the rules that follow it
 
 Row 214 S6. A saved "always allow" that can let a command run (`run_command`, a command prefix, or every tool) records where commands ran when it was given: on this computer, in the isolated copy, or in the synced workspace. It applies only there. Switching the sandbox on, off or to the other mode makes those rules stop applying until the owner allows again in the new place; nothing is deleted. Rules saved before this were stamped once with the profile's setting at upgrade (permission document schema 3, `services/tools/tool-permission-migrations.js`). When the setting cannot be read, no command rule applies and none can be saved.

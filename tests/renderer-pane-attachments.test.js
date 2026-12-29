@@ -539,7 +539,7 @@ test('row 153: Delete on a thumbnail removes its image; a thumbnail click opens 
   const thumb = tray.querySelector('[data-attachment-open="b"]');
   thumb.click();
   assert.equal(opened.length, 1);
-  assert.deepEqual(JSON.parse(JSON.stringify(opened[0].items)), [{ kind: 'source', src: 'file:///C:/b.png', title: 'b.png', caption: 'Pasted · 4 × 3' }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(opened[0].items)), [{ kind: 'source', src: 'file:///C:/b.png', title: 'b.png', caption: 'Pasted · 4 × 3', markup: null }]);
   assert.equal(opened[0].index, 0);
   assert.equal(opened[0].contextNode, thumb);
   assert.equal(opened[0].items[0].actions, undefined, 'no file actions: copy, save and reveal stay hidden');

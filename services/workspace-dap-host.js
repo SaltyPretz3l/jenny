@@ -31,6 +31,7 @@ const path = require('node:path');
 
 const { createDapConnection } = require('./workspace-dap-connection');
 const { createPathMapper, resolveContainerAdapter } = require('./workspace-dap-container');
+const { createPauseRecord } = require('./workspace-debug-reader');
 const { cleanRelativePath, containedPath } = require('./workspace-lsp-mapping');
 const { rootKey } = require('./workspace-project-environment');
 
@@ -46,6 +47,7 @@ const MAX_EXPRESSION_CHARS = 10000;
 const MAX_CONDITION_CHARS = 1000;
 // Helper events that arrive before the `dap.start` reply names the session.
 const MAX_EARLY_EVENTS = 256;
+const MAX_THREADS = 200;
 const OUTPUT_CATEGORIES = new Set(['console', 'stdout', 'stderr', 'important']);
 const STOP_REASONS = new Set(['step', 'breakpoint', 'exception', 'pause', 'entry', 'goto', 'function breakpoint', 'data breakpoint', 'instruction breakpoint']);
 
@@ -106,6 +108,7 @@ function createDapHost({
   const listeners = new Set();
   let current = null;
   let lastStart = null;
+  let pauses = 0;
   let disposed = false;
 
   function emit(event) {
@@ -117,6 +120,7 @@ function createDapHost({
   function setState(session, state, reason = '') {
     if (current !== session || session.state === state) return;
     session.state = state;
+    if (state !== 'paused') session.record = null;
     emit({ type: 'state', state, reason });
   }
 
@@ -166,11 +170,11 @@ function createDapHost({
       case 'stopped': {
         const reason = STOP_REASONS.has(body.reason) ? body.reason : 'pause';
         session.threadId = Number.isInteger(body.threadId) ? body.threadId : session.threadId;
+        const description = typeof body.description === 'string' ? body.description.slice(0, 300) : '';
         setState(session, 'paused', reason);
-        emit({
-          type: 'stopped', reason, threadId: session.threadId,
-          description: typeof body.description === 'string' ? body.description.slice(0, 300) : '',
-        });
+        pauses += 1;
+        session.record = createPauseRecord({ pause: pauses, reason, description, threadId: session.threadId });
+        emit({ type: 'stopped', reason, threadId: session.threadId, description });
         break;
       }
       case 'continued':
@@ -178,6 +182,10 @@ function createDapHost({
           setState(session, 'running');
           emit({ type: 'continued' });
         }
+        break;
+      case 'thread':
+        if (body.reason === 'exited') session.threads.delete(body.threadId);
+        else if (Number.isInteger(body.threadId) && session.threads.size < MAX_THREADS) session.threads.add(body.threadId);
         break;
       case 'output': {
         const category = OUTPUT_CATEGORIES.has(body.category) ? body.category : (body.category === undefined ? 'console' : null);
@@ -417,7 +425,7 @@ function createDapHost({
       root: plan.root, bases: [...new Set([plan.root, plan.realRoot])], state: 'idle', kind: plan.adapter.kind,
       helperId: null, release: null, node: null, threadId: null, exitCode: undefined, launched: false,
       ended: false, stopping: false, stopReason: '', whenEnded: deferred(), connection: null, capabilities: {},
-      awaitingHelper: false, early: [], mapper: plan.tools ? createPathMapper(plan.tools.paths) : null,
+      awaitingHelper: false, early: [], threads: new Set(), record: null, mapper: plan.tools ? createPathMapper(plan.tools.paths) : null,
     };
     current = session;
     lastStart = options;
@@ -506,7 +514,9 @@ function createDapHost({
     }),
     stackTrace: (threadId) => wrap(async () => {
       const session = paused();
-      const body = await session.connection.request('stackTrace', { threadId: threadOf(session, threadId), startFrame: 0, levels: 200 });
+      const { record } = session; // this pause's: an answer that comes after the program moved lands in it unread
+      const thread = threadOf(session, threadId);
+      const body = await session.connection.request('stackTrace', { threadId: thread, startFrame: 0, levels: 200 });
       const frames = (Array.isArray(body.stackFrames) ? body.stackFrames : []).slice(0, 200)
         .filter((frame) => Number.isInteger(frame?.id))
         .map((frame) => ({
@@ -514,21 +524,25 @@ function createDapHost({
           line: Number.isInteger(frame.line) ? frame.line : 0, column: Number.isInteger(frame.column) ? frame.column : 0,
           source: sourceFor(session, frame.source),
         }));
+      record?.noteStack(thread, frames);
       return { frames };
     }),
     scopes: (frameId) => wrap(async () => {
-      const body = await paused().connection.request('scopes', { frameId });
+      const { connection, record } = paused();
+      const body = await connection.request('scopes', { frameId });
       const scopes = (Array.isArray(body.scopes) ? body.scopes : []).slice(0, 50)
         .map((scope) => ({
           name: String(scope?.name ?? '').slice(0, 100),
           variablesReference: Number.isInteger(scope?.variablesReference) ? scope.variablesReference : 0,
           expensive: scope?.expensive === true,
         }));
+      record?.noteScopes(frameId, scopes);
       return { scopes };
     }),
     variables: (variablesReference) => wrap(async () => {
       if (!Number.isInteger(variablesReference) || variablesReference <= 0) throw codedError('bad_reference');
-      const body = await paused().connection.request('variables', { variablesReference });
+      const { connection, record } = paused();
+      const body = await connection.request('variables', { variablesReference });
       const variables = (Array.isArray(body.variables) ? body.variables : []).slice(0, 500)
         .map((item) => ({
           name: String(item?.name ?? '').slice(0, 300),
@@ -536,6 +550,7 @@ function createDapHost({
           type: typeof item?.type === 'string' ? item.type.slice(0, 200) : '',
           variablesReference: Number.isInteger(item?.variablesReference) ? item.variablesReference : 0,
         }));
+      record?.noteVariables(variablesReference, variables);
       return { variables };
     }),
     evaluate: (expression, frameId) => wrap(async () => {
@@ -552,6 +567,8 @@ function createDapHost({
     }),
     /** `{ state, kind }` of the session, or `{ state: 'idle' }`. */
     status: () => (current ? { state: current.state, kind: current.kind } : { state: 'idle', kind: null }),
+    /** Row 282: the session as the agent's reader sees it, or null. Asks the debugger nothing; stays in main. */
+    inspect: () => (current ? { root: current.root, state: current.state, kind: current.kind, threads: [...current.threads], record: current.record } : null),
     onEvent(listener) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };

@@ -164,12 +164,13 @@ def _lexical(store: ConversationStore, query: str, project_id: str | None,
     prefix = typed_prefix(query, tokens) if as_typed else None
     if not tokens and prefix is None:
         return []
-    rows = store.lexical_rows(fts_match(tokens, prefix), project_id, exclude,
-                              cap=LEXICAL_SCAN_ROWS)
-    sessions = {row.rowid: row.session_id for row, _snippet_text, _score in rows}
-    kept = set(_per_session_capped((row.rowid for row, _s, _b in rows), sessions.__getitem__,
-                                   FUSION_CANDIDATES))
-    return [entry for entry in rows if entry[0].rowid in kept]
+    match = fts_match(tokens, prefix)
+    rows = store.lexical_rows(match, project_id, exclude, cap=LEXICAL_SCAN_ROWS)
+    sessions = {row.rowid: row.session_id for row, _score in rows}
+    kept = _per_session_capped((row.rowid for row, _s in rows), sessions.__getitem__,
+                               FUSION_CANDIDATES)
+    snippets = store.snippets(match, kept)
+    return [(row, snippets[row.rowid], score) for row, score in rows if row.rowid in snippets]
 
 
 def _lexical_hits(lexical: list[tuple[MessageRow, str, float]], limit: int) -> list[dict]:

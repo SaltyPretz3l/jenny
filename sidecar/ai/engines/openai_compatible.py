@@ -365,6 +365,16 @@ class OpenAICompatibleEngine(VLLMEngine):
         payload["thinking_budget_tokens"] = thinking_budget_ceiling(max_tokens)
         cap_thinking_budget(payload, max_tokens, off_effort=self._native_off_effort(control))
 
+    def forced_thinking_tokens(self, reasoning_effort: str | None) -> int:
+        """Room on top of the answer for a model asked for None that thinks all the same."""
+        contract_name = self._contract_model_name()
+        if str(reasoning_effort or "").strip().lower() != "none" or (
+            is_inkling_model(contract_name) or uses_qwen38_chat_contract(contract_name)
+        ):
+            return 0
+        native_only = self._native_off_effort(self._thinking_control()) is not None
+        return _LOWEST_LEVEL_THINKING_TOKENS if native_only else 0
+
     def _apply_thinking_control(
         self, payload: dict[str, Any], requested: str, max_tokens: int
     ) -> None:
@@ -390,7 +400,7 @@ class OpenAICompatibleEngine(VLLMEngine):
                 payload["reasoning_effort"] = (
                     control.effort_levels[0] if control.effort_levels else "low"
                 )
-                payload["max_tokens"] = int(max_tokens) + _LOWEST_LEVEL_THINKING_TOKENS
+                payload["max_tokens"] = int(max_tokens) + self.forced_thinking_tokens(requested)
             return
         if control.native_effort:
             level = resolve_native_effort(requested, control.effort_levels)

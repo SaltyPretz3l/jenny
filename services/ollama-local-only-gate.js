@@ -15,7 +15,7 @@ function readLocalOnly(isLocalOnly) {
   try {
     return typeof isLocalOnly === 'function' && isLocalOnly() === true;
   } catch (_error) {
-    return false; // an unreadable setting must not strand a download the owner asked for
+    return true; // on a doubt nothing is downloaded, as forcedLocalInference has it (JB-646)
   }
 }
 
@@ -23,6 +23,7 @@ function readLocalOnly(isLocalOnly) {
 function localOnlyReader(getShellConfigService) {
   return () => {
     const config = getShellConfigService();
+    if (!config) return true; // not there yet, so nobody can say: nothing is downloaded
     return (config?.getOfflineMode ? config.getOfflineMode() : config?.getState?.()?.offlineIntelligence?.mode) === 'local_only';
   };
 }

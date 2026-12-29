@@ -75,6 +75,14 @@ test('registration validates names and rejects duplicates deterministically', ()
   assert.equal(calls.logs.filter((entry) => entry[1] === 'slash.registration_rejected').length, 3);
 });
 
+test('a command whose feature is switched off is not listed', () => {
+  const { registry, state } = buildHarness();
+  registry.register('/save-skill', 'Save', () => {}, { featureFlag: 'save_skill' });
+  assert.equal(registry.listCommands().length, 1);
+  state.features = { featureFlags: { save_skill: false } };
+  assert.equal(registry.listCommands().length, 0);
+});
+
 test('attach commands return immutable metadata without running a handler and can be unregistered', async () => {
   const { registry } = buildHarness();
   let ran = false;

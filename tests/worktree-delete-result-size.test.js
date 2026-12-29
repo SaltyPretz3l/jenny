@@ -9,7 +9,7 @@ const { createDefaultRegistry } = require('../services/tools');
 
 const ACTIVE = 'C:/dev/jenny-worktrees/feature-alpha';
 
-function run({ worktreePath, callBeforeRemove = true, commitFails = false, status = 'deleted' }) {
+function run({ worktreePath, callBeforeRemove = true, commitFails = false, status = 'deleted', jobs = [] }) {
   const tool = createDefaultRegistry({ toolsWorktreeEnabled: true }).getTool('worktree_delete');
   const binding = Object.freeze({});
   return tool.execute({ worktree_id: 'wt_selected' }, {
@@ -19,6 +19,7 @@ function run({ worktreePath, callBeforeRemove = true, commitFails = false, statu
     workingDirectory: ACTIVE,
     executionAuthority: binding,
     backendService: {
+      backgroundJobTracker: { getRunningJobRoots: () => jobs },
       sessionExecutionAuthority: {
         prepareWorktreeTransition() {
           return () => {
@@ -58,6 +59,17 @@ function run({ worktreePath, callBeforeRemove = true, commitFails = false, statu
 }
 
 describe('worktree_delete result names the effect on the chat', () => {
+  test('a worktree a background command still runs in is not deleted, and the command is named', async () => {
+    const inside = [{ jobId: 'job_1', workspaceRoot: ACTIVE }, { jobId: 'job_2', workspaceRoot: `${ACTIVE}/app` }];
+    const refused = await run({ worktreePath: ACTIVE, jobs: [...inside, { jobId: 'job_3', workspaceRoot: `${ACTIVE}-two` }] });
+    assert.equal(refused.isError, true);
+    assert.equal(refused.metadata.reason, 'background_jobs_running');
+    assert.match(refused.content, /still running in it \(job_1, job_2\)/u);
+
+    const elsewhere = await run({ worktreePath: ACTIVE, jobs: [{ jobId: 'job_3', workspaceRoot: `${ACTIVE}-two` }] });
+    assert.equal(elsewhere.isError, false);
+  });
+
   test('deleting the worktree the chat works in says its tools returned to the primary folder', async () => {
     const result = await run({ worktreePath: ACTIVE });
     assert.equal(result.isError, false);

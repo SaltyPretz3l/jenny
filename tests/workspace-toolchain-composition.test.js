@@ -475,6 +475,17 @@ test('C5: the debugger waits for the tooling grant, gets the filtered environmen
   assert.equal((await start(toolchain, root)).code, 'disabled');
 });
 
+test('row 282: the agent reads the debugger only with both flags on; reading builds no helper', async (t) => {
+  const on = build(t);
+  assert.deepEqual(on.toolchain.debugReader.read(on.root, { action: 'status' }), { status: 'no_session' });
+  assert.equal(on.toolchain.debugReader.offered(on.root), false);
+  assert.equal(on.fake.state.built, 0);
+  for (const flags of [{ ide_debug: false }, { ide_debug_read: false }]) {
+    const off = build(t, { featureFlags: () => flags });
+    assert.equal(off.toolchain.debugReader.read(off.root, { action: 'status' }).status, 'unavailable');
+  }
+});
+
 test('C6: describeDebugger names the adapter by label and code only, and breakpoints are kept in the profile', async (t) => {
   const resolveAdapter = ({ languageId }) => (languageId === 'python'
     ? { ok: true, adapter: { kind: 'python', mode: 'adapter', program: '/secret/place/python', args: ['-m', 'debugpy.adapter'], label: 'debugpy', source: 'path' } }

@@ -25,7 +25,8 @@ NUDGE_AFTER = 40
 EXPLORATION_TOOLS = frozenset({
     "read_file", "glob_files", "list_dir", "grep_search", "workspace_manifest_read",
     "git_status", "git_log", "git_diff", "git_show", "worktree_list",
-    "knowledge_search", "knowledge_view", "lsp", "tool_search", "recall_tool_output",
+    "knowledge_search", "knowledge_view", "wiki_search", "wiki_read",
+    "lsp", "debug_read", "tool_search", "recall_tool_output",
     "conversations_recent", "conversation_open", "conversations_search",
 })
 

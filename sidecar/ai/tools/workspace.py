@@ -33,6 +33,9 @@ from sidecar.ai.tools.jenny_state_dir import (
 from sidecar.ai.tools.workspace_path_identity import (
     NodeIdentity,
     canonical_workspace_path_identity,
+    is_outside_network_path,
+    lexically_outside,
+    link_leads_to_other_pc,
 )
 
 if TYPE_CHECKING:
@@ -116,13 +119,6 @@ def _is_relative_to(path: Path, parent: Path) -> bool:
         return False
 
 
-def _lexically_outside(target: Path, root: Path) -> bool:
-    """True when the absolute *target*, normalized as written, is not under *root*."""
-    normalized = os.path.normcase(os.path.normpath(str(target)))
-    root_text = os.path.normcase(os.path.normpath(str(root)))
-    return not (normalized == root_text or normalized.startswith(root_text.rstrip(os.sep) + os.sep))
-
-
 def _outside_workspace_failure(*, home_expanded: bool) -> ToolExecutionFailure:
     return ToolExecutionFailure(
         code=CMP_TOOL_OUTSIDE_WORKSPACE,
@@ -137,6 +133,19 @@ def _outside_workspace_failure(*, home_expanded: bool) -> ToolExecutionFailure:
         ),
         retryable=False,
     )
+
+
+def _refuse_outside_network_path(path: str, root: Path) -> None:
+    """JB-603: refuse another PC's path before a lookup; a project on a share keeps its own."""
+    if is_outside_network_path(path, root):
+        raise _outside_workspace_failure(home_expanded=False)
+
+
+def _refuse_unsafe_links(target: Path, root: Path) -> None:
+    """Refuse a link that must not even be followed to be judged."""
+    if link_leads_to_other_pc(target, root):
+        raise _outside_workspace_failure(home_expanded=False)
+    reject_link_jenny_prefix(target, root)
 
 
 _JOURNAL_LOCKS_GUARD = threading.Lock()
@@ -240,9 +249,10 @@ class WorkspaceGuard:
 
     def ensure_within_root(self, resolved_path: Path) -> Path:
         root = self.require_root()
+        _refuse_outside_network_path(str(resolved_path), root)
         try:
             candidate = resolved_path.resolve(strict=False)
-        except OSError as error:
+        except (OSError, RuntimeError) as error:
             unresolved = Path(resolved_path)
             try:
                 display_path = str(unresolved.relative_to(root)) or "."
@@ -252,7 +262,7 @@ class WorkspaceGuard:
                 code=CMP_TOOL_INVALID_PATH,
                 message=(
                     f'failed to resolve path "{display_path}": '
-                    f'{error.strerror or "unresolvable path"}'
+                    f'{getattr(error, "strerror", None) or "unresolvable path"}'
                 ),
                 retryable=False,
             ) from error
@@ -275,7 +285,7 @@ class WorkspaceGuard:
             parent_resolved = parent_anchor.resolve(strict=True)
         except ToolExecutionFailure:
             raise
-        except OSError as error:
+        except (OSError, RuntimeError) as error:
             raise _mutation_path_failure(f"failed to revalidate mutation path: {error}") from error
 
         if not _is_relative_to(parent_resolved, root_resolved):
@@ -288,7 +298,7 @@ class WorkspaceGuard:
             self._reject_reparse_path(candidate)
             try:
                 candidate_resolved = candidate.resolve(strict=True)
-            except OSError as error:
+            except (OSError, RuntimeError) as error:
                 raise _mutation_path_failure(
                     f"failed to revalidate mutation target: {error}"
                 ) from error
@@ -418,6 +428,7 @@ class WorkspaceGuard:
                 ) from error
             expanded_candidate = home + candidate[1:]
 
+        _refuse_outside_network_path(expanded_candidate, root)
         requested = _healed_leading_slash(Path(expanded_candidate), root, strict=strict)
         if (
             os.name == "nt"
@@ -433,7 +444,7 @@ class WorkspaceGuard:
                 retryable=False,
             )
         target = requested if requested.is_absolute() else root / requested
-        reject_link_jenny_prefix(target, root)
+        _refuse_unsafe_links(target, root)
 
         try:
             resolved = target.resolve(strict=strict)
@@ -444,7 +455,7 @@ class WorkspaceGuard:
             # or glob_files, which cannot reach it either (session review
             # 2026-12-14, F4). An existing path still resolves first, so a root
             # reached through a link or junction keeps working.
-            if requested.is_absolute() and _lexically_outside(target, root):
+            if requested.is_absolute() and lexically_outside(target, root):
                 raise _outside_workspace_failure(home_expanded=home_expanded) from error
             # Name the path and a recovery route: models that get the bare
             # "path does not exist" treat it as a capability failure instead
@@ -459,7 +470,7 @@ class WorkspaceGuard:
                 ),
                 retryable=False,
             ) from error
-        except OSError as error:
+        except (OSError, RuntimeError) as error:  # RuntimeError: a link to itself (JB-604)
             if requested.is_absolute():
                 try:
                     display_path = str(requested.relative_to(root)) or "."
@@ -469,7 +480,7 @@ class WorkspaceGuard:
                 display_path = candidate
             reason = (
                 _describe_invalid_path_argument(candidate)
-                or error.strerror
+                or getattr(error, "strerror", None)
                 or "unresolvable path"
             )
             raise ToolExecutionFailure(

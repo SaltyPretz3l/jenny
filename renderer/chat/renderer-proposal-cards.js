@@ -15,10 +15,11 @@
   // renderer-proposal-card-store.js); the tool result merely names the proposal.
   // Nothing here executes anything: every button carries data-proposal-action
   // and only the bound click handler (renderer-proposal-card-actions.js) acts.
+  // The merge card's own markup (row 286) is renderer-proposal-merge-card.js, loaded by the store on first sight.
   // A record parked by a trusted archive restore (actions.confirm_restored present, cp5b-3) shows one attention
   // line and a Confirm control; a restored command stays inert (Copy only, a fresh proposal is needed).
-  const TOOL_KINDS = Object.freeze({ propose_git_action: 'git', propose_command: 'command', propose_session: 'session' });
-  const RESULT_KINDS = Object.freeze({ git_proposal: 'git', command_proposal: 'command', session_proposal: 'session' });
+  const TOOL_KINDS = Object.freeze({ propose_git_action: 'git', propose_command: 'command', propose_session: 'session', propose_helper_merge: 'helper_merge' });
+  const RESULT_KINDS = Object.freeze({ git_proposal: 'git', command_proposal: 'command', session_proposal: 'session', helper_merge_proposal: 'helper_merge' });
   const PROPOSAL_ID_PATTERN = /^proposal_[a-f0-9]{64}$/;
   const EMPTY_LOOKUP = Object.freeze({ status: 'unavailable', proposal: null, notice: null, busy: false, acks: [], fallback: null });
 
@@ -328,12 +329,12 @@
     if (view.review && links.command_tool_call_id) {
       controls += linkButton(deps, 'jump-tool', jt('chat.proposal.review', 'Review'), { 'proposal-tool-call-id': links.command_tool_call_id });
     }
-    return `<div class="proposal-status" data-tone="${escapeHtml(view.tone)}" tabindex="-1"`
+    return `<div class="proposal-status${view.className ? ` ${view.className}` : ''}" data-tone="${escapeHtml(view.tone)}" tabindex="-1"`
       + `${view.running ? ' data-running="true"' : ''}>`
       + `<span class="status-dot ${dotClass(view.tone)}" aria-hidden="true"></span>`
       + `<span class="proposal-state">${escapeHtml(view.word)}</span>`
       + `${view.detail ? `<span class="proposal-detail">${escapeHtml(view.detail)}</span>` : ''}`
-      + `${view.elapsed || ''}${controls}</div>`;
+      + `${view.elapsed || ''}${controls}${view.controls || ''}</div>`;
   }
 
   function dismissButton(deps, disabled) {
@@ -505,6 +506,19 @@
       + `${showAcks ? preconditionsMarkup(deps, display, lookup.acks) : ''}${tail}${noticeMarkup(deps, lookup.notice)}${foot}</section>`;
   }
 
+  // ---- merge card (row 286) ----------------------------------------------------------
+
+  function mergeMarkup(deps, ctx) {
+    const { lookup } = ctx;
+    const card = { ...ctx, ariaLabel: jt('chat.proposal.merge.aria', 'Proposed merge') };
+    if (lookup.status === 'not_found') return goneMarkup(deps, card, 'helper_merge');
+    const module = globalThis.rendererProposalMergeCard || requireOptional('./renderer-proposal-merge-card');
+    if (module && lookup.proposal) return module.buildMergeMarkup({ ...deps, cardOpen, statusLineMarkup, dismissButton, noticeMarkup, restoreInfo }, card);
+    const { summary } = (lookup.proposal && lookup.proposal.display) || lookup.fallback || {};
+    return `${cardOpen(deps, card, 'helper_merge', lookup.status, 'proposal-receipt')}${summary ? `<p class="proposal-summary">${deps.escapeHtml(summary)}</p>` : ''}`
+      + `${lookupStatus(deps, lookup.proposal ? { status: lookup.merge === false ? 'unavailable' : 'checking' } : lookup)}</section>`;
+  }
+
   /** ctx: {sessionId, proposalId, kind, lookup}; lookup.fallback is the tool input shown until the record loads. */
   function buildProposalCardMarkup(ctx, deps) {
     const resolved = resolveDeps(deps);
@@ -517,6 +531,7 @@
         restoreInfo, restoreStatus, restoredPendingLine, restoredChoiceTitle,
       }, view);
     }
+    if (view.kind === 'helper_merge') return mergeMarkup(resolved, view);
     return view.kind === 'command' ? commandMarkup(resolved, view) : gitMarkup(resolved, view);
   }
 

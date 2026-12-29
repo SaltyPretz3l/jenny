@@ -166,7 +166,7 @@ Registry rows are display-safe metadata:
 |---|---|---|---|---|
 | `app.version` | `electron` | `1.14.3` | `lockstep_release` | `package.json` |
 | `protocol.api` | `electron-sidecar` | `"2026-10-15"` | `lockstep_api_version` | `services/backend/sidecar-client.js` |
-| `electron.session_store` | `electron` | `30` | `migrate_forward_block_future_write` | `services/backend/electron-session-store.js` |
+| `electron.session_store` | `electron` | `32` | `migrate_forward_block_future_write` | `services/backend/electron-session-store.js` |
 | `electron.session_turn_events` | `electron` | `4` | `migrate_forward_block_future_write` | `services/backend/electron-session-store.js` |
 | `electron.shell_config` | `electron` | `63` | `migrate_forward_block_future_write` | `services/shell-config-state.js` (`CONFIG_VERSION` in `services/shell-config-migrations.js`) |
 | `electron.session_export` | `electron` | `2` | `reject_future_format` | `services/backend/session-export-import.js` |
@@ -174,7 +174,7 @@ Registry rows are display-safe metadata:
 | `electron.terminal_repair_store` | `electron` | `1` | `preserve_future_block_write` | `services/backend/terminal-repair-store.js` |
 | `electron.scheduled_tasks` | `electron` | `4` | `preserve_future_block_write` | `services/scheduler-service.js` |
 | `electron.turn_diagnostics` | `electron` | `1` | `integer_schema_only` | `services/backend/turn-diagnostic-dump.js` |
-| `electron.usage_history` | `electron` | `3` | `preserve_future_block_write` | `services/usage-history-service.js` |
+| `electron.usage_history` | `electron` | `5` | `preserve_future_block_write` | `services/usage-history-service.js` |
 | `electron.usage_rollup` | `electron` | `2` | `preserve_future_block_write` | `services/usage-rollup.js` |
 | `electron.jenny_status` | `electron` | `4` | `additive_only` | `services/backend/jenny-status-composer.js` |
 | `electron.mcp_servers` | `electron` | `2` | `migrate_legacy_preserve_future_block_write` | `services/mcp-config-store.js` |
@@ -575,15 +575,21 @@ migrations and compatibility"). `ElectronSessionStore` stays the only owner.
 - Downgrade: a schema-24 build opening a schema-25 profile freezes the store as
   with any newer schema (`session_store.newer_schema_detected`).
 
+### Session schema 32: bookmarks (row 278)
+
+`repairSessionForV32` (`services/backend/session-bookmarks.js`) drops malformed entries of a chat's optional `bookmarks`
+list and entries whose message is gone. A chat without the field is unchanged. A plain import or a branch starts with
+none; a trusted restore keeps them. An older build freezes the store as with any newer schema.
+
 ### Template for the next migration
 
-For the next incompatible session shape, bump `STORE_SCHEMA_VERSION` to 31,
-add/export a pure idempotent `repairSessionForV31(session)` helper, and append
-`[31, repairSessionForV31]` to `SESSION_MIGRATION_STEPS` in
+For the next incompatible session shape, bump `STORE_SCHEMA_VERSION` to 33,
+add/export a pure idempotent `repairSessionForV33(session)` helper, and append
+`[33, repairSessionForV33]` to `SESSION_MIGRATION_STEPS` in
 `services/backend/session-store-migrations.js`. The ordered `< threshold` loop
 applies each relevant repair and re-normalizes linked-session IDs.
 
-Cover v30 → v31, repeated normalization and forward-version write refusal with
+Cover v32 → v33, repeated normalization and forward-version write refusal with
 focused migration/session-store tests. Update the schema registry (which imports
 the live constant), this table and immutable release-compat fixtures together.
 Do not rewrite existing historical fixtures or reset the schema to an older value.
@@ -727,7 +733,7 @@ Corrupt or unreadable config files route through `FileJsonStore` as
 
 ## Usage history schema (JSON)
 
-**Source of truth:** `USAGE_HISTORY_SCHEMA_VERSION = 3` in
+**Source of truth:** `USAGE_HISTORY_SCHEMA_VERSION = 5` in
 [services/usage-history-service.js](../../services/usage-history-service.js),
 persisted as `{userData}/usage-history.json` and registered as
 `electron.usage_history`.
@@ -744,6 +750,11 @@ v3 (row 166 P2c) adds three prompt-cache counters per row (`cache_read_input_tok
 source, priced in Electron from the bundled API-provider catalog. An older file loads with the
 counters at 0 and its stored cost fields kept, and the load repair rewrites it at v3; a stored
 row is never re-priced.
+
+v4 (row 166) adds rows of `kind` `helper` or `summary` (`record_id` `aux:<id>`, `calls`,
+`unreported_calls`) and `parent_session_id` on a helper session's rows. The 500-row limit counts
+turns; helper and summary rows stay as long as the turns of the same span. An older file is not
+back-filled: `auxiliary_since` records when it was upgraded, and the Usage page names that date.
 
 A missing store is established before the undated legacy `cost-tracker.json` is
 retired; legacy aggregates are never synthesized into dated turns. A future

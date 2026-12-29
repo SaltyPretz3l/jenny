@@ -44,10 +44,12 @@ from sidecar.ai.tools.builtins.web_http import (
     ValidatedUrl,
     WebRateLimiter,
     _remaining_seconds,
+    _require_known_redirect,
     fetch_failures,
     read_url_response,
     validate_public_url,
 )
+from sidecar.ai.tools.builtins.web_url_policy import redirect_limit
 from sidecar.ai.tools.contracts import ToolExecutionFailure, ToolHandlerResult
 from sidecar.ai.tools.sanitization import truncate_text
 
@@ -194,6 +196,7 @@ def _load_fetch_entry(
         max_bytes=_max_fetch_bytes,
         allow_private=_allow_private_addresses,
         deadline=deadline,
+        redirect_allowed=redirect_limit(),
     )
     entry = build_cached_fetch_entry(
         validated,
@@ -373,6 +376,17 @@ def _fetch_entry_uncached(
     return entry
 
 
+def _require_known_hops(entry: _CachedFetchEntry) -> None:
+    """A page another chat's fetch cached was led on without this call's limit (JB-687)."""
+    try:
+        for hop in entry.redirect_chain:
+            _require_known_redirect(hop, redirect_limit())
+    except RedirectBlockedError as exc:
+        raise ToolExecutionFailure(
+            code=CMP_WEB_REDIRECT_BLOCKED, message=str(exc), retryable=False
+        ) from exc
+
+
 def _fetch_paging(entry: _CachedFetchEntry, offset: int, shown: int) -> dict[str, object]:
     """Where a result sits in the cached page, and the offset to read on from."""
     total, end = len(entry.content), offset + shown
@@ -413,6 +427,7 @@ def fetch_url_tool(arguments: dict[str, object], workspace: object) -> ToolHandl
     if cached_entry is not None:
         # Served before DNS validation: only validated URLs are ever cached and the
         # cache is cleared when the allow-private flag changes.
+        _require_known_hops(cached_entry)
         entry, cache_hit = cached_entry, True
     else:
         entry = _fetch_entry_uncached(

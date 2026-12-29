@@ -65,6 +65,7 @@ async function deleteSessionWithQuiescence(service, sessionId, options = {}) {
     if (waiting.length) return { ...refused('helper_worktrees'), helper_worktrees: waiting };
   }
   const settleWorktree = service.helperWorktrees?.beforeDelete(normalizedSessionId, worktreeChoice) || null;
+  let left = null; // what a helper wrote, read once it has stopped
   if (onlyIfIdle) {
     const session = service.sessionStore.getSession(normalizedSessionId);
     if (!session) return refused('not_found');
@@ -135,6 +136,7 @@ async function deleteSessionWithQuiescence(service, sessionId, options = {}) {
         if (onlyIfIdle && service.sessionRuntime?.hasSessionWork?.(normalizedSessionId) === true) {
           return refused('runtime_work_active');
         }
+        left = service.helperWorktrees?.leaves?.(normalizedSessionId) || null;
         try { service.sessionRuntime?.retireSettledLineage?.(normalizedSessionId); }
         catch (_error) { return refused('runtime_lineage_retained'); }
         return deleteSession(service, normalizedSessionId);
@@ -154,6 +156,7 @@ async function deleteSessionWithQuiescence(service, sessionId, options = {}) {
       void closeBrowserPage(service, normalizedSessionId);
       service.subagentControl?.invalidateSession?.(normalizedSessionId, 'session_deleted');
       await settleWorktree?.();
+      if (left?.chatId) service.sessionStore.addHelperPaths?.(left.chatId, left);
       await deleteHelperSessionsOf(service, normalizedSessionId, { helperWorktrees: worktreeChoice });
     }
     return committed.result;

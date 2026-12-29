@@ -48,6 +48,7 @@ ENTRYPOINTS = [
     ROOT / "renderer" / "remote" / "chunk-pdf.js",
     ROOT / "renderer" / "remote" / "chunk-pdf-worker.js",
     ROOT / "renderer" / "remote" / "chunk-terminal.js",
+    ROOT / "renderer" / "remote" / "chunk-markup.js",
     # Computer Use overlay surfaces loaded directly by BrowserWindow.loadFile.
     ROOT / "renderer" / "computer-pill" / "frame.html",
     ROOT / "renderer" / "computer-pill" / "pill.html",

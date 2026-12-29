@@ -357,6 +357,7 @@
       const detail = await sessionSource()?.load(id);
       if (!detail || disposed || readSessionId().trim() !== sessionId || openOptions.isCurrent?.() === false) { appendClientLog('WARN', 'subagent_monitor.session_unavailable', { sessionId: sessionId.slice(0, 30) }); return false; }
       openKey = SESSION_PREFIX + id; openSessionId = sessionId; selectedKey = openKey; manualSelection = false;
+      if (openOptions.view) views.set(openKey, openOptions.view); // the merge card's Review edits: the Diff tab
       page = 'detail'; openSource = openOptions.origin || 'chat'; lastModel = null; lastSignature = ''; cachedParts = null;
       origin = openOptions.opener && typeof openOptions.opener.focus === 'function' ? openOptions.opener : null;
       ensureControlsLoaded();

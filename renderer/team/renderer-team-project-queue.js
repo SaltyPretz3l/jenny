@@ -355,6 +355,8 @@
       },
       add, intake,
       remove(uploadId) { notAdded = 0; held.remove(uploadId); changed(); },
+      markUp(uploadId, control) { held.markUp(uploadId, control, 'project-action'); },
+      startOver(uploadId, control) { held.startOver(uploadId, control, 'project-action'); },
       count: () => list().length,
       // Why an ask cannot carry them yet, or '' (#team's words).
       blockReason() {
@@ -363,6 +365,7 @@
         return list().some((f) => f.state === 'failed' || f.state === 'expired') ? jt('team.next.filesFailed', 'Remove the files that did not upload') : '';
       },
       ids: () => held.ids(),
+      release: () => held.release(),
       // After an ask: the files it carried go; one added while it was out stays.
       clearSent(ids) { notAdded = 0; held.clearSent(ids); changed(); },
       // The host refused an ask because it no longer holds a staged upload: the uploaded files are gone from the list.
@@ -373,7 +376,7 @@
         return true;
       },
       trayHtml: () => (list().length ? '<div class="attachment-tray team-staged" role="group" aria-label="' + escapeHtml(jt('team.next.filesLabel', 'Files for Jenny')) + '">'
-        + list().map((f) => attach.chipHtml(f, { attr: 'project-action', retry: false })).join('') + '</div>'
+        + list().map((f) => attach.chipHtml(f, { attr: 'project-action', retry: false, markUp: true })).join('') + '</div>'
         + (notAdded ? '<p class="team-staged__note" role="status">' + escapeHtml(jtn('team.attach.notAdded', notAdded, {}, 'A message can carry up to 8 files. {count} was not added.', 'A message can carry up to 8 files. {count} were not added.')) + '</p>' : '') : ''),
       // The view closed: a kept list stays (nothing is cancelled); an unkept one ends.
       stop() { stopped = true; if (key) held.detach(); else held.discard(); },

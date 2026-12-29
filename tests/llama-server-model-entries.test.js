@@ -18,6 +18,7 @@ const {
   resolveScannedLlamaServerModel,
 } = require('../services/backend/llama-server-model-entries');
 const { listModels } = require('../services/backend/backend-model-list');
+const { managedServerKindForModel } = require('../services/backend/ninfer-load-path');
 const { cleanupTrackedResources, trackDirectory } = require('./helpers/resource-cleanup');
 
 test.afterEach(async () => {
@@ -97,6 +98,15 @@ test('llamaServerModelEntries discovers scanned Qwen4 GGUF folders with effort l
   const resolved = resolveScannedLlamaServerModel(service, 'Qwen4-35B-A3B-UD-Q4_K_XL');
   assert.ok(resolved);
   assert.equal(path.basename(resolved.modelPath), 'Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf');
+});
+
+test('a scanned GGUF set to llama-server is still served by it while the managed server is off; one set to Ollama is not', () => {
+  const storageRoot = makeTempDir('jenny-ls-off-');
+  const modelPath = path.join(storageRoot, 'models', 'solo-9b', 'solo-9b.gguf');
+  makeFakeGguf(modelPath);
+  const kind = (engine) => managedServerKindForModel(makeService({ storageRoot,
+    managed: { enabled: false, libraryRoots: [], perModel: engine ? { 'solo-9b': { engine, tag: 'solo-9b', modelPath } } : {} } }), 'solo-9b');
+  assert.deepEqual([kind(''), kind('llama-server'), kind('ollama')], ['llama-server', 'llama-server', '']);
 });
 
 test('llamaServerModelEntries lists saved perModel llama-server models and skips missing files or Ollama-pinned models', () => {

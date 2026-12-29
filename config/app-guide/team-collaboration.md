@@ -11,6 +11,11 @@ A Project Chat is a shared task room where teammates talk to each other and call
 - Side-threads: any message in a Project Chat can hold an off-context side-thread (up to 500 threads per conversation and 200 replies per thread). Jenny never reads side-threads, so teammates can discuss edits, trade-offs or review notes without adding clutter to Jenny's prompt.
 - Statuses, pinning and Catch me up: writers can mark a Project Chat Active, Needs review or Resolved and pin key conversations. Catch me up asks a shared GPU to write a private recap visible only to the member who asked.
 
+## Mark up a picture, and bookmarks
+
+- A picture waiting in a message box has a pencil that opens Mark up, to crop it or cover private parts; it was already uploaded to the host when you attached it, so cover it before attaching if the host must not hold the original.
+- Bookmark in a message's menu keeps it in your own Bookmarks list in the Chats panel; the list stays on your PC.
+
 ## Project sub-channels
 
 Each team project has its own channel and can hold up to 16 project-scoped sub-channels that inherit the project's membership. A thread in a project channel can be promoted into a new Project Chat seeded with an excerpt of that thread.

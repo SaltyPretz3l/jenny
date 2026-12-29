@@ -9,6 +9,7 @@
 const path = require('path');
 const { FileJsonStore } = require('./backend/file-json-store');
 const { normalizeText } = require('./shared/normalize');
+const { isAuxiliaryRow } = require('./usage-auxiliary');
 
 const USAGE_ROLLUP_FILE = 'usage-rollup.json';
 // 2 (row 166 P2c) adds the prompt-cache counters and the estimated spend. A version-1
@@ -320,6 +321,8 @@ function contributionOf(row) {
   const outputTokens = counter(row.output_tokens);
   return {
     ms,
+    // Row 166: helper calls and chat summaries add tokens and spend, never a turn.
+    turns: isAuxiliaryRow(row) ? 0 : 1,
     key: localDateKey(date),
     hour: date.getHours(),
     model: boundedText(row.model) || 'unknown',
@@ -353,7 +356,7 @@ function bumpModel(bucket, c, sign) {
     entry = { provider: c.provider, turns: 0, total_tokens: 0 };
     put(bucket.models, name, entry);
   }
-  entry.turns = clampSum(entry.turns, sign);
+  entry.turns = clampSum(entry.turns, sign * c.turns);
   entry.total_tokens = clampSum(entry.total_tokens, sign * c.total_tokens);
   addModelCost(entry, sign * c.estimated_cost_usd);
   if (sign > 0 && c.provider) {
@@ -365,7 +368,7 @@ function bumpModel(bucket, c, sign) {
 }
 
 function addToBucket(bucket, c, sign) {
-  bucket.turns = clampSum(bucket.turns, sign);
+  bucket.turns = clampSum(bucket.turns, sign * c.turns);
   bucket.input_tokens = clampSum(bucket.input_tokens, sign * c.input_tokens);
   bucket.output_tokens = clampSum(bucket.output_tokens, sign * c.output_tokens);
   bucket.total_tokens = clampSum(bucket.total_tokens, sign * c.total_tokens);
@@ -376,7 +379,7 @@ function addToBucket(bucket, c, sign) {
     bucket[field] = clampSum(bucket[field], sign * c[field]);
   }
   bucket.estimated_cost_usd = addMoney(bucket.estimated_cost_usd, sign * c.estimated_cost_usd);
-  bucket.hours[c.hour] = clampSum(bucket.hours[c.hour], sign);
+  bucket.hours[c.hour] = clampSum(bucket.hours[c.hour], sign * c.turns);
   bumpModel(bucket, c, sign);
   if (sign > 0) {
     foldModels(bucket.models);
@@ -406,7 +409,8 @@ function addContribution(working, c) {
   const bucket = existing ? cloneBucket(existing) : emptyBucket();
   addToBucket(bucket, c, 1);
   working.days[c.key] = bucket;
-  if (!working.first_recorded_at || c.ms < Date.parse(working.first_recorded_at)) {
+  // Read as the oldest turn (usage history's window check), so a summary alone never sets it.
+  if (c.turns && (!working.first_recorded_at || c.ms < Date.parse(working.first_recorded_at))) {
     working.first_recorded_at = new Date(c.ms).toISOString();
   }
 }
@@ -531,11 +535,12 @@ function createUsageRollupStore({ userDataPath = '', store = null, logger = null
       }
     },
 
-    /** Apply a row change (upsert delta). The in-memory count updates even if the write throws. */
-    apply(prevRow, nextRow) {
+    /** Apply a row change (upsert delta). The in-memory count updates even if the write throws.
+     *  `write: false` leaves the save to the next call: rows recorded together are one write. */
+    apply(prevRow, nextRow, { write = true } = {}) {
       rollup = applyRowDelta(rollup, prevRow, nextRow);
       rollup.updated_at = stamp();
-      persist();
+      if (write) persist();
     },
 
     /** Empty the ledger. Write-before-swap: a failed write throws and keeps the data. */

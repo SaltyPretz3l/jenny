@@ -1,5 +1,8 @@
 'use strict';
 
+const nodeFs = require('node:fs');
+const nodePath = require('node:path');
+
 const { TOOL_ERROR_CODES } = require('../backend/error-codes');
 
 const TOOL_DISABLED_CODE = TOOL_ERROR_CODES.DISABLED;
@@ -11,6 +14,46 @@ class ToolPathPolicyError extends Error {
     this.code = code;
     this.retryable = retryable;
   }
+}
+
+// Whether a resolved path names another PC, outside a project that is itself on a share. Looking one up connects to that
+// PC and offers it the user's sign-in, so it is told from its text, before any realpath (JB-603).
+function isOutsideNetworkPath(resolved, root, api = nodePath) {
+  if (api.sep !== '\\' || !/^[\\/]{2}/.test(resolved)) return false;
+  const relative = api.relative(root, resolved);
+  return api.isAbsolute(relative) || relative.split(api.sep)[0] === '..';
+}
+
+const MAX_LINK_HOPS = 64; // Windows follows 63
+
+// The first link on the way to `target`: { at, named, rest }, or null.
+function firstLink(target, fs) {
+  const { root: anchor } = nodePath.parse(target);
+  const parts = target.slice(anchor.length).split(nodePath.sep).filter(Boolean);
+  let at = anchor;
+  for (const [index, part] of parts.entries()) {
+    at = nodePath.join(at, part);
+    try {
+      if (fs.lstatSync(at).isSymbolicLink()) return { at, named: fs.readlinkSync(at), rest: parts.slice(index + 1) };
+    } catch (_error) { return null; } // missing: nothing further to follow
+  }
+  return null;
+}
+
+/**
+ * Whether `target` names another PC or a link on the way to it does, read without following one: a cloned project can
+ * hold such a link (JB-603). The sidecar's twin is `leads_to_other_pc`.
+ */
+function leadsToOtherPc(target, root, fs = nodeFs) {
+  if (nodePath.sep !== '\\') return false;
+  let current = nodePath.resolve(target);
+  for (let hop = 0; hop < MAX_LINK_HOPS; hop += 1) {
+    if (isOutsideNetworkPath(current, root)) return true;
+    const link = firstLink(current, fs);
+    if (!link) return false;
+    current = nodePath.resolve(nodePath.dirname(link.at), link.named.replace(/^\\\\\?\\(?=[A-Za-z]:)/, ''), ...link.rest);
+  }
+  return true; // a link to itself, or more links than Windows follows: never looked up (JB-640)
 }
 
 function normalizeWorkingDirectory(context) {
@@ -51,6 +94,9 @@ class ToolPathPolicy {
     const workingDirectory = requireWorkingDirectory(context);
     const fs = this._fs;
     const p = this._path;
+    if (isOutsideNetworkPath(resolvedPath, workingDirectory, p) || leadsToOtherPc(resolvedPath, workingDirectory)) {
+      throw new Error(`Path "${resolvedPath}" resolves outside the working directory "${workingDirectory}"`);
+    }
     const rootReal = await this._realpathSafe(workingDirectory);
 
     let targetReal;
@@ -122,5 +168,7 @@ class ToolPathPolicy {
 module.exports = {
   ToolPathPolicy,
   TOOL_DISABLED_CODE,
+  isOutsideNetworkPath,
+  leadsToOtherPc,
   normalizeWorkingDirectory,
 };

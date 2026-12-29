@@ -136,6 +136,8 @@ test('ShellConfigService persists and exposes v52 chat UI settings idempotently'
     helpersModelResume: true,
     helpersWrite: true,
     helpersMessage: true,
+    helpersWeb: true,
+    helpersCommands: true,
     specialistMemoryReview: false,
     drawingInstructions: 'short',
   });
@@ -224,6 +226,22 @@ test('row 227: browserUseActionCues is on unless turned off, and an off survives
     assert.equal(service.getChatUiState().browserUseActionCues, true);
     service.updateChatUiSettings({ browserUseActionCues: false });
     assert.equal(new ShellConfigService({ userDataPath }).getChatUiState().browserUseActionCues, false);
+  } finally {
+    fs.rmSync(userDataPath, { recursive: true, force: true });
+  }
+});
+
+test('row 285: locked browser ports survive a reload, however many there are, and no settings patch can clear them', () => {
+  const clean = (value) => normalizeState({ browserUseLockedPorts: value }).browserUseLockedPorts;
+  assert.deepEqual(clean(undefined), []);
+  assert.deepEqual(clean([8738, '8737', 0, 70000, 1.5, 8738, 3000]), [8738, 3000]);
+  assert.equal(clean(Array.from({ length: 300 }, (_value, index) => 1000 + index)).length, 300, 'one left out would open that page (JB-644)');
+  const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-locked-ports-'));
+  try {
+    const service = new ShellConfigService({ userDataPath });
+    service.updateBrowserUseLockedPorts([8738]);
+    service.updateChatUiSettings({ browserUseLockedPorts: [] });
+    assert.deepEqual(new ShellConfigService({ userDataPath }).getState().browserUseLockedPorts, [8738]);
   } finally {
     fs.rmSync(userDataPath, { recursive: true, force: true });
   }

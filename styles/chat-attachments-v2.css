@@ -488,6 +488,54 @@ button.message-media-play:hover {
   background: var(--bg-base);
 }
 
+/* Row 279, Mark up: the pencil has the picture's lower corner; it stays on a picture that was marked up. */
+.composer-attachment-markup {
+  position: absolute;
+  inset-block-end: var(--space-2);
+  inset-inline-end: var(--space-2);
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--bg-base) 82%, transparent);
+  color: var(--text-primary);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--transition-fast);
+}
+
+.composer-attachment:hover .composer-attachment-markup,
+.composer-attachment:focus-within .composer-attachment-markup,
+.composer-attachment-markup[data-changed="true"] {
+  opacity: 1;
+}
+
+.composer-attachment-markup[data-changed="true"] {
+  color: var(--accent);
+}
+
+.composer-attachment-markup:hover {
+  background: var(--bg-base);
+}
+
+.composer-attachment-markup:focus-visible {
+  outline: 2px solid var(--focus-outline);
+  outline-offset: 2px;
+}
+
+.composer-attachment-markup svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 /* No room for this picture; the line below says why. */
 .composer-attachment--over .composer-attachment-thumb {
   opacity: 0.35;

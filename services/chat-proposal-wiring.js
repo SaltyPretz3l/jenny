@@ -15,6 +15,7 @@ const { createChatProposalStore } = require('./backend/chat-proposal-store');
 const { createSessionMailStore } = require('./backend/session-mail-store');
 const { isPrimarySession } = require('./backend/primary-session');
 const { forkingEnabled, readForkSource } = require('./backend/session-fork-source');
+const { createHelperMergePort } = require('./chat-proposal-helper-merge');
 const { ChatProposalService } = require('./chat-proposal-service');
 const { scheduleSlicedStartupReconcile } = require('./time-sliced-steps');
 
@@ -242,6 +243,7 @@ function createChatProposalService({
     // Loaded on first use: the binding module pulls in the Git facts reader.
     recheckGitBinding: (record) => require('./chat-proposal-binding').recheckGitBinding(record, { backendService }),
     commandAdapter,
+    helperMerge: createHelperMergePort(backendService),
     ...createSessionPorts(backendService),
     notifyCoordinationChanged: (sessionId) => backendService.chatWorkspace?.notifyCoordinationChanged?.(sessionId),
     isTurnCompleteKnown: (sessionId, turnId) => turnCompleteKnown(backendService, sessionId, turnId),

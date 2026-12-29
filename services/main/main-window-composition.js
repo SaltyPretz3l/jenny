@@ -104,6 +104,9 @@ function createMainWindowWithDeps({
       // because the preload above is bundled — never point `preload` back at
       // preload.js source while this stays true.
       sandbox: true,
+      // The preload also runs in every frame, where it only takes WebRTC away (guardFrame). With the sandbox on,
+      // this gives a frame no Node, and the IPC sender check refuses anything a frame could send.
+      nodeIntegrationInSubFrames: true,
       zoomFactor: initialAppZoomFactor,
       // An inactive (background) reveal can leave the window fully occluded by a
       // foreground full-screen app; keep timers/rAF un-throttled so the renderer
@@ -187,6 +190,13 @@ function createMainWindowWithDeps({
     log('WARN', 'window.unload_prevented', {});
     event.preventDefault();
   });
+
+  // Jenny's window uses no WebRTC. A page Jenny made, shown in a frame here, must not send UDP through it.
+  try {
+    windowRef.webContents?.setWebRTCIPHandlingPolicy?.('disable_non_proxied_udp');
+  } catch (error) {
+    log('WARN', 'window.webrtc_policy_failed', { message: String(error?.message || error) });
+  }
 
   attachMainWindowNavigationGuards({
     windowRef,

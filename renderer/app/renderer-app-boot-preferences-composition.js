@@ -66,6 +66,8 @@
   ctx.state.helpersModelResume = persistedChatZoomState?.helpersModelResume !== false;
   ctx.state.helpersWrite = persistedChatZoomState?.helpersWrite !== false;
   ctx.state.helpersMessage = persistedChatZoomState?.helpersMessage !== false;
+  ctx.state.helpersWeb = persistedChatZoomState?.helpersWeb !== false;
+  ctx.state.helpersCommands = persistedChatZoomState?.helpersCommands !== false;
   ctx.state.specialistMemoryReview = persistedChatZoomState?.specialistMemoryReview === true;
   ctx.state.drawingInstructions = persistedChatZoomState?.drawingInstructions === 'full' || persistedChatZoomState?.drawingInstructions === 'mermaid' ? persistedChatZoomState.drawingInstructions : 'short';
   ctx.state.transcriptViewDefault = ctx.globalThis.rendererTranscriptViewUtils?.normalizeTranscriptView?.(persistedChatZoomState?.transcriptViewDefault) || 'thinking';

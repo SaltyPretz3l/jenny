@@ -179,7 +179,7 @@ function world(t, { policy = {}, writers = 2, files = {}, eligible = true, proje
   async function park(n = 1, { toolName = 'write_file', toolInput = { path: 'src/a.css' }, parkedAtMs = state.clock,
     expiresInMs = 7 * 24 * HOUR, card = true } = {}) {
     if (card && !state.cards.has(record(n).approval_id)) openCard(n, toolInput.path);
-    const row = { parked_id: `parked_id${n}`, session_id: SESSION, call_id: `call${n}`, tool_name: toolName, status: 'parked',
+    const row = { parked_id: `parked_id${n}`, session_id: SESSION, turn_id: `turn${n}`, call_id: `call${n}`, tool_name: toolName, status: 'parked',
       preview: `write ${n}`, parked_at: parkedAtMs, expires_at: parkedAtMs + expiresInMs };
     state.rows.set(row.parked_id, row);
     parked.onParked({ approvalId: record(n).approval_id, streamId: 'stream_1', parked: row, toolInput });
@@ -576,7 +576,7 @@ test('a review policy tightened during the file read refuses the Allow and the r
   await w.answer(2, {}, ALICE); // kept for a GPU under any_writer, then the policy forbids it: a peer may answer (JB-526)
   w.state.eligible = true;
   w.state.policy.review_mode = 'second_eyes';
-  assert.deepEqual([await w.answer(2, {}, BOB), w.state.seeded], [{ ok: true }, [SESSION, ALICE]], 'and the resumed turn is the prompter\'s');
+  assert.deepEqual([await w.answer(2, {}, BOB), w.state.seeded], [{ ok: true }, [SESSION, ALICE, 'turn2']], 'and the resumed turn is the prompter\'s');
 });
 
 test('a target the confined read refuses (a hard link, a link) is never resumed: no record at park, changed at resume', async (t) => {

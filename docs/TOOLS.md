@@ -11,6 +11,7 @@ Tools are grouped by family below. Jump to the relevant section when you need to
 | [Filesystem](#filesystem) | `read_file`, `write_file`, `edit_file`, `propose_change`, `delete_file`, `move_file`, `glob_files`, `list_dir`, `grep_search`, `workspace_manifest_read` | Mutations require approval; reads are read-only | Workspace root must be set; mutations require a matching `read_file` snapshot |
 | [Git](#git) | `git_status`, `git_log`, `git_diff`, `git_show`, `report_findings` | Read-only | The four `git_*` tools are bounded read-only views into a git repo within the workspace; `report_findings` turns a code review into the inline findings list and needs no repository |
 | [Web](#web) | `web_search`, `fetch_url` | Read-only with SSRF guards | Off by default; gated by the `web` config toggle; off while Force local is on |
+| [Wikipedia](#wikipedia) | `wiki_search`, `wiki_read` | Read-only (local loopback server only) | Off by default; gated by `tools_wikipedia_enabled` when the local `kiwix-serve` copy is ready; works offline, under Force local, offline lockdown, and Strict safety mode; unavailable on hosted/team hosts and to helpers |
 | [Data files](#data-files) | `dataset_inspect`, `dataset_query` | Read-only | On by default; desktop Windows only; SQL over large project data files in a locked-down DuckDB worker |
 | [Python runtime](#python) | `python_execute` | Approval required (except in Auto inside a bound project, or Full auto) | Off by default; Windows-only resource-bounded subprocess; no filesystem or network sandbox |
 | [Shell](#shell) | `run_command`, `run_temp_script`, `monitor`, `check_monitor`, `check_background_job`, `stop_background_job` | Approval required for execution/stop; status readback is read-only | On by default when a project folder (workspace root) is configured; fail-closed shell classifier and owned process-tree lifecycle |
@@ -27,8 +28,8 @@ Tools are grouped by family below. Jump to the relevant section when you need to
 | [Browser](#browser) | `browser` | Policy `auto`; consent asked inside the tool | Per-chat switch, off by default; gated by `tools_browser_use_enabled` (internal, default on); Electron-owned page beside the chat; not offered in Plan or read-only modes |
 | [Computer](#computer-computer) | `computer` | Policy `auto`; grants, opens and the first file dialog asked inside the tool, never settled by Full auto | Per-chat switch, off by default; gated by `tools_computer_use_enabled` (internal, default on) and the Settings switch "Let chats use the computer"; Windows only, normal safety mode, command sandbox off, local engine and a model that can see pictures; Electron-owned; not offered in Plan or read-only modes |
 | [Workspace](#workspace) | `workspace_present`, `preview_test`, `verify`, `image_generate`, `run_view_look`, `run_view_restart`, `list_build_targets` | Mixed | `run_view_look` and `run_view_restart` (row 197, auto) only for a chat whose project has a confirmed Live tab run command; `workspace_present` and `preview_test` are read-only and on by default; `workspace_present` asks the IDE to show a preview/File Map/change diff (request, not outcome); `preview_test` loads one workspace HTML file in a hidden network-isolated one-shot sandbox and reports render state and console/page errors; `verify` runs one of the user's own saved Test Runner configurations (side-effecting, default off) |
-| [Runtime interaction](#runtime) | `ask_user`, `suggest_next_step`, `view_picture`, `exit_plan_mode`, `propose_git_action`, `propose_command`, `propose_session`, `complete_session_handoff`, `session_message`, `message_helper`, `sessions_list`, `session_status`, `session_transcript`, `session_stop`, `session_prioritize`, `settings_get`, `settings_change`, `project_create`, `projects_list`, `app_view`, `session_export`, `terminal_read`, `terminal_run`, `chat_organize`, `chat_configure`, `schedule_list`, `schedule_change`, `away_digest`, `jenny_help`, `operation_status`, `delegate`, `automation_list`, `recall_tool_output` | Mixed read-only interaction and runtime authority | Application-owned durable work and interaction; `delegate` can wait for results or return a background handle. See the runtime references below. |
-| [Code intelligence and worktrees](#code-intelligence-and-worktrees) | `lsp`, `workspace_change_baseline`, `workspace_change_delta`, `worktree_list`, `worktree_create`, `worktree_select`, `worktree_delete` | Reads are read-only; worktree mutations require policy admission | Workspace-bound, with separate configuration gates for LSP and worktrees |
+| [Runtime interaction](#runtime) | `ask_user`, `suggest_next_step`, `view_picture`, `exit_plan_mode`, `propose_git_action`, `propose_command`, `propose_session`, `propose_helper_merge`, `complete_session_handoff`, `session_message`, `message_helper`, `sessions_list`, `session_status`, `session_transcript`, `session_stop`, `session_prioritize`, `settings_get`, `settings_change`, `project_create`, `projects_list`, `app_view`, `session_export`, `terminal_read`, `terminal_run`, `chat_organize`, `chat_configure`, `schedule_list`, `schedule_change`, `away_digest`, `jenny_help`, `operation_status`, `delegate`, `automation_list`, `recall_tool_output` | Mixed read-only interaction and runtime authority | Application-owned durable work and interaction; `delegate` can wait for results or return a background handle. See the runtime references below. |
+| [Code intelligence and worktrees](#code-intelligence-and-worktrees) | `lsp`, `debug_read`, `workspace_change_baseline`, `workspace_change_delta`, `worktree_list`, `worktree_create`, `worktree_select`, `worktree_delete` | Reads are read-only; worktree mutations require policy admission | Workspace-bound, with separate configuration gates for LSP and worktrees |
 
 ## How tool availability works
 
@@ -100,6 +101,7 @@ Two consequences matter if you are editing these tools:
 - [Data files](#data-files)
 - [Git](#git)
 - [Web](#web)
+- [Wikipedia](#wikipedia)
 - [Artifacts](#artifacts)
 - [Knowledge](#knowledge)
 - [Browser](#browser)
@@ -358,6 +360,7 @@ Run a shell command from within the workspace root.
 - **Live test-run progress (2026-11-01, row 96):** while a command runs, the sidecar reads the test runner's own output (pytest `-v`/`-q`/xdist, `node --test` TAP, and the `[run-node-tests-safe] files N` / `progress d/N` lines of `scripts/run-node-tests-safe.js`) without rewriting the command, and rides a bounded `test_progress` snapshot on the live output batches (at most every 250 ms, plus a final one) for the chat's progress bar, file grid and the taskbar. A foreground result adds `metadata.test_summary` (runner, totals, up to 20 failures, the finished grid); a background job writes `progress.json` beside `status.json` (at most once a second, plus a final write) and `check_background_job` returns `progress` while the job runs. Multi-stage commands follow one stage at a time: `npm run check:all` (`run_ci.py` prefixes each stage's lines; the biggest running stage is shown, then the next) and `npm run test:affected` (the node lane, then pytest). Nothing changes for other commands. Kill switch `JENNY_ENABLE_TEST_PROGRESS=0`. Owners: [`test_progress.py`](../sidecar/ai/tools/builtins/test_progress.py) with its runners, grid and manifest modules, [`test_progress_stages.py`](../sidecar/ai/tools/builtins/test_progress_stages.py) and [`shell_test_progress.py`](../sidecar/ai/tools/builtins/shell_test_progress.py).
 - **Long-running foreground command controls & concurrent builtin dispatch (2026-12-16, row 259):** foreground `run_command`, `run_temp_script`, and `python_execute` calls that stay active past 4 s promote into Background Tasks (Runs tab) with live output and an inline Stop button on the chat tool row (kill switch `JENNY_ENABLE_FOREGROUND_COMMAND_CONTROLS=0`). Stopping a foreground call sends `session.tool_call_cancelled`, aborting only that tool call via MCP `notifications/cancelled` while keeping the enclosing turn alive. The builtin MCP server dispatches `tools/call` on a bounded thread pool with `ContextVar`-isolated per-call cancellation ([`cancellation.py`](../sidecar/ai/tools/builtins/cancellation.py)) and output-chunk ([`output_chunk_slot.py`](../sidecar/ai/tools/builtins/output_chunk_slot.py)) slots.
 - **Workspace scope of arguments (2026-10-26, hardening H1):** an ALLOWED verdict becomes NEEDS_APPROVAL when an argument names a path outside the request's workspace root: `..`, absolute, drive or UNC paths, a relative name that resolves out through a junction or symlink, `%VAR%` (cmd.exe) or `$VAR`/`~` (sh, PowerShell) used as a path, and PowerShell provider drives (`Env:`, `HKLM:`). Redirect targets, `--opt=value` and `-Param:value` are checked; cmd.exe carets are dropped first; the pattern operand of grep/rg/sed/awk/findstr is not a path. UNC names are never resolved. Without a bound root every path-like argument asks. Owner: [`shell_path_scope.py`](../sidecar/ai/tools/builtins/shell_path_scope.py), called from `classify_run_command_for_approval`. A saved AUTO rule or a one-send auto-run grant still runs a NEEDS_APPROVAL command, as before.
+- **A killed command (2026-12-28):** exit code 137 (or `-9`) means the process was killed. The result then says it most likely ran out of memory and that the same command will probably end the same way, on the host, in the desktop sandbox and in hosted execution. A hosted command that did not succeed also says how it ended: its exit code, its time limit or its output limit.
 - **Source:** [`sidecar/ai/tools/builtins/shell.py`](../sidecar/ai/tools/builtins/shell.py); shared owner at [`owned_process.py`](../sidecar/ai/tools/builtins/owned_process.py) with Win32 containment in [`sidecar/runtime/process_job.py`](../sidecar/runtime/process_job.py) — re-exported through [`owned_process_windows.py`](../sidecar/ai/tools/builtins/owned_process_windows.py), which stays this transport's single import site — and the child-side bootstrap in [`_owned_process_bootstrap.py`](../sidecar/_owned_process_bootstrap.py); classifier at [`shell_security.py`](../sidecar/ai/tools/builtins/shell_security.py), its read-only git rules (refusing `git log` patches, `git diff --no-index`, unchecked `git show` blobs/patches, and `git cat-file` content dumps in read-only shell classification) in [`shell_git_security.py`](../sidecar/ai/tools/builtins/shell_git_security.py), sensitive path checks in [`shell_path_sensitive.py`](../sidecar/ai/tools/builtins/shell_path_sensitive.py), its tokenization helpers (quote stripping, argv and PowerShell splitting, redirect and interpreter-payload detection) in [`shell_security_tokens.py`](../sidecar/ai/tools/builtins/shell_security_tokens.py), with platform separator grammar in [`shell_command_split.py`](../sidecar/ai/tools/builtins/shell_command_split.py).
 - **Windows spawn path:** each owned process is launched by first spawning a small bootstrap child into the Job Object and only then releasing the real target argv to it over stdin, so a target can never start outside its containment. That bootstrap child is re-entered as a fresh interpreter on every spawn, so it is deliberately kept stdlib-only in [`sidecar/_owned_process_bootstrap.py`](../sidecar/_owned_process_bootstrap.py) rather than living under `builtins/` — importing the tool package there charged every git subprocess a full tool-runtime import and silently starved the sub-second git budgets in `repo_delta` and `workspace_manifest`. Gated by `tests/sidecar/test_owned_process_bootstrap_import_cost.py`. The Job Object wrapper itself was moved to the dependency-free `sidecar/runtime/process_job.py` leaf when image-gen provisioning needed the same containment for its `pip`/`venv`/download trees — a second ctypes copy would have been a third implementation in this repo, and handle widths and assignment-failure handling are exactly where duplicates drift into correctness bugs. That leaf is now the repo's ONLY Job Object (2026-07-31): `sidecar/runtime/subprocess_manager.py` had kept a private `_WindowsJobObject` with UNPINNED `restype`s - the exact defect `process_job.py` exists to prevent, since an unpinned `restype` defaults to C `int` and truncates a 64-bit `HANDLE` into a job that reports success and contains nothing. That copy is deleted; the manager and the codex-CLI engine transport (and, until row 224 C8c deleted it, the sidecar's LSP transport) take `WindowsJobObject` from `process_job.py` now.
 - **Native launcher (row 125):** when `jenny-launch.exe` sits beside the packaged `sidecar.exe` (or in `build/sidecar/` from source) and answers `--version` with `jenny-launch protocol 1`, that Rust program is the bootstrap child instead of a fresh interpreter. It reads the same framed request, quotes the command line the way CPython's `subprocess` does, gives the target only its three standard handles and exits with the target's code. The packaged one-file sidecar took about 0.65 s to start as the child; the launcher takes a few milliseconds. The Python child stays the reference and the fallback, and `JENNY_ENABLE_NATIVE_LAUNCHER=0` forces it. The choice is made in [`owned_process_native.py`](../sidecar/ai/tools/builtins/owned_process_native.py); `tests/sidecar/test_native_launcher_parity.py` compares the two children on the same requests.
@@ -442,6 +445,7 @@ Every command is parsed by the fail-closed classifier in [`shell_security.py`](.
 - Model calls to `run_command` make simple Git path operands explicit before approval when the path exists inside the bound workspace and the local Git metadata shows no conflicting ref. For example, `git diff -w src/a.py` becomes `git diff -w -- src/a.py`. Historical blame, merge patches from `git log --diff-merges`, and historical line output from `--check` require approval. Foreground read-only calls skip worktree attribution and Git optional locks. Queued workspace changes report their wait in the visible chat and live output. They expire after 120 seconds in the queue.
 - Git reads and external diffs (2026-12-10, session review): `git merge-base` and `git worktree list` (with `--porcelain`, `-v`, `--verbose` or `-z`) are read verbs; every other `worktree` verb needs approval. `run_command` keeps `GIT_EXTERNAL_DIFF` empty because it outranks a repository's own `diff.external`, so git stops instead of running a repository program, and a plain `git diff <a> <b>` fails with "external diff died". That failure carries a hint naming `--no-ext-diff` ([`shell_command_hint.py`](../sidecar/ai/tools/builtins/shell_command_hint.py)); the guard (`shell_git_guard.py`) is read by foreground and background commands alike, and a background job loads it on its first spawn so it stays out of the sidecar's boot import graph (2026-12-14); the harness never rewrites the command, because an approval binds the text it showed. On cmd.exe a command that exits 0 with no output and holds a bare `^` after a ref (`abc123^ `, outside double quotes) gets a hint that cmd.exe removed the caret and to write `~1`; `tail`, `head`, `grep`, `wc`, `sed`, `awk`, `cut` or `less` that cmd.exe cannot find get a hint to drop the pipe, since `run_command` already keeps both ends of long output and saves the full text.
 - New ordinary General chats can use `read_file`, `write_file`, `edit_file`, `delete_file`, `move_file`, `list_dir`, `glob_files` and `grep_search` in their own scratch folder. Electron creates it on first file use. Older chats without the creation marker stay rootless. Save files requires an empty folder and refuses overwrites. Committed chat deletion removes the chat's scratch folder tree after checking for unsaved scratch files.
+- Paths to another PC (2026-12-26, JB-603): on Windows every file, search and Git tool refuses a share or device path from its text, before a lookup that would sign in to that PC (`is_network_path` in [`workspace_path_identity.py`](../sidecar/ai/tools/workspace_path_identity.py)). A project that is itself on a share keeps its own paths. A link inside the project that leads there is refused too, and a command's `cwd` is judged the same way before an approval card (JB-616, JB-617). The Git tools' check for credential files does not follow such a link either (JB-635), and a chain of more links than Windows follows counts as leading there (JB-640). Finding the repository follows no link and no `gitdir:` text there either (JB-661).
 - Sensitive-path & dataset hardening (2026-12-17, JB-110/111/112/116/122/125/127/128): [`shell_path_scope.py`](../sidecar/ai/tools/builtins/shell_path_scope.py) (loading [`shell_path_sensitive.py`](../sidecar/ai/tools/builtins/shell_path_sensitive.py) lazily so the sidecar startup import graph stays within budget) raises the directory-scan bound to 100,000 entries (fail-closed on cap), covers `ag`/`diff` recursive directory searches, respects ignore boundaries accurately (`grep -r`, `rg -uu`, `ag -u`/`-U` scan `build`/`dist`/`venv`), escalates `git grep --no-index`/`--untracked` ([`shell_read_extras.py`](../sidecar/ai/tools/builtins/shell_read_extras.py)), decodes POSIX `$'...'` and `{a,b}`/`{a..z}` brace expansions (since JB-589 also inside or after a brace that is only text, and with a step of zero), and escalates exact in-workspace credential filenames (`credentials.json`, `client_secret.json`, `secrets.yml`, `secrets.yaml`). `git_show` refuses anonymous raw blob SHAs/tags and [`git_tool_args.py`](../sidecar/ai/tools/builtins/git_tool_args.py) splits redacted patches on LF only. Dataset readers always open SQLite with `mode=ro` and require ASCII digits in Excel XML style/shared-string indices.
 - Classifier import graph (2026-12-19): [`shell_security.py`](../sidecar/ai/tools/builtins/shell_security.py) now loads [`shell_git_security.py`](../sidecar/ai/tools/builtins/shell_git_security.py) on the first git classification instead of at import, keeping `skip_git_global_options` as a lazy re-export for [`shell_path_scope.py`](../sidecar/ai/tools/builtins/shell_path_scope.py). The `git show -- <dir>` sensitive-directory check, the `git grep` short-flag scan and the sensitive-entry scan in [`shell_path_sensitive.py`](../sidecar/ai/tools/builtins/shell_path_sensitive.py) and [`shell_read_extras.py`](../sidecar/ai/tools/builtins/shell_read_extras.py) were split into helpers with unchanged verdicts.
 
@@ -589,6 +593,7 @@ Read-only SQL over large data files in the project (row 238). The model never re
 - **Platforms:** `win32` only at present. Not offered on hosted or Team hosts.
 - **Surface:** the chat's Files switch, and Settings > Tools > Files and documents > Data file queries (greyed out off Windows or without a project folder). The three limits are on the Limits page: One data query (Timeouts), Data query memory cap and Data query disk spill (Rarely needed).
 - **File types:** `.csv`, `.tsv`, `.parquet`, `.json`, `.jsonl`, `.ndjson`, Excel (`.xlsx`, `.xlsm`; cached formula values, unencrypted), and SQLite (`.sqlite`, `.sqlite3`, `.db`). Legacy `.xls` binary and encrypted workbooks/databases are refused cleanly.
+- **Excel archives (2026-12-28):** a workbook with an entry packed by anything but the two methods Excel writes (stored, deflate) is refused, because only those are read in bounded pieces.
 - **Parameters:** `dataset_inspect`: `paths` (required, up to 16; a glob may use `*` and `?` but not `**`), `sample_rows` (0 to 20, default 5), `summarize`, optional `sheet` (Excel worksheet name), optional `table` (SQLite table or view name). `dataset_query`: `sources` (required, up to 16 of `{name, path, sheet?, header?, table?}`), `sql` (required), `max_rows` (1 to 200, default 50), `save_as` (`csv` or `parquet`).
 - **Limits:** 256 files per call after glob expansion; up to 50 sheets or tables listed per Excel/SQLite file; the first 100 columns; cells cut at 200 characters; about 12,000 characters of rows inline; a saved result holds at most 1,000,000 rows and 64 MB, and the write is stopped when it passes 64 MB. Settings: `tools_dataset_timeout_seconds` (default 120, 5 to 600), `tools_dataset_max_memory_mb` (default 2048, 512 to 16384), `tools_dataset_max_spill_gb` (default 8, 1 to 64).
 - **Source:** [`sidecar/ai/tools/builtins/dataset/`](../sidecar/ai/tools/builtins/dataset/): `tool.py` validates arguments and paths, `launch.py` starts the worker under the `python_execute` process limits, `worker.py` is the DuckDB session, `worker_excel.py` streams OOXML workbooks, `worker_sqlite.py` reads SQLite databases read-only, and `worker_stage.py` stages chunks into DuckDB temp tables.
@@ -828,6 +833,18 @@ Gated by `artifact_html_preview` (default-on). When the flag is off the artifact
 - Fenced `mermaid` blocks (and `.mmd` artifacts) are rendered client-side via Mermaid.js. The renderer sandboxes the SVG output; arbitrary script tags inside the diagram source are stripped.
 - Tool outputs are sanitized for prompt-injection patterns before being added to chat history.
 
+## Wikipedia
+
+Two read-only tools for searching and reading a local offline Kiwix Wikipedia `.zim` file served on loopback (`127.0.0.1`) by the Electron-managed `kiwix-serve` process (roadmap row 288). Both are off by default and offered only when `tools_wikipedia_enabled` is true and the local server is ready. Because they belong to their own `wikipedia` family and make no external network calls, they remain available under Force local, offline session lockdown, and Strict safety mode, while staying unavailable on hosted/team hosts and to helpers. A search reads at most 512 KiB of each title it tries, a read 4 MiB (JB-649).
+
+### `wiki_search`
+
+Searches the local Wikipedia copy by trying up to 6 title phrases (longest first, returning at most 2 exact title hits with opening text) ahead of full-text OpenSearch XML results. Returns article titles, canonical paths, excerpts, the ZIM edition (as month and year, also at the start of each source's snippet), and `web:N` citations with `source_type: "wikipedia"`. A per-turn guard in `sidecar/ai/routing/wikipedia_search_limit.py` injects a nudge after 5 searches and refuses further `wiki_search` calls after 12.
+
+### `wiki_read`
+
+Reads an article by title, path returned by `wiki_search`, or `https://<wiki_host>/wiki/...` URL. Follows up to 5 same-book redirects (refusing any other target), slices the HTML at headings before markdown conversion, strips `<a>` tags and style sheets, keeps formula TeX, sanitizes untrusted text, and holds the serialized JSON response under 16,000 characters. Returns the lead and section list by default (stubs omit `sections`); section reads at `offset: 0` prepend a short lead (infobox included), and unknown titles return close matches in the same response.
+
 ## Knowledge
 
 Three read-only tools that search and read a set of **user-registered
@@ -1029,6 +1046,13 @@ browser on or off never changes a system prompt.
   person, and a `read` says the model cannot read inside it. Sites may write to the clipboard only while the person holds the
   page; every other permission, full screen included, is refused, and the ones a person would notice are stated in the line. Page `alert`, `confirm` and `prompt` are
   suppressed, so a page that relies on `confirm()` sees it declined.
+- **Only me (row 285).** A page on this PC that the user opens by hand is theirs alone, unless Jenny already used that port in the
+  chat: every step there is `refused`, and so is any way to it from another page. Nothing asks, so Full auto cannot lift it. The
+  line under the address says who can use a local page, with **Let Jenny use this page** or **Keep it to me** at its end; More has the same
+  choice as an **Only me** switch, also during a step (`browserUse.setPageLock`). Letting Jenny in lasts until the app closes. Locks are kept by port
+  (`services/browser-use/page-lock.js`, `browserUseLockedPorts`). It covers this tool, not the port: a command the user approves, or an
+  MCP server, can still call it. Cookies know no port, so before a local page Jenny may use loads in the same browser, the sign-ins on
+  local pages are removed. A page that shows parts of a locked one loads again before Jenny may use it (`services/browser-use/locked-reach.js`).
 - **Who has the page.** The user's clicks and keys count as taking over only while the model is working on the page: during
   a step, or between the steps of a turn that has already used it. At any other time nothing is taken over and the next step simply runs. For 15 seconds after each click or key,
   links can go anywhere except the never-allowed addresses; a page sending itself away later is still blocked and reported. The Take over button always takes the page. Only the
@@ -1070,8 +1094,8 @@ browser on or off never changes a system prompt.
 
 Row 196 (plan `docs/plans/COMPUTER_USE_2026-11-23.md`, interface spec `docs/archive/COMPUTER_USE_UI_SPEC_2026-11-24.md`).
 A local model uses the owner's real mouse and keyboard, only in programs the owner allows in each chat. Electron-owned
-(`owner: electron`, `tool_family: computer_use`), reaching the model through `tool.execute_electron`. Built on `wt/rows-int`,
-not on main yet. The helper that takes the pictures and sends the input is `native/jenny-computer/`.
+(`owner: electron`, `tool_family: computer_use`), reaching the model through `tool.execute_electron`. The helper that
+takes the pictures and sends the input is `native/jenny-computer/`.
 
 - **Offered only where it can work** ([`computer-use-tool-gate.js`](../services/backend/computer-use-tool-gate.js):
   `computerHidden`, `withComputerEngineGate`, and `computerBlockReason` for the Tools menu's reason line). All must hold:
@@ -1507,13 +1531,38 @@ and JavaScript.
   `tests/workspace-lsp-agent.test.js`, `tests/workspace-lsp-agent-shapes.test.js`,
   `tests/lsp-tool-gate.test.js`.
 
+### `debug_read`
+
+Reads the program the user has paused in the Workspace's Debug tab (row 282, 2026-12-26, design
+`DEBUGGER_READ_TOOL_2026-12-26.md`). Read-only, policy `auto`, Electron-owned.
+
+- **Actions.** `status` (is it paused, why, which thread), `stack {limit?}`, and `variables {frame_id? | id?, limit?}`: a
+  frame's variables, or what one value holds. Ids are `<stop>.<number>`; one from an earlier stop is refused.
+- **It sends the debugger nothing.** Listing variables runs program code in the debuggers Jenny uses (`__repr__` and
+  properties in debugpy, an Error's `stack` getter and some Proxy traps in Node), so the debug host keeps what the Debug
+  tab itself loaded at this stop and the tool answers from that. What the user has not selected or expanded answers
+  `not_loaded`. There is no evaluate, step, continue, launch, set variable or breakpoint action.
+- **Where it is offered.** Only while a debug session is alive for exactly the chat's own project root, to a model on this
+  PC. Never to a helper, on a turn sent from a paired phone, or on a hosted or team server. Each call checks again and
+  answers `no_session`, `other_project` or `not_paused`.
+- **Limits.** 100 frames or variables a list, 8 scopes a frame, 500 characters a value and 32 KiB an answer; `truncated`
+  with `total`, or `value_truncated`, states each cut.
+- **Secrets.** A value whose name reads as a credential shows `[hidden]` and cannot be opened; other text passes the
+  app's secret redaction. When a chat moves to a cloud, Team or other-PC model, earlier results are left out of the
+  history that model is sent.
+- Kill switch: `JENNY_ENABLE_IDE_DEBUG_READ=0`.
+- Source: `services/tools/builtin/debug-read-tool.js`, `services/workspace-debug-reader.js`,
+  `services/backend/debug-read-tool-gate.js`. Tests: `tests/debug-read-tool.test.js`, `tests/workspace-debug-reader.test.js`.
+
+### Change tracking and worktrees
+
 `workspace_change_baseline` captures an opaque in-memory Git baseline for the
 current session/repository; `workspace_change_delta` compares later observable
 changes without claiming that every change was made by Jenny. Both are read-only.
 `worktree_list` combines live Git-discovered worktrees (main checkout, Jenny-created, and externally created `git worktree add` checkouts) with Jenny registry entries, marking the chat's active checkout without exposing raw absolute paths in model-visible text.
 `worktree_create` creates locally inside Jenny's guarded `<repo>-worktrees/` parent without fetching or switching the root;
 `worktree_select` switches only **this chat's** active workspace root (by `worktree_id` such as `'main'`, a `wt_*` registry id, or a `git_*` id from `worktree_list`, or by exact local `branch` name) after pure-`fs` Git mutual-backlink verification, rebinding the active sidecar turn cleanly without mutating the global IDE folder;
-`worktree_delete` deletes only clean, registry-owned worktrees inside `<repo>-worktrees/`, refusing dirty, external, or ambiguous targets; if this chat was bound to the deleted worktree, it resets this chat back to the project's primary checkout before removal (rolling back on failure). Those mutations use the
+`worktree_delete` deletes only clean, registry-owned worktrees inside `<repo>-worktrees/`, refusing dirty, external, or ambiguous targets, and a worktree any chat's background command still runs in; if this chat was bound to the deleted worktree, it resets this chat back to the project's primary checkout before removal (rolling back on failure). Those mutations use the
 ordinary side-effect policy and `tools_worktree_enabled` gate. Source owners are
 `sidecar/ai/tools/builtins/worktree_change_tracking.py`,
 `services/worktree-git-link.js`, `services/worktree-selection.js`,
@@ -1542,7 +1591,14 @@ instructions and only the tools, skills and MCP tools its definition and this ch
 running as an ordinary helper when the specialist is unknown, changed or off. A specialist that keeps notes has the
 `memory` tool for its own notes only; it never reads or writes Jenny's memory. A task may say `fork: true` to start
 with a redacted copy of this chat up to now (row 257 Wave 6; flag `subagent_context_fork`; not with `resume`, nor with
-another provider's model). A helper is never offered `delegate`: only a chat starts helpers.
+another provider's model). A helper that only reads, plain or as a built-in specialist, also gets `web_search` and
+`fetch_url` when its chat has them (row 286; flag `subagent_web`, Settings > Chat > Helpers "Let helpers use the web"). A
+helper that edits files never does, and a specialist of the owner's gets them only by name. A helper is never offered
+`delegate`: only a chat starts helpers.
+A helper that edits its own worktree, plain or as a built-in specialist, may also use `run_command` there, in the
+foreground (row 286; flag `subagent_commands`, Settings > Chat > Helpers "Let helpers run commands"). Git commands that
+change something are refused before any card; so is every command while the Docker sandbox is on or the project's dev
+container is open.
 In-turn research children inherit intersected filesystem/Git/code-intelligence
 authority, cancellation and the parent deadline; local execution is sequential,
 while active cloud profiles reserve sibling capacity atomically. See
@@ -1675,6 +1731,17 @@ decision_state, action_state}`; the model-facing text never echoes the command, 
 Failures use `CMP-PROPOSAL-0001..0012` and leave no record. `propose_command` is also allowed in the
 Docker command sandbox (the Docker backend is captured in the binding); `propose_git_action` is not
 (workspace Git is off there), and neither is available in the hosted policy.
+
+### `propose_helper_merge`
+
+Puts a merge card in the chat for the edits a finished helper made in its own worktree (row 286; flag
+`subagent_merge_proposals`). Input: `helper_session_id`, from the helper's result, and `summary`. The answer lists up to
+30 changed files with their line counts; a file that may hold secrets is counted, never named. Nothing is merged by the
+tool: only the owner's click on the card does that, for exactly the edits it was offered for, and no run mode or saved
+rule answers it. When a file changed on the same lines in the project, or a file could not be shown in full, the card has
+"Review edits" instead of Merge. A new card for the same helper replaces the older one. The tool is offered only in turns
+whose helpers may write or whose chat has edits waiting; never to a helper, in Plan or a read-only chat, in offline
+lockdown, on a hosted server or in a turn from a paired phone.
 
 ### `propose_session` and `complete_session_handoff`
 
@@ -2846,6 +2913,7 @@ Fixes from the Astra A7 containment review of the built-in tools; each keeps the
 Follow-ups from the 2026-10-07 Codex audit wave (landed 2026-10-08):
 
 - Atomic writes (`file_atomic_write.py`, used by `write_file`, `edit_file`, and rollback) pin the validated parent directory. On POSIX hosts with `dir_fd` support the parent is opened once (`O_NOFOLLOW`), its identity compared with the validated one, and the temporary file is created (`O_EXCL`, mode 0600), replaced and, on failure, unlinked relative to that handle; on Windows the parent and temp identity are re-checked before any content is written, so a parent swapped for a junction after validation leaks at most an empty file name. Temp cleanup is identity-based and always runs.
+- New files (2026-12-28): a file these tools create on macOS or Linux gets the permissions the user's umask gives any new file. Replacing a file keeps its own; the temporary copy stays private until then.
 - Context bootstrap reads (`context_io.read_bounded_context_text`, used by the prompt builders and `skills`) verify the opened descriptor with the same final-path containment check as the desktop file readers (`file_state.verify_authorized_handle`, now public) before any byte is read, returning `unsafe_path` and closing the descriptor on failure; an authorized root that is itself a junction or symlink is resolved once so its own files still read.
 
 

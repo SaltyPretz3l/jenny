@@ -109,13 +109,24 @@
       injectOutput: (...a) => slashCommandRegistry.injectOutput(...a), showToastMessage: toast, appendClientLog: log }) || {};
     const activityHandler = (factories.createActivityCommandHandler || windowRef.rendererSlashActivityCommand?.createActivityCommandHandler)?.({ state, showToast: toast,
       open: (args) => state.features?.featureFlags?.primary_activity_log !== false && windowRef.rendererPrimaryActivity?.getDefaultPrimaryActivity?.({ documentRef: windowRef.document, stepModal: windowRef.inventoryStepModal, state, getBridge: () => windowRef.jennyShell?.primaryChat || null, appendClientLog: log }).open(args) });
-    // Row 90: the dialog instance the chat row menu built (it carries the after-reset reload).
+    // Row 90: the confirm the chat row menu uses (it carries the after-reset reload); the shell sets it.
     const createResetHandler = factories.createPrimaryResetCommandHandler || windowRef.rendererSlashActivityCommand?.createPrimaryResetCommandHandler;
-    const getResetDialog = () => windowRef.rendererPrimaryResetDialog?.getDefaultPrimaryResetDialog?.() || null;
+    const getResetDialog = () => windowRef.rendererPrimaryReset || null;
     const resetHandler = createResetHandler?.({ state, showToast: toast, getDialog: getResetDialog });
     const forgetChatHandler = createResetHandler?.({ state, showToast: toast, getDialog: getResetDialog, forget: true });
+    const saveSkillHandler = typeof windowRef.jennyShell?.skills?.save === 'function' ? (inv) => {
+      const sid = String(inv?.sessionId || state.currentSessionId || '').trim();
+      const su = windowRef.rendererSkillsUtils;
+      if (!sid || !su?.canSaveChatSkill?.(state, (state.sessions || []).find((s) => s?.id === sid), windowRef)) {
+        toast(state.features?.featureFlags?.save_skill === false ? jt('skills.settings.newSkillUnavailable', 'Skill authoring is turned off.')
+          : jt('composer.slash.saveSkillNothing', 'There is nothing in this chat to save as a skill yet.'), { tone: 'warning' });
+        return { ok: false, handled: true, code: 'unavailable' };
+      }
+      void su.openSkillFromChat({ windowRef, state, sessionId: sid, showToastMessage: toast });
+      return { ok: true, code: 'save_skill_opened' };
+    } : null;
     registerBuiltInSlashCommands({
-      registry: slashCommandRegistry, contextHandler, noteHandler, linkedHandler, handoffHandler, activityHandler, resetHandler, forgetChatHandler, ...memoryHandlers, compact: (sessionId) => compactionCoordinator?.invoke?.(sessionId, { source: 'slash' }),
+      registry: slashCommandRegistry, contextHandler, noteHandler, linkedHandler, handoffHandler, saveSkillHandler, activityHandler, resetHandler, forgetChatHandler, ...memoryHandlers, compact: (sessionId) => compactionCoordinator?.invoke?.(sessionId, { source: 'slash' }),
       showToastMessage: toast,
     });
     const promptCommands = promptSlashUtils?.createMcpPromptSlashCommands?.({

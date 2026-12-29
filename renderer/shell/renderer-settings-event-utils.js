@@ -634,7 +634,7 @@
         if (!tool || !toolsFields || fieldDescriptors.getSettingDescriptorByControlId(id)) return;
         void toolsFields.commit({ ...fieldDescriptors.getSettingDescriptor('settings-tool-config-web'), id: toolConfigRowId(id), controlId: id, key: `toolConfig.${tool.key}`, copy: { label: tool.label, description: '' } }, tool.checked);
       }, listenerOptions);
-      bindDescriptorFields(settingsView, ['use24HourTime', 'helpersWakeJennyToggle', 'helpersModelResumeToggle', 'helpersWriteToggle', 'helpersMessageToggle', 'specialistMemoryReviewToggle', 'uiLanguageSelect', 'transcriptViewDefaultSelect', 'drawingInstructionsSelect', 'appearanceTeamDensitySelect']);
+      bindDescriptorFields(settingsView, ['use24HourTime', 'helpersWakeJennyToggle', 'helpersModelResumeToggle', 'helpersWriteToggle', 'helpersMessageToggle', 'helpersWebToggle', 'helpersCommandsToggle', 'specialistMemoryReviewToggle', 'uiLanguageSelect', 'transcriptViewDefaultSelect', 'drawingInstructionsSelect', 'appearanceTeamDensitySelect']);
 
       // Dictation (row 84): the switch is a feature flag (features adapter, like
       // spell check); the microphone and the model row bind in the section module.

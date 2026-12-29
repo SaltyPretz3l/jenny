@@ -66,6 +66,7 @@
       ideStateUtils = {},
       editorHost = null,
       getTabRestore = () => null,
+      getRunScripts = () => null,
       getWorkspaceFsApi = () => null,
       closedTabs = null,
       moveToGroup = noop,
@@ -371,6 +372,10 @@
           else showShellErrorToast(openFailureMessage(error, normalized), {
             title: jt('ide.fileLifecycle.couldNotOpen', 'Could Not Open'),
             dedupeKey: `ide:vanished:${normalized}`,
+            // A program cannot be shown, but it can be run.
+            ...(String(error?.code || '') !== NOT_FOUND_CODE && getRunScripts()?.canRunFile?.(normalized) === true ? { actions: [{
+              id: 'ide-run-program', kind: 'primary', label: jt('ide.runScripts.run', 'Run'), onClick: () => { void getRunScripts()?.runFile(normalized); },
+            }] } : {}),
           });
           renderTabs();
           appendClientLog('WARN', 'ide.open_file_failed', {

@@ -8,6 +8,7 @@ const { getStorageRoot } = require('./storage-roots');
 const { registerAuxiliaryIpcHandlers } = require('../auxiliary-ipc-handlers');
 const { ModelTuningService } = require('../model-tuning-service');
 const { EngineTuningService } = require('../engine-tuning-service');
+const { ProjectRecapService } = require('../project-recap-service');
 const { createWindowExitGuard } = require('./window-exit-guard');
 const {
   createTrustedSenderAuthorizer,
@@ -269,6 +270,21 @@ function registerMainIpcHandlers({
     backendService.onParkedApprovalsChanged = (sessionIds) => sendBridgeEvent('tools.onParkedChanged', { session_ids: sessionIds });
   }
 
+  const projectRecapService = backendService ? new ProjectRecapService({
+    backendService,
+    shellConfigService,
+    testRunnerWiring: workspace.workspaceTestRunnerService || null,
+    logger: log,
+  }) : null;
+  if (backendService && projectRecapService) backendService.projectRecapService = projectRecapService;
+  const recapShutdownLifecycle = typeof getMainLifecycle === 'function' ? getMainLifecycle() : null;
+  if (projectRecapService && typeof recapShutdownLifecycle?.registerShutdownTask === 'function') {
+    recapShutdownLifecycle.registerShutdownTask(() => projectRecapService.dispose());
+  }
+  if (backendService?.skillsDraftService && typeof recapShutdownLifecycle?.registerShutdownTask === 'function') {
+    recapShutdownLifecycle.registerShutdownTask(() => backendService.skillsDraftService.dispose());
+  }
+
   registerAuxiliaryIpcHandlers({
     ipcMainLike: ipcMain,
     windowExitGuard,
@@ -315,6 +331,7 @@ function registerMainIpcHandlers({
     calendarService,
     homeAssistantService: backendService?.homeAssistantService || null,
     projectNotesService: backendService?.projectNotesService || null,
+    projectRecapService,
     workspaceGitService: workspace.workspaceGitService,
     workspaceIdeService: workspace.workspaceIdeService,
   });

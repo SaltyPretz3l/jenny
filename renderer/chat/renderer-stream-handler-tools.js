@@ -56,12 +56,12 @@
     'memory',
     // And the proposal cards (Commit / Test first / Run).
     'propose_git_action',
-    'propose_command',
+    'propose_command', 'propose_helper_merge',
     'propose_session',
     'complete_session_handoff',
     // And the next-step card (its buttons come from the result metadata).
     'suggest_next_step',
-    'web_search',
+    'web_search', 'wiki_search', 'wiki_read',
     // And the review findings list (Fix / Show in diff).
     'report_findings',
   ]);

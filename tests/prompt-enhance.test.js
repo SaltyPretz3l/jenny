@@ -146,3 +146,14 @@ test('the log carries sizes and an outcome, never the text', async () => {
   assert.deepEqual(h.logs.map(([level, event, d]) => [level, event, d.outcome, d.draftChars]), [['INFO', 'prompt_enhance.finished', 'rewritten', 14]]);
   assert.doesNotMatch(JSON.stringify(h.logs), /secret/);
 });
+
+test('the usage records count in the draft\'s chat and never reach the answer', async () => {
+  const noted = [];
+  const h = setup({
+    usageHistory: { noteAuxiliaryUsage: (...args) => noted.push(args) },
+    sidecarClient: { request: async () => ({ text: 'Fix the login bug.', auxiliary_usage: [{ kind: 'assist' }] }) },
+  });
+  const answer = await enhancePrompt(h.service, { requestId: 'usage-1', sessionId: 's1', draft: 'fix login bug' });
+  assert.deepEqual(answer, { ok: true, text: 'Fix the login bug.' });
+  assert.deepEqual(noted, [['s1', { kind: 'assist' }]]);
+});

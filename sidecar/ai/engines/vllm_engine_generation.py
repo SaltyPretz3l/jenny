@@ -53,6 +53,7 @@ from sidecar.ai.routing.provider_stream_normalizer import (
     ProviderStreamNormalizer,
 )
 from sidecar.ai.thinking_guard import (
+    guarded_output_tokens,
     resolve_thinking_budget_chars,
 )
 from sidecar.ai.tools.models import ToolCallRequest
@@ -136,7 +137,8 @@ class _VLLMGenerationMixin(_JsonModeMixin, _VLLMCompletionMixin):
         finalizer = ProviderCallFinalizer(self)
         metrics = ProviderMetrics.for_engine(self)
         try:
-            state = _new_stream_state(self, max_tokens, request.reasoning_output_enabled)
+            guarded = guarded_output_tokens(self, max_tokens, reasoning_effort)
+            state = _new_stream_state(self, guarded, request.reasoning_output_enabled)
             finalizer.normalizer = state.normalizer
             request_timeout = clamp_timeout_to_deadline(
                 _STREAM_TIMEOUT_SECONDS,
@@ -234,7 +236,9 @@ class _VLLMGenerationMixin(_JsonModeMixin, _VLLMCompletionMixin):
         try:
             started_at = time.monotonic()
             reasoning_parser = self._create_request_reasoning_parser()
-            thinking_guard = self._build_thinking_guard(max_tokens, reasoning_parser)
+            thinking_guard = self._build_thinking_guard(
+                guarded_output_tokens(self, max_tokens, reasoning_effort), reasoning_parser
+            )
             request_timeout = clamp_timeout_to_deadline(
                 _STREAM_TIMEOUT_SECONDS,
                 wall_clock_deadline,

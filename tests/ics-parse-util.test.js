@@ -355,3 +355,33 @@ test('expansion caps runaway recurring events', () => {
   });
   assert.equal(instances.length, 200);
 });
+
+const recurring = (uid, start, rule) => ['BEGIN:VEVENT', `UID:${uid}`, 'SUMMARY:x', start, `RRULE:${rule}`, 'END:VEVENT'];
+const feedOf = (...events) => ['BEGIN:VCALENDAR', ...events.flat(), 'END:VCALENDAR'].join('\r\n');
+
+test('one feed may only take so many recurrence steps, and the events it cut are counted', () => {
+  // 7 a week over 5,000 weeks each: the 15th runs out of steps.
+  const old = Array.from({ length: 15 }, (_, i) => recurring(`old${i}`, 'DTSTART;TZID=America/New_York:19000101T000000',
+    'FREQ=WEEKLY;COUNT=1000000;BYDAY=MO,TU,WE,TH,FR,SA,SU'));
+  const near = recurring('near', 'DTSTART:20260602T090000', 'FREQ=DAILY');
+
+  const cut = extractIcsInstances(feedOf(...old, near), WINDOW);
+  assert.equal(cut.unsupportedRruleCount, 2, 'the one that ran out and the one after it');
+  assert.deepEqual(cut.instances.map((item) => [item.uid, item.recurrenceUnsupported]), [['near', true]]);
+
+  const whole = extractIcsInstances(feedOf(near), WINDOW);
+  assert.equal(whole.unsupportedRruleCount, 0);
+  assert.equal(whole.instances.length, 29);
+});
+
+test('series that ended years ago do not use up the budget of a live one', () => {
+  const ended = Array.from({ length: 200 }, (_, i) => recurring(`ended${i}`, 'DTSTART;TZID=America/New_York:20160104T090000', 'FREQ=WEEKLY;COUNT=520'));
+  const counted = recurring('counted', 'DTSTART:20260504T090000', 'FREQ=WEEKLY;COUNT=6');
+  const result = extractIcsInstances(feedOf(...ended, counted), WINDOW);
+  assert.equal(result.unsupportedRruleCount, 0);
+  assert.deepEqual(result.instances.map((item) => new Date(item.start).getDate()), [1, 8], 'COUNT still ends the live one on its sixth');
+});
+
+test('a weekday named twice in BYDAY counts once', () => {
+  assert.deepEqual(parseIcsRrule('FREQ=WEEKLY;BYDAY=MO,MO,WE,MO').rule.byDay, ['MO', 'WE']);
+});

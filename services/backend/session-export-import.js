@@ -22,6 +22,7 @@ const {
 } = require('./session-store-migrations');
 const { GENERAL_PROJECT_ID, normalizeProjectId } = require('../projects/project-schema');
 const { PRIMARY_SESSION_ROLE, normalizeSessionRole } = require('./primary-session');
+const { bookmarkFields } = require('./session-bookmarks');
 const { isHelperSession } = require('./session-type');
 const { inferEngineTypeFromModel } = require('./backend-service-utils');
 const { CLOUD_ENGINE_TYPES } = require('../model-size-class');
@@ -296,6 +297,7 @@ function exportSession(sessionStore, sessionId, attachmentStore = null, options 
       branch_origin: normalizeBranchOrigin(session.branch_origin),
       // Only a trusted archive restore reads it back (see importSession).
       ...(normalizeSessionRole(session.session_role) ? { session_role: PRIMARY_SESSION_ROLE } : {}),
+      ...bookmarkFields(session.bookmarks),
       messages: messagesWithAssets,
       ...(options.includeTurnEvents === true ? {
         turn_events: session.turn_events,
@@ -558,6 +560,7 @@ function importSession(sessionStore, jsonPayload, attachmentStore, options = {})
       // A plain import is a copy and never a primary.
       ...(preserveIdentity && normalizeSessionRole(source.session_role)
         ? { session_role: PRIMARY_SESSION_ROLE, pinned: true } : {}),
+      ...(preserveIdentity ? { bookmarks: source.bookmarks } : {}), // a plain import is a copy: it starts with none
       session_incarnation: restoredIncarnation,
       created_at: preserveIdentity ? source.created_at : new Date().toISOString(),
       updated_at: preserveIdentity ? source.updated_at : new Date().toISOString(),

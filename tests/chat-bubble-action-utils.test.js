@@ -584,6 +584,12 @@ test('Pin to board: shown for a person\'s message and a finished reply with text
   assert.equal(on({ id: 'u2', role: 'user', content: '' }).actions.pin.visible, false);
 });
 
+test('Bookmark (row 278): offered on the rows a pin is, whatever the boards flag says, and says whether it is on', () => {
+  const on = (message, bookmarked) => buildMessageActionModel(message, { bookmarked }).actions;
+  const said = { id: 'user_1', role: 'user', content: 'Hello' };
+  assert.deepEqual([on(said, false).bookmark, 'pin' in on(said, false), on(said, true).bookmark.on], [{ visible: true, enabled: true, on: false }, false, true]);
+});
+
 test('a reply the user stopped keeps Regenerate on its hover row while it is the last reply', () => {
   const stopped = { id: 'assistant_stop', role: 'assistant', status: 'error', terminal_subcode: 'user_cancel', content: 'partial' };
   const tail = buildMessageActionModel(stopped, { resumeTailMessageId: 'assistant_stop' });

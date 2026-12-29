@@ -147,7 +147,7 @@ test('listHelpers reads a transcript for a last step only for unfinished helpers
   const h = setup();
   const reads = [];
   const peek = h.backendService.sessionStore.peekSession;
-  h.backendService.sessionStore.peekSession = (id) => { reads.push(id); return peek(id); };
+  h.backendService.sessionStore.peekSession = (id) => { if (id !== 'chat_a') reads.push(id); return peek(id); };
   for (let i = 0; i < 10; i += 1) h.addHelper(`h_done_${i}`, 'chat_a', { status: 'completed', messages: [tool('read_file', 'a.js')] });
   h.addHelper('h_run', 'chat_a', { messages: [tool('grep', 'one'), tool('read_file', 'b.js'), { role: 'assistant', content: 'x' }] });
   const { helpers } = h.service.listHelpers({ sessionId: 'chat_a' });
@@ -161,6 +161,15 @@ test('listHelpers reads a transcript for a last step only for unfinished helpers
   h.addHelper('h_meta', 'chat_a', { helperId: 'w' });
   const found = h.service.listHelpers({ sessionId: 'chat_a' }).helpers[0];
   assert.deepEqual([found.helperSessionId, found.state, found.workId], ['h_meta', 'running', 'w']);
+});
+
+test('listHelpers hands on what the chat keeps of its deleted helpers, and a promoted writer of either kind is unknown', () => {
+  const h = setup();
+  const peek = h.backendService.sessionStore.peekSession;
+  assert.equal('deletedPaths' in h.service.listHelpers({ sessionId: 'chat_a' }), false);
+  h.backendService.sessionStore.peekSession = (id) => (id === 'chat_a' ? { messages: [], helper_paths: { paths: ['a.js'], paths_cut: true } } : peek(id));
+  const answer = h.service.listHelpers({ sessionId: 'chat_a' });
+  assert.deepEqual([answer.deletedPaths, answer.deletedPathsCut], [['a.js'], true]);
 });
 
 test('listHelpers and getHelperDetail refuse a closed-schema violation, and answer disabled when disposed or hosted', () => {

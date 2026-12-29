@@ -27,6 +27,7 @@
    * @param {string} [opts.initialValue] — initial input value (defaults to titleEl text)
    * @param {string} [opts.ariaLabel] — input aria-label (default "Rename")
    * @param {number} [opts.maxLength] — input maxlength (default 120)
+   * @param {boolean} [opts.allowEmpty] — an emptied field commits '' instead of cancelling
    * @param {(value: string) => void} [opts.onCommit] — called once with the trimmed value
    *   when it is non-empty and differs from the initial value
    * @param {() => void} [opts.onCancel] — called once on Escape, empty, or unchanged value
@@ -72,7 +73,7 @@
       if (settled) return;
       var value = String(input.value || '').trim();
       restore();
-      if (!value || value === initialValue) {
+      if ((!value && settings.allowEmpty !== true) || value === initialValue) {
         onCancel();
         return;
       }

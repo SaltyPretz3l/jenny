@@ -566,7 +566,7 @@ test('footnotes say what the spend is, what it leaves out, and never a false zer
     return text;
   };
   const priced = await notes(spendSnapshot());
-  assert.ok(priced.includes('Spend is estimated from each model\u2019s list price, cache savings included. It is not your invoice. Helper calls and chat summaries are not counted yet.'));
+  assert.ok(priced.includes('Spend is estimated from each model\u2019s list price, cache savings included. It is not your invoice.'));
   assert.equal(priced.some((line) => /no list price/.test(line)), false, 'only unpriced cloud turns are named as such');
 
   const unpriced = await notes(spendSnapshot({ unpriced: 3 }));

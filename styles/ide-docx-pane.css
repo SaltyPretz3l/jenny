@@ -224,7 +224,7 @@
   padding: 1px 4px;
   border-radius: 3px;
   background: var(--bg-panel);
-  color: var(--text-faint);
+  color: var(--text-muted);
   font: 500 var(--font-size-caption)/1.35 var(--font-family-body);
   user-select: none;
 }

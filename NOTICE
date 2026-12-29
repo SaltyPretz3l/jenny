@@ -125,6 +125,13 @@ PyMuPDF 1.27.2.2 (AGPL-3.0, or Artifex commercial licence) is not distributed
 with Jenny. The user may choose to download it from PyPI from Settings > Tools:
 https://pymupdf.readthedocs.io/en/latest/about.html#license-and-copyright
 
+## Optional offline Wikipedia server (not bundled)
+
+kiwix-tools 4.0.0 (GPL-3.0-or-later, https://github.com/kiwix/kiwix-tools) is
+not distributed with Jenny. After the owner agrees, Jenny downloads the build
+pinned in `config/kiwix-install-manifest.json` from download.kiwix.org and runs
+`kiwix-serve` as a separate program over local HTTP.
+
 ## Local-only reference checkouts (not distributed)
 
 Directories under `vendor/` that are listed in `.gitignore`

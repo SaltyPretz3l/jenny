@@ -32,6 +32,8 @@ Paired device sessions last up to 30 days and are stored only in the desktop's O
 
 - Browse personal chats and projects (except lockdown chats), send messages, steer a reply while it streams, and stop, pause or resume turns.
 - Upload bounded attachments: photos up to 12 MB, files up to 8 MB and voice notes up to 20 MB (up to 8 attachments per send; voice recording requires HTTPS/Tailscale).
+- Mark up a photo before you send it: tap its small picture to crop it, cover private parts in solid black, or add arrows, boxes and words. Two fingers zoom.
+- See your bookmarks: the ribbon beside Search lists them, and tapping one opens the chat at that message. Adding or removing a bookmark from a message's menu needs Full control. Bookmarks on Team messages stay on the PC.
 - Switch configured models and safe run modes: Ask, Plan, and Plan Plus (shown as Propose on desktop). If a chat is already in Auto on desktop, a phone can still send in that chat, but cannot raise a chat into Auto. A new chat made from a phone starts in Ask when your desktop default is Auto.
 - Answer live and parked one-off approvals (Allow once, Deny, Deny with guidance), ask_user questions and plan decisions, bound to the exact request digest.
 - When Team is active on your desktop, read and take part in joined team conversations (channels, Project Chats, direct messages and one-off Team approvals, under the team host's roles, Second Eyes and protected paths).

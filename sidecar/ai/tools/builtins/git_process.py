@@ -21,6 +21,7 @@ from sidecar.ai.tools.builtins.owned_process import (
 )
 from sidecar.ai.tools.contracts import ToolExecutionFailure
 from sidecar.ai.tools.workspace import WorkspaceGuard
+from sidecar.ai.tools.workspace_path_identity import leads_to_other_pc
 
 _ALWAYS_NEUTRAL_CONFIG = (
     ("core.fsmonitor", "false"),
@@ -171,9 +172,18 @@ def _read_git_pointer(path: Path) -> str:
     return raw.decode("utf-8").strip()
 
 
+def _on_this_pc(path: Path, repo_root: Path) -> Path:
+    # A repository that is itself on a share may keep its Git folder elsewhere on that share.
+    if leads_to_other_pc(repo_root.anchor or repo_root, str(path)):
+        raise OSError("the Git folder is on another computer")
+    return path
+
+
 def _git_dirs(repo_root: Path) -> tuple[Path, Path]:
-    """The checkout's own git dir and the common dir that holds its ``config``."""
-    entry = repo_root / ".git"
+    """The checkout's own git dir and the common dir that holds its ``config``.
+
+    Raises OSError where one is on another PC, before it is looked up (JB-691)."""
+    entry = _on_this_pc(repo_root / ".git", repo_root)
     if entry.is_dir():
         return entry, entry
     pointer = _read_git_pointer(entry)
@@ -181,11 +191,12 @@ def _git_dirs(repo_root: Path) -> tuple[Path, Path]:
         raise OSError("unsupported .git file")
     git_dir = Path(pointer[len("gitdir:"):].strip())
     git_dir = git_dir if git_dir.is_absolute() else repo_root / git_dir
-    commondir_file = git_dir / "commondir"
+    commondir_file = _on_this_pc(git_dir / "commondir", repo_root)
     if not commondir_file.exists():
         return git_dir, git_dir
     common = Path(_read_git_pointer(commondir_file))
-    return git_dir, common if common.is_absolute() else git_dir / common
+    common = common if common.is_absolute() else git_dir / common
+    return git_dir, _on_this_pc(common, repo_root)
 
 
 def config_keys_cache_key(
@@ -347,15 +358,7 @@ def resolve_git_blob_path(
         )
     requested = Path(raw_path)
     target = requested if requested.is_absolute() else cwd / requested
-    try:
-        resolved = target.resolve(strict=False)
-    except OSError as error:
-        raise ToolExecutionFailure(
-            code=CMP_TOOL_INVALID_PATH,
-            message=f"failed to resolve git blob path: {error}",
-            retryable=False,
-        ) from error
-    workspace.ensure_within_root(resolved)
+    resolved = workspace.ensure_within_root(target)
     try:
         return resolved.relative_to(repo_root.resolve()).as_posix()
     except ValueError as error:

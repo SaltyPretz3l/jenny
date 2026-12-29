@@ -95,6 +95,8 @@ const REMOTE_LIMITS = Object.freeze({
   SEARCH_QUERY_MAX: 200,
   SEARCH_NAMES_MAX: 20,
   SEARCH_HITS_MAX: 20,
+  // Bookmarks of all chats together in one list.
+  BOOKMARKS_MAX: 200,
 
   // Read-only project files: a request's path, one folder's entries, one find, one file and the changed list.
   FILE_PATH_MAX: 1024,
