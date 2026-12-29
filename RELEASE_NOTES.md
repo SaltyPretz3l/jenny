@@ -52,6 +52,30 @@ tightens Remote Control and Team.
 - Windows is the supported desktop platform. Linux x64 and Apple Silicon
   downloads are experimental. The Windows installer is unsigned, and the Apple
   Silicon build is not signed or notarized.
+- The tagged release workflow built and verified all three platforms. GitHub had
+  no free Mac machine once; the second attempt on the same commit passed.
+  [Tagged release workflow](https://github.com/SaltyPretz3l/jenny/actions/runs/52621694898)
+
+### Download checksums
+
+Published 2026-12-29 from public `a2bf3b4e` and private `1af1e75a5` (tag `v1.16.1`).
+
+<!-- JENNY_RELEASE_SHA256_MANIFEST_START -->
+| File | SHA256 |
+| --- | --- |
+| dist/Jenny-amd64.deb | 5d5e475a5f004e9b609cf4a56615bfc707884c491d708dce2877948cf27c4c9e |
+| dist/Jenny-arm64.dmg | 29239a36ddc04d4f8247c6010716bc1f39094ae69cc327e30025a06e781a2d4c |
+| dist/Jenny-arm64.zip | 43cf3c4f1b4b1fc6503eed9ff2c587b539898b548f4db1052bd3cfeac43e7a12 |
+| dist/Jenny-Setup-x64.exe | 63085e198db8ad3e3191ca98622033903508f19a0b8ff26fb2c872aace15d8b3 |
+| dist/Jenny-Setup-x64.exe.blockmap | ddc951d4245b83d8ac560b9a5517f34a1d95d37ea83df75da7ff866a7f176cd1 |
+| dist/Jenny-x86_64.AppImage | d6efd246454355c67a5c512b5df26ba55f28508e4ddc20e0ed4a25bd36ce70b0 |
+| dist/latest-linux.yml | 9a55f575277344b6414a8a96c4c11a88d89037137121ce332ef3dae6116c74cc |
+| dist/latest-mac.yml | 5f805abce32993f1c00d590e30fc77b921ac0c30c2f36f8228c6fa397ec739fe |
+| dist/latest.yml | 76436fcf0f5dfce79b6730882f66d1de77817a97460edd389d5a931d977dc71f |
+| dist/SHA256SUMS-linux.txt | 2cc9ee28c69af6d5cd06569521c4c64d09150505fad6e14e71630afd3819e850 |
+| dist/SHA256SUMS-mac.txt | aa51fc37aad942c600110fae5300bcdba5bd12462b0e87d8a04473d0e283bdbe |
+| dist/SHA256SUMS-windows.txt | 5e5660e574104c49f4413f1053e9df28b2cfe1290f098da0ad25ba7df240c335 |
+<!-- JENNY_RELEASE_SHA256_MANIFEST_END -->
 
 ## 1.16.0 - 2026-12-28
 
@@ -141,7 +165,6 @@ December reliability and security fixes through JB-702.
 
 Published 2026-12-28 from public `d5526269` and private `e5774dd94` (tag `v1.16.0`).
 
-<!-- JENNY_RELEASE_SHA256_MANIFEST_START -->
 | File | SHA256 |
 | --- | --- |
 | dist/Jenny-Setup-x64.exe | 0e0a7a244ffe5d53d9182826e6eaf3c260d2ebd4919bcd55ac21e96fc9732221 |
@@ -156,7 +179,6 @@ Published 2026-12-28 from public `d5526269` and private `e5774dd94` (tag `v1.16.
 | dist/latest-linux.yml | 78ae85d79e363e763561c9da9f44e455543a37af9e4096b1afdb64f89cc17877 |
 | dist/latest-mac.yml | b77091bf80330393a71cbcea89865bc43c125811f2105b86882d17cb0f6e9a0a |
 | dist/latest.yml | bfc59919498b4602ec159811eb463bfa182c2e4dea20fdcea3dcd6bc14f69f61 |
-<!-- JENNY_RELEASE_SHA256_MANIFEST_END -->
 
 ## 1.15.0 - 2026-12-25
 
